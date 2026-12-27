@@ -6,7 +6,7 @@ use std::{
     collections::VecDeque,
     ffi::OsString,
     marker::PhantomData,
-    mem::{self, DropGuard},
+    mem::DropGuard,
     ops::{Deref, DerefMut},
     path::{Path, PathBuf},
     rc::{Rc, Weak},
@@ -3451,11 +3451,10 @@ impl App {
 
     /// Tell GPUI that an entity has changed and observers of it should be notified.
     pub fn notify(&mut self, entity_id: EntityId) {
-        let window_invalidators = mem::take(
-            self.window_invalidators_by_entity
-                .entry(entity_id)
-                .or_default(),
-        );
+        let window_invalidators = self
+            .window_invalidators_by_entity
+            .remove(&entity_id)
+            .unwrap_or_default();
 
         // `window_invalidators_by_entity` is monotonic, so an entry alone
         // doesn't mean the window is currently rendering the entity. Filter
@@ -3482,8 +3481,18 @@ impl App {
             }
         }
 
-        self.window_invalidators_by_entity
-            .insert(entity_id, window_invalidators);
+        // Keep an entry only while a window holds one. An empty entry for an entity that was
+        // already released would never be removed.
+        if !window_invalidators.is_empty() {
+            self.window_invalidators_by_entity
+                .insert(entity_id, window_invalidators);
+        }
+    }
+
+    /// Whether `entity_id` has an entry in `window_invalidators_by_entity`.
+    #[cfg(test)]
+    pub(crate) fn has_window_invalidator_entry(&self, entity_id: EntityId) -> bool {
+        self.window_invalidators_by_entity.contains_key(&entity_id)
     }
 
     /// Returns the name for this [`App`].

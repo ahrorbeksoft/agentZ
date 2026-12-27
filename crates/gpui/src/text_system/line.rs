@@ -965,7 +965,7 @@ mod tests {
     use super::*;
     use crate::{
         AppContext as _, Context, FontId, GlyphId, IntoElement, Render, ShapedGlyph, ShapedGlyphs,
-        ShapedRun, Styled, TestAppContext, TextRun, Underline, canvas, font, hsla,
+        ShapedRun, Styled, TestAppContext, TestDispatcher, TextRun, Underline, canvas, font, hsla,
     };
     use std::rc::Rc;
 
@@ -1922,6 +1922,42 @@ mod tests {
                 assert_eq!(text, line.text.as_ref());
             }
         }
+    }
+
+    #[test]
+    fn test_glyphs_left_of_the_window_keep_their_subpixel_position() {
+        let mut cx = TestAppContext::build_with_text_system(
+            TestDispatcher::new(0),
+            None,
+            Arc::new(crate::text_system::font_resolution_tests::CountingTextSystem::new(1)),
+        );
+        test_underline_handler_at_scales(&mut cx, |window, _| {
+            let scale = window.scale_factor();
+            for quarter in 0..4 {
+                let device_x = quarter as f32 / 4. - 2.;
+                window.next_frame.scene.clear();
+                for x in [device_x, device_x + 10.] {
+                    window
+                        .paint_glyph(
+                            point(px(x / scale), px(14.)),
+                            FontId(1),
+                            GlyphId(1),
+                            px(16.),
+                            black(),
+                        )
+                        .unwrap();
+                }
+                let sprites = &window.next_frame.scene.monochrome_sprites;
+                assert_eq!(sprites.len(), 2);
+                let (left, right) = (&sprites[0], &sprites[1]);
+                assert_eq!(left.tile, right.tile, "device_x={device_x}");
+                assert_eq!(
+                    right.bounds.origin.x.0 - left.bounds.origin.x.0,
+                    10.,
+                    "device_x={device_x}"
+                );
+            }
+        });
     }
 
     #[test]

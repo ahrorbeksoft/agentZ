@@ -1830,7 +1830,7 @@ impl PlatformTextSystem for NoopTextSystem {
             font_size,
             width: position,
             ascent: font_size * (metrics.ascent / metrics.units_per_em as f32),
-            descent: font_size * (metrics.descent / metrics.units_per_em as f32),
+            descent: font_size * (-metrics.descent / metrics.units_per_em as f32),
             runs,
             len: text.len(),
         }

@@ -325,6 +325,30 @@ mod tests {
         assert_eq!(notification_count.get(), 1);
     }
 
+    #[gpui::test]
+    fn load_landing_after_its_view_is_dropped_leaves_no_invalidator_entry(cx: &mut TestAppContext) {
+        let (sender, receiver) = oneshot::channel();
+        let source = TestAssetSource::new(5, [receiver]);
+        let view = cx.update(|cx| cx.new(|_| ()));
+        let view_id = view.entity_id();
+        let weak_view = view.downgrade();
+        assert_eq!(
+            cx.update(|cx| cx.asset_entry::<TestAsset>(&source).use_by(view_id)),
+            None
+        );
+
+        drop(view);
+        // The flush at the end of an update releases the dropped view.
+        cx.update(|_| {});
+        assert!(weak_view.upgrade().is_none());
+        assert!(!cx.update(|cx| cx.has_window_invalidator_entry(view_id)));
+
+        assert!(sender.send(Ok(42)).is_ok());
+        cx.run_until_parked();
+
+        assert!(!cx.update(|cx| cx.has_window_invalidator_entry(view_id)));
+    }
+
     struct TestAsset;
 
     #[derive(Clone)]
