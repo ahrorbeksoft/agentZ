@@ -34,6 +34,8 @@ mod held_thread_tests;
 mod machine_filter_tests;
 #[cfg(test)]
 mod menu_tests;
+#[cfg(test)]
+mod no_project_tests;
 mod parts;
 mod phone_gestures;
 #[cfg(test)]
