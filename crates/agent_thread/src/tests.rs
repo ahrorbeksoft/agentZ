@@ -2,6 +2,7 @@
 //! inbox, and the mock agents they start (`test_support/mock_agent.py`).
 
 mod answers;
+mod blocked_actions;
 mod choices;
 mod entries;
 mod failures;

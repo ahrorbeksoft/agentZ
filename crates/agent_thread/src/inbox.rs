@@ -29,6 +29,7 @@ impl AgentThread {
     pub fn handle(&mut self, message: ThreadMessage) {
         self.handle_message(message);
         self.end_quiet_work_once_shown();
+        self.forget_answered_blocks();
     }
 
     fn handle_message(&mut self, message: ThreadMessage) {
@@ -433,6 +434,7 @@ impl AgentThread {
                         // user's there is only its tools' results.
                         acp::SessionUpdate::UserMessageChunk(_) => {}
                         update => {
+                            self.note_subagents_blocked_action(&session, &update);
                             if running {
                                 self.emit(AgentThreadEvent::SubagentUpdate { session, update });
                             }

@@ -43,6 +43,7 @@ impl ProjectStore {
             model: None,
             completed_at: None,
             failure: None,
+            stopped_at_block: false,
             continues_at: None,
             snoozed_until: None,
             snoozed_at: None,

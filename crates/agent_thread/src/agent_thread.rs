@@ -11,6 +11,7 @@ mod acp_v2;
 mod antigravity_outcome;
 mod attachments;
 mod background_work;
+mod blocked_actions;
 mod choices;
 mod client_handlers;
 mod connection;
@@ -86,6 +87,7 @@ use serde_json::Value;
 use tokio::task::JoinSet;
 
 use crate::acp_v2::Translator;
+use crate::blocked_actions::BlockedAction;
 // `background_work` names subagents' cards by `crate::subagent_card_id`.
 use crate::subagents::subagent_card_id;
 use crate::wire::{Parked, Wire};
@@ -677,6 +679,8 @@ pub struct AgentThread {
     /// What the agent still asks for in a mode that approves everything is allowed without the
     /// user ([`Self::set_approves_in_bypass`]).
     approves_in_bypass: bool,
+    /// What Claude Code blocked by itself since the user last sent something.
+    blocked_actions: Vec<BlockedAction>,
     /// Changes to the agent's settings sent so far. The agent's answer to an earlier change
     /// can arrive after a later one was made, and must not undo it.
     config_changes: u64,
@@ -838,6 +842,9 @@ pub struct AgentSnapshot {
     /// [`AgentThread::synthetic_yolo`].
     #[serde(default)]
     synthetic_yolo: bool,
+    /// [`AgentThread::blocked_actions`].
+    #[serde(default)]
+    blocked_actions: Vec<BlockedAction>,
 }
 
 /// A thread's agent, handed to another server: the snapshot and the agent's pipes.
@@ -988,6 +995,7 @@ impl AgentThread {
             synthesizes_yolo: false,
             synthetic_yolo: false,
             approves_in_bypass: false,
+            blocked_actions: Vec::new(),
             config_changes: 0,
         };
         (this, inbox)

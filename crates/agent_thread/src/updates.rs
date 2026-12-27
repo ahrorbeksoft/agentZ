@@ -11,6 +11,7 @@ use anyhow::Context as _;
 use base64::Engine as _;
 
 use crate::AgentThread;
+use crate::blocked_actions::BlockedCall;
 use crate::instructions::without_instructions;
 
 impl AgentThread {
@@ -133,7 +134,13 @@ impl AgentThread {
                 )
             }
             acp::SessionUpdate::ToolCall(tool_call) => self.upsert_tool_call(tool_call),
-            acp::SessionUpdate::ToolCallUpdate(update) => self.apply_tool_call_update(update),
+            acp::SessionUpdate::ToolCallUpdate(update) => {
+                let blocked = BlockedCall::of(&update);
+                self.apply_tool_call_update(update);
+                if let Some(blocked) = blocked {
+                    self.note_blocked_action(blocked);
+                }
+            }
             acp::SessionUpdate::Plan(plan) => {
                 self.show_plan(plan_items(plan.entries));
             }

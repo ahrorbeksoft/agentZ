@@ -609,6 +609,9 @@ impl AgentThread {
             self.view.state.turn_started_entries = self.view.entries.len();
         }
         self.view.state.turn_started_at = working.then(SystemTime::now);
+        if !working {
+            self.warn_of_standing_blocks();
+        }
         if !self.is_quiet_work() {
             self.emit(AgentThreadEvent::WorkingChanged(working));
         }

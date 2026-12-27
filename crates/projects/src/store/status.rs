@@ -86,6 +86,16 @@ impl ProjectStore {
         }
     }
 
+    /// Marks whether the thread's last turn ended on an action its agent blocked by itself.
+    pub fn set_thread_stopped_at_block(&mut self, id: ThreadId, stopped: bool) {
+        if let Some(thread) = self.threads.iter_mut().find(|thread| thread.id == id)
+            && thread.stopped_at_block != stopped
+        {
+            thread.stopped_at_block = stopped;
+            self.changed();
+        }
+    }
+
     pub fn is_thread_blocked(&self, id: ThreadId) -> bool {
         self.blocked_threads.contains(&id)
     }

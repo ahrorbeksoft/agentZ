@@ -202,9 +202,9 @@ impl ProjectStore {
         if self.store.is_thread_waiting(id) {
             return Some(ThreadStatus::Waiting);
         }
-        let completed_at = self.store.thread(id)?.completed_at?;
-        self.is_completion_unseen(id, completed_at)
-            .then_some(ThreadStatus::Completed)
+        let thread = self.store.thread(id)?;
+        self.is_completion_unseen(id, thread.completed_at?)
+            .then_some(ThreadStatus::finished(thread))
     }
 
     /// Who an agent-started thread or agent-sent message came from, to follow "Started by" or

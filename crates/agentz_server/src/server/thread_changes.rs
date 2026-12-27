@@ -205,6 +205,7 @@ impl Server {
         let turn_failed = thread.turn_error().is_some();
         // Read once here: the events only say when it's news.
         let failure = thread.failure();
+        let stopped_at_block = thread.stopped_at_blocked_action();
         let mut logged_in_or_out = false;
         let mut logged_in_here = false;
         let mut reported_login = None;
@@ -229,6 +230,15 @@ impl Server {
                     if !working && failure.is_some() {
                         self.projects.set_thread_failure(thread_id, failure);
                     }
+                    // A subthread's parent goes on from its end, which names the block.
+                    let is_subthread = self
+                        .projects
+                        .thread(thread_id)
+                        .is_some_and(|thread| thread.task.is_some());
+                    self.projects.set_thread_stopped_at_block(
+                        thread_id,
+                        !working && stopped_at_block && !is_subthread,
+                    );
                 }
                 (ConnectionId::Thread(thread_id), AgentThreadEvent::MessageFailed) => {
                     self.projects.set_thread_failure(thread_id, failure);

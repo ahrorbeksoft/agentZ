@@ -2541,6 +2541,20 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   ACP brings the server no reason. So Claude Code's proxy (see Steer), which sees the reason and
   the mode the CLI reports, refuses them all while the setting is on, in t3code's words, and the
   turn goes on.
+- **Actions Claude Code blocks** (`agent_thread/src/blocked_actions.rs`,
+  `projects::Thread::stopped_at_block`, `ThreadStatus::finished`; t3code's 033208fda): Claude Code
+  can block a call without asking, by its review in Auto mode or a deny rule (`permission_denied`).
+  The adapter reports only the failed call, "Permission denied: …" with a `toolResponse` in its
+  `_meta`. The thread also says it in a session notice, "Claude Code blocked Bash" with the reason,
+  or "… in subagent “Run the installer”" in the parent's thread, an Info one: Claude often finds
+  another way. The same block again shares its notice, and the notices go once the agent takes up
+  the user's next message. If the turn completes with nothing done past a block (no later call that
+  worked but for tool lookups and task lists, and no message of the user's; a call sent along with
+  the blocked one doesn't count), its notice becomes a Warning and the thread needs the user:
+  Awaiting Input, its sound and its notification in place of Finished's, until the thread is
+  opened. A delegated task isn't marked: its result to its parent ends with what was blocked. A
+  call the user's hook refused, or a file tool's by a path rule, shows only as failed, as Claude
+  Code doesn't report those.
 - **Prompt suggestions** (`AgentThread::apply_prompt_suggestions`, `ThreadState::prompt_suggestion`,
   `Request::SetPromptSuggestions`, `server/prompt_suggestions.rs`; t3code's prompt suggestion,
   `usePromptSuggestion.ts`; design round `design/prompt-suggestions/`): with the experimental
@@ -4872,7 +4886,8 @@ Designed in `design/sounds/` and `design/notifications/`.
   memory), so viewing in one client doesn't clear another. Mark Unread takes one back.
 - Statuses by priority: Pending Approval (warning), Awaiting Input (purple, each theme's fourth
   player color; a waiting secret card counts, `ThreadView::is_awaiting_input`), Working, what
-  a failed turn says (error), Waiting, Completed. `ThreadStatus::label` names each, for every
+  a failed turn says (error), Waiting, Completed (Awaiting Input for a turn that stopped at an
+  action Claude Code blocked, until it's seen). `ThreadStatus::label` names each, for every
   view that does. Agent control's tools report `waiting_for_input`.
 - **Failed turns** (`projects::TurnFailure`, `Thread::failure`; `design/small-and-wide`, topic
   36 D): what went wrong, in two words: "Connection lost", "Limit reached", "Login needed",

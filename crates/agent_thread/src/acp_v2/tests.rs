@@ -401,6 +401,7 @@ fn reports_tool_calls_as_v1_does() {
     let reported = &reported[0]["params"]["update"];
     assert_eq!(reported["status"], "failed");
     assert!(reported.get("name").is_none());
+    assert_eq!(reported["_meta"]["claudeCode"]["toolName"], "Bash");
     assert!(reported.get("rawInput").is_none());
     assert_eq!(reported["content"], json!([]));
     let output = base64::engine::general_purpose::STANDARD.encode("one\n");

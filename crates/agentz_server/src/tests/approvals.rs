@@ -1,4 +1,5 @@
-//! What threads ask in a mode that approves everything, allowed without the user.
+//! What threads ask in a mode that approves everything, allowed without the user, and turns that
+//! stop at an action Claude Code blocked by itself.
 
 use super::*;
 
@@ -50,4 +51,65 @@ async fn a_request_in_bypass_is_allowed_with_nothing_to_answer() {
                 )
         })
         .await;
+}
+
+/// A tool call as Claude Agent reports it, then blocked by Claude Code.
+fn blocked_call() -> String {
+    let calls = json!([
+        {"toolCallId": "deploy", "title": "deploy", "status": "pending",
+         "_meta": {"claudeCode": {"toolName": "Bash"}}},
+        {"sessionUpdate": "tool_call_update", "toolCallId": "deploy", "status": "failed",
+         "content": [{"type": "content", "content": {
+             "type": "text", "text": "Permission denied: Deploys to production"}}],
+         "_meta": {"claudeCode": {"toolName": "Bash", "toolResponse": {
+             "decisionReasonType": "classifier"}}}},
+    ]);
+    format!("tool-call {calls}")
+}
+
+/// A thread whose turn ended on a blocked action is marked until its next turn. A delegated
+/// task isn't: its parent gets the reason with its result.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_stopped_at_a_block_marks_its_thread() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let mut client = connect_to_session(&server).await;
+    let thread_id = client.create_thread(&server).await;
+    client.wait_until_ready(thread_id).await;
+    let stopped = |client: &TestClient, thread_id| {
+        client
+            .project_thread(thread_id)
+            .filter(|thread| thread.completed_at.is_some())
+            .map(|thread| thread.stopped_at_block)
+    };
+    client.prompt_and_wait(thread_id, &blocked_call()).await;
+    client
+        .wait_until(|client| stopped(client, thread_id) == Some(true))
+        .await;
+    client.prompt_and_wait(thread_id, "hello").await;
+    client
+        .wait_until(|client| stopped(client, thread_id) == Some(false))
+        .await;
+
+    let started = client
+        .tool(thread_id, "delegate_task", json!({"task": blocked_call()}))
+        .await;
+    let task = task_id(&started);
+    client
+        .wait_until(|client| client.task(task).is_some_and(|task| task.outcome.is_some()))
+        .await;
+    let outcome = client.task(task).and_then(|task| task.outcome.clone());
+    let summary = outcome.and_then(|outcome| outcome.summary);
+    assert!(
+        summary.as_deref().is_some_and(
+            |summary| summary.ends_with("Claude Code blocked Bash: Deploys to production")
+        ),
+        "{summary:?}"
+    );
+    assert!(
+        client
+            .project_thread(task)
+            .is_some_and(|thread| !thread.stopped_at_block)
+    );
 }
