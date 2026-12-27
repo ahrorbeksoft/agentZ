@@ -29,6 +29,7 @@ mod attachments;
 mod background_tasks_section;
 mod checkout_pickers;
 mod composer;
+mod composer_notices;
 mod conversation;
 mod delegation;
 mod delivery;

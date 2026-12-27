@@ -38,16 +38,9 @@ fn shows_the_agents_notices_and_compactions(cx: &mut TestAppContext) {
         )
     });
     cx.run_until_parked();
-    assert!(cx.debug_bounds("session-notices").is_some());
-    cx.simulate_resize(gpui::size(px(1200.), px(800.)));
-    cx.run_until_parked();
-    let notices = cx.debug_bounds("session-notices").expect("the notices");
-    let canvas = cx.debug_bounds("thread-canvas").expect("the canvas");
-    assert!(notices.size.width <= MAX_CONTENT_WIDTH, "{notices:?}");
-    assert!(
-        (notices.center().x - canvas.center().x).abs() <= px(1.),
-        "{notices:?} in {canvas:?}"
-    );
+    let first = cx.debug_bounds("session-notice-3").expect("the first");
+    let second = cx.debug_bounds("session-notice-4").expect("the second");
+    assert!(first.bottom() <= second.top(), "oldest first");
     click_on("dismiss-session-notice-3", cx);
     assert!(
         sent(&client, cx)
@@ -560,8 +553,8 @@ fn an_empty_threads_login_is_a_card(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("login-back").is_none());
 }
 
-/// After a message, the login is a line over the composer offering each way to log in,
-/// the first filled and last, and the message that didn't go is marked under it. Each
+/// After a message, the login is a notice over the composer offering each way to log in,
+/// the first one last, and the message that didn't go is marked under it. Each
 /// opens the login dialog on its step. Logged in, the dialog says as whom, with Done, and
 /// only the mark stays.
 #[gpui::test]

@@ -236,31 +236,31 @@ impl AgentView {
                                 }),
                         )
                         .children(self.render_request_elicitations(cx))
-                        .children(self.render_limit_notice(cx))
-                        .children(self.render_login_notice(has_rows, cx))
-                        .children(self.render_lost_history_notice(cx))
-                        .children(self.render_session_notices(cx))
-                        .children(self.render_no_images_notice(cx))
-                        .children(self.render_snooze_notice(cx))
                         .children(self.render_activity_bar(window, cx))
                         .map(|this| {
+                            // The top sections of the composer's card, or of what takes its
+                            // place (`design/consistency`, topic 4).
+                            let mut notices = self.render_notices(has_rows, cx);
                             // A read-only subthread has no composer: an agent's own subagent
                             // says why in its place; the others' conversations run to the
                             // bottom. On a phone a waiting request takes the bar's place,
                             // as t3code's pending-approval panel takes the composer's.
-                            if let Some(dock) = self.render_phone_dock(window, cx) {
-                                this.child(dock)
-                            } else if is_read_only {
-                                this.children(self.render_read_only_bar(cx))
+                            if let Some(dock) = self.render_phone_dock(&mut notices, window, cx) {
+                                return this.child(dock);
+                            }
+                            let bar = if is_read_only {
+                                self.render_read_only_bar(cx)
                             } else if self.is_archived {
-                                this.child(self.render_archived_notice(cx))
+                                Some(self.render_archived_bar(cx))
                             } else if self.client.read(cx).shows_offline() {
                                 // Quiet for five seconds while another route is tried
                                 // (`design/connections`, topic 6 A).
-                                this.child(self.render_offline_notice(cx))
+                                Some(self.render_offline_bar(cx))
                             } else {
-                                this.child(self.render_thread_composer(window, cx))
-                            }
+                                return this
+                                    .child(self.render_thread_composer(notices, window, cx));
+                            };
+                            this.children(self.render_composer_place(notices, bar, window, cx))
                         }),
                 )
             })

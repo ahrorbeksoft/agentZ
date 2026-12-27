@@ -6,6 +6,7 @@ mod chat_markdown;
 mod composer;
 mod composer_images;
 mod composer_keys;
+mod composer_notices;
 mod conversation;
 mod conversation_images;
 mod delegation;
