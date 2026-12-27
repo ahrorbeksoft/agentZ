@@ -245,15 +245,47 @@ impl PanelTabs {
     /// first.
     pub fn set_shows_own(&mut self, shows_own: bool) {
         self.shows_own = shows_own;
-        if !shows_own || self.find(&PanelTab::Own).is_some() {
-            return;
+        if shows_own && self.find(&PanelTab::Own).is_none() {
+            self.put_own_first();
         }
-        let first = self.layout().pane_ids().first().map(|pane| pane.0);
-        if let Some(group) = first.and_then(|id| self.group_mut(id)) {
+    }
+
+    /// Where the thread's own tab is until it's dragged: before the others of the first group.
+    fn first_place(&self) -> Option<(u64, usize)> {
+        let panes = self.layout().pane_ids();
+        // A group whose tabs were all left out as it loaded goes, and isn't the tab's to keep.
+        let group = panes
+            .iter()
+            .find(|pane| {
+                self.group(pane.0)
+                    .is_some_and(|group| !group.tabs.is_empty())
+            })
+            .or(panes.first())?;
+        Some((group.0, 0))
+    }
+
+    /// Puts the thread's own tab there, what each group shows staying in front.
+    fn put_own_first(&mut self) {
+        let place = self.first_place();
+        let found = self.find(&PanelTab::Own);
+        let Some((first, _)) = place.filter(|_| found != place) else {
+            return;
+        };
+        if let Some((from, index)) = found {
+            let shown = self.selected(from).unwrap_or(index);
+            if let Some(group) = self.group_mut(from) {
+                group.selected = shown;
+                group.remove(index);
+            }
+        }
+        if let Some(group) = self.group_mut(first) {
             if !group.tabs.is_empty() {
                 group.selected += 1;
             }
             group.tabs.insert(0, PanelTab::Own);
+        }
+        if let Some((from, _)) = found {
+            self.drop_if_empty(from);
         }
     }
 
@@ -536,6 +568,19 @@ impl PanelTabs {
     /// Moves a tab to another group's bar or edge (or within its own bar). A group it leaves
     /// empty goes.
     pub fn move_tab(&mut self, from: u64, index: usize, to: u64, drop: TabDrop) -> bool {
+        // Beside the thread nobody sees its own tab lose its place to another.
+        let keeps_own_first = !self.shows_own
+            && self
+                .find(&PanelTab::Own)
+                .is_some_and(|own| Some(own) == self.first_place());
+        let has_moved = self.move_tab_to(from, index, to, drop);
+        if has_moved && keeps_own_first {
+            self.put_own_first();
+        }
+        has_moved
+    }
+
+    fn move_tab_to(&mut self, from: u64, index: usize, to: u64, drop: TabDrop) -> bool {
         let Some(tab) = self
             .group(from)
             .and_then(|group| group.tabs.get(index))
