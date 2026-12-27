@@ -59,6 +59,8 @@ mod branch_names;
 mod browser_files;
 mod catalog;
 mod compacted_switch;
+#[cfg(unix)]
+mod dead_connections;
 mod diffs;
 #[cfg(unix)]
 mod drawer_terminals;

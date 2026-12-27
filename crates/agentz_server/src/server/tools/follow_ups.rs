@@ -76,6 +76,10 @@ impl Server {
                 ConnectionStatus::Ready if steers => {}
                 _ => continue,
             }
+            // Its messages wait for an agent that has to start again first.
+            if self.leave_dead_connection(thread_id) {
+                continue;
+            }
             let Some(queue) = self.follow_ups.get_mut(&thread_id) else {
                 continue;
             };

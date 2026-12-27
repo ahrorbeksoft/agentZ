@@ -310,6 +310,7 @@ impl Server {
             repo_skills_checked_at: None,
             draft_due: HashMap::default(),
             agents_idle_since: HashMap::default(),
+            agent_connections: Default::default(),
             agent_sweep_at: None,
             draft_sweep_at: None,
             saved_transcripts: HashMap::default(),

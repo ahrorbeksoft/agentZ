@@ -339,6 +339,19 @@ impl AgentThread {
         Ok((this, inbox))
     }
 
+    /// Gives an adopted agent's command the tool credential it was started with, for its next
+    /// start: the snapshot leaves it out, as clients see that command.
+    #[cfg(unix)]
+    pub fn restore_tool_token(&mut self, token: &str) {
+        self.command = self.view.state.command.clone().map(|mut command| {
+            command.env.insert(
+                agentz_protocol::TOOL_TOKEN_VARIABLE.to_string(),
+                token.to_string(),
+            );
+            command
+        });
+    }
+
     #[cfg(unix)]
     pub(crate) fn reconnected(&mut self, connection: ConnectionTo<Agent>) {
         let Some(session_id) = self.pending_session.take() else {

@@ -1,6 +1,7 @@
 //! This network's addresses: the machine's IPv4 addresses that aren't its own loopback, a
 //! link-local one or its tailnet's (Tailscale's switch comes with its own step), on interfaces
-//! with a link that aren't a container's or a virtual machine's bridge.
+//! with a link that aren't a container's or a virtual machine's bridge. And how the machine
+//! reaches the internet ([`InternetRoute`]), whose change leaves open connections dead.
 
 use std::net::{IpAddr, Ipv4Addr};
 
@@ -49,6 +50,106 @@ pub(crate) fn this_network() -> Vec<Ipv4Addr> {
         Err(error) => log::error!("failed to list the network interfaces: {error}"),
     }
     addresses
+}
+
+/// How the machine reaches the internet now.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct InternetRoute {
+    /// The local address new connections use; `None` offline.
+    pub address: Option<Ipv4Addr>,
+    /// The addresses of the network cards that are up. `None` when the system doesn't say, as
+    /// a sandbox can forbid it.
+    pub cards: Option<Vec<Ipv4Addr>>,
+}
+
+impl InternetRoute {
+    /// Reads it from the system, which sends nothing.
+    pub(crate) fn read() -> Self {
+        let Some(address) = internet_address() else {
+            return Self::default();
+        };
+        Self {
+            address: Some(address),
+            cards: network_cards(),
+        }
+    }
+
+    /// Whether a connection opened from `address` is dead now (t3code's `areOnNetworkCards`):
+    /// its network is gone, or a tunnel took over or ended. It usually lives on when the
+    /// machine moves between two network cards that are both up.
+    pub(crate) fn leaves_dead(&self, address: Ipv4Addr) -> bool {
+        let (Some(now), Some(cards)) = (self.address, &self.cards) else {
+            return false;
+        };
+        now != address && !(cards.contains(&address) && cards.contains(&now))
+    }
+}
+
+/// The local IPv4 address new internet connections use. Connecting a UDP socket only asks the
+/// system for its route. The target is a documentation address, as t3code's: a DNS server
+/// such as 1.1.1.1 can have a route of its own past a VPN.
+#[cfg(unix)]
+fn internet_address() -> Option<Ipv4Addr> {
+    let socket = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    socket.connect((Ipv4Addr::new(192, 0, 2, 1), 443)).ok()?;
+    match socket.local_addr().ok()?.ip() {
+        IpAddr::V4(address) => Some(address),
+        IpAddr::V6(_) => None,
+    }
+}
+
+/// Not read on Windows, as in t3code: its firewall may ask the user about the socket.
+#[cfg(not(unix))]
+fn internet_address() -> Option<Ipv4Addr> {
+    None
+}
+
+/// The IPv4 addresses of the interfaces that are up and have a hardware address, which a
+/// tunnel (a VPN's `utun`, `tun` or `wg` interface) lacks.
+#[cfg(unix)]
+fn network_cards() -> Option<Vec<Ipv4Addr>> {
+    use nix::net::if_::InterfaceFlags;
+
+    let interfaces = match nix::ifaddrs::getifaddrs() {
+        Ok(interfaces) => interfaces,
+        Err(error) => {
+            log::warn!("failed to list the network interfaces: {error}");
+            return None;
+        }
+    };
+    let mut hardware = std::collections::HashSet::new();
+    let mut addresses = Vec::new();
+    for interface in interfaces {
+        if !interface
+            .flags
+            .contains(InterfaceFlags::IFF_UP | InterfaceFlags::IFF_RUNNING)
+        {
+            continue;
+        }
+        let Some(address) = interface.address else {
+            continue;
+        };
+        if let Some(link) = address.as_link_addr() {
+            // Linux names one of zeros for an interface without any.
+            if link.addr().is_some_and(|address| address != [0; 6]) {
+                hardware.insert(interface.interface_name);
+            }
+        } else if let Some(address) = address.as_sockaddr_in() {
+            addresses.push((interface.interface_name, address.ip()));
+        }
+    }
+    Some(
+        addresses
+            .into_iter()
+            .filter(|(name, _)| hardware.contains(name))
+            .map(|(_, address)| address)
+            .collect(),
+    )
+}
+
+#[cfg(not(unix))]
+fn network_cards() -> Option<Vec<Ipv4Addr>> {
+    None
 }
 
 /// The IPv4 addresses of the adapters that are up, with each adapter's name, from
@@ -185,6 +286,40 @@ mod tests {
         assert!(is_this_network(address("100.128.0.1")));
         assert!(is_tailnet(address("fd7a:115c:a1e0::1")));
         assert!(!is_this_network(address("169.254.3.4")));
+    }
+
+    /// A connection dies with its network, and as a tunnel takes over or ends, but not between
+    /// two cards that are both up, nor while nothing says which network the machine is on.
+    #[test]
+    fn a_connection_dies_with_its_network() {
+        let wifi = Ipv4Addr::new(10, 0, 1, 2);
+        let ethernet = Ipv4Addr::new(10, 0, 1, 3);
+        let elsewhere = Ipv4Addr::new(192, 168, 7, 5);
+        let vpn = Ipv4Addr::new(10, 9, 0, 2);
+        let route = |address: Option<Ipv4Addr>, cards: &[Ipv4Addr]| InternetRoute {
+            address,
+            cards: Some(cards.to_vec()),
+        };
+        assert!(!route(Some(wifi), &[wifi]).leaves_dead(wifi));
+        assert!(
+            route(Some(elsewhere), &[elsewhere]).leaves_dead(wifi),
+            "another Wi-Fi network"
+        );
+        assert!(route(Some(vpn), &[wifi]).leaves_dead(wifi), "a VPN started");
+        assert!(route(Some(wifi), &[wifi]).leaves_dead(vpn), "a VPN ended");
+        assert!(
+            !route(Some(ethernet), &[wifi, ethernet]).leaves_dead(wifi),
+            "Ethernet plugged in beside Wi-Fi"
+        );
+        assert!(!route(None, &[]).leaves_dead(wifi), "offline");
+        assert!(
+            !InternetRoute {
+                address: Some(elsewhere),
+                cards: None
+            }
+            .leaves_dead(wifi),
+            "the interfaces can't be listed"
+        );
     }
 
     #[test]

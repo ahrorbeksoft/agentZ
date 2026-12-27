@@ -79,6 +79,9 @@ impl Server {
             }
             ConnectionId::LoginSession(_) => prompt,
         };
+        if let (ConnectionId::Thread(thread_id), None) = (connection, steer) {
+            self.leave_dead_connection(thread_id);
+        }
         let steering = steer.map(|id| QueuedMessage {
             id,
             prompt: prompt.clone(),

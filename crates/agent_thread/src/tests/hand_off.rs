@@ -282,3 +282,40 @@ async fn steers_into_an_antigravity_turn_handed_off_mid_turn() {
         .await;
     assert!(thread.thread.state.steering_messages.is_empty());
 }
+
+/// Started again after a handoff, an agent still gets its tool credential, which what clients
+/// see of its command leaves out.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_handed_off_agent_starts_again_with_its_tool_token() {
+    const TOKEN: &str = agentz_protocol::TOOL_TOKEN_VARIABLE;
+    let Some(mut command) = mock_agent(&[]) else {
+        return;
+    };
+    command.env.insert(TOKEN.into(), "the-token".into());
+    let mut thread = start(command, None);
+    thread
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    let mut thread = hand_to_new_thread(thread).await;
+    thread
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    let first = thread.thread.agent_pid();
+
+    thread.update(|thread| {
+        thread.restore_tool_token("the-token");
+        thread.reload();
+    });
+    thread
+        .wait_until(|thread| {
+            thread.status() == &ConnectionStatus::Ready && thread.agent_pid() != first
+        })
+        .await;
+    let started = thread.thread.command.as_ref().expect("its command");
+    assert_eq!(
+        started.env.get(TOKEN).map(String::as_str),
+        Some("the-token")
+    );
+    let shown = thread.thread.state.command.as_ref().expect("its command");
+    assert!(!shown.env.contains_key(TOKEN));
+}

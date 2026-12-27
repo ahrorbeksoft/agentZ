@@ -397,6 +397,7 @@ impl Server {
             );
             return;
         }
+        self.leave_dead_connection(thread_id);
         if let Some(thread) = self.threads.get_mut(&thread_id) {
             thread.send_task_notice(text, ThreadCreator::Server, Vec::new());
             self.thread_changed(ConnectionId::Thread(thread_id));

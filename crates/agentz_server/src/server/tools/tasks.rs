@@ -112,6 +112,7 @@ impl Server {
         if self.can_steer_thread(task) {
             self.refuse_steering_into_question(task)?;
         }
+        self.leave_dead_connection(task);
         self.reopen_task(task);
         let delivery = if self.can_steer_thread(task) {
             self.steer_from_agent(task, follow_up.text, follow_up.from)?;

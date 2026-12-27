@@ -95,6 +95,21 @@ script or agent CLI ─► agentz-server call <tool> [json] ─unix socket─►
   mark as they start (`agentz-server start` before it starts the server), so neither they nor the
   user's terminals pass for what the agent that started them left. A handed-off agent's mark goes
   with it, and nothing ends. Windows ends an agent with its job object, which holds everything.
+- **Agents after a network change** (`server/dead_connections.rs`,
+  `Server::leave_dead_connection`, `network/addresses.rs`' `InternetRoute`; t3code #62515): after
+  a change of Wi-Fi network or a VPN going on or off, an idle agent would send the next message
+  over the connection it kept open, and wait minutes. The server notes the machine's internet
+  address as each agent starts (the local address of a UDP socket connected to a documentation
+  address, which sends nothing), and looks again as a message is about to go to an idle agent, the
+  user's, another agent's or a task's result; nothing is polled. The connection counts as dead
+  when that address is gone, or when a tunnel (an interface without a hardware address) took
+  over or ended, not between two network cards that are both up. The agent then reloads
+  (Reload Agent), and the message goes once its session is open again. An agent that would lose
+  something is kept, and waits that once: one with a turn, background work or a terminal's
+  command, one that left anything running since its first message
+  (`AgentThread::left_commands_running`, since ACP v1 doesn't tell of background commands), and
+  one that can't load or resume its session (`AgentThread::resumes_session`). Not on Windows, as in
+  t3code.
 - **Keeping the machine awake** (`keep_awake.rs`, `Server::keep_awake`, Zed's
   `prevent_idle_sleep`): while any of the machine's agents works (a turn that isn't waiting on
   a permission or an answer, a command an agent started, or an agent CLI

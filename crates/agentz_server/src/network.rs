@@ -22,7 +22,7 @@
 //! of the linked agentZ account get in, each with short-lived access ([`account_access`]).
 
 mod account_access;
-mod addresses;
+pub(crate) mod addresses;
 mod announce;
 mod browser_servers;
 mod exit;
