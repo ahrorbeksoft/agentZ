@@ -393,7 +393,9 @@ impl<T: Item> SumTree<T> {
 
     /// A more efficient version of `Cursor::new()` + `Cursor::seek()` + `Cursor::item()`.
     ///
-    /// Only returns the item that exactly has the target match.
+    /// Only returns an item that starts ([`Bias::Right`]) or ends ([`Bias::Left`]) exactly at
+    /// the target, which is when [`Cursor::seek`] returns `true`. Otherwise both returned
+    /// positions are where the seek stopped.
     pub fn find_exact<'a, 'slf, D, Target>(
         &'slf self,
         cx: <T::Summary as Summary>::Context<'a>,
@@ -404,18 +406,16 @@ impl<T: Item> SumTree<T> {
         D: Dimension<'slf, T::Summary>,
         Target: SeekTarget<'slf, T::Summary, D>,
     {
-        let tree_end = D::zero(cx).with_added_summary(self.summary(), cx);
-        let comparison = target.cmp(&tree_end, cx);
-        if comparison == Ordering::Greater || (comparison == Ordering::Equal && bias == Bias::Right)
-        {
-            return (tree_end.clone(), tree_end, None);
-        }
-
-        let mut pos = D::zero(cx);
-        return match Self::find_iterate::<_, _, true>(cx, target, bias, &mut pos, self) {
-            Some((item, end)) => (pos, end, Some(item)),
-            None => (pos.clone(), pos, None),
+        let (start, end, item) = self.find(cx, target, bias);
+        let matched_position = match bias {
+            Bias::Left => &end,
+            Bias::Right => &start,
         };
+        if target.cmp(matched_position, cx) == Ordering::Equal {
+            (start, end, item)
+        } else {
+            (start.clone(), start, None)
+        }
     }
 
     /// A more efficient version of `Cursor::new()` + `Cursor::seek()` + `Cursor::item()`
@@ -437,13 +437,13 @@ impl<T: Item> SumTree<T> {
         }
 
         let mut pos = D::zero(cx);
-        return match Self::find_iterate::<_, _, false>(cx, target, bias, &mut pos, self) {
+        return match Self::find_iterate(cx, target, bias, &mut pos, self) {
             Some((item, end)) => (pos, end, Some(item)),
             None => (pos.clone(), pos, None),
         };
     }
 
-    fn find_iterate<'tree, 'a, D, Target, const EXACT: bool>(
+    fn find_iterate<'tree, 'a, D, Target>(
         cx: <T::Summary as Summary>::Context<'a>,
         target: &Target,
         bias: Bias,
@@ -484,12 +484,8 @@ impl<T: Item> SumTree<T> {
                         child_end.add_summary(item_summary, cx);
 
                         let comparison = target.cmp(&child_end, cx);
-                        let entry_found = if EXACT {
-                            comparison == Ordering::Equal
-                        } else {
-                            comparison == Ordering::Less
-                                || (comparison == Ordering::Equal && bias == Bias::Left)
-                        };
+                        let entry_found = comparison == Ordering::Less
+                            || (comparison == Ordering::Equal && bias == Bias::Left);
                         if entry_found {
                             return Some((item, child_end));
                         }
@@ -1166,6 +1162,11 @@ impl<T: KeyedItem> SumTree<T> {
         removed
     }
 
+    /// Applies `edits` as one batch and returns the items they removed or replaced.
+    ///
+    /// Removals only affect items that were in the tree before the call, so a key that is both
+    /// inserted and removed ends up inserted, whatever the order. If a key is inserted more than
+    /// once, the last item wins.
     pub fn edit(
         &mut self,
         mut edits: Vec<Edit<T>>,
@@ -1176,7 +1177,18 @@ impl<T: KeyedItem> SumTree<T> {
         }
 
         let mut removed = Vec::new();
-        edits.sort_unstable_by_key(|item| item.key());
+        // The sort must be stable so that the last insert of a key can win.
+        edits.sort_by_key(|item| item.key());
+        edits.dedup_by(|later, kept| {
+            if later.key() != kept.key() {
+                return false;
+            }
+            match later {
+                Edit::Insert(_) => mem::swap(later, kept),
+                Edit::Remove(_) => {}
+            }
+            true
+        });
 
         if self.is_empty() {
             *self = Self::from_iter(
@@ -1189,11 +1201,7 @@ impl<T: KeyedItem> SumTree<T> {
             return Vec::new();
         }
 
-        // A repeated key can replace items in more than one leaf, which only the slicing below
-        // handles.
-        if edits.iter().all(|edit| matches!(edit, Edit::Insert(_)))
-            && edits.is_sorted_by(|left, right| left.key() < right.key())
-        {
+        if edits.iter().all(|edit| matches!(edit, Edit::Insert(_))) {
             let items = edits.into_iter().filter_map(|edit| match edit {
                 Edit::Insert(item) => Some(item),
                 Edit::Remove(_) => None,
@@ -1704,6 +1712,8 @@ mod tests {
                         assert_eq!(cursor.next_item(), None);
                     }
 
+                    assert_eq!(cursor.clone().suffix().items(()), reference_items[pos..]);
+
                     if i < 5 {
                         cursor.next();
                         if pos < reference_items.len() {
@@ -1892,6 +1902,20 @@ mod tests {
         assert_eq!(cursor.next_item(), Some(&1));
         assert_eq!(cursor.start().sum, 0);
 
+        // Seeking forward from before the first item starts at the first item.
+        assert_eq!(cursor.clone().suffix().items(()), tree.items(()));
+        assert_eq!(
+            cursor.clone().slice(&Count(2), Bias::Right).items(()),
+            [1, 2]
+        );
+        assert_eq!(
+            cursor.clone().summary::<_, Sum>(&Count(2), Bias::Right),
+            Sum(3)
+        );
+        let mut sought = cursor.clone();
+        assert!(sought.seek_forward(&Count(2), Bias::Right));
+        assert_eq!(sought.item(), Some(&3));
+
         cursor.next();
         assert_eq!(cursor.item(), Some(&1));
         assert_eq!(cursor.prev_item(), None);
@@ -1961,11 +1985,72 @@ mod tests {
         let packed = SumTree::<u8>::from_iter(0..5, ());
         assert_eq!(tree.0.child_summaries(), packed.0.child_summaries());
 
-        // Each insert of a repeated key replaces one item, here in two different leaves.
-        let mut tree = SumTree::from_iter([1u8, 2, 3, 5, 5, 6, 7, 8], ());
-        let removed = tree.edit(vec![Edit::Insert(5), Edit::Insert(5)], ());
-        assert_eq!(removed, vec![5, 5]);
-        assert_eq!(tree.items(()), vec![1, 2, 3, 5, 5, 6, 7, 8]);
+        // Within a batch, an insert takes precedence over removals of its key in either order.
+        for items in [vec![], vec![1u8, 9], vec![1, 5, 9]] {
+            for edits in [
+                vec![Edit::Insert(5), Edit::Insert(5)],
+                vec![Edit::Insert(5), Edit::Remove(5)],
+                vec![Edit::Remove(5), Edit::Insert(5)],
+                vec![Edit::Remove(5), Edit::Insert(5), Edit::Remove(5)],
+            ] {
+                let mut tree = SumTree::from_iter(items.iter().copied(), ());
+                let removed = tree.edit(edits, ());
+                let mut expected = items.clone();
+                expected.retain(|item| *item != 5);
+                expected.push(5);
+                expected.sort();
+                assert_eq!(tree.items(()), expected);
+                assert_eq!(removed.contains(&5), items.contains(&5));
+                assert!(removed.len() <= 1);
+            }
+        }
+    }
+
+    #[test]
+    fn test_find_exact_matches_cursor() {
+        // Items of value 0 have no width in the `Sum` dimension.
+        let tree = SumTree::from_iter([0u8, 3, 0, 5, 1, 0, 0, 2, 7, 1, 1, 0, 4, 0], ());
+        let Sum(total) = tree.extent::<Sum>(());
+        for target in (0..=total + 1).map(Sum) {
+            for bias in [Bias::Left, Bias::Right] {
+                let mut cursor = tree.cursor::<Sum>(());
+                let found = cursor.seek(&target, bias);
+                let start = cursor.start().clone();
+                let expected = match cursor.item() {
+                    Some(item) if found => (start, cursor.end(), Some(item)),
+                    _ => (start.clone(), start, None),
+                };
+                assert_eq!(
+                    tree.find_exact::<Sum, _>((), &target, bias),
+                    expected,
+                    "{target:?} {bias:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_iter_contract() {
+        for len in 0..40u8 {
+            let tree = SumTree::from_iter(0..len, ());
+            for consumed in 0..=len {
+                let mut iter = tree.iter();
+                assert!(iter.by_ref().take(consumed.into()).copied().eq(0..consumed));
+
+                let remaining = usize::from(len - consumed);
+                let (lower, upper) = iter.size_hint();
+                assert!(lower <= remaining);
+                assert!(upper.is_none_or(|upper| upper >= remaining));
+                assert_eq!(iter.last().copied(), (consumed..len).last());
+            }
+
+            let mut iter = tree.iter();
+            assert_eq!(iter.by_ref().count(), len.into());
+            assert_eq!(iter.next(), None);
+            assert_eq!(iter.next(), None);
+            assert_eq!(iter.size_hint(), (0, Some(0)));
+            assert_eq!(iter.last(), None);
+        }
     }
 
     #[test]

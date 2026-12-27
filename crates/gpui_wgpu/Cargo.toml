@@ -58,6 +58,8 @@ gpui = { workspace = true, features = ["bench-support"] }
 image.workspace = true
 # Validate shaders with the same Naga version that wgpu uses at runtime.
 naga = { version = "31.0.1", features = ["wgsl-in"] }
+# The no-op backend tests adapter selection without a GPU or a window.
+wgpu = { workspace = true, features = ["noop"] }
 
 [[bench]]
 name = "layout_line"

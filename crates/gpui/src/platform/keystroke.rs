@@ -191,7 +191,7 @@ impl Keystroke {
             let mut key_str = component.to_string();
 
             if let Some(next) = components.peek() {
-                if next.is_empty() && source.ends_with('-') {
+                if component.is_empty() && next.is_empty() && source.ends_with('-') {
                     key = Some(String::from("-"));
                     break;
                 } else if next.len() > 1 && next.starts_with('>') {
@@ -822,4 +822,29 @@ fn unparse(modifiers: &Modifiers, key: &str, os: OperatingSystem) -> String {
     }
     result.push_str(&key);
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_dash_as_a_key() {
+        for (source, modifiers) in [
+            ("-", Modifiers::none()),
+            ("ctrl--", Modifiers::control()),
+            ("ctrl-shift--", Modifiers::control_shift()),
+        ] {
+            let keystroke = Keystroke::parse(source).unwrap();
+            assert_eq!(keystroke.key, "-", "{source}");
+            assert_eq!(keystroke.modifiers, modifiers, "{source}");
+        }
+    }
+
+    #[test]
+    fn rejects_a_dash_after_the_key() {
+        for source in ["a-", "ctrl-k-", "ctrl-k--", "enter-"] {
+            assert!(Keystroke::parse(source).is_err(), "parsed {source:?}");
+        }
+    }
 }

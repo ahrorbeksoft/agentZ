@@ -7,8 +7,9 @@
 //! Emoji selectors are checked against the Emoji property, not the registered
 //! variation-sequence list. Eligibility does not guarantee browser coverage.
 //! Flags accept two regional indicators, not only assigned country codes. ZWJ
-//! support is limited to person/profession pairs and a small explicit allowlist;
-//! tags are limited to the three subdivision flags. Other sequences stay on Cosmic.
+//! support is limited to families, couples, people with an object or a hair style,
+//! and a small explicit allowlist; tags are limited to the three subdivision flags.
+//! Other sequences stay on Cosmic.
 
 use unicode_properties::{EmojiStatus, GeneralCategory, UnicodeEmoji, UnicodeGeneralCategory};
 use unicode_script::{Script, UnicodeScript};
@@ -119,8 +120,10 @@ fn is_cjk(grapheme: &str) -> bool {
     }
 
     suffix.is_empty()
-        && (matches!(base, '\u{3131}'..='\u{3163}')
-            || "、。〈〉《》「」『』【】〔〕（）［］｛｝，．！？：；・ー々〆".contains(base))
+        && (matches!(base, '\u{3131}'..='\u{3163}'
+            | '\u{ff01}'..='\u{ff5e}'
+            | '\u{ffe0}'..='\u{ffe6}')
+            || "、。〈〉《》「」『』【】〔〕・ー々〆〇〜".contains(base))
 }
 
 fn is_single_modern_trailing_jamo(text: &str) -> bool {
@@ -193,18 +196,30 @@ fn classify_emoji_unit(text: &str) -> Option<bool> {
 }
 
 fn is_supported_zwj_sequence(grapheme: &str) -> bool {
+    if is_family(grapheme) || is_pair_of_people(grapheme) {
+        return true;
+    }
     if matches!(
         grapheme,
-        "👨‍👩‍👧" | "👨‍👩‍👧‍👦"
-            | "👩‍👩‍👧‍👦"
-            | "👨‍👨‍👧‍👦"
-            | "🏳️‍🌈"
-            | "🏳️‍⚧️"
-            | "🏴‍☠️"
-            | "❤️‍🔥"
-            | "❤️‍🩹"
-            | "👁️‍🗨️"
-            | "🐻‍❄️"
+        "🏳\u{fe0f}\u{200d}🌈"
+            | "🏳\u{fe0f}\u{200d}⚧\u{fe0f}"
+            | "🏴\u{200d}☠\u{fe0f}"
+            | "❤\u{fe0f}\u{200d}🔥"
+            | "❤\u{fe0f}\u{200d}🩹"
+            | "👁\u{fe0f}\u{200d}🗨\u{fe0f}"
+            | "🐻\u{200d}❄\u{fe0f}"
+            | "🐕\u{200d}🦺"
+            | "🐈\u{200d}⬛"
+            | "🐦\u{200d}⬛"
+            | "🐦\u{200d}🔥"
+            | "🍋\u{200d}🟩"
+            | "🍄\u{200d}🟫"
+            | "⛓\u{fe0f}\u{200d}💥"
+            | "😮\u{200d}💨"
+            | "😵\u{200d}💫"
+            | "😶\u{200d}🌫\u{fe0f}"
+            | "🙂\u{200d}↔\u{fe0f}"
+            | "🙂\u{200d}↕\u{fe0f}"
     ) {
         return true;
     }
@@ -230,6 +245,56 @@ fn is_supported_zwj_sequence(grapheme: &str) -> bool {
                 | "🔬"
                 | "🚀"
                 | "🚒"
+                | "🍼"
+                | "🎄"
+                | "🦯"
+                | "🦼"
+                | "🦽"
+                | "🦰"
+                | "🦱"
+                | "🦲"
+                | "🦳"
+        )
+}
+
+/// One or two parents and their children, in the order of the emoji that fonts have.
+fn is_family(grapheme: &str) -> bool {
+    let Some((parent, rest)) = grapheme.split_once('\u{200d}') else {
+        return false;
+    };
+    let children = match (parent, rest.split_once('\u{200d}')) {
+        ("👨", Some(("👨" | "👩", children)))
+        | ("👩", Some(("👩", children)))
+        | ("🧑", Some(("🧑", children))) => children,
+        _ => rest,
+    };
+    match parent {
+        "👨" | "👩" => matches!(
+            children,
+            "👦" | "👧" | "👦\u{200d}👦" | "👧\u{200d}👦" | "👧\u{200d}👧"
+        ),
+        "🧑" => matches!(children, "🧒" | "🧒\u{200d}🧒"),
+        _ => false,
+    }
+}
+
+/// A couple, a kiss or people holding hands. Each person can have a skin tone.
+fn is_pair_of_people(grapheme: &str) -> bool {
+    let (Some((first, rest)), Some((_, second))) = (
+        grapheme.split_once('\u{200d}'),
+        grapheme.rsplit_once('\u{200d}'),
+    ) else {
+        return false;
+    };
+    let is_person = |text: &str| {
+        matches!(text.chars().next(), Some('👨' | '👩' | '🧑'))
+            && classify_emoji_unit(text) == Some(true)
+    };
+    is_person(first)
+        && is_person(second)
+        && matches!(
+            rest.strip_suffix(second),
+            Some("❤\u{fe0f}\u{200d}" | "❤\u{fe0f}\u{200d}💋\u{200d}" | "🤝\u{200d}")
         )
 }
 
@@ -470,6 +535,69 @@ mod tests {
     }
 
     #[test]
+    fn joined_people_faces_and_animals_use_the_canvas() {
+        for text in [
+            "👨\u{200d}👩\u{200d}👦",
+            "👨\u{200d}👩\u{200d}👧\u{200d}👧",
+            "👩\u{200d}👩\u{200d}👦\u{200d}👦",
+            "👨\u{200d}👦",
+            "👩\u{200d}👧\u{200d}👦",
+            "🧑\u{200d}🧑\u{200d}🧒",
+            "🧑\u{200d}🧒\u{200d}🧒",
+            "👩\u{200d}❤\u{fe0f}\u{200d}👨",
+            "👨🏻\u{200d}❤\u{fe0f}\u{200d}👨🏿",
+            "👩\u{200d}❤\u{fe0f}\u{200d}💋\u{200d}👩",
+            "🧑🏽\u{200d}❤\u{fe0f}\u{200d}💋\u{200d}🧑🏼",
+            "🧑\u{200d}🤝\u{200d}🧑",
+            "👩🏻\u{200d}🤝\u{200d}👨🏾",
+            "👩\u{200d}🍼",
+            "🧑🏽\u{200d}🎄",
+            "👨\u{200d}🦯",
+            "🧑🏿\u{200d}🦽",
+            "👩\u{200d}🦰",
+            "👨🏼\u{200d}🦱",
+            "🧑\u{200d}🦲",
+            "👩🏾\u{200d}🦳",
+            "😮\u{200d}💨",
+            "😵\u{200d}💫",
+            "😶\u{200d}🌫\u{fe0f}",
+            "🙂\u{200d}↔\u{fe0f}",
+            "🙂\u{200d}↕\u{fe0f}",
+            "🐕\u{200d}🦺",
+            "🐈\u{200d}⬛",
+            "🐦\u{200d}⬛",
+            "🐦\u{200d}🔥",
+            "🍋\u{200d}🟩",
+            "🍄\u{200d}🟫",
+            "⛓\u{fe0f}\u{200d}💥",
+        ] {
+            assert_eq!(
+                classify_canvas_fallback(text),
+                Some(CanvasFallback {
+                    is_emoji: true,
+                    emoji_presentation: true,
+                }),
+                "{text:?}"
+            );
+        }
+        for text in [
+            "👩\u{200d}👨\u{200d}👧",
+            "👦\u{200d}👧",
+            "👨\u{200d}👩",
+            "👨🏻\u{200d}👩\u{200d}👧",
+            "👨\u{200d}👩\u{200d}👧\u{200d}👦\u{200d}👦",
+            "👩\u{200d}❤\u{fe0f}",
+            "👩\u{200d}💋\u{200d}👩",
+            "😀\u{200d}❤\u{fe0f}\u{200d}😀",
+            "👩\u{200d}🤝\u{200d}🤝\u{200d}👩",
+            "🤝\u{200d}🧑",
+            "🐕\u{200d}🐈",
+        ] {
+            assert_eq!(classify_canvas_fallback(text), None, "{text:?}");
+        }
+    }
+
+    #[test]
     fn accepts_only_one_whole_extended_grapheme() {
         for text in [
             "",
@@ -498,5 +626,20 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["か\u{3099}", "👩🏽‍💻", "漢\u{e0100}"]
         );
+    }
+
+    #[test]
+    fn full_width_text_and_cjk_symbols_use_the_canvas() {
+        for grapheme in "二〇二六年ＡＢＣｘｙｚ１２３％＆＋＝～〜￥￦（）！".graphemes(true)
+        {
+            assert_eq!(
+                classify_canvas_fallback(grapheme),
+                Some(CanvasFallback {
+                    is_emoji: false,
+                    emoji_presentation: false,
+                }),
+                "{grapheme:?}"
+            );
+        }
     }
 }
