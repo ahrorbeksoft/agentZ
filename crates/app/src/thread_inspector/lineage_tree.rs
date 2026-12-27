@@ -331,7 +331,7 @@ impl ThreadInspector {
         let hides_waiting = self.folded_subthreads.contains(&id)
             && placed[index + 1..=index + descendants]
                 .iter()
-                .any(|below| below.state.needs_you());
+                .any(|below| below.state.needs_user());
         let thread = self.store.read(cx).thread(id)?;
         let task = thread.task.as_ref()?;
         let ran = state_time(state, thread);

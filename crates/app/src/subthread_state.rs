@@ -118,14 +118,14 @@ impl SubthreadState {
     }
 
     /// Whether it waits for the user, for an answer or a yes.
-    pub(crate) fn needs_you(self) -> bool {
+    pub(crate) fn needs_user(self) -> bool {
         matches!(self, Self::AwaitingInput | Self::PendingApproval)
     }
 
     /// What a row says at its end, its `words` or its time: a time says enough while nothing
     /// is wrong.
     pub(crate) fn row_word(self, words: &'static str, time: Option<String>) -> RowWord {
-        let stands_out = self.needs_you() || self == Self::Failed;
+        let stands_out = self.needs_user() || self == Self::Failed;
         match (self, time) {
             (Self::Working | Self::Completed, Some(time)) => RowWord {
                 text: time.into(),
@@ -239,7 +239,7 @@ impl RenderOnce for SubthreadMark {
 /// 1 completed". Those none stand in are left out. An answer and a yes count together, as needing
 /// the user, which stands out.
 pub(crate) fn render_state_counts(states: &[SubthreadState]) -> impl IntoElement {
-    let needing = states.iter().filter(|state| state.needs_you()).count();
+    let needing = states.iter().filter(|state| state.needs_user()).count();
     let needs_you = match needing {
         1 => "needs you",
         _ => "need you",

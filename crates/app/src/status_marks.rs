@@ -115,7 +115,7 @@ impl CornerMark {
             // It goes on by itself, so it has the dot, in its own color.
             ThreadStatus::Working | ThreadStatus::Waiting => None,
             ThreadStatus::AwaitingInput => Some("icons/marks/awaiting_input.svg"),
-            ThreadStatus::PendingApproval => Some("icons/marks/needs_you.svg"),
+            ThreadStatus::PendingApproval => Some("icons/marks/pending_approval.svg"),
             ThreadStatus::Completed => Some("icons/marks/done.svg"),
             ThreadStatus::Failed(_) => Some("icons/marks/failed.svg"),
         };

@@ -1,7 +1,7 @@
 //! agentZ's own dialog for confirming a destructive action, such as logging out of an agent:
-//! an icon in the danger tint beside the question, what will happen, an optional box, and
-//! Cancel beside a red button. It sits in the shell's modal layer, centered, as t3code's
-//! dialogs do.
+//! an icon in the danger tint, or a warning's in amber, beside the question, what will happen,
+//! an optional box, and Cancel beside a red button. It sits in the shell's modal layer,
+//! centered, as t3code's dialogs do.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -344,7 +344,7 @@ impl ConfirmRequest {
         on_confirm: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
         Self {
-            icon: IconName::Warning,
+            icon: IconName::StatusFailed,
             title: "Couldn't hand over to the new server".into(),
             message: message.into(),
             detail: Some(error.into()),
@@ -481,6 +481,11 @@ impl Render for ConfirmDialog {
             .map(|check| Self::render_check(&check, cx));
         let colors = cx.theme().colors();
         let status = cx.theme().status();
+        // The triangle only warns, and is amber wherever it shows.
+        let (tint, icon_color) = match self.request.icon {
+            IconName::Warning => (status.warning, Color::Warning),
+            _ => (status.error, Color::Error),
+        };
         let sheet = in_sheet(window);
         dialog_surface(DialogFrame::Card, px(380.), window, cx)
             .key_context(KEY_CONTEXT)
@@ -509,11 +514,11 @@ impl Render for ConfirmDialog {
                                     .items_center()
                                     .justify_center()
                                     .rounded(px(8.))
-                                    .bg(status.error.opacity(0.12))
+                                    .bg(tint.opacity(0.12))
                                     .child(
                                         Icon::new(self.request.icon)
                                             .size(IconSize::Medium)
-                                            .color(Color::Error),
+                                            .color(icon_color),
                                     ),
                             )
                             .child(div().min_w_0().map(|title| {

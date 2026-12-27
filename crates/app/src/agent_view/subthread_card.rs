@@ -147,7 +147,7 @@ impl AgentView {
         // One that waits for the user is never behind "Show more".
         let last_waiting = rows
             .iter()
-            .rposition(|row| row.state.needs_you())
+            .rposition(|row| row.state.needs_user())
             .map_or(0, |place| place + 1);
         let shown = self
             .shown_subthreads
@@ -522,7 +522,7 @@ impl AgentView {
             format!("subthread-batch-line-{id}"),
             line,
             line_color,
-            state.needs_you(),
+            state.needs_user(),
             cx,
         );
         let row = h_flex()

@@ -1,6 +1,6 @@
 //! The sidebar drawn as the phone's home screen (`design/mobile-view`, topic 4 C; the mock is
 //! `thread-list-C`): the same threads the desktop's cards show, as flat rows in Needs you,
-//! Running and Recent, behind the phone's own search field. Rows are a wrapper and their
+//! Working and Recent, behind the phone's own search field. Rows are a wrapper and their
 //! content as separate elements, so the row swipe can slide the content sideways while a
 //! revealed action stays put underneath.
 

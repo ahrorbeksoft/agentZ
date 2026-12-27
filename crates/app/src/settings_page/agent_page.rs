@@ -29,7 +29,7 @@ use super::{
 use crate::agent_icons::agent_logo_or;
 use crate::agent_login::{AgentLogin, LoginLayout};
 use crate::confirm_dialog::ConfirmRequest;
-use crate::controls::{ActionButton, ActionStyle, icon_tile, status_badge};
+use crate::controls::{ActionButton, ActionStyle, failed_badge, icon_tile, status_badge};
 use crate::elicitation_card::sync_elicitation_cards;
 use crate::server_client::ServerClient;
 use crate::settings_page::rows::SettingsSelect as _;
@@ -111,12 +111,12 @@ impl SettingsPage {
             .map(|agent| agent.name().clone())
             .unwrap_or_else(|| connection.agent_name().clone());
         let has_accounts = listing.is_some_and(|listing| listing.accounts.is_some());
-        let (badge_label, badge_color) = match panel.agent_state(has_accounts, cx) {
-            AccountState::Connecting => ("Starting…", colors.text_muted),
-            AccountState::Failed => ("Couldn't start", status_colors.error),
-            AccountState::LoggingIn => ("Logging in…", colors.text_accent),
-            AccountState::LoggedIn => ("Logged in", status_colors.success),
-            AccountState::LoggedOut => ("Not logged in", status_colors.warning),
+        let badge = match panel.agent_state(has_accounts, cx) {
+            AccountState::Connecting => status_badge("Starting…", colors.text_muted),
+            AccountState::Failed => failed_badge("Couldn't start", cx),
+            AccountState::LoggingIn => status_badge("Logging in…", colors.text_accent),
+            AccountState::LoggedIn => status_badge("Logged in", status_colors.success),
+            AccountState::LoggedOut => status_badge("Not logged in", status_colors.warning),
         };
         let (version, update_available) = listing
             .and_then(installed_version)
@@ -223,7 +223,7 @@ impl SettingsPage {
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .child(name),
                             )
-                            .child(status_badge(badge_label, badge_color)),
+                            .child(badge),
                     )
                     .child(
                         h_flex()
