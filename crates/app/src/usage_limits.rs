@@ -9,6 +9,7 @@
 pub(crate) mod meter;
 pub(crate) mod model_limits;
 mod popover;
+pub(crate) mod refresh;
 
 pub(crate) use popover::{LimitResetAction, UsagePopover};
 

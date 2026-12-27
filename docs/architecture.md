@@ -2451,9 +2451,10 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   everywhere (`design/consistency`, topic 9; `quick_loading.rs`): an open ring that turns,
   gray, 14 px or 12 in a row of the agent panel, before gray words that end in …
   (`loading_line`, or `loading_ring` alone over a picture). What asks again (Refresh, Retry,
-  Reconnect, Check, Fetch, Restart) has ↻, which turns while its own request runs
-  (`ask_again_button`, and `ask_again_icon` in a button with words); the two arrows are Sync
-  from Project's only. A thread whose agent works
+  Reconnect, Check, Fetch, Restart) has ↻, which turns while its own request runs, not while
+  agentZ reads again by itself, as Changes does every few seconds (`ask_again_button`, and
+  `ask_again_icon` in a button with words); the two arrows are Sync from Project's only. A
+  thread whose agent works
   is drawn at work, with Stop, while its conversation is on its way
   (`AgentView::is_opening_at_work`), not idle or as a new thread.
 - **Long threads** (`agent_view/entries.rs`, `agent_view/conversation.rs`, `thread_entity.rs`; Zed's thread list): the conversation is
@@ -2876,8 +2877,9 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   with a short tooltip beside the panel (an anchored element, as GPUI's own follow the pointer
   over the rows): the pace ("Runs out in 1d 12h") and "Resets in 3d 4h · Mon 10:00". A click opens
   the account's windows (`UsagePopover`) beside the panel, its foot at the row's; its Refresh
-  turns the heading's spinner. The section lists no other accounts (their line was removed on the
-  user's word of December 12, 2026). With no windows it says what it is: "Logged out" (no Log In:
+  turns its own ↻ and the heading's spinner until the read is in (`usage_limits/refresh.rs`).
+  The section lists no other accounts (their line was removed on the user's word of December
+  12, 2026). With no windows it says what it is: "Logged out" (no Log In:
   the user's word), "API key · no limits" and "Not reported" as quiet text; a read that failed as
   "Couldn't read usage" in amber with Retry, its error in the tooltip, the spinner turning till
   the read lands or fails again (the server clears the error while it reads); and the first read

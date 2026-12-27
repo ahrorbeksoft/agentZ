@@ -102,13 +102,17 @@ impl ServerClient {
                 cx.notify();
             }
         } else {
+            // An attempt to connect under way already is the check.
+            self.routes.checking = self.retry_now.is_some() || self.is_connecting();
             self.retry();
+            cx.notify();
         }
     }
 
     /// Whether Check Now is trying the routes: each of them while connected, else to connect.
+    /// Not while a machine that's away is tried again by itself.
     pub fn is_checking_routes(&self) -> bool {
-        self.routes.checking || self.is_connecting()
+        self.routes.checking
     }
 
     /// Reconnect (topic 10 E): closes the connection and connects again from the top of the
@@ -252,6 +256,37 @@ mod tests {
                 .map(|route| route.kind)
                 .collect()
         })
+    }
+
+    /// Check Now's ↻ turns for its own tries: not while a machine that's away is tried again by
+    /// itself, and no longer once its attempt has ended.
+    #[gpui::test]
+    fn check_now_checks_until_its_attempt_ends(cx: &mut TestAppContext) {
+        let client = devbox(cx);
+        let checking =
+            |cx: &mut TestAppContext| client.read_with(cx, |client, _| client.is_checking_routes());
+        let away = MachineStatus::Reconnecting("no route answered".into());
+        client.update(cx, |client, cx| {
+            client.set_status_for_test(MachineStatus::Connecting, cx)
+        });
+        assert!(!checking(cx));
+
+        client.update(cx, |client, cx| client.disconnected(away.clone(), cx));
+        let _retries = client.update(cx, |client, _| client.retry_requests_for_test());
+        client.update(cx, |client, cx| client.check_routes(cx));
+        assert!(checking(cx));
+        client.update(cx, |client, cx| client.disconnected(away.clone(), cx));
+        assert!(!checking(cx));
+
+        // Connected, it tries each route, over a connection that can end meanwhile.
+        let _probes = client.update(cx, |client, _| client.probe_requests_for_test());
+        client.update(cx, |client, cx| {
+            client.set_online_for_test(cx);
+            client.check_routes(cx);
+        });
+        assert!(checking(cx));
+        client.update(cx, |client, cx| client.disconnected(away, cx));
+        assert!(!checking(cx));
     }
 
     /// The tailnet IP a server says it listens at isn't a second Tailscale route beside the

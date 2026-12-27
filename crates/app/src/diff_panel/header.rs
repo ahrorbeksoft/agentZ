@@ -220,8 +220,8 @@ impl DiffPanel {
             .child(ask_again_button(
                 "diff-refresh",
                 "Refresh",
-                self.loading,
-                cx.listener(|this, _, _, cx| this.reload(cx)),
+                self.refreshing,
+                cx.listener(|this, _, _, cx| this.refresh(cx)),
             ))
     }
 

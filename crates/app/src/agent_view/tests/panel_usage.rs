@@ -306,7 +306,7 @@ fn each_state_without_windows_says_what_it_is(cx: &mut TestAppContext) {
 }
 
 /// Past its reset a row says "Resetting" across its bar, with no stale figure; the popover's
-/// Refresh keeps the rows and turns the heading's spinner till the read is in
+/// Refresh keeps the rows and turns its own ↻ and the heading's spinner till the read is in
 /// (`design/usage-panel-2`, topic 7 A).
 #[gpui::test]
 fn past_its_reset_a_row_says_resetting_and_refresh_keeps_it(cx: &mut TestAppContext) {
@@ -337,6 +337,7 @@ fn past_its_reset_a_row_says_resetting_and_refresh_keeps_it(cx: &mut TestAppCont
     });
     click_on("panel-usage-0", cx);
     click_on("usage-gauge-refresh", cx);
+    assert!(cx.debug_bounds("usage-gauge-refreshing").is_some());
     assert!(cx.debug_bounds("panel-usage-spinner").is_some());
     assert!(cx.debug_bounds("panel-usage-0-track").is_some());
     assert!(cx.debug_bounds("panel-usage-reading").is_none());
@@ -353,6 +354,8 @@ fn past_its_reset_a_row_says_resetting_and_refresh_keeps_it(cx: &mut TestAppCont
         client.set_accounts_for_test([(AgentId::new("mock"), accounts)].into(), cx)
     });
     cx.run_until_parked();
+    assert!(cx.debug_bounds("usage-gauge-refreshing").is_none());
+    assert!(cx.debug_bounds("usage-gauge-refresh").is_some());
     assert!(cx.debug_bounds("panel-usage-spinner").is_none());
     assert!(cx.debug_bounds("panel-usage-1-resetting").is_none());
     assert_left(1, 100., cx);
