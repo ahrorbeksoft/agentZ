@@ -4,8 +4,12 @@
 //! `crate::dictation::session` needs to write into this composer. The session owns the
 //! recording, so dictation keeps running when this view leaves the screen.
 
-use gpui::{AnyElement, App, Context, Focusable, KeyBinding, Keystroke, Window, px};
+use gpui::{
+    AnyElement, App, Context, Focusable, KeyBinding, KeyBindingContextPredicate, Keystroke,
+    Modifiers, Window, px,
+};
 use ui::{SpinnerLabel, Tooltip, prelude::*};
+use util::ResultExt as _;
 
 use crate::app_settings::AppSettingsStore;
 use crate::dictation::insertion::Placement;
@@ -28,6 +32,9 @@ gpui::actions!(
     ]
 );
 
+/// The composer's key context while a key held to dictate into it is down.
+pub(super) const KEY_HELD_CONTEXT: &str = "dictation_key_held";
+
 /// Binds the shortcut Settings › Dictation names (t3code's `mod+shift+d` by default), and
 /// binds it again as it changes; the old keys then do nothing in the composer.
 pub(super) fn bind_keys(cx: &mut App) {
@@ -36,6 +43,7 @@ pub(super) fn bind_keys(cx: &mut App) {
     };
     let mut bound = store.read(cx).settings().dictation.shortcut.clone();
     bind_shortcut(None, &bound, cx);
+    bind_send_while_held(Modifiers::function(), cx);
     cx.observe(&store, move |store, cx| {
         let shortcut = store.read(cx).settings().dictation.shortcut.clone();
         if shortcut != bound {
@@ -47,7 +55,7 @@ pub(super) fn bind_keys(cx: &mut App) {
 }
 
 fn bind_shortcut(old: Option<&str>, new: &str, cx: &mut App) {
-    let context = gpui::KeyBindingContextPredicate::parse(KEY_CONTEXT)
+    let context = KeyBindingContextPredicate::parse(KEY_CONTEXT)
         .ok()
         .map(std::rc::Rc::new);
     let mut bindings = Vec::new();
@@ -67,6 +75,43 @@ fn bind_shortcut(old: Option<&str>, new: &str, cx: &mut App) {
         Ok(binding) => bindings.push(binding),
         Err(error) => log::warn!("the dictation shortcut {new:?} isn't a keystroke: {error}"),
     }
+    cx.bind_keys(bindings);
+    if let Ok(shortcut) = Keystroke::parse_with_os(new, cx.platform_info().os) {
+        bind_send_while_held(shortcut.modifiers, cx);
+    }
+}
+
+/// Has the key that sends, Enter or ⌘↵ as Settings says, send while a key with the modifiers
+/// `held` is held to dictate too: they make it another keystroke. Only while it's held, as
+/// ⌘⇧↵ zooms a workspace's pane otherwise.
+fn bind_send_while_held(held: Modifiers, cx: &mut App) {
+    let bindings: Vec<KeyBinding> = [
+        (Modifiers::none(), "!use_modifier_to_send"),
+        (Modifiers::secondary_key(cx), "use_modifier_to_send"),
+    ]
+    .into_iter()
+    .filter_map(|(sends_with, setting)| {
+        let keystroke = Keystroke {
+            modifiers: held | sends_with,
+            key: "enter".into(),
+            key_char: None,
+        };
+        // Within the input, whose own ⇧↵ makes a new line.
+        let context = KeyBindingContextPredicate::parse(&format!(
+            "{KEY_CONTEXT} && {KEY_HELD_CONTEXT} && {setting} > TextInput"
+        ))
+        .log_err()?;
+        KeyBinding::load(
+            &keystroke.unparse(cx.platform_info().os),
+            Box::new(menu::Confirm),
+            Some(std::rc::Rc::new(context)),
+            false,
+            None,
+            cx,
+        )
+        .log_err()
+    })
+    .collect();
     cx.bind_keys(bindings);
 }
 
@@ -208,9 +253,16 @@ impl AgentView {
         }
     }
 
-    /// Send while this composer's dictation is running stops it, leaving its words for the
-    /// next Send; while they're being cleaned up, it sends once they're in. True when the
-    /// dictation took it.
+    /// Whether a key held to dictate into this composer is still down, with which Enter sends
+    /// too ([`bind_send_while_held`]).
+    pub(super) fn is_dictation_key_held(&self, cx: &App) -> bool {
+        let session = DictationSession::global(cx).read(cx);
+        session.takes_send(self.thread_key(cx))
+            && (self.fn_key.is_held() || session.is_shortcut_held())
+    }
+
+    /// Send while this composer's dictation is running stops it, and the message goes once its
+    /// last words are in. True when the dictation took it.
     pub(super) fn send_after_dictation(&mut self, cx: &mut Context<Self>) -> bool {
         DictationSession::send_after_dictation(self.thread_key(cx), cx)
     }

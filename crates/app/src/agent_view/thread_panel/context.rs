@@ -1,10 +1,12 @@
 //! The thread panel's Context row (t3code's context bar), at the foot over the usage: how
 //! much of the agent's context the thread fills, "Context ─── 170k / 1M", in the accent,
-//! amber from 80% and red from 90%, and "Compacting…" while the agent compacts it. With the
-//! agent's own compact command, a click opens a menu that compacts, as the composer's ring
-//! does (compacting on the click itself was too easy to do by accident).
+//! amber from 80% and red from 90%, and "Compacting…" while the agent compacts it. Hovering it
+//! says the percentage, and what the thread has cost where the agent reports that. With the
+//! agent's own compact command, a click opens a menu that compacts (compacting on the click
+//! itself was too easy to do by accident).
 
-use gpui::{Anchor, AnyElement, Context, Pixels, Window, relative};
+use agent_client_protocol::v1::schema as acp;
+use gpui::{Anchor, AnyElement, AnyView, App, Context, Pixels, Window, relative};
 use ui::{ButtonLike, ContextMenu, ContextMenuEntry, PopoverMenu, Tooltip, prelude::*};
 use util::ResultExt as _;
 
@@ -24,6 +26,49 @@ fn context_value(used: u64, size: u64, short: bool) -> String {
         humanize_token_count(used),
         humanize_token_count(size)
     )
+}
+
+/// What the thread has cost, "1.25 USD", as Zed's context ring said it: under a cent with the
+/// digits that keep it from reading as nothing.
+fn cost_value(cost: &acp::Cost) -> String {
+    let precision = if cost.amount > 0. && cost.amount < 0.01 {
+        4
+    } else {
+        2
+    };
+    format!("{:.precision$} {}", cost.amount, cost.currency)
+}
+
+/// "Context: 42% used", over Zed's Cost section for an agent that reports what it spends.
+fn context_tooltip(
+    ratio: f32,
+    cost: Option<&acp::Cost>,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + use<> {
+    let used = SharedString::from(format!("Context: {}% used", (ratio * 100.).round() as u32));
+    let cost = cost.map(|cost| SharedString::from(cost_value(cost)));
+    Tooltip::element(move |_, cx| {
+        v_flex()
+            .child(Label::new(used.clone()))
+            .when_some(cost.clone(), |this, cost| {
+                let selector = cost.clone();
+                this.child(
+                    v_flex()
+                        .debug_selector(move || format!("inspector-context-cost-{selector}"))
+                        .mt_1p5()
+                        .pt_1p5()
+                        .gap_0p5()
+                        .border_t_1()
+                        .border_color(cx.theme().colors().border)
+                        .child(
+                            Label::new("Cost")
+                                .color(Color::Muted)
+                                .size(LabelSize::Small),
+                        )
+                        .child(Label::new(cost)),
+                )
+            })
+            .into_any_element()
+    })
 }
 
 impl AgentView {
@@ -49,7 +94,7 @@ impl AgentView {
             .any(|command| command.name == "compact");
         let ratio = context_ratio(usage.used, usage.size);
         let label = context_value(usage.used, usage.size, shortens_values(rem_size));
-        let tooltip = format!("Context: {}% used", (ratio * 100.).round() as u32);
+        let tooltip = context_tooltip(ratio, thread.cost());
         let cell = || h_flex().h(METER_ROW_HEIGHT).flex_none();
 
         let bar = div()
@@ -120,7 +165,7 @@ impl AgentView {
                         .style(ButtonStyle::Subtle)
                         .height(METER_ROW_HEIGHT.into())
                         .full_width(),
-                    Tooltip::text(tooltip),
+                    tooltip,
                 )
                 .menu(move |window, cx| {
                     let view = view.clone();
@@ -147,7 +192,7 @@ impl AgentView {
                 .w_full()
                 .rounded_lg()
                 .hover(|style| style.bg(rows::row_hover(cx)))
-                .tooltip(Tooltip::text(tooltip))
+                .tooltip(tooltip)
                 .into_any_element()
         };
         Some(

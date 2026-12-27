@@ -2056,9 +2056,18 @@ web), follows
 t3code's composer UX, Dictator's microphone handling and Telegram Android's recognition:
 Telegram's own tinyasr (speech) and tinylid (which language) run in the app, as Telegram's
 `DictationRecognizer` runs them. It comes from Ovoz (`~/projects/dictation`), without what
-works in other apps. Nothing of it runs in the server but clean-up. Enter (Send) while it
-listens stops it and leaves the words in the composer to read, and the next Enter sends them
-(the user's word of December 16, 2026); during clean-up, Enter sends once the words are in.
+works in other apps. Nothing of it runs in the server but clean-up. Enter or a click on Send
+while it runs stops it and sends the message once its last words are in, cleaned up when
+clean-up is on (the user's word of December 26, 2026; `DictationSession::send_after_dictation`),
+whatever "When I finish" says, which is for the other ways to stop: the mic, the shortcut and
+letting a held key go. So the composer has Send while it dictates, enabled though it's still
+empty, in a working thread too (`takes_send`, `agent_view/send_button.rs`). With nothing heard
+only what was typed goes, if anything, as when Send comes before the microphone is on (the Mac's
+helper then ends without a word, `heard_nothing`); a dictation that fails sends nothing; and
+Escape until the last words are in cancels both (during clean-up, it keeps the words as heard,
+unsent). Enter sends with the key held to dictate still down too, though its modifiers make it
+another keystroke (🌐↵, ⌘⇧↵): the composer has the key context `dictation_key_held` meanwhile
+(`bind_send_while_held` in `agent_view/dictation.rs`).
 
 - **Recording** (`dictation.rs` is the source's events, `dictation/helper.rs` the Mac's,
   `dictation/microphone.rs` Linux's and Windows', `dictation/web.rs` the browser's). On macOS, the helper (`crates/app/native/dictation/`,
@@ -2116,7 +2125,7 @@ listens stops it and leaves the words in the composer to read, and the next Ente
   (`agent_view/dictation/fn_key.rs`, the user's ask of December 16, 2026). GPUI reports
   🌐 as a modifiers change; held alone for 300 ms it dictates until it's let go, and a key
   or another modifier before then makes it a shortcut (🌐⌫, 🌐F1). A quick tap then a press
-  within 300 ms goes hands-free, which the next lone tap (or Enter, or the mic) stops. Its
+  within 300 ms goes hands-free, which the next lone tap (or the mic) stops. Its
   switch in Settings › Dictation, "Hold 🌐 (fn) to dictate", is on by default and shown on
   a Mac only. macOS's own "Press 🌐 key to" (`AppleFnUsageType` in `com.apple.HIToolbox`,
   read with `defaults` as the page opens and on coming back from Keyboard settings,
@@ -2489,7 +2498,7 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   settings settle — with no match the launch fails `effort_unavailable` instead of
   prompting at another (`finish_choices`). A sidekick pick, one pairing of a lead to
   another, keeps the session's effort the same way without the strict check
-  (`set_fusion_sidekick`). The context ring's last fill is kept there too,
+  (`set_fusion_sidekick`). The context bar's last fill is kept there too,
   to show while the session loads again.
 - **Lost conversations** (`AgentThread::{session_opened, note_session_login, why_history_lost}`,
   `ThreadState::lost_history`, `Thread::session_login`, `agent_view/notices.rs`'s
@@ -2515,7 +2524,7 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   append_compaction_summary, cancel_compactions, dismiss_notice}`, `ThreadState::notices`,
   `Entry::Compaction`, `Request::DismissNotice`, `agent_view/notices.rs`'s
   `render_session_notices`, `agent_view/messages.rs`'s `render_compaction` and
-  `agent_view/usage.rs`'s `render_context_usage`; Zed's `SessionNotice` and context compaction
+  `agent_view/thread_panel/context.rs`; Zed's `SessionNotice` and context compaction
   entry, [#65414](https://github.com/zed-industries/zed/pull/65414); design round
   `design/session-notices/`): agentZ tells agents it takes ACP's notices and compaction
   updates (`ClientSessionCapabilities::{notices, compaction}`). Each notice is a callout above
@@ -2537,9 +2546,9 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   error, the button opens it in place in a bordered box, the summary rendered like a tool's
   output and the error in red, with a bar at its foot that closes it; opening it stops the
   conversation following the end. When the agent has a `compact` command, a click on the
-  panel's context bar or the composer's context ring opens a menu with Compact Context, which
-  sends `/compact` (a click alone compacted too easily by accident); otherwise they only have
-  their tooltip. `agentz_thread_read` reports compactions with the
+  panel's context bar opens a menu with Compact Context, which
+  sends `/compact` (a click alone compacted too easily by accident); otherwise it only has
+  its tooltip. `agentz_thread_read` reports compactions with the
   activity.
 - **Requests in Bypass permissions** (`AgentThread::{set_approves_in_bypass,
   approval_without_asking,is_bypassing}` in `agent_thread/src/{permissions,modes}.rs`,
@@ -2636,7 +2645,7 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   draws its sections; the view lays them out as blocks (t3code's `ThreadDetailsBlocks.tsx` and
   `threadDetailsItems.ts`, PRs #24865 and #25251): `blocks::PANEL_BLOCKS` lists them, Machine
   and folder, Open in editor, Branch, Commit, Changes, Servers, Terminals, Files, Lineage,
-  Chats, Usage limits and Machine load (the context window is the composer's ring), each with its
+  Chats, Context window, Usage limits and Machine load, each with its
   id (kept in the settings, never renamed), its name and icon (in the menu), its group, whether it
   takes the room left, whether it's a meter (28 px rows, starting in Bottom), whether its first
   row leads with an icon, whether it shows by default, and the `AgentView` method that draws it (a
@@ -2739,8 +2748,10 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   (`agent_view/thread_panel/context.rs`, the "context" block, back on the user's word of December
   16, 2026 after it was dropped for the ring on December 12): "Context ─── 170k / 1M" in the
   meters' columns, its fill in the accent, amber from 80% and red from 90%
-  (`thread_inspector::context_color`, which the ring shares), "Compacting…" in its value while the
-  agent compacts, "Context: 42% used" in its tooltip. Under it the account's usage
+  (`thread_inspector::context_color`), "Compacting…" in its value while the
+  agent compacts, "Context: 42% used" in its tooltip, over Zed's Cost ("1.25 USD") where the agent
+  reports what the thread has cost. It's the only place with the context: the composer's ring went
+  on the user's word of December 26, 2026. Under it the account's usage
   (`agent_view/thread_panel/usage.rs`, `render_panel_usage`, with `usage/meters.rs` and
   `usage/states.rs`; `design/usage-panel`, then `design/usage-panel-2`): a heading that reads as
   the rows' title, starting where their labels do: the thread's account (its color avatar when the
@@ -2787,8 +2798,8 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   and, with several disks or one that isn't the gauge's, each disk (`summarizeHostStorage`). The
   machine's server samples it (`agentz_server/src/machine_load.rs`, t3code's `HostResources.ts`)
   every 5 s only while a client subscribes (`Request::SubscribeMachineLoad`, `Event::MachineLoad`;
-  `server/machine_load_requests.rs`), so it works over SSH too: CPU and memory through `sysinfo`,
-  the gauge's disk with `statvfs` (`statfs` on macOS) on the data folder (where worktrees and
+  `server/machine_load_requests.rs`), so it works over SSH too: CPU and memory through `sysinfo`
+  (macOS's memory aside, below), the gauge's disk with `statvfs` (`statfs` on macOS) on the data folder (where worktrees and
   pastures are), the other local disks from `/proc/self/mountinfo` or `getfsstat` filtered and
   deduplicated as t3code's `parseLinuxMounts` and `parseDarwinMounts`. Its levels are t3code's
   `nextPressureLevels` (`machine_load/pressure.rs`), with hysteresis: memory from Linux PSI or
@@ -2800,8 +2811,11 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   subscribes while held; the rows hold it in their element state while drawn and the window can be
   seen (t3code stops while the document is hidden), and the last sample stays for the next time
   they're drawn (`ServerClient::last_machine_load`) until the connection drops, when the rows hide
-  until a new one. macOS's available memory is `sysinfo`'s (free, inactive and purgeable less
-  compressed pages), not t3code's `vm_stat` sum. A chat has no folder, Open in or git rows. On the
+  until a new one. macOS's memory in use is Activity Monitor's Memory Used, not t3code's `vm_stat`
+  sum: the apps' (internal pages less purgeable ones), wired and compressed memory, read with
+  `host_statistics64` (`machine_load/memory.rs`), with the files' cache counted as available.
+  `sysinfo` takes compressed pages off the free ones, so a Mac with much compressed read as full.
+  Linux's is `MemAvailable`. A chat has no folder, Open in or git rows. On the
   new thread screen the panel has the pickers the strip under the composer had
   (`render_panel_pickers`), drawn as the sent thread's rows (`ChipStyle::PanelRow`; the strip's
   chips are `ChipStyle::Strip`): the machine, the checkout (Local, New Worktree, New Pasture; a
@@ -2831,10 +2845,8 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   corners), a quiet violet-tinted
   `Plan ×` pill only while in Plan mode (1-click exit back to the last non-Plan mode; in
   everyday default modes Mode stays inside the picker), and any other non-mode session
-  settings. The
-  footer's right holds Zed's 16 px context ring (`render_context_usage` in `agent_view/usage.rs`,
-  in the panel's colors: accent, amber from 80%, red from 90%, on a visible track, hidden under half full; hover for tokens and cost),
-  the 30 px circular mic (`render_dictation_control` in `agent_view/dictation.rs`; Dictation
+  settings. The footer's right holds the 30 px circular mic (`render_dictation_control` in
+  `agent_view/dictation.rs`; Dictation
   below), then the 30 px Send / Stop action button. A thread's
   machine, branch and context are in its panel (t3code's compact composer, the user's
   screenshots of December 8, 2026; on the new thread screen its pickers, see Thread panel), so

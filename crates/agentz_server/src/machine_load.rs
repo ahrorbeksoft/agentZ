@@ -1,9 +1,11 @@
 //! Reads how loaded the machine is (t3code's `HostResources`): CPU and memory through
-//! `sysinfo`, the room on agentZ's disk and the machine's other local disks, and the pressure
-//! on each from Linux PSI and macOS's memory pressure level. The server samples it every
-//! 5 seconds while a client subscribes (`server::machine_load_requests`).
+//! `sysinfo` (on macOS the memory in use from the kernel, [`memory`]), the room on agentZ's
+//! disk and the machine's other local disks, and the pressure on each from Linux PSI and
+//! macOS's memory pressure level. The server samples it every 5 seconds while a client
+//! subscribes (`server::machine_load_requests`).
 
 mod disks;
+mod memory;
 mod pressure;
 
 use std::path::{Path, PathBuf};
@@ -51,7 +53,12 @@ impl Sampler {
         self.system
             .refresh_memory_specifics(MemoryRefreshKind::new().with_ram());
         let total_memory_bytes = self.system.total_memory();
-        let available_memory_bytes = self.system.available_memory().min(total_memory_bytes);
+        let available_memory_bytes = memory::used_bytes()
+            .map_or_else(
+                || self.system.available_memory(),
+                |used| total_memory_bytes.saturating_sub(used),
+            )
+            .min(total_memory_bytes);
 
         let gauge = disk_space(&self.storage_dir);
         let mut disks: Vec<MachineDisk> = local_disks(&self.storage_dir)

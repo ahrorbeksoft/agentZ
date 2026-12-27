@@ -1,12 +1,11 @@
-//! The thread's context and account usage: the context gauge, the account's usage gauge, and
-//! the limit reset it offers.
+//! The thread's account usage: the account's usage gauge, and the limit reset it offers.
 
 use std::rc::Rc;
 
 use agentz_protocol::accounts::{AccountId, LimitWindow};
 use agentz_protocol::agents::AgentId;
-use gpui::{Anchor, AnyElement, App, Context, Window};
-use ui::{ButtonLike, ContextMenu, ContextMenuEntry, PopoverMenu, Tooltip, prelude::*};
+use gpui::{Anchor, AnyElement, App, Context};
+use ui::{ButtonLike, PopoverMenu, Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use crate::usage_limits::model_limits::{ModelRef, pool_index, pools};
@@ -14,134 +13,8 @@ use crate::usage_limits::{LOW_PERCENT, LimitResetAction, UsagePopover, shown_win
 
 use super::AgentView;
 use super::composer::control_label;
-use super::format::humanize_token_count;
-
-/// How full the context is before its ring shows: under half full the arc is short and reads
-/// as a loading spinner beside Send.
-const CONTEXT_RING_FROM: f32 = 0.5;
 
 impl AgentView {
-    /// Zed's context ring: how full the agent's context window is, with details on hover.
-    pub(super) fn render_context_usage(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let thread = self.thread.read(cx);
-        let usage = thread.context_usage()?;
-        let ratio = crate::thread_inspector::context_ratio(usage.used, usage.size);
-        if ratio < CONTEXT_RING_FROM {
-            return None;
-        }
-        let percentage = SharedString::from(format!("{}%", (ratio * 100.).round() as u32));
-        let used = SharedString::from(humanize_token_count(usage.used));
-        let size = SharedString::from(humanize_token_count(usage.size));
-        let cost_label: Option<SharedString> = thread.cost().map(|cost| {
-            let precision = if cost.amount > 0. && cost.amount < 0.01 {
-                4
-            } else {
-                2
-            };
-            format!("{:.precision$} {}", cost.amount, cost.currency).into()
-        });
-        let progress_color = crate::thread_inspector::context_color(ratio, cx);
-        let can_compact = thread
-            .available_commands()
-            .iter()
-            .any(|command| command.name == "compact");
-        let menu_header =
-            SharedString::from(format!("Context {percentage} \u{2022} {used} / {size}"));
-        let ring = ui::CircularProgress::new(usage.used as f32, usage.size as f32, px(16.), cx)
-            .stroke_width(px(2.))
-            .bg_color(cx.theme().colors().border)
-            .progress_color(progress_color);
-        let tooltip = move |window: &mut Window, cx: &mut App| {
-            let percentage = percentage.clone();
-            let used = used.clone();
-            let size = size.clone();
-            let cost_label = cost_label.clone();
-            Tooltip::element(move |_, cx| {
-                let separator = Color::Custom(cx.theme().colors().text_disabled.opacity(0.6));
-                v_flex()
-                    .min_w_40()
-                    .child(
-                        Label::new("Context")
-                            .color(Color::Muted)
-                            .size(LabelSize::Small),
-                    )
-                    .child(
-                        h_flex()
-                            .gap_0p5()
-                            .child(Label::new(percentage.clone()))
-                            .child(Label::new("\u{2022}").color(separator).mx_1())
-                            .child(Label::new(used.clone()))
-                            .child(Label::new("/").color(separator))
-                            .child(Label::new(size.clone()).color(Color::Muted)),
-                    )
-                    .when_some(cost_label.clone(), |this, cost_label| {
-                        this.child(
-                            v_flex()
-                                .mt_1p5()
-                                .pt_1p5()
-                                .gap_0p5()
-                                .border_t_1()
-                                .border_color(cx.theme().colors().border)
-                                .child(
-                                    Label::new("Cost")
-                                        .color(Color::Muted)
-                                        .size(LabelSize::Small),
-                                )
-                                .child(Label::new(cost_label)),
-                        )
-                    })
-                    .into_any_element()
-            })(window, cx)
-        };
-        if !can_compact {
-            return Some(
-                h_flex()
-                    .id("context-usage")
-                    .debug_selector(|| "context-usage".into())
-                    .mt_px()
-                    .mr_1()
-                    .child(ring)
-                    .tooltip(tooltip)
-                    .into_any_element(),
-            );
-        }
-        // With the agent's own compact command, the ring opens a menu that sends it.
-        let view = cx.weak_entity();
-        Some(
-            div()
-                .debug_selector(|| "context-usage".into())
-                .mr_1()
-                .child(
-                    PopoverMenu::new("context-usage-menu")
-                        .trigger_with_tooltip(
-                            ButtonLike::new("context-usage")
-                                .style(ButtonStyle::Subtle)
-                                .size(ButtonSize::Compact)
-                                .child(ring),
-                            tooltip,
-                        )
-                        .menu(move |window, cx| {
-                            let view = view.clone();
-                            let menu_header = menu_header.clone();
-                            Some(ContextMenu::build(window, cx, move |menu, _, _| {
-                                menu.header(menu_header).item(
-                                    ContextMenuEntry::new("Compact Context")
-                                        .icon(IconName::Compact)
-                                        .icon_color(Color::Muted)
-                                        .handler(move |_, cx| {
-                                            view.update(cx, |view, cx| view.compact_context(cx))
-                                                .log_err();
-                                        }),
-                                )
-                            }))
-                        })
-                        .anchor(Anchor::BottomRight)
-                        .offset(gpui::point(px(0.), px(-4.))),
-                )
-                .into_any_element(),
-        )
-    }
-
     /// The thread's account's window the composer's gauge shows, as the usage setting says.
     pub(super) fn gauged_window(&self, cx: &App) -> Option<LimitWindow> {
         let agent_id = self.agent_id.clone()?;

@@ -156,8 +156,9 @@ impl Shell {
                 return;
             };
             let typed = (!self.open_threads.contains_key(&thread))
-                .then(|| self.pane_view(thread, cx)?.read(cx).composer_draft(cx))
-                .flatten();
+                .then(|| self.pane_view(thread, cx))
+                .flatten()
+                .and_then(|view| view.update(cx, |view, cx| view.composer_draft(cx)));
             self.change_mode(mode, window, cx);
             self.open_thread(thread, window, cx);
             if let Some(draft) = typed
@@ -175,7 +176,8 @@ impl Shell {
             });
             let typed = thread
                 .filter(|thread| self.pane_view(*thread, cx).is_none())
-                .and_then(|thread| self.agent_view(thread)?.read(cx).composer_draft(cx));
+                .and_then(|thread| self.agent_view(thread))
+                .and_then(|view| view.update(cx, |view, cx| view.composer_draft(cx)));
             self.set_mode(mode, window, cx);
             if let Some(thread) = thread {
                 self.open_in_workspace(thread, typed.map(AfterOpen::Draft), window, cx);

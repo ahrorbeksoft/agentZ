@@ -122,6 +122,8 @@ struct ActiveDictation {
     _recognition: Task<()>,
     capture: Arc<Mutex<Capture>>,
     vocabulary: Arc<Vocabulary>,
+    /// Send was pressed: the message goes once the final words are in.
+    send: bool,
 }
 
 /// The final words, while a CLI cleans them up or after it failed to.
@@ -228,6 +230,13 @@ impl DictationSession {
         self.target_key() == Some(key)
     }
 
+    /// Whether the shortcut's keys are still down since the press that started the dictation.
+    pub fn is_shortcut_held(&self) -> bool {
+        self.shortcut_hold
+            .as_ref()
+            .is_some_and(|hold| !hold.finished)
+    }
+
     /// Whether the failed dictation's audio is kept to be heard again.
     pub fn can_retry(&self) -> bool {
         self.kept.is_some()
@@ -289,6 +298,7 @@ impl DictationSession {
             let Some(hold) = session.shortcut_hold.take() else {
                 return;
             };
+            cx.notify();
             if hold.finished {
                 return;
             }
@@ -433,6 +443,7 @@ impl DictationSession {
             _recognition: recognition,
             capture,
             vocabulary,
+            send: false,
         });
         self.kept = None;
         self.clear_error = None;
@@ -463,6 +474,14 @@ impl DictationSession {
                     self.levels.remove(0);
                 }
             }
+            // Stopped before the microphone was on, the Mac's helper ends without a word
+            // (`Listen.swift`'s `Stop`).
+            SourceEvent::Error {
+                code: ErrorCode::StartFailed,
+                ..
+            } if self.phase == DictationPhase::Finishing && self.listening_since.is_none() => {
+                self.heard_nothing(cx);
+            }
             SourceEvent::Error { code, message } => {
                 self.restore_dictated(cx);
                 dictation::note_permission_error(code, cx);
@@ -491,10 +510,7 @@ impl DictationSession {
                 let (committed, tentative) = vocabulary.apply_parts(&committed, &tentative);
                 self.hear(&committed, &tentative, cx);
             }
-            speech::Update::Done { text, .. } if text.trim().is_empty() => {
-                self.restore_dictated(cx);
-                self.fail(ErrorCode::NoSpeech, "No speech was heard.", cx);
-            }
+            speech::Update::Done { text, .. } if text.trim().is_empty() => self.heard_nothing(cx),
             speech::Update::Done { text, language } => {
                 self.language = Some(language.clone());
                 let text = vocabulary.apply(&text);
@@ -523,22 +539,35 @@ impl DictationSession {
         cx.notify();
     }
 
+    /// The dictation ended with no words: those it guessed come out again. Where Send was
+    /// pressed, what was typed still goes, and an empty composer sends nothing.
+    fn heard_nothing(&mut self, cx: &mut Context<Self>) {
+        let send = self.active.as_ref().is_some_and(|active| active.send);
+        let view = self.target_view();
+        self.restore_dictated(cx);
+        self.fail(ErrorCode::NoSpeech, "No speech was heard.", cx);
+        if send && let Some(view) = view {
+            view.update(cx, |view, cx| view.send_message(cx));
+        }
+    }
+
     /// The final words are in: they're cleaned up when clean-up is on and there are enough of
-    /// them, and sent when asked.
+    /// them, and sent when Send was pressed or the settings say so.
     fn finished(&mut self, text: String, language: String, cx: &mut Context<Self>) {
         let finish = AppSettingsStore::global(cx)
             .read(cx)
             .settings()
             .dictation
             .finish;
-        let send = finish == DictationFinish::Send;
         let view = self.target_view();
         let composer = self.target_composer();
-        let Some((placement, vocabulary)) = self
-            .active
-            .as_ref()
-            .map(|active| (active.placement.clone(), active.vocabulary.clone()))
-        else {
+        let Some((placement, vocabulary, send)) = self.active.as_ref().map(|active| {
+            (
+                active.placement.clone(),
+                active.vocabulary.clone(),
+                active.send || finish == DictationFinish::Send,
+            )
+        }) else {
             return;
         };
         self.end(DictationPhase::Idle, cx);
@@ -703,26 +732,29 @@ impl DictationSession {
         }
     }
 
-    /// Send (Enter) in `key`'s composer while its dictation runs stops it, its words left in
-    /// the composer to read before the next Enter sends them (the user's word of December 16,
-    /// 2026); while they're being cleaned up, it sends once they're in. True when the dictation
-    /// took it.
+    /// Whether Send in `key`'s composer waits for this dictation's words
+    /// ([`Self::send_after_dictation`]): there may be some to send even while the composer is
+    /// still empty.
+    pub fn takes_send(&self, key: ThreadKey) -> bool {
+        self.is_target(key) && (self.is_active() || self.phase == DictationPhase::CleaningUp)
+    }
+
+    /// Send (or Enter) in `key`'s composer while its dictation runs stops it and sends the
+    /// message once its final words are in, cleaned up when clean-up is on (the user's word of
+    /// December 26, 2026; since December 16 it only stopped). True when the dictation took it.
     pub fn send_after_dictation(key: ThreadKey, cx: &mut App) -> bool {
         Self::global(cx).update(cx, |session, cx| {
-            if session.target_key() != Some(key) {
+            if !session.takes_send(key) {
                 return false;
             }
-            if session.is_active() {
-                session.finish_active(cx);
-                return true;
+            if let Some(active) = session.active.as_mut() {
+                active.send = true;
             }
-            if session.phase == DictationPhase::CleaningUp
-                && let Some(cleanup) = session.cleanup.as_mut()
-            {
+            if let Some(cleanup) = session.cleanup.as_mut() {
                 cleanup.send = true;
-                return true;
             }
-            false
+            session.finish_active(cx);
+            true
         })
     }
 

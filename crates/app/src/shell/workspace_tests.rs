@@ -626,3 +626,89 @@ fn threads_are_carried_into_the_panes(cx: &mut TestAppContext) {
     });
     assert!(!organized);
 }
+
+/// A dictation begun in Side goes on in Workspace, where Send sends its message once and leaves
+/// none of its words in the pane's composer, which had those heard until then.
+#[gpui::test]
+fn a_dictation_sent_from_the_other_mode_leaves_no_words(cx: &mut TestAppContext) {
+    use crate::dictation::session::{DictationPhase, DictationSession};
+    use crate::dictation::{self, Support, models};
+
+    let _microphone = dictation::microphone_test_lock()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    cx.executor().allow_parking();
+    let tabs = vec![tab(4, 7, &[PaneContent::Thread(ThreadId(5))])];
+    let (shell, client, cx) = open_workspace(tabs, cx);
+    client.update(cx, |client, _| client.hold_unanswered_for_test());
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let helper = directory.path().join("hearing");
+    std::fs::write(
+        &helper,
+        r#"#!/bin/sh
+echo '{"event":"languages","languages":["en-US"]}'
+echo '{"event":"recording"}'
+echo '{"event":"audio","samples":"AAAAPwAAgL8="}'
+read command
+echo '{"event":"stopped"}'
+"#,
+    )
+    .expect("writing the fake helper");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755))
+            .expect("making it executable");
+    }
+    cx.update(|_, cx| {
+        dictation::set_support_for_test(Support::Available, Some(helper), cx);
+        models::set_recognizer_for_test(std::sync::Arc::new(models::FakeRecognizer), cx);
+    });
+    let until = |cx: &mut VisualTestContext, what: &str, done: &dyn Fn(&App) -> bool| {
+        for _ in 0..500 {
+            cx.run_until_parked();
+            if cx.update(|_, cx| done(cx)) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("never {what}");
+    };
+
+    open(&shell, 5, cx);
+    let in_side = shell
+        .read_with(cx, |shell, _| shell.agent_view(key(5)))
+        .expect("the thread's view");
+    in_side.update(cx, |view, cx| assert!(view.start_dictation(cx)));
+    let heard = vec![agentz_protocol::PromptPart::Text("hello".into())];
+    until(cx, "heard a word", &|cx| {
+        in_side.read(cx).composer_prompt_for_test(cx) == heard
+    });
+
+    switch(&shell, LayoutMode::Workspace, cx);
+    let in_pane = shell
+        .read_with(cx, |shell, cx| shell.pane_view(key(5), cx))
+        .expect("its pane's view");
+    let in_the_pane = |cx: &mut VisualTestContext| {
+        in_pane.read_with(cx, |view, cx| view.composer_prompt_for_test(cx))
+    };
+    assert_eq!(in_the_pane(cx), heard);
+    click("send-message", cx);
+    until(cx, "finished", &|cx| {
+        DictationSession::global(cx).read(cx).phase() == &DictationPhase::Idle
+    });
+    let sent: Vec<_> = client.read_with(cx, |client, _| {
+        client
+            .sent_for_test()
+            .into_iter()
+            .filter_map(|request| match request {
+                Request::Prompt { prompt, .. } | Request::QueueMessage { prompt, .. } => {
+                    Some(prompt)
+                }
+                _ => None,
+            })
+            .collect()
+    });
+    assert_eq!(sent, [agentz_protocol::PromptPart::text("Hello um world.")]);
+    assert_eq!(in_the_pane(cx), []);
+}

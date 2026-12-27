@@ -152,8 +152,11 @@ impl AgentView {
         draft
     }
 
-    /// The composer's message for another view of the thread, once typed in here.
-    pub(crate) fn composer_draft(&self, cx: &App) -> Option<ComposerDraft> {
+    /// The composer's message for another view of the thread made now, once typed in here. The
+    /// two have the same from then on, so what changes in this one after (a dictation's last
+    /// words, or its message sent) goes to the other ([`Self::share_draft`]).
+    pub(crate) fn composer_draft(&mut self, cx: &App) -> Option<ComposerDraft> {
+        self.shared_prompt = self.composer_prompt(cx);
         let draft = self.draft_for(true, None, cx);
         (!draft.prompt.is_empty()).then_some(draft)
     }
