@@ -292,10 +292,15 @@ fn dialogs_keep_their_width_on_desktop(cx: &mut TestAppContext) {
     let rem_size = cx.update(|window, _| window.rem_size());
     let mut shell_window = ShellWindow { shell: &shell, cx };
 
-    // Sign In: rems(32.), centered.
+    // Sign In: rems(32.), in the window's middle as every dialog, not near its top as a picker.
     shell_window.open_sign_in();
     let modal = shell_window.bounds("user-account-modal");
     assert_eq!(modal.size.width, rems(32.).to_pixels(rem_size));
+    let middle = modal.center();
+    assert!(
+        (middle.x - px(600.)).abs() <= px(1.) && (middle.y - px(400.)).abs() <= px(1.),
+        "Sign In's middle is at {middle:?}"
+    );
     assert!(shell_window.cx.debug_bounds("modal-sheet").is_none());
     shell_window.dismiss();
 

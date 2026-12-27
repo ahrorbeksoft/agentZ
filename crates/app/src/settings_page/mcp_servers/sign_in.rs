@@ -410,6 +410,7 @@ impl SettingsPage {
             detail: None,
             confirm_label: "Log Out".into(),
             cancel_label: "Cancel".into(),
+            is_destructive: true,
             on_confirm: Rc::new(move |_, cx| {
                 page.update(cx, |page, cx| page.save_mcp_server_form(cx))
                     .log_err();

@@ -562,8 +562,9 @@ impl Render for UserAccountModal {
                     .child(if sheet {
                         // The toggle goes on its own row: beside the title it pushed it
                         // off the sheet.
-                        dialog_heading(title, subtitle, window, cx)
+                        v_flex()
                             .gap_2()
+                            .child(dialog_heading(title, subtitle, window, cx))
                             .children(mode_toggle)
                     } else {
                         v_flex()

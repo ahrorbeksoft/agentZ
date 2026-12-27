@@ -769,6 +769,7 @@ impl SettingsPage {
             confirm_label: verb.into(),
             check: None,
             cancel_label: "Cancel".into(),
+            is_destructive: true,
             on_confirm: Rc::new(move |window, cx| {
                 registry.update(cx, |registry, cx| {
                     if is_custom {

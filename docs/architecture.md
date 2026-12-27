@@ -862,11 +862,13 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
 - **One look for every dialog** (`dialog_layout.rs`; `design/consistency`, topic 12): Add
   Account's frame (`DialogFrame::Card`: 12 px corners, a soft shadow), a `dialog_body` with a
   15 px semibold title and the line under it (`dialog_heading`), 28 px text boxes with a focus
-  ring (`dialog_field`), and the confirms' foot (`dialog_footer`): a line over a faint fill, a
-  note at the left if there is one and the buttons at the right, 28 px tall. Cancel and Back are
-  plain, the main button is tinted with the accent, or red where it deletes or stops something
-  (`FooterRole`). In a sheet the same parts draw at touch size. The pickers (Go To, New Thread,
-  Add Project, worktrees, the command palette, shortcuts) keep Zed's frame.
+  ring (`dialog_input`, `dialog_field` with its label), and the confirms' foot
+  (`dialog_footer`): a line over a faint fill, a note at the left if there is one and the
+  buttons at the right, 28 px tall. Cancel and Back are plain, the main button is tinted with
+  the accent, or red where it deletes or stops something (`FooterRole`; a confirm says which
+  with `ConfirmRequest::is_destructive`, in its icon too). In a sheet the same parts draw at
+  touch size. The pickers (Go To, New Thread, Add Project, worktrees, the command palette,
+  shortcuts) keep Zed's frame.
 - **Phone pages and gestures** (`responsive.rs`, `shell/mobile_header.rs`, `shell/mobile_thread_header.rs`,
   `shell/mobile_pages.rs`,
   `shell/mobile_home.rs`, `sidebar/phone_home.rs`, `sidebar/phone_gestures.rs`, `touch_pan.rs`,

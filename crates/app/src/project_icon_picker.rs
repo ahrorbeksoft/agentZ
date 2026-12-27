@@ -21,10 +21,10 @@ use ui::{
 use unicode_properties::UnicodeEmoji as _;
 use unicode_segmentation::UnicodeSegmentation as _;
 
-use crate::controls::{field_label, key_hint, text_field};
+use crate::controls::{field_label, key_hint};
 use crate::dialog_layout::{
-    DialogFrame, FooterRole, dialog_body, dialog_footer, dialog_heading, dialog_surface,
-    footer_button,
+    DialogFrame, FooterRole, dialog_body, dialog_footer, dialog_heading, dialog_input,
+    dialog_surface, footer_button,
 };
 use crate::project_info::{
     MONOGRAM_COLORS, automatic_monogram, monogram_swatch, monogram_text, named_color,
@@ -480,7 +480,7 @@ impl ProjectIconPicker {
             .collect();
         v_flex()
             .gap_2()
-            .child(text_field(&self.search, false, window, cx))
+            .child(dialog_input(&self.search, false, window, cx))
             .when(icons.is_empty(), |this| {
                 this.child(
                     h_flex().justify_center().py_8().child(
@@ -536,7 +536,7 @@ impl ProjectIconPicker {
                 v_flex()
                     .gap_2()
                     .child(field_label("Or paste any emoji"))
-                    .child(text_field(&self.custom_emoji, false, window, cx)),
+                    .child(dialog_input(&self.custom_emoji, false, window, cx)),
             )
     }
 
@@ -563,7 +563,7 @@ impl ProjectIconPicker {
                     .child(
                         div()
                             .debug_selector(|| "project-monogram-letters".into())
-                            .child(text_field(&self.letters, is_invalid, window, cx)),
+                            .child(dialog_input(&self.letters, is_invalid, window, cx)),
                     )
                     .child(
                         Label::new("One or two letters or numbers.")

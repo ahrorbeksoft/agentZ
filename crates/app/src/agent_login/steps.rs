@@ -6,6 +6,7 @@ use std::rc::Rc;
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::thread::{LoginInput, login_code, login_input};
 use gpui::{AnyElement, App, Context, Entity, SharedString, Window, div};
+use text_input::TextInput;
 use ui::{CopyButton, Tooltip, prelude::*};
 
 use super::layouts::render_method_heading;
@@ -16,6 +17,7 @@ use super::{
 use crate::controls::{
     ActionButton, ActionStyle, code_boxes, field_label, link_host, spinner, text_field,
 };
+use crate::dialog_layout::{dialog_input, in_sheet};
 use crate::terminal_view::TerminalView;
 
 impl AgentLogin {
@@ -230,6 +232,35 @@ impl AgentLogin {
         )
     }
 
+    /// A step's text field: a dialog's own, a touch tall in its sheet, or a card's.
+    pub(super) fn login_field(
+        &self,
+        input: &Entity<TextInput>,
+        is_invalid: bool,
+        window: &Window,
+        cx: &App,
+    ) -> gpui::Div {
+        if self.layout == LoginLayout::Dialog {
+            dialog_input(input, is_invalid, window, cx)
+        } else {
+            text_field(input, is_invalid, window, cx)
+        }
+    }
+
+    /// [`Self::login_field`] for what's pasted: keys and addresses, in the code font.
+    fn credential_field(
+        &self,
+        input: &Entity<TextInput>,
+        is_invalid: bool,
+        window: &Window,
+        cx: &App,
+    ) -> gpui::Div {
+        let keeps_size = self.layout == LoginLayout::Dialog && in_sheet(window);
+        self.login_field(input, is_invalid, window, cx)
+            .font_buffer(cx)
+            .when(!keeps_size, |field| field.text_size(rems_from_px(12_f32)))
+    }
+
     /// The API key, or the gateway's address and headers, as the method asks.
     fn render_entry_fields(
         &self,
@@ -250,9 +281,7 @@ impl AgentLogin {
                     .gap_1p5()
                     .child(field_label("API key"))
                     .child(
-                        text_field(&self.api_key, has_error, window, cx)
-                            .font_buffer(cx)
-                            .text_size(rems_from_px(12_f32))
+                        self.credential_field(&self.api_key, has_error, window, cx)
                             .pr_1()
                             .child(
                                 IconButton::new(
@@ -294,11 +323,7 @@ impl AgentLogin {
                     v_flex()
                         .gap_1p5()
                         .child(field_label("Base URL"))
-                        .child(
-                            text_field(&self.base_url, has_error, window, cx)
-                                .font_buffer(cx)
-                                .text_size(rems_from_px(12_f32)),
-                        )
+                        .child(self.credential_field(&self.base_url, has_error, window, cx))
                         .children(error),
                 )
                 .child(
@@ -309,17 +334,14 @@ impl AgentLogin {
                             h_flex()
                                 .gap_2()
                                 .child(
-                                    div().w(px(132.)).flex_none().child(
-                                        text_field(&row.name, false, window, cx)
-                                            .font_buffer(cx)
-                                            .text_size(rems_from_px(12_f32)),
-                                    ),
+                                    div()
+                                        .w(px(132.))
+                                        .flex_none()
+                                        .child(self.credential_field(&row.name, false, window, cx)),
                                 )
                                 .child(
                                     div().flex_1().min_w_0().child(
-                                        text_field(&row.value, false, window, cx)
-                                            .font_buffer(cx)
-                                            .text_size(rems_from_px(12_f32)),
+                                        self.credential_field(&row.value, false, window, cx),
                                     ),
                                 )
                                 .child(

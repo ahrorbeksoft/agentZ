@@ -383,7 +383,7 @@ impl Render for AddFromGitHubDialog {
                     .child(dialog_title("Add skills from GitHub", window, cx))
                     .child(field_label("Repository"))
                     .child(
-                        dialog_input(&self.repository, window, cx)
+                        dialog_input(&self.repository, false, window, cx)
                             .debug_selector(|| "github-repo-field".into()),
                     )
                     .child(

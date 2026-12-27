@@ -59,9 +59,10 @@ impl Shell {
         }
         let overlay = self.overlay.as_ref()?;
         let (phone, is_centered) = match overlay.kind {
-            OverlayKind::UserAccount => (PhoneDialog::BottomSheet, false),
-            OverlayKind::SaveLayout | OverlayKind::CustomSnooze => (PhoneDialog::BottomSheet, true),
-            OverlayKind::GitHubSkills => (PhoneDialog::BottomSheet, false),
+            OverlayKind::UserAccount
+            | OverlayKind::GitHubSkills
+            | OverlayKind::SaveLayout
+            | OverlayKind::CustomSnooze => (PhoneDialog::BottomSheet, true),
             OverlayKind::ProjectIcon | OverlayKind::UpdateDialog => (PhoneDialog::Card, true),
             OverlayKind::ProjectIconFile
             | OverlayKind::ShortcutSheet

@@ -194,6 +194,28 @@ fn a_failed_save_says_so(cx: &mut TestAppContext) {
     assert_eq!(text(|dialog| dialog.value.clone(), &mut opened), "");
 }
 
+/// In a phone's sheet its boxes are a touch tall, as every dialog's there, with Show in the
+/// value's.
+#[gpui::test]
+fn its_boxes_are_a_touch_tall_on_a_phone(cx: &mut TestAppContext) {
+    let opened = open(&[], Ok(PathBuf::from(FILE)), cx);
+    let cx = opened.cx;
+    cx.simulate_window_resize(
+        cx.window_handle(),
+        gpui::size(gpui::px(390.), gpui::px(844.)),
+    );
+    cx.run_until_parked();
+    let mut bounds = |selector| cx.debug_bounds(selector).expect("drawn");
+    let value = bounds("add-secret-value");
+    let touch = crate::responsive::TOUCH_TARGET_MIN;
+    assert_eq!(
+        (value.size.height, bounds("add-secret-name").size.height),
+        (touch, touch)
+    );
+    let reveal = bounds("add-secret-reveal");
+    assert!(value.contains(&reveal.origin) && value.contains(&reveal.bottom_right()));
+}
+
 #[test]
 fn a_secrets_link_draws_as_its_chip() {
     let uri = agentz_protocol::secret_uri("OPENAI_API_KEY", std::path::Path::new(FILE));
