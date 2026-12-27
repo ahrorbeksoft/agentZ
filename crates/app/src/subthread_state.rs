@@ -1,24 +1,19 @@
-//! How a subthread stands, wherever it shows (`design/small-and-wide`, topic 11 A): one mark for
-//! the conversation, the agent panel's list and its tabs. A ring turns round
-//! the agent's logo while it works; when it needs the user or has ended, a small sign sits at
-//! the corner, and only needing the user and failing keep a colored ring. An agent's own
-//! subagents have the same mark (topic 40 A).
+//! How a subthread stands, wherever it shows (`design/small-and-wide`, topic 11 A;
+//! `design/december-26`, topic 13 A): one mark for the conversation, the agent panel's list and
+//! its tabs, the agent's logo with a dot at its corner while it works, and a small sign there
+//! when it needs the user or has ended (`status_marks.rs`). An agent's own subagents have the
+//! same mark (topic 40 A of the first).
 
 use std::time::Duration;
 
-use gpui::{App, Hsla, TimedTransformation, Transformation, px, svg};
+use gpui::{App, Hsla};
 use projects::TaskEnd;
 use ui::prelude::*;
 
 use crate::machines::{Machines, ThreadKey};
 use crate::project_store::{ProjectStore, ThreadStatus};
+use crate::status_marks::CornerMark;
 use crate::subthread_rows::subthread_ran;
-
-/// One turn of the ring.
-const RING_PERIOD: Duration = Duration::from_millis(1400);
-/// The ring moves about 1.5 px a frame at this rate, which reads as smooth, and ten of them
-/// present no more often than one.
-const RING_MAX_FPS: f32 = 30.;
 
 /// How a subthread stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,7 +90,7 @@ impl SubthreadState {
 
     pub(crate) fn color(self) -> Color {
         match self {
-            Self::Working => Color::Accent,
+            Self::Working => Color::Info,
             Self::NeedsYou => Color::Warning,
             Self::Done => Color::Success,
             Self::Failed => Color::Error,
@@ -174,15 +169,12 @@ pub(crate) fn state_time(state: SubthreadState, thread: &projects::Thread) -> Op
     subthread_ran(thread, crate::clock::now())
 }
 
-/// The mark: the agent's logo in the state's ring, with its sign at the corner.
+/// The agent's logo with its state's mark at the corner.
 #[derive(IntoElement)]
 pub(crate) struct SubthreadMark {
     state: SubthreadState,
     logo: Icon,
-    /// What the sign is cut out of: the color behind the mark.
-    background: Hsla,
-    /// The color behind it while the pointer is on its row, by the row's group.
-    hovered: Option<(SharedString, Hsla)>,
+    mark: CornerMark,
 }
 
 impl SubthreadMark {
@@ -190,101 +182,39 @@ impl SubthreadMark {
         Self {
             state,
             logo,
-            background,
-            hovered: None,
+            mark: CornerMark::of_subthread(state, background),
         }
     }
 
     /// Its row, a `group`, is drawn over with `hover` while the pointer is on it.
     pub(crate) fn hovered(mut self, group: SharedString, hover: Hsla) -> Self {
-        self.hovered = Some((group, self.background.blend(hover)));
+        self.mark = self.mark.hovered(group, hover);
         self
     }
 }
 
 impl RenderOnce for SubthreadMark {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let state = self.state;
-        let color = state.color().color(cx);
-        // Zed's icons take their color at paint, so a ring is one sprite and turns without its
-        // view drawing again; out of view it isn't painted, and nothing turns.
-        let ring = |file: &'static str, color: Hsla| {
-            svg()
-                .path(file)
-                .absolute()
-                .inset_0()
-                .size_full()
-                .text_color(color)
-        };
-        let still = "icons/subthreads/ring.svg";
-        let rings = match state {
-            SubthreadState::Working => vec![
-                ring(still, color.opacity(0.25)),
-                ring("icons/subthreads/ring_arc.svg", color).with_timed_transformation(
-                    TimedTransformation::rotation(RING_PERIOD, Transformation::default())
-                        .with_max_fps(RING_MAX_FPS),
-                ),
-            ],
-            SubthreadState::NeedsYou | SubthreadState::Failed => vec![ring(still, color)],
-            SubthreadState::Done | SubthreadState::Stopped => Vec::new(),
-        };
-        let sign = match state {
-            SubthreadState::Working => None,
-            SubthreadState::NeedsYou => Some("icons/subthreads/sign_needs_you.svg"),
-            SubthreadState::Done => Some("icons/subthreads/sign_done.svg"),
-            SubthreadState::Failed => Some("icons/subthreads/sign_failed.svg"),
-            SubthreadState::Stopped => Some("icons/subthreads/sign_stopped.svg"),
-        };
-        let logo_size = if rings.is_empty() { 15_f32 } else { 12_f32 };
-        let is_faded = state == SubthreadState::Stopped;
+        let logo = self.logo.size(IconSize::Medium);
         div()
             .debug_selector(move || format!("subthread-mark-{state:?}"))
-            .relative()
             .flex_none()
             .flex()
             .items_center()
             .justify_center()
             .size(rems_from_px(22_f32))
-            .children(rings)
             .child(
                 div()
-                    .when(is_faded, |logo| logo.opacity(0.5))
-                    .child(self.logo.size(IconSize::Custom(rems_from_px(logo_size)))),
-            )
-            .children(sign.map(|sign| {
-                div()
-                    .absolute()
-                    .right(px(-3.5))
-                    .bottom(px(-3.5))
-                    .size(rems_from_px(14_f32))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    // The cut-out round it, in the color behind the mark.
-                    .bg(self.background)
-                    .when_some(self.hovered, |sign, (group, background)| {
-                        sign.group_hover(group, move |style| style.bg(background))
-                    })
+                    .relative()
+                    .flex_none()
                     .child(
                         div()
-                            .size(rems_from_px(11_f32))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded_full()
-                            .bg(color)
-                            .child(
-                                svg()
-                                    .path(sign)
-                                    .size(rems_from_px(7_f32))
-                                    .flex_none()
-                                    // Dark on a dark theme's light colors, light on a light
-                                    // theme's dark ones.
-                                    .text_color(cx.theme().colors().editor_background.alpha(1.)),
-                            ),
+                            .when(state == SubthreadState::Stopped, |logo| logo.opacity(0.5))
+                            .child(logo),
                     )
-            }))
+                    .child(self.mark),
+            )
     }
 }
 
@@ -320,51 +250,4 @@ pub(crate) fn render_state_counts(counts: &[(usize, SubthreadState)]) -> impl In
             );
     }
     line
-}
-
-#[cfg(test)]
-mod tests {
-    use std::cell::Cell;
-    use std::rc::Rc;
-
-    use gpui::{TestAppContext, size};
-
-    use super::*;
-
-    struct Rows {
-        renders: Rc<Cell<usize>>,
-    }
-
-    impl Render for Rows {
-        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            self.renders.set(self.renders.get() + 1);
-            let background = cx.theme().colors().editor_background;
-            v_flex().children((0..10).map(|_| {
-                SubthreadMark::new(
-                    SubthreadState::Working,
-                    Icon::new(IconName::Terminal),
-                    background,
-                )
-            }))
-        }
-    }
-
-    /// Ten subthreads at work turn their rings with no render: the window presents its last
-    /// frame again.
-    #[gpui::test]
-    fn ten_rings_turn_without_rendering_their_view_again(cx: &mut TestAppContext) {
-        cx.update(crate::init_for_test);
-        let renders = Rc::new(Cell::new(0));
-        cx.open_window(size(px(100.), px(300.)), {
-            let renders = renders.clone();
-            move |_, _| Rows { renders }
-        });
-        cx.run_until_parked();
-        let before = renders.get();
-        for _ in 0..100 {
-            cx.executor().advance_clock(Duration::from_millis(10));
-            cx.run_until_parked();
-        }
-        assert_eq!(renders.get(), before, "a ring rendered its view again");
-    }
 }

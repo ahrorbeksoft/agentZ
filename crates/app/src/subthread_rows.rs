@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime};
 
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::thread::Entry;
-use gpui::{App, ClickEvent, Entity, px};
+use gpui::{App, ClickEvent, Entity};
 use projects::ThreadId;
 use ui::prelude::*;
 
@@ -14,6 +14,7 @@ use crate::agent_icons::agent_logo_or;
 use crate::machines::Machines;
 use crate::markdown_text::markdown_text;
 use crate::server_client::ServerClient;
+use crate::status_marks::CornerMark;
 
 /// The latest line of a subthread at work, t3code's `subagentCardPreview` of its progress:
 /// the last line of its agent's latest message, or the title of the step it's on, whichever
@@ -76,27 +77,15 @@ pub(crate) fn thread_agent_icon(thread: &projects::Thread, cx: &App) -> Icon {
     }
 }
 
-/// t3code's subagent avatar: the agent's logo, with the accent's dot at its corner while it
-/// runs.
+/// t3code's subagent avatar: an icon, with the dot of work at its corner while it runs.
 pub(crate) fn render_agent_avatar(icon: Icon, is_running: bool, size: IconSize, cx: &App) -> Div {
-    let colors = cx.theme().colors();
     div()
         .relative()
         .flex_none()
         .size(size.rems())
         .child(icon.size(size))
         .when(is_running, |avatar| {
-            avatar.child(
-                div()
-                    .absolute()
-                    .right(px(-3.))
-                    .bottom(px(-3.))
-                    .size(px(8.))
-                    .rounded_full()
-                    .border_2()
-                    .border_color(colors.panel_background)
-                    .bg(colors.text_accent),
-            )
+            avatar.child(CornerMark::working(cx.theme().colors().panel_background))
         })
 }
 

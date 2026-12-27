@@ -4,8 +4,8 @@
 
 use agentz_protocol::layout::{Direction, NavDirection, Node};
 use gpui::{
-    AnyElement, App, ClickEvent, Context, DragMoveEvent, ElementId, Entity, Hsla, MouseButton,
-    Window, anchored, deferred,
+    AnyElement, App, ClickEvent, Context, DragMoveEvent, ElementId, Entity, MouseButton, Window,
+    anchored, deferred,
 };
 use ui::{ContextMenu, ContextMenuEntry, PopoverMenu, Tooltip, prelude::*};
 use web_time::Instant;
@@ -17,7 +17,6 @@ use crate::file_viewer::file_name;
 use crate::machines::ThreadKey;
 use crate::panel_layouts::MIN_TABBED_PANEL_WIDTH;
 use crate::project_store::ThreadStatus;
-use crate::sidebar::status_color;
 use crate::subthread_rows::thread_agent_icon;
 use crate::subthread_state::SubthreadState;
 use crate::tab_line::{LineTab, TabLine};
@@ -46,8 +45,8 @@ impl Render for DraggedPanelDivider {
 /// What a tab says.
 pub(in crate::shell) struct TabLabel {
     pub(in crate::shell) icon: Icon,
-    /// A thread's state, or a running terminal's, as the dot at the icon's corner.
-    state: Option<Hsla>,
+    /// A thread's state, or a running terminal's, as the mark at the icon's corner.
+    state: Option<ThreadStatus>,
     /// How a subthread stands, whose mark takes the icon's place and says its state.
     subthread: Option<SubthreadState>,
     pub(in crate::shell) title: SharedString,
@@ -397,7 +396,7 @@ impl Shell {
                     icon: Icon::new(IconName::Terminal),
                     state: drawer
                         .is_active_running(cx)
-                        .then(|| status_color(ThreadStatus::Working).color(cx)),
+                        .then_some(ThreadStatus::Working),
                     subthread: None,
                     title: drawer.active_name(cx),
                 };
@@ -436,9 +435,7 @@ impl Shell {
                 Some(thread) => thread_agent_icon(thread, cx),
                 None => Icon::new(IconName::Bot),
             },
-            state: self
-                .panel_thread_status(key, cx)
-                .map(|status| status_color(status).color(cx)),
+            state: self.panel_thread_status(key, cx),
             subthread,
             title: thread
                 .map(|thread| SharedString::from(thread.title))

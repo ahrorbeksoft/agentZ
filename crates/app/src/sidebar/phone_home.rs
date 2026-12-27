@@ -9,15 +9,16 @@ use gpui::{
     Window, ease_out_quint,
 };
 use projects::Thread;
+use ui::prelude::*;
 use ui::rems_from_px;
-use ui::{CommonAnimationExt as _, prelude::*};
 
-use super::parts::{format_relative_time, status_color, thread_agent_icon};
+use super::parts::{format_relative_time, thread_agent_icon};
 use super::{AWAITING_INPUT_COLOR, SEARCH_KEY_CONTEXT, Sidebar, SidebarEvent, thread_element_id};
 use crate::NewThread;
 use crate::machines::{MachineId, Machines, ThreadKey};
 use crate::project_store::ThreadStatus;
 use crate::responsive::{SafeAreaInsets, TOUCH_TARGET_MIN};
+use crate::status_marks::{CornerMark, render_status_icon};
 use crate::touch_pan::long_press_layer;
 
 /// What a row needs beyond the thread itself, gathered once so the row draws the same whether
@@ -442,18 +443,9 @@ impl Sidebar {
         let tile = {
             let icon = thread_agent_icon(machine, thread, Color::Default, cx)
                 .size(ui::IconSize::Custom(rems_from_px(17_f32)));
-            let status_dot = row.status.map(|status| {
-                div()
-                    .absolute()
-                    .right(px(-2.))
-                    .bottom(px(-2.))
-                    .size(px(9.))
-                    .rounded_full()
-                    .border_2()
-                    .border_color(colors.panel_background)
-                    .bg(status_color(status).color(cx))
-                    .into_any_element()
-            });
+            let mark = row
+                .status
+                .map(|status| CornerMark::of_thread(status, colors.panel_background));
             div()
                 .relative()
                 .flex_none()
@@ -467,7 +459,7 @@ impl Sidebar {
                         .justify_center()
                         .child(icon),
                 )
-                .children(status_dot)
+                .children(mark)
         };
 
         // The right end of the title line says what the thread needs; a thread at rest shows
@@ -481,11 +473,7 @@ impl Sidebar {
                 .size(LabelSize::Custom(rems_from_px(11_f32)))
                 .color(AWAITING_INPUT_COLOR)
                 .into_any_element(),
-            Some(ThreadStatus::Working) => Icon::new(IconName::LoadCircle)
-                .size(ui::IconSize::Custom(rems_from_px(12_f32)))
-                .color(Color::Info)
-                .with_rotate_animation(2)
-                .into_any_element(),
+            Some(status @ ThreadStatus::Working) => render_status_icon(status).into_any_element(),
             Some(ThreadStatus::Waiting) => Label::new("waiting")
                 .size(LabelSize::Custom(rems_from_px(11_f32)))
                 .color(Color::Muted)

@@ -13,6 +13,7 @@ use crate::agent_icons::AgentLogo;
 use crate::agent_view::confirm_delete_thread;
 use crate::project_store::ThreadStatus;
 use crate::sidebar::{DETAILS_DELAY, details_card};
+use crate::status_marks::CornerMark;
 use crate::subthread_rows::wants_other_place;
 use crate::subthread_state::SubthreadState;
 
@@ -68,11 +69,13 @@ impl ThreadInspector {
             .and_then(|thread| thread.parent())
             .and_then(|parent| store.thread(parent))
             .map(|parent| {
-                let state = thread_state(project_store.thread_status(parent.id));
+                let status = project_store.thread_status(parent.id);
+                let state = thread_state(status);
                 LineageRow {
                     id: parent.id,
                     kind: LineageKind::Parent { is_subchat },
                     title: parent.title.clone().into(),
+                    status,
                     state,
                     trailing: Some(state_label(state, parent).into()),
                 }
@@ -82,11 +85,13 @@ impl ThreadInspector {
         let mut chats: Vec<LineageRow> = store
             .subchats(self.thread_id)
             .map(|subchat| {
-                let state = thread_state(project_store.thread_status(subchat.id));
+                let status = project_store.thread_status(subchat.id);
+                let state = thread_state(status);
                 LineageRow {
                     id: subchat.id,
                     kind: LineageKind::Subchat,
                     title: subchat.title.clone().into(),
+                    status,
                     state,
                     trailing: Some(state_label(state, subchat).into()),
                 }
@@ -250,7 +255,7 @@ impl ThreadInspector {
         self.card_delay = Some((id, delay));
     }
 
-    /// The parent or a subchat, as t3code's lineage rows: its kind's icon with a dot for how
+    /// The parent or a subchat, as t3code's lineage rows: its kind's icon with the mark of how
     /// it stands, its title, and at its end how it stands. A click opens the parent full
     /// screen, and a subchat where the layout mode says (⌘-click or a middle click in the
     /// thread's place).
@@ -259,21 +264,15 @@ impl ThreadInspector {
             id,
             kind,
             title,
-            state,
+            status,
             trailing,
+            ..
         } = row;
-        let colors = cx.theme().colors();
-        let status = cx.theme().status();
+        let background = cx.theme().colors().panel_background;
         let hover = rows::row_hover(cx);
         let icon = match &kind {
             LineageKind::Parent { .. } => Icon::new(IconName::CornerLeftUp),
             LineageKind::Subchat => Icon::new(IconName::MessagesSquare),
-        };
-        let dot = match state {
-            LineageState::Running | LineageState::Waiting => status.info,
-            LineageState::Done => status.success,
-            LineageState::Failed => status.error,
-            LineageState::Idle => colors.text_muted.opacity(0.45),
         };
         // t3code's `relationshipHint`: what a click does.
         let (selector, hint): (String, &str) = match kind {
@@ -336,17 +335,9 @@ impl ThreadInspector {
                     .flex_none()
                     .size(IconSize::Medium.rems())
                     .child(icon.size(IconSize::Medium).color(Color::Muted))
-                    .child(
-                        div()
-                            .absolute()
-                            .right(px(-3.))
-                            .bottom(px(-3.))
-                            .size(px(8.))
-                            .rounded_full()
-                            .border_2()
-                            .border_color(colors.panel_background)
-                            .bg(dot),
-                    ),
+                    .children(status.map(|status| {
+                        CornerMark::of_thread(status, background).hovered(group.clone(), hover)
+                    })),
             )
             .child(
                 div()
@@ -431,6 +422,7 @@ struct LineageRow {
     id: ThreadId,
     kind: LineageKind,
     title: SharedString,
+    status: Option<ThreadStatus>,
     state: LineageState,
     /// How it stands.
     trailing: Option<String>,
@@ -465,25 +457,27 @@ pub(super) fn render_subthread_card(card: &SubthreadCard, cx: &App) -> AnyElemen
         SubthreadState::Stopped => Color::Muted,
         state => state.color(),
     };
-    let icon = match card.state {
-        SubthreadState::Done => IconName::Check,
-        SubthreadState::Failed => IconName::XCircle,
-        SubthreadState::Working => IconName::LoadCircle,
-        SubthreadState::NeedsYou => IconName::Warning,
-        SubthreadState::Stopped => IconName::Circle,
-    };
+    let mark = div()
+        .relative()
+        .flex_none()
+        .child(
+            match &card.icon {
+                Some(logo) => logo.icon(Color::Muted),
+                None => Icon::new(IconName::Bot).color(Color::Muted),
+            }
+            .size(IconSize::Small),
+        )
+        .child(CornerMark::of_subthread(
+            card.state,
+            cx.theme().colors().elevated_surface_background,
+        ));
+    let mut mark = Some(mark);
     let mut rows = Vec::new();
     if !card.detail.is_empty() {
         rows.push(
             h_flex()
                 .gap_1p5()
-                .child(
-                    match &card.icon {
-                        Some(logo) => logo.icon(Color::Muted),
-                        None => Icon::new(IconName::Bot).color(Color::Muted),
-                    }
-                    .size(IconSize::Small),
-                )
+                .children(mark.take())
                 .child(
                     Label::new(card.detail.clone())
                         .size(LabelSize::Small)
@@ -496,7 +490,8 @@ pub(super) fn render_subthread_card(card: &SubthreadCard, cx: &App) -> AnyElemen
     rows.push(
         h_flex()
             .gap_1p5()
-            .child(Icon::new(icon).size(IconSize::Small).color(color))
+            // Under the agent, whose icon has the mark, the words line up with its name.
+            .child(mark.unwrap_or_else(|| div().flex_none().size(IconSize::Small.rems())))
             .child(
                 div()
                     .flex_1()
@@ -574,7 +569,7 @@ impl LineageGroup {
     }
 }
 
-/// How the parent or a subchat stands, t3code's statuses: its dot and words.
+/// How the parent or a subchat stands in words, t3code's statuses.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum LineageState {
     Running,

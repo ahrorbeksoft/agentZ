@@ -20,7 +20,7 @@ use super::{
 use crate::agent_view::TOOLBAR_HEIGHT;
 use crate::machines::{Machines, ThreadKey};
 use crate::panel_layouts::PanelLayouts;
-use crate::sidebar::render_status_dot;
+use crate::status_marks::render_status_icon;
 use crate::subthread_state::SubthreadMark;
 
 /// The grab area of a split's border. The line drawn in its middle is a pixel wide.
@@ -433,7 +433,7 @@ impl SpacesView {
                         .truncate(),
                 )
             }))
-            .children(status.map(|status| render_status_dot(status, cx)))
+            .children(status.map(render_status_icon))
             .child(div().flex_1())
             .child(
                 // An unfocused pane's buttons wait for the pointer.

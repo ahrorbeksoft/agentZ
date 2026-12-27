@@ -7,7 +7,7 @@ use web_time::Instant;
 use agentz_protocol::layout::PaneId;
 use agentz_protocol::spaces::{Pane, PaneContent, Space, Tab, TabId};
 use gpui::{
-    AnyElement, App, Axis, ClickEvent, Context, DragMoveEvent, ElementId, Hsla, ScrollEvent,
+    AnyElement, App, Axis, ClickEvent, Context, DragMoveEvent, ElementId, ScrollEvent,
     ScrollSource, Window, anchored, canvas, deferred,
 };
 use ui::{ContextMenu, Tooltip, prelude::*};
@@ -19,7 +19,6 @@ use super::tab_drag::DraggedTab;
 use super::{ActivateTab, NewTab, PaneKey, RenameTarget, SpaceKey, SpacesView, TabKey};
 use crate::machines::MachineId;
 use crate::project_store::ThreadStatus;
-use crate::sidebar::status_color;
 use crate::subthread_state::SubthreadState;
 use crate::tab_line::{LineTab, TabLine};
 use crate::touch_pan::PanStep;
@@ -30,8 +29,8 @@ struct TabName {
     icon: Icon,
     title: SharedString,
     others: usize,
-    /// The color of its panes' most urgent state.
-    state: Option<Hsla>,
+    /// Its panes' most urgent state.
+    state: Option<ThreadStatus>,
     /// How the subthread it's named after stands, whose mark says it in place of `state`.
     subthread: Option<SubthreadState>,
 }
@@ -300,8 +299,7 @@ impl SpacesView {
                 panes
                     .iter()
                     .filter_map(|pane| self.pane_status(machine, pane, cx)),
-            )
-            .map(|status| status_color(status).color(cx)),
+            ),
             subthread,
         }
     }

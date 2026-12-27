@@ -12,9 +12,10 @@ use gpui::{AnyElement, FontWeight, canvas};
 use ui::{Chip, HighlightedLabel, Tooltip, prelude::*};
 
 use crate::agent_icons::agent_logo_or;
-use crate::agent_view::subthreads::{render_working_dot, working_tooltip};
+use crate::agent_view::subthreads::working_tooltip;
 use crate::app_settings::AppSettingsStore;
 use crate::controls::{AgentIcon, account_color};
+use crate::status_marks::render_working_dot;
 
 use super::data::{FavoriteEntry, SearchMatch};
 use super::*;
@@ -364,7 +365,8 @@ impl ModelPicker {
                         .absolute()
                         .top(sized(4.))
                         .left(sized(4.))
-                        .child(render_working_dot(working_selector, cx)),
+                        .debug_selector(move || working_selector)
+                        .child(render_working_dot(cx)),
                 )
             })
             // The composer's own agent and account carry a ring, so it's found again after
