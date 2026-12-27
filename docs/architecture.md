@@ -2157,9 +2157,10 @@ library version that loads the Zapformer packs. tinylid is a module of it now (`
 its own repository archived. tinyasr's repository is 1.4 GB, with the models in its history,
 which is why it's vendored rather than a git dependency. `crates/speech/examples/measure.rs`
 measures loading and recognition with downloaded models, with phrases to lean to if given. On a
-Linux x86_64 machine this pin heard the same words as the last (`f50c63d4`) in the same time,
-loaded a pack in 58 MB at its peak instead of 94, as it's streamed from its file, and ran
-tinylid in 4 MB instead of 34, over four times faster.
+Linux x86_64 machine this pin heard the same words in clear speech as the last (`f50c63d4`), and
+now and then another in unclear speech (its faster arithmetic rounds differently), in the same
+time. It loaded a pack in 58 MB at its peak instead of 94, as it's streamed from its file, and
+ran tinylid in 4 MB instead of 34, over four times faster.
 
 ### Panels
 
