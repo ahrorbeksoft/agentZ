@@ -1,4 +1,3 @@
-use agentz_protocol::spaces::SpacesSnapshot;
 use agentz_protocol::{FileEntry, FileListing, FileStatus, GitFileStatus, Request, Response};
 use collections::HashSet;
 use gpui::{Entity, TestAppContext, VisualTestContext};
@@ -79,12 +78,7 @@ fn a_search_ranks_names_before_paths() {
 fn open_explorer(cx: &mut TestAppContext) -> (Entity<FileExplorer>, &mut VisualTestContext) {
     let client = cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         client.update(cx, |client, cx| {
             client.set_online_for_test(cx);
             client.answer_for_test(|request| match request {

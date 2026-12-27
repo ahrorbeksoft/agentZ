@@ -20,6 +20,7 @@ mod directories;
 mod editors;
 mod exit_route;
 mod favicons;
+mod folder_git;
 mod git;
 mod git_actions;
 #[cfg(unix)]
@@ -51,7 +52,6 @@ pub mod service;
 #[path = "service_windows.rs"]
 pub mod service;
 mod skills;
-mod spaces;
 mod storage;
 mod system_open;
 mod terminal_programs;
@@ -63,6 +63,7 @@ mod usage_history;
 mod windows_processes;
 #[cfg(windows)]
 pub mod windows_spawn;
+mod workspace_shells;
 mod workspaces;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -250,7 +251,6 @@ pub fn start(runtime: tokio::runtime::Handle, config: ServerConfig) -> Result<Se
             agentz_protocol::CAPABILITY_TERMINALS.to_string(),
             agentz_protocol::CAPABILITY_BROWSE_DIRECTORIES.to_string(),
             agentz_protocol::CAPABILITY_RELAY.to_string(),
-            agentz_protocol::CAPABILITY_SPACES.to_string(),
             agentz_protocol::CAPABILITY_MACHINE_ICON.to_string(),
             agentz_protocol::CAPABILITY_IMPORT_SESSIONS.to_string(),
             agentz_protocol::CAPABILITY_USAGE_STATS.to_string(),

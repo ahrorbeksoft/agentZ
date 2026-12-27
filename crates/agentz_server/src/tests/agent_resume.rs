@@ -1,5 +1,5 @@
-//! Agent CLIs in panes and terminal threads, started again with their sessions after a
-//! restart ended them.
+//! Agent CLIs in terminal threads, started again with their sessions after a restart ended
+//! them.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
 use super::*;
@@ -12,13 +12,13 @@ fn write_script(path: &Path, script: &str) {
 
 /// A shell for the server's terminals with fake `claude` and `codex` on its `PATH`, which
 /// print their arguments and folder, and their own config folders.
-struct FakeAgents {
+pub(super) struct FakeAgents {
     dir: tempfile::TempDir,
     shell: PathBuf,
 }
 
 impl FakeAgents {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let dir = tempfile::tempdir().expect("temp dir");
         let bin = dir.path().join("bin");
         std::fs::create_dir(&bin).expect("bin");
@@ -51,7 +51,7 @@ while read line; do :; done
         Self { dir, shell }
     }
 
-    fn start_server(
+    pub(super) fn start_server(
         &self,
         data_dir: tempfile::TempDir,
         project_dir: tempfile::TempDir,
@@ -73,7 +73,7 @@ while read line; do :; done
 }
 
 /// Waits for the server to have saved what's in `text`.
-async fn wait_for_saved_sessions(data_dir: &Path, texts: &[&str]) {
+pub(super) async fn wait_for_saved_sessions(data_dir: &Path, texts: &[&str]) {
     let path = data_dir.join("terminal-agents.json");
     tokio::time::timeout(TIMEOUT, async {
         loop {
@@ -108,58 +108,35 @@ async fn agents_resume_where_they_ran_after_a_restart() {
     std::fs::create_dir(&sub).expect("sub");
     let mut client = server.connect().await;
     client.ok(Request::SubscribeSession).await;
-    let shell = PaneContent::Terminal(PaneTerminal {
-        folder: folder.clone(),
-        command: None,
-    });
-
-    // Claude in a pane, in a folder of the workspace's: its session is in its own files.
-    let Response::SpacePane(first) = client
-        .ok(Request::Spaces(SpaceRequest::CreateSpace {
-            folder: folder.clone(),
-            project_id: None,
-            content: shell.clone(),
-        }))
-        .await
-    else {
-        panic!("expected a pane");
+    let project_id = client.add_project(&folder).await;
+    let start_shell = async |client: &mut TestClient| {
+        let Response::ThreadCreated(thread_id) = client
+            .ok(Request::CreateTerminalThread {
+                project_id,
+                command: TerminalCommand { command: None },
+                workspace: Default::default(),
+            })
+            .await
+        else {
+            panic!("expected a thread");
+        };
+        TerminalKey::Thread(thread_id)
     };
-    let claude = TerminalKey::Pane(first.pane);
+
+    // Claude in a folder of the project's: its session is in its own files.
+    let claude = start_shell(&mut client).await;
     client.subscribe_terminal(claude.clone()).await;
     client.type_into(&claude, "cd sub && claude\n").await;
     client.wait_for_screen(&claude, "claude args:").await;
 
     // Codex in another, with nothing to say which session it runs.
-    let Response::SpacePane(plain) = client
-        .ok(Request::Spaces(SpaceRequest::OpenPane {
-            content: shell,
-            at: PanePlace::Tab {
-                space: first.space,
-                index: None,
-            },
-        }))
-        .await
-    else {
-        panic!("expected a pane");
-    };
-    let plain = TerminalKey::Pane(plain.pane);
+    let plain = start_shell(&mut client).await;
     client.subscribe_terminal(plain.clone()).await;
     client.type_into(&plain, "codex\n").await;
     client.wait_for_screen(&plain, "codex args:").await;
 
-    // Codex in a terminal thread, resuming a session by its command line.
-    let project_id = client.add_project(&folder).await;
-    let Response::ThreadCreated(thread_id) = client
-        .ok(Request::CreateTerminalThread {
-            project_id,
-            command: TerminalCommand { command: None },
-            workspace: Default::default(),
-        })
-        .await
-    else {
-        panic!("expected a thread");
-    };
-    let thread = TerminalKey::Thread(thread_id);
+    // Codex resuming a session by its command line.
+    let thread = start_shell(&mut client).await;
     client.subscribe_terminal(thread.clone()).await;
     client
         .type_into(&thread, "codex resume codex-session-9\n")
@@ -205,10 +182,8 @@ async fn agents_resume_where_they_ran_after_a_restart() {
     client.wait_for_screen(&plain, "shell-2").await;
     assert!(!client.screen(&plain).contains("codex args"));
 
-    // Closing a pane forgets its agent.
-    client
-        .ok(Request::Spaces(SpaceRequest::ClosePane(first.pane)))
-        .await;
+    // Closing a terminal forgets its agent.
+    client.ok(Request::CloseTerminal(claude)).await;
     tokio::time::timeout(TIMEOUT, async {
         loop {
             let saved =
@@ -221,5 +196,5 @@ async fn agents_resume_where_they_ran_after_a_restart() {
         }
     })
     .await
-    .expect("the closed pane's agent is forgotten");
+    .expect("the closed terminal's agent is forgotten");
 }

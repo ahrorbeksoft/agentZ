@@ -1,15 +1,13 @@
 //! The title bar's Update, its list on hover, the dialog and an Update's run, headless, with
 //! test clients that stand for machines (no server is reached).
 
+use agentz_protocol::{CAPABILITY_HAND_OFF, Request, Response};
+use gpui::{Entity, TestAppContext, VisualTestContext, px};
+use projects::ThreadId;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
-
-use agentz_protocol::spaces::SpacesSnapshot;
-use agentz_protocol::{CAPABILITY_HAND_OFF, Request, Response};
-use gpui::{Entity, TestAppContext, VisualTestContext, px};
-use projects::ThreadId;
 
 use super::plan::{AppPlan, How, Skipped, UpdatePlan};
 use super::run::{HANDOFF_TIMEOUT, RowState};
@@ -29,7 +27,7 @@ fn machine(
     answer: Response,
     cx: &mut App,
 ) -> (Entity<ServerClient>, HandOffs) {
-    let client = ServerClient::new_for_test(machine, label.into(), SpacesSnapshot::default(), cx);
+    let client = ServerClient::new_for_test(machine, label.into(), cx);
     let hand_offs = HandOffs::default();
     client.update(cx, |client, cx| {
         client.set_online_for_test(cx);
@@ -406,12 +404,7 @@ fn a_server_that_cant_hand_off_restarts_as_the_dialog_said(cx: &mut TestAppConte
     cx.update(|cx| {
         crate::init_for_test(cx);
         crate::sidebar::init(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         client.update(cx, |client, cx| {
             client.set_online_for_test(cx);
             client.set_server_version_for_test("0.5.0");

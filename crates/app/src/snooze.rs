@@ -505,7 +505,6 @@ mod tests {
     use std::rc::Rc;
 
     use agentz_protocol::Request;
-    use agentz_protocol::spaces::SpacesSnapshot;
     use chrono::Utc;
     use gpui::TestAppContext;
     use projects::{Project, ProjectId, ProjectsSnapshot, ThreadId};
@@ -595,12 +594,7 @@ mod tests {
         let client = cx.update(|cx| {
             crate::init_for_test(cx);
             init(cx);
-            let client = ServerClient::new_for_test(
-                MachineId::Local,
-                "This Mac".into(),
-                SpacesSnapshot::default(),
-                cx,
-            );
+            let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
             crate::machines::init_for_test(vec![client.clone()], cx);
             client
         });

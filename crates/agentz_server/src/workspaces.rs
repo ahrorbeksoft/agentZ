@@ -33,7 +33,7 @@ pub(crate) use branches::{
     rename_branch, temporary_branch,
 };
 use branches::{fetch_quietly, has_branch};
-pub(crate) use checkouts::{main_checkout, project_git, repository_and_base, repository_checkouts};
+pub(crate) use checkouts::{main_checkout, project_git, repository_and_base, repository_git};
 pub(crate) use commits::{has_commit, head_commit, pasture_unpushed_commits, unpushed_commits};
 pub(crate) use free_branch::free_branch;
 pub(crate) use losses::{Loss, losses};
@@ -184,28 +184,6 @@ pub(crate) async fn init_submodules(path: &Path) -> Result<()> {
 
 pub(crate) fn has_submodules(folder: &Path) -> bool {
     folder.join(".gitmodules").exists()
-}
-
-/// Makes a worktree or pasture of the repository `folder` is in, from what `folder` has
-/// checked out unless `base` says otherwise. Returns the repository's main checkout with it.
-pub(crate) async fn create_from(
-    folder: &Path,
-    kind: WorkspaceKind,
-    base: Option<String>,
-    branch: Option<String>,
-    data_dir: PathBuf,
-) -> Result<(PathBuf, Workspace)> {
-    let (repo, base) = repository_and_base(folder, base).await?;
-    let workspace = create(NewWorkspace {
-        kind,
-        repo: repo.clone(),
-        data_dir,
-        base: Some(base),
-        branch,
-        submodules: true,
-    })
-    .await?;
-    Ok((repo, workspace))
 }
 
 /// Makes a workspace a cleanup removed again at its folder (t3code): a worktree on its branch,

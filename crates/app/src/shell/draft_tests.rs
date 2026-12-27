@@ -5,7 +5,6 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use agentz_protocol::agents::{AgentId, InstallState};
-use agentz_protocol::spaces::SpacesSnapshot;
 use gpui::TestAppContext;
 use projects::{ProjectId, ProjectsSnapshot, ThreadId};
 
@@ -99,12 +98,7 @@ pub(super) fn init_for_drafts(
     let created = Rc::new(RefCell::new(Vec::new()));
     let store = cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         let created = created.clone();
         client.update(cx, |client, cx| {
             client.set_online_for_test(cx);

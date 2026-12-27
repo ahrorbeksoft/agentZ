@@ -257,15 +257,9 @@ impl AgentView {
         }
     }
 
-    /// Whether the thread draws its panel itself. In a pane of a workspace the shell draws it,
-    /// over the status line, for the pane in focus.
+    /// Whether the thread draws a panel. One in a tab of the tabbed panel doesn't.
     pub(super) fn has_own_panel(&self) -> bool {
-        self.inspector.is_some() && !self.is_in_pane
-    }
-
-    pub fn show_in_pane(&mut self, cx: &mut Context<Self>) {
-        self.is_in_pane = true;
-        cx.notify();
+        self.inspector.is_some()
     }
 
     pub fn set_archived(&mut self, is_archived: bool, cx: &mut Context<Self>) {
@@ -519,9 +513,9 @@ impl AgentView {
         cx.notify();
     }
 
-    /// A link in a message. A file on this machine opens in its OS default app; a file on
-    /// another machine opens in the editor Open in Editor opens, at its line; in a browser, a
-    /// machine's file opens as `machine_files` opens it. Anything else goes to the OS.
+    /// A link in a message. A file opens as a tab of the tabbed panel, at its line. A folder on
+    /// this machine opens in its file manager, and one on another machine in the editor Open in
+    /// Editor opens; in a browser, as `machine_files` opens it. Anything else goes to the OS.
     pub(super) fn open_link(&mut self, url: &str, cx: &mut Context<Self>) {
         // A secret's chip names its file, which it never opens: the value stays out of sight.
         if agentz_protocol::parse_secret_uri(url).is_some() {
@@ -534,10 +528,8 @@ impl AgentView {
             cx.open_url(url);
             return;
         };
-        // Beside the thread, a file opens as a tab of the tabbed panel (`design/panels`, topic
-        // 6 E), as does one from a thread in a tab there. A workspace pane has no panel, and a
-        // folder no viewer.
-        if (!self.is_in_pane || self.is_panel_tab) && !url.trim_end().ends_with('/') {
+        // `design/panels`, topic 6 E. A folder has no viewer.
+        if !url.trim_end().ends_with('/') {
             cx.emit(AgentViewEvent::OpenFile {
                 path: link.path,
                 line: link.line,

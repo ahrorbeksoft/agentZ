@@ -116,12 +116,8 @@ deleted file mode 100644
     };
     let client = cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            crate::machines::MachineId::Local,
-            "This Mac".into(),
-            agentz_protocol::spaces::SpacesSnapshot::default(),
-            cx,
-        );
+        let client =
+            ServerClient::new_for_test(crate::machines::MachineId::Local, "This Mac".into(), cx);
         client.update(cx, |client, cx| {
             client.set_online_for_test(cx);
             client.set_editors_for_test(&["zed"], cx);
@@ -193,12 +189,8 @@ fn ready_diff(patch: &str, undo_revert: bool) -> ThreadDiff {
 fn test_client(cx: &mut gpui::TestAppContext) -> Entity<ServerClient> {
     cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            crate::machines::MachineId::Local,
-            "This Mac".into(),
-            agentz_protocol::spaces::SpacesSnapshot::default(),
-            cx,
-        );
+        let client =
+            ServerClient::new_for_test(crate::machines::MachineId::Local, "This Mac".into(), cx);
         client.update(cx, |client, cx| client.set_online_for_test(cx));
         crate::machines::init_for_test(vec![client.clone()], cx);
         client

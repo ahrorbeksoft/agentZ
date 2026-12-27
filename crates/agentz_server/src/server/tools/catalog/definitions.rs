@@ -5,7 +5,7 @@
 //! Tiers follow the picked policy (`design/agent-control-everything/topics-approval.js`):
 //! looking, adding, installing and working with the agent's own threads runs; exposing,
 //! copying, removing and spending asks in a card; what stays the user's (deleting threads
-//! and checkouts, answering permissions, removing projects, closing panes) has no tool.
+//! and checkouts, answering permissions, removing projects) has no tool.
 
 use std::sync::LazyLock;
 
@@ -969,64 +969,6 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
                 "line": integer(),
             }),
             &["threadId", "editor"],
-        ),
-        // Spaces.
-        tool(
-            "agentz_space_rename",
-            Tier::Runs,
-            "Rename a space; a null name goes back to its folder's.",
-            json!({"space": integer(), "name": text()}),
-            &["space"],
-        ),
-        tool(
-            "agentz_space_move",
-            Tier::Runs,
-            "Move a space to a position in the list.",
-            json!({"space": integer(), "index": integer()}),
-            &["space", "index"],
-        ),
-        tool(
-            "agentz_space_rename_tab",
-            Tier::Runs,
-            "Rename a space's tab; a null name goes back to its own.",
-            json!({"tab": integer(), "name": text()}),
-            &["tab"],
-        ),
-        tool(
-            "agentz_space_move_tab",
-            Tier::Runs,
-            "Move a tab to a position in its space.",
-            json!({"tab": integer(), "index": integer()}),
-            &["tab", "index"],
-        ),
-        tool(
-            "agentz_space_move_pane",
-            Tier::Runs,
-            "Move a pane beside another of its tab, splitting the target on edge's side.",
-            json!({
-                "pane": integer(),
-                "target": integer(),
-                "edge": str_enum(&["left", "right", "up", "down"]),
-            }),
-            &["pane", "target", "edge"],
-        ),
-        tool(
-            "agentz_space_swap",
-            Tier::Runs,
-            "Swap two panes of a tab, by their ids.",
-            json!({"pane": integer(), "other": integer()}),
-            &["pane", "other"],
-        ),
-        tool(
-            "agentz_space_resize",
-            Tier::Runs,
-            "Resize a split of a tab: the split's path (true for the second child) and the first's share, 0 to 1.",
-            json!({
-                "tab": integer(),
-                "path": {"type": "array", "items": boolean()},
-                "ratio": number(),
-            }),
-            &["tab", "path", "ratio"],
         ),
         // Usage and artifacts.
         tool(

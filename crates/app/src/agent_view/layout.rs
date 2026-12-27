@@ -29,7 +29,7 @@ const COMPACT_HEADER_WIDTH: Pixels = px(480.);
 /// their own line as before.
 const WRAPPED_COMPOSER_WIDTH: Pixels = px(360.);
 /// Narrower or shorter than this, the new thread screen shrinks its headline and gaps and
-/// wraps what's under its composer, as in a pane of a 3×3 workspace tab.
+/// wraps what's under its composer, as in a small group of tabs.
 const COMPACT_NEW_THREAD_WIDTH: Pixels = px(480.);
 const COMPACT_NEW_THREAD_HEIGHT: Pixels = px(420.);
 
@@ -286,7 +286,7 @@ impl AgentView {
         v_flex()
             .size_full()
             .relative()
-            .when(!self.is_in_pane && !self.in_mobile_shell, |this| {
+            .when(!self.is_panel_tab && !self.in_mobile_shell, |this| {
                 this.child(self.render_toolbar(cx))
             })
             .child(
@@ -315,7 +315,7 @@ impl AgentView {
         self.is_narrower_than(COMPACT_HEADER_WIDTH)
     }
 
-    /// Whether the new thread screen is small: a pane among many in Workspace mode.
+    /// Whether the new thread screen is small: in one of several groups of tabs.
     pub(super) fn is_new_thread_compact(&self) -> bool {
         self.is_narrower_than(COMPACT_NEW_THREAD_WIDTH)
             || (self.view_height > px(0.) && self.view_height < COMPACT_NEW_THREAD_HEIGHT)
@@ -373,8 +373,7 @@ struct ContentsLayout {
 
 impl Render for AgentView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // The view follows the window it is in: a thread in a workspace pane on a phone is
-        // the phone layout too, and tests resize the window for it.
+        // The view follows the window it is in, which tests resize.
         self.in_mobile_shell = crate::responsive::has_phone_chrome(window);
         self.touch_layout = crate::responsive::is_touch_layout(window);
         self.sync_thinking(cx);
@@ -553,11 +552,10 @@ impl Render for AgentView {
             .bg(thread_background)
             // In a tab of the panel, ⌘J is the main thread's, but for a drawer `/terminal`
             // opened here, which it closes.
-            .when(
-                !self.is_in_pane || self.is_panel_tab && self.is_drawer_open,
-                |this| this.on_action(cx.listener(Self::toggle_terminal_drawer)),
-            )
-            .when(!self.is_in_pane, |this| {
+            .when(!self.is_panel_tab || self.is_drawer_open, |this| {
+                this.on_action(cx.listener(Self::toggle_terminal_drawer))
+            })
+            .when(!self.is_panel_tab, |this| {
                 this.on_action(cx.listener(Self::open_in_editor))
             })
             .on_drag_move(cx.listener(Self::drag_drawer_edge))

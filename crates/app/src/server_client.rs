@@ -3,7 +3,7 @@
 //! (projects, registry, agent settings) and of its open threads and terminals up to date, and
 //! reconnects when the connection drops. While it's down, the copies stay as they were.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::time::Duration;
 use web_time::Instant;
 
@@ -16,11 +16,9 @@ use agentz_protocol::artifacts::{
     Artifact, ArtifactRequest, Artifacts, DesignDefaults, DesignSettings, PageTheme,
 };
 use agentz_protocol::instructions::Instructions;
-use agentz_protocol::layout::PaneId;
 use agentz_protocol::mcp_servers::McpServer;
 use agentz_protocol::models::ModelPreferences;
 use agentz_protocol::skills::Skill;
-use agentz_protocol::spaces::SpacesSnapshot;
 use agentz_protocol::storage::{CleanupRules, Storage};
 use agentz_protocol::terminal::TerminalKey;
 use agentz_protocol::title_generation::{TitleGeneration, TitleGenerationState};
@@ -39,7 +37,7 @@ use ui::SharedString;
 use util::ResultExt as _;
 
 use crate::machines::MachineId;
-use crate::project_store::{ProjectStore, ThreadStatus};
+use crate::project_store::ProjectStore;
 use crate::registry_store::AgentRegistryStore;
 use crate::shared_settings::{SharedAutoArchive, SharedGeneralSettings, SharedSubthreads};
 use crate::terminal_entity::Terminal;
@@ -78,7 +76,6 @@ pub(crate) use routes::is_relay_address;
 pub use routes::{FoundRoute, RouteSource, RouteStatus, route_icon, route_mark};
 #[cfg(not(target_family = "wasm"))]
 pub(crate) use server_binary::{release_server_binary, server_binary};
-use session_state::panes;
 
 const MIN_RETRY_DELAY: Duration = Duration::from_millis(250);
 const MAX_RETRY_DELAY: Duration = Duration::from_secs(5);
@@ -160,9 +157,6 @@ pub enum ServerUpdate {
 pub enum ServerClientEvent {
     /// An agent on this machine wants a tool run on another.
     RelayToolCall(RelayToolCall),
-    /// A terminal pane's agent finished working (`Completed`) or got blocked on a prompt
-    /// (`PendingApproval`).
-    PaneNeedsAttention(PaneId, ThreadStatus),
     /// Another machine's pages server needs this machine's artifacts answered.
     RelayArtifact {
         relay_id: u64,
@@ -219,11 +213,6 @@ pub struct ServerClient {
     instructions_warnings: Vec<AgentAccount>,
     /// agentZ's MCP servers on this machine.
     mcp_servers: Vec<McpServer>,
-    /// Workspace mode's spaces on this machine.
-    spaces: SpacesSnapshot,
-    /// Pane agents that finished working since this window last showed them (herdr's unseen
-    /// idle), as `viewed.json` does for threads.
-    unseen_panes: BTreeSet<PaneId>,
     /// What kind of machine the server says it's on, and the kind chosen for it.
     machine_icon: MachineIcon,
     /// Whether the machine's Agent HTTPS exit listens, for other machines' Network exit.
@@ -352,8 +341,6 @@ impl ServerClient {
                 instructions: Instructions::default(),
                 instructions_warnings: Vec::new(),
                 mcp_servers: Vec::new(),
-                spaces: SpacesSnapshot::default(),
-                unseen_panes: BTreeSet::new(),
                 machine_icon: MachineIcon::default(),
                 https_exit: false,
                 title_generation: TitleGenerationState::default(),
@@ -606,8 +593,7 @@ impl ServerClient {
             .collect()
     }
 
-    /// The programs running in terminals: in front of a thread's terminal or drawer's shell,
-    /// and agent CLIs in workspace panes.
+    /// The programs running in terminals: in front of a thread's terminal or drawer's shell.
     pub fn running_terminals(&self, cx: &App) -> Vec<String> {
         let store = self.projects.read(cx);
         let mut running = Vec::new();
@@ -619,10 +605,6 @@ impl ServerClient {
                     .map(|(_, command)| command.to_string()),
             );
         }
-        running.extend(
-            panes(&self.spaces)
-                .filter_map(|pane| pane.agent.as_ref().map(|agent| agent.name.clone())),
-        );
         running
     }
 
@@ -923,18 +905,12 @@ impl ServerClient {
         client
     }
 
-    /// A client that never connects, holding the given spaces, for the views' tests.
+    /// A client that never connects, for the views' tests.
     #[cfg(test)]
-    pub fn new_for_test(
-        machine: MachineId,
-        label: SharedString,
-        spaces: SpacesSnapshot,
-        cx: &mut App,
-    ) -> Entity<Self> {
+    pub fn new_for_test(machine: MachineId, label: SharedString, cx: &mut App) -> Entity<Self> {
         let client = Self::new(machine, label, Transport::Local, cx);
         client.update(cx, |client, _| {
             client._maintain_connection = Task::ready(());
-            client.spaces = spaces;
         });
         client
     }
@@ -947,12 +923,6 @@ impl ServerClient {
         cx: &mut Context<Self>,
     ) {
         self.restore_local_copy(copy, cx);
-    }
-
-    /// New spaces, as the server would send them.
-    #[cfg(test)]
-    pub fn set_spaces_for_test(&mut self, spaces: SpacesSnapshot, cx: &mut Context<Self>) {
-        self.set_spaces(spaces, cx);
     }
 
     /// How the machine is reached, for a test that needs it to be over SSH.

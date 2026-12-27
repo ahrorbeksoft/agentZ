@@ -412,15 +412,15 @@ impl AgentView {
     }
 
     /// The machine the new thread runs on, with the project's checkouts on other machines to
-    /// move it to. Shown only when there are other machines, and not in a workspace pane,
-    /// which belongs to its machine.
+    /// move it to. Shown only when there are other machines, and not in a tab beside another
+    /// thread.
     pub(super) fn render_machine_picker(
         &self,
         style: ChipStyle,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let machines = Machines::global(cx).read(cx);
-        if !machines.has_remotes() || self.is_in_pane {
+        if !machines.has_remotes() || self.is_panel_tab {
             return None;
         }
         let store = self.store.read(cx);
@@ -538,7 +538,7 @@ impl AgentView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let machines = Machines::global(cx).read(cx);
-        if !machines.has_remotes() || self.is_in_pane {
+        if !machines.has_remotes() || self.is_panel_tab {
             return None;
         }
         let machine = self.store.read(cx).machine();

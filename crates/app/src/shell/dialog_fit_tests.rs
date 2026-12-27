@@ -1,8 +1,6 @@
 //! Headless GPUI tests for `design/mobile-view` topic 13 A: every dialog fits its window —
 //! sheets full width on a phone, no empty strip at 512–640, fixed widths centered and
 //! clamped on desktop.
-
-use agentz_protocol::spaces::SpacesSnapshot;
 use gpui::{Bounds, Modifiers, Pixels, TestAppContext, px, rems, size};
 use projects::{Project, ProjectId, ProjectsSnapshot};
 
@@ -16,12 +14,7 @@ use crate::{ShowShortcuts, ToggleCommandPalette};
 fn init_shell_with_thread(cx: &mut TestAppContext) {
     cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         let projects = client.read(cx).projects().clone();
         projects.update(cx, |store, cx| {
             store.set_snapshot(

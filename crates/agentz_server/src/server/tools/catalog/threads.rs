@@ -1,7 +1,6 @@
-//! The catalog's threads and spaces: the thread menu's actions through `Request::*` —
-//! snooze, order, titles, forks, edits, agent and branch switches, checkpoints, retries —
-//! and Workspace mode's `SpaceRequest`s. Deleting threads, stopping them and answering
-//! their permissions stay the user's own, by the policy.
+//! The catalog's threads: the thread menu's actions through `Request::*` — snooze, order,
+//! titles, forks, edits, agent and branch switches, checkpoints, retries. Deleting threads,
+//! stopping them and answering their permissions stay the user's own, by the policy.
 
 use collections::HashMap;
 
@@ -12,9 +11,7 @@ use agentz_protocol::PromptPart;
 use agentz_protocol::accounts::AccountChoice;
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::diff::DiffScope;
-use agentz_protocol::layout::{NavDirection, PaneId};
 use agentz_protocol::setup::{AppCall, ThreadCall};
-use agentz_protocol::spaces::{PanePlace, SpaceId, SpaceRequest, TabId};
 use agentz_protocol::{ConnectionId, Request, Response};
 use projects::{ThreadId, ThreadSection, order_key};
 
@@ -51,13 +48,6 @@ pub(super) fn action(
         "agentz_thread_reload" => Some(thread_reload(server, arguments)),
         "agentz_thread_open_in_editor" => Some(thread_open_in_editor(server, arguments)),
         "agentz_thread_mark_unread" => Some(thread_mark_unread(server, arguments)),
-        "agentz_space_rename" => Some(space_rename(server, arguments)),
-        "agentz_space_move" => Some(space_move(server, arguments)),
-        "agentz_space_rename_tab" => Some(space_rename_tab(server, arguments)),
-        "agentz_space_move_tab" => Some(space_move_tab(server, arguments)),
-        "agentz_space_move_pane" => Some(space_move_pane(server, arguments)),
-        "agentz_space_swap" => Some(space_swap(server, arguments)),
-        "agentz_space_resize" => Some(space_resize(server, arguments)),
         _ => None,
     }
 }
@@ -691,140 +681,5 @@ fn thread_mark_unread(
         format!("agentz_thread_mark_unread:{thread_id:?}"),
         AppCall::Threads(ThreadCall::MarkUnread { thread_id }),
         Some(thread_id),
-    ))
-}
-
-/// `space`, `tab` or `pane` args' ids.
-fn space_id(arguments: &Map<String, Value>) -> Result<SpaceId, Failure> {
-    Ok(SpaceId(arg::int(arguments, "space")))
-}
-
-fn tab_id(arguments: &Map<String, Value>) -> Result<TabId, Failure> {
-    Ok(TabId(arg::int(arguments, "tab")))
-}
-
-/// A space request's action.
-fn space_action(summary: String, target: String, space_request: SpaceRequest) -> CatalogAction {
-    bare(
-        summary,
-        Vec::new(),
-        target,
-        request(Request::Spaces(space_request), json!({"done": true})),
-    )
-}
-
-fn space_rename(server: &Server, arguments: &Map<String, Value>) -> Result<CatalogAction, Failure> {
-    let _ = server;
-    let space = space_id(arguments)?;
-    let name = arg::opt_text(arguments, "name");
-    Ok(space_action(
-        format!(
-            "Rename the space to {}",
-            name.as_deref().unwrap_or("its folder's name")
-        ),
-        format!("agentz_space_rename:{space:?}"),
-        SpaceRequest::RenameSpace { space, name },
-    ))
-}
-
-fn space_move(server: &Server, arguments: &Map<String, Value>) -> Result<CatalogAction, Failure> {
-    let _ = server;
-    let space = space_id(arguments)?;
-    let index = arg::int(arguments, "index") as usize;
-    Ok(space_action(
-        format!("Move the space to {index}"),
-        format!("agentz_space_move:{space:?}"),
-        SpaceRequest::MoveSpace { space, index },
-    ))
-}
-
-fn space_rename_tab(
-    server: &Server,
-    arguments: &Map<String, Value>,
-) -> Result<CatalogAction, Failure> {
-    let _ = server;
-    let tab = tab_id(arguments)?;
-    let name = arg::opt_text(arguments, "name");
-    Ok(space_action(
-        format!("Rename the tab to {}", name.as_deref().unwrap_or("its own")),
-        format!("agentz_space_rename_tab:{tab:?}"),
-        SpaceRequest::RenameTab { tab, name },
-    ))
-}
-
-fn space_move_tab(
-    server: &Server,
-    arguments: &Map<String, Value>,
-) -> Result<CatalogAction, Failure> {
-    let _ = server;
-    let tab = tab_id(arguments)?;
-    let index = arg::int(arguments, "index") as usize;
-    Ok(space_action(
-        format!("Move the tab to {index}"),
-        format!("agentz_space_move_tab:{tab:?}"),
-        SpaceRequest::MoveTab { tab, index },
-    ))
-}
-
-fn space_move_pane(
-    server: &Server,
-    arguments: &Map<String, Value>,
-) -> Result<CatalogAction, Failure> {
-    let _ = server;
-    let pane = pane_id_key(arguments, "pane")?;
-    let target = pane_id_key(arguments, "target")?;
-    let edge = match arg::text(arguments, "edge").as_str() {
-        "left" => NavDirection::Left,
-        "right" => NavDirection::Right,
-        "up" => NavDirection::Up,
-        "down" => NavDirection::Down,
-        other => return Err(invalid(format!("edge can't be {other}."))),
-    };
-    Ok(space_action(
-        format!("Move the pane to the target's {edge:?}"),
-        format!("agentz_space_move_pane:{pane:?}"),
-        SpaceRequest::MovePane {
-            pane,
-            to: PanePlace::Beside { target, edge },
-        },
-    ))
-}
-
-fn space_swap(server: &Server, arguments: &Map<String, Value>) -> Result<CatalogAction, Failure> {
-    let _ = server;
-    let a = pane_id_key(arguments, "pane")?;
-    let b = pane_id_key(arguments, "other")?;
-    Ok(space_action(
-        "Swap two panes".to_string(),
-        format!("agentz_space_swap:{a:?}:{b:?}"),
-        SpaceRequest::SwapPanes(a, b),
-    ))
-}
-
-/// `pane`, `other` or `target`'s pane id.
-fn pane_id_key(arguments: &Map<String, Value>, key: &str) -> Result<PaneId, Failure> {
-    Ok(PaneId(arg::int(arguments, key)))
-}
-
-fn space_resize(server: &Server, arguments: &Map<String, Value>) -> Result<CatalogAction, Failure> {
-    let _ = server;
-    let tab = tab_id(arguments)?;
-    let path: Vec<bool> = arguments
-        .get("path")
-        .and_then(Value::as_array)
-        .map(|path| {
-            path.iter()
-                .map(|part| part.as_bool().unwrap_or(false))
-                .collect()
-        })
-        .unwrap_or_default();
-    let ratio = arg::number(arguments, "ratio") as f32;
-    if !(0.0..=1.0).contains(&ratio) {
-        return Err(invalid("ratio is a share, 0 to 1."));
-    }
-    Ok(space_action(
-        format!("Resize a split in the tab to {ratio}"),
-        format!("agentz_space_resize:{tab:?}"),
-        SpaceRequest::SetSplitRatio { tab, path, ratio },
     ))
 }

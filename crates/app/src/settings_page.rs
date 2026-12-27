@@ -92,7 +92,6 @@ use header::PageHeader;
 pub(crate) use header::{render_crumb_separator, render_first_crumb, render_header_bar};
 pub(crate) use machines_page::handoff_failed_message;
 use project_page::next_copy;
-pub(crate) use project_page::remove_workspace;
 pub(crate) use restart_updates::{RestartStops, restart_update_message, stops_phrase};
 use rows::{
     ContentRow, content_list_items, on_page, render_row, render_row_with_note, render_rows,

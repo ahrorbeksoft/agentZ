@@ -8,12 +8,7 @@ fn page_with_an_agent(
 ) -> (Entity<SettingsPage>, &mut gpui::VisualTestContext) {
     cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         client
             .read(cx)
             .registry()

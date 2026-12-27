@@ -35,7 +35,7 @@ impl Server {
             self.refresh_usage();
             // Read only while an app shows them, so they're read now.
             self.refresh_favicons();
-            self.refresh_spaces_git();
+            self.refresh_terminal_folders();
         }
         self.refresh_storage();
         let (projects, projects_revision, projects_thread_ids) = self.projects_log.snapshot_for(
@@ -55,7 +55,6 @@ impl Server {
             instructions: self.instructions.clone(),
             instructions_warnings: self.instructions_warnings.clone(),
             mcp_servers: self.mcp_servers.clone(),
-            spaces: self.spaces.snapshot(),
             machine_icon: self.machine_icon.clone(),
             title_generation: self.title_generation.clone(),
             storage: self.storage.clone(),

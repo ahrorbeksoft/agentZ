@@ -204,11 +204,6 @@ pub struct Thread {
     /// started on, and the next message goes to this one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_agent: Option<NextAgent>,
-    /// Whether Workspace mode's sidebar shows the thread's subthreads and chats under it, as the
-    /// user last folded or unfolded them. `None` until they do: it shows them while one has a
-    /// pane.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub shows_children: Option<bool>,
 }
 
 /// An agent on one of its accounts, for a thread to go on with ([`Thread::next_agent`]).
@@ -336,9 +331,15 @@ impl Thread {
         self.task.as_ref()?.runs_on.as_ref()
     }
 
-    /// Started in a workspace pane, so listed in the Workspaces section.
+    /// In no project ([`ProjectId::WORKSPACES`]).
     pub fn in_workspaces(&self) -> bool {
         self.project_id == ProjectId::WORKSPACES
+    }
+
+    /// Listed in the sidebar's Workspaces section. A terminal in no project is among the other
+    /// terminals, which are listed by where their shells are.
+    pub fn in_workspaces_section(&self) -> bool {
+        self.in_workspaces() && self.terminal.is_none()
     }
 
     /// A chat ([`ProjectId::CHATS`]): a thread outside every project, listed among the rest.
@@ -351,9 +352,9 @@ impl Thread {
     }
 
     /// Listed among the threads, where the user can arrange it: not a subthread, a draft or a
-    /// Workspaces thread, which have places of their own.
+    /// thread of the Workspaces section, which have places of their own.
     pub fn can_arrange(&self) -> bool {
-        self.task.is_none() && !self.is_draft && !self.in_workspaces()
+        self.task.is_none() && !self.is_draft && !self.in_workspaces_section()
     }
 
     /// An agent thread among the threads, which the user can pin. Terminal threads aren't: a

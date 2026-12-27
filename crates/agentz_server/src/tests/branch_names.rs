@@ -81,11 +81,14 @@ async fn agents_taken_branch_names_get_a_free_suffix() {
 
     // A name the user types is refused, so they choose.
     let refused = client
-        .request(Request::CreateWorkspace {
-            folder: repository.to_path_buf(),
-            kind: WorkspaceKind::Worktree,
-            base: None,
-            branch: Some("fix-login".into()),
+        .request(Request::CreateTerminalThread {
+            project_id,
+            command: TerminalCommand::default(),
+            workspace: WorkspaceChoice::New {
+                kind: WorkspaceKind::Worktree,
+                base: None,
+                branch: Some("fix-login".into()),
+            },
         })
         .await
         .expect_err("the branch is taken");

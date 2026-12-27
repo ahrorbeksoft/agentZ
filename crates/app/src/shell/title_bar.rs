@@ -7,8 +7,7 @@ use ui::{ButtonLike, ContextMenu, PopoverMenu, Tooltip, prelude::*};
 
 use util::ResultExt as _;
 
-use super::attention::render_waiting_badge;
-use super::{MainView, Shell};
+use super::Shell;
 use crate::app_settings::is_sidebar_hidden;
 use crate::artifacts_list::{ArtifactsList, ShowInList};
 use crate::machines::{Machines, Scope};
@@ -47,10 +46,6 @@ impl Shell {
             .any(|(machine, artifact)| *machine == action.machine && artifact.id == action.id);
         if !is_listed {
             Machines::set_scope(Scope::All, cx);
-        }
-        // A phone's Workspaces page has no such button.
-        if self.is_phone && self.view(cx) != MainView::Agents {
-            self.set_view(MainView::Agents, window, cx);
         }
         self.artifact_to_select
             .set(Some((action.machine, action.id.clone())));
@@ -165,13 +160,6 @@ impl Shell {
             scope_label
         };
         let shell = cx.entity().downgrade();
-        // The agents in panes waiting on the user, beside Workspace's side of the switch. In
-        // Workspace the status line counts them.
-        let badge = (self.view(cx) == MainView::Agents)
-            .then(|| self.spaces_view.read(cx).waiting(cx))
-            .and_then(|(count, status)| Some(render_waiting_badge(count, status?, cx)));
-        let mode_switch = h_flex().gap_1p5().child(mode_switch).children(badge);
-
         let decorations = window_decorations::frame(window);
         let supported_controls = window.window_controls();
         #[cfg(windows)]

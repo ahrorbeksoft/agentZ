@@ -1,6 +1,5 @@
 //! Tests of the layout modes' switch and keys (`design/small-and-wide`, topic 12 A): where a
-//! new install starts, a click on each side, ⌘⌥1 to ⌘⌥3, what goes to threads or workspaces
-//! changing the mode, and a phone, which keeps its own switch.
+//! new install starts, a click on each side, ⌘⌥1 and ⌘⌥2, and a phone, which has one layout.
 
 use gpui::{Modifiers, TestAppContext, VisualTestContext, point};
 
@@ -13,10 +12,6 @@ fn mode(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> LayoutMode {
     shell.read_with(cx, |shell, cx| shell.mode(cx))
 }
 
-fn shows_workspaces(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> bool {
-    shell.read_with(cx, |shell, cx| shell.view(cx) == MainView::Workspaces)
-}
-
 /// Clicks the switch's side for `mode`, at its place in the row.
 fn click_side(mode: LayoutMode, cx: &mut VisualTestContext) {
     let switch = cx
@@ -24,8 +19,7 @@ fn click_side(mode: LayoutMode, cx: &mut VisualTestContext) {
         .expect("the title bar's switch");
     let x = match mode {
         LayoutMode::FullScreen => switch.left() + px(14.),
-        LayoutMode::Side => switch.left() + switch.size.width * 0.45,
-        LayoutMode::Workspace => switch.right() - px(14.),
+        LayoutMode::Side => switch.right() - px(14.),
     };
     cx.simulate_click(point(x, switch.center().y), Modifiers::none());
     cx.run_until_parked();
@@ -45,7 +39,6 @@ fn the_switch_goes_to_each_mode(cx: &mut TestAppContext) {
         for to in LayoutMode::ALL {
             click_side(to, cx);
             assert!(mode(&shell, cx) == to, "{to:?} at {window}");
-            assert_eq!(shows_workspaces(&shell, cx), to == LayoutMode::Workspace);
         }
         let switch = cx.debug_bounds("layout-mode-switch").expect("the switch");
         widths.push(switch.size.width);
@@ -54,8 +47,8 @@ fn the_switch_goes_to_each_mode(cx: &mut TestAppContext) {
     assert!(widths[2] < widths[1], "icons alone: {widths:?}");
 }
 
-/// ⌘⌥1, ⌘⌥2 and ⌘⌥3 (Ctrl+Alt elsewhere), with the composer focused as a mode is left with it,
-/// and from Workspaces too. ⌥ alone types what it does on the keyboard.
+/// ⌘⌥1 and ⌘⌥2 (Ctrl+Alt elsewhere), with the composer focused as a mode is left with it. ⌥
+/// alone types what it does on the keyboard.
 #[gpui::test]
 fn the_keys_go_to_each_mode(cx: &mut TestAppContext) {
     let (shell, cx) = open_shell(cx);
@@ -65,7 +58,6 @@ fn the_keys_go_to_each_mode(cx: &mut TestAppContext) {
     for (mac, linux, to) in [
         ("cmd-alt-1", "ctrl-alt-1", LayoutMode::FullScreen),
         ("cmd-alt-2", "ctrl-alt-2", LayoutMode::Side),
-        ("cmd-alt-3", "ctrl-alt-3", LayoutMode::Workspace),
         ("cmd-alt-1", "ctrl-alt-1", LayoutMode::FullScreen),
     ] {
         cx.simulate_keystrokes(crate::platform_keys(mac, linux));
@@ -77,8 +69,8 @@ fn the_keys_go_to_each_mode(cx: &mut TestAppContext) {
     assert!(mode(&shell, cx) == LayoutMode::FullScreen);
 }
 
-/// A phone has no room for modes: Full Screen kept from a wider window is Side there, and its
-/// switch still has the two views. Wide again, it's Full Screen.
+/// A phone has no room for modes: Full Screen kept from a wider window is Side there. Wide
+/// again, it's Full Screen.
 #[gpui::test]
 fn a_phone_keeps_what_it_has(cx: &mut TestAppContext) {
     let (shell, cx) = open_shell(cx);

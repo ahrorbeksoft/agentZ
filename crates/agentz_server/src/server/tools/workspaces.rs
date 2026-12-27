@@ -221,7 +221,7 @@ impl Server {
             .projects
             .thread_folder(thread_id)
             .ok_or_else(|| failure("thread_not_found", "This thread was deleted."))?;
-        // A thread started in a workspace pane has no project, so no root.
+        // A thread in no project has no root.
         let root = match caller.project()? {
             ProjectId::WORKSPACES => None,
             project_id => Some(self.caller_project_path(project_id)?),
@@ -457,7 +457,7 @@ impl Server {
         if project_id == ProjectId::WORKSPACES {
             return Err(failure(
                 "project_not_found",
-                "This thread was started in a workspace pane, and belongs to no project.",
+                "This thread belongs to no project.",
             ));
         }
         self.project_path(project_id)

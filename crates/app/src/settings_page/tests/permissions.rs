@@ -15,12 +15,7 @@ fn server_with(
 ) {
     cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         client.update(cx, |client, _| {
             client.answer_for_test(move |request| match request {
                 Request::MacPermissions { ask } => {
@@ -90,12 +85,7 @@ fn shows_what_the_server_has_and_opens_system_settings_for_the_rest(cx: &mut Tes
 fn without_an_answer_both_offer_system_settings(cx: &mut TestAppContext) {
     cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         crate::machines::init_for_test(vec![client], cx);
     });
     let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));

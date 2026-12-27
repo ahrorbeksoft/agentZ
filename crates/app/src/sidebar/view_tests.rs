@@ -4,7 +4,6 @@
 use std::time::{Duration, SystemTime};
 
 use agentz_protocol::Request;
-use agentz_protocol::spaces::SpacesSnapshot;
 use gpui::{Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext};
 use projects::{Project, ProjectId, ProjectsSnapshot, Thread, ThreadId};
 use serde_json::json;
@@ -121,7 +120,7 @@ pub(super) fn organizing_requests(cx: &mut VisualTestContext) -> Vec<Request> {
     })
 }
 
-/// A thread started in a workspace pane, working in `folder`.
+/// A thread in no project, working in `folder`.
 fn workspaces_thread(id: u64, folder: &str) -> Thread {
     let mut thread = thread(id, false, None);
     thread.project_id = ProjectId::WORKSPACES;
@@ -138,12 +137,7 @@ pub(super) fn new_sidebar(
 ) {
     let store = cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         let store = client.read(cx).projects().clone();
         crate::machines::init_for_test(vec![client], cx);
         crate::sidebar::init(cx);
@@ -398,7 +392,7 @@ fn colors_a_threads_agent_icon_by_its_account(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn threads_started_in_panes_list_in_the_workspaces_shelf(cx: &mut TestAppContext) {
+fn threads_in_no_project_list_in_the_workspaces_shelf(cx: &mut TestAppContext) {
     let (sidebar, store, cx) = new_sidebar(cx);
     let shown = |name: &'static str, cx: &mut VisualTestContext| cx.debug_bounds(name).is_some();
     let threads = || {
@@ -446,6 +440,55 @@ fn threads_started_in_panes_list_in_the_workspaces_shelf(cx: &mut TestAppContext
     cx.run_until_parked();
     assert!(shown("workspaces-row-2", cx));
     assert!(!shown("workspaces-row-3", cx));
+}
+
+/// A terminal and a typed draft in no project are listed as any others are: a shell among the
+/// Shells, one running an agent as a card, and the draft among the drafts.
+#[gpui::test]
+fn terminals_and_drafts_in_no_project_list_with_the_others(cx: &mut TestAppContext) {
+    let (sidebar, store, cx) = new_sidebar(cx);
+    sidebar.update(cx, |sidebar, _| sidebar.shells_expanded = true);
+    let terminal = |id: u64| {
+        let mut thread = workspaces_thread(id, "/tmp/docs");
+        thread.terminal = Some(Default::default());
+        thread
+    };
+    let mut draft = workspaces_thread(4, "/tmp/docs");
+    draft.is_draft = true;
+    draft.unsent_text = Some("Half typed".into());
+    show_snapshot(
+        &store,
+        ProjectsSnapshot {
+            threads: vec![terminal(2), terminal(3), draft],
+            workspaces_expanded: true,
+            terminal_agents: vec![(ThreadId(3), "Claude Code".to_string())],
+            terminal_folders: vec![(
+                ThreadId(2),
+                projects::TerminalFolder {
+                    path: "/tmp/docs".into(),
+                    branch: None,
+                    is_repository: false,
+                    repository: None,
+                    display_path: None,
+                },
+            )],
+            ..Default::default()
+        },
+        cx,
+    );
+    let shown = |name: &'static str, cx: &mut VisualTestContext| cx.debug_bounds(name).is_some();
+    assert!(shown("shell-row-2", cx));
+    assert!(shown("thread-card-3", cx));
+    assert!(shown("draft-row-4", cx));
+    assert!(!shown("workspaces-shelf-toggle", cx));
+
+    // Its menu is any terminal's.
+    let row = bounds(cx, "shell-row-2").center();
+    cx.simulate_mouse_down(row, gpui::MouseButton::Right, Default::default());
+    cx.simulate_mouse_up(row, gpui::MouseButton::Right, Default::default());
+    cx.run_until_parked();
+    assert!(shown("MENU_ITEM-Add Project", cx));
+    assert!(!shown("MENU_ITEM-Move to Threads", cx));
 }
 
 /// A chat, last active `minutes_ago` minutes ago.

@@ -225,7 +225,6 @@ impl Server {
         // The new server reads the state as it starts, and the transcripts of the threads whose
         // agents start again there.
         self.projects.flush_saves();
-        self.spaces.flush_saves();
         self.terminals.sessions.flush_saves();
         self.restarts.flush();
         self.save_transcripts();
@@ -234,12 +233,14 @@ impl Server {
         self.accounts.flush_saves();
         self.queues.flush_saves();
         self.artifacts.flush_writes();
-        let (terminals, ptys): (Vec<_>, Vec<_>) =
-            self.pause_terminals(&handed_threads).into_iter().unzip();
-        let keys: Vec<TerminalKey> = terminals
-            .iter()
-            .map(|terminal| terminal.key.clone())
-            .collect();
+        let mut keys: Vec<TerminalKey> = Vec::new();
+        let mut terminals = Vec::new();
+        let mut ptys = Vec::new();
+        for (key, terminal, pty) in self.pause_terminals(&handed_threads) {
+            keys.push(key);
+            terminals.push(terminal);
+            ptys.push(pty);
+        }
         let follow_ups = self
             .follow_ups
             .iter_mut()
@@ -321,7 +322,6 @@ impl Server {
                 }
                 // The new server owns the state files now.
                 self.projects.stop_saving();
-                self.spaces.stop_saving();
                 self.terminals.sessions.stop_saving();
                 self.restarts.stop_saving();
                 self.transcript_saver.stop_saving();

@@ -19,7 +19,6 @@ use crate::app_settings::{AppSettingsStore, MachineProfile};
 use crate::project_store::{ProjectStore, ProjectStoreEvent, ThreadStatus, ThreadUndo};
 use crate::server_client::{ServerClient, ServerClientEvent, Transport};
 use crate::shared_settings::ListStep;
-use crate::spaces_view::PaneKey;
 use agentz_protocol::MachineKind;
 use agentz_protocol::artifacts::{Artifact, PageTheme};
 
@@ -194,8 +193,6 @@ impl ProjectGroup {
 pub enum MachinesEvent {
     /// A thread finished a turn or started waiting for a permission answer.
     NeedsAttention(ThreadKey, ThreadStatus),
-    /// A workspace pane's agent CLI finished working or got blocked.
-    PaneNeedsAttention(PaneKey, ThreadStatus),
     /// The user archived the thread from this app.
     Archiving(ThreadKey),
     /// The user snoozed, archived or unpinned the thread from this app.
@@ -428,15 +425,6 @@ impl Machines {
             .map(|client| client.machine())
     }
 
-    /// The machine by its server's id, which every app knows it by.
-    pub fn machine_with_id(&self, id: &str, cx: &App) -> Option<MachineId> {
-        self.clients
-            .iter()
-            .map(|client| client.read(cx))
-            .find(|client| client.machine_id().as_deref() == Some(id))
-            .map(|client| client.machine())
-    }
-
     /// A thread on another machine, as a server names it.
     pub fn remote_thread(&self, remote: &RemoteThread, cx: &App) -> Option<ThreadKey> {
         Some(ThreadKey {
@@ -532,15 +520,6 @@ impl Machines {
                     ServerClientEvent::ActivityChanged => {}
                     ServerClientEvent::LearnedAddresses(addresses) => {
                         this.keep_learned_addresses(machine, addresses.clone(), cx)
-                    }
-                    ServerClientEvent::PaneNeedsAttention(pane, status) => {
-                        cx.emit(MachinesEvent::PaneNeedsAttention(
-                            PaneKey {
-                                machine,
-                                pane: *pane,
-                            },
-                            *status,
-                        ))
                     }
                     ServerClientEvent::RelayArtifact {
                         relay_id,

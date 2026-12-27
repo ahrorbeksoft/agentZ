@@ -110,7 +110,7 @@ impl Sidebar {
                 }
             }))
             .on_action(cx.listener(|this, _: &menu::Cancel, _, cx| {
-                // Empty, Escape leaves the field, as the Workspaces search's does.
+                // Empty, Escape leaves the field.
                 if this.search_query(cx).is_empty() {
                     cx.emit(SidebarEvent::FocusMain);
                 } else {
@@ -161,7 +161,7 @@ impl Sidebar {
             .map(|time| format_relative_time(time, crate::clock::now()));
         let list = if thread.archived_at.is_some() {
             Some("Archived")
-        } else if thread.in_workspaces() {
+        } else if thread.in_workspaces_section() {
             Some("Workspaces")
         } else {
             None

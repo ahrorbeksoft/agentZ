@@ -1,15 +1,15 @@
-//! The phone's headers (`design/mobile-view`, topic 3 B): the two-row header over the Agents
-//! list and Workspaces (project switcher, New, avatar; the Threads | Workspaces switch), padded
-//! by the top safe-area inset so its background runs under the status bar (topic 15 A). The
-//! pushed thread's header and the attention banner are in `mobile_thread_header.rs`.
+//! The phone's headers (`design/mobile-view`, topic 3 B): the one over the list of threads
+//! (project switcher, New, avatar), padded by the top safe-area inset so its background runs
+//! under the status bar (topic 15 A). The pushed thread's header and the attention banner are in
+//! `mobile_thread_header.rs`.
 
-use gpui::{App, Context, ElementId, Focusable as _, FontWeight, MouseButton, WeakEntity, Window};
+use gpui::{App, Context, FontWeight, MouseButton, WeakEntity, Window};
 use ui::rems_from_px;
 use ui::{ButtonLike, ContextMenu, PopoverMenu, prelude::*};
 
 use util::ResultExt as _;
 
-use super::{MainView, Shell};
+use super::Shell;
 use crate::project_info::render_project_icon;
 use crate::project_switcher::ProjectSwitcher;
 use crate::{NewThread, responsive};
@@ -20,10 +20,10 @@ fn chrome_icon_size() -> ui::IconSize {
 }
 
 impl Shell {
-    /// Row one of the two-row header (`top-nav-B`): the project switcher, New and the avatar.
-    /// Row two is the Threads | Workspaces switch, full width. Settings leaves the row for the
-    /// avatar's menu: at phone width every chrome button costs the list's width.
-    pub(super) fn render_mobile_two_row_header(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// Over the list of threads (`top-nav-B`): the project switcher, New and the avatar.
+    /// Settings is in the avatar's menu: at phone width every chrome button costs the list's
+    /// width.
+    pub(super) fn render_mobile_home_header(&self, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors();
         let border = colors.border;
         let insets = responsive::SafeAreaInsets::current();
@@ -98,8 +98,8 @@ impl Shell {
             .anchor(gpui::Anchor::TopLeft)
             .offset(gpui::point(px(0.), px(4.)));
 
-        // New: a thread in Agents, a workspace in Workspaces. The hit area is the Apple HIG's
-        // 44 px though the mock's touch target reads smaller (topic 16 D).
+        // The hit area is the Apple HIG's 44 px though the mock's touch target reads smaller
+        // (topic 16 D).
         let new_button = div()
             .id("mobile-new-button")
             .debug_selector(|| "mobile-new-button".into())
@@ -111,79 +111,16 @@ impl Shell {
             .rounded_full()
             .cursor_pointer()
             .hover(|style| style.bg(colors.element_hover))
-            .on_click(cx.listener(|this, _, window, cx| match this.view(cx) {
-                MainView::Agents => {
-                    window.dispatch_action(Box::new(NewThread), cx);
-                }
-                MainView::Workspaces => {
-                    let focus = this.spaces_view.read(cx).focus_handle(cx);
-                    window.focus(&focus, cx);
-                    window.dispatch_action(Box::new(crate::spaces_view::NewWorkspace), cx);
-                }
-            }))
+            .on_click(|_, window, cx| window.dispatch_action(Box::new(NewThread), cx))
             .child(
                 Icon::new(IconName::Plus)
                     .size(chrome_icon_size())
                     .color(Color::Default),
             );
 
-        let view = self.view(cx);
-        let segment = |label: &'static str, segment_view: MainView, selector: &'static str| {
-            let shell = shell.clone();
-            let selected = view == segment_view;
-            // The selected side's fill is the desktop switch's: Zed's ToggleButtonGroup tints
-            // it with the accent (`design/theme-colors`, topic 3).
-            let fill = cx.theme().status().info_background;
-            div()
-                .id(ElementId::Name(selector.into()))
-                .debug_selector(move || selector.into())
-                .flex_1()
-                .h_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(7.))
-                .cursor_pointer()
-                .when(selected, |segment| segment.bg(fill))
-                .child(
-                    Label::new(label)
-                        .size(LabelSize::Custom(rems_from_px(14_f32)))
-                        .weight(if selected {
-                            FontWeight::MEDIUM
-                        } else {
-                            FontWeight::NORMAL
-                        })
-                        .color(if selected {
-                            Color::Accent
-                        } else {
-                            Color::Muted
-                        }),
-                )
-                .on_click(move |_, window, cx| {
-                    shell
-                        .update(cx, |shell, cx| shell.set_view(segment_view, window, cx))
-                        .ok();
-                })
-                .into_any_element()
-        };
-        let segmented = h_flex()
-            .w_full()
-            .h(px(34.))
-            .rounded(px(9.))
-            .bg(colors.editor_background)
-            .border_1()
-            .border_color(border)
-            .p(px(2.))
-            .child(segment("Threads", MainView::Agents, "mobile-tab-agents"))
-            .child(segment(
-                "Workspaces",
-                MainView::Workspaces,
-                "mobile-tab-workspaces",
-            ));
-
         v_flex()
-            .id("mobile-two-row-header")
-            .debug_selector(|| "mobile-two-row-header".into())
+            .id("mobile-home-header")
+            .debug_selector(|| "mobile-home-header".into())
             .flex_none()
             .w_full()
             .bg(colors.panel_background)
@@ -202,7 +139,6 @@ impl Shell {
                     .child(new_button)
                     .child(self.render_mobile_avatar(cx)),
             )
-            .child(div().w_full().px_4().pt_1p5().pb_2p5().child(segmented))
             .into_any_element()
     }
 

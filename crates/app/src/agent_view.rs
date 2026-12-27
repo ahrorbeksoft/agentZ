@@ -8,7 +8,6 @@ use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
 use agent_client_protocol::v1::schema as acp;
-use agentz_protocol::PromptPart;
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::workspace::ProjectGit;
 use collections::{HashMap, HashSet};
@@ -80,7 +79,6 @@ mod secret_requests;
 mod send_button;
 mod sending;
 mod setup_cards;
-mod status_line;
 mod subthread_card;
 mod subthread_head;
 mod subthread_requests;
@@ -208,9 +206,8 @@ pub struct PickFavorite(pub usize);
 
 /// t3code's conversation column, 46rem.
 const MAX_CONTENT_WIDTH: Pixels = px(736.);
-/// Every header along the top of a view: the thread, terminal and diff toolbars, the
-/// workspace tabs (`ui::Tab`) and pane headers, and the sidebars' search and settings
-/// rows, so their bottom borders line up.
+/// Every header along the top of a view: the thread, terminal and diff toolbars, and the
+/// sidebars' search and settings rows, so their bottom borders line up.
 pub(crate) const TOOLBAR_HEIGHT: Pixels = px(36.);
 
 /// t3code's default drawer height.
@@ -280,9 +277,6 @@ pub enum AgentViewEvent {
     BackToThread,
     /// The header's panel button: the tabbed panel shows or hides.
     TogglePanel,
-    /// In a workspace pane: one of the thread's terminals is asked for by its number, or a new
-    /// one, in a pane of its own.
-    OpenTerminal(Option<u32>),
     /// One of the thread's terminals was asked for while they're in the tabbed panel or the
     /// thread's place: they show there, focused.
     ShowTerminalTab,
@@ -316,13 +310,10 @@ pub struct AgentView {
     focus_handle: FocusHandle,
     /// Archived threads stay readable but take no new messages until they're unarchived.
     is_archived: bool,
-    /// In a workspace pane, the pane's header shows the title and the agent options, so the
-    /// thread doesn't stack a second header under it. There it has no terminal drawer and no
-    /// panel for its changes: both open in panes beside it.
-    is_in_pane: bool,
     /// Whether it last drew the new thread screen, whose panel has pickers.
     is_on_new_thread_screen: bool,
-    /// A tab of the shell's tabbed panel: shown as in a pane, but beside a thread.
+    /// A tab of the shell's tabbed panel, which shows its title and the agent's options: it has
+    /// no header, terminal drawer or thread panel of its own.
     is_panel_tab: bool,
     in_mobile_shell: bool,
     /// Where the composer is in the window, as last drawn, and how it shows that it takes a
@@ -433,8 +424,8 @@ pub struct AgentView {
     /// Whether the conversation was scrolled to its end when it was last drawn, for the
     /// Scroll to End pill.
     drawn_at_end: bool,
-    /// The details in the panel at the thread's right (`render_thread_panel`): none in a
-    /// workspace pane, whose header has the thread's controls.
+    /// The details in the panel at the thread's right (`render_thread_panel`): none in a tab of
+    /// the tabbed panel.
     inspector: Option<Entity<ThreadInspector>>,
     _inspector_events: Vec<Subscription>,
     /// The panel's file explorer, while it's been opened.
@@ -536,8 +527,6 @@ pub struct AgentView {
     is_terminal_in_panel: bool,
     /// That tab shows, so nothing in its terminals runs out of sight.
     is_terminal_tab_shown: bool,
-    /// The thread's terminals in panes on screen, in Workspace mode.
-    terminals_in_panes: HashSet<u32>,
     /// The terminals the agent runs its commands in, by the ids it got, shown in their tool
     /// calls.
     tool_terminals: HashMap<String, Entity<TerminalView>>,
@@ -630,9 +619,6 @@ pub struct AgentView {
     _replacing: Task<()>,
     /// What the server was last told is typed in the composer (t3code's composer draft).
     saved_unsent: UnsentDraft,
-    /// What the composer held as another view of the thread last had the same: only a change
-    /// from it is carried there (`drafts.rs`).
-    shared_prompt: Vec<PromptPart>,
     /// The server's copy as last seen, to notice when it's discarded elsewhere.
     observed_unsent_text: Option<String>,
     _save_unsent_text: Task<()>,
@@ -798,7 +784,6 @@ impl AgentView {
             thread,
             title,
             is_archived: false,
-            is_in_pane: false,
             is_on_new_thread_screen: false,
             is_panel_tab: false,
             in_mobile_shell: false,
@@ -912,7 +897,6 @@ impl AgentView {
             drawer_full_screen: false,
             is_terminal_in_panel: false,
             is_terminal_tab_shown: false,
-            terminals_in_panes: HashSet::default(),
             tool_terminals: HashMap::default(),
             login,
             login_dialog: None,
@@ -954,7 +938,6 @@ impl AgentView {
             replace_error: None,
             _replacing: Task::ready(()),
             saved_unsent: UnsentDraft::default(),
-            shared_prompt: Vec::new(),
             observed_unsent_text: None,
             _save_unsent_text: Task::ready(()),
             _subscriptions: subscriptions,
@@ -988,7 +971,6 @@ impl AgentView {
         }
         this.observed_unsent_text = unsent.text.clone();
         this.saved_unsent = unsent;
-        this.shared_prompt = this.composer_prompt(cx);
         crate::updates::register_composer(cx.weak_entity(), cx);
         this.sync_entries(cx);
         let thread = this.thread.clone();

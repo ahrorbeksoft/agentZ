@@ -320,8 +320,9 @@ impl Server {
     }
 
     /// Sends what the restart left to continue, starting each thread's agent, which loads its
-    /// session. From now on this server keeps the file.
+    /// session. From now on this server keeps the state files.
     pub(crate) fn continue_after_restart(&mut self) {
+        self.finish_keeping_shells();
         self.restarts.active = true;
         let Some(pending) = self.restarts.pending.take() else {
             return;

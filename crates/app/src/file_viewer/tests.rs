@@ -2,7 +2,6 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use agentz_protocol::browser_files::{BrowserFilesRequest, BrowserFilesResponse};
-use agentz_protocol::spaces::SpacesSnapshot;
 use agentz_protocol::{Request, Response};
 use base64::Engine as _;
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
@@ -49,12 +48,7 @@ fn open_changing_viewer<'a>(
     let text = text.clone();
     let client = cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         client.update(cx, |client, cx| {
             client.set_online_for_test(cx);
             client.answer_for_test(move |request| match request {

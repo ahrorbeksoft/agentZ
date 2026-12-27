@@ -1,8 +1,6 @@
 //! Tests of the phone's thread header (`design/mobile-view`, topics 3 B, 11 A, mock
 //! `conversation-A`): the 52 px bar with its 44 × 44 Back and ⋯ targets, no ± toggle, the
 //! Thread sheet the ⋯ opens, and Back closing the changes before it leaves the thread.
-
-use agentz_protocol::spaces::SpacesSnapshot;
 use gpui::{Modifiers, TestAppContext, size};
 use projects::{Project, ProjectId, ProjectsSnapshot, ThreadId};
 
@@ -17,12 +15,7 @@ fn init_shell(cx: &mut TestAppContext, with_blocked_thread: bool) -> ThreadKey {
     let thread_id = ThreadId(10);
     cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         let projects = client.read(cx).projects().clone();
         projects.update(cx, |store, cx| {
             store.set_snapshot(

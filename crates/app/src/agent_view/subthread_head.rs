@@ -1,5 +1,5 @@
 //! What heads an open subthread: the parent in its breadcrumb, and the breadcrumb line of one
-//! in a tab or a pane, which has no header. Under them it's a conversation as any other, which
+//! in a tab, which has no header. Under them it's a conversation as any other, which
 //! says how it stands; its composer stops it.
 
 use gpui::{AnyElement, Context};
@@ -10,18 +10,16 @@ use crate::machines::ThreadKey;
 use super::header::{MAX_THREAD_CRUMB_WIDTH, MIN_THREAD_CRUMB_WIDTH, render_thread_crumb};
 use super::{AgentView, OpenParentThread};
 
-/// A breadcrumb line narrower than this, in a small workspace pane, keeps little of the
-/// titles.
+/// A breadcrumb line narrower than this, in a small group of tabs, keeps little of the titles.
 const NARROW_CRUMB_LINE: Pixels = px(380.);
-/// A breadcrumb line in a tab or a pane, which has no header of its own.
+/// A breadcrumb line in a tab, which has no header of its own.
 const CRUMB_LINE_HEIGHT: Pixels = px(34.);
 
 impl AgentView {
-    /// The breadcrumb line of a subthread in the panel's tab or a workspace pane, whose tab or
-    /// pane header has only its mark and title: its parent, which a click goes to, and its own
-    /// title.
+    /// The breadcrumb line of a subthread in the panel's tab, which has only its mark and title:
+    /// its parent, which a click goes to, and its own title.
     pub(super) fn render_crumb_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.is_in_pane || self.in_mobile_shell || !self.is_subthread(cx) {
+        if !self.is_panel_tab || self.in_mobile_shell || !self.is_subthread(cx) {
             return None;
         }
         let parent = self.parent(cx)?;

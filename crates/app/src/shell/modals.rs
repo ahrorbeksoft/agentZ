@@ -1,17 +1,14 @@
 //! The modals and overlays over the shell (New Thread, Add Project, machines, confirmations,
-//! accounts, worktrees, the shortcut sheet, command palette, Go To, Save Layout, custom snooze,
-//! Update), and giving focus back when they close.
+//! accounts, the shortcut sheet, command palette, Go To, custom snooze, Update), and giving
+//! focus back when they close.
 
-use std::path::PathBuf;
-
-use agentz_protocol::layout::Node;
 use gpui::{
     Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable as _, PathPromptOptions,
     Window,
 };
 use ui::prelude::*;
 
-use super::{MainView, Overlay, OverlayKind, Shell, reveal_project};
+use super::{Overlay, OverlayKind, Shell, reveal_project};
 use crate::add_project_modal::{AddProjectModal, AddProjectModalEvent};
 use crate::app_settings::MachineProfile;
 use crate::command_palette::CommandPalette;
@@ -21,13 +18,11 @@ use crate::go_to_picker::{GoToPicker, thread_places};
 use crate::machine_modal::MachineModal;
 use crate::machines::{MachineId, Machines, ProjectKey, ThreadKey};
 use crate::mcp_sign_in::McpSignInDialog;
-use crate::save_layout_modal::{LayoutPane, SaveLayoutModal};
 use crate::settings_page::{AccountDialog, ImportSkillsDialog};
 use crate::shortcut_sheet::ShortcutSheet;
 use crate::snooze::CustomSnoozeModal;
 use crate::updates::UpdateDialog;
 use crate::user_account_modal::{UserAccountModal, UserAccountModalMode};
-use crate::worktree_modal::{WorktreeModal, WorktreeModalEvent, WorktreeModalMode};
 use crate::{GoTo, OpenFolder, ShowShortcuts, ToggleCommandPalette, ToggleProjectSwitcher};
 
 impl Shell {
@@ -46,7 +41,6 @@ impl Shell {
         let had_add_secret = self.add_secret.take().is_some();
         let had_new_thread_modal = self.new_thread_modal.take().is_some();
         let had_add_project_modal = self.add_project_modal.take().is_some();
-        let had_worktree_modal = self.worktree_modal.take().is_some();
         let had_machine_modal = self.machine_modal.take().is_some();
         let had_confirm_dialog = self.confirm_dialog.take().is_some();
         let overlay = self.overlay.take();
@@ -58,7 +52,6 @@ impl Shell {
             cx.notify();
         } else if had_new_thread_modal
             || had_add_project_modal
-            || had_worktree_modal
             || had_machine_modal
             || had_confirm_dialog
             || had_account_dialog
@@ -83,7 +76,6 @@ impl Shell {
         // Another modal shows first, so the overlay would take its focus unseen.
         if self.new_thread_modal.is_some()
             || self.add_project_modal.is_some()
-            || self.worktree_modal.is_some()
             || self.machine_modal.is_some()
             || self.confirm_dialog.is_some()
             || self.account_dialog.is_some()
@@ -223,17 +215,12 @@ impl Shell {
         );
     }
 
-    /// Opens Go To, the view on screen's places first, or closes it.
+    /// Opens Go To, or closes it.
     pub(super) fn toggle_go_to(&mut self, _: &GoTo, window: &mut Window, cx: &mut Context<Self>) {
         if !self.make_room_for(OverlayKind::GoTo, window, cx) {
             return;
         }
-        let workspaces = self.spaces_view.read(cx).places(cx);
-        let threads = thread_places(cx);
-        let places = match self.view(cx) {
-            MainView::Workspaces => workspaces.into_iter().chain(threads).collect(),
-            MainView::Agents => threads.into_iter().chain(workspaces).collect(),
-        };
+        let places = thread_places(cx);
         let previous_focus = window.focused(cx);
         let shell = cx.entity().downgrade();
         let picker = cx.new(|cx| {
@@ -249,23 +236,6 @@ impl Shell {
             )
         });
         self.open_overlay(OverlayKind::GoTo, picker, previous_focus, window, cx);
-    }
-
-    pub(super) fn open_save_layout(
-        &mut self,
-        root: Node,
-        panes: Vec<LayoutPane>,
-        name: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.make_room_for(OverlayKind::SaveLayout, window, cx) {
-            return;
-        }
-        let modal = cx.new(|cx| SaveLayoutModal::new(root, panes, name, window, cx));
-        // From the tab's menu, what has focus is the menu, which is gone once it closes; the
-        // tab's pane gets it back instead.
-        self.open_overlay(OverlayKind::SaveLayout, modal, None, window, cx);
     }
 
     /// Custom… from a snooze menu: how long the thread should be away.
@@ -492,33 +462,6 @@ impl Shell {
                 this.dismiss_modal(window, cx);
             });
         self.import_skills_dialog = Some((dialog, subscription));
-        cx.notify();
-    }
-
-    pub(super) fn open_worktree_modal(
-        &mut self,
-        machine: MachineId,
-        folder: PathBuf,
-        name: SharedString,
-        mode: WorktreeModalMode,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let modal = cx.new(|cx| WorktreeModal::new(machine, folder, name, mode, window, cx));
-        let subscriptions = vec![
-            cx.subscribe_in(&modal, window, |this, _, _: &DismissEvent, window, cx| {
-                this.dismiss_modal(window, cx);
-            }),
-            cx.subscribe_in(&modal, window, |this, _, event, window, cx| match event {
-                WorktreeModalEvent::Open { machine, folder } => {
-                    this.dismiss_modal(window, cx);
-                    this.spaces_view.update(cx, |view, cx| {
-                        view.open_space_at(*machine, folder.clone(), window, cx)
-                    });
-                }
-            }),
-        ];
-        self.worktree_modal = Some((modal, subscriptions));
         cx.notify();
     }
 

@@ -40,7 +40,7 @@ impl OwnTool {
                 Err(words) => Subject::plain(words),
             })
         };
-        // A workspace pane, by `paneId`, is no thread's.
+        // A pane's, in a conversation from when agentZ had workspaces, is no thread's.
         let terminal = || match arguments.get("paneId").filter(|pane| !pane.is_null()) {
             Some(_) => Some(Subject::plain("a terminal")),
             None => thread("threadId", "a terminal", "this thread's terminal"),

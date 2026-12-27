@@ -1,10 +1,8 @@
 //! Tests of the app's text size: its keys in the shell, the window's rem, the pill and the
 //! bounds.
 
-use std::time::Duration;
-
-use agentz_protocol::spaces::SpacesSnapshot;
 use gpui::{Focusable as _, TestAppContext, VisualTestContext};
+use std::time::Duration;
 
 use super::*;
 use crate::machines::MachineId;
@@ -14,12 +12,7 @@ use crate::shell::Shell;
 fn open_shell(cx: &mut TestAppContext) -> &mut VisualTestContext {
     cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         crate::machines::init_for_test(vec![client], cx);
         crate::sidebar::init(cx);
     });

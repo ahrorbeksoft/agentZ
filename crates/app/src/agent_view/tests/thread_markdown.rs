@@ -1,4 +1,4 @@
-//! Tests of the title menu's Copy as Markdown and Open as Markdown.
+//! Tests of the title menu's Copy as Markdown, Open as Markdown and Reload Agent.
 
 use super::*;
 
@@ -35,4 +35,28 @@ fn the_title_menu_copies_and_opens_the_thread_as_markdown(cx: &mut TestAppContex
     let written = std::fs::read_to_string(&path).expect("the thread's file");
     std::fs::remove_file(&path).ok();
     assert_eq!(written, markdown);
+}
+
+/// Reload Agent, as Settings names it, starts the open thread's agent again.
+#[gpui::test]
+fn the_title_menu_reloads_the_agent(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let (client, thread) = view.read_with(cx, |view, _| (view.client.clone(), view.thread.clone()));
+    // One still starting has nothing to reload.
+    click_on("thread-header-title", cx);
+    assert!(cx.debug_bounds("MENU_ITEM-Rename").is_some());
+    assert!(cx.debug_bounds("MENU_ITEM-Reload Agent").is_none());
+    cx.simulate_keystrokes("escape");
+    thread.update(cx, |thread, cx| {
+        thread.set_status_for_test(ConnectionStatus::Ready, cx)
+    });
+    cx.run_until_parked();
+    click_on("thread-header-title", cx);
+    click_on("MENU_ITEM-Reload Agent", cx);
+    let sent = client.read_with(cx, |client, _| client.sent_for_test());
+    assert!(
+        sent.iter()
+            .any(|request| matches!(request, Request::Reload(_))),
+        "{sent:?}"
+    );
 }

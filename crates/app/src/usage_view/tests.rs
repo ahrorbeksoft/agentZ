@@ -12,7 +12,6 @@ use agentz_protocol::accounts::{
 use agentz_protocol::agents::{
     AgentListing, AgentSettings, InstallState, RegistryAgentMetadata, RegistrySnapshot,
 };
-use agentz_protocol::spaces::SpacesSnapshot;
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
 
 use super::hover_card::read_tooltip;
@@ -187,8 +186,7 @@ fn set_up_machines(sam: Account, cx: &mut App) {
     let clients = machines
         .into_iter()
         .map(|(machine, label, accounts)| {
-            let client =
-                ServerClient::new_for_test(machine, label.into(), SpacesSnapshot::default(), cx);
+            let client = ServerClient::new_for_test(machine, label.into(), cx);
             client
                 .read(cx)
                 .registry()

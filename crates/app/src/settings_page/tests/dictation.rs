@@ -21,12 +21,7 @@ fn open_dictation_with<'a>(
 ) -> (Entity<SettingsPage>, &'a mut gpui::VisualTestContext) {
     cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         client.update(cx, |client, _| set_up(client));
         crate::machines::init_for_test(vec![client], cx);
         dictation::models::init_with_store(speech::ModelStore::new(models.to_path_buf()), cx);

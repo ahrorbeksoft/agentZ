@@ -58,7 +58,6 @@ mod server_status;
 mod session_requests;
 mod session_resume;
 mod skill_requests;
-mod space_requests;
 mod startup;
 mod storage_reads;
 mod subagents;
@@ -78,6 +77,7 @@ mod usage_stats_requests;
 mod workspace_cleanup;
 mod workspace_requests;
 mod workspace_setup;
+mod workspace_shells;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
@@ -113,7 +113,6 @@ use crate::keep_awake::KeepAwake;
 use crate::pages::{self, Pages};
 use crate::repositories::RepositoryChecks;
 use crate::skills;
-use crate::spaces::SpaceStore;
 use crate::{AgentControl, CustomAgent};
 use agent_upkeep::OPEN_GRACE;
 use client_updates::send_to;
@@ -360,8 +359,8 @@ pub(crate) struct Server {
     /// A read of the icons was asked for while one ran, and follows it.
     favicons_asked_again: bool,
     reading_copy_statuses: bool,
-    /// The workspaces' and terminal threads' folders are being read in git.
-    reading_spaces_git: bool,
+    /// The folders terminal threads are in are being read in git.
+    reading_terminal_folders: bool,
     /// A read of the local servers threads started is running.
     scanning_local_servers: bool,
     /// What agentZ keeps on the machine, as last measured, for Settings › Storage.
@@ -434,7 +433,8 @@ pub(crate) struct Server {
     /// newer one.
     login_check_generations: HashMap<(AgentId, Option<AccountId>), u64>,
     terminals: Terminals,
-    spaces: SpaceStore,
+    /// Workspace mode's shells, just made terminal threads (`workspace_shells.rs`).
+    kept_shells: Option<workspace_shells::KeptShells>,
     /// The kind of machine this is, as detected and as chosen.
     machine_icon: MachineIcon,
     /// How threads are titled, and the CLIs found to do it.
@@ -490,7 +490,6 @@ pub(crate) struct Server {
     projects_log: session_resume::ProjectsLog,
     /// Copies of threads clients let go of, for them to resume.
     kept_copies: thread_copies::KeptCopies,
-    spaces_revision_sent: u64,
     registry_sent: RegistrySnapshot,
     agent_settings_revision_sent: u64,
     accounts_revision_sent: u64,

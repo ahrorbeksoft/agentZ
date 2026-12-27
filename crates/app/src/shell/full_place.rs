@@ -142,7 +142,7 @@ impl Shell {
 
     /// What has the active thread's place, in Full Screen.
     pub(super) fn thing_in_place(&self, cx: &App) -> Option<(ThreadKey, PanelTab)> {
-        let host = self.panel_thread(cx)?;
+        let host = self.active_thread?;
         self.full_place
             .open
             .clone()
@@ -207,7 +207,6 @@ impl Shell {
                     }
                 }
             }
-            LayoutMode::Workspace => {}
         }
     }
 
@@ -244,7 +243,7 @@ impl Shell {
     /// opens the explorer beside a file to it.
     pub(super) fn prepare_full_place(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let shown = self
-            .panel_thread(cx)
+            .active_thread
             .filter(|thread| self.is_full_screen_mode(cx) && self.open_threads.contains_key(thread))
             .map(|thread| match self.thing_in_place(cx) {
                 Some((host, tab)) => Shown::Thing(host, tab),

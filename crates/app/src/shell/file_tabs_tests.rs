@@ -51,6 +51,24 @@ fn answer_files(shell: &Entity<Shell>, cx: &mut VisualTestContext) {
     });
 }
 
+/// ⌘⇧E shows the thread's files in its panel, hidden or not, ready to find one.
+#[gpui::test]
+fn cmd_shift_e_shows_the_threads_files(cx: &mut TestAppContext) {
+    let (shell, cx) = open_shell(cx);
+    answer_files(&shell, cx);
+    open(&shell, 5, cx);
+    click("thread-header-details", cx);
+    assert!(cx.debug_bounds("thread-inspector").is_none());
+
+    cx.simulate_keystrokes(crate::platform_keys("cmd-shift-e", "ctrl-shift-e"));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("thread-inspector").is_some());
+    assert!(cx.debug_bounds("file-row-pay.ts").is_some());
+    cx.simulate_input("nothing like it");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("file-row-pay.ts").is_none());
+}
+
 /// Files opens the explorer in the thread panel, and Details goes back; a file picked there
 /// opens as a tab, whose lines ⌘L mentions in the thread's composer.
 #[gpui::test]
@@ -233,7 +251,7 @@ fn the_arrows_go_through_the_threads_pictures(cx: &mut TestAppContext) {
     let name = |cx: &mut VisualTestContext| {
         shell.read_with(cx, |shell, cx| {
             shell
-                .panel_file(&tab, cx)
+                .panel_file(&tab)
                 .map(|viewer| viewer.read(cx).shown_name().to_string())
         })
     };

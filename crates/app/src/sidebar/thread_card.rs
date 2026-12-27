@@ -9,12 +9,11 @@ use ui::{CommonAnimationExt as _, Tooltip, prelude::*, right_click_menu};
 use super::details::{describe_folder, render_details_popover};
 use super::drag::DropVerb;
 use super::emphasis::{render_card_title, should_recede};
-use super::held_thread::{DraggedThread, SidebarLine, render_drop_badge};
+use super::held_thread::{DraggedThread, render_drop_badge};
 use super::parts::{
     folder_name, format_relative_time, render_chat_icon, render_folder_icon, render_status_pill,
     running_subagents_label, subthread_counts, subthreads_label, thread_agent_icon,
 };
-use super::sub_rows::render_pane_mark;
 use super::switching::render_jump_hint;
 use super::{CARD_HEIGHT, Sidebar, SidebarEvent, ThreadCheckout, thread_element_id};
 use crate::machines::{MachineId, Scope, ThreadKey, project_at};
@@ -56,7 +55,7 @@ impl Sidebar {
         }
     }
 
-    /// The project a thread's row shows: its own, or for a Workspaces thread the one its
+    /// The project a thread's row shows: its own, or for a thread in no project the one its
     /// folder is in, if any.
     pub(super) fn row_project(
         &self,
@@ -74,7 +73,7 @@ impl Sidebar {
         store.project(project_id).cloned()
     }
 
-    /// The row's project icon, a folder's for a Workspaces thread outside every project, or
+    /// The row's project icon, a folder's for a thread outside every project, or
     /// the chat icon.
     pub(super) fn render_row_icon(
         &self,
@@ -104,15 +103,14 @@ impl Sidebar {
         precomputed_status: Option<Option<ThreadStatus>>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let colors = cx.theme().colors();
+        let hover_background = colors.ghost_element_hover;
+        let selected_background = colors.ghost_element_selected;
         let machine = store.read(cx).machine();
         let thread_id = ThreadKey {
             machine,
             thread: thread.id,
         };
-        let sub_rows_fold = self.render_sub_rows_fold(thread_id, store, cx);
-        let colors = cx.theme().colors();
-        let hover_background = colors.ghost_element_hover;
-        let selected_background = colors.ghost_element_selected;
         let is_active = self.active_thread == Some(thread_id);
         let is_selected = raised.is_none() && self.is_card_selected(thread_id);
         // Its key, while ⌘ is held, in place of the icons at its bottom right.
@@ -516,7 +514,7 @@ impl Sidebar {
                         card.hover(|card| card.bg(hover_background))
                     })
                     .on_click(self.thread_click_handler(thread_id, title.clone(), cx))
-                    .on_drag(DraggedThread::new(SidebarLine::Thread(thread_id)), {
+                    .on_drag(DraggedThread::new(thread_id), {
                         let this = cx.entity().downgrade();
                         move |dragged, _, window, cx| {
                             let pointer = window.mouse_position();
@@ -570,11 +568,9 @@ impl Sidebar {
                     )
                     // t3code's subagents badge: a bot and how many run, in the line's muted
                     // text. The open thread's card keeps its count once they're done, as the
-                    // way into its lineage in the inspector. In Workspace mode a chevron folds
-                    // them under the card instead.
+                    // way into its lineage in the inspector.
                     .when(
                         jump_hint.is_none()
-                            && !self.is_in_workspace()
                             && (running_subthreads > 0 || (is_active && subthread_count > 0)),
                         |this| {
                             let is_subthreads_menu_open = self
@@ -628,7 +624,6 @@ impl Sidebar {
                             )
                         },
                     )
-                    .children(sub_rows_fold)
                     .when_some(
                         started_by.filter(|_| jump_hint.is_none()),
                         |this, started_by| {
@@ -664,16 +659,11 @@ impl Sidebar {
             render_details_popover(details, cx)
         });
         let menu = self.card_menu(thread_id, thread.terminal.is_some(), cx);
-        // At the sidebar's edge, past the list's padding.
-        let pane_mark = self
-            .has_pane(thread_id)
-            .then(|| render_pane_mark(px(-4.), px(22.), cx));
         right_click_menu(thread_element_id("thread-menu", thread_id))
             .trigger(move |is_menu_open, _, _| {
                 div()
                     .relative()
                     .child(div().py_0p5().child(card))
-                    .children(pane_mark)
                     .when(!is_menu_open, |this| this.children(details_popover))
             })
             .menu(menu)

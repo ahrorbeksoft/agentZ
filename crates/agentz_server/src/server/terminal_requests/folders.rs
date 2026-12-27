@@ -1,5 +1,6 @@
 //! The folder a terminal thread's shell is in: its branch, and checkpoints of its turns.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use agent_thread::TurnPoint;
@@ -9,8 +10,8 @@ use futures::channel::mpsc;
 use projects::{TerminalFolder, ThreadId};
 
 use crate::checkpoints::Checkpoints;
+use crate::folder_git::{self, FolderGit};
 use crate::server::{Input, Server};
-use crate::spaces::FolderGit;
 
 /// A checkpoint of a terminal thread's folder, and what to do on the server once it's taken.
 pub(super) struct CheckpointJob {
@@ -85,12 +86,53 @@ impl Server {
     ) {
         let lookup = path.clone();
         self.spawn_then(
-            async move { crate::spaces::folder_git(&lookup).await },
+            async move { folder_git::folder_git(&lookup).await },
             move |server, git| server.set_terminal_folder_git(thread_id, path, git),
         );
     }
 
-    pub(in crate::server) fn set_terminal_folder_git(
+    /// The branches of the folders terminal threads are in, which change without the terminal
+    /// noticing (a checkout in another window). Only an app shows them, so nothing is read
+    /// while none is open (one opening reads them at once), and one read at a time, each folder
+    /// once however many threads are in it.
+    pub(crate) fn refresh_terminal_folders(&mut self) {
+        if self.reading_terminal_folders || !self.has_session_subscribers() {
+            return;
+        }
+        let folders: Vec<(ThreadId, PathBuf)> = self
+            .projects
+            .terminal_folders()
+            .map(|(thread_id, folder)| (thread_id, folder.path.clone()))
+            .collect();
+        if folders.is_empty() {
+            return;
+        }
+        self.reading_terminal_folders = true;
+        let read = async move {
+            let mut gits: BTreeMap<PathBuf, Option<FolderGit>> = BTreeMap::new();
+            for (_, folder) in &folders {
+                if !gits.contains_key(folder) {
+                    let git = folder_git::folder_git(folder).await;
+                    gits.insert(folder.clone(), git);
+                }
+            }
+            (folders, gits)
+        };
+        self.spawn_then(read, |server, (folders, gits)| {
+            server.reading_terminal_folders = false;
+            for (thread_id, folder) in folders {
+                let git = gits.get(&folder).cloned().flatten();
+                server.set_terminal_folder_git(thread_id, folder, git);
+            }
+        });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_reading_terminal_folders(&self) -> bool {
+        self.reading_terminal_folders
+    }
+
+    fn set_terminal_folder_git(
         &mut self,
         thread_id: ThreadId,
         path: PathBuf,

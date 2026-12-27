@@ -7,7 +7,6 @@ use std::time::Duration;
 use agentz_protocol::agents::{
     AgentCommand, AgentId, AgentListing, InstallState, RegistryAgentMetadata, RegistrySnapshot,
 };
-use agentz_protocol::spaces::SpacesSnapshot;
 use agentz_protocol::{CAPABILITY_HAND_OFF, Request, Response};
 use gpui::{App, Entity, TestAppContext};
 
@@ -69,12 +68,7 @@ fn one_update_runs_agents_before_servers(cx: &mut TestAppContext) {
         crate::init_for_test(cx);
         crate::sidebar::init(cx);
         init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         set_registry(
             &client,
             vec![
@@ -180,12 +174,7 @@ fn failed_agent_update_surfaces_with_retry(cx: &mut TestAppContext) {
         crate::init_for_test(cx);
         crate::sidebar::init(cx);
         init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         set_registry(
             &client,
             vec![listing(
@@ -253,12 +242,7 @@ fn outdated_web_build_blocks_machine_updates(cx: &mut TestAppContext) {
         crate::init_for_test(cx);
         crate::sidebar::init(cx);
         init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         client.update(cx, |client, cx| {
             client.set_online_for_test(cx);
             client.set_server_version_for_test("0.7.0");
@@ -297,12 +281,7 @@ fn newer_server_is_not_downgraded_or_repeated(cx: &mut TestAppContext) {
         crate::init_for_test(cx);
         crate::sidebar::init(cx);
         init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Remote(1),
-            "laptop".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Remote(1), "laptop".into(), cx);
         client.update(cx, |client, cx| {
             client.set_online_for_test(cx);
             client.set_server_version_for_test("9.9.9");

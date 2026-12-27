@@ -1,8 +1,6 @@
 //! Tests of the panels' widths (`design/panels`, topics 3 to 5): the sidebar's and Changes'
 //! edges, double-clicks that put them back, shrinking before hiding, widths kept per thread
 //! or shared, and Reset Layout.
-
-use agentz_protocol::spaces::SpacesSnapshot;
 use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point};
 use projects::{ProjectsSnapshot, ThreadId};
 
@@ -19,12 +17,7 @@ const DIFF_PANEL_WIDTH: Pixels = px(716.);
 pub(super) fn open_shell(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
     cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         let projects = client.read(cx).projects().clone();
         let thread = |id: u64, title: &str| -> projects::Thread {
             serde_json::from_value(serde_json::json!({

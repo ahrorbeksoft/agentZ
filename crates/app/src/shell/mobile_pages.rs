@@ -19,7 +19,7 @@ impl Shell {
         let showing_thread = self.mobile_showing_thread && self.active_thread.is_some();
         if !showing_thread {
             let body = self.render_mobile_home_body(cx);
-            let page = self.render_mobile_page(self.render_mobile_two_row_header(cx), body, cx);
+            let page = self.render_mobile_page(self.render_mobile_home_header(cx), body, cx);
             return div()
                 .flex_1()
                 .min_h_0()
@@ -64,7 +64,7 @@ impl Shell {
         let content = if swiping {
             let under_body = self.render_mobile_home_body(cx);
             let under_page =
-                self.render_mobile_page(self.render_mobile_two_row_header(cx), under_body, cx);
+                self.render_mobile_page(self.render_mobile_home_header(cx), under_body, cx);
             render_edge_swipe(
                 under_page,
                 page,

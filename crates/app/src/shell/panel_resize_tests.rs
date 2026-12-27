@@ -288,7 +288,7 @@ fn a_tab_dropped_in_a_scrolled_bar_goes_where_it_was_aimed(cx: &mut TestAppConte
     });
     cx.run_until_parked();
     shell.update(cx, |shell, cx| {
-        shell.split_panel_tab(1, 3, agentz_protocol::layout::Direction::Horizontal, cx)
+        shell.split_panel_tab(1, 3, crate::tabbed_panel::layout::Direction::Horizontal, cx)
     });
     cx.run_until_parked();
     shell.update(cx, |shell, cx| shell.select_panel_tab(1, 2, cx));

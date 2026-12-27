@@ -3,7 +3,7 @@
 use gpui::{AnyElement, Context, px};
 use ui::{Tooltip, control_accent, prelude::*};
 
-use super::{MainView, Shell};
+use super::Shell;
 use crate::dictation::session::{DictationSession, LEVEL_HISTORY};
 
 impl Shell {
@@ -17,11 +17,7 @@ impl Shell {
             return None;
         }
         let target = session.target_key()?;
-        let is_in_view = match self.view(cx) {
-            MainView::Agents => self.active_thread == Some(target),
-            MainView::Workspaces => self.spaces_view.read(cx).shows_thread(target, cx),
-        };
-        let away = !is_in_view || self.has_sheet();
+        let away = self.active_thread != Some(target) || self.has_sheet();
         if !away {
             return None;
         }

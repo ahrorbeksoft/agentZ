@@ -5,7 +5,7 @@
 use agentz_protocol::diff::DiffScope;
 use gpui::{App, AppContext as _, Context, Entity, Window};
 
-use super::{MainView, Shell};
+use super::Shell;
 use crate::diff_panel::{DiffPanel, DiffPanelEvent};
 use crate::machines::ThreadKey;
 use crate::panel_layouts::PanelLayouts;
@@ -102,7 +102,7 @@ impl Shell {
     }
 
     fn show_changes_of(&mut self, thread: ThreadKey, window: &mut Window, cx: &mut Context<Self>) {
-        if self.active_thread != Some(thread) || self.view(cx) != MainView::Agents {
+        if self.active_thread != Some(thread) {
             self.open_thread(thread, window, cx);
         }
         self.open_in_panel(PanelTab::Changes, window, cx);

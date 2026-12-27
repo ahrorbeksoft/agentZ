@@ -348,8 +348,7 @@ impl TerminalDrawer {
         }
     }
 
-    /// A shell's tab: the terminal icon, what runs in it (as a workspace pane names it), and
-    /// its ×, which shows on the tab in front and under the mouse, as Zed's do.
+    /// A shell's tab: the terminal icon, what runs in it, and its ×, which shows on the tab in front and under the mouse, as Zed's do.
     fn render_tab(&self, number: u32, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors();
         let is_active = number == self.active;

@@ -1,7 +1,7 @@
 //! A thread's terminals as its server lists them
 //! ([`projects::ProjectsSnapshot::drawer_terminals`]), for every place that shows them: its
-//! drawer, the agent panel, Workspace mode's sidebar and its panes. What each is called, how a
-//! new one starts, what closing one asks, and their row.
+//! drawer and the agent panel. What each is called, how a new one starts, what closing one
+//! asks, and their row.
 
 use std::collections::BTreeSet;
 
@@ -13,17 +13,9 @@ use gpui::{App, ClickEvent, Entity, PromptLevel, Stateful, Window};
 use projects::ThreadId;
 use ui::{Tooltip, prelude::*};
 
-use crate::machines::ThreadKey;
 use crate::server_client::ServerClient;
 use crate::subthread_rows::render_agent_avatar;
 use crate::thread_inspector::rows;
-
-/// One of a thread's terminals, on the thread's machine.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct ThreadTerminalKey {
-    pub thread: ThreadKey,
-    pub number: u32,
-}
 
 /// The terminals a server listed last, to tell which ended since. A server that started again
 /// lists none at first, though those shown in the app start again with it: what it lists is
@@ -71,7 +63,7 @@ pub(crate) struct ThreadTerminal {
 }
 
 impl ThreadTerminal {
-    /// What it's called: what runs in it, as a workspace pane names it.
+    /// What it's called: what runs in it.
     pub fn name(&self) -> SharedString {
         self.program.clone().unwrap_or_else(|| "Shell".into())
     }
@@ -161,8 +153,8 @@ pub(crate) fn request_close(
     .detach();
 }
 
-/// Asks before ending a terminal a program runs in, as closing a workspace pane does. The
-/// first answer closes it.
+/// Asks before ending a terminal a program runs in, as Ghostty does. The first answer closes
+/// it.
 pub(crate) fn ask_to_close(
     program: &str,
     window: &mut Window,

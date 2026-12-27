@@ -6,7 +6,6 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use agentz_protocol::network::RelayStatus;
-use agentz_protocol::spaces::SpacesSnapshot;
 use agentz_protocol::{Request, Response};
 use gpui::TestAppContext;
 use http_client::FakeHttpClient;
@@ -40,7 +39,7 @@ fn machine(
     requests: &Requests,
     cx: &mut App,
 ) -> Entity<ServerClient> {
-    let client = ServerClient::new_for_test(id, "machine".into(), SpacesSnapshot::default(), cx);
+    let client = ServerClient::new_for_test(id, "machine".into(), cx);
     let requests = requests.clone();
     let failures = Cell::new(fails_first);
     client.update(cx, |client, cx| {

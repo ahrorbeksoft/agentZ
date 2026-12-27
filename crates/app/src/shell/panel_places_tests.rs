@@ -232,14 +232,14 @@ fn focus_stays_in_another_group(cx: &mut TestAppContext) {
     open_tab(&shell, file("/tmp/demo/pay.ts"), cx);
     open_tab(&shell, file("/tmp/demo/login.ts"), cx);
     shell.update(cx, |shell, cx| {
-        shell.split_panel_tab(1, 1, agentz_protocol::layout::Direction::Vertical, cx)
+        shell.split_panel_tab(1, 1, crate::tabbed_panel::layout::Direction::Vertical, cx)
     });
     open_tab(&shell, PanelTab::Changes, cx);
     open_tab(&shell, file("/tmp/demo/pay.ts"), cx);
     let has_focus = |cx: &mut VisualTestContext| {
         shell.update_in(cx, |shell, window, cx| {
             shell
-                .panel_file(&file("/tmp/demo/pay.ts"), cx)
+                .panel_file(&file("/tmp/demo/pay.ts"))
                 .is_some_and(|viewer| viewer.focus_handle(cx).is_focused(window))
         })
     };

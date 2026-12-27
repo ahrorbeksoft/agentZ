@@ -53,7 +53,6 @@ mod mcp_sign_in;
 mod mention_menu;
 mod message_secret;
 mod model_picker;
-mod new_space_picker;
 mod new_thread_modal;
 mod open_in_editor;
 mod pair_modal;
@@ -68,7 +67,6 @@ mod project_switcher;
 mod quick_loading;
 mod registry_store;
 mod responsive;
-mod save_layout_modal;
 mod secret_card;
 mod server_client;
 mod settings_page;
@@ -85,7 +83,6 @@ mod slide_drag;
 mod slider;
 mod snooze;
 mod sound;
-mod spaces_view;
 mod stats_view;
 mod storage;
 mod subthread_rows;
@@ -132,7 +129,6 @@ mod welcome;
 mod window_decorations;
 #[cfg(windows)]
 mod windows_window_controls;
-mod worktree_modal;
 
 use std::sync::Arc;
 
@@ -169,7 +165,7 @@ actions!(
         ToggleDiff,
         /// Shows or hides the sidebar.
         ToggleSidebar,
-        /// Turns the sidebar from threads to files and back, in Workspace.
+        /// Shows the open thread's files in its panel.
         BrowseFiles,
         /// Opens or closes the terminal under the open thread.
         ToggleTerminalDrawer,
@@ -181,7 +177,7 @@ actions!(
         ShowShortcuts,
         /// Opens the command palette, to run what applies to what's focused.
         ToggleCommandPalette,
-        /// Goes to a workspace, a tab, a pane or a thread.
+        /// Goes to a thread, or to a message in one.
         GoTo,
     ]
 );
@@ -258,12 +254,10 @@ fn init_for_test(cx: &mut App) {
     secret_card::init(cx);
     terminal_view::init(cx);
     terminal_thread_view::init(cx);
-    new_space_picker::init(cx);
     branch_picker::init(cx);
     model_picker::init(cx);
     mcp_sign_in::init(cx);
     message_secret::init(cx);
-    spaces_view::init(cx);
     agent_view::init(cx);
     diff_panel::init(cx);
     file_explorer::init(cx);
@@ -285,8 +279,7 @@ pub(crate) fn platform_keys(mac: &'static str, linux: &'static str) -> &'static 
 }
 
 /// The shell's keys are bound in its context, not globally: GPUI ranks a binding without a
-/// context above any view's own, so a global Cmd-D would take the key from Workspaces' Split
-/// Right.
+/// context above any view's own, so a global one would take its key from the view in focus.
 fn bind_keys(cx: &mut App) {
     let context = Some(shell::KEY_CONTEXT);
     text_size::bind_keys(context, cx);
@@ -349,7 +342,6 @@ fn init_actions(cx: &mut App) {
             MenuItem::separator(),
             MenuItem::action("Full Screen", layout_mode::FullScreen),
             MenuItem::action("Side", layout_mode::Side),
-            MenuItem::action("Workspace", layout_mode::Workspace),
             MenuItem::separator(),
             MenuItem::action("Reset Layout", ResetLayout),
         ]),
@@ -414,14 +406,11 @@ fn run(application: gpui::Application, http_client: Arc<dyn http_client::HttpCli
             project_switcher::init(cx);
             artifacts_list::init(cx);
             new_thread_modal::init(cx);
-            new_space_picker::init(cx);
             branch_picker::init(cx);
             model_picker::init(cx);
             mcp_sign_in::init(cx);
             message_secret::init(cx);
-            spaces_view::init(cx);
             add_project_modal::init(cx);
-            worktree_modal::init(cx);
             #[cfg(not(target_family = "wasm"))]
             machine_modal::init(cx);
             #[cfg(not(target_family = "wasm"))]
@@ -432,7 +421,6 @@ fn run(application: gpui::Application, http_client: Arc<dyn http_client::HttpCli
             shortcut_sheet::init(cx);
             command_palette::init(cx);
             go_to_picker::init(cx);
-            save_layout_modal::init(cx);
             snooze::init(cx);
             project_icon_picker::init(cx);
             #[cfg(not(target_os = "macos"))]

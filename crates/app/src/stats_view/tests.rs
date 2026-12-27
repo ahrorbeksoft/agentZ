@@ -10,7 +10,6 @@ use std::time::{Duration, SystemTime};
 use agentz_protocol::agents::{
     AgentListing, InstallState, RegistryAgentMetadata, RegistrySnapshot,
 };
-use agentz_protocol::spaces::SpacesSnapshot;
 use agentz_protocol::usage_stats::{
     CostByType, ModelPrice, PriceSource, ScanProgress, UsageAccount, UsageBucket, UsagePeriod,
     UsagePlace, UsagePrices, UsageSession, UsageStats, UsageTokens,
@@ -164,8 +163,7 @@ fn install_machines(
     let clients = machines
         .into_iter()
         .map(|(machine, label)| {
-            let client =
-                ServerClient::new_for_test(machine, label.into(), SpacesSnapshot::default(), cx);
+            let client = ServerClient::new_for_test(machine, label.into(), cx);
             client
                 .read(cx)
                 .registry()

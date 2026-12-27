@@ -311,22 +311,20 @@ fn a_file_link_opens_as_a_tab(cx: &mut TestAppContext) {
     assert_eq!(cx.opened_url().as_deref(), Some("https://example.com/a.rs"));
 }
 
-/// In a workspace pane, which has no tabbed panel, a file link or mention in a local thread
-/// opens in the OS default app instead of forcing the configured editor; a web link goes to
-/// the OS via `open_url`.
+/// So does a file sent with a message, by a click on its mention.
 #[gpui::test]
-fn a_file_link_in_a_pane_opens_in_the_default_app(cx: &mut TestAppContext) {
+fn a_sent_file_mention_opens_as_a_tab(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
-    view.update(cx, |view, cx| view.show_in_pane(cx));
-    let client = view.read_with(cx, |view, _| view.client.clone());
-    let requests = answer_editors(&client, &["zed", "vscode"], cx);
+    let opened: Rc<std::cell::RefCell<Vec<PathBuf>>> = Rc::default();
     cx.update(|_, cx| {
-        crate::app_settings::AppSettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(|settings| settings.last_editor = Some("zed".into()), cx);
-        });
+        let opened = opened.clone();
+        cx.subscribe(&view, move |_, event: &AgentViewEvent, _| {
+            if let AgentViewEvent::OpenFile { path, .. } = event {
+                opened.borrow_mut().push(path.clone());
+            }
+        })
+        .detach();
     });
-
-    // Clicking a sent file mention in a user message opens it in the OS default app.
     let thread = view.read_with(cx, |view, _| view.thread.clone());
     thread.update(cx, |thread, cx| {
         thread.set_entries_for_test(
@@ -345,60 +343,36 @@ fn a_file_link_in_a_pane_opens_in_the_default_app(cx: &mut TestAppContext) {
     );
     cx.run_until_parked();
     assert_eq!(
-        cx.opened_path(),
-        Some(PathBuf::from("/Users/me/Desktop/Screen Recording 1.mov"))
+        *opened.borrow(),
+        [PathBuf::from("/Users/me/Desktop/Screen Recording 1.mov")]
     );
-    assert!(requests.borrow().is_empty());
-
-    // Absolute and folder-relative file links (even with line numbers) also open in the
-    // OS default app rather than the editor.
-    view.update_in(cx, |view, _, cx| {
-        view.open_link("/Users/me/agentZ/AUDIT.md", cx);
-    });
-    cx.run_until_parked();
-    assert_eq!(
-        cx.opened_path(),
-        Some(PathBuf::from("/Users/me/agentZ/AUDIT.md"))
-    );
-    view.update_in(cx, |view, _, cx| {
-        view.open_link("src/main.rs:12", cx);
-        view.open_link("https://example.com/a.rs", cx);
-    });
-    cx.run_until_parked();
-    assert_eq!(
-        cx.opened_path(),
-        Some(PathBuf::from("/tmp/demo/src/main.rs"))
-    );
-    assert!(requests.borrow().is_empty());
-    assert_eq!(cx.opened_url().as_deref(), Some("https://example.com/a.rs"));
+    assert_eq!(cx.opened_path(), None);
 }
 
-/// A file link in a remote SSH thread's pane opens over SSH in a remote-capable editor (since the
+/// A folder's link in a remote SSH thread opens over SSH in a remote-capable editor (since the
 /// local OS cannot open remote paths directly), or reports an error when none is installed.
 #[gpui::test]
-fn a_remote_file_link_opens_over_ssh_in_an_editor(cx: &mut TestAppContext) {
+fn a_remote_folder_link_opens_over_ssh_in_an_editor(cx: &mut TestAppContext) {
     let (mac, devbox) = two_machines(cx);
     devbox.update(cx, |client, _| {
         client.set_transport_for_test(crate::server_client::Transport::Ssh("devbox1".into()))
     });
     let (view, cx) = open_on(&devbox, 2, cx);
-    // A pane's: beside the thread, the link opens as a tab.
-    view.update(cx, |view, cx| view.show_in_pane(cx));
     let _requests = answer_editors(&mac, &["vscode"], cx);
 
     view.update_in(cx, |view, _, cx| {
-        view.open_link("src/main.rs:12", cx);
+        view.open_link("src/", cx);
     });
     cx.run_until_parked();
     assert_eq!(
         cx.opened_url().as_deref(),
-        Some("vscode://vscode-remote/ssh-remote+devbox1/tmp/demo/src/main.rs:12")
+        Some("vscode://vscode-remote/ssh-remote+devbox1/tmp/demo/src/")
     );
     assert_eq!(cx.opened_path(), None);
 
     let _requests = answer_editors(&mac, &["webstorm"], cx);
     view.update_in(cx, |view, _, cx| {
-        view.open_link("src/main.rs:12", cx);
+        view.open_link("src/", cx);
     });
     cx.run_until_parked();
     let error = view.read_with(cx, |view, _| view.continue_error.clone());

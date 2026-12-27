@@ -208,7 +208,6 @@ fn join_port(address: &str, port: u16) -> String {
 #[cfg(test)]
 mod tests {
     use agentz_protocol::network::{RelayStatus, TailscaleStatus};
-    use agentz_protocol::spaces::SpacesSnapshot;
     use gpui::TestAppContext;
 
     use super::*;
@@ -219,12 +218,7 @@ mod tests {
     fn devbox(cx: &mut TestAppContext) -> gpui::Entity<ServerClient> {
         cx.update(|cx| {
             crate::init_for_test(cx);
-            let client = ServerClient::new_for_test(
-                MachineId::Remote(1),
-                "devbox1".into(),
-                SpacesSnapshot::default(),
-                cx,
-            );
+            let client = ServerClient::new_for_test(MachineId::Remote(1), "devbox1".into(), cx);
             client.update(cx, |client, _| {
                 client.set_transport_for_test(Transport::Ssh("root@devbox1".into()))
             });

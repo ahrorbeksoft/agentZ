@@ -18,12 +18,11 @@ use crate::mcp_servers::McpServer;
 use crate::message_search::MessageMatch;
 use crate::models::ModelPreferences;
 use crate::skills::{FoundSkill, ProjectSkill, Skill};
-use crate::spaces::{PaneLocation, SpacesSnapshot};
 use crate::storage::Storage;
 use crate::terminal::{TerminalFrame, TerminalKey, TerminalMatches};
 use crate::thread::{EntryPage, ThreadUpdate, ThreadWindow, ToolCall};
 use crate::usage_stats::UsageStats;
-use crate::workspace::{ProjectGit, RepositoryCheckouts, WorkspaceRemoval};
+use crate::workspace::{ProjectGit, WorkspaceRemoval};
 use crate::{
     DirectoryListing, FileListing, MachineIcon, MachineInfo, RelayToolCall, Request, ThreadId,
     ToolResult, title_generation,
@@ -172,8 +171,6 @@ pub enum Response {
     },
     ProjectGit(ProjectGit),
     WorkspaceRemoval(WorkspaceRemoval),
-    WorkspaceCreated(PathBuf),
-    RepositoryCheckouts(RepositoryCheckouts),
     /// The number the thread's new drawer terminal got ([`crate::terminal::TerminalKey::drawer`]).
     TerminalStarted(u32),
     TerminalFrame(TerminalFrame),
@@ -181,7 +178,6 @@ pub enum Response {
     Directories(DirectoryListing),
     Files(FileListing),
     FileStatuses(Vec<crate::prompts::FileStatus>),
-    SpacePane(PaneLocation),
     AgentIcons(Vec<AgentIcon>),
     MacPermissions(crate::mac_permissions::MacPermissions),
     AgentSessions(AgentSessions),
@@ -295,8 +291,6 @@ pub struct SessionSnapshot {
     #[serde(default)]
     pub mcp_servers: Vec<McpServer>,
     #[serde(default)]
-    pub spaces: SpacesSnapshot,
-    #[serde(default)]
     pub machine_icon: MachineIcon,
     #[serde(default)]
     pub title_generation: title_generation::TitleGenerationState,
@@ -367,7 +361,6 @@ pub enum Event {
         warnings: Vec<crate::accounts::AgentAccount>,
     },
     McpServers(Vec<McpServer>),
-    Spaces(SpacesSnapshot),
     MachineIcon(MachineIcon),
     TitleGeneration(title_generation::TitleGenerationState),
     Storage(Storage),

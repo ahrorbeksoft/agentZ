@@ -295,7 +295,7 @@ fn the_thread_is_as_it_was_left(cx: &mut TestAppContext) {
     );
     let file_has_focus = shell.update_in(cx, |shell, window, cx| {
         shell
-            .panel_file(&file, cx)
+            .panel_file(&file)
             .is_some_and(|viewer| viewer.focus_handle(cx).is_focused(window))
     });
     assert!(file_has_focus);
@@ -577,6 +577,17 @@ fn the_column_floats_in_a_small_window(cx: &mut TestAppContext) {
     click("full-place-details", cx);
     click("back-line", cx);
     assert_thread_shows("the floating column", cx);
+}
+
+/// ⌘⇧E goes back to the thread, whose panel shows its files.
+#[gpui::test]
+fn browse_files_shows_the_threads_own_files(cx: &mut TestAppContext) {
+    let (_shell, cx) = open_full_screen(cx);
+    press(ToggleDiff, cx);
+    assert!(is_shown("full-place", cx));
+    press(crate::BrowseFiles, cx);
+    assert_thread_shows("⌘⇧E", cx);
+    assert!(is_shown("file-explorer", cx));
 }
 
 /// On a wide window the content takes what the column leaves, at any width.

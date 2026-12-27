@@ -1,8 +1,6 @@
-//! Drawing the tabbed panel: its groups split as a workspace tab's panes are, each with
-//! its line of tabs (`crate::tab_line`) and its buttons, the dividers between them, its left
+//! Drawing the tabbed panel: its groups split as panes are, each with its line of tabs (`crate::tab_line`) and its buttons, the dividers between them, its left
 //! edge, and what a dragged tab would do.
 
-use agentz_protocol::layout::{Direction, NavDirection, Node};
 use gpui::{
     AnyElement, App, ClickEvent, Context, DragMoveEvent, ElementId, Entity, Hsla, MouseButton,
     Window, anchored, deferred,
@@ -21,6 +19,7 @@ use crate::sidebar::status_color;
 use crate::subthread_rows::thread_agent_icon;
 use crate::subthread_state::SubthreadState;
 use crate::tab_line::{LineTab, TabLine};
+use crate::tabbed_panel::layout::{Direction, NavDirection, Node};
 use crate::tabbed_panel::{PanelTab, PanelTabs, TabDrop};
 use crate::{ToggleDiff, ToggleTerminalDrawer};
 
@@ -236,7 +235,7 @@ impl Shell {
                 .terminal_drawer(cx)
                 .map(|drawer| drawer.into_any_element()),
             Some(tab @ PanelTab::File { .. }) => self
-                .panel_file(tab, cx)
+                .panel_file(tab)
                 .map(|viewer| viewer.clone().into_any_element()),
             Some(tab) => tab
                 .thread_key()
@@ -405,7 +404,7 @@ impl Shell {
             PanelTab::File { path, .. } => {
                 let path = std::path::Path::new(path);
                 // A picture's tab may show another of the thread's.
-                let (icon, title) = match self.panel_file(tab, cx) {
+                let (icon, title) = match self.panel_file(tab) {
                     Some(viewer) => {
                         let viewer = viewer.read(cx);
                         (viewer.shown_icon(cx), viewer.shown_name())
@@ -667,7 +666,7 @@ impl Shell {
         // Its strip, with a + of its own, shows only with several shells.
         let can_add_terminal = self.terminal_drawer(cx).is_some();
         let has_changes = self
-            .panel_thread(cx)
+            .active_thread
             .is_some_and(|key| self.has_changes(key, cx));
         div()
             .debug_selector(move || format!("panel-new-tab-{id}"))

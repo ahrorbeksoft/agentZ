@@ -4,7 +4,7 @@
 
 use gpui::{Context, Window};
 
-use super::{MainView, Shell, ThreadView};
+use super::{Shell, ThreadView};
 use crate::web_routes::Route;
 use crate::web_transfer::Transfer;
 
@@ -15,7 +15,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.view(cx) != MainView::Agents || self.has_sheet() {
+        if self.has_sheet() {
             return;
         }
         let view = self
@@ -190,7 +190,7 @@ impl Shell {
     /// Called as the shell draws: opens the thread the page was opened at once it's there,
     /// and otherwise puts what's shown in the address bar, as a new entry of the history.
     pub(super) fn sync_route(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let route = self.current_route(window, cx);
+        let route = self.current_route(window);
         if let Some(pending) = history::OPENED_AT.with(|opened| *opened.borrow()) {
             match pending {
                 history::PendingRoute::Applying(_) => return,
@@ -200,11 +200,7 @@ impl Shell {
                 } => {
                     let arrived = match opened_at {
                         Route::Thread(thread) => self.thread(thread, cx).is_some(),
-                        Route::Home
-                        | Route::Workspaces
-                        | Route::Settings
-                        | Route::Usage
-                        | Route::Stats => true,
+                        Route::Home | Route::Settings | Route::Usage | Route::Stats => true,
                     };
                     // It wins over the new thread the app opens as it starts, until it's clearly
                     // not coming.

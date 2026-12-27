@@ -16,16 +16,13 @@ use agentz_protocol::diff::DiffScope;
 use agentz_protocol::{Request, Response};
 use gpui::{Animation, AnimationExt as _, AnyElement, App, Context, Pixels, pulsating_between};
 use projects::ThreadId;
-use ui::{
-    ButtonLike, ContextMenu, LOOPING_ANIMATION_FPS, PopoverMenu, ScrollAxes, Tooltip, prelude::*,
-};
+use ui::{ButtonLike, LOOPING_ANIMATION_FPS, ScrollAxes, Tooltip, prelude::*};
 
 use crate::controls::AgentIcon;
 use crate::server_client::ServerClient;
 use crate::thread_inspector::{INSPECTOR_GAP, inspector_width, rows};
 use crate::{ToggleDiff, open_in_editor};
 
-use super::agent_picker::with_agent_options;
 use super::composer::ChipStyle;
 use super::format::diff_stat;
 use super::panes::open_with;
@@ -48,9 +45,6 @@ pub(super) enum PanelPlacement {
     /// Over the conversation from the header's button, where neither fits, until a click
     /// outside.
     Popover,
-    /// The card in the window's corner over Workspace mode's status line, up to as tall as
-    /// the window leaves it (`status_line.rs`).
-    OverPanes { max_height: Pixels },
 }
 
 impl AgentView {
@@ -147,9 +141,7 @@ impl AgentView {
             let mut background = colors.elevated_surface_background;
             background.a = 1.;
             // It fits under the header, whatever is left of the view.
-            let max_height = if let PanelPlacement::OverPanes { max_height } = placement {
-                max_height
-            } else if self.view_height > px(0.) {
+            let max_height = if self.view_height > px(0.) {
                 (self.view_height - TOOLBAR_HEIGHT - INSPECTOR_GAP * 2.).max(px(160.))
             } else {
                 px(560.)
@@ -487,33 +479,6 @@ impl AgentView {
                 )
                 .into_any_element(),
         )
-    }
-
-    /// Zed's agent options: log in again, log out, or restart the agent. A workspace pane's
-    /// header shows them too.
-    pub(crate) fn render_agent_options(&self, cx: &mut Context<Self>) -> AnyElement {
-        let thread = self.thread.clone();
-        let view = cx.weak_entity();
-        let agent_name = self.agent_name(cx);
-        let menu = PopoverMenu::new("thread-options")
-            .menu(move |window, cx| {
-                let thread = thread.clone();
-                let view = view.clone();
-                let agent_name = agent_name.clone();
-                Some(ContextMenu::build(window, cx, move |menu, _, cx| {
-                    with_agent_options(menu, &thread, &view, &agent_name, cx)
-                }))
-            })
-            .trigger_with_tooltip(
-                IconButton::new("thread-options-trigger", IconName::Ellipsis)
-                    .icon_size(IconSize::Small),
-                Tooltip::text("Agent Options"),
-            )
-            .anchor(gpui::Anchor::TopRight);
-        div()
-            .debug_selector(|| "thread-options".into())
-            .child(menu)
-            .into_any_element()
     }
 }
 

@@ -49,6 +49,20 @@ impl AgentView {
         )
     }
 
+    /// Shows the panel, beside the conversation or over it, as the files. A chat has no folder,
+    /// and a thread in a tab no panel.
+    pub(crate) fn browse_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.has_own_panel() || self.is_chat(cx) {
+            return;
+        }
+        if self.is_inspector_inline() {
+            self.is_inspector_open = true;
+        } else {
+            self.is_inspector_floating = true;
+        }
+        self.show_files(window, cx);
+    }
+
     /// Gives the panel to the explorer, listing the folder again, with its field focused.
     pub(super) fn show_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let explorer = self.fresh_file_explorer(window, cx);

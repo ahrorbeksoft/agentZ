@@ -12,7 +12,7 @@ use agentz_protocol::thread::{
     ContextUsage, Entry, FailedMessage, PendingHandoff, ThreadState, ThreadView, fork_handoff,
     handoff_budget, merge_handoff, session_handoff, subchat_handoff,
 };
-use agentz_protocol::workspace::{RepositoryCheckouts, WorkspaceChoice, WorkspaceRemoval};
+use agentz_protocol::workspace::{WorkspaceChoice, WorkspaceRemoval};
 use agentz_protocol::{ConnectionId, PromptPart, Request, Response};
 use anyhow::{Context as _, Result, anyhow};
 use futures::FutureExt as _;
@@ -107,27 +107,11 @@ impl Server {
                     move |server, git| server.respond(client, id, Ok(Response::ProjectGit(git))),
                 );
             }
-            Request::RepositoryCheckouts(folder) => {
+            Request::FolderGit(folder) => {
                 let data_dir = self.data_dir.clone();
-                let project_workspaces: Vec<(PathBuf, Vec<Workspace>)> = self
-                    .projects
-                    .projects()
-                    .iter()
-                    .map(|project| (project.path.clone(), project.workspaces.clone()))
-                    .collect();
                 self.spawn_then(
-                    async move {
-                        workspaces::repository_checkouts(&folder, &data_dir, &project_workspaces)
-                            .await
-                    },
-                    move |server, checkouts| {
-                        let data_dir = super::terminal_requests::home_relative(&server.data_dir);
-                        let checkouts = checkouts.map(|checkouts| RepositoryCheckouts {
-                            data_dir,
-                            ..checkouts
-                        });
-                        server.respond(client, id, checkouts.map(Response::RepositoryCheckouts))
-                    },
+                    async move { workspaces::repository_git(&folder, &data_dir).await },
+                    move |server, git| server.respond(client, id, git.map(Response::ProjectGit)),
                 );
             }
             Request::FetchOrigin(folder) => {
@@ -135,30 +119,9 @@ impl Server {
                 self.spawn_then(
                     async move {
                         workspaces::fetch_origin(&folder).await?;
-                        let root = workspaces::main_checkout(&folder).await?;
-                        let mut git = workspaces::project_git(&root, &data_dir).await;
-                        git.branch = workspaces::current_branch(&folder).await.ok().flatten();
-                        anyhow::Ok(git)
+                        workspaces::repository_git(&folder, &data_dir).await
                     },
                     move |server, git| server.respond(client, id, git.map(Response::ProjectGit)),
-                );
-            }
-            Request::CreateWorkspace {
-                folder,
-                kind,
-                base,
-                branch,
-            } => {
-                let data_dir = self.data_dir.clone();
-                self.spawn_then(
-                    async move {
-                        workspaces::create_from(&folder, kind, base, branch, data_dir).await
-                    },
-                    move |server, created| {
-                        let folder = created
-                            .map(|(repo, workspace)| server.adopt_repository_workspace(&repo, workspace));
-                        server.respond(client, id, folder.map(Response::WorkspaceCreated));
-                    },
                 );
             }
             Request::RemoveWorkspace { path, force } => {
@@ -330,10 +293,7 @@ impl Server {
     ) -> Result<PreparedWorkspace> {
         if project_id == ProjectId::WORKSPACES {
             let WorkspaceChoice::Existing(path) = choice else {
-                anyhow::bail!(
-                    "a thread started in a workspace pane belongs to no project, so it has no \
-                     checkout of its own; name a folder"
-                );
+                anyhow::bail!("a thread in no project has no checkout of its own; name a folder");
             };
             anyhow::ensure!(path.is_dir(), "{} was removed", path.display());
             return Ok(PreparedWorkspace::Ready(Some(path)));

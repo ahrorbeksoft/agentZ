@@ -237,7 +237,7 @@ impl GoToPicker {
                                 .w_full()
                                 .min_w_0()
                                 .gap_2()
-                                .child(Self::render_icon(&entry.icon, cx))
+                                .child(entry.icon.clone().size(IconSize::Small))
                                 .child(
                                     div()
                                         .min_w_0()

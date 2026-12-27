@@ -33,8 +33,7 @@ const MARKDOWN_IMAGE_SIZE: gpui::Size<Pixels> = gpui::Size {
 
 impl AgentView {
     /// A message's markdown: its image links show their thumbnail on hover and open the
-    /// viewer on click, and its file links are chips that open in the file viewer (in a
-    /// pane without one, in the OS default app, or over SSH in an editor).
+    /// viewer on click, and its file links are chips that open in the file viewer.
     pub(super) fn markdown(
         &self,
         key: MarkdownKey,

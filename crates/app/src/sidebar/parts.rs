@@ -1,5 +1,5 @@
-//! Small pieces of a thread's row that other views draw too (the inspector, the Workspaces
-//! view, Settings, the project switcher): its agent icon and account color, status pill and
+//! Small pieces of a thread's row that other views draw too (the inspector, Settings, the
+//! project switcher): its agent icon and account color, status pill and
 //! dot, lineage labels, branch, relative time and the foot's buttons. Apart so the sidebar's own
 //! modules aren't where those views reach.
 
@@ -20,14 +20,13 @@ use crate::{OpenSettings, OpenUsage};
 
 /// The sidebar's foot (`design/usage-panel` topic 8 A, t3code's `SidebarUtilityItem`s with
 /// labels): a 44 px row with Settings and Usage as 32 px buttons, each with its icon and name.
-/// Usage opens the sheet whose "Limits | Activity & Cost" switch has Stats. `id` tells the
-/// Threads and Workspaces sidebars' apart.
-pub fn render_sidebar_foot(id: &'static str, cx: &App) -> AnyElement {
+/// Usage opens the sheet whose "Limits | Activity & Cost" switch has Stats.
+pub fn render_sidebar_foot(cx: &App) -> AnyElement {
     let colors = cx.theme().colors();
     let hover = colors.ghost_element_hover;
     let button =
         |name: &'static str, title: &'static str, icon: IconName, action: Box<dyn Action>| {
-            let element_id = format!("{id}-{name}");
+            let element_id = format!("sidebar-foot-{name}");
             let selector = element_id.clone();
             let tooltip_action = action.boxed_clone();
             h_flex()
@@ -46,7 +45,7 @@ pub fn render_sidebar_foot(id: &'static str, cx: &App) -> AnyElement {
                 .on_click(move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx))
         };
     h_flex()
-        .debug_selector(move || id.to_string())
+        .debug_selector(|| "sidebar-foot".into())
         .flex_none()
         .h(px(44.))
         .px(px(6.))
@@ -153,7 +152,7 @@ pub(crate) fn thread_account_color(machine: MachineId, thread: &Thread, cx: &App
 pub(crate) const AWAITING_INPUT_COLOR: Color = Color::Player(2);
 
 /// The thread's subthreads that the parent's badge counts.
-pub(crate) fn listed_subthreads(
+pub(super) fn listed_subthreads(
     store: &projects::ProjectStore,
     thread: projects::ThreadId,
 ) -> Vec<&projects::Thread> {
@@ -255,32 +254,6 @@ pub(crate) fn render_status_pill(status: ThreadStatus, cx: &App) -> impl IntoEle
     )
 }
 
-/// An agent's icon with the dot of how its thread stands at its corner, cut out of what's
-/// under it, `background`.
-pub(crate) fn render_agent_with_state(
-    icon: AgentIcon,
-    status: Option<ThreadStatus>,
-    background: Hsla,
-    cx: &App,
-) -> AnyElement {
-    div()
-        .relative()
-        .flex_none()
-        .child(icon.size(IconSize::Small))
-        .children(status.map(|status| {
-            div()
-                .absolute()
-                .right(px(-3.))
-                .bottom(px(-3.))
-                .size(px(8.))
-                .rounded_full()
-                .border(px(1.5))
-                .border_color(background)
-                .bg(status_color(status).color(cx))
-        }))
-        .into_any_element()
-}
-
 pub(crate) fn render_status_dot(status: ThreadStatus, cx: &App) -> impl IntoElement {
     div()
         .flex_none()
@@ -313,7 +286,7 @@ pub(super) fn folder_branch_label(
 }
 
 /// `repository/branch`, unless the title already is the repository's name.
-pub(crate) fn repository_branch(
+pub(super) fn repository_branch(
     title: Option<&str>,
     repository: Option<&str>,
     branch: &str,

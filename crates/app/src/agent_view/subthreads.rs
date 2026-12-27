@@ -398,10 +398,9 @@ impl AgentView {
     }
 
     /// The thread this one took the place of, in Full Screen: the parent it opened from. A
-    /// phone, a workspace pane and a tab have their own ways.
+    /// phone and a tab have their own ways.
     pub(super) fn full_screen_parent(&self, cx: &App) -> Option<ThreadKey> {
-        let is_in_place = !self.is_in_pane
-            && !self.is_panel_tab
+        let is_in_place = !self.is_panel_tab
             && !self.in_mobile_shell
             && PanelLayouts::mode(cx) == LayoutMode::FullScreen;
         self.parent(cx).filter(|_| is_in_place)

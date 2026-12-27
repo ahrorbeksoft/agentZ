@@ -7,7 +7,6 @@ use agentz_protocol::accounts::{
     Account, AccountChoices, AccountStatus, AgentAccounts, StatusRead,
 };
 use agentz_protocol::agents::AgentId;
-use agentz_protocol::spaces::SpacesSnapshot;
 use agentz_protocol::usage_stats::{
     CostByType, PriceSource, ScanProgress, SourceStatus, UsageAccount, UsageBucket, UsagePeriod,
     UsagePlace, UsagePrices, UsageRange, UsageSession, UsageSource, UsageStats, UsageTokens,
@@ -405,20 +404,9 @@ fn every_machine_is_asked_and_says_where_it_is(cx: &mut gpui::TestAppContext) {
     let asked = Rc::new(Cell::new(0));
     let store = cx.update(|cx| {
         crate::init_for_test(cx);
-        let local = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
-        let devbox =
-            ServerClient::new_for_test(DEVBOX, "devbox1".into(), SpacesSnapshot::default(), cx);
-        let old = ServerClient::new_for_test(
-            MachineId::Remote(2),
-            "old".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let local = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
+        let devbox = ServerClient::new_for_test(DEVBOX, "devbox1".into(), cx);
+        let old = ServerClient::new_for_test(MachineId::Remote(2), "old".into(), cx);
         local.update(cx, |client, cx| {
             client.set_online_for_test(cx);
             client.add_capability_for_test(CAPABILITY_USAGE_STATS);

@@ -962,11 +962,9 @@ impl Render for ProjectImagePicker {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
-
-    use agentz_protocol::spaces::SpacesSnapshot;
     use agentz_protocol::{FileEntry, FileListing};
     use gpui::{Modifiers, TestAppContext, VisualTestContext};
+    use std::cell::RefCell;
 
     use super::*;
     use crate::machines::MachineId;
@@ -1140,12 +1138,7 @@ mod tests {
             init(cx);
         });
         let client = cx.update(|cx| {
-            let client = ServerClient::new_for_test(
-                MachineId::Remote(1),
-                "".into(),
-                SpacesSnapshot::default(),
-                cx,
-            );
+            let client = ServerClient::new_for_test(MachineId::Remote(1), "".into(), cx);
             client.update(cx, |client, _| {
                 client.answer_for_test(|request| match request {
                     Request::ProjectImageFiles(ProjectId(1)) => {

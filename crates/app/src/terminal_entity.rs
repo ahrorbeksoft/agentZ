@@ -42,9 +42,9 @@ pub struct Terminal {
     /// The view the user last interacted with. A terminal shown in several places takes its
     /// size, as herdr sizes a terminal several clients show.
     sizing_view: Option<EntityId>,
-    /// Every view of the terminal, and those of them their owners hide: a pane in another
-    /// tab or workspace, a terminal thread not open. Once every view is hidden, the server
-    /// stops sending frames until one is shown again, as nothing would draw them.
+    /// Every view of the terminal, and those of them their owners hide, as for a terminal
+    /// thread that's not open. Once every view is hidden, the server stops sending frames
+    /// until one is shown again, as nothing would draw them.
     views: HashSet<EntityId>,
     hidden_views: HashSet<EntityId>,
     is_paused: bool,

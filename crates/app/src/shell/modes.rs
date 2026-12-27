@@ -1,7 +1,5 @@
 //! The title bar's switch between the layout modes (`layout_mode`; `design/small-and-wide`,
-//! topic 12 A), and going from one to another. Full Screen and Side show a thread, and
-//! Workspace its panes (`workspace.rs`), the thread open in one being the one in focus in the
-//! next.
+//! topic 12 A), and going from one to the other with the same thread open.
 
 use gpui::{App, Context, IntoElement, Window};
 use ui::{ToggleButtonGroup, ToggleButtonGroupStyle, ToggleButtonWithIcon, Tooltip, prelude::*};
@@ -9,13 +7,6 @@ use ui::{ToggleButtonGroup, ToggleButtonGroupStyle, ToggleButtonWithIcon, Toolti
 use super::Shell;
 use crate::layout_mode::{self, LayoutMode};
 use crate::panel_layouts::PanelLayouts;
-
-/// What the main area shows: a thread, or the workspaces' panes. The layout mode says.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum MainView {
-    Agents,
-    Workspaces,
-}
 
 impl Shell {
     /// The mode the main area is in. A phone has no room to choose in: a thread's changes and
@@ -36,32 +27,24 @@ impl Shell {
         }
     }
 
-    pub(super) fn view(&self, cx: &App) -> MainView {
-        if self.mode(cx).shows_threads() {
-            MainView::Agents
-        } else {
-            MainView::Workspaces
-        }
-    }
-
-    pub(super) fn set_view(&mut self, view: MainView, window: &mut Window, cx: &mut Context<Self>) {
-        let mode = match view {
-            MainView::Agents => PanelLayouts::threads_mode(cx),
-            MainView::Workspaces => LayoutMode::Workspace,
-        };
-        self.set_mode(mode, window, cx);
-    }
-
     pub(super) fn set_mode(
         &mut self,
         mode: LayoutMode,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if PanelLayouts::mode(cx) != mode {
+            PanelLayouts::set_mode(mode, cx);
+            self.carry_open_thing(mode, window, cx);
+        }
+        self.leave_sheets(window, cx);
+    }
+
+    /// Closes the sheets over the thread, which gets the focus.
+    pub(super) fn leave_sheets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.settings_page = None;
         self.usage_sheet = None;
         self.sheet_previous_focus = None;
-        self.change_mode(mode, window, cx);
         self.focus_main(window, cx);
         self.mark_active_thread_viewed(window, cx);
         self.sync_panel(cx);
@@ -74,7 +57,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.switch_mode(LayoutMode::FullScreen, window, cx);
+        self.set_mode(LayoutMode::FullScreen, window, cx);
     }
 
     pub(super) fn show_side(
@@ -83,38 +66,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.switch_mode(LayoutMode::Side, window, cx);
-    }
-
-    pub(super) fn show_workspace(
-        &mut self,
-        _: &layout_mode::Workspace,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.switch_mode(LayoutMode::Workspace, window, cx);
-    }
-
-    /// Goes to `mode`, for the caller to focus and sync what it shows.
-    pub(super) fn change_mode(
-        &mut self,
-        mode: LayoutMode,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let before = self.view(cx);
-        let threads_mode = PanelLayouts::threads_mode(cx);
-        PanelLayouts::set_mode(mode, cx);
-        if PanelLayouts::threads_mode(cx) != threads_mode {
-            self.carry_open_thing(mode, window, cx);
-        }
-        let view = self.view(cx);
-        if view != before {
-            self.carry_drafts(view, cx);
-            self.spaces_view.update(cx, |spaces_view, cx| {
-                spaces_view.set_visible(view == MainView::Workspaces, window, cx)
-            });
-        }
+        self.set_mode(LayoutMode::Side, window, cx);
     }
 
     /// Zed's ToggleButtonGroup, filled, its selected side tinted with the accent
@@ -131,7 +83,7 @@ impl Shell {
             let shell = shell.clone();
             let on_click = move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
                 shell
-                    .update(cx, |shell, cx| shell.switch_mode(mode, window, cx))
+                    .update(cx, |shell, cx| shell.set_mode(mode, window, cx))
                     .ok();
             };
             let segment = if icons_only {

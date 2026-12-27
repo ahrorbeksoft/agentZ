@@ -5,7 +5,7 @@ use agentz_protocol::artifacts::{Artifact, PageTheme};
 use gpui::{App, Context, Entity, Hsla, Window};
 use ui::prelude::*;
 
-use super::{MainView, Shell};
+use super::Shell;
 use crate::app_settings::{AppSettingsStore, ArtifactAutoOpen};
 use crate::machines::{MachineId, Machines};
 
@@ -33,12 +33,8 @@ impl Shell {
             ArtifactAutoOpen::Never => false,
             ArtifactAutoOpen::FirstPublish => artifact.latest() == 1,
             ArtifactAutoOpen::WhenInThread => {
-                let open_thread = match self.view(cx) {
-                    MainView::Agents => self.active_thread,
-                    MainView::Workspaces => self.spaces_view.read(cx).focused_thread(cx),
-                };
                 window.is_window_active()
-                    && open_thread.is_some_and(|key| {
+                    && self.active_thread.is_some_and(|key| {
                         key.machine == machine && artifact.thread_id == Some(key.thread)
                     })
             }

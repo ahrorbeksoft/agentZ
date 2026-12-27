@@ -1,14 +1,13 @@
 //! Agent CLIs started again in their terminals after a restart ended them (herdr's deferred
-//! agent resumes, `src/app/agent_resume.rs`): the session each workspace pane's and terminal
-//! thread's agent runs is learned as agent detection sees it, and forgotten once the agent
-//! exits; on the next start, the terminals whose agents were lost start again in their folders
-//! with their resume commands, one at a time.
+//! agent resumes, `src/app/agent_resume.rs`): the session each terminal thread's agent runs is
+//! learned as agent detection sees it, and forgotten once the agent exits; on the next start,
+//! the terminals whose agents were lost start again in their folders with their resume
+//! commands, one at a time.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
-use agentz_protocol::spaces::PaneContent;
 use agentz_protocol::terminal::TerminalKey;
 use util::ResultExt as _;
 
@@ -172,10 +171,6 @@ impl Server {
                 continue;
             }
             let exists = match key {
-                TerminalKey::Pane(pane) => self
-                    .spaces
-                    .pane(*pane)
-                    .is_some_and(|pane| matches!(pane.content, PaneContent::Terminal(_))),
                 TerminalKey::Thread(thread_id) => self
                     .projects
                     .thread(*thread_id)
@@ -247,9 +242,6 @@ impl Server {
         log::info!("resuming {command} in {}", session.folder.display());
         spawn.cwd = session.folder.clone();
         let has_command = match key {
-            TerminalKey::Pane(pane) => self.spaces.pane(*pane).is_some_and(|pane| {
-                matches!(&pane.content, PaneContent::Terminal(terminal) if terminal.command.is_some())
-            }),
             TerminalKey::Thread(thread_id) => self
                 .projects
                 .thread(*thread_id)

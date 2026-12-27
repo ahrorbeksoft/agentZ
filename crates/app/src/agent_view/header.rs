@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use agentz_protocol::thread::ConnectionStatus;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, Focusable, Pixels, PromptLevel, Stateful, Window,
 };
@@ -129,8 +130,9 @@ impl AgentView {
             .unwrap_or_default()
     }
 
-    /// The title as the trigger of the thread's menu: Pin, Rename, Regenerate Title, Archive and
-    /// Delete. A Workspaces thread isn't archived. In a subthread, they're its parent's.
+    /// The title as the trigger of the thread's menu: Pin, Rename, Regenerate Title, Zed's Reload
+    /// Agent, Archive and Delete. A Workspaces thread isn't archived. In a subthread, they're
+    /// its parent's.
     fn render_title_menu(&self, cx: &mut Context<Self>) -> AnyElement {
         let view = cx.weak_entity();
         let is_subthread = self.header_parent(cx).is_some();
@@ -151,6 +153,10 @@ impl AgentView {
             .is_some_and(|thread| !thread.in_workspaces());
         // A draft has no conversation to title from.
         let is_draft = self.is_draft(cx);
+        let reloading = (!is_subthread
+            && !is_archived
+            && self.thread.read(cx).status() != &ConnectionStatus::Connecting)
+            .then(|| self.thread.clone());
         let title = self.header_title(cx);
         let title_label = title.clone();
         let rename = Rc::new(move |window: &mut Window, cx: &mut App| {
@@ -168,6 +174,7 @@ impl AgentView {
                 let title = title.clone();
                 let rename = rename_from_menu.clone();
                 let client = client.clone();
+                let reloading = reloading.clone();
                 // Drafts, Workspaces threads and agents' subthreads aren't pinned.
                 let is_pinned = store
                     .read(cx)
@@ -225,6 +232,16 @@ impl AgentView {
                             thread_id,
                             title.clone(),
                         );
+                        menu = menu.when_some(reloading, |menu, thread| {
+                            menu.item(
+                                ContextMenuEntry::new("Reload Agent")
+                                    .icon(IconName::RotateCw)
+                                    .icon_color(Color::Muted)
+                                    .handler(move |_, cx| {
+                                        thread.update(cx, |thread, cx| thread.reload(cx))
+                                    }),
+                            )
+                        });
                     }
                     menu.separator()
                         .when(can_archive, |menu| {

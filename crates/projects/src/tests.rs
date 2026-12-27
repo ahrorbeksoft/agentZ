@@ -114,9 +114,7 @@ fn adding_removing_and_scoping_projects() {
     let revision = store.revision();
     assert_eq!(store.add_project(first_folder), first);
     assert_eq!(store.revision(), revision, "re-adding changes nothing");
-    let folded = store.add_thread(first, "Fix login bug", None);
-    let folded = folded.expect("thread");
-    store.show_children(folded, false);
+    store.add_thread(first, "Fix login bug", None);
     store.set_scope(ProjectScope::Project(second));
 
     assert_eq!(store.projects().len(), 2);
@@ -130,10 +128,6 @@ fn adding_removing_and_scoping_projects() {
     assert_eq!(store.projects().len(), 2);
     assert_eq!(store.scope(), ProjectScope::Project(second));
     assert_eq!(store.project(first).map(|p| p.name()), Some("first".into()));
-    let shows_children = store
-        .thread(folded)
-        .and_then(|thread| thread.shows_children);
-    assert_eq!(shows_children, Some(false));
 
     let older = store.add_thread(first, "Older", None).expect("thread");
     let newer = store.add_thread(first, "Newer", None).expect("thread");
@@ -989,4 +983,21 @@ fn runtime_changes_do_not_write_the_state() {
         file,
         "a saved change is written"
     );
+}
+
+/// What drops a file its state replaces asks first whether the state is on disk.
+#[test]
+fn a_flush_says_whether_the_state_was_written() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let saver = Saver::new(dir.path().join("state.json"), "test-saver");
+    assert!(saver.flush(), "nothing to write");
+    saver.save(1);
+    assert!(saver.flush());
+
+    let file = dir.path().join("a-file");
+    std::fs::write(&file, "").expect("write");
+    let saver = Saver::new(file.join("state.json"), "test-saver");
+    saver.save(1);
+    assert!(!saver.flush());
+    assert!(!saver.flush(), "it still isn't there");
 }

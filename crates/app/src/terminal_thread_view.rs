@@ -27,7 +27,7 @@ actions!(
     ]
 );
 
-/// Cmd-W (Ctrl-Shift-W on Linux) closes a terminal thread, as it closes a workspace pane. A
+/// Cmd-W (Ctrl-Shift-W on Linux) closes a terminal thread, as it closes a terminal in Zed. A
 /// thread's drawer terminals aren't in this context, so it leaves them alone.
 pub fn init(cx: &mut App) {
     let keystroke = if cx.platform_info().is_mac() {
@@ -151,8 +151,8 @@ impl TerminalThreadView {
         }
     }
 
-    /// Deletes the thread, which ends its shell. As a workspace pane does, it asks first while a
-    /// program runs in front of the shell.
+    /// Deletes the thread, which ends its shell. As Ghostty does, it asks first while a program
+    /// runs in front of the shell.
     fn close(&mut self, _: &CloseTerminal, window: &mut Window, cx: &mut Context<Self>) {
         let store = self.client.read(cx).projects().clone();
         let thread_id = self.thread_id;
@@ -288,7 +288,6 @@ impl Render for TerminalThreadView {
 #[cfg(test)]
 mod tests {
     use agentz_protocol::Request;
-    use agentz_protocol::spaces::SpacesSnapshot;
     use gpui::TestAppContext;
     use projects::ProjectsSnapshot;
 
@@ -301,12 +300,7 @@ mod tests {
     fn opens_with_the_changes_last_read(cx: &mut TestAppContext) {
         let client = cx.update(|cx| {
             crate::init_for_test(cx);
-            ServerClient::new_for_test(
-                MachineId::Local,
-                "This Mac".into(),
-                SpacesSnapshot::default(),
-                cx,
-            )
+            ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx)
         });
         let read = ChangeStat::of_task(projects::TaskChanges {
             files: 1,
@@ -331,12 +325,7 @@ mod tests {
     fn cmd_w_closes_the_terminal_thread(cx: &mut TestAppContext) {
         let client = cx.update(|cx| {
             crate::init_for_test(cx);
-            ServerClient::new_for_test(
-                MachineId::Local,
-                "This Mac".into(),
-                SpacesSnapshot::default(),
-                cx,
-            )
+            ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx)
         });
         let thread: projects::Thread = serde_json::from_value(serde_json::json!({
             "id": 1,

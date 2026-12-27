@@ -5,7 +5,6 @@ use std::time::Duration;
 use agentz_client::bonjour::FoundServer;
 use agentz_client::routes::{Route, RouteKind};
 use agentz_protocol::network::ServerIdentity;
-use agentz_protocol::spaces::SpacesSnapshot;
 use gpui::{Entity, Render, TestAppContext, VisualTestContext};
 
 use super::super::Section;
@@ -40,18 +39,8 @@ fn server(machine_id: &str, name: &str, host: &str) -> FoundServer {
 /// This Mac and devbox1, added over SSH with the given id, connected.
 fn machines(devbox_id: Option<&str>, cx: &mut App) -> (Entity<ServerClient>, Entity<ServerClient>) {
     crate::init_for_test(cx);
-    let local = ServerClient::new_for_test(
-        MachineId::Local,
-        "This Mac".into(),
-        SpacesSnapshot::default(),
-        cx,
-    );
-    let devbox = ServerClient::new_for_test(
-        MachineId::Remote(1),
-        "devbox1".into(),
-        SpacesSnapshot::default(),
-        cx,
-    );
+    let local = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
+    let devbox = ServerClient::new_for_test(MachineId::Remote(1), "devbox1".into(), cx);
     for client in [&local, &devbox] {
         client.update(cx, |client, cx| client.set_online_for_test(cx));
     }

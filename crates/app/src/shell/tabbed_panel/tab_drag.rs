@@ -1,5 +1,5 @@
 //! Dragging a tab of the tabbed panel (`design/panels`, topics 8 A and 11 A): over its own bar
-//! it slides among the others, as a workspace tab does; over another group's bar it goes in
+//! it slides among the others; over another group's bar it goes in
 //! among its tabs, and over a group's area to the edge it's nearest, as a new group there.
 
 use gpui::{Bounds, Context, DragMoveEvent, Point, Window};
@@ -7,9 +7,9 @@ use ui::prelude::*;
 
 use super::super::Shell;
 use crate::slide_drag::SlideDrag;
-use crate::spaces_view::pane_drop_edge;
 use crate::tab_line::TAB_LINE_HEIGHT;
 use crate::tabbed_panel::TabDrop;
+use crate::tabbed_panel::layout::NavDirection;
 
 /// A tab being dragged. The shell draws it (`PanelTabDrag`), so nothing is drawn at the
 /// pointer.
@@ -48,6 +48,23 @@ impl PanelTabDrag {
         } else {
             self.pointer - self.grab
         }
+    }
+}
+
+/// The side of a group's area `position` is nearest, or none in its middle: herdr's thirds.
+fn drop_edge(area: Bounds<Pixels>, position: Point<Pixels>) -> Option<NavDirection> {
+    let x = (position.x - area.left()) / area.size.width;
+    let y = (position.y - area.top()) / area.size.height;
+    if y < 1. / 3. {
+        Some(NavDirection::Up)
+    } else if y >= 2. / 3. {
+        Some(NavDirection::Down)
+    } else if x < 1. / 3. {
+        Some(NavDirection::Left)
+    } else if x >= 2. / 3. {
+        Some(NavDirection::Right)
+    } else {
+        None
     }
 }
 
@@ -146,7 +163,7 @@ impl Shell {
                 event.bounds.bottom_right(),
             );
             let alone = drag.group == group && tab_count < 2;
-            drag.target = match pane_drop_edge(area, position) {
+            drag.target = match drop_edge(area, position) {
                 Some(edge) if !alone => Some((group, TabDrop::Edge(edge))),
                 // Its middle takes it into the group's bar.
                 None if drag.group != group => Some((group, TabDrop::Bar(tab_count))),

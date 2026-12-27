@@ -89,9 +89,6 @@ impl ThreadLayout {
 struct Saved {
     #[serde(default)]
     mode: LayoutMode,
-    /// The last of the modes that show threads, which what goes to a thread goes back to.
-    #[serde(default)]
-    threads_mode: LayoutMode,
     #[serde(default)]
     sidebar: Option<f32>,
     /// The widths every thread shows with Panel widths' "The same for every thread".
@@ -172,25 +169,12 @@ impl PanelLayouts {
         Self::global(cx).read(cx).saved.mode
     }
 
-    /// The mode threads show in: the one now, or the last before Workspace.
-    pub fn threads_mode(cx: &App) -> LayoutMode {
-        let saved = &Self::global(cx).read(cx).saved;
-        if saved.mode.shows_threads() {
-            saved.mode
-        } else {
-            saved.threads_mode
-        }
-    }
-
     pub fn set_mode(mode: LayoutMode, cx: &mut App) {
         Self::global(cx).update(cx, |layouts, cx| {
             if layouts.saved.mode == mode {
                 return;
             }
             layouts.saved.mode = mode;
-            if mode.shows_threads() {
-                layouts.saved.threads_mode = mode;
-            }
             layouts.changed(cx);
         });
     }
@@ -336,5 +320,15 @@ mod tests {
         let saved: Saved =
             serde_json::from_slice(&std::fs::read(&path).expect("the file")).expect("the widths");
         assert_eq!(saved.sidebar, Some(340.));
+    }
+
+    /// An app left in Workspace, a mode that's gone, keeps its widths.
+    #[test]
+    fn a_layout_left_in_workspace_still_loads() {
+        let saved: Saved = serde_json::from_str(
+            r#"{"mode": "workspace", "threads_mode": "full_screen", "sidebar": 340.0}"#,
+        )
+        .expect("the widths");
+        assert_eq!((saved.mode, saved.sidebar), (LayoutMode::Side, Some(340.)));
     }
 }

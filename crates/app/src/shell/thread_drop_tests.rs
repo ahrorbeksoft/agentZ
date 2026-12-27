@@ -3,13 +3,11 @@
 //! without pinning, archiving or moving it in the list. The open thread is offered no place
 //! of its own, and a drag that ends without the sidebar hearing it leaves nothing held.
 
-use std::cell::RefCell;
-use std::rc::Rc;
-
-use agentz_protocol::spaces::SpacesSnapshot;
 use agentz_protocol::{PromptPart, Request};
 use gpui::{Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px};
 use projects::ThreadId;
+use std::cell::RefCell;
+use std::rc::Rc;
 
 use super::draft_tests::{active_thread, demo_snapshot, install_mock_agent};
 use super::panel_tests::{open, open_shell};
@@ -22,12 +20,7 @@ fn a_thread_dropped_on_the_composer_is_mentioned(cx: &mut TestAppContext) {
     let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
     let store = cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         let requests = requests.clone();
         client.update(cx, |client, cx| {
             client.set_online_for_test(cx);

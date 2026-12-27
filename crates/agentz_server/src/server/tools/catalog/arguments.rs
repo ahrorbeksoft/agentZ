@@ -308,10 +308,6 @@ pub mod arg {
         arguments.get(key).and_then(Value::as_bool).unwrap_or(false)
     }
 
-    pub fn number(arguments: &Map<String, Value>, key: &str) -> f64 {
-        arguments.get(key).and_then(Value::as_f64).unwrap_or(0.0)
-    }
-
     pub fn account(
         arguments: &Map<String, Value>,
         key: &str,

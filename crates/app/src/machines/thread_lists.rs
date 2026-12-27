@@ -281,7 +281,7 @@ impl Machines {
             thread.archived_at.is_none()
                 && thread.task.is_none()
                 && !thread.is_draft
-                && !thread.in_workspaces()
+                && !thread.in_workspaces_section()
                 && !self.is_shell(machine, thread, cx)
                 && self.is_thread_visible(&scope, &cached, &filter, machine, thread, cx)
         });
@@ -375,7 +375,7 @@ impl Machines {
     }
 
     /// Drafts of the visible projects with something typed in them, newest first: the
-    /// sidebar lists them above the threads, as t3code does.
+    /// sidebar lists them above the threads, as t3code does, those in no project too.
     pub fn typed_drafts(&self, cx: &App) -> Vec<(MachineId, Thread)> {
         let scope = self.scope(cx);
         let cached = self.cached_project_groups(cx);
@@ -385,21 +385,20 @@ impl Machines {
                 && thread.unsent_text.is_some()
                 && thread.archived_at.is_none()
                 && thread.task.is_none()
-                && !thread.in_workspaces()
                 && self.is_thread_visible(&scope, &cached, &filter, machine, thread, cx)
         });
         threads.sort_by_key(|(_, thread)| std::cmp::Reverse((thread.created_at, thread.id)));
         threads
     }
 
-    /// Threads started in a workspace pane, latest active first, for the sidebar's Workspaces
+    /// Agents' threads in no project, latest active first, for the sidebar's Workspaces
     /// section: under a project, those whose folder is in it.
     pub fn workspaces_threads(&self, cx: &App) -> Vec<(MachineId, Thread)> {
         let scope = self.scope(cx);
         let cached = self.cached_project_groups(cx);
         let filter = Self::thread_machine_filter(cx);
         let mut threads = self.threads_where(cx, |machine, thread| {
-            thread.in_workspaces()
+            thread.in_workspaces_section()
                 && thread.archived_at.is_none()
                 && thread.task.is_none()
                 && !thread.is_draft
@@ -420,7 +419,6 @@ impl Machines {
         let mut threads = self.threads_where(cx, |machine, thread| {
             thread.archived_at.is_none()
                 && thread.task.is_none()
-                && !thread.in_workspaces()
                 && self.is_shell(machine, thread, cx)
                 && self.is_thread_visible(&scope, &cached, &filter, machine, thread, cx)
         });
@@ -443,12 +441,9 @@ impl Machines {
             return Some(thread.project_id);
         };
         let store = store.read(cx);
-        if thread.in_workspaces() {
-            return store.thread_project(thread.id);
-        }
         match store.terminal_folder(thread.id) {
             Some(folder) => project_at(store.projects(), &folder.path).map(|project| project.id),
-            None => Some(thread.project_id),
+            None => store.thread_project(thread.id),
         }
     }
 

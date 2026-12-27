@@ -82,9 +82,7 @@ setting_keys! {
     "chats" => chats,
     "artifact_auto_open" => artifact_auto_open,
     "usage_window" => usage_window,
-    "saved_layouts" => saved_layouts,
     "is_sidebar_hidden" => is_sidebar_hidden,
-    "tabs_in_panes" => tabs_in_panes,
     "last_editor" => last_editor,
     "favorite_models" => favorite_models,
     "usage_filters" => usage_filters,
@@ -149,7 +147,7 @@ mod tests {
     #[test]
     fn the_whitelist_reads_back() {
         let settings = AppSettings::default();
-        for key in ["text_size", "theme_mode", "saved_layouts"] {
+        for key in ["text_size", "theme_mode", "favorite_models"] {
             let value = read_setting(&settings, key);
             assert!(value.is_ok(), "{key} isn't readable");
             let field = serde_json::to_value(&settings)

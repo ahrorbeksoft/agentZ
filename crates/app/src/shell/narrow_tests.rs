@@ -53,7 +53,7 @@ fn assert_title_bar_fits(cx: &mut VisualTestContext, width: Pixels) {
     assert_eq!(title_bar.size.width, width);
     assert_eq!(title_bar.top(), px(0.));
     assert!(cx.debug_bounds("toggle-sidebar").is_some());
-    assert!(cx.debug_bounds("mobile-two-row-header").is_none());
+    assert!(cx.debug_bounds("mobile-home-header").is_none());
     assert!(cx.debug_bounds("mobile-home").is_none());
     let tabs = cx
         .debug_bounds("layout-mode-switch")
@@ -188,30 +188,6 @@ fn narrow_desktop_settings_sit_under_the_title_bar(cx: &mut TestAppContext) {
         .expect("the settings sheet");
     assert_eq!(sheet.top(), title_bar::TITLE_BAR_HEIGHT);
     assert_eq!(sheet.size.width, px(480.));
-}
-
-#[gpui::test]
-fn narrow_desktop_workspace_mode_has_the_sidebar_as_a_drawer(cx: &mut TestAppContext) {
-    let _desktop = crate::responsive::desktop_chrome_for_test();
-    let _key = init_shell_with_thread(cx);
-    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
-    cx.simulate_window_resize(cx.window_handle(), size(px(480.), px(800.)));
-    cx.run_until_parked();
-    shell.update_in(cx, |shell, window, cx| {
-        shell.set_view(MainView::Workspaces, window, cx);
-    });
-    cx.run_until_parked();
-    assert!(cx.debug_bounds("sidebar-drawer").is_none());
-
-    let toggle = cx
-        .debug_bounds("toggle-sidebar")
-        .expect("the title bar's sidebar toggle");
-    cx.simulate_click(toggle.center(), Modifiers::none());
-    cx.run_until_parked();
-    assert!(cx.debug_bounds("sidebar-drawer").is_some());
-    cx.simulate_click(gpui::point(px(470.), px(120.)), Modifiers::none());
-    cx.run_until_parked();
-    assert!(cx.debug_bounds("sidebar-drawer").is_none());
 }
 
 #[gpui::test]

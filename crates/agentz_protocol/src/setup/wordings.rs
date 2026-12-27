@@ -748,63 +748,6 @@ pub static CATALOG_WORDINGS: &[(&str, CatalogWording)] = worded![
         ["path"],
         "the file"
     ),
-    // Spaces.
-    (
-        "agentz_space_rename",
-        "Rename the space to",
-        "Renaming the space to",
-        "Renamed the space to",
-        ["name"],
-        "the space"
-    ),
-    (
-        "agentz_space_move",
-        "Move the space",
-        "Moving the space",
-        "Moved the space",
-        ["name"],
-        "the space"
-    ),
-    (
-        "agentz_space_rename_tab",
-        "Rename the tab to",
-        "Renaming the tab to",
-        "Renamed the tab to",
-        ["name"],
-        "the tab"
-    ),
-    (
-        "agentz_space_move_tab",
-        "Move the tab",
-        "Moving the tab",
-        "Moved the tab",
-        ["name"],
-        "the tab"
-    ),
-    (
-        "agentz_space_move_pane",
-        "Move the pane",
-        "Moving the pane",
-        "Moved the pane",
-        ["pane"],
-        "the pane"
-    ),
-    (
-        "agentz_space_swap",
-        "Swap the panes",
-        "Swapping the panes",
-        "Swapped the panes",
-        [],
-        "the panes"
-    ),
-    (
-        "agentz_space_resize",
-        "Resize the panes",
-        "Resizing the panes",
-        "Resized the panes",
-        [],
-        "the panes"
-    ),
     // Usage, artifacts and settings.
     (
         "agentz_usage_stats",

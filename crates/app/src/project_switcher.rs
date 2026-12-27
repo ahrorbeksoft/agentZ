@@ -524,7 +524,6 @@ pub fn compact_path(path: &std::path::Path) -> String {
 
 #[cfg(test)]
 mod view_tests {
-    use agentz_protocol::spaces::SpacesSnapshot;
     use gpui::TestAppContext;
     use projects::{Project, ProjectId, ProjectsSnapshot, RepositoryIdentity};
 
@@ -540,12 +539,7 @@ mod view_tests {
 
         cx.update(|cx| {
             crate::init_for_test(cx);
-            let client = ServerClient::new_for_test(
-                MachineId::Local,
-                "This Mac".into(),
-                SpacesSnapshot::default(),
-                cx,
-            );
+            let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
             client.update(cx, |client, cx| client.set_online_for_test(cx));
             let projects = client.read(cx).projects().clone();
             projects.update(cx, |store, cx| {
@@ -612,12 +606,7 @@ mod view_tests {
                 (MachineId::Remote(2), "Devbox 2", "/srv/other"),
             ]
             .map(|(machine, label, path)| {
-                let client = ServerClient::new_for_test(
-                    machine,
-                    label.into(),
-                    SpacesSnapshot::default(),
-                    cx,
-                );
+                let client = ServerClient::new_for_test(machine, label.into(), cx);
                 client.update(cx, |client, cx| client.set_online_for_test(cx));
                 let repository = (path != "/srv/other").then(|| RepositoryIdentity {
                     canonical_key: "github.com/ahrorbeksoft/agentz".into(),

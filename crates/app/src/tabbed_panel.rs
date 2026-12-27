@@ -1,14 +1,15 @@
 //! What a thread's tabbed panel holds (`design/panels`, topics 6 to 11): its tabs (Changes, and
-//! threads: subthreads, side chats and any thread dragged in), in groups split as a Workspaces
-//! tab splits its panes (`agentz_protocol::layout`), each group with its own selected tab, and
-//! whether the panel is open, full screen or has a group zoomed. Each thread has its own, kept
+//! threads: subthreads, side chats and any thread dragged in), in groups split as panes are
+//! (`layout`), each group with its own selected tab, and whether the panel is open, full screen or has a group zoomed. Each thread has its own, kept
 //! on this device by `panel_layouts`. The shell draws it (`shell/tabbed_panel.rs`).
 
-use agentz_protocol::layout::{Direction, NavDirection, Node, PaneId, TileLayout};
+use layout::{Direction, NavDirection, Node, PaneId, TileLayout};
 use projects::ThreadId;
 use serde::{Deserialize, Serialize};
 
 use crate::machines::{MachineId, ThreadKey};
+
+pub mod layout;
 
 /// One tab's contents.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -365,14 +366,7 @@ impl PanelTabs {
                 }
                 let new_id = self.next_group_id();
                 let mut layout = self.layout();
-                let direction = match edge {
-                    NavDirection::Left | NavDirection::Right => Direction::Horizontal,
-                    NavDirection::Up | NavDirection::Down => Direction::Vertical,
-                };
-                // Split in half, then put the new group on the edge it was dropped at.
-                if !layout.split_pane(PaneId(to), direction, PaneId(new_id), 0.5)
-                    || !layout.move_pane(PaneId(new_id), PaneId(to), edge)
-                {
+                if !layout.split_pane(PaneId(to), PaneId(new_id), edge) {
                     return false;
                 }
                 layout.focus_pane(PaneId(new_id));

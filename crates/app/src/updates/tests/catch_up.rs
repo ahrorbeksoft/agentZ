@@ -5,7 +5,6 @@
 //! machines.
 
 use agentz_protocol::Request;
-use agentz_protocol::spaces::SpacesSnapshot;
 use gpui::{Entity, TestAppContext};
 use projects::ThreadId;
 
@@ -48,12 +47,7 @@ fn local_and_updates(
 ) -> (Entity<ServerClient>, Entity<Updates>) {
     cx.update(|cx| {
         crate::init_for_test(cx);
-        let local = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let local = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         crate::machines::init_for_test(vec![local.clone()], cx);
         let updates = Updates::global(cx);
         updates.update(cx, |updates, cx| {

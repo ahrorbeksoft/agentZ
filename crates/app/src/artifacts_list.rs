@@ -712,7 +712,6 @@ mod tests {
     use agentz_protocol::artifacts::{
         Artifact, ArtifactId, ArtifactKind, ArtifactPages, ArtifactVersion, Artifacts, DesignState,
     };
-    use agentz_protocol::spaces::SpacesSnapshot;
     use gpui::{Entity, TestAppContext, VisualTestContext};
     use projects::{Project, ProjectId, ProjectsSnapshot, Thread, ThreadId};
     use serde_json::json;
@@ -760,12 +759,7 @@ mod tests {
     fn set_up(cx: &mut TestAppContext) {
         cx.update(|cx| {
             crate::init_for_test(cx);
-            let client = ServerClient::new_for_test(
-                MachineId::Local,
-                "This Mac".into(),
-                SpacesSnapshot::default(),
-                cx,
-            );
+            let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
             client.update(cx, |client, cx| client.set_online_for_test(cx));
             let project = |id: u64, path: &str| Project {
                 share_project_skills: false,

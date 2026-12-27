@@ -1,5 +1,4 @@
-//! The head of the sidebar: a search field in its toolbar with New Thread beside it. The
-//! threads have it, and in Workspace mode the files do (`shell/files_face.rs`).
+//! The head of the sidebar: a search field in its toolbar with New Thread beside it.
 
 use gpui::{App, Entity, Focusable as _, Stateful, Window};
 use text_input::TextInput;
@@ -12,7 +11,7 @@ use crate::machines::{Machines, Scope};
 /// t3code's search field: the row's hover fill, and while it has the keyboard its focus ring
 /// (`focus-within:ring-1 ring-inset ring-ring/70`, t3code#25251). The border is always there,
 /// so focus doesn't move the field.
-pub(crate) fn render_search_field(
+pub(super) fn render_search_field(
     id: &'static str,
     input: &Entity<TextInput>,
     window: &Window,
@@ -54,7 +53,7 @@ pub(crate) fn render_search_field(
 }
 
 /// The toolbar around the field.
-pub(crate) fn search_toolbar(cx: &App) -> Div {
+pub(super) fn search_toolbar(cx: &App) -> Div {
     h_flex()
         .h(TOOLBAR_HEIGHT)
         .flex_none()
@@ -66,7 +65,7 @@ pub(crate) fn search_toolbar(cx: &App) -> Div {
         .border_color(cx.theme().colors().border)
 }
 
-pub(crate) fn render_new_thread_button(cx: &App) -> IconButton {
+pub(super) fn render_new_thread_button(cx: &App) -> IconButton {
     let title = if Machines::global(cx).read(cx).scope(cx) == Scope::Chats {
         "New Chat"
     } else {

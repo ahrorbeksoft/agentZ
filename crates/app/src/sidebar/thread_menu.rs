@@ -208,7 +208,7 @@ impl Sidebar {
                             project: thread.project_id,
                         };
                         let title = SharedString::from(thread.title.clone());
-                        let in_workspaces = thread.in_workspaces();
+                        let in_workspaces = thread.in_workspaces_section();
                         let is_chat = thread.is_chat();
                         // A terminal thread and a draft have no conversation to title them by.
                         let titles_client = (!is_terminal && !thread.is_draft)

@@ -15,12 +15,7 @@ use super::*;
 fn a_failed_handoff_keeps_the_old_server(cx: &mut TestAppContext) {
     let client = cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         client.update(cx, |client, cx| {
             client.add_capability_for_test(agentz_protocol::CAPABILITY_HAND_OFF);
             client.set_server_version_for_test("0.4.2");
@@ -93,12 +88,7 @@ fn a_failed_handoff_keeps_the_old_server(cx: &mut TestAppContext) {
 fn a_server_too_old_to_connect_to_needs_an_update(cx: &mut TestAppContext) {
     let client = cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         client.update(cx, |client, cx| {
             client.set_status_for_test(
                 MachineStatus::NeedsUpdate {
@@ -127,45 +117,6 @@ fn a_server_too_old_to_connect_to_needs_an_update(cx: &mut TestAppContext) {
     });
 }
 
-/// Workspace panes running agent CLIs, which a restart stops and brings back.
-fn panes_running_agents(count: u64) -> SpacesSnapshot {
-    use agentz_protocol::layout::{Node, PaneId};
-    use agentz_protocol::spaces::{
-        Pane, PaneAgent, PaneAgentState, PaneContent, PaneTerminal, Space, SpaceId, Tab, TabId,
-    };
-    let folder = std::path::PathBuf::from("/tmp/demo");
-    let panes: Vec<Pane> = (0..count)
-        .map(|index| Pane {
-            content: PaneContent::Terminal(PaneTerminal {
-                folder: folder.clone(),
-                command: None,
-            }),
-            agent: Some(PaneAgent {
-                registry_agent: None,
-                name: "Codex".to_string(),
-                state: PaneAgentState::Working,
-            }),
-            ..Pane::new(PaneId(10 + index), PaneContent::Empty)
-        })
-        .collect();
-    SpacesSnapshot {
-        spaces: vec![Space {
-            id: SpaceId(1),
-            name: None,
-            folder,
-            project_id: None,
-            tabs: vec![Tab {
-                id: TabId(2),
-                name: None,
-                root: Node::Pane(PaneId(10)),
-                panes,
-            }],
-            git: None,
-            current: None,
-        }],
-    }
-}
-
 /// A server that can't hand off (round topic 8 A in `design/windows/`) updates by restarting:
 /// Update Server asks first, naming what stops there, and only once asked to does it have the
 /// server restart, telling it to stop what runs.
@@ -175,12 +126,7 @@ fn a_server_that_cant_hand_off_asks_before_restarting(cx: &mut TestAppContext) {
     let asked: Rc<RefCell<Vec<bool>>> = Rc::default();
     let client = cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            panes_running_agents(2),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         client.update(cx, |client, cx| {
             client.set_server_version_for_test("0.4.2");
             let asked = asked.clone();
@@ -194,6 +140,29 @@ fn a_server_that_cant_hand_off_asks_before_restarting(cx: &mut TestAppContext) {
                 _ => None,
             });
             client.set_online_for_test(cx);
+        });
+        // Two terminals run a program.
+        let thread = |id: u64| {
+            serde_json::from_value(serde_json::json!({
+                "id": id,
+                "project_id": projects::ProjectId::WORKSPACES,
+                "title": "Terminal",
+                "agent_id": "terminal",
+                "terminal": {},
+            }))
+            .expect("a thread")
+        };
+        client.read(cx).projects().clone().update(cx, |store, cx| {
+            store.set_snapshot(
+                projects::ProjectsSnapshot {
+                    threads: vec![thread(5), thread(6)],
+                    terminal_commands: [5, 6]
+                        .map(|id| (projects::ThreadId(id), "codex".to_string()))
+                        .to_vec(),
+                    ..Default::default()
+                },
+                cx,
+            )
         });
         crate::machines::init_for_test(vec![client.clone()], cx);
         client

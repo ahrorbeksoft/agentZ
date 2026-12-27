@@ -5,7 +5,6 @@
 use agentz_protocol::accounts::{AccountSupport, AgentAccount};
 use agentz_protocol::agents::{InstallState, RegistrySnapshot};
 use agentz_protocol::instructions::Instructions;
-use agentz_protocol::spaces::SpacesSnapshot;
 use gpui::TestAppContext;
 
 use super::*;
@@ -17,12 +16,7 @@ fn instructions_client(cx: &mut TestAppContext) -> Entity<ServerClient> {
     cx.update(|cx| {
         crate::init_for_test(cx);
         super::super::init(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         let mut mock = listing(
             "mock",
             "Mock",

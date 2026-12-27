@@ -1,5 +1,5 @@
 //! Agent CLIs to start again where they ran, after a restart ended their processes (herdr's
-//! `src/agent_resume.rs`): which agent ran in each workspace pane and terminal thread, in which
+//! `src/agent_resume.rs`): which agent ran in each terminal thread, in which
 //! folder and session, saved in `terminal-agents.json`, and the command that resumes it.
 //!
 //! herdr learns sessions from its hook integrations, which agentZ doesn't have. Here a session
@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use util::ResultExt as _;
 
 use crate::detect::Agent;
+use crate::workspace_shells::SavedTerminalKey;
 
 /// herdr's limit on a session id.
 const MAX_SESSION_ID_LEN: usize = 512;
@@ -51,7 +52,7 @@ struct SavedSessions {
 
 #[derive(Serialize, Deserialize)]
 struct SavedSession {
-    terminal: TerminalKey,
+    terminal: SavedTerminalKey,
     session: AgentSession,
 }
 
@@ -60,6 +61,8 @@ struct SavedSession {
 pub(crate) struct AgentSessions {
     /// In the order they were learned, which is the order they're resumed in.
     sessions: Vec<(TerminalKey, AgentSession)>,
+    /// Those that ran in Workspace mode's panes, until [`Self::move_pane`].
+    panes: Vec<(u64, AgentSession)>,
     saver: Option<Saver<SavedSessions>>,
 }
 
@@ -70,13 +73,24 @@ impl AgentSessions {
             .log_err()
             .flatten()
             .unwrap_or_default();
-        Self {
-            sessions: saved
-                .terminals
-                .into_iter()
-                .map(|saved| (saved.terminal, saved.session))
-                .collect(),
+        let mut this = Self {
             saver: Some(Saver::new(path, "agent-sessions-saver")),
+            ..Self::default()
+        };
+        for SavedSession { terminal, session } in saved.terminals {
+            match terminal {
+                SavedTerminalKey::Terminal(key) => this.sessions.push((key, session)),
+                SavedTerminalKey::Pane { pane } => this.panes.push((pane, session)),
+            }
+        }
+        this
+    }
+
+    /// The pane's shell is a terminal thread's now, `key`.
+    pub(crate) fn move_pane(&mut self, pane: u64, key: TerminalKey) {
+        if let Some(index) = self.panes.iter().position(|(other, _)| *other == pane) {
+            let (_, session) = self.panes.remove(index);
+            self.set(key, session);
         }
     }
 
@@ -112,12 +126,10 @@ impl AgentSessions {
         }
     }
 
-    /// Writes the sessions now, and returns once they're written.
-    #[cfg(unix)]
-    pub(crate) fn flush_saves(&self) {
-        if let Some(saver) = &self.saver {
-            saver.flush();
-        }
+    /// Writes the sessions now, and returns once they're written: whether they reached the
+    /// disk.
+    pub(crate) fn flush_saves(&self) -> bool {
+        self.saver.as_ref().is_none_or(Saver::flush)
     }
 
     /// Stops writing the sessions: another process owns them now.
@@ -134,8 +146,14 @@ impl AgentSessions {
                 terminals: self
                     .sessions
                     .iter()
+                    .map(|(key, session)| (SavedTerminalKey::Terminal(key.clone()), session))
+                    .chain(
+                        self.panes.iter().map(|(pane, session)| {
+                            (SavedTerminalKey::Pane { pane: *pane }, session)
+                        }),
+                    )
                     .map(|(terminal, session)| SavedSession {
-                        terminal: terminal.clone(),
+                        terminal,
                         session: session.clone(),
                     })
                     .collect(),

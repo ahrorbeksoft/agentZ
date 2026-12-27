@@ -10,13 +10,12 @@ mod tests;
 mod tree;
 
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 
 use agentz_protocol::{FileListing, FilesOf, GitFileStatus, Request, Response};
 use collections::{HashMap, HashSet};
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    KeyBinding, Subscription, Task, UniformListScrollHandle,
+    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding,
+    Subscription, Task, UniformListScrollHandle,
 };
 use text_input::{TextInput, TextInputEvent};
 use ui::prelude::*;
@@ -66,8 +65,6 @@ impl Row {
     }
 }
 
-type SidebarRow = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
-
 pub struct FileExplorer {
     client: Entity<ServerClient>,
     files: FilesOf,
@@ -88,8 +85,6 @@ pub struct FileExplorer {
     /// The open file is still to be scrolled to, once it has a row.
     is_scrolling_to_file: bool,
     scroll: UniformListScrollHandle,
-    /// What the sidebar shows between the field and the tree, in Workspace mode.
-    sidebar_row: Option<SidebarRow>,
     _load: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
@@ -125,20 +120,11 @@ impl FileExplorer {
             revealing: None,
             is_scrolling_to_file: false,
             scroll: UniformListScrollHandle::new(),
-            sidebar_row: None,
             _load: Task::ready(()),
             _subscriptions: subscriptions,
         };
         this.reload(cx);
         this
-    }
-
-    /// Drawn as the sidebar: its field in the toolbar, then `row`, then the tree.
-    pub fn in_sidebar(mut self, row: SidebarRow, cx: &mut Context<Self>) -> Self {
-        self.sidebar_row = Some(row);
-        self.query
-            .update(cx, |query, cx| query.set_placeholder("Search files", cx));
-        self
     }
 
     /// Lists the folder again, with what git says changed.
@@ -221,18 +207,6 @@ impl FileExplorer {
         self.is_scrolling_to_file = false;
         self.revealing = Some(file.to_path_buf());
         self.refresh_rows(cx);
-    }
-
-    /// Marks the file in focus, opening the tree to it, or none.
-    pub fn set_open_file(&mut self, file: Option<PathBuf>, cx: &mut Context<Self>) {
-        match file {
-            Some(file) => self.reveal(&file, cx),
-            None => {
-                self.open_file = None;
-                self.revealing = None;
-                cx.notify();
-            }
-        }
     }
 
     /// Opens the folders around the file being revealed, once the thread's folder is known.
