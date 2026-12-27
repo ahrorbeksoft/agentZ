@@ -22,9 +22,7 @@
         const root = document.documentElement;
         const parts = location.pathname.split("/").filter(Boolean);
         let route = "home";
-        if (parts.length === 1 && parts[0] === "workspaces") {
-          route = "workspaces";
-        } else if (parts.length === 1 && parts[0] === "settings") {
+        if (parts.length === 1 && parts[0] === "settings") {
           route = "settings";
         } else if (parts.length === 1 && (parts[0] === "usage" || parts[0] === "stats")) {
           route = "sheet";
@@ -503,12 +501,6 @@
         display: flex;
         flex-direction: column;
         gap: 8px;
-      }
-
-      /* Workspaces route hides the thread chrome and shows a calm workspace canvas. */
-      html[data-route="workspaces"] .sk-toolbar,
-      html[data-route="workspaces"] .sk-inspector {
-        display: none;
       }
 
       /* Settings route shows the modal sheet centered over the shell. */
