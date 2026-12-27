@@ -302,7 +302,7 @@ impl Shell {
             && open.as_ref().is_none_or(|(thread, _)| *thread != host)
             && let Some(view) = self.agent_view(host)
         {
-            view.update(cx, |view, _| view.set_explorer_beside_file(false));
+            view.update(cx, |view, cx| view.set_explorer_beside_file(false, cx));
         }
         let Some((host, tab)) = open else {
             self.full_place.explorer = None;
@@ -354,7 +354,7 @@ impl Shell {
     ) -> Option<Entity<FileExplorer>> {
         if let Some(view) = self.agent_view(host) {
             return Some(view.update(cx, |view, cx| {
-                view.set_explorer_beside_file(true);
+                view.set_explorer_beside_file(true, cx);
                 view.fresh_file_explorer(window, cx)
             }));
         }

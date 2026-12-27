@@ -1,8 +1,10 @@
-//! A thread's files, in its thread panel (`design/panels`, topics 12 to 14): Zed's project panel
-//! rows (24 px, 20 px indents with faint guides, folder icons and the icon theme's file icons,
-//! no chevrons, names colored as git sees them), and a field whose typing replaces the tree with
-//! a flat ranked list, as the @ menu lists files. A file picked opens in the tabbed panel's
-//! viewer (`file_viewer.rs`). `file_explorer/tree.rs` builds the rows.
+//! A thread's files, in its thread panel (`design/panels`, topics 12 to 14; `design/december-26`,
+//! topic 12 A): the way back and a field on the top line, over Zed's project panel rows (24 px,
+//! 20 px indents with faint guides, folder icons and the icon theme's file icons, no chevrons,
+//! names colored as git sees them), the folders, a thin line, then the files. Typing in the
+//! field replaces the tree with a flat ranked list, as the @ menu lists files. A file picked
+//! opens in the tabbed panel's viewer (`file_viewer.rs`). `file_explorer/tree.rs` builds the
+//! rows.
 
 mod render;
 #[cfg(test)]
@@ -39,7 +41,7 @@ pub fn init(cx: &mut App) {
 pub enum FileExplorerEvent {
     /// A file picked, by its whole path on its machine.
     Open(PathBuf),
-    /// Escape with nothing typed: what it took the place of comes back.
+    /// Escape with nothing typed, or ‹: what it took the place of comes back.
     Back,
 }
 
@@ -63,6 +65,11 @@ impl Row {
 
     pub(crate) fn folder(&self) -> &str {
         self.path.rsplit_once('/').map_or("", |(folder, _)| folder)
+    }
+
+    /// A folder the user seldom opens, as `.github`.
+    fn is_dot_folder(&self) -> bool {
+        self.is_dir && self.name().starts_with('.')
     }
 }
 
@@ -90,6 +97,8 @@ pub struct FileExplorer {
     scroll: UniformListScrollHandle,
     /// What the sidebar shows between the field and the tree, in Workspace mode.
     sidebar_row: Option<SidebarRow>,
+    /// ‹ is before the field: nothing over the explorer goes back.
+    has_way_back: bool,
     _load: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
@@ -126,6 +135,7 @@ impl FileExplorer {
             is_scrolling_to_file: false,
             scroll: UniformListScrollHandle::new(),
             sidebar_row: None,
+            has_way_back: false,
             _load: Task::ready(()),
             _subscriptions: subscriptions,
         };
@@ -139,6 +149,11 @@ impl FileExplorer {
         self.query
             .update(cx, |query, cx| query.set_placeholder("Search files", cx));
         self
+    }
+
+    pub fn set_way_back(&mut self, has_way_back: bool, cx: &mut Context<Self>) {
+        self.has_way_back = has_way_back;
+        cx.notify();
     }
 
     /// Lists the folder again, with what git says changed.
@@ -208,7 +223,7 @@ impl FileExplorer {
         {
             self.is_scrolling_to_file = false;
             self.scroll
-                .scroll_to_item(row, gpui::ScrollStrategy::Center);
+                .scroll_to_item(self.place_of(row), gpui::ScrollStrategy::Center);
         }
         cx.notify();
     }
@@ -253,6 +268,20 @@ impl FileExplorer {
             self.expanded.insert(folder.to_string());
             path = folder;
         }
+    }
+
+    /// The top folder's first file, which the thin line is before. Inside the folders there's
+    /// none, nor with no folder before it or in a search's results, which are all files.
+    fn first_file(&self) -> Option<usize> {
+        self.rows
+            .iter()
+            .position(|row| row.depth == 0 && !row.is_dir)
+            .filter(|first| *first > 0)
+    }
+
+    /// A row's place in the list, where the thin line has one of its own.
+    fn place_of(&self, row: usize) -> usize {
+        row + usize::from(self.first_file().is_some_and(|first| row >= first))
     }
 
     fn open_file_row(&self) -> Option<usize> {
@@ -302,7 +331,7 @@ impl FileExplorer {
         };
         self.selected = Some(next);
         self.scroll
-            .scroll_to_item(next, gpui::ScrollStrategy::Nearest);
+            .scroll_to_item(self.place_of(next), gpui::ScrollStrategy::Nearest);
         cx.notify();
     }
 

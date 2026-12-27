@@ -2290,7 +2290,11 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   `design/small-and-wide`, topics 6 C, 7 A and 17 B; Zed's project
   panel, t3code's file surface and quote selection): the thread panel's Files block (one more
   block, after Servers, draggable and hideable as the others) gives the whole panel to the
-  explorer under a "‹ Details" row that goes back, as Escape in an empty field does. Its rows
+  explorer (`design/december-26`, topic 12 A): one line on top with ‹, which goes back as Escape
+  in an empty field does, and the search, over a rule; then the folders, those whose names start
+  with a dot last and dimmed; then, at the top level only, a thin line; then the files. Beside a
+  file in the thread's place the line back is over it, so it has no ‹ of its own
+  (`set_way_back`). Its rows
   are Zed's project panel's: 24 px, 20 px indents with the theme's faint indent guides, the
   icon theme's folder and file icons, no chevrons, names in git's colors (modified, added or
   untracked, deleted, conflicted; a folder takes the strongest inside), from
