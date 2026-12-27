@@ -316,7 +316,7 @@ impl Render for SetupCardView {
                 )
             }))
             .child(self.render_body(window, cx))
-            .child(self.render_footer(cx))
+            .child(self.render_footer(window, cx))
     }
 }
 

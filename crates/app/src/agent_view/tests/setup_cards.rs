@@ -168,7 +168,8 @@ fn a_change_can_be_always_allowed(cx: &mut TestAppContext) {
 }
 
 /// The yes is the last answer, with the no at its left and Always Allow between them, each
-/// inside the card also on a narrow phone, where they take a second line.
+/// inside the card also where it's narrow. With their keys they take a second line there; a
+/// phone shows none, so tapping the message doesn't make the card jump.
 #[gpui::test]
 fn a_cards_answers_fit_it_with_the_yes_last(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
@@ -186,23 +187,32 @@ fn a_cards_answers_fit_it_with_the_yes_last(cx: &mut TestAppContext) {
         );
         button
     };
+    let answers_on_one_line = |cx: &mut VisualTestContext| {
+        let deny = answer("setup-card-deny-7", cx);
+        let always = answer("setup-card-always-allow-7", cx);
+        let allow = answer("setup-card-allow-7", cx);
+        if deny.top() == allow.top() {
+            assert!(deny.right() <= always.left() && always.right() <= allow.left());
+        }
+        deny.top() == allow.top()
+    };
     cx.simulate_resize(gpui::size(px(1200.), px(800.)));
     cx.run_until_parked();
-    let deny = answer("setup-card-deny-7", cx);
-    let always = answer("setup-card-always-allow-7", cx);
-    let allow = answer("setup-card-allow-7", cx);
-    assert!(deny.right() <= always.left() && always.right() <= allow.left());
-    assert_eq!(deny.top(), allow.top());
+    assert!(answers_on_one_line(cx));
 
     cx.simulate_window_resize(cx.window_handle(), gpui::size(px(320.), px(700.)));
     cx.run_until_parked();
-    for selector in [
-        "setup-card-deny-7",
-        "setup-card-always-allow-7",
-        "setup-card-allow-7",
-    ] {
-        answer(selector, cx);
-    }
+    assert!(answers_on_one_line(cx));
+    click("phone-composer-pill", cx);
+    assert!(
+        answers_on_one_line(cx),
+        "no keys while the message is typed in"
+    );
+
+    crate::responsive::stand_in_for_a_desktop_pane();
+    view.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert!(!answers_on_one_line(cx), "the keys show where they work");
     click("setup-card-allow-7", cx);
     assert_eq!(*answers.borrow(), vec![(7, SetupAnswer::Allow)]);
 }

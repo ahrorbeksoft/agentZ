@@ -2562,7 +2562,7 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   entry, [#65414](https://github.com/zed-industries/zed/pull/65414); design round
   `design/session-notices/`): agentZ tells agents it takes ACP's notices and compaction
   updates (`ClientSessionCapabilities::{notices, compaction}`). Each notice is one over the
-  composer (Notices over the composer, above), oldest first, repeats included; a severity
+  composer (Notices over the composer, below), oldest first, repeats included; a severity
   agentZ doesn't know has Info's icon. × ("Dismiss Notice") removes it on the server and tells the agent
   nothing; notices aren't saved, and a thread in the background keeps its notices until it's
   opened, with nothing on its card. A compaction is an entry where its first update came,
@@ -5232,7 +5232,7 @@ for `t3_`.
   folds to a line under the entry that raised it (`render_setup_outcome`, Answers above).
   Every card's answers are a question card's (`design/consistency` topic 8): `ActionButton`s
   of 28 px, the yes last and tinted (Allow, Sign In, Retry), the no plain at its left and
-  Always Allow gray between them, with their keys.
+  Always Allow gray between them, with their keys, which a touch layout leaves out.
 
   What only the app can do — its own settings, the machines list, Shared's values,
   account sync and exits across machines — goes to the latest peers-sending client as

@@ -3,7 +3,7 @@
 //! step keeps its card with Try again (5 C).
 
 use agentz_protocol::thread::{SetupAnswer, SetupCard, SetupKind};
-use gpui::{AnyElement, Context, Window};
+use gpui::{Action, AnyElement, App, Context, Window};
 use ui::{CopyButton, Tooltip, prelude::*};
 
 use crate::agent_view::{AllowAlways, AllowOnce, RejectOnce};
@@ -224,7 +224,7 @@ impl SetupCardView {
 
     /// The card's answers, as a question's (`design/consistency`, topic 8): the yes last and
     /// tinted, the no plain at its left.
-    pub(super) fn render_footer(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_footer(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors();
         let id = self.card.id;
         let answering = self.answering;
@@ -235,11 +235,16 @@ impl SetupCardView {
         };
         let no = |name, label, answer| button(name, label, answer).style(ActionStyle::Ghost);
         let yes = |name, label, answer| button(name, label, answer).style(ActionStyle::Primary);
+        // Touch has no keys to press, as on a question and a permission.
+        let has_keys = !crate::responsive::is_touch_layout(window);
+        let key = |action: &dyn Action, cx: &App| {
+            has_keys.then(|| ui::KeyBinding::for_action(action, cx))
+        };
         let footer = h_flex()
             .px(px(14.))
             .py(px(10.))
             .gap_2()
-            // Three answers with their keys take a second line on a phone.
+            // Three answers with their keys take a second line in a narrow pane.
             .flex_wrap()
             .justify_end()
             .border_t_1()
@@ -266,7 +271,7 @@ impl SetupCardView {
                     "setup-card-deny",
                     id,
                     no("setup-card-deny", "Deny", SetupAnswer::Deny)
-                        .key_binding(ui::KeyBinding::for_action(&RejectOnce, cx)),
+                        .key_binding(key(&RejectOnce, cx)),
                 ))
                 .when(*can_always_allow, |footer| {
                     footer.child(
@@ -278,7 +283,7 @@ impl SetupCardView {
                                 "Always Allow",
                                 SetupAnswer::AlwaysAllow,
                             )
-                            .key_binding(ui::KeyBinding::for_action(&AllowAlways, cx)),
+                            .key_binding(key(&AllowAlways, cx)),
                         )
                         .id(("setup-card-always-allow-tip", id))
                         .tooltip(Tooltip::text(
@@ -290,7 +295,7 @@ impl SetupCardView {
                     "setup-card-allow",
                     id,
                     yes("setup-card-allow", "Allow", SetupAnswer::Allow)
-                        .key_binding(ui::KeyBinding::for_action(&AllowOnce, cx)),
+                        .key_binding(key(&AllowOnce, cx)),
                 )),
             SetupKind::Login { session: None, .. } => footer
                 .child(no("setup-card-not-now", "Not Now", SetupAnswer::NotNow))

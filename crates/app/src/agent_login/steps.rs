@@ -85,11 +85,15 @@ impl AgentLogin {
                             .max_w(px(380.))
                             .child(Label::new(error).size(LabelSize::Small).color(Color::Muted)),
                     )
-                    .child(div().debug_selector(|| "login-try-again".into()).child(
-                        ActionButton::new("login-try-again", "Retry").on_click(cx.listener(
-                            move |this, _, window, cx| this.choose(method.clone(), window, cx),
-                        )),
-                    ))
+                    .child(
+                        div().debug_selector(|| "login-try-again".into()).child(
+                            ActionButton::new("login-try-again", "Retry")
+                                .style(ActionStyle::Primary)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.choose(method.clone(), window, cx)
+                                })),
+                        ),
+                    )
                     .into_any_element(),
             );
         }
@@ -119,6 +123,7 @@ impl AgentLogin {
             LoginStep::InProgress | LoginStep::Failed => (
                 "login-cancel",
                 ActionButton::new("login-cancel", "Cancel")
+                    .style(ActionStyle::Ghost)
                     .on_click(cx.listener(|this, _, _, cx| this.back(cx))),
             ),
         };
