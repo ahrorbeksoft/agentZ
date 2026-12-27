@@ -20,10 +20,12 @@ use crate::controls::CONTROL_TEXT_SIZE;
 use crate::thread_entity::AgentThread;
 
 /// Keeps one view per open card on the thread, in its order, keeping each one's state (the
-/// login it follows, the code it shows) while the card stays open.
+/// login it follows, the code it shows) while the card stays open. `asker` heads each card
+/// when it shows outside its own thread (a subthread's, in its parent).
 pub(crate) fn sync_setup_cards(
     views: &mut Vec<Entity<SetupCardView>>,
     thread: &Entity<AgentThread>,
+    asker: Option<SharedString>,
     cx: &mut App,
 ) {
     let cards: Vec<SetupCard> = thread
@@ -42,12 +44,13 @@ pub(crate) fn sync_setup_cards(
         {
             Some(index) => {
                 let view = previous.remove(index);
-                view.update(cx, |view, cx| view.set_card(card, cx));
+                view.update(cx, |view, cx| view.set_card(card, asker.clone(), cx));
                 view
             }
             None => {
                 let thread = thread.clone();
-                cx.new(|cx| SetupCardView::new(thread, card, cx))
+                let asker = asker.clone();
+                cx.new(|cx| SetupCardView::new(thread, card, asker, cx))
             }
         };
         views.push(view);
@@ -66,6 +69,8 @@ struct CardLogin {
 pub struct SetupCardView {
     thread: Entity<AgentThread>,
     card: SetupCard,
+    /// Who asks, when the card shows outside the thread that raised it.
+    asker: Option<SharedString>,
     login: Option<CardLogin>,
     /// The pairing's code, only in the app that allowed it.
     offer: Option<PairingOffer>,
@@ -81,11 +86,17 @@ pub struct SetupCardView {
 }
 
 impl SetupCardView {
-    fn new(thread: Entity<AgentThread>, card: SetupCard, cx: &mut Context<Self>) -> Self {
+    fn new(
+        thread: Entity<AgentThread>,
+        card: SetupCard,
+        asker: Option<SharedString>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let paste = cx.new(|cx| TextInput::new("http://localhost:…/callback?code=…", cx));
         let mut this = Self {
             thread,
-            card: card,
+            card,
+            asker,
             login: None,
             offer: None,
             answering: false,
@@ -98,7 +109,11 @@ impl SetupCardView {
         this
     }
 
-    fn set_card(&mut self, card: SetupCard, cx: &mut Context<Self>) {
+    fn set_card(&mut self, card: SetupCard, asker: Option<SharedString>, cx: &mut Context<Self>) {
+        if self.asker != asker {
+            self.asker = asker;
+            cx.notify();
+        }
         if self.card == card {
             return;
         }
@@ -247,7 +262,12 @@ impl Render for SetupCardView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors();
         let id = self.card.id;
-        let (icon, title) = kinds::heading(&self.card);
+        let (icon, heading) = kinds::heading(&self.card);
+        // Who asks heads a card outside its thread, with what it asks under it.
+        let (title, heading) = match &self.asker {
+            Some(asker) => (format!("{asker} asks"), Some(heading)),
+            None => (heading, None),
+        };
         let other_machine = self.other_machine(cx);
         v_flex()
             .debug_selector(move || format!("setup-card-{id}"))
@@ -287,6 +307,13 @@ impl Render for SetupCardView {
                             )
                     })),
             )
+            .children(heading.map(|heading| {
+                div().px(px(14.)).pb_1().child(
+                    Label::new(heading)
+                        .size(LabelSize::Custom(rems_from_px(CONTROL_TEXT_SIZE)))
+                        .weight(gpui::FontWeight::MEDIUM),
+                )
+            }))
             .child(self.render_body(window, cx))
             .child(self.render_footer(cx))
     }

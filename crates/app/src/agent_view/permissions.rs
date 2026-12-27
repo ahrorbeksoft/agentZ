@@ -3,13 +3,11 @@
 
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::thread::{PermissionOption, SetupAnswer, ToolAnswer, ToolCall};
-use gpui::{AnyElement, App, Context, Entity, Focusable, Subscription};
-use projects::ThreadId;
+use gpui::{AnyElement, App, Context, Entity, Focusable};
 use ui::prelude::*;
 
 use crate::thread_entity::AgentThread;
 
-use super::format::one_line;
 use super::tool_call::tool_call_motion_key;
 use super::tool_call_label::LabelLook;
 use super::{AgentView, AllowAlways, AllowOnce, RejectOnce};
@@ -125,10 +123,8 @@ impl AgentView {
         if let Some(request) = self.thread.read(cx).state.permission_requests.first() {
             return Some((self.thread.clone(), request.tool_call_id.clone()));
         }
-        let mut subthreads: Vec<(&ThreadId, &(Entity<AgentThread>, Subscription))> =
-            self.blocked_subthreads.iter().collect();
-        subthreads.sort_by_key(|(thread_id, _)| **thread_id);
-        subthreads.into_iter().find_map(|(_, (thread, _))| {
+        self.asking_subthreads.values().find_map(|asking| {
+            let thread = asking.thread();
             let request = thread.read(cx).state.permission_requests.first()?;
             Some((thread.clone(), request.tool_call_id.clone()))
         })
@@ -189,7 +185,8 @@ impl AgentView {
             .any(|card| card.read(cx).asks_questions_for(&tool_call.id))
     }
 
-    /// A permission request whose tool call never arrived as its own entry.
+    /// A permission request whose tool call never arrived as its own entry, as a card of its
+    /// own: its title, then its buttons.
     pub(super) fn render_orphan_permission(
         &self,
         index: usize,
@@ -197,20 +194,6 @@ impl AgentView {
         title: &str,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let card = self.render_permission_card(index, tool_call_id, title, None, cx)?;
-        Some(card.my_1p5().ml_5().mr_5().into_any_element())
-    }
-
-    /// A permission request as a card of its own: its title, then its buttons. One of the
-    /// agent's own subagents' names the subagent (`asker`) before its step.
-    pub(super) fn render_permission_card(
-        &self,
-        index: usize,
-        tool_call_id: &acp::ToolCallId,
-        title: &str,
-        asker: Option<&str>,
-        cx: &mut Context<Self>,
-    ) -> Option<Div> {
         let buttons = self.render_permission_buttons(index, tool_call_id, true, cx)?;
         let tool_call = ToolCall::new(
             tool_call_id.clone(),
@@ -221,6 +204,8 @@ impl AgentView {
         let (kind, sentence) = self.tool_call_kind(&tool_call, cx);
         Some(
             v_flex()
+                .my_1p5()
+                .mx_5()
                 .rounded_md()
                 .border_1()
                 .border_color(Self::tool_card_border_color(cx))
@@ -231,18 +216,6 @@ impl AgentView {
                         h_flex()
                             .px_1()
                             .min_h(px(24.))
-                            .gap_1()
-                            .when_some(asker, |this, asker| {
-                                this.child(
-                                    div()
-                                        .min_w_0()
-                                        .max_w(relative(0.5))
-                                        .truncate()
-                                        .text_size(rems_from_px(13_f32))
-                                        .text_color(cx.theme().colors().text_muted)
-                                        .child(format!("{} ·", one_line(asker))),
-                                )
-                            })
                             .child(div().flex_1().min_w_0().child(self.render_tool_call_label(
                                 None,
                                 &tool_call,
@@ -253,7 +226,8 @@ impl AgentView {
                             ))),
                     ),
                 )
-                .child(buttons),
+                .child(buttons)
+                .into_any_element(),
         )
     }
 }

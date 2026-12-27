@@ -17,7 +17,7 @@ impl AgentView {
     /// Keeps a view per open card, and has the list remeasure the rows whose cards folded.
     pub(super) fn sync_setup_cards(&mut self, cx: &mut Context<Self>) {
         let thread = self.thread.clone();
-        sync_setup_cards(&mut self.setup_cards, &thread, cx);
+        sync_setup_cards(&mut self.setup_cards, &thread, None, cx);
         let folded: Vec<(u64, usize)> = thread
             .read(cx)
             .state
@@ -64,15 +64,21 @@ impl AgentView {
         !self.setup_cards.is_empty()
     }
 
-    /// ⌘Y and ⌘⌥Z on the first open change to allow; `false` when there's none.
+    /// ⌘Y and ⌘⌥Z on the first open change to allow, this thread's or a subthread's; `false`
+    /// when there's none.
     pub(super) fn answer_first_setup_card(
         &mut self,
         answer: SetupAnswer,
         cx: &mut Context<Self>,
     ) -> bool {
+        let subthreads = self
+            .asking_subthreads
+            .values()
+            .flat_map(|asking| asking.setup_cards());
         let Some(card) = self
             .setup_cards
             .iter()
+            .chain(subthreads)
             .find(|card| card.read(cx).takes_keys())
             .cloned()
         else {

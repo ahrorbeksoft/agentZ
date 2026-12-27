@@ -10,9 +10,9 @@ use agentz_protocol::accounts::AccountId;
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::thread::Entry;
 use agentz_protocol::{CAPABILITY_THREAD_DIFF, Request};
-use gpui::{AnyElement, App, Context, Entity, Subscription};
+use gpui::{AnyElement, App, Context, Entity};
 use projects::ThreadId;
-use ui::{Tooltip, prelude::*};
+use ui::prelude::*;
 use util::ResultExt as _;
 
 use crate::confirm_dialog::ConfirmRequest;
@@ -24,42 +24,11 @@ use crate::server_client::ServerClient;
 use crate::subthread_state::SubthreadState;
 use crate::thread_entity::AgentThread;
 
-use super::format::one_line;
 use super::header::render_crumb_slash;
 use super::thread_panel::load_change_stat;
 use super::{AgentView, AgentViewEvent, MarkdownKey, summary_part};
 
 impl AgentView {
-    /// Follows the subthreads that wait for a permission answer, or for a secret
-    /// ([`Self::sync_secret_subthreads`]), and stops following those that no longer do.
-    pub(super) fn sync_blocked_subthreads(&mut self, cx: &mut Context<Self>) {
-        self.sync_secret_subthreads(cx);
-        let store = self.store.clone();
-        let blocked: Vec<ThreadId> = store
-            .read(cx)
-            .thread_and_subthreads(self.thread_id)
-            .into_iter()
-            .skip(1)
-            .filter(|thread_id| store.read(cx).is_thread_blocked(*thread_id))
-            .collect();
-        self.blocked_subthreads
-            .retain(|thread_id, _| blocked.contains(thread_id));
-        for thread_id in blocked {
-            if self.blocked_subthreads.contains_key(&thread_id) {
-                continue;
-            }
-            let Some(subthread) = store.read(cx).thread(thread_id) else {
-                continue;
-            };
-            // A task delegated to another machine asks there.
-            let (client, working_thread) = self.working_thread(subthread, cx);
-            let thread = AgentThread::shared(&client, working_thread, cx);
-            let subscription = cx.observe(&thread, |_, _, cx| cx.notify());
-            self.blocked_subthreads
-                .insert(thread_id, (thread, subscription));
-        }
-    }
-
     /// Follows the subthreads at work with a line in a card, the agent's own subagents among
     /// them, as Zed's subagent cards follow their threads: the line says what they do now.
     pub(super) fn sync_subagent_threads(&mut self, cx: &mut Context<Self>) {
@@ -343,104 +312,6 @@ impl AgentView {
             request.await.log_err();
         })
         .detach();
-    }
-
-    /// The permission requests of subthreads with no line in a card here, a subthread's own
-    /// subthreads say, answered here for them.
-    pub(super) fn render_subthread_permissions(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let store = self.store.clone();
-        let mut subthreads: Vec<(&ThreadId, &(Entity<AgentThread>, Subscription))> = self
-            .blocked_subthreads
-            .iter()
-            .filter(|(thread_id, _)| self.subthread_card_entry(**thread_id, cx).is_none())
-            .collect();
-        subthreads.sort_by_key(|(thread_id, _)| **thread_id);
-        let first_request = self.first_permission_request(cx);
-        let hover = cx.theme().colors().ghost_element_hover;
-        let mut cards = Vec::new();
-        for (thread_id, (thread, _)) in subthreads {
-            let thread_id = *thread_id;
-            let title = store
-                .read(cx)
-                .thread(thread_id)
-                .map(|thread| thread.title.clone())
-                .unwrap_or_default();
-            let agent_name = thread.read(cx).state.agent_name.clone();
-            for (request_index, request) in
-                thread.read(cx).state.permission_requests.iter().enumerate()
-            {
-                let shows_keys = first_request.as_ref().is_some_and(|(first_thread, first)| {
-                    first_thread == thread && first == &request.tool_call_id
-                });
-                let buttons = {
-                    let thread = thread.clone();
-                    let tool_call_id = request.tool_call_id.clone();
-                    self.permission_option_buttons(
-                        &format!("subthread-permission-{}-{request_index}", thread_id.0),
-                        &request.options,
-                        shows_keys,
-                        move |option_id, cx| {
-                            thread.update(cx, |thread, cx| {
-                                thread.respond_to_permission(&tool_call_id, option_id, cx)
-                            });
-                        },
-                        cx,
-                    )
-                };
-                cards.push(
-                    v_flex()
-                        .my_1p5()
-                        .mx_5()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(Self::tool_card_border_color(cx))
-                        .bg(cx.theme().colors().editor_background)
-                        .overflow_hidden()
-                        .child(
-                            h_flex()
-                                .id(("subthread-permission", thread_id.0))
-                                .px_2()
-                                .py_1()
-                                .gap_1p5()
-                                .bg(Self::tool_card_header_bg(cx))
-                                .cursor_pointer()
-                                .debug_selector(move || {
-                                    format!("subthread-permission-{}", thread_id.0)
-                                })
-                                .hover(move |style| style.bg(hover))
-                                .child(
-                                    Icon::new(IconName::Warning)
-                                        .size(IconSize::Small)
-                                        .color(Color::Warning),
-                                )
-                                .child(
-                                    Label::new(format!("{agent_name} in “{title}” wants to:"))
-                                        .size(LabelSize::Small)
-                                        .color(Color::Muted),
-                                )
-                                .child(
-                                    Label::new(one_line(&request.title))
-                                        .size(LabelSize::Small)
-                                        .truncate(),
-                                )
-                                .tooltip(Tooltip::text("Open the subagent's thread"))
-                                .on_click(cx.listener(move |_, _, _, cx| {
-                                    cx.emit(AgentViewEvent::OpenThread(thread_id))
-                                })),
-                        )
-                        .child(
-                            v_flex()
-                                .p_1()
-                                .border_t_1()
-                                .border_color(Self::tool_card_border_color(cx))
-                                .gap_0p5()
-                                .children(buttons),
-                        )
-                        .into_any_element(),
-                );
-            }
-        }
-        cards
     }
 
     /// Whether this is one of its parent's agent's own subagents, which take no messages.

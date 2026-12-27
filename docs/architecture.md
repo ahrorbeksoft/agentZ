@@ -5155,12 +5155,12 @@ of an owner-only file holding it, to read inside the command that needs it
   "Request ended", "No answer in time" or "Deleted".
 - **In the conversation** (`app/src/agent_view/secret_requests.rs`): cards go after
   permissions and elicitations. A subthread's card shows in its parent too, headed
-  "{subthread} asks", and answers over the subthread's own machine (topic 12 B).
+  "{subthread} asks", and answers over the subthread's own machine (topic 12 B; What
+  subthreads need, under Subthreads).
 - **Waiting**: a pending card is Awaiting Input, with its notification and sound
   (`ThreadView::is_awaiting_input`), and `waiting_for_input` to agent control. The server
   also reports such threads in `secret_threads` (`ProjectStore::set_thread_asking_for_secret`),
-  so a parent shows Awaiting Input for its subthreads' cards, though not for their questions
-  (which are answered in the subthread's line; Where it started, under Subthreads).
+  so a subthread's line says it asks for a secret.
 - **From the composer** (`design/upstream-features`, topic 5 A, after t3code's 431cfeb14
   `AddSecretDialog`): Secret… in the paperclip's menu and `/secret` in the / menu (unless
   the agent has its own) open Add a secret (`app/src/message_secret.rs`, in the shell's modal
@@ -5339,9 +5339,21 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   `SubthreadState::of` decides it: needing the user is a permission, a question or a secret of
   its own. A failed one's word says what went wrong (Failed turns). The ring is a timed transformation, so it turns with no render, and one out of view
   isn't painted.
-- In the app: a subthread's permission requests show on the parent,
-  which becomes blocked, without a sound. The parent waits for its subthreads and completes
-  once, after the last one's end reaches it.
+- **What subthreads need** (`agent_view/subthread_requests.rs`): whatever a subthread at any
+  depth needs from the user is asked at the end of the thread's conversation, after the
+  thread's own requests, and answered there over the subthread's own thread, on its own
+  machine (`AskingSubthread`; t3code answers a subthread's requests from its parent too): a
+  permission, as a card with who asks and what for ("Wants to run `npm audit`"), which opens
+  the subthread, then what there is to read before answering (a plan to approve, an edit's
+  diffs, a command of several lines) and every choice, with Zed's keys on the first; a
+  question or a form; a change to agentZ to allow; and a secret, these with the cards of the
+  thread's own, headed "{subthread} asks". One of the agent's own subagents asks for
+  permission in this thread, and its card is beside them. On a phone the permissions, with a
+  plan's text, and the questions are the dock's. From 0.8.0 to 0.8.2 permissions and questions
+  were answered in the subthread's line of its card, far above the end, which was easy to miss,
+  and a question of one with no line there didn't show. The thread counts as waiting for the user meanwhile
+  (`ProjectStore::thread_status`: Pending Approval, or Awaiting Input), without a sound. It
+  waits for its subthreads and completes once, after the last one's end reaches it.
 - **In the sidebar:** subthreads aren't listed, as t3code keeps delegated threads under
   their parent (`delegatedUnderParent`); they open from the inspector's Lineage. The parent's
   card shows t3code's running-subagents badge (a bot and a count, `sidebar/thread_card.rs`),
@@ -5395,12 +5407,8 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   step or words; `sync_subagent_threads` follows those at work) or its result's first line, the
   lines it changed (none for an agent's own, whose changes are the parent's), and how long it
   has worked; Stop, while it can be stopped, and Open show at its end on hover. One that needs
-  the user says what for, and is answered in its line (`subthread_ask`, `render_answers`): Allow
-  Once and Deny, with the other answers in a menu, or Answer for its agent's question, whose
-  form opens under the line. In a conversation under 600 px what it asks is under its title, in a
-  row no taller, and its tooltip has the whole of it. Only the requests of subthreads with no line here, a subthread's
-  own say, are cards at the conversation's end, and secrets still are (`secret_requests.rs`).
-  On a phone, permissions are answered in the dock. A click on a line opens it where the
+  the user says what for (`asked_line`), whole in a tooltip, and is answered at the
+  conversation's end (What subthreads need). A click on a line opens it where the
   layout mode says, as from the lineage. The first 6 lines show, then "Show 12 more" (`shown_subthreads`), and one that needs the user always
   does. Finished runs don't fold the card.
 - **Stop with subthreads at work** (`AgentView::stop_turn`, `ConfirmRequest::stop_thread`;

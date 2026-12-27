@@ -99,6 +99,14 @@ impl ElicitationCard {
                             .color(Color::Muted),
                     ),
             );
+        let asker = self.asker.as_ref().map(|asker| {
+            div()
+                .px(px(14.))
+                .pb(px(6.))
+                .text_size(px(11.))
+                .text_color(cx.theme().colors().text_muted)
+                .child(format!("{asker} asks"))
+        });
         // Which question of several, with Back.
         let stepper = (count > 1).then(|| {
             h_flex()
@@ -158,6 +166,7 @@ impl ElicitationCard {
             .bg(panel_background)
             .overflow_hidden()
             .child(header)
+            .children(asker)
             .children(stepper)
             .children(field_header)
             .child(choices)

@@ -41,8 +41,8 @@ fn subagent_call(id: &str, title: &str, status: acp::ToolCallStatus) -> ToolCall
 }
 
 /// The agent's own subagent has a line in the same card as agentZ's subthreads
-/// (`design/small-and-wide`, topics 38 A and 40 A): what it does now, a request of its answered
-/// in it, and, kept once it ends, what it found.
+/// (`design/small-and-wide`, topics 38 A and 40 A): what it does now or asks for, which is
+/// answered at the conversation's end, and, kept once it ends, what it found.
 #[gpui::test]
 fn subagents_have_a_line_in_the_subthreads_card(cx: &mut TestAppContext) {
     let (view, cx) = open_in(subagent_snapshot(true), 2, false, cx);
@@ -117,26 +117,33 @@ fn subagents_have_a_line_in_the_subthreads_card(cx: &mut TestAppContext) {
     click("subthread-batch-title-12", cx);
     assert_eq!(*in_panel.borrow(), vec![ThreadId(12)]);
 
-    // A step that asks for permission asks in its line, whose place doesn't change.
-    let ask = |cx: &mut VisualTestContext| {
-        thread.update(cx, |thread, cx| {
-            thread.set_permission_requests_for_test(
-                vec![agentz_protocol::thread::PermissionRequest {
-                    tool_call_id: acp::ToolCallId::new("step-2"),
-                    title: "Edit .env".into(),
-                    options: run_tests_options(),
-                    subagent_card: Some(acp::ToolCallId::new("subagent:subagent-session")),
-                }],
-                cx,
-            )
-        });
-        cx.run_until_parked();
-    };
-    ask(cx);
+    // A step that asks for permission says so in its line, whose place doesn't change, and is
+    // answered at the end.
+    thread.update(cx, |thread, cx| {
+        thread.set_permission_requests_for_test(
+            vec![agentz_protocol::thread::PermissionRequest {
+                tool_call_id: acp::ToolCallId::new("step-2"),
+                title: "Edit .env".into(),
+                options: run_tests_options(),
+                subagent_card: Some(acp::ToolCallId::new("subagent:subagent-session")),
+            }],
+            cx,
+        )
+    });
+    cx.run_until_parked();
     assert!(cx.debug_bounds("subthread-count-1-NeedsYou").is_some());
     assert_eq!(cx.debug_bounds("subthread-batch-row-12"), Some(row));
-    assert!(cx.debug_bounds("subagent-permission-0").is_none());
-    click("subthread-batch-AllowOnce-12", cx);
+    let card = cx
+        .debug_bounds("subthread-permission-0")
+        .expect("the request");
+    assert!(card.top() >= row.bottom());
+    let focus = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-y"
+    } else {
+        "shift-alt-a"
+    });
     assert!(requests.borrow().iter().any(|request| matches!(
         request,
         Request::RespondToPermission { option_id, .. }
@@ -156,21 +163,9 @@ fn subagents_have_a_line_in_the_subthreads_card(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("subthread-batch-line-12").is_some());
     hover("subthread-batch-row-10", cx);
     assert!(cx.debug_bounds("subthread-batch-ran-12").is_some());
-
-    // In a narrow column what it asks is under its title, and its row is as tall as ever.
-    ask(cx);
-    cx.update(|window, cx| window.replace_root(cx, |_, _| Column { view, width: 460. }));
-    cx.run_until_parked();
-    let mut bounds = |selector: &'static str| cx.debug_bounds(selector).expect(selector);
-    let title = bounds("subthread-batch-title-12");
-    let line = bounds("subthread-batch-line-12");
-    assert!(title.bottom() <= line.top());
-    assert!(line.size.width >= px(150.));
-    assert!(line.right() <= bounds("subthread-batch-answers-12").left());
-    assert_eq!(bounds("subthread-batch-row-12").size.height, px(36.));
 }
 
-/// A request of a subagent with no line in a card here still shows at the thread's end.
+/// A request of a subagent this machine has no subthread of shows at the thread's end too.
 #[gpui::test]
 fn a_request_without_a_line_shows_at_the_end(cx: &mut TestAppContext) {
     let (view, cx) = open_parent(subagent_snapshot(true), cx);
@@ -197,7 +192,7 @@ fn a_request_without_a_line_shows_at_the_end(cx: &mut TestAppContext) {
         )
     });
     cx.run_until_parked();
-    assert!(cx.debug_bounds("subagent-permission-0").is_some());
+    assert!(cx.debug_bounds("subthread-permission-0").is_some());
 }
 
 #[gpui::test]

@@ -160,11 +160,8 @@ fn a_task_on_another_machine_is_stopped_there(cx: &mut TestAppContext) {
     store.update(cx, |store, cx| store.set_snapshot(blocked, cx));
     cx.run_until_parked();
     view.read_with(cx, |view, cx| {
-        let (thread, _) = view
-            .blocked_subthreads
-            .get(&ThreadId(10))
-            .expect("followed");
-        let thread = thread.read(cx);
+        let asking = view.asking_subthreads.get(&ThreadId(10)).expect("followed");
+        let thread = asking.thread().read(cx);
         assert_eq!(thread.client().read(cx).machine(), MachineId::Remote(1));
         assert!(
             devbox

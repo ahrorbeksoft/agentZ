@@ -214,7 +214,7 @@ impl AgentView {
 }
 
 /// Whether a link goes to a page or a mail, rather than to a file.
-fn opens_in_browser(url: &str) -> bool {
+pub(super) fn opens_in_browser(url: &str) -> bool {
     ["https://", "http://", "mailto:"]
         .iter()
         .any(|scheme| url.starts_with(scheme))

@@ -556,8 +556,8 @@ fn a_subthread_shows_where_it_belongs(cx: &mut TestAppContext) {
     assert_eq!(opened.borrow().last(), Some(&ThreadId(2)));
 }
 
-/// A permission asked inside a subthread with no line here is a card in its parent; the header that opens the
-/// subthread answers the pointer as the conversation's other clickable rows do.
+/// The header of a subthread's permission, which opens the subthread, answers the pointer as
+/// the conversation's other clickable rows do.
 #[gpui::test]
 fn a_subthread_permission_header_answers_hover(cx: &mut TestAppContext) {
     let mut snapshot = subthreads_snapshot(&[10]);
@@ -579,7 +579,7 @@ fn a_subthread_permission_header_answers_hover(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     let header = cx
-        .debug_bounds("subthread-permission-10")
+        .debug_bounds("subthread-permission-header-0")
         .expect("the permission header");
     cx.simulate_mouse_move(
         gpui::point(px(-10.), px(-10.)),
@@ -587,10 +587,10 @@ fn a_subthread_permission_header_answers_hover(cx: &mut TestAppContext) {
         gpui::Modifiers::none(),
     );
     cx.run_until_parked();
-    let before = painted_hovers(cx, "subthread-permission-10");
+    let before = painted_hovers(cx, "subthread-permission-header-0");
     cx.simulate_mouse_move(header.center(), None, gpui::Modifiers::none());
     cx.run_until_parked();
-    assert!(painted_hovers(cx, "subthread-permission-10") > before);
+    assert!(painted_hovers(cx, "subthread-permission-header-0") > before);
 }
 
 /// Stop on a thread with subthreads running or queued asks first (`design/planned-ui`,

@@ -182,9 +182,7 @@ impl ProjectStore {
         if self.store.is_thread_or_subthread_blocked(id) {
             return Some(ThreadStatus::PendingApproval);
         }
-        if self.store.is_thread_awaiting_input(id)
-            || self.store.is_thread_or_subthread_asking_for_secret(id)
-        {
+        if self.store.is_thread_or_subthread_awaiting_input(id) {
             return Some(ThreadStatus::AwaitingInput);
         }
         if self
@@ -1200,6 +1198,7 @@ mod tests {
         store.set_thread_awaiting_input(child, true);
         show(&store, cx);
         store.set_thread_blocked(child, false);
+        assert_eq!(show(&store, cx), Some(ThreadStatus::AwaitingInput));
         store.set_thread_awaiting_input(child, false);
         store.set_thread_working(child, false);
         show(&store, cx);
