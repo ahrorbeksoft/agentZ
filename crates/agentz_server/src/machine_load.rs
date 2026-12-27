@@ -223,8 +223,8 @@ fn local_disks(_: &Path) -> Vec<(DiscoveredMount, (u64, u64))> {
 fn pressure_readings() -> PressureSample {
     let memory = std::fs::read_to_string("/proc/pressure/memory").unwrap_or_default();
     PressureSample {
-        memory_some: pressure::psi_average(&memory, "some", "avg10"),
-        memory_full: pressure::psi_average(&memory, "full", "avg10"),
+        memory_some: pressure::psi_average(&memory, "some"),
+        memory_full: pressure::psi_average(&memory, "full"),
         ..PressureSample::default()
     }
 }

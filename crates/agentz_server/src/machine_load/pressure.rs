@@ -137,14 +137,14 @@ impl PressureGrader {
     }
 }
 
-/// A PSI file's `some` or `full` average over `window` (`avg10`, `avg60`), in percent.
+/// A PSI file's `some` or `full` average over the last 10 seconds, in percent.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(crate) fn psi_average(text: &str, kind: &str, window: &str) -> Option<f64> {
+pub(crate) fn psi_average(text: &str, kind: &str) -> Option<f64> {
     let line = text
         .lines()
         .find(|line| line.split_whitespace().next() == Some(kind))?;
     line.split_whitespace()
-        .find_map(|field| field.strip_prefix(window)?.strip_prefix('='))?
+        .find_map(|field| field.strip_prefix("avg10="))?
         .parse()
         .ok()
 }
@@ -272,8 +272,8 @@ mod tests {
     fn reads_psi_averages() {
         let text = "some avg10=12.50 avg60=3.00 avg300=0.00 total=1\n\
                     full avg10=0.40 avg60=0.10 avg300=0.00 total=1\n";
-        assert_eq!(psi_average(text, "some", "avg10"), Some(12.5));
-        assert_eq!(psi_average(text, "full", "avg60"), Some(0.1));
-        assert_eq!(psi_average("", "some", "avg10"), None);
+        assert_eq!(psi_average(text, "some"), Some(12.5));
+        assert_eq!(psi_average(text, "full"), Some(0.4));
+        assert_eq!(psi_average("", "some"), None);
     }
 }
