@@ -22,6 +22,7 @@ use crate::controls::{ActionButton, ActionStyle, text_field};
 use crate::machines::Machines;
 use crate::mcp_sign_in::McpSignInDialog;
 use crate::server_client::ServerClient;
+use crate::times::{format_ago, format_moment};
 
 /// What a row's sign-in needs: a small line and a button.
 pub(super) struct RowSignIn {
@@ -94,30 +95,6 @@ fn short_date(at: SystemTime) -> String {
     chrono::DateTime::<chrono::Local>::from(at)
         .format("%b %-d")
         .to_string()
-}
-
-/// "Dec 14 at 09:12", as Configure's section shows it.
-fn date_time(at: SystemTime) -> String {
-    chrono::DateTime::<chrono::Local>::from(at)
-        .format("%b %-d at %H:%M")
-        .to_string()
-}
-
-/// "just now", "20 minutes ago", "3 hours ago", "2 days ago" — the renewal line's words.
-fn time_ago(at: SystemTime) -> String {
-    let seconds = crate::clock::now()
-        .duration_since(at)
-        .unwrap_or_default()
-        .as_secs();
-    match seconds {
-        seconds if seconds < 60 => "just now".into(),
-        seconds if seconds < 120 => "a minute ago".into(),
-        seconds if seconds < 3600 => format!("{} minutes ago", seconds / 60),
-        seconds if seconds < 7200 => "an hour ago".into(),
-        seconds if seconds < 86400 => format!("{} hours ago", seconds / 3600),
-        seconds if seconds < 172800 => "a day ago".into(),
-        seconds => format!("{} days ago", seconds / 86400),
-    }
 }
 
 /// Joined as "proton and devbox1", like the mock's lines.
@@ -489,14 +466,15 @@ impl SettingsPage {
                         )
                         .into_any_element(),
                 );
+                let now = crate::clock::now();
                 let mut line = status
                     .signed_in_at
-                    .map(date_time)
+                    .map(|at| format_moment(at, now))
                     .unwrap_or_else(|| "Signed in".into());
                 if let Some(renewed) = status.renewed_at {
                     line.push_str(&format!(
                         " · renewed {}, renews by itself",
-                        time_ago(renewed)
+                        format_ago(renewed, now)
                     ));
                 } else if status.expires_at.is_some() {
                     line.push_str(" · renews by itself");

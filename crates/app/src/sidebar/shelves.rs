@@ -18,7 +18,7 @@ use super::{
 use crate::controls::fold_arrow;
 use crate::machines::{ThreadKey, project_at};
 use crate::project_store::ProjectStore;
-use crate::snooze;
+use crate::times::format_time_left;
 
 impl Sidebar {
     /// t3code's shelf header (`CollapsibleSectionHeader` with `SidebarSectionHeader`'s
@@ -118,7 +118,7 @@ impl Sidebar {
         let time = if is_snoozed {
             thread
                 .snoozed_until
-                .map(|until| snooze::time_left(until, now))
+                .map(|until| format_time_left(until, now))
         } else if is_archived {
             thread
                 .archived_at

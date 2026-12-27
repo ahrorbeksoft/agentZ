@@ -9,6 +9,7 @@ use super::DiffPanel;
 use super::rows::{content_hash, line_stat};
 use crate::agent_view::TOOLBAR_HEIGHT;
 use crate::quick_loading::ask_again_button;
+use crate::times::format_moment;
 
 impl DiffPanel {
     /// t3code's names for the scopes.
@@ -75,11 +76,7 @@ impl DiffPanel {
                             let number = turn.number;
                             let time = turn
                                 .finished_at
-                                .map(|time| {
-                                    chrono::DateTime::<chrono::Local>::from(time)
-                                        .format("%H:%M")
-                                        .to_string()
-                                })
+                                .map(|time| format_moment(time, crate::clock::now()))
                                 .unwrap_or_default();
                             menu = menu.toggleable_entry(
                                 format!("Turn {number}  {time}"),

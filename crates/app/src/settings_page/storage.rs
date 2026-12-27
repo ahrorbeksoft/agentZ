@@ -10,7 +10,6 @@ mod cleanup;
 mod groups;
 
 use std::collections::{HashMap, HashSet};
-use std::time::SystemTime;
 
 use agentz_protocol::storage::{Storage, StorageCache};
 use gpui::{AnyElement, App, Context, Hsla, Window};
@@ -317,20 +316,6 @@ impl SettingsPage {
         ));
         sections
     }
-}
-
-/// "just now", "3 hours ago", "9 days ago".
-fn long_ago(time: SystemTime, now: SystemTime) -> String {
-    let seconds = now.duration_since(time).unwrap_or_default().as_secs();
-    let (count, unit) = match seconds {
-        0..60 => return "just now".to_string(),
-        60..3_600 => (seconds / 60, "minute"),
-        3_600..86_400 => (seconds / 3_600, "hour"),
-        86_400..604_800 => (seconds / 86_400, "day"),
-        _ => (seconds / 604_800, "week"),
-    };
-    let plural = if count == 1 { "" } else { "s" };
-    format!("{count} {unit}{plural} ago")
 }
 
 /// As `du -h` rounds: whole numbers from 10 up, a decimal under.

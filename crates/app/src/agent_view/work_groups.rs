@@ -13,10 +13,11 @@ use util::ResultExt as _;
 
 use crate::animated_height::animated_height;
 use crate::controls::fold_arrow;
+use crate::times::{format_duration, format_elapsed, format_moment};
 use crate::tool_calls::{self, OwnTool, ToolCallKind};
 
 use super::AgentView;
-use super::format::{day_aware_time, one_line};
+use super::format::one_line;
 use super::timeline::{Group, HeadKind, TurnHead};
 use super::tool_call::did_fail;
 use super::tool_call_label::{LabelLook, render_action_label};
@@ -88,7 +89,7 @@ impl AgentView {
             match sent_at.zip(ended_at) {
                 Some((sent_at, ended_at)) => format!(
                     "Continued for {}",
-                    format_work_duration(ended_at.duration_since(sent_at).unwrap_or_default())
+                    format_duration(ended_at.duration_since(sent_at).unwrap_or_default())
                 )
                 .into(),
                 None => "Continued".into(),
@@ -100,15 +101,15 @@ impl AgentView {
                 .unwrap_or_else(crate::clock::now);
             format!(
                 "Working for {}",
-                format_work_duration(crate::clock::elapsed(started_at))
+                format_elapsed(crate::clock::elapsed(started_at))
             )
             .into()
         } else {
             match thread.turn_record(start) {
                 Some(turn) if turn.outcome == TurnOutcome::Stopped => {
-                    format!("You stopped after {}", format_work_duration(turn.duration)).into()
+                    format!("You stopped after {}", format_duration(turn.duration)).into()
                 }
-                Some(turn) => format!("Worked for {}", format_work_duration(turn.duration)).into(),
+                Some(turn) => format!("Worked for {}", format_duration(turn.duration)).into(),
                 None if head.folds.is_empty() => "Worked".into(),
                 // Turns from before they were recorded say what they did.
                 None => summarize_work(&thread.entries()[head.folds.clone()]).into(),
@@ -140,7 +141,7 @@ impl AgentView {
                         .flex_none()
                         .visible_on_hover(row_group)
                         .child(
-                            Label::new(day_aware_time(time, crate::clock::now()))
+                            Label::new(format_moment(time, crate::clock::now()))
                                 .size(LabelSize::Small)
                                 .color(Color::Muted),
                         )
@@ -782,16 +783,6 @@ pub(super) fn is_work(entry: &Entry) -> bool {
     }
 }
 
-/// How long a turn worked, as t3code's work group says it: "42s", "7m 0s", "1h 3m".
-pub(super) fn format_work_duration(duration: Duration) -> String {
-    let seconds = duration.as_secs();
-    match seconds {
-        0..60 => format!("{seconds}s"),
-        60..3_600 => format!("{}m {}s", seconds / 60, seconds % 60),
-        _ => format!("{}h {}m", seconds / 3_600, (seconds % 3_600) / 60),
-    }
-}
-
 /// The icon of what a run of work mostly did, as t3code's `toolGroupSummaryIconName`: a run
 /// of thoughts gets the brain, one of mixed tools the hammer.
 /// Names a run of work opening or closing ([`AgentView::note_toggle`]).
@@ -828,7 +819,7 @@ pub(super) fn row_time(time: SystemTime, row_group: SharedString) -> impl IntoEl
         .flex_none()
         .visible_on_hover(row_group)
         .child(
-            Label::new(day_aware_time(time, crate::clock::now()))
+            Label::new(format_moment(time, crate::clock::now()))
                 .size(LabelSize::Small)
                 .color(Color::Muted),
         )

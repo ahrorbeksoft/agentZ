@@ -9,6 +9,7 @@ use chrono::{DateTime, Days, Local};
 use serde::{Deserialize, Serialize};
 
 use crate::sheet_header::Filter;
+use crate::times::format_dated_moment;
 
 /// t3code's periods: the past day by the hour, or days.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,8 +60,8 @@ impl StatsRange {
             let start = now - chrono::Duration::hours(24);
             return format!(
                 "{} – {}",
-                start.format("%b %-d, %H:%M"),
-                now.format("%b %-d, %H:%M")
+                format_dated_moment(start.into()),
+                format_dated_moment(now.into())
             );
         }
         let today = now.date_naive();
@@ -157,7 +158,7 @@ mod tests {
         assert_eq!(StatsRange::Week.span_label(now), "Dec 4 – Dec 10");
         assert_eq!(
             StatsRange::Day.span_label(now),
-            "Dec 9, 14:30 – Dec 10, 14:30"
+            "Dec 9 14:30 – Dec 10 14:30"
         );
     }
 }

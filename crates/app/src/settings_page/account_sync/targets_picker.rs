@@ -25,7 +25,7 @@ use crate::confirm_dialog::ConfirmRequest;
 use crate::machines::{MachineId, Machines, network_exits};
 use crate::server_client::ServerClient;
 use crate::settings_page::{SettingsPage, SettingsPageEvent};
-use crate::sidebar::format_relative_time;
+use crate::times::format_ago;
 
 pub(crate) struct SyncTargetsPicker {
     /// The page, for the dialog that asks to turn the exit on, and what failed.
@@ -217,12 +217,9 @@ impl SyncTargetsPicker {
                 .is_some_and(|exit| Some(exit.machine_id) == self.source.read(cx).machine_id())
         });
         let line = match &synced {
-            Some(synced) => synced.last_synced.map(|at| {
-                match format_relative_time(at, crate::clock::now()).as_str() {
-                    "now" => "synced just now".to_string(),
-                    ago => format!("synced {ago} ago"),
-                }
-            }),
+            Some(synced) => synced
+                .last_synced
+                .map(|at| format!("synced {}", format_ago(at, crate::clock::now()))),
             None if !target.online => Some("Not connected".to_string()),
             None => None,
         };

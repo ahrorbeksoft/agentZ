@@ -12,7 +12,7 @@ mod popover;
 
 pub(crate) use popover::{LimitResetAction, UsagePopover};
 
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use agentz_protocol::accounts::{
     AccountStatus, ExtraUsage, LimitResets, LimitWindow, used_up_window,
@@ -22,6 +22,7 @@ use gpui::{AnyElement, App, ClickEvent, FontWeight, relative};
 use ui::{Tooltip, prelude::*};
 
 use crate::app_settings::UsageWindow;
+use crate::times::{format_moment, format_span};
 use model_limits::usage_tone;
 
 /// At or under this much left, a bar turns red (critically low).
@@ -40,7 +41,7 @@ pub(crate) fn pace_note(pace: Pace) -> Option<String> {
         Pace::RunsOut {
             runs_out_in: Some(runs_out_in),
             ..
-        } => Some(format!("runs out in {}", format_countdown(runs_out_in))),
+        } => Some(format!("runs out in {}", format_span(runs_out_in))),
         Pace::RunsOut {
             runs_out_in: None, ..
         } => Some("runs out at the reset".to_string()),
@@ -334,7 +335,7 @@ pub(crate) fn limit_resets_summary(resets: LimitResets, now: SystemTime) -> Stri
         .next_expires_at
         .and_then(|expires_at| expires_at.duration_since(now).ok())
         .filter(|remaining| !remaining.is_zero())
-        .map(format_duration);
+        .map(format_span);
     match expires_in {
         Some(expires_in) if resets.available == 1 => format!("{count} · expires in {expires_in}"),
         Some(expires_in) => format!("{count} · the next expires in {expires_in}"),
@@ -376,7 +377,7 @@ pub(crate) fn render_bar(
         None => capitalize(&pace_projection(pace)),
     });
     let resets = window.resets_at.map(|resets_at| {
-        let mut text = format!("Resets {}", reset_time(resets_at, now));
+        let mut text = format!("Resets {}", format_moment(resets_at, now));
         if let Some(resets_in) = format_resets_in(window, now).filter(|_| !resetting) {
             text.push_str(&format!(" · {resets_in}"));
         }
@@ -489,42 +490,13 @@ pub(crate) fn shown_window(
     }
 }
 
-/// t3code's durations: `2d 3h`, `2h 13m`, `12m`.
-pub(crate) fn format_duration(duration: Duration) -> String {
-    const MINUTE: u64 = 60;
-    const HOUR: u64 = 60 * MINUTE;
-    const DAY: u64 = 24 * HOUR;
-    let seconds = duration.as_secs();
-    let (days, hours, minutes) = (
-        seconds / DAY,
-        (seconds % DAY) / HOUR,
-        (seconds % HOUR) / MINUTE,
-    );
-    if days > 0 {
-        format!("{days}d {hours}h")
-    } else if hours > 0 {
-        format!("{hours}h {minutes}m")
-    } else {
-        format!("{minutes}m")
-    }
-}
-
-/// [`format_duration`] for a time still to come, which never says `0m`: `under 1m`.
-pub(crate) fn format_countdown(duration: Duration) -> String {
-    if duration < Duration::from_secs(60) {
-        "under 1m".to_string()
-    } else {
-        format_duration(duration)
-    }
-}
-
 /// `resets in 2h 13m`, `resets in under 1m`, then `resetting` until the next read, or `None`
 /// when the window has no reset.
 pub(crate) fn format_resets_in(window: &LimitWindow, now: SystemTime) -> Option<String> {
     let resets_at = window.resets_at?;
     Some(match resets_at.duration_since(now) {
         Ok(remaining) if !remaining.is_zero() => {
-            format!("resets in {}", format_countdown(remaining))
+            format!("resets in {}", format_span(remaining))
         }
         _ => "resetting".to_string(),
     })
@@ -538,34 +510,23 @@ pub(crate) fn format_short_resets_in(window: &LimitWindow, now: SystemTime) -> O
         .duration_since(now)
         .ok()
         .filter(|remaining| !remaining.is_zero())?;
-    Some(format!("↻ {}", format_countdown(remaining)))
+    Some(format!("↻ {}", format_span(remaining)))
 }
 
-/// The reset's local time: the clock today, the weekday within a week, else the date.
-pub(crate) fn reset_time(at: SystemTime, now: SystemTime) -> String {
-    let at = chrono::DateTime::<chrono::Local>::from(at);
-    let now = chrono::DateTime::<chrono::Local>::from(now);
-    let days_ahead = (at.date_naive() - now.date_naive()).num_days();
-    if days_ahead <= 0 {
-        at.format("%H:%M").to_string()
-    } else if days_ahead < 7 {
-        at.format("%a %H:%M").to_string()
-    } else {
-        at.format("%b %-d %H:%M").to_string()
-    }
-}
-
-/// [`reset_time`] in a sentence: `at 16:10`, `on Mon at 16:10`, `on Mar 3 at 16:10`.
+/// When a limit resets, in a sentence: "at 16:10" today, else its day before it, "Mon 16:10".
 pub(crate) fn reset_phrase(at: SystemTime, now: SystemTime) -> String {
-    let time = chrono::DateTime::<chrono::Local>::from(at).format("%H:%M");
-    match reset_time(at, now).rsplit_once(' ') {
-        Some((day, _)) => format!("on {day} at {time}"),
-        None => format!("at {time}"),
+    let moment = format_moment(at, now);
+    if moment.contains(' ') {
+        moment
+    } else {
+        format!("at {moment}")
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     #[test]
@@ -600,13 +561,8 @@ mod tests {
     }
 
     #[test]
-    fn durations_read_like_t3codes() {
+    fn a_window_counts_down_to_its_reset() {
         let minutes = |minutes: u64| Duration::from_secs(minutes * 60);
-        assert_eq!(format_duration(minutes(12)), "12m");
-        assert_eq!(format_duration(minutes(2 * 60 + 13)), "2h 13m");
-        assert_eq!(format_duration(minutes((2 * 24 + 3) * 60 + 59)), "2d 3h");
-        assert_eq!(format_duration(Duration::from_secs(30)), "0m");
-
         let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
         let window = LimitWindow {
             label: "5-hour".into(),

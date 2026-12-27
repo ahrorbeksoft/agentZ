@@ -104,7 +104,7 @@ mod workspace_setup;
 
 pub(crate) use drafts::ComposerDraft;
 use drafts::{UnsentDraft, unsent_prompt};
-pub(crate) use format::{diff_stat, format_elapsed};
+pub(crate) use format::diff_stat;
 pub(crate) use header::confirm_delete_thread;
 use images::{ComposerImage, HoveredImage};
 pub use key_bindings::init;

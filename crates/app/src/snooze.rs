@@ -23,6 +23,7 @@ use crate::machines::{Machines, ThreadKey};
 use crate::server_client::ServerClient;
 
 use crate::dialog_layout::{DialogFrame, FooterRole, dialog_footer, dialog_surface, footer_button};
+use crate::times::{clock_in, format_moment, moment_in};
 
 const KEY_CONTEXT: &str = "CustomSnoozeModal";
 const MINUTE: Duration = Duration::from_secs(60);
@@ -30,9 +31,6 @@ const HOUR: Duration = Duration::from_secs(60 * 60);
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 const EVENING_HOUR: u32 = 18;
 const MORNING_HOUR: u32 = 9;
-/// agentZ's 24-hour clock, unpadded as the design writes it: "9:00", "18:00".
-const TIME_FORMAT: &str = "%-H:%M";
-const WEEKDAY_TIME_FORMAT: &str = "%a %-H:%M";
 
 pub fn init(cx: &mut App) {
     cx.bind_keys([
@@ -48,7 +46,7 @@ pub struct SnoozePreset {
     pub id: &'static str,
     pub label: &'static str,
     /// The time column, which completes the label rather than repeating it: "Tomorrow" with
-    /// "9:00".
+    /// "09:00".
     pub when: String,
     pub until: SystemTime,
 }
@@ -66,30 +64,24 @@ where
     let timezone = now.timezone();
     let today = now.date_naive();
     let mut presets = vec![
-        preset(
-            "hour",
-            "In 1 hour",
-            now.clone() + TimeDelta::hours(1),
-            TIME_FORMAT,
-        ),
+        preset("hour", "In 1 hour", now.clone() + TimeDelta::hours(1)),
         preset(
             "three-hours",
             "In 3 hours",
             now.clone() + TimeDelta::hours(3),
-            TIME_FORMAT,
         ),
     ];
     if let Some(evening) = at_hour(&timezone, today, EVENING_HOUR)
         && evening.clone() - now.clone() > TimeDelta::hours(1)
     {
-        presets.push(preset("evening", "This evening", evening, TIME_FORMAT));
+        presets.push(preset("evening", "This evening", evening));
     }
     // Calendar days rather than 24 hours, which land on the wrong day across a clock change.
     let tomorrow = today
         .checked_add_days(Days::new(1))
         .and_then(|day| at_hour(&timezone, day, MORNING_HOUR));
     if let Some(tomorrow) = tomorrow.clone() {
-        presets.push(preset("tomorrow", "Tomorrow", tomorrow, TIME_FORMAT));
+        presets.push(preset("tomorrow", "Tomorrow", tomorrow));
     }
     let days_until_monday = match (8 - now.weekday().num_days_from_sunday()) % 7 {
         0 => 7,
@@ -100,29 +92,23 @@ where
         .and_then(|day| at_hour(&timezone, day, MORNING_HOUR))
         && tomorrow.as_ref() != Some(&next_week)
     {
-        presets.push(preset(
-            "next-week",
-            "Next week",
-            next_week,
-            WEEKDAY_TIME_FORMAT,
-        ));
+        presets.push(SnoozePreset {
+            // Its label doesn't say which day.
+            when: moment_in(next_week.clone(), now),
+            ..preset("next-week", "Next week", next_week)
+        });
     }
     presets
 }
 
-fn preset<Tz: TimeZone>(
-    id: &'static str,
-    label: &'static str,
-    at: DateTime<Tz>,
-    format: &str,
-) -> SnoozePreset
+fn preset<Tz: TimeZone>(id: &'static str, label: &'static str, at: DateTime<Tz>) -> SnoozePreset
 where
     Tz::Offset: Display,
 {
     SnoozePreset {
         id,
         label,
-        when: at.format(format).to_string(),
+        when: clock_in(at.clone()),
         until: at.into(),
     }
 }
@@ -137,44 +123,6 @@ fn at_hour<Tz: TimeZone>(timezone: &Tz, day: NaiveDate, hour: u32) -> Option<Dat
                 .from_local_datetime(&day.and_hms_opt(hour + 1, 0, 0)?)
                 .earliest()
         })
-}
-
-/// When a snooze ends, as agentZ writes times: the clock today ("18:00"), the weekday within
-/// a week ("Wed 9:00"), else the date ("Mar 3 9:00").
-pub fn wake_time(at: SystemTime, now: SystemTime) -> String {
-    wake_time_in(DateTime::<Local>::from(at), DateTime::<Local>::from(now))
-}
-
-fn wake_time_in<Tz: TimeZone>(at: DateTime<Tz>, now: DateTime<Tz>) -> String
-where
-    Tz::Offset: Display,
-{
-    let days_ahead = (at.date_naive() - now.date_naive()).num_days();
-    let format = if days_ahead <= 0 {
-        TIME_FORMAT
-    } else if days_ahead < 7 {
-        WEEKDAY_TIME_FORMAT
-    } else {
-        "%b %-d %-H:%M"
-    };
-    at.format(format).to_string()
-}
-
-/// t3code's countdown on a snoozed row: "45m", "3h", "2d", rounded up, so it never reads "0m"
-/// while the thread is still away.
-pub fn time_left(until: SystemTime, now: SystemTime) -> String {
-    let remaining = until.duration_since(now).unwrap_or_default();
-    if remaining.is_zero() {
-        return "now".to_string();
-    }
-    let rounded_up = |unit: Duration| remaining.as_millis().div_ceil(unit.as_millis());
-    if remaining < HOUR {
-        format!("{}m", rounded_up(MINUTE).max(1))
-    } else if remaining < DAY {
-        format!("{}h", rounded_up(HOUR))
-    } else {
-        format!("{}d", rounded_up(DAY))
-    }
 }
 
 /// When the thread's account's used-up limit resets, for the menu's "Until the limit resets".
@@ -215,7 +163,7 @@ pub fn snooze_menu(
             SnoozePreset {
                 id: "limit-reset",
                 label: "Until the limit resets",
-                when: wake_time(resets_at, now),
+                when: format_moment(resets_at, now),
                 until: resets_at,
             },
         )
@@ -387,7 +335,7 @@ impl Render for CustomSnoozeModal {
                     .color(Color::Error),
             ),
             (None, Some(duration)) => Some(
-                Label::new(format!("Until {}", wake_time(now + duration, now)))
+                Label::new(format!("Until {}", format_moment(now + duration, now)))
                     .size(LabelSize::Small)
                     .color(Color::Muted),
             ),
@@ -533,7 +481,7 @@ mod tests {
             ["hour", "three-hours", "evening", "tomorrow", "next-week"]
         );
         let whens: Vec<&str> = presets.iter().map(|preset| preset.when.as_str()).collect();
-        assert_eq!(whens, ["11:00", "13:00", "18:00", "9:00", "Mon 9:00"]);
+        assert_eq!(whens, ["11:00", "13:00", "18:00", "09:00", "Mon 09:00"]);
         assert_eq!(presets[3].until, SystemTime::from(at(9, 9, 0)));
         assert_eq!(presets[4].until, SystemTime::from(at(13, 9, 0)));
 
@@ -553,24 +501,8 @@ mod tests {
         );
         // On a Monday, it's a week away.
         let monday = presets_at(at(6, 10, 0));
+        assert_eq!(monday[4].when, "Apr 13 09:00");
         assert_eq!(monday[4].until, SystemTime::from(at(13, 9, 0)));
-    }
-
-    #[test]
-    fn wake_times_and_time_left_read_as_the_design_writes_them() {
-        let now = at(8, 10, 0);
-        assert_eq!(wake_time_in(at(8, 18, 0), now), "18:00");
-        assert_eq!(wake_time_in(at(9, 9, 0), now), "Thu 9:00");
-        assert_eq!(wake_time_in(at(14, 9, 5), now), "Tue 9:05");
-        assert_eq!(wake_time_in(at(15, 9, 0), now), "Apr 15 9:00");
-
-        let now = SystemTime::UNIX_EPOCH + DAY;
-        let left = |seconds: u64| time_left(now + Duration::from_secs(seconds), now);
-        assert_eq!(left(30), "1m");
-        assert_eq!(left(59 * 60), "59m");
-        assert_eq!(left(61 * 60), "2h");
-        assert_eq!(left(25 * 60 * 60), "2d");
-        assert_eq!(time_left(now - HOUR, now), "now");
     }
 
     #[test]

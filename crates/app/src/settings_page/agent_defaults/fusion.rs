@@ -13,23 +13,7 @@ use crate::server_client::ServerClient;
 use crate::settings_page::SettingsPage;
 use crate::settings_page::agent_panel::AccountView;
 use crate::settings_page::rows::{SettingsSelect as _, render_row};
-
-/// "2 days ago" for a remembered sidekick's last use.
-fn last_used(age: std::time::Duration) -> String {
-    let seconds = age.as_secs();
-    let (count, unit) = if seconds < 60 {
-        return "just now".to_string();
-    } else if seconds < 3_600 {
-        (seconds / 60, "minute")
-    } else if seconds < 86_400 {
-        (seconds / 3_600, "hour")
-    } else if seconds < 7 * 86_400 {
-        (seconds / 86_400, "day")
-    } else {
-        (seconds / (7 * 86_400), "week")
-    };
-    format!("{count} {unit}{} ago", if count == 1 { "" } else { "s" })
-}
+use crate::times::format_ago;
 
 impl SettingsPage {
     /// The "Fusion pairing" row, `None` when the model option offers no pairings.
@@ -257,7 +241,7 @@ impl SettingsPage {
                 })
                 .map(|model| model.name.clone())
                 .unwrap_or_else(|| remembered.sidekick.clone());
-            let age = now.duration_since(remembered.used_at).unwrap_or_default();
+            let last_used = format_ago(remembered.used_at, now);
             let (row_id, button_id) = (lead.clone(), lead.clone());
             let client = client.clone();
             let agent_id = agent_id.clone();
@@ -275,7 +259,7 @@ impl SettingsPage {
                             .min_w_0()
                             .child(Label::new(lead_name).truncate())
                             .child(
-                                Label::new(format!("Last used {}", last_used(age)))
+                                Label::new(format!("Last used {last_used}"))
                                     .size(LabelSize::Small)
                                     .color(Color::Muted)
                                     .truncate(),

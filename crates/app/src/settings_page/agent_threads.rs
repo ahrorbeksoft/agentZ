@@ -18,7 +18,7 @@ use crate::controls::{ActionButton, ActionStyle, status_dot};
 use crate::machines::ThreadKey;
 use crate::quick_loading::ask_again_button;
 use crate::settings_page::rows::SettingsSelect as _;
-use crate::sidebar::format_relative_time;
+use crate::times::format_ago;
 
 impl SettingsPage {
     pub(super) fn list_agent_sessions(&mut self, cx: &mut Context<Self>) {
@@ -415,12 +415,7 @@ impl SettingsPage {
             let kind = workspace.map_or("Worktree", |workspace| workspace.kind.label());
             format!("{name} · {kind}")
         });
-        let age = session
-            .updated_at
-            .map(|time| match format_relative_time(time, now).as_str() {
-                "now" => "now".to_string(),
-                age => format!("{age} ago"),
-            });
+        let age = session.updated_at.map(|time| format_ago(time, now));
         let details = checkout
             .into_iter()
             .chain(age)

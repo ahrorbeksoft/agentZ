@@ -3,6 +3,8 @@
 //! It's read, installed and removed through the server binary itself, this Mac's beside the
 //! app, an SSH machine's where the app uploads it, so one set up from a shell shows too.
 
+use std::time::{Duration, UNIX_EPOCH};
+
 #[cfg(not(target_family = "wasm"))]
 use agentz_client::ssh::Ssh;
 use agentz_protocol::server_status::{ServiceManager, ServiceStatus};
@@ -13,6 +15,7 @@ use gpui::{App, SharedString, Task};
 
 #[cfg(not(target_family = "wasm"))]
 use crate::server_client::server_binary;
+use crate::times::format_span;
 
 /// The machine whose service it is.
 #[derive(Clone, Debug, PartialEq)]
@@ -55,35 +58,17 @@ impl KeepRunning {
         Some(format!("{}{}", problem.text, fix.unwrap_or_default()).into())
     }
 
-    /// How it runs, for a service with no problems: "Running as a service · up 3 days".
+    /// How it runs, for a service with no problems: "Running as a service · up 3d 4h".
     pub fn running_line(&self) -> Option<SharedString> {
         let status = self.status.as_ref()?;
         if !status.installed || !status.active || !status.problems.is_empty() {
             return None;
         }
-        let up = self.up_since.and_then(|started| {
-            let started = i64::try_from(started).ok()?;
-            let elapsed = chrono::Utc::now().timestamp_millis() - started;
-            Some(format!(" · up {}", uptime(elapsed / 1000)))
+        let up = self.up_since.map(|started| {
+            let elapsed = crate::clock::elapsed(UNIX_EPOCH + Duration::from_millis(started));
+            format!(" · up {}", format_span(elapsed))
         });
         Some(format!("Running as a service{}", up.unwrap_or_default()).into())
-    }
-}
-
-/// "3 days", "5 hours", "12 minutes" or "a moment".
-fn uptime(seconds: i64) -> String {
-    let plural = |count: i64, unit: &str| {
-        if count == 1 {
-            format!("1 {unit}")
-        } else {
-            format!("{count} {unit}s")
-        }
-    };
-    match seconds {
-        seconds if seconds >= 86_400 => plural(seconds / 86_400, "day"),
-        seconds if seconds >= 3_600 => plural(seconds / 3_600, "hour"),
-        seconds if seconds >= 60 => plural(seconds / 60, "minute"),
-        _ => "a moment".into(),
     }
 }
 
@@ -208,7 +193,7 @@ mod tests {
         assert!(keep_running.is_on());
         assert_eq!(
             keep_running.running_line().as_deref(),
-            Some("Running as a service · up 3 days")
+            Some("Running as a service · up 3d 0h")
         );
         assert_eq!(keep_running.problem(None), None);
 

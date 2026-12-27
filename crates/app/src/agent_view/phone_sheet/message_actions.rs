@@ -7,8 +7,8 @@ use agentz_protocol::thread::Entry;
 use gpui::{App, Context};
 use ui::prelude::*;
 
-use crate::agent_view::format::day_aware_time;
 use crate::agent_view::phone_sheet::sheet_action;
+use crate::times::format_moment;
 use agentz_protocol::thread::without_handoff;
 
 use super::super::AgentView;
@@ -40,7 +40,7 @@ impl AgentView {
         let is_user = matches!(thread.entries().get(entry), Some(Entry::UserMessage(_)));
         let sent_at = thread
             .sent_time(entry)
-            .map(|time| day_aware_time(time, crate::clock::now()));
+            .map(|time| format_moment(time, crate::clock::now()));
         let text = match thread.entries().get(entry) {
             Some(Entry::AgentMessage(text) | Entry::UserMessage(text)) => text.clone(),
             _ => String::new(),

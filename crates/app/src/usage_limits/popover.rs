@@ -19,7 +19,7 @@ use ui::{Tooltip, prelude::*};
 
 use crate::server_client::ServerClient;
 use crate::settings_page::{account_entry, render_entry_avatar};
-use crate::sidebar::format_relative_time;
+use crate::times::format_ago;
 
 use super::meter::{MeterState, meter_state, render_meter_bar, reset_lane, tone_text};
 use super::model_limits::{Pool, pool_short_name, pools, usage_tone};
@@ -202,12 +202,7 @@ impl UsagePopover {
         now: SystemTime,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let read = read_at.map(
-            |read_at| match format_relative_time(read_at, now).as_str() {
-                "now" => "Updated just now".to_string(),
-                ago => format!("Updated {ago} ago"),
-            },
-        );
+        let read = read_at.map(|read_at| format!("Updated {}", format_ago(read_at, now)));
         h_flex()
             .debug_selector(|| "usage-gauge-footer".into())
             .h(px(32.))

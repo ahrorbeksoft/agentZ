@@ -13,6 +13,7 @@ use ui::prelude::*;
 use crate::machines::{Machines, ThreadKey};
 use crate::project_store::{ProjectStore, ThreadStatus};
 use crate::subthread_rows::subthread_ran;
+use crate::times::{format_duration, format_elapsed};
 
 /// One turn of the ring.
 const RING_PERIOD: Duration = Duration::from_millis(1400);
@@ -161,9 +162,9 @@ fn works_again(store: &ProjectStore, thread: &projects::Thread) -> bool {
     )
 }
 
-/// How long a subthread has worked, or worked in all. None for an ended one that works again,
-/// whose time is its first task's.
-pub(crate) fn state_time(state: SubthreadState, thread: &projects::Thread) -> Option<Duration> {
+/// How long a subthread has worked, "1h 12m", or worked in all, "8.4s". None for an ended one
+/// that works again, whose time is its first task's.
+pub(crate) fn state_time(state: SubthreadState, thread: &projects::Thread) -> Option<String> {
     let ended = thread
         .task
         .as_ref()
@@ -171,7 +172,12 @@ pub(crate) fn state_time(state: SubthreadState, thread: &projects::Thread) -> Op
     if ended && !state.has_ended() {
         return None;
     }
-    subthread_ran(thread, crate::clock::now())
+    let ran = subthread_ran(thread, crate::clock::now())?;
+    Some(if state.has_ended() {
+        format_duration(ran)
+    } else {
+        format_elapsed(ran)
+    })
 }
 
 /// The mark: the agent's logo in the state's ring, with its sign at the corner.

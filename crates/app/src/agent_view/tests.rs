@@ -92,7 +92,6 @@ use crate::thread_find::{FindTarget, MATCH_TOP_OFFSET, RESCAN_DELAY};
 use crate::{OpenInEditor, ToggleTerminalDrawer};
 
 use super::drafts::UNSENT_TEXT_SAVE_DELAY;
-use super::format::{day_aware_time, format_duration};
 use super::handoffs::{model_switch_label, turn_model_tooltip};
 use super::header::MIN_HEADER_TITLE_WIDTH;
 use super::images::{MESSAGE_IMAGE_SIZE, TOOL_IMAGE_SIZE, WorkImageSource, viewed_work_images};
@@ -103,8 +102,7 @@ use super::rendered_markdown::{as_code_block, as_streaming_code_block};
 use super::subthreads::{working_threads, working_tooltip};
 use super::turn_rail::{strip_count, strip_of, turn_at, turn_preview, turn_rail_height};
 use super::work_groups::{
-    format_work_duration, live_thought_line, shimmer_sweep, shimmering_label, summarize_work,
-    thought_patterns,
+    live_thought_line, shimmer_sweep, shimmering_label, summarize_work, thought_patterns,
 };
 use super::workspace_setup::setup_step_label;
 use super::*;

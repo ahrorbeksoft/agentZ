@@ -507,7 +507,7 @@ for the server's designated requirement, so it survives updates as the app's doe
   the release ("agentZ 0.5.1 is out. Runs from target/debug, so it doesn't update itself."),
   nothing more, as does a bundle built here, even in `/Applications` ("This is a local build,
   so it doesn't update itself."). A check that fails only logs, unless it was asked for. Settings › General ›
-  Updates shows "agentZ 0.5.0" with how it stands ("Up to date · checked 2 minutes ago",
+  Updates shows "agentZ 0.5.0" with how it stands ("Up to date · checked 2m ago",
   "Downloading agentZ 0.5.1… 42%") and Check Now; the agentZ menu has Check for Updates…,
   which answers in the title bar as Zed's does ("Checking for agentZ Updates…", the download's
   progress, or "Up to Date" for 4 seconds). On Windows the download is the setup, run as
@@ -1266,7 +1266,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   (hidden once it's snoozed) snooze an agent thread in the list (`Request::SnoozeThread`),
   never while it waits for an approval or an answer (`ProjectStore::can_snooze_thread`). The
   menu has t3code's presets, each with its time: In 1 hour, In 3 hours, This evening (18:00,
-  while that's over an hour away), Tomorrow (9:00) and Next week (Monday 9:00, unless that's
+  while that's over an hour away), Tomorrow (09:00) and Next week (Mon 09:00, unless that's
   tomorrow), after "Until the limit resets" while the thread's account has a limit used up,
   then Custom…, a dialog for an amount of minutes, hours or days, for one thread or the
   selected cards (`CustomSnoozeModal`, one of
@@ -1282,7 +1282,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   it's opened or the mark is clicked. The app's store wakes the soonest at its time
   (`ProjectStore::schedule_wake`). Sending a message, pinning or archiving wakes it on the
   server. Opened, a snoozed thread shows an Info callout over its composer, "Snoozed until Wed
-  9:00", with Wake Now. Auto-archive counts a snooze as activity until it ends, and waking one
+  09:00", with Wake Now. Auto-archive counts a snooze as activity until it ends, and waking one
   by hand too (`Thread::woke_at`).- **Draft rows** (`sidebar/thread_card.rs`, `sidebar/thread_list.rs`, `Machines::typed_drafts`; t3code's `SidebarDraftBlock`): drafts
   (below, under Agent threads) aren't cards. One with text typed in it is a row above the cards,
   newest first, with its project, a gray "Draft" badge at the end of that line
@@ -1913,7 +1913,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   rows biggest first: Chats (one line each: the chat or archive icon, title, size, last used),
   Threads by project (a row per project, with Workspaces threads under Workspaces, opening to
   its five biggest threads, then Show more), Worktrees and pastures (the branch, then "shop ·
-  Worktree · Its thread finished 3 hours ago": working, finished, archived, deleted, "No thread
+  Worktree · Its thread finished 3h ago": working, finished, archived, deleted, "No thread
   uses this worktree", or the changes that keep it), Agents (each installed agent's size,
   uninstalled on the Agents page, and the registry's cache) and Node.js and logs (downloaded
   Node.js and the server's log). A thread's size counts its subthreads' conversations, images,
@@ -1970,7 +1970,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   folder is missing, when two threads
   use it ("Shared by 2 threads"), or while a thread there works or is open or a terminal is in it, checked
   again just before it's removed. The merged and unchanged rules fetch the default branch once
-  a project. Under the rules, "Last run 2 hours ago. 2.0 GB recovered." and a fold, "Last run:
+  a project. Under the rules, "Last run 2h ago. 2.0 GB recovered." and a fold, "Last run:
   2 removed, 2 kept", list each workspace looked at with its thread, the reason ("Archived for
   9 days", "Has uncommitted changes (3 files)"), Removed, Kept or Failed (in red) and its size,
   50 at most, then "N more results.". A removed workspace stays its project's with the commit
@@ -3168,7 +3168,7 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   show, "Thinking" with the brain ends the turn
   (`render_thinking_row`, also "Starting Claude Agent…" and "Waiting on 2 subthreads"). Once
   the turn ends, everything before its last message folds under "Worked for 7m 0s ›" ("You
-  stopped after 1m 12s", `format_work_duration`; turns from before they were recorded say what
+  stopped after 1m 12s", `times::format_duration`; turns from before they were recorded say what
   they did), ruled off from the reply, with the turn's start time on hover; opened, it shows
   the turn's messages and runs in order. Without a reply, the last run stays where the reply
   would be and only the work before it folds; with nothing before it, the head is a plain
@@ -3214,7 +3214,7 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   Zed's docks (`design/theme-colors` topic 1), under a header in the top bar's
   `title_bar_background` (the user's ask of December 10, 2026), and its tool cards as Zed's: the border, the
   editor color inside, headers unfilled (topic 6). The
-  user's message is a bubble on the right with its time ("09:07", "yesterday at
+  user's message is a bubble on the right with its time ("09:07", "Sat
   23:30"), Edit from Here (below) and Copy on hover. On a dark theme the bubble is the sidebar's selected row
   (`ghost_element_selected`) made solid over the thread (`user_message_background`), as t3code's
   sent messages since #25323: a t3code palette's `sidebarRowActive`, a Zed theme's text at 11%.
@@ -4701,6 +4701,16 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   a red ■ and the word, "Stopping…" and dimmed while the work stops) or `stop_icon_button`,
   the ■ alone where only an icon fits. The composer's round Stop is its own, and Stop Reading
   Aloud stays gray, as it ends no work.
+- **Times** (`times.rs`; `design/consistency`, topic 11): every time is written there, one way.
+  How long: "42s", "5m 12s", then "1h 12m" (`format_elapsed`), with tenths only for what
+  finished in under 10 seconds, "8.4s" (`format_duration`); what lasts hours or days, as until
+  a limit resets, in two units, "2d 3h" (`format_span`). When: "14:02" today, "Sat 14:02"
+  within a week either way, "Dec 20 14:02" further off, "Dec 20, 2025 14:02" in another year
+  (`format_moment`); the usage timeline and Stats' past day always have the date
+  (`format_dated_moment`), as a weekly window opens and resets on the same weekday. How long
+  ago: "just now", "5m ago", "3h ago", "2d ago", "2w ago" (`format_ago`), the age alone in a
+  list's narrow column (`format_relative_time`), and seconds too for a machine's routes, "12s
+  ago" (`format_seconds_ago`). A time ahead of this clock, by another machine's, is "just now".
 - **Background turns** (`agentz_server`, herdr): agents keep working when the app quits; the app
   reattaches with a snapshot, then live events.
 
@@ -5385,7 +5395,7 @@ of an owner-only file holding it, to read inside the command that needs it
   password managers to leave a field alone, so none is told.
 - **Rows** (`app/src/secret_card/outcome.rs`, topic 5 B): `OwnTool::RequestSecret` reads
   "Asking for" or "Asked for" the label with a lock; while its card waits, neither the row
-  nor the running turn's live step shows, and once answered it says "Saved · kept until 15:42 tomorrow" with Delete Now on hover, "Declined",
+  nor the running turn's live step shows, and once answered it says "Saved · kept until Tue 15:42" with Delete Now on hover, "Declined",
   "Request ended" or "Deleted".
 - **In the conversation** (`app/src/agent_view/secret_requests.rs`): cards go after
   permissions and elicitations. A subthread's card shows in its parent too, headed
@@ -6370,7 +6380,7 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   Settings › General › Keep running (`boot_service.rs`, `settings_page/keep_running.rs`; topic
   7 A) runs `service install` or `uninstall` through the server beside the app and reads
   `service status --json`, so one set up from a shell shows on; under its description is
-  "Running as a service · up 3 days" (`Request::ServerStatus`'s start), or the first problem
+  "Running as a service · up 3d 4h" (`Request::ServerStatus`'s start), or the first problem
   with its command, in the warning color. Turning it off stops the server, which the app
   starts again as it reconnects. An SSH machine's Edit… dialog has Keep running at boot (topic
   9 A), which runs the same commands there through the machine's shared connection

@@ -5,12 +5,9 @@
 //! (3 C), a switch turns one off (8 B), and Pair fixes one this Mac has no token for (10 B).
 //! Under them: Check Now, Reconnect, and the last route changes (10 A, E and D).
 
-use std::time::Duration;
-
 use agentz_client::routes::{Route, RouteKind};
 use gpui::{AnyElement, App, ClickEvent, Context, Entity, Render, Window};
 use ui::{Switch, Tooltip, prelude::*};
-use web_time::SystemTime;
 
 use super::{render_route, round_trip_text};
 use crate::app_settings::SavedRoute;
@@ -19,6 +16,7 @@ use crate::machines::MachineId;
 use crate::quick_loading::ask_again_icon;
 use crate::server_client::{RouteSource, RouteStatus, ServerClient, route_icon};
 use crate::settings_page::SettingsPage;
+use crate::times::{format_moment, format_seconds_ago};
 
 /// A route's kind while it's dragged to a new place in an order; `machine` is `None` for the
 /// order every machine follows.
@@ -52,31 +50,6 @@ impl Render for DraggedRouteKindView {
             .child(Icon::new(route_icon(self.kind)).size(IconSize::XSmall))
             .child(Label::new(self.kind.label()).size(LabelSize::Small))
     }
-}
-
-/// "12s ago", "3m ago", for when a route was tried.
-fn tried_ago(tried_at: SystemTime) -> String {
-    let seconds = tried_at.elapsed().unwrap_or(Duration::ZERO).as_secs();
-    match seconds {
-        0..5 => "just now".to_string(),
-        5..60 => format!("{seconds}s ago"),
-        60..3600 => format!("{}m ago", seconds / 60),
-        _ => format!("{}h ago", seconds / 3600),
-    }
-}
-
-/// "14:02", the local time of a route change.
-fn clock_time(at: SystemTime) -> String {
-    let since_epoch = at
-        .duration_since(web_time::UNIX_EPOCH)
-        .unwrap_or(Duration::ZERO);
-    chrono::DateTime::from_timestamp(since_epoch.as_secs() as i64, 0)
-        .map(|utc| {
-            utc.with_timezone(&chrono::Local)
-                .format("%H:%M")
-                .to_string()
-        })
-        .unwrap_or_default()
 }
 
 /// What a route's line says at its right: its round trip, or one word for why not.
@@ -260,7 +233,7 @@ impl SettingsPage {
                     h_flex()
                         .gap_3()
                         .child(
-                            Label::new(clock_time(change.at))
+                            Label::new(format_moment(change.at, crate::clock::now()))
                                 .size(LabelSize::XSmall)
                                 .color(Color::Placeholder)
                                 .buffer_font(cx),
@@ -323,7 +296,10 @@ impl SettingsPage {
             .clone()
             .filter(|_| status.answers == Some(false) && !status.is_off)
             .map(|reason| {
-                let when = status.tried_at.map(tried_ago).unwrap_or_default();
+                let when = status
+                    .tried_at
+                    .map(|at| format_seconds_ago(at, crate::clock::now()))
+                    .unwrap_or_default();
                 let fix = if can_pair {
                     " Pair lets this Mac in."
                 } else {

@@ -1,12 +1,15 @@
 //! Settings › Account (`design/user-account`, topic 7 A): profile header, Change Password / Sign
 //! Out, end-to-end encrypted Cloud Sync status & per-category switches, and signed-in devices.
 
+use std::time::{Duration, UNIX_EPOCH};
+
 use gpui::{AnyElement, App, Context, Window};
 use ui::{Switch, ToggleState, prelude::*};
 
 use super::rows::{render_loading_row, render_row, render_section, render_section_with_actions};
 use super::{SettingsPage, SettingsPageEvent};
 use crate::quick_loading::ask_again_icon;
+use crate::times::format_ago;
 use crate::user_account::{
     DeviceSession, FirstSyncChoice, SyncStatus, UserAccountStore, sign_out_or_confirm,
 };
@@ -374,13 +377,13 @@ fn session_detail(session: &DeviceSession) -> String {
     } else {
         "Desktop"
     };
-    let signed_in = format!("Signed in {}", format_relative(session.created_at));
+    let signed_in = format!("Signed in {}", unix_seconds_ago(session.created_at));
     if session.current {
         format!("{kind} · This device · {signed_in}")
     } else {
         format!(
             "{kind} · {signed_in} · Last seen {}",
-            format_relative(session.last_seen_at)
+            unix_seconds_ago(session.last_seen_at)
         )
     }
 }
@@ -392,9 +395,9 @@ pub(crate) fn sync_status_short(status: &SyncStatus, last_synced: Option<i64>) -
         SyncStatus::Syncing => "Syncing…".into(),
         SyncStatus::NeedsFirstSyncChoice(_) => "Choose how to sync".into(),
         SyncStatus::Error(_) => "Sync error".into(),
-        SyncStatus::Synced { at } => format!("Synced {}", format_relative(*at)),
+        SyncStatus::Synced { at } => format!("Synced {}", unix_seconds_ago(*at)),
         SyncStatus::Idle => match last_synced {
-            Some(at) => format!("Synced {}", format_relative(at)),
+            Some(at) => format!("Synced {}", unix_seconds_ago(at)),
             None => "Ready to sync".into(),
         },
     }
@@ -415,12 +418,12 @@ fn sync_status_copy(status: &SyncStatus, last_synced: Option<i64>) -> (String, S
             "Choose Merge, Use Cloud, or Keep Local above to resume automatic sync.".into(),
         ),
         SyncStatus::Synced { at } => (
-            format!("Synced {}", format_relative(*at)),
+            format!("Synced {}", unix_seconds_ago(*at)),
             "Changes sync automatically in the background across your devices.".into(),
         ),
         SyncStatus::Idle | SyncStatus::SignedOut => (
             match last_synced {
-                Some(at) => format!("Last synced {}", format_relative(at)),
+                Some(at) => format!("Last synced {}", unix_seconds_ago(at)),
                 None => "Automatic sync enabled".into(),
             },
             "Your vault is encrypted on this device before leaving for agent.1lc.uz.".into(),
@@ -428,16 +431,8 @@ fn sync_status_copy(status: &SyncStatus, last_synced: Option<i64>) -> (String, S
     }
 }
 
-fn format_relative(unix_secs: i64) -> String {
-    let now = chrono::Utc::now().timestamp();
-    let delta = (now - unix_secs).max(0);
-    if delta < 45 {
-        "just now".into()
-    } else if delta < 3600 {
-        format!("{}m ago", delta / 60)
-    } else if delta < 86_400 {
-        format!("{}h ago", delta / 3600)
-    } else {
-        format!("{}d ago", delta / 86_400)
-    }
+/// [`format_ago`] for the seconds since the epoch the account server sends.
+fn unix_seconds_ago(seconds: i64) -> String {
+    let time = UNIX_EPOCH + Duration::from_secs(u64::try_from(seconds).unwrap_or_default());
+    format_ago(time, crate::clock::now())
 }

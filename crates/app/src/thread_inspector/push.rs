@@ -11,9 +11,9 @@ use ui::prelude::*;
 use util::ResultExt as _;
 
 use super::{GitOutcome, InspectorMenu, ThreadInspector};
-use crate::agent_view::format_elapsed;
 use crate::controls::stop_button;
 use crate::quick_loading::loading_ring;
+use crate::times::format_elapsed;
 
 /// A push on its way, after its commit.
 pub(super) struct Pushing {

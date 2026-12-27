@@ -14,7 +14,8 @@ use ui::prelude::*;
 use crate::animated_height::{HEIGHT_DURATION, Motion, animated_height};
 use crate::controls::stop_button;
 use crate::terminal_entity::Terminal;
-use crate::tool_calls::{ToolCallKind, commands, duration_words};
+use crate::times::format_elapsed;
+use crate::tool_calls::{ToolCallKind, commands};
 
 use super::AgentView;
 
@@ -258,7 +259,7 @@ impl AgentView {
                     .debug_selector(move || format!("tool-call-clock-{index}"))
                     .text_size(rems_from_px(12_f32))
                     .text_color(cx.theme().colors().text_placeholder)
-                    .child(format!("· {}", duration_words(ran)))
+                    .child(format!("· {}", format_elapsed(ran)))
                     .into_any_element(),
             );
         }

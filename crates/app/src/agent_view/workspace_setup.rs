@@ -8,9 +8,9 @@ use ui::{CommonAnimationExt as _, prelude::*};
 
 use crate::project_info::workspace_icon;
 use crate::quick_loading::loading_line;
+use crate::times::format_duration;
 
 use super::AgentView;
-use super::format::format_duration;
 use super::messages::user_message_background;
 
 impl AgentView {

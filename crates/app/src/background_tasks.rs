@@ -7,9 +7,9 @@ use agentz_protocol::thread::{BackgroundTask, BackgroundTaskKind};
 use gpui::{AnyElement, App, Entity, relative};
 use ui::{CommonAnimationExt as _, Tooltip, prelude::*};
 
-use crate::agent_view::format_elapsed;
 use crate::controls::stop_button;
 use crate::thread_entity::AgentThread;
+use crate::times::format_elapsed;
 
 /// The tasks the line and its rows list: all but subagents.
 pub(crate) fn listed_background_tasks(tasks: &[BackgroundTask]) -> Vec<BackgroundTask> {

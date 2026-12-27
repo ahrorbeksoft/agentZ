@@ -18,10 +18,11 @@ use crate::subthread_rows::{result_line, thread_agent_icon, wants_other_place};
 use crate::subthread_state::{
     RowWord, SubthreadMark, SubthreadState, render_state_counts, state_time,
 };
+use crate::times::format_duration;
 use crate::tool_calls::{self, LabelPart};
 
 use super::AgentView;
-use super::format::{diff_stat, format_duration, one_line};
+use super::format::{diff_stat, one_line};
 use super::subthread_requests::requested_call;
 use super::thread_panel::ChangeStat;
 use super::tool_call::{command_text, is_plan};
@@ -320,10 +321,7 @@ impl AgentView {
             title: thread.title.clone().into(),
             logo: thread_agent_icon(thread, cx),
             is_agents_own,
-            word: state.row_word(
-                state.words(thread),
-                state_time(state, thread).map(format_duration),
-            ),
+            word: state.row_word(state.words(thread), state_time(state, thread)),
             // The agent's own subagents change files in its thread, which counts them.
             changes: self
                 .subthread_changes

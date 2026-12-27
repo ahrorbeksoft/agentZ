@@ -14,13 +14,14 @@ use ui::{CommonAnimationExt as _, ScrollAxes, prelude::*};
 use crate::animated_height::{Motion, animated_height};
 use crate::quick_loading::loading_line;
 use crate::terminal_entity::Terminal;
+use crate::times::{format_duration, format_relative_time};
 use crate::tool_calls::commands;
 use crate::tool_calls::{
     self, CallState, Described, OwnPart, OwnResult, OwnTool, SpanStyle, ThreadLine, ThreadState,
     ToolCallKind,
 };
 
-use super::format::{diff_stat, format_duration, one_line};
+use super::format::{diff_stat, one_line};
 use super::messages::render_mode_switch;
 use super::permissions::render_answer_line;
 use super::tool_call_block::{self, LaterUse};
@@ -673,7 +674,7 @@ impl AgentView {
                 .at
                 .as_deref()
                 .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
-                .map(|at| crate::sidebar::format_relative_time(SystemTime::from(at), now));
+                .map(|at| format_relative_time(SystemTime::from(at), now));
             let details = line
                 .details
                 .iter()

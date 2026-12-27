@@ -7,7 +7,6 @@
 use std::time::SystemTime;
 
 use agentz_protocol::agents::AgentId;
-use chrono::{DateTime, Local};
 use gpui::{Context, Subscription, WeakEntity, Window};
 use ui::{prelude::*, tooltip_container};
 use util::ResultExt as _;
@@ -16,6 +15,7 @@ use super::UsageView;
 use super::rows::{account_detail, machine_tags};
 use crate::machines::Machines;
 use crate::settings_page::{read_ago, render_entry_avatar};
+use crate::times::format_moment;
 use crate::usage_limits::{render_extra_usage, render_limit_resets};
 
 const CARD_WIDTH: Pixels = px(360.);
@@ -177,11 +177,8 @@ impl Render for AccountHoverCard {
 /// Which machine read the account and when (`design/usage-stats` topic 4 A): "on devbox1 at
 /// 14:05", with the day when it wasn't today.
 pub(super) fn read_tooltip(machine: &str, read_at: SystemTime) -> String {
-    let read_at = DateTime::<Local>::from(read_at);
-    let format = if read_at.date_naive() == Local::now().date_naive() {
-        "%H:%M"
-    } else {
-        "%b %-d, %H:%M"
-    };
-    format!("on {machine} at {}", read_at.format(format))
+    format!(
+        "on {machine} at {}",
+        format_moment(read_at, crate::clock::now())
+    )
 }

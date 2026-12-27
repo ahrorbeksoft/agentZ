@@ -18,7 +18,6 @@ use super::lineage::{
     LineageGroup, SubthreadCard, lineage_heading, render_card_beside, render_subthread_card,
 };
 use super::{LINEAGE_INITIAL_ROWS, ThreadInspector, ThreadInspectorEvent, rows};
-use crate::agent_view::format_elapsed;
 use crate::controls::{fold_arrow, stop_icon_button};
 use crate::project_store::{ProjectStore, ThreadStatus};
 use crate::subthread_rows::{
@@ -337,14 +336,7 @@ impl ThreadInspector {
                 .any(|below| below.state == SubthreadState::NeedsYou);
         let thread = self.store.read(cx).thread(id)?;
         let task = thread.task.as_ref()?;
-        let ran = state_time(state, thread);
-        let time = ran.map(|ran| {
-            if state.has_ended() {
-                format_elapsed(ran)
-            } else {
-                super::compact_elapsed(ran.as_secs())
-            }
-        });
+        let time = state_time(state, thread);
         let latest = self
             .followed
             .get(&id)
@@ -361,7 +353,7 @@ impl ThreadInspector {
             detail: thread.model.clone().unwrap_or_default().into(),
             state,
             words: state.words(thread),
-            elapsed: ran.map(format_elapsed),
+            elapsed: time.clone(),
             line: if state.has_ended() {
                 result_line(task)
             } else {

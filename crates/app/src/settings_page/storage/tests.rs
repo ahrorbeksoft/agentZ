@@ -3,7 +3,6 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Duration;
 
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::spaces::SpacesSnapshot;
@@ -452,7 +451,7 @@ fn build_output_is_cleaned_from_its_row_and_each_pasture(cx: &mut TestAppContext
 }
 
 #[test]
-fn sizes_and_ages_read_as_people_say_them() {
+fn sizes_read_as_people_say_them() {
     assert_eq!(format_size(0), "0 B");
     assert_eq!(format_size(900), "900 B");
     assert_eq!(format_size(12 * 1024), "12 KB");
@@ -461,13 +460,5 @@ fn sizes_and_ages_read_as_people_say_them() {
     assert_eq!(format_size(402 * 1024 * 1024), "402 MB");
     assert_eq!(format_size(4_939_212_390), "4.6 GB");
     assert_eq!(format_size(12 * 1024 * 1024 * 1024), "12 GB");
-
-    let now = SystemTime::UNIX_EPOCH + Duration::from_secs(10_000_000);
-    let ago = |seconds| now - Duration::from_secs(seconds);
-    assert_eq!(long_ago(ago(5), now), "just now");
-    assert_eq!(long_ago(ago(60), now), "1 minute ago");
-    assert_eq!(long_ago(ago(3 * 3_600), now), "3 hours ago");
-    assert_eq!(long_ago(ago(9 * 86_400), now), "1 week ago");
-    assert_eq!(long_ago(ago(2 * 86_400), now), "2 days ago");
     assert_eq!(version_major("v24.11.0"), "24");
 }

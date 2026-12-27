@@ -100,7 +100,7 @@ fn the_activity_page_lists_changes_and_links_to_their_setting(cx: &mut TestAppCo
             cx,
         )
     });
-    assert_eq!(details, "Set up the agents · Mock · This Mac · now");
+    assert_eq!(details, "Set up the agents · Mock · This Mac · just now");
 
     let open = cx
         .debug_bounds("activity-open-local-1")

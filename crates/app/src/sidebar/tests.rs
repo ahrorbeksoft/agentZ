@@ -1,6 +1,6 @@
 //! Unit tests of the sidebar's labels: lineage, subthread counts, branches and relative times.
 
-use super::parts::{format_relative_time, lineage_label, repository_branch, subthreads_label};
+use super::parts::{lineage_label, repository_branch, subthreads_label};
 
 #[test]
 fn the_lineage_counts_subthreads_and_subchats() {
@@ -43,7 +43,7 @@ fn a_branch_names_its_repository_under_another_title() {
 use crate::machines::project_at;
 use projects::{Project, ProjectId, Workspace, WorkspaceKind};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 fn project(id: u64, path: &str, workspaces: &[&str]) -> Project {
     Project {
@@ -81,19 +81,4 @@ fn a_folder_belongs_to_the_deepest_project_holding_it() {
     // A sibling whose name only starts the same isn't inside.
     assert_eq!(id("/code/api-old"), Some(ProjectId(1)));
     assert_eq!(id("/tmp"), None);
-}
-
-#[test]
-fn relative_times() {
-    let now = crate::clock::now();
-    let ago = |seconds| now - Duration::from_secs(seconds);
-    assert_eq!(format_relative_time(ago(5), now), "now");
-    assert_eq!(format_relative_time(ago(5 * 60), now), "5m");
-    assert_eq!(format_relative_time(ago(3 * 3600), now), "3h");
-    assert_eq!(format_relative_time(ago(2 * 86400), now), "2d");
-    assert_eq!(format_relative_time(ago(15 * 86400), now), "2w");
-    assert_eq!(
-        format_relative_time(now + Duration::from_secs(60), now),
-        "now"
-    );
 }

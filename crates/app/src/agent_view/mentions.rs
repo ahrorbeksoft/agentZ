@@ -21,6 +21,7 @@ use crate::mention_menu::{
 };
 use crate::project_switcher::compact_path;
 use crate::thread_place::PlaceLook;
+use crate::times::format_relative_time;
 
 use super::AgentView;
 use super::attachments::image_format;
@@ -232,7 +233,7 @@ impl AgentView {
                 title: thread.title.clone().into(),
                 detail: thread
                     .last_activity_at
-                    .map(|time| crate::sidebar::format_relative_time(time, now))
+                    .map(|time| format_relative_time(time, now))
                     .unwrap_or_default()
                     .into(),
             })

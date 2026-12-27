@@ -17,12 +17,13 @@ use util::ResultExt as _;
 use crate::thread_inspector::{
     METER_LABEL_WIDTH, METER_ROW_HEIGHT, USAGE_VALUE_WIDTH, foot_column_width,
 };
+use crate::times::format_moment;
 use crate::usage_limits::meter::{
     MeterState, meter_state, render_meter_bar, reset_lane, tone_text,
 };
 use crate::usage_limits::model_limits::usage_tone;
 use crate::usage_limits::{
-    UsagePopover, capitalize, format_resets_in, pace, pace_note, pace_projection, reset_time,
+    UsagePopover, capitalize, format_resets_in, pace, pace_note, pace_projection,
 };
 
 use super::super::super::AgentView;
@@ -303,7 +304,7 @@ fn window_tooltip(window: &LimitWindow, now: SystemTime) -> Vec<SharedString> {
             Some(resets_in) => capitalize(&resets_in),
             None => "Resets".to_string(),
         };
-        text.push_str(&format!(" · {}", reset_time(resets_at, now)));
+        text.push_str(&format!(" · {}", format_moment(resets_at, now)));
         lines.push(text.into());
     }
     lines

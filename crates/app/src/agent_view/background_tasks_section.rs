@@ -14,11 +14,11 @@ use gpui::{AnyElement, Context, SharedString, TextRun, canvas};
 use ui::{Tooltip, prelude::*};
 
 use super::AgentView;
-use super::work_groups::format_work_duration;
 use crate::background_tasks::{
     background_tasks_label, listed_background_tasks, one_line, render_background_task_rows,
 };
 use crate::controls::stop_button;
+use crate::times::format_elapsed;
 
 /// Whether Details has unfolded the rows, and whether the line fits.
 #[derive(Default)]
@@ -111,7 +111,7 @@ impl AgentView {
         };
         let colors = cx.theme().colors();
         let elapsed = match tasks.as_slice() {
-            [only] => Some(format_work_duration(crate::clock::elapsed(only.started_at))),
+            [only] => Some(format_elapsed(crate::clock::elapsed(only.started_at))),
             _ => None,
         };
         let stoppable: Vec<_> = tasks

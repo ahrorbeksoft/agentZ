@@ -553,10 +553,7 @@ fn the_pace_is_not_cut_off_three_across(cx: &mut TestAppContext) {
             else {
                 panic!("the session runs out: {pace:?}");
             };
-            let text = format!(
-                "Runs out in {}",
-                crate::usage_limits::format_countdown(runs_out_in)
-            );
+            let text = format!("Runs out in {}", crate::times::format_span(runs_out_in));
             let font_size = ui::TextSize::Small.rems(cx).to_pixels(window.rem_size());
             let font = gpui::Font {
                 weight: gpui::FontWeight::SEMIBOLD,

@@ -9,9 +9,10 @@ use util::ResultExt as _;
 use crate::attachment_image::without_image_links;
 use crate::markdown_text::markdown_text;
 use crate::mention_menu::Mention;
+use crate::times::format_moment;
 
 use super::AgentView;
-use super::format::{day_aware_time, one_line};
+use super::format::one_line;
 use super::handoffs::turn_model_tooltip;
 use super::timeline::Row;
 
@@ -175,7 +176,7 @@ impl AgentView {
                     .debug_selector(move || format!("reply-footer-time-{index}"))
                     .ml_1()
                     .child(
-                        Label::new(day_aware_time(time, crate::clock::now()))
+                        Label::new(format_moment(time, crate::clock::now()))
                             .size(LabelSize::Small)
                             .color(Color::Muted),
                     )
@@ -259,7 +260,7 @@ impl AgentView {
                     .debug_selector(move || format!("reply-footer-time-{index}"))
                     .ml_1()
                     .child(
-                        Label::new(day_aware_time(time, crate::clock::now()))
+                        Label::new(format_moment(time, crate::clock::now()))
                             .size(LabelSize::Small)
                             .color(Color::Muted),
                     )

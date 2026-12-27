@@ -17,6 +17,7 @@ use super::row_parts::{ActionLabel, CallState, LabelPart};
 use super::titles::antigravity_tool_name;
 use super::tool_words::{ToolPhrase, words_of};
 use super::{commands, json_in, raw_input, text_in};
+use crate::times::{format_duration, format_moment};
 
 /// What a small call refers to elsewhere in the conversation, for the app to look up.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -229,7 +230,7 @@ impl SmallCall {
             Tool::Stop => {
                 outcome = referred
                     .ran_for
-                    .map(|ran| format!("ran {}", duration_words(ran)));
+                    .map(|ran| format!("ran {}", format_duration(ran)));
                 vec![
                     verb(["Stop", "Stopping", "Stopped"]),
                     self.task(tool_call, referred),
@@ -241,7 +242,7 @@ impl SmallCall {
                     outcome = tool_call
                         .duration
                         .filter(|duration| duration.as_secs() > 0)
-                        .map(duration_words);
+                        .map(format_duration);
                 }
                 vec![
                     verb(if waits {
@@ -268,8 +269,9 @@ impl SmallCall {
             }
             Tool::Watch => {
                 if state != CallState::Failed {
-                    outcome = until(tool_call, &self.input)
-                        .map(|until| format!("until {}", time_words(until)));
+                    outcome = until(tool_call, &self.input).map(|until| {
+                        format!("until {}", format_moment(until, crate::clock::now()))
+                    });
                 }
                 let watched = self
                     .field(&["description"])
@@ -361,7 +363,7 @@ impl SmallCall {
                 facts.extend(
                     referred
                         .ran_for
-                        .map(|ran| Fact::words("Ran for", duration_words(ran))),
+                        .map(|ran| Fact::words("Ran for", format_duration(ran))),
                 );
                 facts.extend(
                     referred
@@ -404,9 +406,13 @@ impl SmallCall {
                         .map(|command| Fact::code("Watching", command)),
                 );
                 facts.push(match until(tool_call, &self.input) {
-                    Some(until) => {
-                        Fact::words("Until", format!("{}, or when it ends", time_words(until)))
-                    }
+                    Some(until) => Fact::words(
+                        "Until",
+                        format!(
+                            "{}, or when it ends",
+                            format_moment(until, crate::clock::now())
+                        ),
+                    ),
                     None => Fact::words("Until", "It ends"),
                 });
             }
@@ -609,22 +615,6 @@ fn skill_file(tool_call: &ToolCall) -> Option<String> {
         let folder = rest.lines().next()?.trim().trim_end_matches('/');
         (!folder.is_empty()).then(|| format!("{folder}/SKILL.md"))
     })
-}
-
-/// "42s", "4m 12s", "1h 3m", as a turn's head says how long it worked.
-pub fn duration_words(duration: Duration) -> String {
-    let seconds = duration.as_secs();
-    match seconds {
-        0..60 => format!("{seconds}s"),
-        60..3_600 => format!("{}m {}s", seconds / 60, seconds % 60),
-        _ => format!("{}h {}m", seconds / 3_600, (seconds % 3_600) / 60),
-    }
-}
-
-fn time_words(time: SystemTime) -> String {
-    chrono::DateTime::<chrono::Local>::from(time)
-        .format("%H:%M")
-        .to_string()
 }
 
 fn first_line(text: &str) -> Option<String> {

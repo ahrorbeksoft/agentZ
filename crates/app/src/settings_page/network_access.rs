@@ -25,7 +25,7 @@ use super::{SettingsPage, render_section, render_section_with_actions};
 use crate::machines::MachineId;
 use crate::quick_loading::loading_line;
 use crate::server_client::ServerClient;
-use crate::sidebar::format_relative_time;
+use crate::times::format_ago;
 
 /// The QR code's side, with its quiet zone.
 const QR_SIZE: Pixels = px(112.);
@@ -571,10 +571,7 @@ pub(super) fn device_line(device: &Device, now: SystemTime) -> String {
         "now".to_string()
     } else {
         let last_seen = UNIX_EPOCH + Duration::from_millis(device.last_seen);
-        match format_relative_time(last_seen, now).as_str() {
-            "now" => "now".to_string(),
-            ago => format!("{ago} ago"),
-        }
+        format_ago(last_seen, now)
     };
     format!("{} · {route} · {seen}", device.kind.label())
 }

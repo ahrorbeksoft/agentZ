@@ -18,10 +18,9 @@ use crate::settings_page::{
     render_row_title, render_section_title,
 };
 use crate::theme_colors::soft_card_shadow;
+use crate::times::{format_dated_moment, format_span};
 use crate::usage_limits::model_limits::{UsageTone, usage_tone};
-use crate::usage_limits::{
-    Pace, format_countdown, format_duration, is_resetting, pace, pace_projection,
-};
+use crate::usage_limits::{Pace, is_resetting, pace, pace_projection};
 
 // Sized as the cards above it (`design/usage-3` topics 2 B and 4 A).
 const HEAD_WIDTH: Pixels = px(220.);
@@ -252,13 +251,6 @@ fn bars(window: &LimitWindow, span: &Span) -> Vec<Bar> {
     bars
 }
 
-/// `Oct 12, 08:20`.
-fn moment(at: SystemTime) -> String {
-    DateTime::<Local>::from(at)
-        .format("%b %-d, %H:%M")
-        .to_string()
-}
-
 /// The current window's words, as the tables count down: `13% left · resets in 2d 18h`.
 fn current_label(window: &LimitWindow, now: SystemTime) -> String {
     if is_resetting(window, now) {
@@ -272,7 +264,7 @@ fn current_label(window: &LimitWindow, now: SystemTime) -> String {
         .resets_at
         .and_then(|resets_at| resets_at.duration_since(now).ok())
     {
-        Some(remaining) => format!("{left} · resets in {}", format_countdown(remaining)),
+        Some(remaining) => format!("{left} · resets in {}", format_span(remaining)),
         None => left,
     }
 }
@@ -288,7 +280,11 @@ fn window_tooltip(window: &LimitWindow, now: SystemTime) -> Vec<(String, Color)>
     if let (Some(length), Some(resets_at)) = (window.length, window.resets_at) {
         let opened = resets_at.checked_sub(length).unwrap_or(resets_at);
         lines.push((
-            format!("Opened {} · resets {}", moment(opened), moment(resets_at)),
+            format!(
+                "Opened {} · resets {}",
+                format_dated_moment(opened),
+                format_dated_moment(resets_at)
+            ),
             Color::Muted,
         ));
     }
@@ -300,7 +296,10 @@ fn window_tooltip(window: &LimitWindow, now: SystemTime) -> Vec<(String, Color)>
             },
         ) => {
             lines.push((
-                format!("Runs out {}, at this pace", moment(now + runs_out_in)),
+                format!(
+                    "Runs out {}, at this pace",
+                    format_dated_moment(now + runs_out_in)
+                ),
                 Color::Error,
             ));
             lines.push((pace_projection(pace), Color::Muted));
@@ -320,7 +319,11 @@ fn resets_tooltip(
     now: SystemTime,
 ) -> Vec<String> {
     let remaining = expires_at.duration_since(now).unwrap_or_default();
-    let when = format!("{}, in {}", moment(expires_at), format_duration(remaining));
+    let when = format!(
+        "{}, in {}",
+        format_dated_moment(expires_at),
+        format_span(remaining)
+    );
     let mut lines = if resets.available == 1 {
         vec!["Limit reset".to_string(), format!("Expires {when}")]
     } else {
@@ -717,7 +720,7 @@ impl UsageTimeline<'_> {
             } else {
                 let selector = format!("{key}-next-{index}");
                 let words = (visible_width(bar) > NEXT_LABEL_ROOM)
-                    .then(|| format!("resets {}", moment(bar.to)));
+                    .then(|| format!("resets {}", format_dated_moment(bar.to)));
                 track = track.child(
                     element
                         .debug_selector(move || selector)

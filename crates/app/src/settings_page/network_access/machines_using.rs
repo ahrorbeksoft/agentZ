@@ -17,7 +17,7 @@ use crate::server_client::ServerClient;
 use crate::settings_page::SettingsPage;
 use crate::settings_page::account_sync::{connected_client, machine_label};
 use crate::settings_page::rows::render_section;
-use crate::sidebar::format_relative_time;
+use crate::times::format_ago;
 
 /// A machine using this one, as its line says.
 #[derive(Debug, Default, PartialEq)]
@@ -37,10 +37,7 @@ impl UsingMachine {
     /// “Claude Agent dana (synced) · Claude Agent · Work (exits here) · used 2m ago”, with
     /// whichever it did last; “Not used yet” for a machine given the exit that never used it.
     pub(super) fn line(&self, now: SystemTime) -> String {
-        let ago = |at| match format_relative_time(at, now).as_str() {
-            "now" => "just now".to_string(),
-            ago => format!("{ago} ago"),
-        };
+        let ago = |at| format_ago(at, now);
         let when = match (self.last_synced, self.last_used) {
             (Some(synced), Some(used)) if used > synced => format!("used {}", ago(used)),
             (Some(synced), _) => format!("synced {}", ago(synced)),

@@ -27,7 +27,6 @@ use crate::machines::{MachineId, Machines};
 use crate::project_store::{BaseChanges, ProjectStore};
 use crate::server_client::ServerClient;
 use lineage::LineageGroup;
-pub(crate) use lineage::compact_elapsed;
 
 /// The panel docked at the thread's right (`design/thread-panel`, topic 1 A), at the default
 /// text size and under it.
@@ -358,16 +357,6 @@ pub(crate) fn context_ratio(used: u64, size: u64) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::context_ratio;
-    use super::lineage::compact_elapsed;
-
-    #[test]
-    fn subthread_times_are_t3codes_compact_ones() {
-        assert_eq!(compact_elapsed(45), "45s");
-        assert_eq!(compact_elapsed(12 * 60 + 30), "12m");
-        assert_eq!(compact_elapsed(90 * 60), "1.5h");
-        assert_eq!(compact_elapsed(2 * 60 * 60), "2h");
-        assert_eq!(compact_elapsed(11 * 60 * 60), "11h");
-    }
 
     #[test]
     fn the_context_ratio_stays_between_empty_and_full() {
