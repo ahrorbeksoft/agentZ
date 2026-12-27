@@ -2,6 +2,7 @@
 //! - Idle: matched 30 px high-contrast ↑ circle (dimmed when empty or unavailable).
 //! - Working: soft-red 30 px circular ■ Stop button while the composer is empty; once
 //!   something's typed it's the same ↑ Send, which queues (Enter again steers).
+//! - Dictating: ↑ Send even while the composer is empty, which stops and sends what was heard.
 //! On a phone they're bigger (32 px at rest, 36 expanded) and accent-filled
 //! (`design/mobile-view`, topic 8), without the tooltips a touch screen can't show.
 
@@ -9,6 +10,7 @@ use gpui::{AnyElement, Context, Pixels, Window};
 use ui::{Tooltip, prelude::*};
 
 use super::AgentView;
+use crate::dictation::session::DictationSession;
 
 /// Matched 30 px circular button baseline for Send, Stop, and Dictation
 /// (`design/model-picker-3`, topics 6 B, 7 A & 8 A).
@@ -49,7 +51,11 @@ impl AgentView {
     ) -> Vec<AnyElement> {
         let thread = self.thread.read(cx);
         let is_generating = thread.is_working() || self.is_opening_at_work(cx);
-        let is_editor_empty = self.composer.read(cx).text().trim().is_empty();
+        // While dictating, words may still come: Send waits for them and sends them.
+        let has_nothing_to_send = self.composer.read(cx).text().trim().is_empty()
+            && !DictationSession::global(cx)
+                .read(cx)
+                .takes_send(self.thread_key(cx));
         let has_failed = matches!(
             thread.status(),
             agentz_protocol::thread::ConnectionStatus::Failed(_)
@@ -57,7 +63,7 @@ impl AgentView {
         let needs_login = self.needs_login(cx);
         let error = cx.theme().status().error;
 
-        if is_generating && is_editor_empty {
+        if is_generating && has_nothing_to_send {
             let stop_button = div()
                 .id("stop-generation")
                 .debug_selector(|| "stop-generation".into())
@@ -101,13 +107,13 @@ impl AgentView {
         // agent works: Enter or a click then queues, and Enter again in the empty composer
         // steers (the user's word of December 12, 2026, in place of design/model-picker-3
         // topic 7 A's "Steer ↵" pill beside Stop).
-        let can_send = !(is_editor_empty || has_failed || needs_login);
+        let can_send = !(has_nothing_to_send || has_failed || needs_login);
         let tooltip = if self.send_when_connected {
             // Sent once the machine is back on another route (`design/connections` 6 A).
             "Sending Once Connected…"
         } else if needs_login {
             "Log In to Send"
-        } else if is_editor_empty {
+        } else if has_nothing_to_send {
             "Type to Send"
         } else if self.editing_queued_message(cx).is_some() {
             "Update Queued Message"

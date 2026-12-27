@@ -2042,9 +2042,14 @@ web), follows
 t3code's composer UX, Dictator's microphone handling and Telegram Android's recognition:
 Telegram's own tinyasr (speech) and tinylid (which language) run in the app, as Telegram's
 `DictationRecognizer` runs them. It comes from Ovoz (`~/projects/dictation`), without what
-works in other apps. Nothing of it runs in the server but clean-up. Enter (Send) while it
-listens stops it and leaves the words in the composer to read, and the next Enter sends them
-(the user's word of December 16, 2026); during clean-up, Enter sends once the words are in.
+works in other apps. Nothing of it runs in the server but clean-up. Enter or a click on Send
+while it runs stops it and sends the message once its last words are in, cleaned up when
+clean-up is on (the user's word of December 26, 2026; `DictationSession::send_after_dictation`),
+whatever "When I finish" says, which is for the other ways to stop: the mic, the shortcut and
+letting a held key go. So the composer has Send while it dictates, enabled though it's still
+empty, in a working thread too (`takes_send`, `agent_view/send_button.rs`). With nothing heard
+only what was typed goes, if anything; a dictation that fails sends nothing; and Escape until
+the last words are in cancels both (during clean-up, it keeps the words as heard, unsent).
 
 - **Recording** (`dictation.rs` is the source's events, `dictation/helper.rs` the Mac's,
   `dictation/microphone.rs` Linux's and Windows', `dictation/web.rs` the browser's). On macOS, the helper (`crates/app/native/dictation/`,
@@ -2095,7 +2100,7 @@ listens stops it and leaves the words in the composer to read, and the next Ente
   (`agent_view/dictation/fn_key.rs`, the user's ask of December 16, 2026). GPUI reports
   🌐 as a modifiers change; held alone for 300 ms it dictates until it's let go, and a key
   or another modifier before then makes it a shortcut (🌐⌫, 🌐F1). A quick tap then a press
-  within 300 ms goes hands-free, which the next lone tap (or Enter, or the mic) stops. Its
+  within 300 ms goes hands-free, which the next lone tap (or the mic) stops. Its
   switch in Settings › Dictation, "Hold 🌐 (fn) to dictate", is on by default and shown on
   a Mac only. macOS's own "Press 🌐 key to" (`AppleFnUsageType` in `com.apple.HIToolbox`,
   read with `defaults` as the page opens and on coming back from Keyboard settings,
