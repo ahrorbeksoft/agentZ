@@ -7,6 +7,8 @@ use gpui::{AnyElement, App, Context, FollowMode, ListOffset, ListState, Window, 
 use ui::{Tooltip, prelude::*};
 use util::ResultExt as _;
 
+use crate::quick_loading::loading_line;
+
 use super::timeline::Row;
 use super::turn_rail::TurnsInView;
 use super::{
@@ -21,21 +23,22 @@ const OLDER_PREFETCH_ROWS: usize = 8;
 impl AgentView {
     /// Where the entries not fetched yet are, above those that are: fetched as it shows.
     fn render_older_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let label = if self.thread.read(cx).older_failed() {
-            "Couldn't load earlier messages"
+        let line = if self.thread.read(cx).older_failed() {
+            Label::new("Couldn't load earlier messages")
+                .size(LabelSize::XSmall)
+                .color(Color::Muted)
+                .into_any_element()
         } else {
-            "Loading earlier messages…"
+            loading_line("Loading earlier messages…")
+                .label_size(LabelSize::XSmall)
+                .into_any_element()
         };
         h_flex()
             .debug_selector(|| "older-entries".into())
             .w_full()
             .justify_center()
             .py_2()
-            .child(
-                Label::new(label)
-                    .size(LabelSize::XSmall)
-                    .color(Color::Muted),
-            )
+            .child(line)
             .into_any_element()
     }
 

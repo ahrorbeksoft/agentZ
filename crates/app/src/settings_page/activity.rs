@@ -16,8 +16,9 @@ use ui::{Switch, prelude::*};
 use super::rows::{render_row, render_section, render_section_with_note};
 use super::{Section, SettingsPage};
 use crate::machines::{MachineId, Machines};
+use crate::quick_loading::loading_line;
 use crate::server_client::ServerClientEvent;
-use crate::sidebar::format_relative_time;
+use crate::times::format_ago;
 
 #[derive(Default)]
 pub(super) struct ActivityPage {
@@ -87,7 +88,7 @@ pub(super) fn activity_details(
         Some(activity.thread_title.clone()),
         Some(activity_agent_name(machines, machine, activity, cx)),
         Some(activity_machine_label(machines, activity, log_label, cx)),
-        Some(format_relative_time(activity.at, now)),
+        Some(format_ago(activity.at, now)),
         activity.allowed.then(|| "you allowed it".to_string()),
     ]
     .into_iter()
@@ -187,9 +188,7 @@ impl SettingsPage {
                         crate::quick_loading::shown_once_slow(
                             "activity-loading",
                             "activity-loading",
-                            Label::new("Reading…")
-                                .size(LabelSize::Small)
-                                .color(Color::Muted),
+                            loading_line("Reading…"),
                         )
                     } else {
                         Label::new(

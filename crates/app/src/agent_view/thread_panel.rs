@@ -10,15 +10,14 @@ mod machine_load;
 mod terminals;
 pub(super) mod usage;
 
-use std::time::Duration;
-
 use agentz_protocol::diff::DiffScope;
 use agentz_protocol::{Request, Response};
-use gpui::{Animation, AnimationExt as _, AnyElement, App, Context, Pixels, pulsating_between};
+use gpui::{AnyElement, App, Context, Pixels};
 use projects::ThreadId;
-use ui::{ButtonLike, LOOPING_ANIMATION_FPS, ScrollAxes, Tooltip, prelude::*};
+use ui::{ButtonLike, ScrollAxes, Tooltip, prelude::*};
 
 use crate::controls::AgentIcon;
+use crate::quick_loading::loading_line;
 use crate::server_client::ServerClient;
 use crate::thread_inspector::{INSPECTOR_GAP, inspector_width, rows};
 use crate::{ToggleDiff, open_in_editor};
@@ -387,19 +386,7 @@ impl AgentView {
                 h_flex()
                     .h(rows::ROW_HEIGHT)
                     .px(rows::ROW_PADDING)
-                    .child(
-                        Label::new(status.clone())
-                            .size(LabelSize::Small)
-                            .color(Color::Muted)
-                            .with_animation(
-                                "new-thread-replacing",
-                                Animation::new(Duration::from_secs(2))
-                                    .repeat()
-                                    .with_max_fps(LOOPING_ANIMATION_FPS)
-                                    .with_easing(pulsating_between(0.4, 0.8)),
-                                |label, delta| label.alpha(delta),
-                            ),
-                    )
+                    .child(loading_line(status.clone()).in_panel())
                     .into_any_element(),
             ),
             None => {

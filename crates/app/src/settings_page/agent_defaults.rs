@@ -12,7 +12,7 @@ use ui::{ContextMenu, DropdownMenu, IconPosition, Switch, prelude::*};
 
 use super::account_entries::account_entry;
 use super::agent_panel::{AccountView, offers_shared};
-use super::rows::{render_row, render_section, render_section_with_note};
+use super::rows::{render_loading_row, render_row, render_section, render_section_with_note};
 use super::{SettingsPage, skills};
 use crate::server_client::ServerClient;
 use crate::settings_page::rows::SettingsSelect as _;
@@ -322,18 +322,22 @@ impl SettingsPage {
             };
             let session = panel.session(account).unwrap_or(&panel.external);
             let connection = session.connection.read(cx);
-            let message = match (connection.status(), connection.logged_in()) {
-                (_, Some(false)) => format!("Log in to {agent_name} to see its settings here."),
-                (ConnectionStatus::Connecting, _) => format!("Loading {agent_name}'s settings…"),
-                _ => format!("{agent_name} doesn't offer any settings."),
-            };
-            rows.push(
+            let message = |text: String| {
                 div()
                     .px_4()
                     .py_3()
-                    .child(Label::new(message).color(Color::Muted))
-                    .into_any_element(),
-            );
+                    .child(Label::new(text).color(Color::Muted))
+                    .into_any_element()
+            };
+            rows.push(match (connection.status(), connection.logged_in()) {
+                (_, Some(false)) => {
+                    message(format!("Log in to {agent_name} to see its settings here."))
+                }
+                (ConnectionStatus::Connecting, _) => {
+                    render_loading_row(format!("Loading {agent_name}'s settings…"))
+                }
+                _ => message(format!("{agent_name} doesn't offer any settings.")),
+            });
             return render_section(TITLE, rows, cx);
         }
         render_section_with_note(TITLE, rows, note, cx)

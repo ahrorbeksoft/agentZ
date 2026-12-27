@@ -4,7 +4,6 @@
 //! modules aren't where those views reach.
 
 use std::path::Path;
-use std::time::SystemTime;
 
 use agentz_protocol::agents::AgentId;
 use gpui::{Action, AnyElement, App, Entity, FontWeight, Hsla};
@@ -17,6 +16,7 @@ use crate::machines::{MachineId, Machines};
 use crate::project_store::ThreadStatus;
 use crate::server_client::ServerClient;
 use crate::status_marks::{CornerMark, render_status_icon};
+pub(crate) use crate::times::format_relative_time;
 use crate::{OpenSettings, OpenUsage};
 
 /// The sidebar's foot (`design/usage-panel` topic 8 A, t3code's `SidebarUtilityItem`s with
@@ -66,22 +66,6 @@ pub fn render_sidebar_foot(cx: &App) -> AnyElement {
             Box::new(OpenUsage),
         ))
         .into_any_element()
-}
-
-/// A short "time ago" label: `now`, `5m`, `3h`, `2d`, `1w`.
-pub(crate) fn format_relative_time(time: SystemTime, now: SystemTime) -> String {
-    let seconds = now.duration_since(time).unwrap_or_default().as_secs();
-    const MINUTE: u64 = 60;
-    const HOUR: u64 = 60 * MINUTE;
-    const DAY: u64 = 24 * HOUR;
-    const WEEK: u64 = 7 * DAY;
-    match seconds {
-        seconds if seconds < MINUTE => "now".to_string(),
-        seconds if seconds < HOUR => format!("{}m", seconds / MINUTE),
-        seconds if seconds < DAY => format!("{}h", seconds / HOUR),
-        seconds if seconds < WEEK => format!("{}d", seconds / DAY),
-        seconds => format!("{}w", seconds / WEEK),
-    }
 }
 
 /// t3code's Regenerate title, after Rename in a thread's menus, while the thread's machine

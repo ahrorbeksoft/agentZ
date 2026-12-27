@@ -17,9 +17,10 @@ use super::super::account_entries::account_tag;
 use super::super::sharing::MachineScope;
 use super::super::{ACCOUNT_DIALOG_KEY_CONTEXT, SettingsPage, SettingsPageEvent};
 use super::render_error;
+use crate::controls::dialog_title;
 use crate::controls::{ActionButton, ActionSize, ActionStyle};
-use crate::controls::{dialog_title, spinner};
 use crate::dialog_layout::{DialogFrame, dialog_surface, in_sheet};
+use crate::quick_loading::loading_line;
 use crate::server_client::ServerClient;
 use crate::shared_settings::SharedSection;
 
@@ -342,15 +343,8 @@ impl Render for AddFromGitHubDialog {
             }
             None if self.loading => h_flex()
                 .debug_selector(|| "github-skills-loading".into())
-                .gap_2()
                 .py_4()
-                .items_center()
-                .child(spinner(Color::Muted))
-                .child(
-                    Label::new("Reading the repository…")
-                        .size(LabelSize::Small)
-                        .color(Color::Muted),
-                )
+                .child(loading_line("Reading the repository…"))
                 .into_any_element(),
             None => div().into_any_element(),
         };

@@ -4,7 +4,7 @@
 use agentz_protocol::diff::DiffScope;
 use agentz_protocol::{CAPABILITY_THREAD_DIFF, Request, Response};
 use gpui::{AnyElement, App, Context, Focusable as _, Window, px};
-use ui::{CommonAnimationExt as _, Tooltip, prelude::*};
+use ui::{Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use super::{
@@ -15,6 +15,7 @@ use crate::ToggleDiff;
 use crate::agent_view::diff_stat;
 use crate::project_info::workspace_icon;
 use crate::project_store::BaseChanges;
+use crate::quick_loading::{loading_line, loading_ring};
 
 impl ThreadInspector {
     /// Asks what the checkout changed against its base, once and again after each turn.
@@ -265,20 +266,9 @@ impl ThreadInspector {
                 None => menu.child(crate::quick_loading::shown_once_slow(
                     "inspector-branches-loading",
                     "inspector-branches-loading",
-                    h_flex()
+                    div()
                         .px_1()
-                        .gap_1()
-                        .child(
-                            Icon::new(IconName::LoadCircle)
-                                .size(IconSize::XSmall)
-                                .color(Color::Muted)
-                                .with_rotate_animation(2),
-                        )
-                        .child(
-                            Label::new("Loading branches…")
-                                .size(LabelSize::Small)
-                                .color(Color::Muted),
-                        ),
+                        .child(loading_line("Loading branches…").in_panel()),
                 )),
                 Some(branches) => menu.child(
                     v_flex()
@@ -444,8 +434,11 @@ impl ThreadInspector {
                                 .min_w_0()
                                 .child(rows::row_label(branch, cx).truncate()),
                         )
-                        .when(is_busy && open, |row| row.child(spinner()))
-                        .child(chevron(open)),
+                        // A branch switch on its way, or a commit.
+                        .when(is_busy && open, |row| {
+                            row.child(loading_ring(IconSize::XSmall))
+                        })
+                        .child(rows::fold_chevron(open)),
                 )
                 .when(open, |block| block.child(self.render_branch_menu(cx)))
                 .children(self.render_outcome(InspectorMenu::Branches))
@@ -485,9 +478,9 @@ impl ThreadInspector {
                         .child(rows::row_icon(IconName::GitCommit))
                         .child(div().flex_1().child(rows::row_label("Commit", cx)))
                         .when(is_busy && open && self.pushing.is_none(), |row| {
-                            row.child(spinner())
+                            row.child(loading_ring(IconSize::XSmall))
                         })
-                        .child(chevron(open)),
+                        .child(rows::fold_chevron(open)),
                 )
                 .when(open, |block| block.child(self.render_commit_menu(cx)))
                 .children(self.render_outcome(InspectorMenu::Commit))
@@ -568,21 +561,4 @@ impl ThreadInspector {
                 .into_any_element(),
         )
     }
-}
-
-/// A row's chevron, up while its menu is open below it.
-fn chevron(open: bool) -> Icon {
-    rows::row_chevron(if open {
-        IconName::ChevronUp
-    } else {
-        IconName::ChevronDown
-    })
-}
-
-/// A branch switch or a commit on its way.
-fn spinner() -> impl IntoElement {
-    Icon::new(IconName::LoadCircle)
-        .size(IconSize::XSmall)
-        .color(Color::Muted)
-        .with_rotate_animation(2)
 }

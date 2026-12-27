@@ -18,8 +18,9 @@ use super::{
     SettingsPageEvent,
 };
 use crate::agent_login::{AgentLogin, LoginLayout, LoginStep};
-use crate::controls::{ActionButton, ActionSize, ActionStyle, dialog_title, spinner};
+use crate::controls::{ActionButton, ActionSize, ActionStyle, dialog_title};
 use crate::dialog_layout::{DialogFrame, dialog_surface, in_sheet, sheet_title};
+use crate::quick_loading::loading_line;
 use crate::usage_limits::render_limit_windows;
 
 /// An agent's account dialog: an account's whole card, opened from its line, or Add Account
@@ -374,13 +375,15 @@ impl SettingsPage {
                 .into_any_element()
         };
 
+        let loading = |words: String| {
+            div()
+                .py_4()
+                .child(loading_line(words).label_size(LabelSize::Default))
+                .into_any_element()
+        };
+
         let Some(id) = adding.account else {
-            let body = centered(vec![
-                spinner(Color::Muted),
-                Label::new(format!("Starting {agent_name}…"))
-                    .color(Color::Muted)
-                    .into_any_element(),
-            ]);
+            let body = loading(format!("Starting {agent_name}…"));
             return (adding_title, body, vec![cancel(ActionStyle::Ghost, cx)]);
         };
         if let Some(duplicate) = accounts
@@ -440,12 +443,7 @@ impl SettingsPage {
                         .into_any_element(),
                     None => div()
                         .debug_selector(|| "add-account-reading".into())
-                        .child(centered(vec![
-                            spinner(Color::Muted),
-                            Label::new("Reading the account…")
-                                .color(Color::Muted)
-                                .into_any_element(),
-                        ]))
+                        .child(loading("Reading the account…".into()))
                         .into_any_element(),
                 };
                 return (adding_title, body, vec![done(cx)]);
@@ -487,12 +485,7 @@ impl SettingsPage {
             .as_ref()
             .filter(|_| state.is_some_and(|state| state != AccountState::Connecting));
         let Some(login) = login else {
-            let body = centered(vec![
-                spinner(Color::Muted),
-                Label::new(format!("Starting {agent_name}…"))
-                    .color(Color::Muted)
-                    .into_any_element(),
-            ]);
+            let body = loading(format!("Starting {agent_name}…"));
             return (adding_title, body, vec![cancel(ActionStyle::Ghost, cx)]);
         };
         let step = login.read(cx).step(cx);

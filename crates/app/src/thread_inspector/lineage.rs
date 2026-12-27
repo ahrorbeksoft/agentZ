@@ -612,22 +612,3 @@ fn thread_state(status: Option<ThreadStatus>) -> LineageState {
         None => LineageState::Idle,
     }
 }
-
-/// t3code's `formatCompactElapsedSeconds`.
-pub(crate) fn compact_elapsed(seconds: u64) -> String {
-    let minutes = seconds / 60;
-    if seconds < 60 {
-        format!("{seconds}s")
-    } else if minutes < 60 {
-        format!("{minutes}m")
-    } else if minutes >= 600 {
-        format!("{}h", minutes / 60)
-    } else {
-        let tenths = minutes / 6;
-        if tenths.is_multiple_of(10) {
-            format!("{}h", tenths / 10)
-        } else {
-            format!("{}.{}h", tenths / 10, tenths % 10)
-        }
-    }
-}

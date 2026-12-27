@@ -30,7 +30,7 @@ use crate::controls::{
 };
 use crate::machines::MachineId;
 use crate::settings_page::rows::SettingsSelect as _;
-use crate::sidebar::format_relative_time;
+use crate::times::format_ago;
 use crate::usage_limits::{render_extra_usage, render_limit_resets};
 
 impl SettingsPage {
@@ -989,8 +989,5 @@ pub(super) fn render_check_entry(name: &'static str, is_current: bool) -> AnyEle
 
 /// When an account's limits were read: "read just now", "read 5m ago".
 pub(crate) fn read_ago(read_at: SystemTime, now: SystemTime) -> String {
-    match format_relative_time(read_at, now).as_str() {
-        "now" => "read just now".to_string(),
-        ago => format!("read {ago} ago"),
-    }
+    format!("read {}", format_ago(read_at, now))
 }

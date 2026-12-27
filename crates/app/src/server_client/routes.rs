@@ -8,12 +8,12 @@
 //! said it listens. What each did when last tried, and why it failed, shows in its routes.
 
 use std::collections::{HashMap, VecDeque};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use agentz_client::routes::{Route, RouteKind, ordered_by};
 use futures::channel::mpsc;
 use gpui::Context;
-use web_time::{Instant, SystemTime};
+use web_time::Instant;
 
 use super::network::{KeptToken, this_mac_name};
 use super::{ServerClient, Transport};
@@ -97,6 +97,8 @@ pub(super) struct RouteState {
     pub(super) in_use: Option<Route>,
     /// Has the connection try the higher routes now; `true` checks every route (Check Now).
     pub(super) probe_now: Option<mpsc::UnboundedSender<bool>>,
+    /// Check Now's tries are under way, on this connection.
+    pub(super) checking: bool,
     /// The kinds in the order they're tried: the machine's own, or every machine's.
     order: Vec<RouteKind>,
     /// The machine has an order of its own.
@@ -308,7 +310,7 @@ impl ServerClient {
     pub(super) fn note_route_change(&mut self, text: String, cx: &mut Context<Self>) {
         log::info!("{}: {text}", self.label);
         self.routes.changes.push_back(RouteChange {
-            at: SystemTime::now(),
+            at: crate::clock::now(),
             text,
         });
         while self.routes.changes.len() > KEPT_ROUTE_CHANGES {
@@ -567,7 +569,7 @@ impl ServerClient {
                 round_trip,
                 reason,
                 needs_pairing,
-                tried_at: SystemTime::now(),
+                tried_at: crate::clock::now(),
             },
         );
         cx.notify();
@@ -623,7 +625,7 @@ impl ServerClient {
                     round_trip,
                     reason: None,
                     needs_pairing: false,
-                    tried_at: SystemTime::now(),
+                    tried_at: crate::clock::now(),
                 },
             );
         }

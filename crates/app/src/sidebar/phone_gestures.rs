@@ -10,12 +10,13 @@ use gpui::{
 };
 use projects::Thread;
 use ui::prelude::*;
-use ui::{CommonAnimationExt as _, ContextMenu, rems_from_px};
+use ui::{ContextMenu, rems_from_px};
 
 use super::phone_home::PhoneRow;
 use super::snoozing::SnoozeItem;
 use super::{Sidebar, SidebarEvent};
 use crate::machines::ThreadKey;
+use crate::quick_loading::ask_again_icon;
 use crate::touch_pan::PanStep;
 
 pub(super) const ROW_SWIPE_SNAP: Duration = Duration::from_millis(150);
@@ -273,12 +274,6 @@ impl Sidebar {
         } else {
             "Pull to refresh".to_string()
         };
-        let mut icon = Icon::new(IconName::RotateCw)
-            .size(ui::IconSize::Custom(rems_from_px(14_f32)))
-            .color(Color::Muted);
-        if refreshing {
-            icon = icon.with_rotate_animation(2);
-        }
         Some(
             div()
                 .debug_selector(|| "phone-pull-band".into())
@@ -290,7 +285,7 @@ impl Sidebar {
                 .items_center()
                 .justify_center()
                 .gap_2()
-                .child(icon)
+                .child(ask_again_icon(IconSize::Small, refreshing))
                 .child(
                     Label::new(text)
                         .size(LabelSize::Custom(rems_from_px(13_f32)))

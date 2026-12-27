@@ -35,7 +35,7 @@ pub use row_parts::{
     ActionLabel, CallState, LabelPart, OwnPart, OwnResult, Sentence, Span, SpanStyle, Subject,
     SubjectStyle, ThreadLine, ThreadState,
 };
-pub use small_calls::{Reference, Referred, duration_words};
+pub use small_calls::{Reference, Referred};
 pub use titles::plain_label;
 use titles::{ProxiedMcpCall, catalog_tool_in_title, is_mcp_proxy_title, own_tool_in_title};
 

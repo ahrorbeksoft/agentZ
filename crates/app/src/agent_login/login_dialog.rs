@@ -10,7 +10,8 @@ use gpui::{
 use ui::prelude::*;
 
 use super::{AgentLogin, DIALOG_KEY_CONTEXT, LoginLayout, LoginStep};
-use crate::controls::{ActionButton, ActionStyle, dialog_frame, dialog_title, spinner};
+use crate::controls::{ActionButton, ActionStyle, dialog_frame, dialog_title};
+use crate::quick_loading::loading_line;
 use crate::settings_page::{ADD_ACCOUNT_DIALOG_WIDTH, logged_in_title};
 use crate::thread_entity::AgentThread;
 
@@ -126,12 +127,13 @@ impl LoginDialog {
                 (body, vec![done])
             }
             ConnectionStatus::Connecting => {
-                let body = centered(vec![
-                    spinner(Color::Muted),
-                    Label::new(format!("Starting {agent_name}…"))
-                        .color(Color::Muted)
-                        .into_any_element(),
-                ]);
+                let body = div()
+                    .py_4()
+                    .child(
+                        loading_line(format!("Starting {agent_name}…"))
+                            .label_size(LabelSize::Default),
+                    )
+                    .into_any_element();
                 (body, vec![cancel(ActionStyle::Ghost, cx)])
             }
             ConnectionStatus::Failed(error) => {

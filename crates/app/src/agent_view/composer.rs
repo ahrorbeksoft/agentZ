@@ -2,20 +2,16 @@
 //! who answers and the mode at the left, the mic and Send at the right), the strip of chips
 //! under it, and switching the thread's agent.
 
-use std::time::Duration;
-
 use agentz_protocol::accounts::AccountChoice;
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::thread::ConnectionStatus;
-use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, Context, ExternalPaths, Focusable, Window,
-    pulsating_between,
-};
-use ui::{ButtonLike, LOOPING_ANIMATION_FPS, Tooltip, prelude::*};
+use gpui::{AnyElement, App, Context, ExternalPaths, Focusable, Window};
+use ui::{ButtonLike, Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use crate::controls::AgentIcon;
 use crate::machines::Machines;
+use crate::quick_loading::loading_line;
 use crate::thread_place::render_place;
 
 use super::composer_notices::ComposerNotice;
@@ -402,19 +398,7 @@ impl AgentView {
                     h_flex()
                         .h(px(22.))
                         .px_1p5()
-                        .child(
-                            Label::new(status.clone())
-                                .size(LabelSize::Small)
-                                .color(Color::Muted)
-                                .with_animation(
-                                    "new-thread-replacing",
-                                    Animation::new(Duration::from_secs(2))
-                                        .repeat()
-                                        .with_max_fps(LOOPING_ANIMATION_FPS)
-                                        .with_easing(pulsating_between(0.4, 0.8)),
-                                    |label, delta| label.alpha(delta),
-                                ),
-                        )
+                        .child(loading_line(status.clone()))
                         .into_any_element(),
                 ),
                 None => {

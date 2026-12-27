@@ -19,8 +19,11 @@ use text_input::TextInput;
 use ui::{CopyButton, Tooltip, prelude::*};
 
 use crate::agent_login::login_elicitation;
-use crate::controls::{ActionButton, ActionStyle, CONTROL_TEXT_SIZE, key_hint, link_host, spinner};
+use crate::controls::{
+    ActionButton, ActionStyle, CONTROL_TEXT_SIZE, fold_arrow, key_hint, link_host,
+};
 use crate::form_fields::{FocusNextField, FocusPreviousField};
+use crate::quick_loading::loading_line;
 use crate::thread_entity::AgentThread;
 use fields::one_line;
 use form::{Field, FormState, property_description};
@@ -385,15 +388,7 @@ impl ElicitationCard {
                             .size(LabelSize::Small)
                             .color(Color::Muted),
                         )
-                        .child(
-                            Icon::new(if shows_address {
-                                IconName::ChevronUp
-                            } else {
-                                IconName::ChevronDown
-                            })
-                            .size(IconSize::XSmall)
-                            .color(Color::Muted),
-                        ),
+                        .child(fold_arrow(shows_address)),
                 ),
             )
             .when(shows_address, |this| {
@@ -483,15 +478,10 @@ impl ElicitationCard {
         if self.elicitation.opened {
             return footer
                 .child(
-                    h_flex()
+                    div()
                         .flex_1()
-                        .gap_1p5()
-                        .child(spinner(Color::Muted))
-                        .child(
-                            Label::new("Waiting for you to finish in your browser")
-                                .size(LabelSize::Small)
-                                .color(Color::Muted),
-                        ),
+                        .min_w_0()
+                        .child(loading_line("Waiting for you to finish in your browser…")),
                 )
                 .child(
                     ActionButton::new(("elicitation-open", id), "Open Again")

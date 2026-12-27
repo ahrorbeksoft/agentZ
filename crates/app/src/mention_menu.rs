@@ -16,6 +16,7 @@ use util::ResultExt as _;
 use crate::artifacts_list::artifact_icon;
 use crate::machines::MachineId;
 use crate::project_info::render_project_icon;
+use crate::quick_loading::{loading_line, shown_once_slow};
 use search_folding::{fold_search_text, fuzzy_match};
 
 /// About Zed's completion menu at its tallest, 12 rows; a longer list scrolls.
@@ -510,13 +511,14 @@ pub(crate) fn render_mention_menu(
         );
     }
     if matches.is_empty() {
-        let message =
-            |words: &'static str| Label::new(words).size(LabelSize::Small).color(Color::Muted);
         let message = if loading_files {
             let selector = "mention-menu-loading";
-            crate::quick_loading::shown_once_slow(selector, selector, message("Looking for files…"))
+            shown_once_slow(selector, selector, loading_line("Looking for files…"))
         } else {
-            message("Nothing matches").into_any_element()
+            Label::new("Nothing matches")
+                .size(LabelSize::Small)
+                .color(Color::Muted)
+                .into_any_element()
         };
         items.push(div().px_2().py_1().child(message).into_any_element());
     }

@@ -12,15 +12,17 @@ use gpui::{AnyElement, App, ClickEvent, Context, HighlightStyle, StyledText};
 use projects::ThreadId;
 use ui::{Tooltip, prelude::*};
 
+use crate::controls::stop_icon_button;
 use crate::sidebar::{SUBTHREADS_INITIAL_COUNT, SUBTHREADS_PAGE_COUNT};
 use crate::subthread_rows::{result_line, thread_agent_icon, wants_other_place};
 use crate::subthread_state::{
     RowWord, SubthreadMark, SubthreadState, render_state_counts, state_time,
 };
+use crate::times::format_duration;
 use crate::tool_calls::{self, LabelPart};
 
 use super::AgentView;
-use super::format::{diff_stat, format_duration, one_line};
+use super::format::{diff_stat, one_line};
 use super::subthread_requests::requested_call;
 use super::thread_panel::ChangeStat;
 use super::tool_call::{command_text, is_plan};
@@ -309,10 +311,7 @@ impl AgentView {
             title: thread.title.clone().into(),
             logo: thread_agent_icon(thread, cx),
             is_agents_own,
-            word: state.row_word(
-                state.words(thread),
-                state_time(state, thread).map(format_duration),
-            ),
+            word: state.row_word(state.words(thread), state_time(state, thread)),
             // The agent's own subagents change files in its thread, which counts them.
             changes: self
                 .subthread_changes
@@ -421,9 +420,7 @@ impl AgentView {
             div()
                 .debug_selector(move || format!("subthread-batch-stop-{id}"))
                 .child(
-                    IconButton::new(("subthread-batch-stop", id), IconName::Stop)
-                        .icon_size(IconSize::Small)
-                        .icon_color(Color::Error)
+                    stop_icon_button(("subthread-batch-stop", id), false)
                         .tooltip(Tooltip::text(format!("Stop {kind}")))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             // The row behind it opens it on a click.

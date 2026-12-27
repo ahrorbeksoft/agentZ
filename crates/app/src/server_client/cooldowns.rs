@@ -397,7 +397,7 @@ mod tests {
         assert!(!cooling(&client, cx));
 
         cool(&client, cx);
-        client.update(cx, |client, _| client.check_routes());
+        client.update(cx, |client, cx| client.check_routes(cx));
         assert!(!cooling(&client, cx));
 
         cool(&client, cx);

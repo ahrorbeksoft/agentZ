@@ -23,6 +23,7 @@ use crate::discovery::FoundMachine;
 use crate::form_fields::{self, FocusNextField, FocusPreviousField};
 use crate::machines::Machines;
 use crate::pairing;
+use crate::quick_loading::loading_line;
 
 const KEY_CONTEXT: &str = "PairModal";
 
@@ -303,13 +304,20 @@ impl Render for PairModal {
         let sheet = in_sheet(window);
         let can_submit = !address.is_empty() && !code.is_empty() && !is_pairing;
         let submit_label = "Pair";
-        let (note, note_color): (SharedString, Color) = match &self.error {
-            Some(error) => (error.clone(), Color::Error),
-            None if is_pairing => (format!("Pairing with {address}…").into(), Color::Muted),
-            None => (
-                "Run agentz-server pair there, or open its Settings \u{203a} Sharing.".into(),
-                Color::Muted,
-            ),
+        let note = match &self.error {
+            Some(error) => Label::new(error.clone())
+                .size(LabelSize::Small)
+                .color(Color::Error)
+                .into_any_element(),
+            None if is_pairing => {
+                loading_line(format!("Pairing with {address}…")).into_any_element()
+            }
+            None => {
+                Label::new("Run agentz-server pair there, or open its Settings \u{203a} Sharing.")
+                    .size(LabelSize::Small)
+                    .color(Color::Muted)
+                    .into_any_element()
+            }
         };
         let fields = v_flex()
             .px_4()
@@ -375,11 +383,7 @@ impl Render for PairModal {
                             .min_h_0()
                             .overflow_y_scroll()
                             .child(fields)
-                            .child(
-                                div().px_4().pb_4().child(
-                                    Label::new(note).size(LabelSize::Small).color(note_color),
-                                ),
-                            ),
+                            .child(div().px_4().pb_4().child(note)),
                     )
                 } else {
                     root.child(
@@ -404,11 +408,7 @@ impl Render for PairModal {
                             .gap_2()
                             .border_t_1()
                             .border_color(divider)
-                            .child(
-                                div().flex_1().min_w_0().child(
-                                    Label::new(note).size(LabelSize::Small).color(note_color),
-                                ),
-                            )
+                            .child(div().flex_1().min_w_0().child(note))
                             .child(
                                 Button::new("pair-modal-cancel", "Cancel")
                                     .style(ButtonStyle::Subtle)

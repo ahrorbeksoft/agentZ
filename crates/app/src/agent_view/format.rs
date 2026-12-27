@@ -1,7 +1,5 @@
-//! Small text formats shared across the view: durations, times of day, token counts and diff
-//! stats.
-
-use std::time::{Duration, SystemTime};
+//! Small text formats shared across the view: token counts and diff stats. Times are
+//! [`crate::times`]'s.
 
 use gpui::App;
 use ui::prelude::*;
@@ -31,69 +29,6 @@ pub(crate) fn humanize_token_count(count: u64) -> String {
                 _ => format!("{millions}.{hundred_thousands}M"),
             }
         }
-    }
-}
-
-/// t3code's durations: "45s", "1m 12s", "1h 3m".
-/// A finished turn's length, as t3code words it: milliseconds under a second,
-/// tenths under ten seconds, then whole units ("1h 3m", "2m 5s").
-pub(super) fn format_duration(duration: Duration) -> String {
-    let milliseconds = duration.as_millis();
-    if milliseconds < 1_000 {
-        return format!("{}ms", milliseconds.max(1));
-    }
-    if milliseconds < 10_000 {
-        let tenths = (milliseconds + 50) / 100;
-        return if tenths >= 100 {
-            "10s".to_string()
-        } else {
-            format!("{}.{}s", tenths / 10, tenths % 10)
-        };
-    }
-    let seconds = (milliseconds + 500) / 1_000;
-    if seconds < 60 {
-        return format!("{seconds}s");
-    }
-    let mut parts = Vec::new();
-    if seconds >= 3_600 {
-        parts.push(format!("{}h", seconds / 3_600));
-    }
-    if seconds % 3_600 >= 60 {
-        parts.push(format!("{}m", (seconds % 3_600) / 60));
-    }
-    if !seconds.is_multiple_of(60) {
-        parts.push(format!("{}s", seconds % 60));
-    }
-    parts.join(" ")
-}
-
-/// A message's time as t3code shows it: the time today, "yesterday at" it, or the date
-/// before it.
-pub(super) fn day_aware_time(time: SystemTime, now: SystemTime) -> String {
-    use chrono::Datelike as _;
-    let time = chrono::DateTime::<chrono::Local>::from(time);
-    let now = chrono::DateTime::<chrono::Local>::from(now);
-    let clock = time.format("%H:%M");
-    let days_ago = (now.date_naive() - time.date_naive()).num_days();
-    if days_ago <= 0 {
-        clock.to_string()
-    } else if days_ago == 1 {
-        format!("yesterday at {clock}")
-    } else if time.year() == now.year() {
-        format!("{} {clock}", time.format("%-m/%-d"))
-    } else {
-        format!("{} {clock}", time.format("%-m/%-d/%Y"))
-    }
-}
-
-/// The running timer counts whole seconds, so it doesn't flicker through tenths.
-/// How a background task's kind reads: Claude Agent's "shell" as "Shell".
-pub(crate) fn format_elapsed(duration: Duration) -> String {
-    let seconds = duration.as_secs();
-    if seconds < 60 {
-        format!("{seconds}s")
-    } else {
-        format_duration(Duration::from_secs(seconds))
     }
 }
 

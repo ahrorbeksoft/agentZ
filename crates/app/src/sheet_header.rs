@@ -10,8 +10,8 @@ use std::rc::Rc;
 use gpui::{AnyElement, App, FontWeight, KeyBinding, Window, actions};
 use serde::{Deserialize, Serialize};
 use ui::{
-    ButtonLike, CommonAnimationExt as _, ContextMenu, DropdownMenu, DropdownStyle,
-    ToggleButtonGroup, ToggleButtonGroupStyle, ToggleButtonSimple, Tooltip, prelude::*,
+    ContextMenu, DropdownMenu, DropdownStyle, ToggleButtonGroup, ToggleButtonGroupStyle,
+    ToggleButtonSimple, Tooltip, prelude::*,
 };
 
 use crate::app_settings::AppSettingsStore;
@@ -355,40 +355,6 @@ pub(crate) fn render_sheet_header(
     .rounded_t(SETTINGS_CORNER_RADIUS - px(1.))
     .bg(cx.theme().colors().panel_background)
     .into_any_element()
-}
-
-/// t3code's Refresh: ↻, spinning while what it asked for comes in. A 22 px button, Zed's
-/// default icon button, with the 14 px icon (`design/usage-3` topic 3 B).
-pub(crate) fn render_refresh_button(
-    id: impl Into<SharedString>,
-    tooltip: impl Into<SharedString>,
-    refreshing: bool,
-    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
-) -> AnyElement {
-    let icon = Icon::new(IconName::RotateCw)
-        .size(IconSize::Small)
-        .color(Color::Muted);
-    let id = id.into();
-    div()
-        .debug_selector({
-            let id = id.clone();
-            move || id.to_string()
-        })
-        .flex_none()
-        .child(
-            ButtonLike::new(id)
-                .size(ButtonSize::Default)
-                .width(ButtonSize::Default.rems())
-                .disabled(refreshing)
-                .child(if refreshing {
-                    icon.with_rotate_animation(2).into_any_element()
-                } else {
-                    icon.into_any_element()
-                })
-                .tooltip(Tooltip::text(tooltip.into()))
-                .on_click(on_click),
-        )
-        .into_any_element()
 }
 
 /// How a machine's server is reached, for the menu and the status line.

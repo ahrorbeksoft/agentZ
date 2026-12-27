@@ -19,7 +19,7 @@ use crate::mention_menu::Mention;
 use crate::model_picker::model_and_effort;
 use crate::server_client::MachineStatus;
 use crate::settings_page::account_entry;
-use crate::snooze;
+use crate::times::format_moment;
 
 use super::composer_notices::{ComposerNotice, composer_place_bar, notice_button};
 use super::failed_turns::retry_label;
@@ -83,7 +83,7 @@ impl AgentView {
             ComposerNotice::new(
                 "snooze-notice",
                 Severity::Info,
-                format!("Snoozed until {}", snooze::wake_time(until, now)),
+                format!("Snoozed until {}", format_moment(until, now)),
             )
             .description("It comes back to the list then. Sending a message wakes it now.")
             .button(

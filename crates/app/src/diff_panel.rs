@@ -17,7 +17,7 @@ use projects::ThreadId;
 use ui::prelude::*;
 
 use crate::open_in_editor::Choices;
-use crate::quick_loading::shown_once_slow;
+use crate::quick_loading::{loading_line, shown_once_slow};
 use crate::server_client::ServerClient;
 
 mod actions;
@@ -419,7 +419,7 @@ impl Render for DiffPanel {
             (Some(notice), None) if self.error.is_none() => centered(shown_once_slow(
                 "diff-loading",
                 "diff-loading",
-                Label::new(notice).color(Color::Muted),
+                loading_line(notice).label_size(LabelSize::Default),
             )),
             (notice, _) => centered(Label::new(notice.unwrap_or_default()).color(Color::Muted)),
         };

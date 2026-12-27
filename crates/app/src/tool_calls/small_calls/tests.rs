@@ -140,7 +140,7 @@ fn a_watcher_says_until_when_it_watches() {
     watch.status = acp::ToolCallStatus::Failed;
     let started = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
     watch.started_at = Some(started);
-    let until = time_words(started + Duration::from_secs(30 * 60));
+    let until = format_moment(started + Duration::from_secs(30 * 60), crate::clock::now());
     let (words, _, facts) = told(&watch, &Referred::default());
     assert_eq!(words, format!("Watching the CI run · until {until}"));
     assert_eq!(

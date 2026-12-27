@@ -14,14 +14,15 @@ use agentz_protocol::Request;
 use agentz_protocol::accounts::{AccountId, AgentAccounts, LimitWindow};
 use agentz_protocol::agents::AgentId;
 use gpui::{AnyElement, App, Context, FontWeight, Pixels, Subscription, Task};
-use ui::{CommonAnimationExt as _, Tooltip, prelude::*};
+use ui::{Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use crate::agent_icons::agent_logo_or;
 use crate::model_picker::{current_choice_name, model_and_effort, session_start_options};
+use crate::quick_loading::loading_ring;
 use crate::settings_page::{AccountEntry, account_entry, render_entry_avatar};
-use crate::sidebar::format_relative_time;
 use crate::thread_inspector::{METER_ROW_HEIGHT, rows};
+use crate::times::{format_ago, format_relative_time};
 use crate::usage_limits::model_limits::{
     ModelLimits, ModelRef, model_limits, pool_index, pool_short_name, pools,
 };
@@ -199,14 +200,10 @@ impl AgentView {
             UsageState::Note(UsageNote::NotReported)
         };
         let multi_account = accounts.listed().len() > 1;
-        let stale = read
-            .as_ref()
-            .map(|read| read.read_at)
-            .filter(|read_at| {
-                now.duration_since(*read_at)
-                    .is_ok_and(|age| age > STALE_READ)
-            })
-            .map(|read_at| format_relative_time(read_at, now));
+        let stale = read.as_ref().map(|read| read.read_at).filter(|read_at| {
+            now.duration_since(*read_at)
+                .is_ok_and(|age| age > STALE_READ)
+        });
         let pool = match &state {
             UsageState::Windows(limits) => limits
                 .pool
@@ -254,7 +251,7 @@ fn render_heading(
     agent_id: &AgentId,
     entry: &AccountEntry,
     multi_account: bool,
-    stale: Option<String>,
+    stale: Option<SystemTime>,
     pool: Option<AnyElement>,
     reading: bool,
     cx: &App,
@@ -293,8 +290,9 @@ fn render_heading(
                     cx,
                 )),
         )
-        .children(stale.map(|age| {
-            let tooltip = format!("Read {age} ago");
+        .children(stale.map(|read_at| {
+            let now = crate::clock::now();
+            let tooltip = format!("Read {}", format_ago(read_at, now));
             h_flex()
                 .id("panel-usage-stale")
                 .debug_selector(|| "panel-usage-stale".into())
@@ -306,7 +304,7 @@ fn render_heading(
                         .color(Color::Placeholder),
                 )
                 .child(
-                    Label::new(age)
+                    Label::new(format_relative_time(read_at, now))
                         .size(LabelSize::Custom(rems_from_px(EXTRAS_TEXT)))
                         .color(Color::Placeholder)
                         .single_line(),
@@ -319,12 +317,7 @@ fn render_heading(
                 div()
                     .debug_selector(|| "panel-usage-spinner".into())
                     .flex_none()
-                    .child(
-                        Icon::new(IconName::LoadCircle)
-                            .size(IconSize::XSmall)
-                            .color(Color::Muted)
-                            .with_rotate_animation(2),
-                    ),
+                    .child(loading_ring(IconSize::XSmall)),
             )
         })
         .into_any_element()

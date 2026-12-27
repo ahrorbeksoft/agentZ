@@ -14,6 +14,7 @@ use crate::project_store::{ProjectStore, ThreadStatus};
 use crate::sidebar::status_color;
 use crate::status_marks::CornerMark;
 use crate::subthread_rows::subthread_ran;
+use crate::times::{format_duration, format_elapsed};
 
 /// How a subthread stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -152,9 +153,9 @@ fn works_again(store: &ProjectStore, thread: &projects::Thread) -> bool {
     )
 }
 
-/// How long a subthread has worked, or worked in all. None for an ended one that works again,
-/// whose time is its first task's.
-pub(crate) fn state_time(state: SubthreadState, thread: &projects::Thread) -> Option<Duration> {
+/// How long a subthread has worked, "1h 12m", or worked in all, "8.4s". None for an ended one
+/// that works again, whose time is its first task's.
+pub(crate) fn state_time(state: SubthreadState, thread: &projects::Thread) -> Option<String> {
     let ended = thread
         .task
         .as_ref()
@@ -162,7 +163,12 @@ pub(crate) fn state_time(state: SubthreadState, thread: &projects::Thread) -> Op
     if ended && !state.has_ended() {
         return None;
     }
-    subthread_ran(thread, crate::clock::now())
+    let ran = subthread_ran(thread, crate::clock::now())?;
+    Some(if state.has_ended() {
+        format_duration(ran)
+    } else {
+        format_elapsed(ran)
+    })
 }
 
 /// The agent's logo with its state's mark at the corner.

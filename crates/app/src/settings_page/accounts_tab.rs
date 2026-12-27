@@ -6,7 +6,7 @@ use agentz_protocol::accounts::{AccountChange, AccountId, AccountSupport, AgentA
 use agentz_protocol::thread::{AuthStatus, ConnectionStatus};
 use gpui::{AnyElement, App, Context, Focusable, Window};
 use text_input::TextInput;
-use ui::{Tooltip, prelude::*};
+use ui::prelude::*;
 use util::ResultExt as _;
 
 use super::account_dialog::{CardPlace, DialogContent};
@@ -17,13 +17,14 @@ use super::account_entries::{
 use super::account_pause::{PAUSED_OPACITY, paused_tag, render_paused_cells};
 use super::account_sync;
 use super::agent_panel::{AccountRename, AccountState};
-use super::rows::{ContentRow, render_section_title, render_status_row};
+use super::rows::{ContentRow, render_loading_row, render_section_title, render_status_row};
 use super::{
     ACCOUNT_SPACING, AVATAR_SIZE, LINE_AVATAR_SIZE, SECTION_SPACING, SettingsPage,
     SettingsPageEvent, USAGE_COLUMN_GAP, USAGE_COLUMN_WIDTH,
 };
 use crate::confirm_dialog::ConfirmRequest;
-use crate::controls::{ActionButton, ActionStyle, account_badge, avatar, spinner, status_dot};
+use crate::controls::{ActionButton, ActionStyle, account_badge, avatar, status_dot};
+use crate::quick_loading::ask_again_button;
 use crate::usage_limits::render_limit_cell;
 
 impl SettingsPage {
@@ -58,31 +59,29 @@ impl SettingsPage {
             .agent_settings(&panel.agent_id.0)
             .login_method;
         let machine = self.machines.read(cx).label(self.agents_machine, cx);
-        let check_again = IconButton::new("account-check", IconName::RotateCw)
-            .icon_size(IconSize::Small)
-            .icon_color(Color::Muted)
-            .tooltip(Tooltip::text("Check Again"))
-            .on_click(cx.listener(|this, _, _, cx| {
+        // Checking shows its own line in the card's place.
+        let check_again = ask_again_button(
+            "account-check",
+            "Check Again",
+            false,
+            cx.listener(|this, _, _, cx| {
                 if let Some(panel) = this.agent_panel_mut() {
                     panel
                         .external
                         .connection
                         .update(cx, |connection, cx| connection.check_login(cx));
                 }
-            }))
-            .into_any_element();
+            }),
+        );
 
         let mut rows: Vec<AnyElement> = Vec::new();
         let mut shows_login = false;
         // Agents that report no account show the method as the card's title.
         let mut title_shows_method = false;
         match state {
-            AccountState::Connecting => rows.push(render_status_row(
-                spinner(Color::Muted),
-                format!("Checking whether {agent_name} is logged in…").into(),
-                None,
-                Vec::new(),
-            )),
+            AccountState::Connecting => rows.push(render_loading_row(format!(
+                "Checking whether {agent_name} is logged in…"
+            ))),
             AccountState::Failed => rows.push(render_status_row(
                 status_dot(status_colors.error).into_any_element(),
                 format!("Couldn't start {agent_name}").into(),

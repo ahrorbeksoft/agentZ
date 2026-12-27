@@ -11,6 +11,7 @@ use util::ResultExt as _;
 
 use super::search::{is_kept, searchable, searched_section, section_rows, wrap_section};
 use super::{CONTENT_WIDTH, SECTION_SPACING, SettingsPage};
+use crate::quick_loading::loading_line;
 
 /// Zed's Reset to Default: puts a setting back, offered while it differs from its default.
 pub(super) type ResetToDefault = Box<dyn Fn(&mut Window, &mut App)>;
@@ -27,7 +28,16 @@ pub(super) fn on_page(
     }
 }
 
-/// The account card's first row: a status dot or spinner, what it means and why, and what to
+/// A row, or a page's place, while what it lists loads.
+pub(super) fn render_loading_row(words: impl Into<SharedString>) -> AnyElement {
+    div()
+        .px_4()
+        .py_3()
+        .child(loading_line(words).label_size(LabelSize::Default))
+        .into_any_element()
+}
+
+/// The account card's first row: a status dot, what it means and why, and what to
 /// do about it.
 pub(super) fn render_status_row(
     indicator: AnyElement,

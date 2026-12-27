@@ -276,13 +276,13 @@ agentZ's own crates. Everything else in `crates/` is copied from Zed at the same
 The copies match Zed (synced from Zed's `278361180c` of December 7, 2026, with `gpui_ios` and
 `gpui_d3d11` copied only because `gpui_platform` and `gpui_windows` name them) except here.
 `ui`'s looping animations that render again on every redraw (the pulses of `ThreadItem` and
-`AiSettingItem`) and the app's own (the shimmer, the pulses in `agent_view/`) redraw at
+`AiSettingItem`) and the app's own (the shimmer) redraw at
 `LOOPING_ANIMATION_FPS` (15) rather than on every frame: no view is cached, so each redraw renders
 every view again, and at 60 a second a running turn kept the main thread at 35-45% of a core.
 Caching the sidebar wouldn't help while a turn runs: a view that animates marks its ancestors
 dirty. Any new looping animation needs `with_max_fps(LOOPING_ANIMATION_FPS)`. Spinners need none
 of it: Zed's `with_rotate_animation` turns an icon with a timed transformation the window applies
-as it presents the last frame again, with no render (`controls::tests`), and `SpinnerLabel` and
+as it presents the last frame again, with no render (`quick_loading::tests`), and `SpinnerLabel` and
 `LoadingLabel` render only when their glyph or dots change.
 `gpui_apple`'s `MetalRenderer` fetches drawables on a helper thread (`drawable_provider.rs`) on
 macOS, and the macOS window draws again on the next frame when no drawable was ready
@@ -509,7 +509,7 @@ for the server's designated requirement, so it survives updates as the app's doe
   the release ("agentZ 0.5.1 is out. Runs from target/debug, so it doesn't update itself."),
   nothing more, as does a bundle built here, even in `/Applications` ("This is a local build,
   so it doesn't update itself."). A check that fails only logs, unless it was asked for. Settings › General ›
-  Updates shows "agentZ 0.5.0" with how it stands ("Up to date · checked 2 minutes ago",
+  Updates shows "agentZ 0.5.0" with how it stands ("Up to date · checked 2m ago",
   "Downloading agentZ 0.5.1… 42%") and Check Now; the agentZ menu has Check for Updates…,
   which answers in the title bar as Zed's does ("Checking for agentZ Updates…", the download's
   progress, or "Up to Date" for 4 seconds). On Windows the download is the setup, run as
@@ -1256,7 +1256,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   (hidden once it's snoozed) snooze an agent thread in the list (`Request::SnoozeThread`),
   never while it waits for an approval or an answer (`ProjectStore::can_snooze_thread`). The
   menu has t3code's presets, each with its time: In 1 hour, In 3 hours, This evening (18:00,
-  while that's over an hour away), Tomorrow (9:00) and Next week (Monday 9:00, unless that's
+  while that's over an hour away), Tomorrow (09:00) and Next week (Mon 09:00, unless that's
   tomorrow), after "Until the limit resets" while the thread's account has a limit used up,
   then Custom…, a dialog for an amount of minutes, hours or days, for one thread or the
   selected cards (`CustomSnoozeModal`, one of
@@ -1272,7 +1272,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   it's opened or the mark is clicked. The app's store wakes the soonest at its time
   (`ProjectStore::schedule_wake`). Sending a message, pinning or archiving wakes it on the
   server. Opened, a snoozed thread has a notice over its composer, "Snoozed until Wed
-  9:00", with Wake Now. Auto-archive counts a snooze as activity until it ends, and waking one
+  09:00", with Wake Now. Auto-archive counts a snooze as activity until it ends, and waking one
   by hand too (`Thread::woke_at`).- **Draft rows** (`sidebar/thread_card.rs`, `sidebar/thread_list.rs`, `Machines::typed_drafts`; t3code's `SidebarDraftBlock`): drafts
   (below, under Agent threads) aren't cards. One with text typed in it is a row above the cards,
   newest first, with its project, a gray "Draft" badge at the end of that line
@@ -1367,7 +1367,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   Each agent is one unified elevated card (`rows.rs`): its header holds the agent icon, name,
   account count, pooled remaining percentages (pooled with full pool qualifiers via
   `pool.rs` and `windows_with_pool_labels`), and the agent's own ↻ (a 22 px button with the
-  14 px icon, `sheet_header::render_refresh_button`, its tooltip "Refresh Claude Agent's
+  14 px icon, `quick_loading::ask_again_button`, its tooltip "Refresh Claude Agent's
   usage · read 2m ago" with its accounts' least recent read), which reads its accounts
   again on every machine that's in and spins until they come in (`UsageView::refresh`, the
   user's word of December 12, 2026, in place of one ↻ for the whole sheet). Underneath sit
@@ -1906,7 +1906,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   rows biggest first: Chats (one line each: the chat or archive icon, title, size, last used),
   Threads by project (a row per project, with Workspaces threads under Workspaces, opening to
   its five biggest threads, then Show more), Worktrees and pastures (the branch, then "shop ·
-  Worktree · Its thread finished 3 hours ago": working, finished, archived, deleted, "No thread
+  Worktree · Its thread finished 3h ago": working, finished, archived, deleted, "No thread
   uses this worktree", or the changes that keep it), Agents (each installed agent's size,
   uninstalled on the Agents page, and the registry's cache) and Node.js and logs (downloaded
   Node.js and the server's log). A thread's size counts its subthreads' conversations, images,
@@ -1963,7 +1963,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   folder is missing, when two threads
   use it ("Shared by 2 threads"), or while a thread there works or is open or a terminal is in it, checked
   again just before it's removed. The merged and unchanged rules fetch the default branch once
-  a project. Under the rules, "Last run 2 hours ago. 2.0 GB recovered." and a fold, "Last run:
+  a project. Under the rules, "Last run 2h ago. 2.0 GB recovered." and a fold, "Last run:
   2 removed, 2 kept", list each workspace looked at with its thread, the reason ("Archived for
   9 days", "Has uncommitted changes (3 files)"), Removed, Kept or Failed (in red) and its size,
   50 at most, then "N more results.". A removed workspace stays its project's with the commit
@@ -2424,7 +2424,13 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   `who_answers::shown_options`), so none flashes the agent's own. "Loading…" shows only for a
   thread that takes a moment to open (`layout.rs`), as do the panel's, the menus'
   and Settings' own loading words and the Changes skeleton
-  (`quick_loading::shown_once_slow`, after `LOADING_SHOWS_AFTER`). A thread whose agent works
+  (`quick_loading::shown_once_slow`, after `LOADING_SHOWS_AFTER`). What loads looks the same
+  everywhere (`design/consistency`, topic 9; `quick_loading.rs`): an open ring that turns,
+  gray, 14 px or 12 in a row of the agent panel, before gray words that end in …
+  (`loading_line`, or `loading_ring` alone over a picture). What asks again (Refresh, Retry,
+  Reconnect, Check, Fetch, Restart) has ↻, which turns while its own request runs
+  (`ask_again_button`, and `ask_again_icon` in a button with words); the two arrows are Sync
+  from Project's only. A thread whose agent works
   is drawn at work, with Stop, while its conversation is on its way
   (`AgentView::is_opening_at_work`), not idle or as a new thread.
 - **Long threads** (`agent_view/entries.rs`, `agent_view/conversation.rs`, `thread_entity.rs`; Zed's thread list): the conversation is
@@ -3188,8 +3194,9 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   command's `\`-newline continuations too); a spinner while it runs, "Failed" when it fails
   (marks at its end, icons with their words on hover: a red ✕ with the exit code when it
   failed, a warning for grep's or diff's code 1, Stop when the turn's stop cut it off, a
-  slash when a command printed nothing; "Denied", dim, when the user said no to it), a
-  chevron on hover only when there's something to open. Every row starts closed and a click
+  slash when a command printed nothing; "Denied", dim, when the user said no to it), an
+  arrow on hover only when there's something to open (`render_row_arrow`; a folded run, its
+  live line and a thought have it too). Every row starts closed and a click
   opens a block under it, at its words (`design/tool-calls-4`, card C), up to 24 rems tall;
   long lines stay on one line and scroll sideways. Right-click opens the row's menu: Copy
   Command, and What the Agent Sent, which shows the ACP messages the agent sent of the call
@@ -3228,7 +3235,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   show, "Thinking" with the brain ends the turn
   (`render_thinking_row`, also "Starting Claude Agent…" and "Waiting on 2 subthreads"). Once
   the turn ends, everything before its last message folds under "Worked for 7m 0s ›" ("You
-  stopped after 1m 12s", `format_work_duration`; turns from before they were recorded say what
+  stopped after 1m 12s", `times::format_duration`; turns from before they were recorded say what
   they did), ruled off from the reply, with the turn's start time on hover; opened, it shows
   the turn's messages and runs in order. Without a reply, the last run stays where the reply
   would be and only the work before it folds; with nothing before it, the head is a plain
@@ -3274,7 +3281,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   Zed's docks (`design/theme-colors` topic 1), under a header in the top bar's
   `title_bar_background` (the user's ask of December 10, 2026), and its tool cards as Zed's: the border, the
   editor color inside, headers unfilled (topic 6). The
-  user's message is a bubble on the right with its time ("09:07", "yesterday at
+  user's message is a bubble on the right with its time ("09:07", "Sat
   23:30"), Edit from Here (below) and Copy on hover. On a dark theme the bubble is the sidebar's selected row
   (`ghost_element_selected`) made solid over the thread (`user_message_background`), as t3code's
   sent messages since #25323: a t3code palette's `sidebarRowActive`, a Zed theme's text at 11%.
@@ -3665,7 +3672,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   measures its line); it unfolds the rows under the line, in the conversation, and becomes
   Hide. They hang off t3code's spine under a Commands label (Tasks when not all are
   commands), each a spinner, the name, "Shell · Waiting · 1m 12s" under it ("Waiting" for
-  those that hold) and its own Stop (`render_background_task_rows`). The next work after the
+  those that hold) and its own Stop, which says "Stopping…" while the time goes on
+  (`render_background_task_rows`). The next work after the
   line goes starts folded. Subagents show on
   their cards instead. Anything listed
   keeps the agent from being stopped as idle. *Stop on a task that waits*
@@ -4768,7 +4776,23 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   `waiting_row`).
 - **Controls** (`controls.rs`): the login, account and input-request surfaces' buttons with a
   solid accent or red fill, fields with a focus ring, avatars, icon tiles and code boxes,
-  where `ui`'s styles fall short.
+  where `ui`'s styles fall short. And what the whole app draws one way
+  (`design/consistency/`): `fold_arrow`, the arrow of whatever opens in place, › closed and ⌄
+  open, 12 px and gray (`ui`'s `Disclosure` and the agent panel's `rows::fold_chevron` are the
+  same), where a ⌄ that doesn't change is a menu's; and Stop, `stop_button` (gray, 18 px tall,
+  a red ■ and the word, "Stopping…" and dimmed while the work stops) or `stop_icon_button`,
+  the ■ alone where only an icon fits. The composer's round Stop is its own, and Stop Reading
+  Aloud stays gray, as it ends no work.
+- **Times** (`times.rs`; `design/consistency`, topic 11): every time is written there, one way.
+  How long: "42s", "5m 12s", then "1h 12m" (`format_elapsed`), with tenths only for what
+  finished in under 10 seconds, "8.4s" (`format_duration`); what lasts hours or days, as until
+  a limit resets, in two units, "2d 3h" (`format_span`). When: "14:02" today, "Sat 14:02"
+  within a week either way, "Dec 20 14:02" further off, "Dec 20, 2025 14:02" in another year
+  (`format_moment`); the usage timeline and Stats' past day always have the date
+  (`format_dated_moment`), as a weekly window opens and resets on the same weekday. How long
+  ago: "just now", "5m ago", "3h ago", "2d ago", "2w ago" (`format_ago`), the age alone in a
+  list's narrow column (`format_relative_time`), and seconds too for a machine's routes, "12s
+  ago" (`format_seconds_ago`). A time ahead of this clock, by another machine's, is "just now".
 - **Background turns** (`agentz_server`, herdr): agents keep working when the app quits; the app
   reattaches with a snapshot, then live events.
 
@@ -5456,7 +5480,7 @@ of an owner-only file holding it, to read inside the command that needs it
   password managers to leave a field alone, so none is told.
 - **Rows** (`app/src/secret_card/outcome.rs`, topic 5 B): `OwnTool::RequestSecret` reads
   "Asking for" or "Asked for" the label with a lock; while its card waits, neither the row
-  nor the running turn's live step shows, and once answered it says "You saved it · kept until 15:42 tomorrow" with Delete Now on hover, "You declined",
+  nor the running turn's live step shows, and once answered it says "You saved it · kept until Tue 15:42" with Delete Now on hover, "You declined",
   "Request ended" or "Deleted".
 - **In the conversation** (`app/src/agent_view/secret_requests.rs`): cards go after
   permissions and elicitations. A subthread's card shows in its parent too, headed
@@ -6450,7 +6474,7 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   Settings › General › Keep running (`boot_service.rs`, `settings_page/keep_running.rs`; topic
   7 A) runs `service install` or `uninstall` through the server beside the app and reads
   `service status --json`, so one set up from a shell shows on; under its description is
-  "Running as a service · up 3 days" (`Request::ServerStatus`'s start), or the first problem
+  "Running as a service · up 3d 4h" (`Request::ServerStatus`'s start), or the first problem
   with its command, in the warning color. Turning it off stops the server, which the app
   starts again as it reconnects. An SSH machine's Edit… dialog has Keep running at boot (topic
   9 A), which runs the same commands there through the machine's shared connection

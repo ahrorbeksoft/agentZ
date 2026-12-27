@@ -23,8 +23,9 @@ use super::header::PageHeader;
 use super::rows::{render_row_with_details, render_row_with_status};
 use super::{SettingsPage, render_section, render_section_with_actions};
 use crate::machines::MachineId;
+use crate::quick_loading::loading_line;
 use crate::server_client::ServerClient;
-use crate::sidebar::format_relative_time;
+use crate::times::format_ago;
 
 /// The QR code's side, with its quiet zone.
 const QR_SIZE: Pixels = px(112.);
@@ -100,15 +101,19 @@ impl SettingsPage {
         let label = self.machines.read(cx).label(machine, cx);
         let status = client.read(cx).network().cloned();
         let Some(status) = status.filter(|_| client.read(cx).is_online()) else {
-            let text = if client.read(cx).is_online() {
-                format!("Asking {label} how it's reached…")
+            let line = if client.read(cx).is_online() {
+                loading_line(format!("Asking {label} how it's reached…"))
+                    .label_size(LabelSize::Default)
+                    .into_any_element()
             } else {
-                format!("{label} isn't connected.")
+                Label::new(format!("{label} isn't connected."))
+                    .color(Color::Muted)
+                    .into_any_element()
             };
             return vec![
                 div()
                     .debug_selector(|| "sharing-unavailable".into())
-                    .child(Label::new(text).color(Color::Muted))
+                    .child(line)
                     .into_any_element(),
             ];
         };
@@ -566,10 +571,7 @@ pub(super) fn device_line(device: &Device, now: SystemTime) -> String {
         "now".to_string()
     } else {
         let last_seen = UNIX_EPOCH + Duration::from_millis(device.last_seen);
-        match format_relative_time(last_seen, now).as_str() {
-            "now" => "now".to_string(),
-            ago => format!("{ago} ago"),
-        }
+        format_ago(last_seen, now)
     };
     format!("{} · {route} · {seen}", device.kind.label())
 }

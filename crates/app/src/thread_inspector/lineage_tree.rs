@@ -18,7 +18,7 @@ use super::lineage::{
     LineageGroup, SubthreadCard, lineage_heading, render_card_beside, render_subthread_card,
 };
 use super::{LINEAGE_INITIAL_ROWS, ThreadInspector, ThreadInspectorEvent, rows};
-use crate::agent_view::format_elapsed;
+use crate::controls::{fold_arrow, stop_icon_button};
 use crate::project_store::{ProjectStore, ThreadStatus};
 use crate::subthread_rows::{
     latest_line, result_line, thread_agent_icon, wants_other_place, working_thread,
@@ -291,11 +291,7 @@ impl ThreadInspector {
                                     ),
                             )
                         })
-                        .child(rows::row_chevron(if is_open {
-                            IconName::ChevronDown
-                        } else {
-                            IconName::ChevronRight
-                        })),
+                        .child(rows::fold_chevron(is_open)),
                 )
                 .when(is_open, |group| {
                     group.children(self.render_tree_group(LineageGroup::Previous, placed, cx))
@@ -331,14 +327,7 @@ impl ThreadInspector {
                 .any(|below| below.state.needs_user());
         let thread = self.store.read(cx).thread(id)?;
         let task = thread.task.as_ref()?;
-        let ran = state_time(state, thread);
-        let time = ran.map(|ran| {
-            if state.has_ended() {
-                format_elapsed(ran)
-            } else {
-                super::compact_elapsed(ran.as_secs())
-            }
-        });
+        let time = state_time(state, thread);
         let latest = self
             .followed
             .get(&id)
@@ -355,7 +344,7 @@ impl ThreadInspector {
             detail: thread.model.clone().unwrap_or_default().into(),
             state,
             words: state.words(thread),
-            elapsed: ran.map(format_elapsed),
+            elapsed: time.clone(),
             line: if state.has_ended() {
                 result_line(task)
             } else {
@@ -507,9 +496,7 @@ impl ThreadInspector {
                         .right(px(4.))
                         .visible_on_hover(group.clone())
                         .child(
-                            IconButton::new(("inspector-subthread-stop", id.0), IconName::Stop)
-                                .icon_size(IconSize::XSmall)
-                                .icon_color(Color::Error)
+                            stop_icon_button(("inspector-subthread-stop", id.0), false)
                                 .tooltip(Tooltip::text(format!("Stop {kind}")))
                                 .on_click(cx.listener(move |_, _, _, cx| {
                                     cx.stop_propagation();
@@ -573,15 +560,7 @@ impl ThreadInspector {
             .gap_0p5()
             .rounded_sm()
             .hover(move |style| style.bg(hover))
-            .child(
-                Icon::new(if is_folded {
-                    IconName::ChevronRight
-                } else {
-                    IconName::ChevronDown
-                })
-                .size(IconSize::XSmall)
-                .color(Color::Muted),
-            )
+            .child(fold_arrow(!is_folded))
             .when(is_folded, |fold| {
                 fold.child(
                     div()

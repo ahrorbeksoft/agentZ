@@ -9,6 +9,7 @@ use agentz_protocol::agents::AgentId;
 use gpui::{AnyElement, App, Context, Pixels};
 use ui::{Tooltip, prelude::*};
 
+use crate::quick_loading::ask_again_icon;
 use crate::thread_inspector::{
     METER_LABEL_WIDTH, METER_ROW_HEIGHT, USAGE_VALUE_WIDTH, foot_column_width, rows,
 };
@@ -156,7 +157,7 @@ impl AgentView {
                     Button::new("panel-usage-retry", "Retry")
                         .style(ButtonStyle::Subtle)
                         .label_size(LabelSize::Small)
-                        .start_icon(Icon::new(IconName::RotateCw).size(IconSize::XSmall))
+                        .start_icon(ask_again_icon(IconSize::XSmall, reading))
                         .disabled(reading)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.refresh_panel_usage(agent_id.clone(), account, cx)

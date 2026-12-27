@@ -11,6 +11,7 @@ use agentz_protocol::thread::{Entry, ToolCall, ToolLink};
 use gpui::{AnyElement, App, Context, DismissEvent, Entity, Focusable as _, Point, Window};
 use ui::{ContextMenu, ContextMenuEntry, CopyButton, Tooltip, prelude::*};
 
+use crate::controls::stop_button;
 use crate::terminal_entity::Terminal;
 use crate::tool_calls::commands::{self, Command, Joined};
 
@@ -281,20 +282,16 @@ impl AgentView {
                     })
                     .child(div().flex_1())
                     .when(stops, |this| {
-                        this.child(
-                            Button::new(("tool-call-stop", index), "Stop")
-                                .label_size(LabelSize::Small)
-                                .start_icon(Icon::new(IconName::Stop).size(IconSize::XSmall))
-                                .on_click(move |_, _, cx| {
-                                    cx.stop_propagation();
-                                    // Ctrl-C, as a terminal stops what runs in it.
-                                    for terminal in &terminals {
-                                        terminal.update(cx, |terminal, cx| {
-                                            terminal.write(vec![0x03], cx)
-                                        });
-                                    }
-                                }),
-                        )
+                        this.child(stop_button(("tool-call-stop", index), false).on_click(
+                            move |_, _, cx| {
+                                cx.stop_propagation();
+                                // Ctrl-C, as a terminal stops what runs in it.
+                                for terminal in &terminals {
+                                    terminal
+                                        .update(cx, |terminal, cx| terminal.write(vec![0x03], cx));
+                                }
+                            },
+                        ))
                     })
                     .into_any_element(),
             );

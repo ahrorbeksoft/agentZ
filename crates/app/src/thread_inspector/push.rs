@@ -7,11 +7,13 @@ use std::time::{Duration, SystemTime};
 
 use agentz_protocol::{Request, Response};
 use gpui::{AnyElement, Context, Task};
-use ui::{CommonAnimationExt as _, TintColor, prelude::*};
+use ui::prelude::*;
 use util::ResultExt as _;
 
 use super::{GitOutcome, InspectorMenu, ThreadInspector};
-use crate::agent_view::format_elapsed;
+use crate::controls::stop_button;
+use crate::quick_loading::loading_ring;
+use crate::times::format_elapsed;
 
 /// A push on its way, after its commit.
 pub(super) struct Pushing {
@@ -116,12 +118,7 @@ impl ThreadInspector {
                         .flex_1()
                         .min_w_0()
                         .gap_1()
-                        .child(
-                            Icon::new(IconName::LoadCircle)
-                                .size(IconSize::XSmall)
-                                .color(Color::Muted)
-                                .with_rotate_animation(2),
-                        )
+                        .child(loading_ring(IconSize::XSmall))
                         .child(
                             Label::new(format!("Pushing… {elapsed}"))
                                 .size(LabelSize::XSmall)
@@ -130,11 +127,7 @@ impl ThreadInspector {
                 )
                 .child(
                     div().debug_selector(|| "inspector-push-stop".into()).child(
-                        Button::new("inspector-push-stop", "Stop")
-                            .style(ButtonStyle::Tinted(TintColor::Error))
-                            .label_size(LabelSize::Small)
-                            .start_icon(Icon::new(IconName::Stop).size(IconSize::XSmall))
-                            .disabled(pushing.stopping)
+                        stop_button("inspector-push-stop", pushing.stopping)
                             .on_click(cx.listener(|this, _, _, cx| this.stop_push(cx))),
                     ),
                 )

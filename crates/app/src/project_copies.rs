@@ -13,7 +13,7 @@ use projects::CopyStatus;
 use ui::prelude::*;
 
 use crate::agent_icons::agent_logo_or;
-use crate::sidebar::format_relative_time;
+use crate::times::format_ago;
 
 /// A copy of the project, as the picker shows it.
 #[derive(Clone)]
@@ -124,10 +124,7 @@ fn git_lines(status: &CopyStatus) -> Vec<(IconName, Vec<(String, Color)>)> {
 /// "Fetched 9m ago", as of the copy's machine's last fetch.
 fn fetched(status: &CopyStatus, now: SystemTime) -> String {
     match status.fetched_at {
-        Some(fetched_at) => match format_relative_time(fetched_at, now).as_str() {
-            "now" => "Fetched just now".to_string(),
-            ago => format!("Fetched {ago} ago"),
-        },
+        Some(fetched_at) => format!("Fetched {}", format_ago(fetched_at, now)),
         None => "Never fetched".to_string(),
     }
 }

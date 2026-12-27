@@ -20,6 +20,7 @@ use ui::{CopyButton, WithScrollbar as _, prelude::*};
 use util::ResultExt as _;
 
 use crate::file_viewer::file_text;
+use crate::quick_loading::loading_line;
 use crate::tool_calls::reads::{self, FileLines};
 use crate::tool_calls::{self, commands};
 
@@ -203,7 +204,7 @@ impl AgentView {
                 let loading = crate::quick_loading::shown_once_slow(
                     ("read-loading", index),
                     "read-loading-label",
-                    read_words("Loading…".into()),
+                    loading_line("Loading…").label_size(LabelSize::XSmall),
                 );
                 return read_note(index, loading);
             }

@@ -15,6 +15,7 @@ use util::ResultExt as _;
 
 use crate::confirm_dialog::ConfirmRequest;
 use crate::settings_page::{AccountEntry, account_entry};
+use crate::times::format_span;
 use crate::usage_limits::reset_phrase;
 
 use super::composer_notices::ComposerNotice;
@@ -326,7 +327,7 @@ pub(super) fn limit_notice_text(
         let when = format!(
             "{}, in {}",
             reset_phrase(resets_at, now),
-            crate::usage_limits::format_duration(remaining)
+            format_span(remaining)
         );
         if continues_at.is_some() {
             body.push_str(&format!(

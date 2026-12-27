@@ -4,12 +4,13 @@
 use agentz_protocol::workspace::{SetupStepKind, SetupStepState, WorkspaceSetup, remote_branch};
 use gpui::{AnyElement, ClickEvent, Context, FontWeight};
 use projects::WorkspaceKind;
-use ui::{CommonAnimationExt as _, SpinnerLabel, prelude::*};
+use ui::{CommonAnimationExt as _, prelude::*};
 
 use crate::project_info::workspace_icon;
+use crate::quick_loading::loading_line;
+use crate::times::format_duration;
 
 use super::AgentView;
-use super::format::format_duration;
 use super::messages::user_message_background;
 
 impl AgentView {
@@ -227,15 +228,7 @@ impl AgentView {
             .debug_selector(|| "workspace-remake".into())
             .py_2()
             .px(rems_from_px(22_f32))
-            .gap_2()
-            .child(
-                h_flex().w_2().justify_center().child(
-                    SpinnerLabel::dots()
-                        .size(LabelSize::Small)
-                        .color(Color::Muted),
-                ),
-            )
-            .child(Label::new(label).size(LabelSize::Small).color(Color::Muted))
+            .child(loading_line(label))
             .into_any_element()
     }
 }

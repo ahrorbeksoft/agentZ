@@ -11,6 +11,7 @@ use theme::GlobalTheme;
 use ui::{HighlightedLabel, Tooltip, WithScrollbar as _, prelude::*};
 
 use crate::agent_view::TOOLBAR_HEIGHT;
+use crate::quick_loading::{loading_line, shown_once_slow};
 
 use super::{FileExplorer, FileExplorerEvent, KEY_CONTEXT, Row};
 
@@ -101,16 +102,14 @@ impl FileExplorer {
                 .justify_center()
                 .items_start()
                 .py_6()
-                .child({
-                    let message = Label::new(message)
+                .child(if is_looking {
+                    let selector = "file-explorer-loading";
+                    shown_once_slow(selector, selector, loading_line(message))
+                } else {
+                    Label::new(message)
                         .size(LabelSize::Small)
-                        .color(Color::Muted);
-                    if is_looking {
-                        let selector = "file-explorer-loading";
-                        crate::quick_loading::shown_once_slow(selector, selector, message)
-                    } else {
-                        message.into_any_element()
-                    }
+                        .color(Color::Muted)
+                        .into_any_element()
                 })
                 .into_any_element();
         }

@@ -13,15 +13,15 @@ use util::ResultExt as _;
 
 use super::super::{SettingsPage, SettingsPageEvent};
 use super::{
-    StorageRow, THREAD_INDENT, checkout_buttons, format_size, long_ago, render_storage_row,
-    trash_button,
+    StorageRow, THREAD_INDENT, checkout_buttons, format_size, render_storage_row, trash_button,
 };
 use crate::confirm_dialog::ConfirmRequest;
+use crate::controls::fold_arrow;
 use crate::machines::MachineId;
 use crate::project_info::{render_project_icon, workspace_icon};
 use crate::project_store::ProjectStore;
 use crate::server_client::ServerClient;
-use crate::sidebar::format_relative_time;
+use crate::times::{format_ago, format_relative_time};
 
 /// An open project's biggest threads shown at first, and how many more Show more adds, as the
 /// Threads tab pages an agent's sessions.
@@ -115,15 +115,7 @@ impl SettingsPage {
         };
         let lead = h_flex()
             .gap_1p5()
-            .child(
-                Icon::new(if is_open {
-                    IconName::ChevronDown
-                } else {
-                    IconName::ChevronRight
-                })
-                .size(IconSize::XSmall)
-                .color(Color::Muted),
-            )
+            .child(fold_arrow(is_open))
             .child(icon)
             .into_any_element();
         let count = project.threads.len();
@@ -662,9 +654,11 @@ pub(super) fn thread_state(
         );
     };
     match (thread.archived_at, thread.last_activity_at) {
-        (Some(archived_at), _) => format!("Its thread was archived {}", long_ago(archived_at, now)),
+        (Some(archived_at), _) => {
+            format!("Its thread was archived {}", format_ago(archived_at, now))
+        }
         (None, Some(last_activity_at)) => {
-            format!("Its thread finished {}", long_ago(last_activity_at, now))
+            format!("Its thread finished {}", format_ago(last_activity_at, now))
         }
         (None, None) => "Its thread finished".to_string(),
     }

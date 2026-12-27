@@ -17,7 +17,7 @@ use gpui::{
     container_query, img, point,
 };
 use text_input::image_size;
-use ui::{CommonAnimationExt as _, prelude::*};
+use ui::prelude::*;
 use util::ResultExt as _;
 
 use super::colors::Colors;
@@ -29,7 +29,7 @@ use crate::attachment_image::{
     AttachmentImage, CLICK_ZOOM, DRAG_DISTANCE, FileImage, MAX_ZOOM, NextImage, Press,
     PreviousImage, ViewerLayout, decode_image, load_image, web_image, wheel_growth,
 };
-use crate::quick_loading::shown_once_slow;
+use crate::quick_loading::{loading_ring, shown_once_slow};
 
 pub(super) const MEDIA_KEY_CONTEXT: &str = "FileViewerMedia";
 const STRIP_HEIGHT: Pixels = px(84.);
@@ -790,10 +790,7 @@ fn loading() -> AnyElement {
         .child(shown_once_slow(
             "file-viewer-picture-loading",
             "file-viewer-picture-loading",
-            Icon::new(IconName::LoadCircle)
-                .size(IconSize::Medium)
-                .color(Color::Muted)
-                .with_rotate_animation(2),
+            loading_ring(IconSize::Small),
         ))
         .into_any_element()
 }

@@ -12,9 +12,9 @@ use ui::prelude::*;
 use crate::sidebar::{SUBTHREADS_INITIAL_COUNT, SUBTHREADS_PAGE_COUNT};
 use crate::subthread_rows::{result_line, subthread_ran, thread_agent_icon, wants_other_place};
 use crate::subthread_state::{SubthreadMark, SubthreadState};
+use crate::times::format_duration;
 
 use super::AgentView;
-use super::format::format_duration;
 
 /// The strip in the state's color down a result's side.
 const RESULT_STRIP_WIDTH: Pixels = px(3.);

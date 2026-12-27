@@ -38,8 +38,8 @@ use util::ResultExt as _;
 use crate::agent_icons::agent_logo;
 use crate::app_settings::AppSettingsStore;
 use crate::confirm_dialog::ConfirmRequest;
-use crate::controls::spinner;
 use crate::machines::{MachineId, Machines};
+use crate::quick_loading::loading_line;
 use crate::settings_page::{SETTINGS_CORNER_RADIUS, counts_as_installed};
 use crate::sheet_header::{
     self, CloseSheet, MachineFilter, Reach, join_names, machine_filter, machine_reach,
@@ -467,7 +467,7 @@ impl UsageView {
             ));
         }
         let partial = (!partial.is_empty())
-            .then(|| format!("Usage is partial while {}.", partial.join(" and ")));
+            .then(|| format!("Usage is partial while {}…", partial.join(" and ")));
         let unreachable = (!unreachable.is_empty()).then(|| {
             format!(
                 "{} can't be reached, so {} accounts may be out of date.",
@@ -493,13 +493,7 @@ impl UsageView {
                 .gap_2()
                 .border_b_1()
                 .border_color(colors.border)
-                .children(partial.map(|partial| {
-                    h_flex().gap_1p5().child(spinner(Color::Muted)).child(
-                        Label::new(partial)
-                            .size(LabelSize::Small)
-                            .color(Color::Muted),
-                    )
-                }))
+                .children(partial.map(loading_line))
                 .children(unreachable.map(|unreachable| {
                     Label::new(unreachable)
                         .size(LabelSize::Small)

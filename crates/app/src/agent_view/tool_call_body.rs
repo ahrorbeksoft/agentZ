@@ -10,6 +10,7 @@ use markdown::{HeadingLevelStyles, MarkdownStyle};
 use ui::prelude::*;
 
 use crate::animated_height::animated_height;
+use crate::controls::fold_arrow;
 use crate::fixed_rows::fixed_rows;
 use crate::tool_calls::{
     Block, Described, Fact, FactValue, Item, Page, RequestLine, without_scheme,
@@ -180,15 +181,7 @@ impl AgentView {
                 cx.stop_propagation();
                 this.toggle_request(index, id.clone(), cx);
             }))
-            .child(
-                Icon::new(if is_open {
-                    IconName::ChevronDown
-                } else {
-                    IconName::ChevronRight
-                })
-                .size(IconSize::XSmall)
-                .color(Color::Muted),
-            )
+            .child(fold_arrow(is_open))
             .child("Request");
         Some(
             v_flex()

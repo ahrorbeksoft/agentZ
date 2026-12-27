@@ -12,14 +12,16 @@ use markdown::{MarkdownFont, MarkdownStyle};
 use ui::{CommonAnimationExt as _, ScrollAxes, prelude::*};
 
 use crate::animated_height::{Motion, animated_height};
+use crate::quick_loading::loading_line;
 use crate::terminal_entity::Terminal;
+use crate::times::{format_duration, format_relative_time};
 use crate::tool_calls::commands;
 use crate::tool_calls::{
     self, CallState, Described, OwnPart, OwnResult, OwnTool, SpanStyle, ThreadLine, ThreadState,
     ToolCallKind,
 };
 
-use super::format::{diff_stat, format_duration, one_line};
+use super::format::{diff_stat, one_line};
 use super::messages::render_mode_switch;
 use super::permissions::render_answer_line;
 use super::tool_call_block::{self, LaterUse};
@@ -423,24 +425,11 @@ impl AgentView {
             })
             .children(marks)
             .when(is_openable, |this| {
-                // Touch can't hover: the chevron is always there.
-                this.child(
-                    div()
-                        .flex_none()
-                        .debug_selector(move || format!("tool-call-chevron-{index}"))
-                        .when(!self.is_touch(), |chevron| {
-                            chevron.visible_on_hover(row_group.clone())
-                        })
-                        .child(
-                            Icon::new(if is_open {
-                                IconName::ChevronUp
-                            } else {
-                                IconName::ChevronDown
-                            })
-                            .size(IconSize::XSmall)
-                            .color(Color::Muted),
-                        ),
-                )
+                this.child(self.render_row_arrow(
+                    format!("tool-call-chevron-{index}"),
+                    is_open,
+                    row_group.clone(),
+                ))
             })
             .children(
                 (!self.is_touch())
@@ -536,9 +525,7 @@ impl AgentView {
             .child(crate::quick_loading::shown_once_slow(
                 ("tool-call-loading", index),
                 "tool-call-loading-label",
-                Label::new("Loading…")
-                    .size(LabelSize::XSmall)
-                    .color(Color::Muted),
+                loading_line("Loading…").label_size(LabelSize::XSmall),
             ))
             .into_any_element()
     }
@@ -687,7 +674,7 @@ impl AgentView {
                 .at
                 .as_deref()
                 .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
-                .map(|at| crate::sidebar::format_relative_time(SystemTime::from(at), now));
+                .map(|at| format_relative_time(SystemTime::from(at), now));
             let details = line
                 .details
                 .iter()

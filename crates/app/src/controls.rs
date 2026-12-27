@@ -1,7 +1,8 @@
 //! agentZ's own controls for the login, account and input-request surfaces, where `ui`'s
 //! styles fall short: buttons with a solid accent or red fill, a field frame with a focus
 //! ring, an account avatar, an agent's icon on its account's color, an icon tile, a one-time
-//! code in boxes, a dialog's frame, and the Usage and Stats sheets' large figures.
+//! code in boxes, a dialog's frame, and the Usage and Stats sheets' large figures. And what
+//! the whole app draws one way: the arrow of what opens in place, and Stop.
 
 use gpui::{
     AnyElement, App, BoxShadow, ClickEvent, ElementId, Entity, Focusable as _, Font, FontWeight,
@@ -9,7 +10,7 @@ use gpui::{
     linear_gradient, point,
 };
 use text_input::TextInput;
-use ui::{CommonAnimationExt as _, prelude::*};
+use ui::prelude::*;
 use util::ResultExt as _;
 
 /// What a field's text, and a button's label, are set in.
@@ -583,13 +584,39 @@ pub(crate) fn status_badge(label: impl Into<SharedString>, color: Hsla) -> AnyEl
         .into_any_element()
 }
 
-/// A spinner, the icon Zed spins for work in progress.
-pub(crate) fn spinner(color: Color) -> AnyElement {
-    Icon::new(IconName::ArrowCircle)
-        .size(IconSize::Small)
-        .color(color)
-        .with_rotate_animation(2)
-        .into_any_element()
+/// The arrow of what opens in place, wherever it does: › closed, ⌄ open (design/consistency,
+/// topic 5). A ⌄ that doesn't change is a menu's.
+pub(crate) fn fold_arrow(is_open: bool) -> Icon {
+    Icon::new(if is_open {
+        IconName::ChevronDown
+    } else {
+        IconName::ChevronRight
+    })
+    .size(IconSize::XSmall)
+    .color(Color::Muted)
+}
+
+/// Stop, wherever its word fits (design/consistency, topic 10): a running command's, with the
+/// red ■ of every Stop. While the work stops it says "Stopping…", dimmed.
+pub(crate) fn stop_button(id: impl Into<ElementId>, is_stopping: bool) -> Button {
+    Button::new(id, if is_stopping { "Stopping…" } else { "Stop" })
+        .style(ButtonStyle::Filled)
+        .size(ButtonSize::Compact)
+        .label_size(LabelSize::Small)
+        .start_icon(
+            Icon::new(IconName::Stop)
+                .size(IconSize::XSmall)
+                .color(Color::Error),
+        )
+        .disabled(is_stopping)
+}
+
+/// [`stop_button`]'s ■ where only an icon fits: a subthread's row, a server's.
+pub(crate) fn stop_icon_button(id: impl Into<ElementId>, is_stopping: bool) -> IconButton {
+    IconButton::new(id, IconName::Stop)
+        .icon_size(IconSize::XSmall)
+        .icon_color(Color::Error)
+        .disabled(is_stopping)
 }
 
 /// What the link's page is on, for "Open github.com".
@@ -601,52 +628,7 @@ pub(crate) fn link_host(url: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
-    use std::rc::Rc;
-    use std::time::Duration;
-
-    use gpui::{TestAppContext, prelude::*, px, size};
-
-    use super::{ACCOUNT_COLORS, Color, color_hex, spinner};
-
-    struct Spinner {
-        renders: Rc<Cell<usize>>,
-    }
-
-    impl gpui::Render for Spinner {
-        fn render(
-            &mut self,
-            _: &mut gpui::Window,
-            _: &mut gpui::Context<Self>,
-        ) -> impl IntoElement {
-            self.renders.set(self.renders.get() + 1);
-            spinner(Color::Muted)
-        }
-    }
-
-    /// A spinner turns as the window presents its last frame again, with no render (Zed's timed
-    /// transformations), where it once rendered its view 60 times a second, and the main thread
-    /// with it.
-    #[gpui::test]
-    fn a_spinner_turns_without_rendering_its_view_again(cx: &mut TestAppContext) {
-        cx.update(crate::init_for_test);
-        let renders = Rc::new(Cell::new(0));
-        cx.open_window(size(px(100.), px(100.)), {
-            let renders = renders.clone();
-            move |_, _| Spinner { renders }
-        });
-        cx.run_until_parked();
-        let before = renders.get();
-        for _ in 0..100 {
-            cx.executor().advance_clock(Duration::from_millis(10));
-            cx.run_until_parked();
-        }
-        assert_eq!(
-            renders.get() - before,
-            0,
-            "a spinner rendered its view again"
-        );
-    }
+    use super::{ACCOUNT_COLORS, color_hex};
 
     /// The server gives accounts colors from the menu's, as kept.
     #[test]

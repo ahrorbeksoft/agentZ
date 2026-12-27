@@ -8,8 +8,9 @@ use ui::{CopyButton, Tooltip, prelude::*};
 
 use crate::agent_view::{AllowAlways, AllowOnce, RejectOnce};
 use crate::controls::{
-    ActionButton, ActionStyle, CONTROL_TEXT_SIZE, code_boxes, link_host, spinner, text_field,
+    ActionButton, ActionStyle, CONTROL_TEXT_SIZE, code_boxes, fold_arrow, link_host, text_field,
 };
+use crate::quick_loading::loading_line;
 
 use super::SetupCardView;
 
@@ -195,6 +196,7 @@ impl SetupCardView {
                 h_flex().child(
                     h_flex()
                         .id(("setup-card-show-address", id))
+                        .debug_selector(move || format!("setup-card-show-address-{id}"))
                         .gap_1()
                         .cursor_pointer()
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -209,7 +211,8 @@ impl SetupCardView {
                             })
                             .size(LabelSize::Small)
                             .color(Color::Muted),
-                        ),
+                        )
+                        .child(fold_arrow(shows_address)),
                 ),
             )
             .when(shows_address, |this| {
@@ -245,19 +248,8 @@ impl SetupCardView {
             .border_t_1()
             .border_color(colors.border);
         // Beside an answer, what the card waits for, filling the line.
-        let waiting = |text: String| {
-            h_flex()
-                .flex_1()
-                .min_w_0()
-                .gap_1p5()
-                .child(spinner(Color::Muted))
-                // It wraps beside the answers where they leave it little room.
-                .child(
-                    div()
-                        .min_w_0()
-                        .child(Label::new(text).size(LabelSize::Small).color(Color::Muted)),
-                )
-        };
+        let waiting =
+            |text: String| div().flex_1().min_w_0().child(loading_line(text));
         let footer = match &self.card.kind {
             SetupKind::Confirm {
                 can_always_allow, ..

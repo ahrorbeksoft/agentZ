@@ -6,6 +6,8 @@
 use gpui::{App, FontWeight, Hsla, Pixels, Stateful, px};
 use ui::prelude::*;
 
+use crate::controls::fold_arrow;
+
 /// t3code's `h-8`.
 pub(crate) const ROW_HEIGHT: Pixels = px(32.);
 /// t3code's `px-2.5` and `gap-2.5`, between a row's edge, its icon and its label.
@@ -82,6 +84,15 @@ pub(crate) fn row_icon(icon: IconName) -> Icon {
 /// A row's chevron, muted as its icon.
 pub(crate) fn row_chevron(icon: IconName) -> Icon {
     Icon::new(icon).size(IconSize::Medium).color(Color::Muted)
+}
+
+/// The arrow of a row that opens in place, in the column of the others' chevrons.
+pub(crate) fn fold_chevron(is_open: bool) -> impl IntoElement {
+    h_flex()
+        .w(IconSize::Medium.rems())
+        .flex_none()
+        .justify_center()
+        .child(fold_arrow(is_open))
 }
 
 /// A row, without its hover: a split row's halves and rows that don't click have none.

@@ -13,7 +13,7 @@ use ui::{
 use util::ResultExt as _;
 
 use super::header::PageHeader;
-use super::rows::{ContentRow, render_section};
+use super::rows::{ContentRow, render_loading_row, render_section};
 use super::search::searchable;
 use super::{AgentsPage, CONTENT_WIDTH, RegistryFilter, SettingsPage};
 use crate::agent_icons::agent_logo_or;
@@ -547,9 +547,10 @@ impl SettingsPage {
         let registry = registry.read(cx);
         let has_agents = !registry.agents().is_empty();
         let fetch_error = registry.fetch_error().filter(|_| !has_agents);
-        let message: SharedString = if registry.is_fetching() && !has_agents {
-            "Loading agents from the ACP Registry…".into()
-        } else if let Some(error) = &fetch_error {
+        if registry.is_fetching() && !has_agents {
+            return render_loading_row("Loading agents from the ACP Registry…");
+        }
+        let message: SharedString = if let Some(error) = &fetch_error {
             format!("Couldn't load the ACP Registry: {error}").into()
         } else {
             empty.to_string().into()

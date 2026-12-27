@@ -1,5 +1,5 @@
 //! Tests of the view's small pieces read on their own: the working shimmer, settings choices,
-//! durations, times and model switch labels.
+//! token counts and model switch labels.
 
 use super::*;
 use crate::agent_view::format::humanize_token_count;
@@ -131,59 +131,6 @@ fn a_settings_choices_are_listed_with_their_groups_and_found_by_value() {
     assert_eq!(name(&ungrouped, "deep").as_deref(), Some("Deep"));
     assert_eq!(name(&grouped, "five").as_deref(), Some("Five"));
     assert_eq!(name(&grouped, "unknown"), None);
-}
-
-#[test]
-fn durations_read_like_t3codes() {
-    let cases = [
-        (Duration::from_millis(0), "1ms"),
-        (Duration::from_millis(420), "420ms"),
-        (Duration::from_millis(8_040), "8.0s"),
-        (Duration::from_millis(9_960), "10s"),
-        (Duration::from_secs(22), "22s"),
-        (Duration::from_secs(60), "1m"),
-        (Duration::from_secs(72), "1m 12s"),
-        (Duration::from_secs(3_780), "1h 3m"),
-    ];
-    for (duration, expected) in cases {
-        assert_eq!(format_duration(duration), expected);
-    }
-    assert_eq!(format_elapsed(Duration::from_millis(8_900)), "8s");
-    assert_eq!(format_elapsed(Duration::from_secs(72)), "1m 12s");
-}
-
-#[test]
-fn message_times_name_the_day_when_not_today() {
-    use chrono::TimeZone as _;
-    let local = |year, month, day, hour, minute| -> SystemTime {
-        chrono::Local
-            .with_ymd_and_hms(year, month, day, hour, minute, 0)
-            .single()
-            .expect("a local time")
-            .into()
-    };
-    let now = local(2026, 10, 5, 15, 0);
-    assert_eq!(day_aware_time(local(2026, 10, 5, 9, 7), now), "09:07");
-    assert_eq!(
-        day_aware_time(local(2026, 10, 4, 23, 30), now),
-        "yesterday at 23:30"
-    );
-    assert_eq!(
-        day_aware_time(local(2026, 8, 13, 12, 34), now),
-        "8/13 12:34"
-    );
-    assert_eq!(
-        day_aware_time(local(2025, 12, 31, 8, 0), now),
-        "12/31/2025 08:00"
-    );
-}
-
-#[test]
-fn work_durations_read_as_t3codes() {
-    assert_eq!(format_work_duration(Duration::from_secs(42)), "42s");
-    assert_eq!(format_work_duration(Duration::from_secs(420)), "7m 0s");
-    assert_eq!(format_work_duration(Duration::from_secs(72)), "1m 12s");
-    assert_eq!(format_work_duration(Duration::from_secs(3_780)), "1h 3m");
 }
 
 /// t3code's model switch divider names only what changed.

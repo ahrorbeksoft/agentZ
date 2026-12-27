@@ -14,6 +14,7 @@ use util::ResultExt as _;
 
 use crate::artifacts_list::{ShowInList, artifact_icon, render_design_state};
 use crate::machines::{Machines, ThreadKey};
+use crate::times::{format_ago, format_relative_time};
 use crate::tool_calls;
 
 use super::AgentView;
@@ -467,7 +468,7 @@ impl AgentView {
 fn render_thread_artifact_row(artifact: &Artifact, cx: &App) -> AnyElement {
     let end = match &artifact.design {
         Some(design) => render_design_state(design, cx),
-        None => Label::new(crate::sidebar::format_relative_time(
+        None => Label::new(format_relative_time(
             SystemTime::UNIX_EPOCH + Duration::from_millis(artifact.published_at()),
             crate::clock::now(),
         ))
@@ -496,8 +497,5 @@ fn render_thread_artifact_row(artifact: &Artifact, cx: &App) -> AnyElement {
 /// "published 2m ago", from milliseconds since the epoch.
 fn published_ago(published_at: u64) -> String {
     let time = SystemTime::UNIX_EPOCH + Duration::from_millis(published_at);
-    match crate::sidebar::format_relative_time(time, crate::clock::now()).as_str() {
-        "now" => "published just now".to_string(),
-        ago => format!("published {ago} ago"),
-    }
+    format!("published {}", format_ago(time, crate::clock::now()))
 }

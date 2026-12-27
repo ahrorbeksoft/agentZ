@@ -12,8 +12,10 @@ use projects::ThreadId;
 use ui::{Checkbox, ToggleState, Tooltip, prelude::*};
 use util::ResultExt as _;
 
+use crate::controls::fold_arrow;
+use crate::times::format_moment;
+
 use super::AgentView;
-use super::format::day_aware_time;
 use super::messages::user_message_background;
 use super::rendered_markdown::{chat_style, reply_style};
 use super::timeline::Row;
@@ -267,7 +269,7 @@ impl AgentView {
         let label = match thread.sent_time(editing.entry) {
             Some(time) => format!(
                 "Editing your message from {}",
-                day_aware_time(time, crate::clock::now())
+                format_moment(time, crate::clock::now())
             ),
             None => "Editing your message".to_string(),
         };
@@ -442,15 +444,7 @@ impl AgentView {
                         .size(LabelSize::Small)
                         .color(Color::Muted),
                     )
-                    .child(
-                        Icon::new(if replaced.is_some() {
-                            IconName::ChevronDown
-                        } else {
-                            IconName::ChevronRight
-                        })
-                        .size(IconSize::XSmall)
-                        .color(Color::Muted),
-                    ),
+                    .child(fold_arrow(replaced.is_some())),
             )
             .child(line());
         let messages = replaced

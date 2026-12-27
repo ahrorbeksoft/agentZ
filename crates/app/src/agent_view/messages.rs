@@ -17,6 +17,7 @@ use util::ResultExt as _;
 
 use crate::artifacts_list::artifact_icon;
 use crate::attachment_image::{MessagePiece, message_pieces, with_image_names};
+use crate::controls::fold_arrow;
 use crate::image_markup::marked_image;
 use crate::machines::{MachineId, Machines};
 use crate::markdown_text::markdown_text;
@@ -24,9 +25,9 @@ use crate::mention_menu::Mention;
 use crate::project_switcher::compact_path;
 
 use crate::animated_height::animated_height;
+use crate::times::format_moment;
 
 use super::AgentView;
-use super::format::day_aware_time;
 use super::rendered_markdown::{chat_style, reply_style};
 use super::tool_call::tool_output_style;
 use super::work_groups::is_work;
@@ -143,15 +144,7 @@ impl AgentView {
                             .min_w_0()
                             .child(Label::new(summary).truncate()),
                     )
-                    .child(
-                        Icon::new(if expanded {
-                            IconName::ChevronUp
-                        } else {
-                            IconName::ChevronDown
-                        })
-                        .size(IconSize::XSmall)
-                        .color(Color::Muted),
-                    ),
+                    .child(fold_arrow(expanded)),
             )
             .child(animated_height(
                 ("folded-message-motion", index),
@@ -193,7 +186,7 @@ impl AgentView {
                     .thread
                     .read(cx)
                     .sent_time(index)
-                    .map(|time| day_aware_time(time, crate::clock::now()));
+                    .map(|time| format_moment(time, crate::clock::now()));
                 let group = SharedString::from(format!("user-message-{index}"));
                 let text = div().children(self.markdown((index, 0), style, cx));
                 let bubble = match sender {
@@ -418,11 +411,6 @@ impl AgentView {
             acp::CompactionStatus::Cancelled => "Compaction Canceled",
             _ => "Context Compaction",
         };
-        let chevron = if is_expanded {
-            IconName::ChevronUp
-        } else {
-            IconName::ChevronDown
-        };
         let header = h_flex()
             .gap_1()
             .w_full()
@@ -439,12 +427,7 @@ impl AgentView {
                                 .color(Color::Muted),
                         )
                         .when(has_details, |this| {
-                            this.end_icon(
-                                Icon::new(chevron)
-                                    .size(IconSize::XSmall)
-                                    .color(Color::Muted),
-                            )
-                            .on_click(cx.listener(
+                            this.end_icon(fold_arrow(is_expanded)).on_click(cx.listener(
                                 move |this, _, _, cx| {
                                     this.toggle_compaction(index, cx);
                                 },

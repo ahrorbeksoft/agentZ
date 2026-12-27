@@ -29,6 +29,7 @@ use crate::project_info::{
     MONOGRAM_COLORS, automatic_monogram, monogram_swatch, monogram_text, named_color,
     render_monogram,
 };
+use crate::quick_loading::loading_line;
 use crate::server_client::ServerClient;
 use crate::theme_colors::dialog_footer_fill;
 use search_folding::{fold_search_text, fuzzy_match};
@@ -812,15 +813,23 @@ impl ProjectImagePicker {
         pick(window, cx);
     }
 
-    fn empty_message(&self, cx: &App) -> SharedString {
+    fn render_empty_message(&self, cx: &App) -> AnyElement {
         let has_query = !self.query(cx).is_empty();
-        match &self.files {
+        let message: SharedString = match &self.files {
             Some(Err(error)) => error.clone(),
-            None if has_query => "Searching project files…".into(),
-            None => "Indexing project files…".into(),
+            None => {
+                return loading_line(if has_query {
+                    "Searching project files…"
+                } else {
+                    "Indexing project files…"
+                })
+                .label_size(LabelSize::Default)
+                .into_any_element();
+            }
             Some(Ok(_)) if has_query => "No matching image files.".into(),
             Some(Ok(_)) => "No image files found.".into(),
-        }
+        };
+        Label::new(message).color(Color::Muted).into_any_element()
     }
 
     fn render_match(&self, index: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -924,9 +933,7 @@ impl Render for ProjectImagePicker {
                             .children(rows)
                             .when(self.matches.is_empty(), |list| {
                                 list.child(
-                                    div().px_2().py_1p5().child(
-                                        Label::new(self.empty_message(cx)).color(Color::Muted),
-                                    ),
+                                    div().px_2().py_1p5().child(self.render_empty_message(cx)),
                                 )
                             }),
                     )

@@ -21,10 +21,10 @@ use crate::confirm_dialog::ConfirmRequest;
 use crate::controls::{ActionButton, ActionStyle};
 use crate::machines::Machines;
 use crate::server_client::ServerClient;
-use crate::sidebar::format_relative_time;
 use crate::terminal_element::TerminalMode;
 use crate::terminal_entity::Terminal;
 use crate::terminal_view::TerminalView;
+use crate::times::format_ago;
 use targets_picker::SyncTargetsPicker;
 
 /// The long-lived login's terminal, as a terminal login's.
@@ -289,10 +289,7 @@ impl SettingsPage {
     ) -> AnyElement {
         let source = machine_label(&from.machine_id, &from.machine_name, cx);
         let now = crate::clock::now();
-        let ago = |at| match format_relative_time(at, now).as_str() {
-            "now" => "just now".to_string(),
-            ago => format!("{ago} ago"),
-        };
+        let ago = |at| format_ago(at, now);
         let (state, color) = if from.stopped {
             (
                 from.error

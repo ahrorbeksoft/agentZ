@@ -14,11 +14,13 @@ use util::ResultExt as _;
 use super::super::search::wrap_section;
 use super::super::sharing::MachineScope;
 use super::super::{SettingsPage, render_row, render_row_with_note, render_section_with_note};
-use super::{SIZE_WIDTH, format_size, long_ago, render_tag};
+use super::{SIZE_WIDTH, format_size, render_tag};
+use crate::controls::fold_arrow;
 use crate::machines::MachineId;
 use crate::server_client::ServerClient;
 use crate::settings_page::rows::{SettingsSelect as _, StepperButton, render_stepper};
 use crate::shared_settings::SharedSection;
+use crate::times::format_ago;
 
 /// The last cleanup run's results shown; the rest are counted.
 const CLEANUP_RESULTS_SHOWN: usize = 50;
@@ -148,7 +150,7 @@ impl SettingsPage {
             };
             format!(
                 "Last run {}. {} recovered.{failed}",
-                long_ago(report.finished_at, crate::clock::now()),
+                format_ago(report.finished_at, crate::clock::now()),
                 format_size(report.bytes_freed())
             )
         } else {
@@ -198,15 +200,7 @@ impl SettingsPage {
                     .gap_1p5()
                     .cursor_pointer()
                     .hover(|row| row.bg(colors.ghost_element_hover))
-                    .child(
-                        Icon::new(if is_open {
-                            IconName::ChevronDown
-                        } else {
-                            IconName::ChevronRight
-                        })
-                        .size(IconSize::XSmall)
-                        .color(Color::Muted),
-                    )
+                    .child(fold_arrow(is_open))
                     .child(
                         Label::new(summary)
                             .size(LabelSize::Small)

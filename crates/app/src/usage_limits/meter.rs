@@ -10,10 +10,10 @@ use agentz_protocol::accounts::{LimitWindow, Pace, pace};
 use gpui::{App, Div, Hsla, relative};
 use ui::prelude::*;
 
-use super::format_countdown;
 use super::is_resetting;
 use super::model_limits::usage_tone;
 use crate::thread_inspector::rows;
+use crate::times::format_span;
 
 /// t3code's least fill, `max(fill%, 6px)`, so a little left still shows.
 const MIN_FILL: Pixels = px(6.);
@@ -51,7 +51,7 @@ pub(crate) fn reset_lane(window: &LimitWindow, now: SystemTime) -> Option<String
         .duration_since(now)
         .ok()
         .filter(|remaining| !remaining.is_zero())?;
-    Some(format_countdown(remaining))
+    Some(format_span(remaining))
 }
 
 /// Where the hatched span starts, 0 to 1, and its color: from what spending at this rate

@@ -8,16 +8,17 @@ use agentz_protocol::CAPABILITY_IMPORT_SESSIONS;
 use agentz_protocol::agents::{AgentSession, AgentSessions};
 use gpui::{AnyElement, Context, Window};
 use projects::{Project, ProjectId, ThreadId};
-use ui::{ContextMenu, DropdownMenu, IconPosition, Tooltip, prelude::*};
+use ui::{ContextMenu, DropdownMenu, IconPosition, prelude::*};
 use util::ResultExt as _;
 
 use super::agent_panel::SessionList;
-use super::rows::{render_rows, render_status_row};
+use super::rows::{render_loading_row, render_rows, render_status_row};
 use super::{SESSIONS_INITIAL_COUNT, SESSIONS_PAGE_COUNT, SettingsPage, SettingsPageEvent};
-use crate::controls::{ActionButton, ActionStyle, spinner, status_dot};
+use crate::controls::{ActionButton, ActionStyle, status_dot};
 use crate::machines::ThreadKey;
+use crate::quick_loading::ask_again_button;
 use crate::settings_page::rows::SettingsSelect as _;
-use crate::sidebar::format_relative_time;
+use crate::times::format_ago;
 
 impl SettingsPage {
     pub(super) fn list_agent_sessions(&mut self, cx: &mut Context<Self>) {
@@ -141,12 +142,9 @@ impl SettingsPage {
         let mut toolbar = None;
         let mut notes: Vec<(SharedString, Color)> = Vec::new();
         match &panel.sessions {
-            None | Some(SessionList::Listing { .. }) => rows.push(render_status_row(
-                spinner(Color::Muted),
-                format!("Listing {agent_name}'s threads…").into(),
-                None,
-                Vec::new(),
-            )),
+            None | Some(SessionList::Listing { .. }) => rows.push(render_loading_row(format!(
+                "Listing {agent_name}'s threads…"
+            ))),
             Some(SessionList::Failed(error)) => rows.push(render_status_row(
                 status_dot(status_colors.error).into_any_element(),
                 format!("Couldn't list {agent_name}'s threads").into(),
@@ -367,11 +365,13 @@ impl SettingsPage {
             )
             .child(div().flex_1())
             .child(
-                IconButton::new("sessions-refresh", IconName::RotateCw)
-                    .icon_size(IconSize::Small)
-                    .icon_color(Color::Muted)
-                    .tooltip(Tooltip::text("Refresh"))
-                    .on_click(cx.listener(|this, _, _, cx| this.list_agent_sessions(cx))),
+                // Listing again shows its own line in the list's place.
+                ask_again_button(
+                    "sessions-refresh",
+                    "Refresh",
+                    false,
+                    cx.listener(|this, _, _, cx| this.list_agent_sessions(cx)),
+                ),
             )
             .when(import_count > 1, |toolbar| {
                 toolbar.child(
@@ -415,12 +415,7 @@ impl SettingsPage {
             let kind = workspace.map_or("Worktree", |workspace| workspace.kind.label());
             format!("{name} · {kind}")
         });
-        let age = session
-            .updated_at
-            .map(|time| match format_relative_time(time, now).as_str() {
-                "now" => "now".to_string(),
-                age => format!("{age} ago"),
-            });
+        let age = session.updated_at.map(|time| format_ago(time, now));
         let details = checkout
             .into_iter()
             .chain(age)

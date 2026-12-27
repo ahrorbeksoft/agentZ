@@ -108,6 +108,7 @@ impl ServerClient {
         let changed = self.connection.is_some() || self.status != status || uploading;
         self.connection = None;
         self.check_connection = None;
+        self.routes.checking = false;
         self.drop_prefetched();
         self.status = status;
         self.queued_session_events = None;
@@ -592,6 +593,10 @@ pub(super) async fn maintain_connection(
                             let mut probe = probe;
                             // A route switched off as it connected isn't moved to.
                             let applied = this.update(cx, |this, cx| {
+                                if probing_full {
+                                    this.routes.checking = false;
+                                    cx.notify();
+                                }
                                 if probe
                                     .moved
                                     .as_ref()

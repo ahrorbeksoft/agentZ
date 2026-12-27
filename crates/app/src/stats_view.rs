@@ -32,10 +32,11 @@ use ui::{ToggleButtonGroup, ToggleButtonGroupStyle, ToggleButtonSimple, Tooltip,
 use crate::agent_icons::agent_logo_or;
 use crate::app_settings::AppSettingsStore;
 use crate::machines::{MachineId, Machines};
+use crate::quick_loading::ask_again_button;
 use crate::settings_page::{SETTINGS_CORNER_RADIUS, counts_as_installed, render_row_description};
 use crate::sheet_header::{
     self, CloseSheet, Filter, MenuItem, MenuPlace, machine_state, render_filter_menu,
-    render_refresh_button, render_sheet_header,
+    render_sheet_header,
 };
 use body::StatsBody;
 pub use filters::{StatsFilters, StatsMetric, StatsRange};
@@ -167,7 +168,7 @@ impl StatsView {
             window,
             cx,
         );
-        let refresh = render_refresh_button(
+        let refresh = ask_again_button(
             "stats-refresh",
             "Refresh Stats",
             self.body.is_refreshing(cx),

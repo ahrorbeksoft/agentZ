@@ -1,17 +1,12 @@
 //! How the view lays itself out for its size: the Render impl, the header, conversation,
 //! composer and drawer around each other, and the widths where each goes compact.
 
-use std::time::Duration;
-
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::thread::ConnectionStatus;
-use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, Context, Pixels, Window, container_query, list,
-    pulsating_between,
-};
-use ui::{LOOPING_ANIMATION_FPS, WithScrollbar as _, prelude::*};
+use gpui::{AnyElement, App, Context, Pixels, Window, container_query, list};
+use ui::{WithScrollbar as _, prelude::*};
 
-use crate::quick_loading::LOADING_SHOWS_AFTER;
+use crate::quick_loading::{loading_line, shown_once_slow};
 use crate::thread_inspector::INSPECTOR_GAP;
 
 use super::thread_panel::PanelPlacement;
@@ -178,29 +173,14 @@ impl AgentView {
                                             .items_center()
                                             .justify_center()
                                             .child(
-                                                Label::new("Loading…")
-                                                    .color(Color::Muted)
-                                                    // A thread that opens at once shows its
-                                                    // conversation without this blinking first.
-                                                    .with_animations(
-                                                        "loading-agent-label",
-                                                        vec![
-                                                            Animation::new(LOADING_SHOWS_AFTER),
-                                                            Animation::new(Duration::from_secs(2))
-                                                                .repeat()
-                                                                .with_max_fps(LOOPING_ANIMATION_FPS)
-                                                                .with_easing(pulsating_between(
-                                                                    0.3, 0.7,
-                                                                )),
-                                                        ],
-                                                        |label, step, delta| {
-                                                            label.alpha(if step == 0 {
-                                                                0.
-                                                            } else {
-                                                                delta
-                                                            })
-                                                        },
-                                                    ),
+                                                // A thread that opens at once shows its
+                                                // conversation without this blinking first.
+                                                shown_once_slow(
+                                                    "thread-loading-line",
+                                                    "thread-loading-line",
+                                                    loading_line("Loading…")
+                                                        .label_size(LabelSize::Default),
+                                                ),
                                             ),
                                     )
                                 })

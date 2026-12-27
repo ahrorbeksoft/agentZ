@@ -7,6 +7,7 @@ use gpui::{AnyElement, Context};
 use ui::{Checkbox, ListItem, ListItemSpacing, ToggleState, prelude::*};
 
 use super::ProjectSwitcher;
+use crate::controls::fold_arrow;
 use crate::machines::{MachineId, Machines};
 
 impl ProjectSwitcher {
@@ -39,15 +40,7 @@ impl ProjectSwitcher {
                     .color(Color::Muted),
             )
             .child(Label::new("Machines"))
-            .end_slot(
-                Icon::new(if expanded {
-                    IconName::ChevronUp
-                } else {
-                    IconName::ChevronDown
-                })
-                .size(IconSize::XSmall)
-                .color(Color::Muted),
-            )
+            .end_slot(fold_arrow(expanded))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.machines_expanded = !this.machines_expanded;
                 cx.notify();

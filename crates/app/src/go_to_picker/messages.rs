@@ -22,6 +22,7 @@ use super::{GoToPicker, Place};
 use crate::machines::{MachineId, Machines, ThreadKey};
 use crate::markdown_text::markdown_text;
 use crate::server_client::ServerClient;
+use crate::times::format_moment;
 
 /// A pause in typing before the machines are asked, so each key doesn't search them all.
 const SEARCH_DELAY: Duration = Duration::from_millis(150);
@@ -220,7 +221,7 @@ impl GoToPicker {
             .with_highlights(row.matches.iter().map(|range| (range.clone(), bold)));
         let written = row
             .written_at
-            .map(|time| written_label(time, crate::clock::now()))
+            .map(|time| format_moment(time, crate::clock::now()))
             .unwrap_or_default();
         Some(
             ListItem::new(("go-to-message", index))
@@ -303,24 +304,6 @@ fn bold_ranges(snippet: &str, query: &str) -> Vec<Range<usize>> {
         .match_indices(query)
         .map(|(start, found)| folded_range(snippet, start..start + found.len()))
         .collect()
-}
-
-/// When a message was written, as the mockup shows it: the time today, the day this week,
-/// and the date before.
-fn written_label(time: SystemTime, now: SystemTime) -> String {
-    use chrono::Datelike as _;
-    let time = chrono::DateTime::<chrono::Local>::from(time);
-    let now = chrono::DateTime::<chrono::Local>::from(now);
-    let days_ago = (now.date_naive() - time.date_naive()).num_days();
-    if days_ago <= 0 {
-        time.format("%H:%M").to_string()
-    } else if days_ago < 7 {
-        time.format("%a").to_string()
-    } else if time.year() == now.year() {
-        time.format("%b %-d").to_string()
-    } else {
-        time.format("%b %-d, %Y").to_string()
-    }
 }
 
 impl ServerClient {
