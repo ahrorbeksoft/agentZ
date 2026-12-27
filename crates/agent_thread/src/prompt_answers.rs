@@ -158,14 +158,7 @@ impl AgentThread {
         // A finished turn can't still be waiting on a permission answer. One carried on under
         // a message sent into it can: what the agent asks there may come first.
         if abandoned || !(self.steers_with_prompts && !self.steered_prompts.is_empty()) {
-            self.cancel_permission_requests();
-            self.cancel_elicitations(|elicitation| {
-                !elicitation.opened
-                    && matches!(
-                        elicitation.request.scope(),
-                        acp::ElicitationScope::Session(_)
-                    )
-            });
+            self.cancel_turn_requests();
         }
         if !abandoned && self.turn_goes_on() {
             // The agent is done with the prompt: what's sent now comes after it.

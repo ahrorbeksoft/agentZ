@@ -402,6 +402,100 @@ async fn stays_with_an_active_session_it_couldnt_resume() {
     assert_eq!(of_subagent, ["started", "Searching on.", "Cancelled"]);
 }
 
+/// A turn that runs as its session can't be resumed, for want of a login too, goes on. Stopped,
+/// it has what the agent asked meanwhile cancelled, and none of it shows once the session is
+/// resumed: an agent may wait for each answer before it stops.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_goes_on_through_a_failed_resume_until_its_stopped() {
+    for failure in ["fail", "login"] {
+        let Some(mut command) = v2_mock_agent(&[]) else {
+            return;
+        };
+        command
+            .env
+            .insert("MOCK_ACTIVE_RESUME".into(), failure.into());
+        let mut thread = start(command, None);
+        thread
+            .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+            .await;
+        thread.update(|thread| thread.send("running".into()));
+        thread
+            .wait_until(|thread| thread.agent_state == Some(AgentState::Running))
+            .await;
+        thread.update(|thread| {
+            thread.reauthenticate();
+            thread.retry_session();
+        });
+        thread
+            .wait_until(|thread| {
+                thread.status() == &ConnectionStatus::AuthRequired
+                    && agent_text(thread).ends_with(" cancelled: -32800")
+            })
+            .await;
+        assert!(thread.thread.is_working(), "{failure}");
+        assert!(thread.thread.state.finished_turns.is_empty(), "{failure}");
+
+        thread.update(AgentThread::cancel);
+        thread
+            .wait_until(|thread| {
+                let text = agent_text(thread);
+                !thread.is_working()
+                    && text.contains(" session: cancelled")
+                    && text.contains(" form: cancel")
+            })
+            .await;
+        thread.update(|thread| thread.retry_session());
+        thread
+            .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+            .await;
+        assert!(thread.thread.state.permission_requests.is_empty());
+        assert!(thread.thread.elicitations().is_empty());
+        assert_eq!(thread.thread.state.finished_turns.len(), 1, "{failure}");
+        assert_eq!(
+            thread.thread.last_stop_reason(),
+            Some(&acp::StopReason::Cancelled)
+        );
+    }
+}
+
+/// Work the agent starts by itself in a session it couldn't resume is the thread's work too:
+/// the server stops an agent whose thread has none.
+#[tokio::test(flavor = "multi_thread")]
+async fn follows_the_work_of_a_session_it_couldnt_resume() {
+    let Some(mut command) = v2_mock_agent(&[]) else {
+        return;
+    };
+    command
+        .env
+        .insert("MOCK_ACTIVE_RESUME".into(), "fail".into());
+    let mut thread = start(command, None);
+    thread
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    thread.update(|thread| thread.send("background-task 1".into()));
+    thread
+        .wait_until(|thread| !thread.is_working() && thread.agent_state == Some(AgentState::Idle))
+        .await;
+    thread.update(|thread| {
+        thread.reauthenticate();
+        thread.retry_session();
+    });
+    thread
+        .wait_until(|thread| thread.status() == &ConnectionStatus::AuthRequired)
+        .await;
+    thread.events.clear();
+    thread
+        .wait_until(|thread| thread.agent_state == Some(AgentState::Running))
+        .await;
+    assert!(thread.thread.is_working());
+    thread
+        .wait_until(|thread| thread.agent_state == Some(AgentState::Idle))
+        .await;
+    assert!(!thread.thread.is_working());
+    assert_eq!(working_changes(&thread.events), [true, false]);
+    assert_eq!(thread.thread.status(), &ConnectionStatus::AuthRequired);
+}
+
 fn working_changes(events: &[AgentThreadEvent]) -> Vec<bool> {
     events
         .iter()

@@ -5,7 +5,7 @@ use agent_client_protocol::v1::Responder;
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::thread::{Elicitation, ToolAnswer, form_answer};
 
-use crate::{AgentThread, ElicitationResponder};
+use crate::{AgentThread, ElicitationResponder, Incoming};
 
 impl AgentThread {
     pub fn respond_to_permission(
@@ -49,6 +49,21 @@ impl AgentThread {
         for (_, responder) in self.permission_responders.drain(..) {
             cancel_permission(responder);
         }
+        self.cancel_waiting_requests(|request| matches!(request, Incoming::Permission(..)));
+    }
+
+    /// The turn is over: no one waits for an answer to what it asked any more, and an agent that
+    /// never cancels its request would leave it shown.
+    pub(crate) fn cancel_turn_requests(&mut self) {
+        self.cancel_permission_requests();
+        self.cancel_elicitations(|elicitation| {
+            !elicitation.opened
+                && matches!(
+                    elicitation.request.scope(),
+                    acp::ElicitationScope::Session(_)
+                )
+        });
+        self.cancel_waiting_requests(|_| true);
     }
 
     /// Answers an elicitation. Accepting a URL keeps it shown, opened, until the agent says

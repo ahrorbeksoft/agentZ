@@ -223,8 +223,8 @@ With MOCK_RESUME set, it resumes sessions (`session/resume`) without replaying t
 that can't load sessions do. With MOCK_RESUME=fail, resuming fails.
 
 With MOCK_ACTIVE_RESUME=fail, on ACP v2, the first resume of a session that's active on the
-connection fails, as Claude Agent's does when its folders would change while it works, and the
-session stays active: the agent goes on with "Still working.", asks a permission and a form
+connection fails, as Claude Agent's does when its folders would change while it works (with
+MOCK_ACTIVE_RESUME=login, for want of a login), and the session stays active: the agent goes on with "Still working.", asks a permission and a form
 there, a permission for the running subagent of "subagent-stop", if any, and one it cancels.
 It says how each was answered, such as " session: allow". Resumed again, it replays its
 history, and that subagent's ("Searching."), says that its turn runs on, if one does, and goes
@@ -583,7 +583,7 @@ stoppable_subagent = None
 # (MOCK_ACTIVE_RESUME). What it asked since, by request id, with the session that says how
 # it was answered.
 active_sessions = set()
-fails_active_resume = os.environ.get("MOCK_ACTIVE_RESUME") == "fail"
+fails_active_resume = os.environ.get("MOCK_ACTIVE_RESUME") in ("fail", "login")
 asked_unresumed = {}
 # Background commands still running, by task id: an event set to stop each, and its name.
 background_tasks = {}
@@ -1932,9 +1932,11 @@ for message in incoming():
     elif (method == "session/load" and v2 and fails_active_resume
           and message["params"]["sessionId"] in active_sessions):
         fails_active_resume = False
-        send({"jsonrpc": "2.0", "id": message["id"],
-              "error": {"code": -32602, "message": "Workspace roots cannot change while work "
-                                                   "or input requests remain."}})
+        error = ({"code": -32000, "message": "Log in again"}
+                 if os.environ["MOCK_ACTIVE_RESUME"] == "login" else
+                 {"code": -32602, "message": "Workspace roots cannot change while work or input "
+                                             "requests remain."})
+        send({"jsonrpc": "2.0", "id": message["id"], "error": error})
         work_on_unresumed(message["params"]["sessionId"])
     elif method == "session/load":
         mcp_servers = message["params"].get("mcpServers", [])

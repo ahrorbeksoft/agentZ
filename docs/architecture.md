@@ -3488,10 +3488,12 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   (`agent_thread/src/interrupted_sessions.rs`), unless the agent has no such session
   (`-32002`): no new session opens, the login card says why, and trying again, there or by
   logging in, resumes it on the same connection. Reload Agent still starts the agent again.
-  What the agent goes on with shows, its subagents' in their subthreads; the permissions and
-  forms it asks for in the session or a subagent's wait until it's resumed, and one the agent
-  calls off meanwhile is answered as cancelled. The wire says that a resume failed ahead of the
-  error (`_agentz/resume_failed`), since the agent's next messages can reach the thread first.
+  What the agent goes on with shows, its subagents' in their subthreads, and the thread works
+  as long as the agent does (`follows_work`); the permissions and forms it asks for in the
+  session or a subagent's wait until it's resumed. One the agent calls off meanwhile is answered
+  as cancelled, as they all are once the turn is stopped or over. The wire says that a resume
+  failed ahead of the error (`_agentz/resume_failed`), since the agent's next messages can reach
+  the thread first.
   The connection ends with the agent's process, as on v1 (Zed gave its own v2 runtime a
   shutdown in #65873).
   Steer shows for every agent on v2 and sends the message as a prompt of its own, marked for

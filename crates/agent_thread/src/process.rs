@@ -217,7 +217,7 @@ impl AgentThread {
             self.wire.take(),
             self.adopted_process.take(),
         );
-        self.cancel_waiting_requests();
+        self.forget_interrupted_session();
         self.process = None;
         self.pausing = None;
         self.connection = None;
@@ -374,7 +374,7 @@ impl AgentThread {
         self.view.state.auth_code = None;
         self.view.state.login_page = None;
         self.cancel_elicitations(|_| true);
-        self.cancel_waiting_requests();
+        self.forget_interrupted_session();
         self.clear_background();
         self.set_working(false);
     }

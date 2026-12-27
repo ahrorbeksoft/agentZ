@@ -105,7 +105,7 @@ impl AgentThread {
                     .is_some_and(|open| open.session_id != setup.session_id)
                 {
                     self.forget_subagents();
-                    self.cancel_waiting_requests();
+                    self.forget_interrupted_session();
                 }
                 let session = setup.session_id.0.to_string();
                 let reported_state = opening_states.remove(&session);
@@ -203,8 +203,7 @@ impl AgentThread {
                 self.view.state.status = ConnectionStatus::AuthRequired;
                 self.found_logged_out();
                 self.view.state.auth_description = auth_description(&error);
-                self.fail_queued_prompts(FailedMessage::NeedsLogin);
-                self.set_working(false);
+                self.fail_waiting_message();
             }
             // The agent works on in the session it couldn't resume, so the thread stays with
             // it, where the user tried to go on with it, to try again.
@@ -214,14 +213,21 @@ impl AgentThread {
                     format!("Couldn't load the session again: {}", error_message(&error)).into(),
                 );
                 self.view.state.opening_choices = None;
-                // Only the turn of a message that waited for the session: another goes on.
-                if self.turn_waits_for_session {
-                    self.fail_queued_prompts(FailedMessage::NeedsLogin);
-                    self.set_working(false);
-                }
+                self.fail_waiting_message();
             }
             Err(error) => self.fail(format!("starting a session: {}", error_message(&error))),
         }
+    }
+
+    /// The session didn't open for want of a login, so the message that waited for it fails, and
+    /// its turn ends. A turn the agent still runs, in an active session it couldn't resume, goes
+    /// on.
+    fn fail_waiting_message(&mut self) {
+        if self.interrupted_session.is_some() && !self.turn_waits_for_session {
+            return;
+        }
+        self.fail_queued_prompts(FailedMessage::NeedsLogin);
+        self.set_working(false);
     }
 
     /// The conversations to go with the next message ([`ThreadState::pending_handoffs`]).

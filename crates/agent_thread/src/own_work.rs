@@ -5,7 +5,7 @@
 use std::time::SystemTime;
 
 use agent_client_protocol::v1::schema as acp;
-use agentz_protocol::thread::{ConnectionStatus, Entry, TurnOutcome};
+use agentz_protocol::thread::{Entry, TurnOutcome};
 use serde_json::Value;
 
 use crate::{AgentState, AgentThread, AgentThreadEvent, MessageKind, TurnPoint};
@@ -87,7 +87,7 @@ impl AgentThread {
     /// prompts on v1 goes on under the message sent into the turn.
     pub(crate) fn turn_goes_on(&self) -> bool {
         self.session.is_some()
-            && self.view.state.status == ConnectionStatus::Ready
+            && self.follows_work()
             && (self.is_v2() || self.steers_with_prompts)
             && self.goes_on_by_report()
     }
@@ -124,16 +124,7 @@ impl AgentThread {
 
     pub(crate) fn own_work_ended(&mut self) {
         self.own_work_ending = false;
-        // As at a prompt's end: no one waits for an answer any more, and an agent that never
-        // cancels its request would leave it shown.
-        self.cancel_permission_requests();
-        self.cancel_elicitations(|elicitation| {
-            !elicitation.opened
-                && matches!(
-                    elicitation.request.scope(),
-                    acp::ElicitationScope::Session(_)
-                )
-        });
+        self.cancel_turn_requests();
         self.set_working(false);
         if let Some(message) = self.after_turn.pop_front() {
             self.send_after(message);
@@ -164,7 +155,7 @@ impl AgentThread {
                 if previous == Some(AgentState::Idle) {
                     self.new_message_due = true;
                 }
-                if !self.is_working() && self.view.state.status == ConnectionStatus::Ready {
+                if !self.is_working() && self.follows_work() {
                     self.start_own_work();
                 }
             }

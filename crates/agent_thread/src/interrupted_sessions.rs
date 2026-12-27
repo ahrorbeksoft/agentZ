@@ -4,6 +4,7 @@
 //! meanwhile waits for that. Apart from opening sessions, as it outlasts any one attempt.
 
 use agent_client_protocol::v1::schema as acp;
+use agentz_protocol::thread::ConnectionStatus;
 use futures::channel::oneshot;
 
 use crate::permissions::{cancel_elicitation, cancel_permission};
@@ -32,6 +33,13 @@ impl AgentThread {
                 .session
                 .as_ref()
                 .is_some_and(|open| self.previous_session.as_ref() == Some(&open.session_id))
+    }
+
+    /// Whether the agent's work in the session is the thread's: it's ready, or the agent couldn't
+    /// resume it and works on in it. Without that, an agent update or the server's stop of idle
+    /// agents would end the agent in the middle of it.
+    pub(crate) fn follows_work(&self) -> bool {
+        self.view.state.status == ConnectionStatus::Ready || self.interrupted_session.is_some()
     }
 
     /// The agent failed to resume `session`. What it sends from here on is live again, and
@@ -104,17 +112,29 @@ impl AgentThread {
         }
     }
 
-    /// The agent stops, or the session is gone: no one will see what it asked.
-    pub(crate) fn cancel_waiting_requests(&mut self) {
-        let Some(interrupted) = self.interrupted_session.take() else {
+    /// Cancels the waiting requests that match, as those shown are once the turn they're for is
+    /// stopped or over: shown later, they'd ask about work that ended, and an agent may wait for
+    /// each answer before it stops.
+    pub(crate) fn cancel_waiting_requests(&mut self, matches: impl Fn(&Incoming) -> bool) {
+        let Some(interrupted) = &mut self.interrupted_session else {
             return;
         };
-        for waiting in interrupted.waiting {
+        let (cancel, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut interrupted.waiting)
+            .into_iter()
+            .partition(|waiting| matches(&waiting.request));
+        interrupted.waiting = keep;
+        for waiting in cancel {
             match waiting.request {
                 Incoming::Permission(_, responder) => cancel_permission(responder),
                 Incoming::Elicitation(_, responder) => cancel_elicitation(responder),
                 Incoming::Notification(_) => {}
             }
         }
+    }
+
+    /// The agent stops, or the session is gone: no one will see what it asked.
+    pub(crate) fn forget_interrupted_session(&mut self) {
+        self.cancel_waiting_requests(|_| true);
+        self.interrupted_session = None;
     }
 }
