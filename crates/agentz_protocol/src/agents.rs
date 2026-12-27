@@ -35,6 +35,30 @@ impl std::fmt::Display for AgentId {
 /// an agent starts drops it, so what they start in turn isn't taken for the agent's.
 pub const LAUNCH_VARIABLE: &str = "AGENTZ_AGENT_LAUNCH";
 
+/// Drops [`LAUNCH_VARIABLE`], for an app or a server that an agent started, from its shell or
+/// through the app: neither it nor the terminals and agents it starts are that agent's to end.
+///
+/// # Safety
+///
+/// Call it before any other thread runs: it changes the environment.
+pub unsafe fn forget_launch() {
+    // Removed, the variable would still be in the environment the system shows of this
+    // process, which is the memory it started with. So its value goes from there first.
+    #[cfg(unix)]
+    if let Ok(name) = std::ffi::CString::new(LAUNCH_VARIABLE) {
+        // SAFETY: the value is a string in this process's own environment, and as the caller
+        // says, nothing else reads or changes that now.
+        unsafe {
+            let value = libc::getenv(name.as_ptr());
+            if !value.is_null() {
+                std::ptr::write_bytes(value, b'-', libc::strlen(value));
+            }
+        }
+    }
+    // SAFETY: as the caller says, no other thread runs yet.
+    unsafe { std::env::remove_var(LAUNCH_VARIABLE) };
+}
+
 /// How to start an installed agent.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct AgentCommand {

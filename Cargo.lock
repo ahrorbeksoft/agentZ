@@ -232,6 +232,7 @@ dependencies = [
  "collections",
  "flate2",
  "gpui_shared_string",
+ "libc",
  "log",
  "percent-encoding",
  "projects",

@@ -92,8 +92,8 @@ script or agent CLI ─► agentz-server call <tool> [json] ─unix socket─►
   what it started with the variable taken out of its environment. macOS hides the environment
   of its own programs (`/bin/zsh`, `/bin/sleep`), so one of those is ended only with the marked
   process that started it, and one left alone lives on. The app and `agentz-server` drop the
-  mark as they start (`agentz-server start` before it starts the server), so neither they nor the
-  user's terminals pass for what the agent that started them left. A handed-off agent's mark goes
+  mark as they start (`agents::forget_launch`, from the environment the system shows of them
+  too), so neither they nor the user's terminals pass for what the agent that started them left. A handed-off agent's mark goes
   with it, and nothing ends. Windows ends an agent with its job object, which holds everything.
 - **Agents after a network change** (`server/dead_connections.rs`,
   `Server::leave_dead_connection`, `network/addresses.rs`' `InternetRoute`; t3code #62515): after

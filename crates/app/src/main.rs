@@ -366,9 +366,9 @@ fn init_actions(cx: &mut App) {
 fn main() {
     use reqwest_client::ReqwestClient;
 
-    // Started by an agent, the app is the user's: what it runs isn't that agent's to end.
+    // Started by an agent, the app is the user's.
     // SAFETY: no other thread runs yet.
-    unsafe { std::env::remove_var(agentz_protocol::agents::LAUNCH_VARIABLE) };
+    unsafe { agentz_protocol::agents::forget_launch() };
     env_logger::init();
 
     let http_client = match ReqwestClient::user_agent(concat!("agentZ/", env!("CARGO_PKG_VERSION")))
