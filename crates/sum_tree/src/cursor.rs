@@ -1,6 +1,6 @@
 use super::*;
 use heapless::Vec as ArrayVec;
-use std::{cmp::Ordering, mem, sync::Arc};
+use std::{cmp::Ordering, iter::FusedIterator, mem, sync::Arc};
 
 #[derive(Clone)]
 struct StackEntry<'a, T: Item, D> {
@@ -51,7 +51,9 @@ where
 }
 
 pub struct Iter<'a, T: Item> {
-    tree: &'a SumTree<T>,
+    /// The root, until the first call to `next` moves it onto the stack.
+    unvisited_root: Option<&'a SumTree<T>>,
+    /// The path to the last returned item. Empty before the first item and after the last.
     stack: ArrayVec<StackEntry<'a, T, ()>, 16, u8>,
 }
 
@@ -468,8 +470,8 @@ where
             "cannot seek backward",
         );
 
-        if !self.did_seek {
-            self.did_seek = true;
+        self.did_seek = true;
+        if self.stack.is_empty() && !self.at_end {
             self.stack
                 .push(StackEntry {
                     tree: self.tree,
@@ -572,7 +574,7 @@ where
 impl<'a, T: Item> Iter<'a, T> {
     pub(crate) fn new(tree: &'a SumTree<T>) -> Self {
         Self {
-            tree,
+            unvisited_root: Some(tree),
             stack: Default::default(),
         }
     }
@@ -584,10 +586,10 @@ impl<'a, T: Item> Iterator for Iter<'a, T> {
     fn next(&mut self) -> Option<Self::Item> {
         let mut descend = false;
 
-        if self.stack.is_empty() {
+        if let Some(tree) = self.unvisited_root.take() {
             self.stack
                 .push(StackEntry {
-                    tree: self.tree,
+                    tree,
                     index: 0,
                     position: (),
                 })
@@ -636,20 +638,30 @@ impl<'a, T: Item> Iterator for Iter<'a, T> {
         None
     }
 
-    fn last(mut self) -> Option<Self::Item> {
-        self.stack.clear();
-        self.tree.rightmost_leaf().last()
+    fn last(self) -> Option<Self::Item> {
+        let tree = self.unvisited_root.or_else(|| {
+            // Some items remain if any node on the path has children after the current one.
+            self.stack
+                .iter()
+                .find(|entry| entry.index() + 1 < entry.tree.0.child_summaries().len())
+                .map(|entry| entry.tree)
+        })?;
+        tree.last()
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let lower_bound = match self.stack.last() {
-            Some(top) => top.tree.0.child_summaries().len() - top.index as usize,
-            None => self.tree.0.child_summaries().len(),
-        };
-
-        (lower_bound, None)
+        if let Some(tree) = self.unvisited_root {
+            (tree.0.child_summaries().len(), None)
+        } else if let Some(leaf) = self.stack.last() {
+            let remaining_in_leaf = leaf.tree.0.child_summaries().len() - leaf.index() - 1;
+            (remaining_in_leaf, None)
+        } else {
+            (0, Some(0))
+        }
     }
 }
+
+impl<T: Item> FusedIterator for Iter<'_, T> {}
 
 impl<'a, 'b, T: Item, D> Iterator for Cursor<'a, 'b, T, D>
 where
