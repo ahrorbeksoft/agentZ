@@ -239,8 +239,6 @@ pub(crate) fn render_status_pill(status: ThreadStatus) -> impl IntoElement {
     )
 }
 
-}
-
 /// The branch a terminal's folder is on, or outside git, where the folder is. Under a title
 /// that isn't the repository's name, the branch says which repository it's in.
 pub(super) fn folder_branch_label(

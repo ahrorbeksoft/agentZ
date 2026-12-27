@@ -248,8 +248,7 @@ impl SetupCardView {
             .border_t_1()
             .border_color(colors.border);
         // Beside an answer, what the card waits for, filling the line.
-        let waiting =
-            |text: String| div().flex_1().min_w_0().child(loading_line(text));
+        let waiting = |text: String| div().flex_1().min_w_0().child(loading_line(text));
         let footer = match &self.card.kind {
             SetupKind::Confirm {
                 can_always_allow, ..

@@ -24,7 +24,10 @@ pub fn render_secret_outcome(
         SecretStatus::Pending => return None,
         SecretStatus::Saved { deleted_at } => (
             AnswerMark::Yes,
-            format!("You saved it · kept until {}", format_moment(*deleted_at, now)),
+            format!(
+                "You saved it · kept until {}",
+                format_moment(*deleted_at, now)
+            ),
             true,
         ),
         SecretStatus::Declined => (AnswerMark::No, "You declined".into(), false),
