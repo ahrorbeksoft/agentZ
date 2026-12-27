@@ -113,7 +113,7 @@ impl Server {
     }
 
     /// Has the agents waiting to restart asked again now (tests).
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub(crate) fn look_for_commands_now(&mut self) {
         self.updates_waiting_for_commands.0.clear();
     }
