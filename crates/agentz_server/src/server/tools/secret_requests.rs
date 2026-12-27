@@ -221,6 +221,7 @@ impl Server {
 
     /// Answers every call that waits on a card before this server hands its agents to a newer
     /// one, which the calls don't cross over to. The cards do, and are answered there.
+    #[cfg(unix)]
     pub(in crate::server) fn answer_secret_waits_for_hand_off(&mut self) {
         let (waiting, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.pending_tool_calls)
             .into_iter()

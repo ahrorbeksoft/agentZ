@@ -119,6 +119,7 @@ impl Sessions {
     }
 
     /// The token a thread's session goes under, if it's registered.
+    #[cfg(unix)]
     pub(crate) fn token_of(&self, thread_id: ThreadId) -> Option<String> {
         self.sessions
             .iter()
