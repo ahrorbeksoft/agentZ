@@ -2705,8 +2705,8 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   and, with several disks or one that isn't the gauge's, each disk (`summarizeHostStorage`). The
   machine's server samples it (`agentz_server/src/machine_load.rs`, t3code's `HostResources.ts`)
   every 5 s only while a client subscribes (`Request::SubscribeMachineLoad`, `Event::MachineLoad`;
-  `server/machine_load_requests.rs`), so it works over SSH too: CPU and memory through `sysinfo`,
-  the gauge's disk with `statvfs` (`statfs` on macOS) on the data folder (where worktrees and
+  `server/machine_load_requests.rs`), so it works over SSH too: CPU and memory through `sysinfo`
+  (macOS's memory aside, below), the gauge's disk with `statvfs` (`statfs` on macOS) on the data folder (where worktrees and
   pastures are), the other local disks from `/proc/self/mountinfo` or `getfsstat` filtered and
   deduplicated as t3code's `parseLinuxMounts` and `parseDarwinMounts`. Its levels are t3code's
   `nextPressureLevels` (`machine_load/pressure.rs`), with hysteresis: memory from Linux PSI or
@@ -2718,8 +2718,11 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   subscribes while held; the rows hold it in their element state while drawn and the window can be
   seen (t3code stops while the document is hidden), and the last sample stays for the next time
   they're drawn (`ServerClient::last_machine_load`) until the connection drops, when the rows hide
-  until a new one. macOS's available memory is `sysinfo`'s (free, inactive and purgeable less
-  compressed pages), not t3code's `vm_stat` sum. A chat has no folder, Open in or git rows. On the
+  until a new one. macOS's memory in use is Activity Monitor's Memory Used, not t3code's `vm_stat`
+  sum: the apps' (internal pages less purgeable ones), wired and compressed memory, read with
+  `host_statistics64` (`machine_load/memory.rs`), with the files' cache counted as available.
+  `sysinfo` takes compressed pages off the free ones, so a Mac with much compressed read as full.
+  Linux's is `MemAvailable`. A chat has no folder, Open in or git rows. On the
   new thread screen the panel has the pickers the strip under the composer had
   (`render_panel_pickers`), drawn as the sent thread's rows (`ChipStyle::PanelRow`; the strip's
   chips are `ChipStyle::Strip`): the machine, the checkout (Local, New Worktree, New Pasture; a

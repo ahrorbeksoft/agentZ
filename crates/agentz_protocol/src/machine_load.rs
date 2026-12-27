@@ -43,6 +43,8 @@ pub struct MachineLoad {
     /// How busy the CPUs were since the last sample, from 0 to 1. `None` until there are two.
     pub cpu_utilization: Option<f32>,
     pub cpu_count: u32,
+    /// What isn't in use: the files' cache counts as available, as the system gives it up
+    /// when something needs the memory.
     pub available_memory_bytes: u64,
     pub total_memory_bytes: u64,
     /// The disk agentZ's data folder is on, the Disk row's gauge; `None` when it can't be read.

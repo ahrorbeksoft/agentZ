@@ -277,6 +277,7 @@ dependencies = [
  "jiff",
  "libc",
  "log",
+ "mach2",
  "memchr",
  "nix",
  "parking_lot",
