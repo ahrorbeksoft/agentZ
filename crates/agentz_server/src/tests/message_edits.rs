@@ -254,10 +254,10 @@ async fn an_edit_puts_back_the_files_changed_since_the_message() {
     assert_eq!(diff_files(&diff), vec![("a.txt", FileChange::Added, 1, 0)]);
 }
 
-/// When the agent announces a rewind cursor before a user message, editing it rewinds the same
-/// session in place (no new session and no `agentz://handoff`), and leaves files alone. When
-/// the agent refuses or omits `session_rewound`, the edit fails and the transcript stays
-/// untouched.
+/// When the agent announces a rewind cursor before a user message, which it can on ACP v2,
+/// editing it rewinds the same session in place (no new session and no `agentz://handoff`), and
+/// leaves files alone. When the agent refuses or omits `session_rewound`, the edit fails and
+/// the transcript stays untouched.
 #[tokio::test(flavor = "multi_thread")]
 async fn editing_a_message_with_a_rewind_cursor_rewinds_in_place() {
     for mode in ["1", "fail", "no-update"] {
@@ -265,6 +265,7 @@ async fn editing_a_message_with_a_rewind_cursor_rewinds_in_place() {
             return;
         };
         command.env.insert("MOCK_REWIND".into(), mode.into());
+        command.env.insert("MOCK_ACP_V2".into(), "1".into());
         let Some(server) = TestServer::start_with_agent(
             tempfile::tempdir().expect("temp dir"),
             tempfile::tempdir().expect("temp dir"),
@@ -274,6 +275,7 @@ async fn editing_a_message_with_a_rewind_cursor_rewinds_in_place() {
         };
         let mut client = server.connect().await;
         client.ok(Request::SubscribeSession).await;
+        client.ok(Request::SetAcpV2(true)).await;
         let project_id = client.add_project(server.project_dir.path()).await;
         let Response::ThreadCreated(thread_id) = client
             .ok(Request::CreateThread {

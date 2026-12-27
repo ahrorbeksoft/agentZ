@@ -630,7 +630,9 @@ if os.environ.get("MOCK_QUOTA"):
 else:
     mock_quota = None
 
+# Rewind (MOCK_REWIND), which ACP has on v2 only: cursors go to a client that takes rewinds.
 MOCK_REWIND = os.environ.get("MOCK_REWIND")
+takes_rewind = False
 rewind_turn = 0
 last_rewind_call = None
 
@@ -1754,6 +1756,8 @@ for message in incoming():
         takes_notices = session_capabilities.get("notices") is not None
         takes_compaction = session_capabilities.get("compaction") is not None
         takes_suggestions = session_capabilities.get("promptSuggestions") is not None
+        takes_rewind = v2 and ((message["params"].get("capabilities") or {})
+                               .get("session") or {}).get("rewind") is not None
         if capabilities.get("auth", {}).get("terminal"):
             auth_methods.append({"id": "mock-terminal-login", "name": "Log in in a terminal",
                                  "type": "terminal", "args": ["--login"]})
@@ -1977,7 +1981,7 @@ for message in incoming():
         # As an agent replays it: the instructions agentZ wrapped around it too.
         if MOCK_REWIND:
             rewind_turn += 1
-            if last_rewind_call is not None:
+            if last_rewind_call is not None and takes_rewind:
                 update(params["sessionId"], {
                     "sessionUpdate": "cursor_update",
                     "cursorId": f"before-u{rewind_turn}",

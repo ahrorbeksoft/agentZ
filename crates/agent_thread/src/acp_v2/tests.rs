@@ -62,7 +62,7 @@ fn asks_for_v2_and_goes_on_with_v1_unchanged() {
     assert_eq!(
         params["capabilities"],
         json!({"auth": {"terminal": {}, "_meta": {"gateway": true}},
-               "session": {"cursors": {}, "rewind": {}},
+               "session": {"rewind": {}},
                "elicitation": {"form": {}}, "_meta": {"terminal-auth": true}})
     );
     let answer = line(json!({"jsonrpc": "2.0", "id": 0, "result": {

@@ -54,7 +54,7 @@ pub use transcripts::{Transcript, TranscriptRef};
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use cursors::{PendingRewind, SessionCursors};
+use cursors::{CursorNotice, PendingRewind, SessionCursors};
 use std::future::Future;
 #[cfg(unix)]
 use std::os::fd::OwnedFd;
@@ -321,6 +321,11 @@ enum MessageKind {
     PromptMessageId {
         session: String,
         message_id: String,
+    },
+    /// An agent on ACP v2 announced or changed a cursor in the session given, or rewound it.
+    CursorNoticed {
+        session: String,
+        notice: CursorNotice,
     },
     /// A `session/rewind` request completed.
     RewindFinished {

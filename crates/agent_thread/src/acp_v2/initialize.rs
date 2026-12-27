@@ -67,7 +67,8 @@ pub(super) fn ask_for_v2(params: &mut Map<String, Value>) {
         auth.insert("_meta".into(), meta.clone());
     }
     capabilities.insert("auth".into(), Value::Object(auth));
-    capabilities.insert("session".into(), json!({"cursors": {}, "rewind": {}}));
+    // On v2 only, where cursors need no capability.
+    capabilities.insert("session".into(), json!({"rewind": {}}));
     for key in ["elicitation", "_meta"] {
         if let Some(value) = v1.get(key).filter(|value| !value.is_null()) {
             capabilities.insert(key.into(), value.clone());

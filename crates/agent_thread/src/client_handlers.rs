@@ -15,6 +15,7 @@ use serde_json::Value;
 
 use crate::acp_v2::{PROMPT_MESSAGE_ID_NOTIFICATION, PROMPT_TAKEN_NOTIFICATION};
 use crate::connection::Transport;
+use crate::cursors::cursor_notice;
 use crate::logins::auth_status;
 use crate::permissions::cancel_elicitation;
 use crate::wire::{ANSWER_MARKER_SESSION, PAUSE_MARKER_SESSION};
@@ -121,6 +122,12 @@ pub(crate) fn client_connection(
                             state,
                             background,
                         })
+                        .ok();
+                    return Ok(agent_client_protocol::Handled::Yes);
+                }
+                if let Some((session, notice)) = cursor_notice(&notification) {
+                    state_sender
+                        .send(MessageKind::CursorNoticed { session, notice })
                         .ok();
                     return Ok(agent_client_protocol::Handled::Yes);
                 }

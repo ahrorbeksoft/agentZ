@@ -1,12 +1,17 @@
-//! Session cursors and rewind (ACP schema 1.25+, Zed's 7de85334): an agent announces
-//! `cursor_update` anchors in the transcript when the client advertises `session.cursors` and
-//! `session.rewind`. On an edit of an earlier user message, when a rewind cursor sits right
-//! before that entry, the thread sends `session/rewind` in the same session, waits for both
-//! the matching `session_rewound` notification and the response, and leaves the transcript
-//! untouched if the agent refuses or fails to confirm.
+//! Session cursors and rewind (Zed's 7de85334), which ACP has on v2 only since schema 1.26: an
+//! agent announces `cursor_update` anchors in the transcript, those it can rewind to when the
+//! client advertises `session.rewind`. On an edit of an earlier user message, when a rewind
+//! cursor sits right before that entry, the thread sends `session/rewind` in the same session,
+//! waits for both the matching `session_rewound` notification and the response, and leaves the
+//! transcript untouched if the agent refuses or fails to confirm.
+//!
+//! v1's types have none of it, so these are v2's, which go through the SDK's v1 connection as
+//! the agent wrote them.
 
+use agent_client_protocol::UntypedMessage;
 use agent_client_protocol::schema::MaybeUndefined;
 use agent_client_protocol::v1::schema as acp;
+use agent_client_protocol::v2::schema as v2;
 use agentz_protocol::thread::Entry;
 use anyhow::{Result, anyhow};
 use futures::FutureExt as _;
@@ -41,7 +46,7 @@ impl Cursor {
 #[derive(Default)]
 pub(crate) struct SessionCursors {
     /// Kept in announcement order so the newest cursor at a boundary wins.
-    by_id: Vec<(acp::CursorId, Cursor)>,
+    by_id: Vec<(v2::CursorId, Cursor)>,
     /// ACP `messageId`s seen on message/thought entries, in entry order.
     message_ids: Vec<(usize, String)>,
 }
@@ -87,7 +92,7 @@ impl SessionCursors {
 
     /// Applies an incoming `cursor_update`. An unknown cursor without a locatable anchor is
     /// ignored; `capabilities: null` disables rewind while `undefined` keeps it unchanged.
-    pub(crate) fn apply(&mut self, update: acp::CursorUpdate, entries: &[Entry]) {
+    pub(crate) fn apply(&mut self, update: v2::CursorUpdate, entries: &[Entry]) {
         let position = self
             .by_id
             .iter()
@@ -122,7 +127,7 @@ impl SessionCursors {
     }
 
     /// The newest rewindable cursor whose boundary sits immediately before `entry`.
-    pub(crate) fn rewind_cursor_before(&self, entry: usize) -> Option<acp::CursorId> {
+    pub(crate) fn rewind_cursor_before(&self, entry: usize) -> Option<v2::CursorId> {
         self.by_id
             .iter()
             .rev()
@@ -131,48 +136,49 @@ impl SessionCursors {
     }
 
     /// Removes `cursor_id` and returns its boundary entry index, if known.
-    pub(crate) fn take(&mut self, cursor_id: &acp::CursorId) -> Option<usize> {
+    pub(crate) fn take(&mut self, cursor_id: &v2::CursorId) -> Option<usize> {
         let index = self.by_id.iter().position(|(id, _)| id == cursor_id)?;
         Some(self.by_id.remove(index).1.boundary())
     }
 
-    fn locate(&self, anchor: acp::CursorAnchor, entries: &[Entry]) -> Option<(usize, bool)> {
+    fn locate(&self, anchor: v2::CursorAnchor, entries: &[Entry]) -> Option<(usize, bool)> {
         let (entry_index, position) = match anchor {
-            acp::CursorAnchor::UserMessage(anchor) => (
+            v2::CursorAnchor::UserMessage(anchor) => (
                 self.find_message(&anchor.message_id.0, entries, |entry| {
                     matches!(entry, Entry::UserMessage(_))
                 })?,
                 anchor.position,
             ),
-            acp::CursorAnchor::AgentMessage(anchor) => (
+            v2::CursorAnchor::AgentMessage(anchor) => (
                 self.find_message(&anchor.message_id.0, entries, |entry| {
                     matches!(entry, Entry::AgentMessage(_))
                 })?,
                 anchor.position,
             ),
-            acp::CursorAnchor::AgentThought(anchor) => (
+            v2::CursorAnchor::AgentThought(anchor) => (
                 self.find_message(&anchor.message_id.0, entries, |entry| {
                     matches!(entry, Entry::AgentThought(_))
                 })?,
                 anchor.position,
             ),
-            acp::CursorAnchor::ToolCall(anchor) => {
+            v2::CursorAnchor::ToolCall(anchor) => {
                 let index = entries.iter().rposition(|entry| {
-                    matches!(entry, Entry::ToolCall(call) if call.id == anchor.tool_call_id)
+                    matches!(entry, Entry::ToolCall(call) if call.id.0 == anchor.tool_call_id.0)
                 })?;
                 (index, anchor.position)
             }
-            acp::CursorAnchor::Compaction(anchor) => {
+            v2::CursorAnchor::Compaction(anchor) => {
                 let index = entries.iter().rposition(|entry| {
-                    matches!(entry, Entry::Compaction(compaction) if compaction.id == anchor.compaction_id)
+                    matches!(entry, Entry::Compaction(compaction)
+                        if compaction.id.0 == anchor.compaction_id.0)
                 })?;
                 (index, anchor.position)
             }
             _ => return None,
         };
         let after = match position {
-            acp::CursorAnchorPosition::Before => false,
-            acp::CursorAnchorPosition::After => true,
+            v2::CursorAnchorPosition::Before => false,
+            v2::CursorAnchorPosition::After => true,
             _ => return None,
         };
         Some((entry_index, after))
@@ -192,10 +198,38 @@ impl SessionCursors {
     }
 }
 
+/// What an agent sends about its cursors.
+pub(crate) enum CursorNotice {
+    Update(Box<v2::CursorUpdate>),
+    Rewound(v2::SessionRewound),
+}
+
+/// The notification's cursor notice, with the session it came in, if it's one: v1's types,
+/// which the SDK reads updates as, can't say that the agent rewinds to a cursor or did.
+pub(crate) fn cursor_notice(notification: &UntypedMessage) -> Option<(String, CursorNotice)> {
+    if notification.method != "session/update" {
+        return None;
+    }
+    let update = notification.params.get("update")?;
+    let notice = match update.get("sessionUpdate")?.as_str()? {
+        "cursor_update" => serde_json::from_value(update.clone()).map(CursorNotice::Update),
+        "session_rewound" => serde_json::from_value(update.clone()).map(CursorNotice::Rewound),
+        _ => return None,
+    };
+    let session = notification.params.get("sessionId")?.as_str()?.to_string();
+    match notice {
+        Ok(notice) => Some((session, notice)),
+        Err(error) => {
+            log::warn!("the agent sent a cursor agentZ can't read: {error}");
+            None
+        }
+    }
+}
+
 /// An in-flight `session/rewind` awaiting both its `session_rewound` update and its response.
 pub(crate) struct PendingRewind {
     session_id: acp::SessionId,
-    cursor_id: acp::CursorId,
+    cursor_id: v2::CursorId,
     entry: usize,
     rewound: bool,
     done: oneshot::Sender<Result<()>>,
@@ -204,7 +238,7 @@ pub(crate) struct PendingRewind {
 impl AgentThread {
     /// A rewind cursor sitting immediately before `entry`, when the thread has a live idle
     /// session and no rewind is already in flight.
-    pub fn rewind_cursor(&self, entry: usize) -> Option<acp::CursorId> {
+    pub fn rewind_cursor(&self, entry: usize) -> Option<v2::CursorId> {
         if self.session.is_none() || self.is_working() || self.pending_rewind.is_some() {
             return None;
         }
@@ -216,7 +250,7 @@ impl AgentThread {
     /// response arrive; otherwise leaves the transcript untouched and resolves with the error.
     pub fn rewind_to(
         &mut self,
-        cursor_id: acp::CursorId,
+        cursor_id: v2::CursorId,
         entry: usize,
     ) -> Option<BoxFuture<'static, Result<()>>> {
         if self.is_working() || self.pending_rewind.is_some() {
@@ -233,7 +267,7 @@ impl AgentThread {
             rewound: false,
             done,
         });
-        let request = acp::RewindSessionRequest::new(session_id.clone(), cursor_id);
+        let request = v2::RewindSessionRequest::new(session_id.0.clone(), cursor_id);
         let response = connection.send_request(request).block_task();
         self.spawn(async move {
             let result = match response.await {
@@ -255,11 +289,20 @@ impl AgentThread {
         )
     }
 
-    pub(crate) fn apply_cursor_update(&mut self, update: acp::CursorUpdate) {
-        self.cursors.apply(update, &self.view.entries);
+    /// Applies what the agent sent about the cursors of `session`. A subagent's are in its
+    /// session, which can't be rewound from here, and those a loading session replays go with
+    /// the rest of its replay.
+    pub(crate) fn cursor_noticed(&mut self, session: &str, notice: CursorNotice) {
+        if self.dropping_replay || self.subagent_sessions.contains_key(session) {
+            return;
+        }
+        match notice {
+            CursorNotice::Update(update) => self.cursors.apply(*update, &self.view.entries),
+            CursorNotice::Rewound(update) => self.apply_session_rewound(update),
+        }
     }
 
-    pub(crate) fn apply_session_rewound(&mut self, update: acp::SessionRewound) {
+    fn apply_session_rewound(&mut self, update: v2::SessionRewound) {
         if let Some(pending) = self.pending_rewind.as_mut()
             && pending.cursor_id == update.cursor_id
         {
@@ -326,10 +369,10 @@ mod tests {
 
     fn cursor_update(
         id: &str,
-        anchor: Option<acp::CursorAnchor>,
-        capabilities: MaybeUndefined<acp::CursorCapabilities>,
-    ) -> acp::CursorUpdate {
-        let mut update = acp::CursorUpdate::new(id);
+        anchor: Option<v2::CursorAnchor>,
+        capabilities: MaybeUndefined<v2::CursorCapabilities>,
+    ) -> v2::CursorUpdate {
+        let mut update = v2::CursorUpdate::new(id);
         update.anchor = anchor;
         update.capabilities = capabilities;
         update
@@ -350,11 +393,11 @@ mod tests {
         cursors.apply(
             cursor_update(
                 "c1",
-                Some(acp::CursorAnchor::AgentMessage(
-                    acp::CursorMessageAnchor::new("a1", acp::CursorAnchorPosition::After),
+                Some(v2::CursorAnchor::AgentMessage(
+                    v2::CursorMessageAnchor::new("a1", v2::CursorAnchorPosition::After),
                 )),
                 MaybeUndefined::Value(
-                    acp::CursorCapabilities::new().rewind(acp::CursorRewindCapabilities::new()),
+                    v2::CursorCapabilities::new().rewind(v2::CursorRewindCapabilities::new()),
                 ),
             ),
             &entries,
@@ -365,11 +408,12 @@ mod tests {
         cursors.apply(
             cursor_update(
                 "c2",
-                Some(acp::CursorAnchor::UserMessage(
-                    acp::CursorMessageAnchor::new("u2", acp::CursorAnchorPosition::Before),
-                )),
+                Some(v2::CursorAnchor::UserMessage(v2::CursorMessageAnchor::new(
+                    "u2",
+                    v2::CursorAnchorPosition::Before,
+                ))),
                 MaybeUndefined::Value(
-                    acp::CursorCapabilities::new().rewind(acp::CursorRewindCapabilities::new()),
+                    v2::CursorCapabilities::new().rewind(v2::CursorRewindCapabilities::new()),
                 ),
             ),
             &entries,
@@ -408,11 +452,12 @@ mod tests {
         cursors.apply(
             cursor_update(
                 "c2",
-                Some(acp::CursorAnchor::UserMessage(
-                    acp::CursorMessageAnchor::new("u2", acp::CursorAnchorPosition::Before),
-                )),
+                Some(v2::CursorAnchor::UserMessage(v2::CursorMessageAnchor::new(
+                    "u2",
+                    v2::CursorAnchorPosition::Before,
+                ))),
                 MaybeUndefined::Value(
-                    acp::CursorCapabilities::new().rewind(acp::CursorRewindCapabilities::new()),
+                    v2::CursorCapabilities::new().rewind(v2::CursorRewindCapabilities::new()),
                 ),
             ),
             &entries,

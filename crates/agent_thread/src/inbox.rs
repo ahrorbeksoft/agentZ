@@ -370,6 +370,7 @@ impl AgentThread {
                 session,
                 message_id,
             } => self.prompt_message_id(&session, message_id),
+            MessageKind::CursorNoticed { session, notice } => self.cursor_noticed(&session, notice),
             MessageKind::RewindFinished { session, result } => {
                 self.rewind_finished(session, result)
             }

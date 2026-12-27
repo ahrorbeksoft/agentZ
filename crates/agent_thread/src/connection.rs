@@ -284,9 +284,7 @@ pub(crate) fn client_capabilities(
                 .boolean(acp::BooleanConfigOptionCapabilities::new()),
         )
         .notices(acp::NoticeCapabilities::new())
-        .compaction(acp::CompactionCapabilities::new())
-        .cursors(acp::SessionCursorsCapabilities::new())
-        .rewind(acp::SessionRewindCapabilities::new());
+        .compaction(acp::CompactionCapabilities::new());
     if prompt_suggestions {
         session = session.prompt_suggestions(acp::PromptSuggestionsCapabilities::new());
     }
