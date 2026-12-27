@@ -102,7 +102,7 @@ fn the_machine_picker_lists_each_copy(cx: &mut TestAppContext) {
 }
 
 /// A task delegated to another machine is a card in its parent whose Stop stops its thread
-/// there, and its permission requests are asked there.
+/// there, and its permission requests are asked and answered there.
 #[gpui::test]
 fn a_task_on_another_machine_is_stopped_there(cx: &mut TestAppContext) {
     use std::cell::RefCell;
@@ -170,15 +170,54 @@ fn a_task_on_another_machine_is_stopped_there(cx: &mut TestAppContext) {
                 .is_some()
         );
     });
+    // And answered there, one of its agent's own subagents' too. The ids there mean nothing
+    // here, so the card opens the task.
+    let working = cx.update(|_, cx| AgentThread::shared(&devbox, ThreadId(7), cx));
+    let mut subagent = ToolCall::new(
+        acp::ToolCallId::new("subagent:subagent-session"),
+        "Find the login view".into(),
+        acp::ToolKind::Other,
+        acp::ToolCallStatus::InProgress,
+    );
+    subagent.subthread = Some(ThreadId(11));
+    let request = agentz_protocol::thread::PermissionRequest {
+        tool_call_id: acp::ToolCallId::new("step-1"),
+        title: "Edit .env".into(),
+        options: run_tests_options(),
+        subagent_card: Some(subagent.id.clone()),
+    };
+    working.update(cx, |thread, cx| {
+        thread.set_entries_for_test(vec![Entry::ToolCall(subagent)], cx);
+        thread.set_permission_requests_for_test(vec![request], cx);
+    });
+    cx.run_until_parked();
+    let opened: Rc<RefCell<Vec<ThreadKey>>> = Rc::default();
+    cx.update(|_, cx| {
+        let opened = opened.clone();
+        cx.subscribe(&view, move |_, event: &AgentViewEvent, _| {
+            if let AgentViewEvent::OpenInPanel(key) = event {
+                opened.borrow_mut().push(*key);
+            }
+        })
+        .detach();
+    });
+    click("subthread-permission-header-0", cx);
+    let working = ThreadKey {
+        machine: MachineId::Remote(1),
+        thread: ThreadId(7),
+    };
+    assert_eq!(*opened.borrow(), vec![working]);
+    view.update(cx, |view, cx| {
+        view.answer_first_request(acp::PermissionOptionKind::AllowOnce, cx)
+    });
+    assert!(requests.borrow().iter().any(|(machine, request)| {
+        *machine == MachineId::Remote(1) && matches!(request, Request::RespondToPermission { .. })
+    }));
     cx.update(|_, cx| {
         let machines = Machines::global(cx).read(cx);
         let stub = ThreadKey {
             machine: MachineId::Local,
             thread: ThreadId(10),
-        };
-        let working = ThreadKey {
-            machine: MachineId::Remote(1),
-            thread: ThreadId(7),
         };
         assert_eq!(machines.working_thread(stub, cx), working);
         let parent = ThreadKey {

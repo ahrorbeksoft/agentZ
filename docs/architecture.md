@@ -3573,7 +3573,8 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   task goes on, waiting for such work (or on v1 for a tool call its turn left running), has no
   turn to cancel, so its Stop, in its composer or its row (`Request::Cancel`), stops the work it
   waits for (`AgentThread::stop_awaited_background`) and ends the task as a stopped turn does,
-  which its parent is told. A dev server it left running goes on.
+  which its parent is told. Cancelling such a task (`task_cancel`, or stopping its parent with
+  its subthreads) stops that work too. A dev server it left running goes on.
 - **ACP v2** (`agent_thread/src/acp_v2.rs` with `acp_v2/`, `connection.rs`, `wire.rs`; Zed's `agent_servers/src/acp/v2.rs`,
   behind its `acp-beta` flag): experimental, as most agents' v2 isn't stable yet.
   With the ACP v2 switch on (Settings › General › Experimental), agentZ asks every agent for v2
@@ -5534,17 +5535,18 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   `SubthreadState::of` decides it: needing the user is a permission, a question or a secret of
   its own. A failed one's word says what went wrong (Failed turns). The ring is a timed transformation, so it turns with no render, and one out of view
   isn't painted.
-- **What subthreads need** (`agent_view/subthread_requests.rs`): whatever a subthread at any
-  depth needs from the user is asked at the end of the thread's conversation, after the
+- **What subthreads need** (`agent_view/subthread_requests.rs`): whatever a subthread, or a
+  subchat, at any depth needs from the user is asked at the end of the thread's conversation, after the
   thread's own requests, and answered there over the subthread's own thread, on its own
   machine (`AskingSubthread`; t3code answers a subthread's requests from its parent too): a
   permission, as a card with who asks and what for ("Wants to run `npm audit`"), which opens
   the subthread, then what there is to read before answering (a plan to approve, an edit's
   diffs, a command of several lines) and every choice, with Zed's keys on the first; a
   question or a form; a change to agentZ to allow; and a secret, these with the cards of the
-  thread's own, headed "{subthread} asks". One of the agent's own subagents asks for
-  permission in this thread, and its card is beside them. On a phone the permissions, with a
-  plan's text, and the questions are the dock's. From 0.8.0 to 0.8.2 permissions and questions
+  thread's own, headed "{subthread} asks". One of an agent's own subagents asks for
+  permission in the thread whose agent runs it, for a step in its own (`asked_step`): its card
+  is beside them, names the subagent and opens it. On a phone the permissions, with a plan's
+  text or an edit's diffs, and the questions are the dock's. From 0.8.0 to 0.8.2 permissions and questions
   were answered in the subthread's line of its card, far above the end, which was easy to miss,
   and a question of one with no line there didn't show. The thread counts as waiting for the user meanwhile
   (`ProjectStore::thread_status`: Pending Approval, or Awaiting Input), without a sound. It

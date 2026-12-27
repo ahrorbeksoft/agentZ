@@ -250,7 +250,7 @@ async fn a_task_waiting_on_background_work_can_be_stopped() {
             .tool(
                 parent,
                 "delegate_task",
-                json!({"task": "background-task 30"}),
+                json!({"task": "background-task 300"}),
             )
             .await,
     );
@@ -298,4 +298,36 @@ async fn a_task_whose_turn_left_a_tool_call_running_can_be_stopped() {
     assert!(client.task(task).is_some_and(|task| task.outcome.is_none()));
     let outcome = stopped_while_waiting(&mut client, parent, task).await;
     assert_eq!(outcome.end, projects::TaskEnd::Interrupted, "{outcome:?}");
+}
+
+/// A parent that cancels a task whose turn is over and that waits for a command in the
+/// background stops the command too, or its agent would go on with it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancelled_task_leaves_no_background_work_it_waits_for() {
+    let Some((_server, mut client, parent)) = delegating_parent(true).await else {
+        return;
+    };
+    let task = task_id(
+        &client
+            .tool(
+                parent,
+                "delegate_task",
+                json!({"task": "background-task 300"}),
+            )
+            .await,
+    );
+    let connection = ConnectionId::Thread(task);
+    client.subscribe_thread(connection).await;
+    client
+        .wait_until(|client| {
+            let thread = client.thread(connection);
+            !thread.is_working() && !thread.state.background_tasks.is_empty()
+        })
+        .await;
+    client
+        .tool(parent, "task_cancel", json!({"taskId": task.0}))
+        .await;
+    client
+        .wait_until(|client| client.thread(connection).state.background_tasks.is_empty())
+        .await;
 }

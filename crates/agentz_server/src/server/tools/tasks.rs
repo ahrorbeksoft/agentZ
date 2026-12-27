@@ -274,7 +274,8 @@ impl Server {
         })))
     }
 
-    /// Ends the task as cancelled, stops its agent's turn, and cancels its own tasks.
+    /// Ends the task as cancelled, stops its agent's turn, or the background work it waits for
+    /// once that has ended, and cancels its own tasks.
     pub(super) fn cancel_task(&mut self, task: ThreadId, reason: Option<String>) {
         for thread_id in self.projects.thread_and_subthreads(task) {
             // The agent's own end as its agent stops them, or with its turn.
@@ -308,10 +309,16 @@ impl Server {
             if self
                 .threads
                 .get(&thread_id)
-                .is_some_and(|thread| thread.is_working())
+                .is_some_and(|thread| thread.is_working() || thread.is_waiting())
             {
-                self.update_thread(ConnectionId::Thread(thread_id), |thread| thread.cancel())
-                    .log_err();
+                self.update_thread(ConnectionId::Thread(thread_id), |thread| {
+                    if thread.is_working() {
+                        thread.cancel()
+                    } else {
+                        thread.stop_awaited_background()
+                    }
+                })
+                .log_err();
             }
         }
     }
