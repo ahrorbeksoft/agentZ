@@ -452,6 +452,7 @@ impl Server {
         }
         let from = caller.creator();
         let delivery = if !self.is_busy(thread_id) {
+            self.leave_dead_connection(thread_id);
             self.update_thread(ConnectionId::Thread(thread_id), |thread| {
                 thread.send_from(message, from)
             })

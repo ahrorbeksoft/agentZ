@@ -31,13 +31,12 @@ use crate::modes::{
     is_showing_yolo,
 };
 use crate::wire::{PAUSE_MARKER_SESSION, Wire, marker_line};
+use crate::{AgentProcess, AgentThread, MessageKind, PauseSlot};
 #[cfg(unix)]
 use crate::{
-    AgentProcess, AgentSnapshot, HandedOffAgent, McpHost, ProcessGuard, TerminalHost, ThreadInbox,
+    AgentSnapshot, AgentThreadEvent, HandedOffAgent, McpHost, ProcessGuard, Session, TerminalHost,
+    ThreadInbox,
 };
-use crate::{AgentThread, MessageKind, PauseSlot};
-#[cfg(unix)]
-use crate::{AgentThreadEvent, Session};
 
 impl AgentThread {
     /// Pauses the connection between messages, to hand the agent to another server with
@@ -91,8 +90,13 @@ impl AgentThread {
 
     /// The agent's process, whether this server started it or took it over from another.
     pub fn agent_pid(&self) -> Option<u32> {
-        let pid = self.process.as_ref().map(|process| process.pid);
-        pid.or_else(|| self.adopted_process.as_ref().map(|guard| guard.0.pid))
+        self.running_process().map(|process| process.pid)
+    }
+
+    pub(crate) fn running_process(&self) -> Option<&AgentProcess> {
+        self.process
+            .as_ref()
+            .or(self.adopted_process.as_ref().map(|guard| &guard.0))
     }
 
     /// Whether the thread could be handed off once paused: its session is open, and it isn't
@@ -121,7 +125,10 @@ impl AgentThread {
             .as_ref()
             .map(|session| session.session_id.clone())
             .context("the session isn't open")?;
-        let pid = self.agent_pid().context("the agent's process is unknown")?;
+        let process = self
+            .running_process()
+            .cloned()
+            .context("the agent's process is unknown")?;
         let wire = self
             .wire
             .as_mut()
@@ -151,7 +158,9 @@ impl AgentThread {
                 choices: self.choices.clone(),
                 replaced: self.replaced.clone(),
                 stderr_lines: self.stderr_lines.iter().cloned().collect(),
-                pid,
+                pid: process.pid,
+                mark: process.mark,
+                first_prompt_at: self.first_prompt_at,
                 prompt_id: wire.prompt_id,
                 working_on_its_own: self.working_on_its_own,
                 subagent_sessions: self.subagent_sessions.clone(),
@@ -219,6 +228,7 @@ impl AgentThread {
         let process = AgentProcess {
             pid: snapshot.pid,
             armed: Arc::new(AtomicBool::new(true)),
+            mark: snapshot.mark,
         };
         let (mut this, inbox) = Self::new(
             Some(runtime.clone()),
@@ -240,6 +250,7 @@ impl AgentThread {
         this.instructions_delivered = snapshot.instructions_delivered;
         this.agent = snapshot.agent;
         this.agent_version = snapshot.agent_version;
+        this.first_prompt_at = snapshot.first_prompt_at;
         this.pending_title = snapshot.pending_title;
         this.mcp_servers = snapshot.mcp_servers;
         this.defaults = snapshot.defaults;
@@ -350,6 +361,19 @@ impl AgentThread {
         this.session = None;
         this.pending_session = Some(session_id);
         Ok((this, inbox))
+    }
+
+    /// Gives an adopted agent's command the tool credential it was started with, for its next
+    /// start: the snapshot leaves it out, as clients see that command.
+    #[cfg(unix)]
+    pub fn restore_tool_token(&mut self, token: &str) {
+        self.command = self.view.state.command.clone().map(|mut command| {
+            command.env.insert(
+                agentz_protocol::TOOL_TOKEN_VARIABLE.to_string(),
+                token.to_string(),
+            );
+            command
+        });
     }
 
     #[cfg(unix)]

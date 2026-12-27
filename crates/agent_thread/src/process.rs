@@ -248,11 +248,7 @@ impl AgentThread {
     /// didn't exit or go to another server), and the connection isn't paused, which would hold
     /// the request back.
     pub(crate) fn can_close_session(&self) -> bool {
-        let Some(process) = self
-            .process
-            .as_ref()
-            .or(self.adopted_process.as_ref().map(|guard| &guard.0))
-        else {
+        let Some(process) = self.running_process() else {
             return false;
         };
         self.session.is_some()

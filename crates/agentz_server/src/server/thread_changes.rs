@@ -116,6 +116,7 @@ impl Server {
         // once the thread's working is up to date.
         let waiting = match connection {
             ConnectionId::Thread(thread_id) => {
+                self.note_agent_connection(thread_id);
                 let waiting = self.is_waiting(thread_id);
                 if waiting {
                     self.projects.set_thread_waiting(thread_id, true);

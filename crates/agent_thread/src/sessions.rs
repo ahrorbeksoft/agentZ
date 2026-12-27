@@ -379,6 +379,18 @@ impl AgentThread {
         self.note_session_login();
     }
 
+    /// Whether the agent, started again, goes on in the open session: the session has a prompt,
+    /// so the agent keeps it, and the agent loads or resumes sessions.
+    pub fn resumes_session(&self) -> bool {
+        let capabilities = &self.view.state.capabilities;
+        self.view.state.lost_history.is_none()
+            && self
+                .session
+                .as_ref()
+                .is_some_and(|session| self.previous_session.as_ref() == Some(&session.session_id))
+            && (capabilities.load_session || capabilities.session_capabilities.resume.is_some())
+    }
+
     /// Keeps the login the agent reports while the session to restore is open: an agent that
     /// goes on with a session on another account (Claude Agent, Codex) uses it there from now.
     pub(crate) fn note_session_login(&mut self) {

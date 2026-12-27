@@ -224,6 +224,8 @@ impl Server {
                 checkpoints.forget_messages_from(entry + 1).await.log_err();
             });
         }
+        // Started again, the agent could load the session as it was before the rewind.
+        self.agent_connections.forget(thread_id);
         self.prompt(ConnectionId::Thread(thread_id), prompt, None, None)
     }
 

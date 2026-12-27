@@ -2,8 +2,6 @@
 //! ([`ThreadMessage`]), handled one at a time by the thread's owner. Apart because every
 //! feature's results arrive here, and it hands each to its feature.
 
-use std::sync::atomic::Ordering;
-
 use agent_client_protocol::schema::MaybeUndefined;
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::thread::{
@@ -63,6 +61,10 @@ impl AgentThread {
                     connected.wire.is_v2() || self.steers_with_prompts;
                 self.wire = Some(connected.wire);
                 self.process = Some(connected.process);
+                #[cfg(unix)]
+                {
+                    self.first_prompt_at = None;
+                }
                 self.connection = Some(connected.connection);
                 self.view.state.capabilities = connected.capabilities;
                 self.agent_state = None;
@@ -108,9 +110,8 @@ impl AgentThread {
             MessageKind::Incoming(incoming) => self.handle_incoming(incoming),
             MessageKind::Stderr(line) => self.record_stderr(line),
             MessageKind::Exited(message) => {
-                // Its id may be reused now.
                 if let Some(guard) = &self.adopted_process {
-                    guard.0.armed.store(false, Ordering::SeqCst);
+                    guard.exited();
                 }
                 self.cancel_pending_rewind("the agent exited");
                 self.fail(message)

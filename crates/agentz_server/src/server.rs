@@ -20,6 +20,7 @@ mod checkpoint_requests;
 mod client_updates;
 mod copy_reads;
 mod custom_agents;
+mod dead_connections;
 mod dispatch;
 mod favicon_reads;
 mod git_requests;
@@ -364,6 +365,8 @@ pub(crate) struct Server {
     reading_spaces_git: bool,
     /// A read of the local servers threads started is running.
     scanning_local_servers: bool,
+    /// When one last ended.
+    local_servers_read_at: Option<Instant>,
     /// What agentZ keeps on the machine, as last measured, for Settings › Storage.
     storage: Storage,
     storage_reads: storage_reads::StorageReads,
@@ -536,6 +539,8 @@ pub(crate) struct Server {
     /// Since when each running agent has had nothing to do, sent nothing, and no client watching
     /// its thread (see [`Self::stop_idle_agents`]).
     agents_idle_since: HashMap<ThreadId, Instant>,
+    /// Where each running agent connected from ([`Self::leave_dead_connection`]).
+    pub(crate) agent_connections: dead_connections::AgentConnections,
     /// When the next of them is due to stop.
     agent_sweep_at: Option<Instant>,
     /// The [`AgentThread::conversation_revision`] each running thread's transcript was last

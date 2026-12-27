@@ -404,6 +404,8 @@ impl AgentThread {
         self.own_work_ending = false;
         self.name_waiting_turn();
         self.set_working(true);
+        #[cfg(unix)]
+        self.note_first_prompt();
         self.prompts_sent += 1;
         let prompt_number = self.prompts_sent;
         self.prompt_in_flight = Some(prompt_number);

@@ -28,6 +28,8 @@ impl Server {
             .retain(|wait| threads.contains_key(&wait.thread_id));
         self.saved_transcripts
             .retain(|thread_id, _| threads.contains_key(thread_id));
+        self.agent_connections
+            .retain(|thread_id| threads.contains_key(&thread_id));
         self.close_orphaned_panes();
         self.close_orphaned_terminals();
         self.move_threads();

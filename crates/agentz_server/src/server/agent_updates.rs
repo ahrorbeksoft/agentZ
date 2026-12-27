@@ -61,7 +61,8 @@ impl Server {
     }
 
     /// Whether restarting the thread's agent loses nothing: no turn, nothing waiting on the
-    /// user or to be sent, no background work, and its session open (or waiting for a login).
+    /// user or to be sent, no background work or dev server, and its session open (or waiting
+    /// for a login).
     fn is_idle_for_update(&self, thread_id: ThreadId) -> bool {
         let Some(thread) = self.threads.get(&thread_id) else {
             return false;
@@ -72,5 +73,6 @@ impl Server {
         ) && !self.needs_agent(thread_id)
             && !self.has_queued_messages(thread_id)
             && !self.follow_ups.contains_key(&thread_id)
+            && !self.agents_server_listens(thread_id)
     }
 }

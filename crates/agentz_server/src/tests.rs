@@ -60,6 +60,8 @@ mod branch_names;
 mod browser_files;
 mod catalog;
 mod compacted_switch;
+#[cfg(unix)]
+mod dead_connections;
 mod diffs;
 #[cfg(unix)]
 mod drawer_terminals;
@@ -68,6 +70,8 @@ mod fusion;
 mod github_skills;
 mod https_exit;
 mod instructions;
+#[cfg(target_os = "linux")]
+mod left_running;
 mod logins;
 mod machine_load;
 mod machines;
