@@ -304,7 +304,7 @@ fn a_subthreads_mark_says_what_it_needs(cx: &mut TestAppContext) {
     let question = top("subthread-mark-AwaitingInput", cx);
     let rows = row_tops(&[10, 11], cx);
     assert!(rows[0] < approval && approval < rows[1] && rows[1] < question);
-    assert!(cx.debug_bounds("subthread-count-2-NeedsYou").is_some());
+    assert!(cx.debug_bounds("subthread-count-2 need you").is_some());
 }
 
 /// A subthread open full screen lists its parent, then only its own subthreads: not itself,
