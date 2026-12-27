@@ -12,7 +12,6 @@ use super::places::{DraggedPane, PaneTarget};
 use super::tabs::render_insertion_line;
 use super::{NewTab, PaneKey, RenameTarget, SpacesView, SplitRight, TabKey};
 use crate::followed_tab::FollowedTab;
-use crate::sidebar::status_color;
 use crate::tab_line::{LineTab, TabLine};
 
 /// A pane's tab bar: how far it's scrolled, and its shown tab, kept in view.
@@ -164,9 +163,7 @@ impl SpacesView {
     ) -> LineTab {
         let title = self.pane_tab_title(key, pane, cx);
         let shown = self.pane_title(key, pane, Color::Muted, cx);
-        let state = self
-            .pane_status(key.machine, pane, cx)
-            .map(|status| status_color(status).color(cx));
+        let state = self.pane_status(key.machine, pane, cx);
         let rename =
             (self.renaming == Some(RenameTarget::Pane(key))).then(|| self.render_rename_input(cx));
         LineTab::new(

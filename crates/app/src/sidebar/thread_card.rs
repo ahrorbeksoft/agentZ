@@ -4,7 +4,7 @@
 
 use gpui::{AnyElement, App, ClickEvent, Context, Entity, FontWeight, Hsla, Stateful, Window, svg};
 use projects::{GitHead, Project, Thread, WorkspaceKind};
-use ui::{CommonAnimationExt as _, Tooltip, prelude::*, right_click_menu};
+use ui::{Tooltip, prelude::*, right_click_menu};
 
 use super::details::{describe_folder, render_details_popover};
 use super::drag::DropVerb;
@@ -188,26 +188,11 @@ impl Sidebar {
 
         let status = match (drop_verb, thread_status) {
             (Some(verb), _) => render_drop_badge(verb, cx),
-            (None, Some(ThreadStatus::Working)) => h_flex()
-                .gap_1()
-                .child(
-                    Icon::new(IconName::LoadCircle)
-                        .size(IconSize::Small)
-                        .color(Color::Info)
-                        .with_rotate_animation(2),
-                )
-                .child(
-                    Label::new("Working")
-                        .size(LabelSize::Small)
-                        .weight(FontWeight::MEDIUM)
-                        .color(Color::Info),
-                )
-                .into_any_element(),
             // Below what needs the user, above a finished turn, as in t3code.
             (None, None | Some(ThreadStatus::Completed)) if has_woken => {
                 render_woke_mark(thread_id, "woke-mark", store.clone())
             }
-            (None, Some(status)) => render_status_pill(status, cx).into_any_element(),
+            (None, Some(status)) => render_status_pill(status).into_any_element(),
             (None, None) => Label::new(time.unwrap_or_default())
                 .size(LabelSize::Small)
                 .color(Color::Muted)

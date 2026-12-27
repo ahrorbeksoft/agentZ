@@ -18,7 +18,8 @@ use ui::{
 
 use crate::OpenFolder;
 use crate::project_info::render_project_icon;
-use crate::sidebar::{render_chat_icon, render_status_dot};
+use crate::sidebar::render_chat_icon;
+use crate::status_marks::render_status_icon;
 use search_folding::{SearchText as _, fold_search_text, fuzzy_match};
 
 mod machine_filter;
@@ -287,9 +288,7 @@ impl ProjectSwitcher {
                     1 => "1 chat".to_string(),
                     count => format!("{count} chats"),
                 };
-                let status = machines
-                    .chats_status(cx)
-                    .map(|status| render_status_dot(status, cx));
+                let status = machines.chats_status(cx).map(render_status_icon);
                 item.start_slot(render_chat_icon())
                     .child(
                         h_flex()
@@ -334,9 +333,7 @@ impl ProjectSwitcher {
                     .into();
                 let tooltip_title = name.clone();
                 let open_project_settings = self.open_project_settings.clone();
-                let status = machines
-                    .group_status(&group, cx)
-                    .map(|status| render_status_dot(status, cx));
+                let status = machines.group_status(&group, cx).map(render_status_icon);
                 let is_offline = machines.is_group_offline(&group, cx);
                 item.start_slot(render_project_icon(machine, project, px(16.), cx))
                     .child(

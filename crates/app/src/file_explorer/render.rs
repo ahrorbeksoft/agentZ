@@ -1,6 +1,7 @@
-//! The explorer as the thread panel and Full Screen's column show it, each under its own way
-//! back: the field, and the rows, Zed's project panel's (`project_panel.rs`: 24 px, `indent_size` 20, folder
-//! icons from the icon theme, no chevrons, faint indent guides, names in git's colors).
+//! The explorer as the thread panel and Full Screen's column show it: its top line, with ‹ where
+//! nothing over it goes back, and the rows, Zed's project panel's (`project_panel.rs`: 24 px,
+//! `indent_size` 20, folder icons from the icon theme, no chevrons, faint indent guides, names in
+//! git's colors).
 
 use std::ops::Range;
 use std::path::Path;
@@ -9,9 +10,10 @@ use gpui::{AnyElement, App, Context, Focusable as _, Hsla, Stateful, Window, uni
 use theme::GlobalTheme;
 use ui::{HighlightedLabel, Tooltip, WithScrollbar as _, prelude::*};
 
+use crate::agent_view::TOOLBAR_HEIGHT;
 use crate::sidebar::search_field::{render_new_thread_button, render_search_field, search_toolbar};
 
-use super::{FileExplorer, KEY_CONTEXT, Row};
+use super::{FileExplorer, FileExplorerEvent, KEY_CONTEXT, Row};
 
 const ROW_HEIGHT: Pixels = px(24.);
 const INDENT: Pixels = px(20.);
@@ -34,7 +36,7 @@ impl Render for FileExplorer {
                 Some(row) => explorer
                     .child(self.render_toolbar(window, cx))
                     .child(row(window, cx)),
-                None => explorer.child(self.render_field(cx)),
+                None => explorer.child(self.render_top_line(cx)),
             })
             .child(self.render_rows(window, cx))
     }
@@ -62,19 +64,34 @@ impl FileExplorer {
             .child(render_new_thread_button(cx))
     }
 
-    fn render_field(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = cx.theme().colors();
+    /// The way back and the search, on one line with a rule under it.
+    fn render_top_line(&self, cx: &mut Context<Self>) -> impl IntoElement {
         h_flex()
             .flex_none()
-            .mx(px(6.))
-            .mb_1()
-            .h_7()
-            .px_1p5()
+            .h(TOOLBAR_HEIGHT)
+            .pr(LEFT_PADDING)
             .gap_1()
-            .rounded_md()
-            .border_1()
-            .border_color(colors.border)
-            .bg(colors.editor_background)
+            .border_b_1()
+            .border_color(cx.theme().colors().border)
+            .map(|line| {
+                if self.has_way_back {
+                    line.pl(px(6.)).child(
+                        div()
+                            .debug_selector(|| "file-explorer-back".into())
+                            .flex_none()
+                            .child(
+                                IconButton::new("file-explorer-back", IconName::ChevronLeft)
+                                    .icon_color(Color::Muted)
+                                    .tooltip(Tooltip::text("Back to Details"))
+                                    .on_click(
+                                        cx.listener(|_, _, _, cx| cx.emit(FileExplorerEvent::Back)),
+                                    ),
+                            ),
+                    )
+                } else {
+                    line.pl(LEFT_PADDING)
+                }
+            })
             .child(
                 Icon::new(IconName::MagnifyingGlass)
                     .size(IconSize::Small)
@@ -85,6 +102,7 @@ impl FileExplorer {
                     .debug_selector(|| "file-explorer-field".into())
                     .flex_1()
                     .min_w_0()
+                    .text_size(rems_from_px(13_f32))
                     .child(self.query.clone()),
             )
     }
@@ -124,9 +142,18 @@ impl FileExplorer {
                 .into_any_element();
         }
         let is_search = !self.query_text(cx).trim().is_empty();
+        let first_file = self.first_file();
+        let places = self.rows.len() + usize::from(first_file.is_some());
         let render_rows = cx.processor(move |this, range: Range<usize>, _, cx| {
             range
-                .filter_map(|index| {
+                .filter_map(|place| {
+                    let index = match first_file {
+                        Some(first_file) if place == first_file => {
+                            return Some(files_line(cx));
+                        }
+                        Some(first_file) if place > first_file => place - 1,
+                        _ => place,
+                    };
                     let row = this.rows.get(index)?.clone();
                     Some(if is_search {
                         this.render_result(index, &row, cx)
@@ -141,8 +168,9 @@ impl FileExplorer {
             .flex_1()
             .min_h_0()
             .child(
-                uniform_list("file-explorer-rows", self.rows.len(), render_rows)
+                uniform_list("file-explorer-rows", places, render_rows)
                     .size_full()
+                    .pt_1()
                     .pb_2()
                     .track_scroll(&self.scroll),
             )
@@ -194,11 +222,16 @@ impl FileExplorer {
         } else {
             crate::tool_calls::file_icon(Path::new(&row.path), cx)
         };
-        let color = self.status_color(row).unwrap_or(Color::Default);
+        let status = self.status_color(row);
+        let color = status.unwrap_or(if row.is_dot_folder() {
+            Color::Placeholder
+        } else {
+            Color::Default
+        });
         self.row_frame(index, row, cx)
             .pl(LEFT_PADDING + INDENT * row.depth as f32)
             .children((0..row.depth).map(|level| indent_guide(level, guide)))
-            .child(render_icon(icon, color))
+            .child(render_icon(icon, status))
             .child(
                 div().min_w_0().child(
                     Label::new(row.name().to_string())
@@ -213,11 +246,12 @@ impl FileExplorer {
     /// A search's result: its name with the matched letters marked, then its folder dimmed.
     fn render_result(&self, index: usize, row: &Row, cx: &mut Context<Self>) -> AnyElement {
         let icon = crate::tool_calls::file_icon(Path::new(&row.path), cx);
-        let color = self.status_color(row).unwrap_or(Color::Default);
+        let status = self.status_color(row);
+        let color = status.unwrap_or(Color::Default);
         let folder = row.folder().to_string();
         self.row_frame(index, row, cx)
             .pl(LEFT_PADDING)
-            .child(render_icon(icon, color))
+            .child(render_icon(icon, status))
             .child(
                 div().flex_none().child(
                     HighlightedLabel::new(row.name().to_string(), row.name_matches.clone())
@@ -239,12 +273,20 @@ impl FileExplorer {
     }
 }
 
-fn render_icon(path: Option<SharedString>, color: Color) -> AnyElement {
-    let color = if color == Color::Default {
-        Color::Muted
-    } else {
-        color
-    };
+/// The line between the top folder's folders and its files.
+fn files_line(cx: &App) -> AnyElement {
+    h_flex()
+        .debug_selector(|| "file-explorer-line".into())
+        .h(ROW_HEIGHT)
+        .w_full()
+        .px(LEFT_PADDING)
+        .child(div().h_px().w_full().bg(cx.theme().colors().border))
+        .into_any_element()
+}
+
+/// A file's or a folder's icon, in git's color if it has one.
+fn render_icon(path: Option<SharedString>, status: Option<Color>) -> AnyElement {
+    let color = status.unwrap_or(Color::Muted);
     match path {
         Some(path) => Icon::from_path(path)
             .size(IconSize::Small)

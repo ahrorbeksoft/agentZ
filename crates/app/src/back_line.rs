@@ -7,7 +7,7 @@ use gpui::{App, Stateful};
 use ui::prelude::*;
 
 use crate::machines::{Machines, ThreadKey};
-use crate::sidebar::status_color;
+use crate::status_marks::CornerMark;
 use crate::subthread_rows::thread_agent_icon;
 use crate::thread_inspector::rows;
 
@@ -16,8 +16,8 @@ const LINE_HEIGHT: Pixels = px(32.);
 const LINE_MARGIN: Pixels = px(6.);
 
 /// The line, for the caller to say what a click does. The agent's logo is in its own color,
-/// with a dot in its state's color at the corner: what's open covers the thread, and this says
-/// whether it works or needs the user (topic 13).
+/// with its state's mark at the corner: what's open covers the thread, and this says whether it
+/// works or needs the user (topic 13).
 pub(crate) fn render_back_line(key: ThreadKey, cx: &App) -> Stateful<Div> {
     let store = Machines::global(cx).read(cx).projects(key.machine, cx);
     let store = store.as_ref().map(|store| store.read(cx));
@@ -31,27 +31,22 @@ pub(crate) fn render_back_line(key: ThreadKey, cx: &App) -> Stateful<Div> {
     };
     let status = store.and_then(|store| store.thread_status(key.thread));
     let under = cx.theme().colors().panel_background;
+    let hover = rows::row_hover(cx);
+    let group = SharedString::from("back-line");
     let agent = div()
         .relative()
         .flex_none()
         .size(IconSize::Small.rems())
         .child(icon.size(IconSize::Small))
         .children(status.map(|status| {
-            div()
-                .debug_selector(move || format!("back-status-{status:?}"))
-                .absolute()
-                .right(px(-3.))
-                .bottom(px(-3.))
-                .size(px(8.))
-                .rounded_full()
-                .border_2()
-                .border_color(under)
-                .bg(status_color(status).color(cx))
+            CornerMark::of_thread(status, under)
+                .hovered(group.clone(), hover)
+                .selector(format!("back-status-{status:?}"))
         }));
-    let hover = rows::row_hover(cx);
     h_flex()
         .id("back-line")
         .debug_selector(|| "back-line".into())
+        .group(group)
         .flex_none()
         .h(LINE_HEIGHT)
         .mx(LINE_MARGIN)

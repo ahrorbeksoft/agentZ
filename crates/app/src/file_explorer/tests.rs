@@ -22,20 +22,23 @@ fn paths(rows: &[Row]) -> Vec<&str> {
     rows.iter().map(|row| row.path.as_str()).collect()
 }
 
-/// Folders before files, by name, and a folder only its files name still shows.
+/// Folders before files, by name, those with a dot last, and a folder only its files name still
+/// shows.
 #[test]
 fn the_tree_lists_folders_first_and_opens_them_in_place() {
     let tree = FileTree::new(&entries(&[
         "README.md",
+        ".github/ci.yml",
         "src/",
         "src/pay.ts",
         "src/lib/total.ts",
-        "Cargo.toml",
+        "src/.cache/",
+        ".gitignore",
         "assets/",
     ]));
     assert_eq!(
         paths(&tree.visible_rows(&HashSet::default())),
-        ["assets", "src", "Cargo.toml", "README.md"]
+        ["assets", "src", ".github", ".gitignore", "README.md"]
     );
     let expanded: HashSet<String> = ["src".to_string(), "src/lib".to_string()]
         .into_iter()
@@ -48,13 +51,15 @@ fn the_tree_lists_folders_first_and_opens_them_in_place() {
             "src",
             "src/lib",
             "src/lib/total.ts",
+            "src/.cache",
             "src/pay.ts",
-            "Cargo.toml",
+            ".github",
+            ".gitignore",
             "README.md"
         ]
     );
     let depths: Vec<usize> = rows.iter().map(|row| row.depth).collect();
-    assert_eq!(depths, [0, 0, 1, 2, 1, 0, 0]);
+    assert_eq!(depths, [0, 0, 1, 2, 1, 1, 0, 0, 0]);
     assert!(rows[1].is_expanded && !rows[0].is_expanded);
 }
 
@@ -202,4 +207,44 @@ fn typing_finds_files_and_escape_goes_back(cx: &mut TestAppContext) {
     assert_eq!(shown, 2, "the tree comes back");
     cx.simulate_keystrokes("escape");
     assert_eq!(*events.borrow(), ["/tmp/demo/src/total.ts", "back"]);
+}
+
+/// The line is between the top folder's last folder, with what's open in it, and its first
+/// file, and takes no row's place: the last file is still drawn, and each row opens its own.
+#[gpui::test]
+fn a_line_sets_the_folders_apart_from_the_files(cx: &mut TestAppContext) {
+    let (explorer, cx) = open_explorer(cx);
+    explorer.update(cx, |explorer, cx| explorer.activate(0, cx));
+    cx.run_until_parked();
+    let mut top = |selector: &'static str| {
+        let bounds = cx.debug_bounds(selector);
+        bounds.unwrap_or_else(|| panic!("no {selector}")).top()
+    };
+    let drawn = [
+        top("file-row-src"),
+        top("file-row-src/pay.ts"),
+        top("file-row-src/total.ts"),
+        top("file-explorer-line"),
+        top("file-row-README.md"),
+    ];
+    assert!(drawn.is_sorted(), "out of order: {drawn:?}");
+    let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    cx.update(|_, cx| {
+        let opened = opened.clone();
+        cx.subscribe(&explorer, move |_, event: &FileExplorerEvent, _| {
+            if let FileExplorerEvent::Open(path) = event {
+                opened.borrow_mut().push(path.clone());
+            }
+        })
+        .detach();
+    });
+    let last = cx.debug_bounds("file-row-README.md");
+    let last = last.expect("the last file is drawn").center();
+    cx.simulate_click(last, gpui::Modifiers::none());
+    assert_eq!(*opened.borrow(), [PathBuf::from("/tmp/demo/README.md")]);
+    // A search's results are all files.
+    cx.simulate_input("pay");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("file-row-src/pay.ts").is_some());
+    assert!(cx.debug_bounds("file-explorer-line").is_none());
 }

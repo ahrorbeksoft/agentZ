@@ -1,7 +1,7 @@
-//! The thread's files (`design/panels`, topics 12 to 15): the panel's Files row, which gives
-//! the whole panel to the explorer under a "‹ Details" header that goes back (the user's note
-//! on topic 12), a file picked there opening as a tab of the tabbed panel, and lines a viewer
-//! sends to this thread's composer as a mention (pay.ts:12–16).
+//! The thread's files (`design/panels`, topics 12 to 15; `design/december-26`, topic 12 A): the
+//! panel's Files row, which gives the whole panel to the explorer, whose ‹ before its search
+//! goes back, a file picked there opening as a tab of the tabbed panel, and lines a viewer sends
+//! to this thread's composer as a mention (pay.ts:12–16).
 
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
@@ -70,7 +70,12 @@ impl AgentView {
         }
         let client = self.client.clone();
         let thread_id = self.thread_id;
-        let explorer = cx.new(|cx| FileExplorer::new(client, FilesOf::Thread(thread_id), cx));
+        let has_way_back = !self.file_explorer.is_beside_file;
+        let explorer = cx.new(|cx| {
+            let mut explorer = FileExplorer::new(client, FilesOf::Thread(thread_id), cx);
+            explorer.set_way_back(has_way_back, cx);
+            explorer
+        });
         self.file_explorer._events = Some(cx.subscribe_in(
             &explorer,
             window,
@@ -94,32 +99,19 @@ impl AgentView {
         self.file_explorer.explorer.clone()
     }
 
-    pub(crate) fn set_explorer_beside_file(&mut self, is_beside_file: bool) {
-        self.file_explorer.is_beside_file = is_beside_file;
-    }
-
-    /// The explorer in the panel, under a "‹ Details" line that goes back.
-    pub(super) fn render_panel_explorer(
-        &self,
-        explorer: Entity<FileExplorer>,
+    /// In the shell's column the way back to the thread is over the explorer, so it has none of
+    /// its own.
+    pub(crate) fn set_explorer_beside_file(
+        &mut self,
+        is_beside_file: bool,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let hover = rows::row_hover(cx);
-        v_flex()
-            .flex_1()
-            .min_h_0()
-            .child(
-                rows::row_frame("file-explorer-back")
-                    .debug_selector(|| "file-explorer-back".into())
-                    .flex_none()
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(hover))
-                    .on_click(cx.listener(|this, _, window, cx| this.hide_files(window, cx)))
-                    .child(rows::row_icon(IconName::ChevronLeft))
-                    .child(rows::row_label("Details", cx)),
-            )
-            .child(div().flex_1().min_h_0().child(explorer))
-            .into_any_element()
+    ) {
+        self.file_explorer.is_beside_file = is_beside_file;
+        if let Some(explorer) = &self.file_explorer.explorer {
+            explorer.update(cx, |explorer, cx| {
+                explorer.set_way_back(!is_beside_file, cx)
+            });
+        }
     }
 
     pub(super) fn hide_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {

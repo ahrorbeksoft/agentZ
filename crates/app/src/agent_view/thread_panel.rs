@@ -94,7 +94,7 @@ impl AgentView {
         let is_showing_files = explorer.is_some();
         let ArrangedBlocks { body, foot, fills } = match explorer {
             Some(explorer) => ArrangedBlocks {
-                body: vec![self.render_panel_explorer(explorer, cx)],
+                body: vec![div().flex_1().min_h_0().child(explorer).into_any_element()],
                 foot: Vec::new(),
                 fills: true,
             },

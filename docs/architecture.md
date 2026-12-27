@@ -954,7 +954,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   pasted right after it starts an absolute or home path in its place. Several projects with an "All projects" scope, custom names and icons,
   favicons or monograms, git branches. The switcher is Zed's recent-projects popover. While
   chats are on, Chats comes second, under All projects (`design/chats-2` topic 2 A): the chat
-  icon, "Chats", how many and the most urgent chat's dot, with no gear, found by search as a
+  icon, "Chats", how many and the most urgent chat's status, with no gear, found by search as a
   project is (`Scope::Chats`, `Machines::{chat_count, chats_status}`). Picked, the title
   bar's button reads "Chats" with the chat icon. Machines (`project_switcher/machine_filter.rs`,
   `machines/thread_filter.rs`; `design/upstream-features` topic 3 A, t3code's environment
@@ -1009,9 +1009,10 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   reading; t3code's own code lets a read Approval recede), an unseen Completed, a Woke one
   and one whose machine is offline keep a full title in the medium weight. Project, machine
   and time stay muted, a step below. Statuses take t3code's colors
-  (`parts::status_color`, everywhere the pill or dot is drawn): Working the theme's info
+  (`parts::status_color`, everywhere a status is drawn): Working the theme's info
   blue, Waiting muted, Pending Approval warning, Awaiting Input the theme's purple (fourth
   player color, for t3code's indigo), Completed success, only while unseen; Woke warning.
+  Each has a 14 px outline icon of its own, and none moves (How a thread stands, below).
   A turn that failed says what went wrong in the error color where Completed would be, until
   the user retries or sends something (Failed turns, under Attention states), and doesn't
   recede. Project icons (slim rows too) and the
@@ -1047,6 +1048,16 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   loaded them (`AgentAccounts::give_colors`, `colors_given`), so No Color from the account's
   Color menu stays. They're drawn at 60% of their saturation (`controls::account_color`,
   `account_fill_color`), as Tailwind's shades glowed beside the theme's grays.
+- **How a thread stands** (`status_marks.rs`; `design/december-26`, topics 13 A, 14 B and 16)
+  is drawn the same everywhere, and nothing in it moves. Where a status shows by itself (the
+  sidebar's cards, the phone's list, thread header and attention banner, the project picker) it
+  has an icon of its own (`render_status_icon`), lucide's outlines in the status's color
+  (`IconName::Status…`): a dashed circle for Working, ?, !, ✓ and × in a circle for Awaiting
+  Input, Pending Approval, Completed and Failed, and a clock for Waiting. At the corner of an
+  agent's icon (tabs, the line back, the lineage, the phone's rows, a subthread's mark) there's
+  a small mark, cut out of the color behind it (`CornerMark`): a dot while it works, a muted
+  one while it waits on background work, and else the same sign, filled (`icons/marks/`). A
+  terminal's icon has the dot too while something runs in it.
 - **Generated titles** (`agentz_server/src/title_generation.rs`, `server/title_requests.rs`,
   Settings › Thread titles; t3code's text generation): off by default, and kept per
   machine in `title-generation.json`. Once on, after a thread's first turn, the server asks
@@ -2067,7 +2078,7 @@ touch device), the shell shows its own chrome and the thread view its compact la
 - **Shell** (`shell/mobile_home.rs`, `shell/mobile_thread_header.rs`): the home screen is the
   thread list; a pushed thread gets a 52 px header — Back (closing the changes first), the
   title over its status, agent, project and machine, and the ⋯ — then the slim attention
-  banner (`render_mobile_attention_banner`) when another thread waits: its dot, "{agent} on
+  banner (`render_mobile_attention_banner`) when another thread waits: its status, "{agent} on
   {machine} needs approval/input", a tap opening that thread. The desktop's diff toggle and
   header buttons are gone; everything the header did lives in the thread's sheet.
 - **Thread view** (`agent_view/phone.rs` — the size and style helpers — `phone_composer.rs`,
@@ -2271,7 +2282,7 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   `AgentView::set_explorer_beside_file`), the changed files (`diff_panel/file_list.rs`, whose
   click goes to the file in the changes) or the shells (`terminal_drawer/list.rs`, in place of the
   drawer's strip). It starts with the line back (‹, the agent's logo in its color with its state's
-  dot, the thread's name), and Escape goes back too, except in a terminal, whose programs need it;
+  mark, the thread's name), and Escape goes back too, except in a terminal, whose programs need it;
   a search or menu open there closes first. Where the column has no 240 px beside 560 px of
   content, the header's button floats it over the content. What opens fades in over what it
   replaces in 180 ms, and out the same way; turned back halfway it goes on from there. Reduce
@@ -2303,7 +2314,7 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   goes once its machine has loaded. The tabs sit in groups split as a workspace tab's panes
   (`agentz_protocol::layout`'s `TileLayout`): each group has a line of boxed tabs
   (`tab_line.rs`, `design/small-and-wide`, topic 5 B, made to be drawn elsewhere too): a tab's
-  icon with its state as a dot at the corner (a subthread's agent in its mark, under Subthreads), its title, and × on the selected one and on
+  icon with its state's mark at the corner (How a thread stands), its title, and × on the selected one and on
   hover; tabs slide along the bar when dragged, `SlideDrag`. What's opened is a tab of the
   focused group (`PanelTabs::open`, the one place that says), however wide the window is: a tab
   gets a column of its own only by Split Right or by being dragged out (the user's word of
@@ -2328,7 +2339,11 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   `design/small-and-wide`, topics 6 C, 7 A and 17 B; Zed's project
   panel, t3code's file surface and quote selection): the thread panel's Files block (one more
   block, after Servers, draggable and hideable as the others) gives the whole panel to the
-  explorer under a "‹ Details" row that goes back, as Escape in an empty field does. Its rows
+  explorer (`design/december-26`, topic 12 A): one line on top with ‹, which goes back as Escape
+  in an empty field does, and the search, over a rule; then the folders, those whose names start
+  with a dot last and dimmed; then, at the top level only, a thin line; then the files. Beside a
+  file in the thread's place the line back is over it, so it has no ‹ of its own
+  (`set_way_back`). Its rows
   are Zed's project panel's: 24 px, 20 px indents with the theme's faint indent guides, the
   icon theme's folder and file icons, no chevrons, names in git's colors (modified, added or
   untracked, deleted, conflicted; a folder takes the strongest inside), from
@@ -2891,7 +2906,9 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   `Plan ×` pill only while in Plan mode (1-click exit back to the last non-Plan mode; in
   everyday default modes Mode stays inside the picker), and any other non-mode session
   settings. The footer's right holds the 30 px circular mic (`render_dictation_control` in
-  `agent_view/dictation.rs`; Dictation
+  `agent_view/dictation.rs`; `design/december-26`, topic 15 B: an outline as round as Send, a
+  red pill with the voice's level and a stop square while it listens, and the microphone faded
+  while it starts and while the last words are written down; Dictation
   below), then the 30 px Send / Stop action button. A thread's
   machine, branch and context are in its panel (t3code's compact composer, the user's
   screenshots of December 8, 2026; on the new thread screen its pickers, see Thread panel), so
@@ -3833,8 +3850,8 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   `design/chats-2/` and `design/composer-subthreads/`, topic 4 A): the agents are in the
   cascading model picker's first menu, after its search and favorites (Composer). Each
   account of an agent with several is a target of its own, and picking any target's model
-  or favorite switches the thread to it. The row carries the target's mark, the sidebar's
-  working dot when that agent or account is working on the machine (`working_threads`,
+  or favorite switches the thread to it. The row carries the target's mark, the
+  dot of work when that agent or account is working on the machine (`working_threads`,
   `design/composer-2/` topic 9 A, the tooltip saying "Working in 2 threads"), and what's
   left of its account at the right, red under 10% or its reset date once used up.
   The picker works while the agent does. Picked mid-turn, the agent or account waits in
@@ -5581,14 +5598,14 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   the completed task runs again (`reopen_tasks_at_work`, as `task_send` reopens one): word of
   the earlier end the parent hasn't had is dropped, and it's told the new end with the
   result the agent went on to.
-- **How one stands** (`subthread_state.rs`; `design/small-and-wide`, topic 11 A): one mark
-  everywhere, the conversation, the agent panel's list, the tabs
-  and Workspace mode's panes and sidebar (`SubthreadMark`): a ring turns round the agent's logo while the subthread works;
-  when it needs the user or has ended, a small sign sits at the
-  corner (!, ✓, × or a square), and only needing the user and failing keep a colored ring.
+- **How one stands** (`subthread_state.rs`; `design/small-and-wide`, topic 11 A, and
+  `design/december-26`, topic 13 A): one mark
+  everywhere, the conversation, the agent panel's list and the card beside its rows, the tabs
+  and Workspace mode's panes and sidebar (`SubthreadMark`): the agent's logo with a blue dot at
+  its corner while the subthread works, and a small sign there when it needs the user or has
+  ended (!, ✓, × or a square), the marks threads have (How a thread stands, under Threads).
   `SubthreadState::of` decides it: needing the user is a permission, a question or a secret of
-  its own. A failed one's word says what went wrong (Failed turns). The ring is a timed transformation, so it turns with no render, and one out of view
-  isn't painted.
+  its own. A failed one's word says what went wrong (Failed turns).
 - **What subthreads need** (`agent_view/subthread_requests.rs`): whatever a subthread, or a
   subchat, at any depth needs from the user is asked at the end of the thread's conversation, after the
   thread's own requests, and answered there over the subthread's own thread, on its own

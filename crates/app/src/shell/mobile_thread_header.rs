@@ -9,7 +9,7 @@ use super::{Shell, ThreadView};
 use crate::machines::ThreadKey;
 use crate::project_store::ThreadStatus;
 use crate::responsive::SafeAreaInsets;
-use crate::sidebar::{AWAITING_INPUT_COLOR, render_status_dot};
+use crate::status_marks::render_status_icon;
 
 impl Shell {
     /// The header over a pushed thread: 52 px bar, panel-coloured as every phone mock's
@@ -142,7 +142,7 @@ impl Shell {
                                     .items_center()
                                     .text_size(px(11.))
                                     .text_color(colors.text_muted)
-                                    .children(status.map(|status| render_status_dot(status, cx)))
+                                    .children(status.map(|status| render_status_icon(status)))
                                     .child(div().flex_1().min_w_0().truncate().child(subline)),
                             ),
                     )
@@ -210,10 +210,6 @@ impl Shell {
         let (key, status, text) = self.other_waiting_thread(cx)?;
         let colors = cx.theme().colors();
         let warning = cx.theme().status().warning;
-        let dot_color = match status {
-            ThreadStatus::PendingApproval => warning,
-            _ => AWAITING_INPUT_COLOR.color(cx),
-        };
         Some(
             h_flex()
                 .id("mobile-attention-banner")
@@ -230,14 +226,7 @@ impl Shell {
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.open_thread(key, window, cx);
                 }))
-                .child(
-                    div()
-                        .w(px(6.))
-                        .h(px(6.))
-                        .rounded_full()
-                        .flex_none()
-                        .bg(dot_color),
-                )
+                .child(render_status_icon(status))
                 .child(
                     div()
                         .flex_1()

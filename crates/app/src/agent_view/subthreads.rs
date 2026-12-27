@@ -492,14 +492,6 @@ pub(crate) fn working_threads(
         .count()
 }
 
-/// The sidebar's working dot, after the name of an agent or account working in a thread.
-pub(crate) fn render_working_dot(selector: String, cx: &App) -> Div {
-    div()
-        .debug_selector(move || selector)
-        .flex_none()
-        .child(crate::sidebar::render_status_dot(ThreadStatus::Working, cx))
-}
-
 pub(crate) fn working_tooltip(threads: usize) -> String {
     if threads == 1 {
         "Working in 1 thread".to_string()

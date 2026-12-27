@@ -16,7 +16,7 @@ use crate::app_settings::AppSettingsStore;
 use crate::machines::{MachineId, ProjectKey, project_at};
 use crate::project_store::ThreadStatus;
 use crate::project_switcher::compact_path;
-use crate::sidebar::render_status_dot;
+use crate::status_marks::render_status_icon;
 use crate::worktree_modal::WorktreeModalMode;
 
 /// The widest the workspace's name gets in the bar.
@@ -88,7 +88,7 @@ impl SpacesView {
                         .max_w(NAME_WIDTH)
                         .child(Label::new(name).size(LabelSize::Small).truncate())
                 }))
-                .children(waiting.map(|status| render_status_dot(status, cx)))
+                .children(waiting.map(render_status_icon))
                 .child(
                     Icon::new(IconName::ChevronDown)
                         .size(IconSize::XSmall)
@@ -246,7 +246,7 @@ impl SpacesView {
             let row_this = this.clone();
             let open_this = this.clone();
             menu = menu.custom_entry(
-                move |_, cx| render_menu_space(&space, row_this.clone(), cx),
+                move |_, _| render_menu_space(&space, row_this.clone()),
                 move |window, cx| {
                     open_this
                         .update(cx, |this, cx| this.activate_space(key, window, cx))
@@ -535,7 +535,7 @@ pub(super) fn moved_space(
         .collect()
 }
 
-fn render_menu_space(space: &MenuSpace, this: WeakEntity<SpacesView>, cx: &App) -> AnyElement {
+fn render_menu_space(space: &MenuSpace, this: WeakEntity<SpacesView>) -> AnyElement {
     let key = space.key;
     let id = format!("workspace-{}-{}", key.machine.slug(), key.space.0);
     let group: SharedString = format!("{id}-group").into();
@@ -551,8 +551,8 @@ fn render_menu_space(space: &MenuSpace, this: WeakEntity<SpacesView>, cx: &App) 
         .child(
             h_flex()
                 .flex_none()
-                .size_1p5()
-                .children(space.status.map(|status| render_status_dot(status, cx))),
+                .size_3p5()
+                .children(space.status.map(render_status_icon)),
         )
         .child(
             div().max_w(MENU_NAME_WIDTH).child(

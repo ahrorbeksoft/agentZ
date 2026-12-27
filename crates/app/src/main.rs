@@ -87,6 +87,7 @@ mod snooze;
 mod sound;
 mod spaces_view;
 mod stats_view;
+mod status_marks;
 mod storage;
 mod subthread_rows;
 mod subthread_state;

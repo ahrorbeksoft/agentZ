@@ -1,6 +1,6 @@
 //! Small pieces of a thread's row that other views draw too (the inspector, the Workspaces
-//! view, Settings, the project switcher): its agent icon and account color, status pill and
-//! dot, lineage labels, branch, relative time and the foot's buttons. Apart so the sidebar's own
+//! view, Settings, the project switcher): its agent icon and account color, status pill,
+//! lineage labels, branch, relative time and the foot's buttons. Apart so the sidebar's own
 //! modules aren't where those views reach.
 
 use std::path::Path;
@@ -16,6 +16,7 @@ use crate::controls::{AgentIcon, account_fill_color};
 use crate::machines::{MachineId, Machines};
 use crate::project_store::ThreadStatus;
 use crate::server_client::ServerClient;
+use crate::status_marks::{CornerMark, render_status_icon};
 use crate::{OpenSettings, OpenUsage};
 
 /// The sidebar's foot (`design/usage-panel` topic 8 A, t3code's `SidebarUtilityItem`s with
@@ -245,9 +246,9 @@ pub(crate) fn status_color(status: ThreadStatus) -> Color {
     }
 }
 
-/// t3code's status pill: a dot and a label in the status color.
-pub(crate) fn render_status_pill(status: ThreadStatus, cx: &App) -> impl IntoElement {
-    h_flex().gap_1().child(render_status_dot(status, cx)).child(
+/// t3code's status pill: the status's icon and its label in the status color.
+pub(crate) fn render_status_pill(status: ThreadStatus) -> impl IntoElement {
+    h_flex().gap_1().child(render_status_icon(status)).child(
         Label::new(status.label())
             .size(LabelSize::Small)
             .weight(FontWeight::MEDIUM)
@@ -255,38 +256,20 @@ pub(crate) fn render_status_pill(status: ThreadStatus, cx: &App) -> impl IntoEle
     )
 }
 
-/// An agent's icon with the dot of how its thread stands at its corner, cut out of what's
+/// An agent's icon with the mark of how its thread stands at its corner, cut out of what's
 /// under it, `background`.
 pub(crate) fn render_agent_with_state(
     icon: AgentIcon,
     status: Option<ThreadStatus>,
     background: Hsla,
-    cx: &App,
+    _: &App,
 ) -> AnyElement {
     div()
         .relative()
         .flex_none()
         .child(icon.size(IconSize::Small))
-        .children(status.map(|status| {
-            div()
-                .absolute()
-                .right(px(-3.))
-                .bottom(px(-3.))
-                .size(px(8.))
-                .rounded_full()
-                .border(px(1.5))
-                .border_color(background)
-                .bg(status_color(status).color(cx))
-        }))
+        .children(status.map(|status| CornerMark::of_thread(status, background)))
         .into_any_element()
-}
-
-pub(crate) fn render_status_dot(status: ThreadStatus, cx: &App) -> impl IntoElement {
-    div()
-        .flex_none()
-        .size_1p5()
-        .rounded_full()
-        .bg(status_color(status).color(cx))
 }
 
 /// The branch a terminal's folder is on, or outside git, where the folder is. Under a title

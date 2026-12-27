@@ -1,6 +1,7 @@
 //! The explorer's rows from a thread's file listing: the tree with its open folders, folders
-//! first then by name as Zed's project panel sorts, and a search's flat list, ranked as the @
-//! menu ranks files (`mention_menu::find_mentions`).
+//! first then by name as Zed's project panel sorts, but those whose names start with a dot after
+//! the others, and a search's flat list, ranked as the @ menu ranks files
+//! (`mention_menu::find_mentions`).
 
 use agentz_protocol::FileEntry;
 use collections::{HashMap, HashSet};
@@ -56,6 +57,10 @@ impl FileTree {
             entries.sort_by(|(a, a_is_dir), (b, b_is_dir)| {
                 b_is_dir
                     .cmp(a_is_dir)
+                    .then_with(|| {
+                        let is_dot_folder = |path, is_dir| is_dir && name(path).starts_with('.');
+                        is_dot_folder(a, *a_is_dir).cmp(&is_dot_folder(b, *b_is_dir))
+                    })
                     .then_with(|| name(a).to_lowercase().cmp(&name(b).to_lowercase()))
                     .then_with(|| a.cmp(b))
             });

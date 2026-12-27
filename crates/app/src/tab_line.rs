@@ -1,17 +1,19 @@
 //! A line of boxed tabs with a few buttons at its end (`design/small-and-wide`, topic 5 B):
 //! the tabbed panel's bar, and the workspace's, at its top and in its panes.
 //!
-//! Every tab has its icon, its state as a dot at the icon's corner, its title and a ×. In a bar
+//! Every tab has its icon, its state's mark at the icon's corner, its title and a ×. In a bar
 //! too narrow for them all the longest titles give way first, down to as wide as the next one,
 //! so a short title is cut only once every other is as short. The icon and the × always fit;
 //! narrower than that, the bar scrolls (`FollowedTab` keeps the selected one in view).
 
 use gpui::{
-    AnyElement, App, BoxShadow, ClickEvent, Div, Entity, Hsla, Interactivity, ScrollHandle,
-    Stateful, TextRun, Window,
+    AnyElement, App, BoxShadow, ClickEvent, Div, Entity, Interactivity, ScrollHandle, Stateful,
+    TextRun, Window,
 };
 use ui::{ContextMenu, Tooltip, prelude::*, right_click_menu};
 
+use crate::project_store::ThreadStatus;
+use crate::status_marks::CornerMark;
 use crate::subthread_state::{SubthreadMark, SubthreadState};
 
 /// As tall as the thread's header beside it.
@@ -48,9 +50,9 @@ pub(crate) struct LineTab {
     name: SharedString,
     body: Stateful<Div>,
     icon: Icon,
-    /// The dot at its icon's corner.
-    state: Option<Hsla>,
-    /// How a subthread stands: its icon is in the mark of it, in place of the dot.
+    /// The mark at its icon's corner.
+    state: Option<ThreadStatus>,
+    /// How a subthread stands: its icon has that mark, in place of the state's.
     subthread: Option<SubthreadState>,
     title: SharedString,
     /// How many panes a workspace's tab has beside the one it's named after.
@@ -95,8 +97,8 @@ impl LineTab {
         }
     }
 
-    pub(crate) fn state(mut self, color: Option<Hsla>) -> Self {
-        self.state = color;
+    pub(crate) fn state(mut self, state: Option<ThreadStatus>) -> Self {
+        self.state = state;
         self
     }
 
@@ -297,18 +299,8 @@ impl RenderOnce for LineTab {
             .children(
                 self.state
                     .filter(|_| self.subthread.is_none())
-                    .map(|color| {
-                        let name = name.clone();
-                        div()
-                            .debug_selector(move || format!("{name}-state"))
-                            .absolute()
-                            .right(px(-3.))
-                            .bottom(px(-3.))
-                            .size(px(8.))
-                            .rounded_full()
-                            .border(px(1.5))
-                            .border_color(background)
-                            .bg(color)
+                    .map(|status| {
+                        CornerMark::of_thread(status, background).selector(format!("{name}-state"))
                     }),
             );
         let body = self
