@@ -39,27 +39,15 @@ impl SystemNotificationState {
     pub(crate) fn show(
         &self,
         executor: &BackgroundExecutor,
+        app_id: Option<&str>,
         app_name: Option<&str>,
         notification: SystemNotification,
     ) {
-        let mut builder = notify_rust::Notification::new();
-        if let Some(app_name) = app_name {
-            builder.appname(app_name);
-        }
-        builder
-            .summary(&notification.title)
-            .body(&notification.body)
-            .action(DEFAULT_ACTION, DEFAULT_ACTION);
-        let mut action_ids = FxHashMap::default();
-        for (index, action) in notification.actions.iter().enumerate() {
-            let transport_id = format!("gpui-action-{index}");
-            builder.action(&transport_id, &action.label);
-            action_ids.insert(transport_id, action.id.clone());
-        }
-        let built = builder.finalize();
+        let (mut built, action_ids) = build_notification(app_id, app_name, &notification);
 
         let sender = self.response_sender.clone();
-        let tag = notification.tag.clone();
+        let tag = notification.tag;
+        let body = notification.body;
         // `show` connects to the session bus and `wait_for_action` blocks
         // until the notification closes, so both run off the UI thread.
         executor
@@ -67,6 +55,9 @@ impl SystemNotificationState {
             .dedicated()
             .name("system-notification")
             .spawn(move |_| async move {
+                if body.contains(['&', '<', '>']) && server_reads_markup() {
+                    built.body(&escape_markup(&body));
+                }
                 match built.show() {
                 Ok(handle) => handle.wait_for_action(|action| {
                     let action_id = match action {
@@ -126,6 +117,51 @@ impl SystemNotificationState {
     }
 }
 
+fn build_notification(
+    app_id: Option<&str>,
+    app_name: Option<&str>,
+    notification: &SystemNotification,
+) -> (notify_rust::Notification, FxHashMap<String, SharedString>) {
+    let mut builder = notify_rust::Notification::new();
+    if let Some(app_id) = app_id.filter(|id| !id.is_empty()) {
+        builder.hint(notify_rust::Hint::DesktopEntry(app_id.to_string()));
+    }
+    if let Some(app_name) = app_name.filter(|name| !name.is_empty()) {
+        builder.appname(app_name);
+    }
+    builder
+        .summary(&notification.title)
+        .body(&notification.body)
+        .action(DEFAULT_ACTION, DEFAULT_ACTION);
+    let mut action_ids = FxHashMap::default();
+    for (index, action) in notification.actions.iter().enumerate() {
+        let transport_id = format!("gpui-action-{index}");
+        builder.action(&transport_id, &action.label);
+        action_ids.insert(transport_id, action.id.clone());
+    }
+    (builder.finalize(), action_ids)
+}
+
+fn server_reads_markup() -> bool {
+    match notify_rust::get_capabilities() {
+        Ok(capabilities) => capabilities
+            .iter()
+            .any(|capability| capability == "body-markup"),
+        Err(error) => {
+            // Showing `&lt;` is better than losing the text after a `<`.
+            log::warn!("failed to read the notification server's capabilities: {error}");
+            true
+        }
+    }
+}
+
+fn escape_markup(text: &str) -> String {
+    // `&` first, or it would escape the other two again.
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
 fn response_action_id(
     transport_id: &str,
     action_ids: &FxHashMap<String, SharedString>,
@@ -158,5 +194,41 @@ mod tests {
             Some(Some("__closed".into()))
         );
         assert_eq!(response_action_id("unknown", &action_ids), None);
+    }
+
+    #[test]
+    fn escaped_text_reads_as_written() {
+        assert_eq!(
+            escape_markup("a < b & c > d, Tom &amp; Jerry"),
+            "a &lt; b &amp; c &gt; d, Tom &amp;amp; Jerry"
+        );
+    }
+
+    #[test]
+    fn desktop_entry_hint_is_set_from_app_id() {
+        let notification = SystemNotification {
+            tag: "test-tag".into(),
+            title: "Title".into(),
+            body: "Body".into(),
+            actions: Vec::new(),
+        };
+
+        let (built, _) = build_notification(Some("dev.zed.Zed"), Some("Zed"), &notification);
+        assert!(
+            built
+                .hints
+                .contains(&notify_rust::Hint::DesktopEntry("dev.zed.Zed".to_string()))
+        );
+        assert_eq!(built.appname, "Zed");
+
+        for app_id in [None, Some("")] {
+            let (without_id, _) = build_notification(app_id, Some("Zed"), &notification);
+            assert!(
+                !without_id
+                    .hints
+                    .iter()
+                    .any(|hint| matches!(hint, notify_rust::Hint::DesktopEntry(_)))
+            );
+        }
     }
 }

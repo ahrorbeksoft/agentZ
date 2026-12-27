@@ -207,7 +207,7 @@ impl NotificationCenter {
 
         let content = UNMutableNotificationContent::new();
         content.setTitle(&NSString::from_str(&notification.title));
-        content.setBody(&NSString::from_str(&notification.body));
+        content.setBody(&NSString::from_str(&escape_body(&notification.body)));
         if !notification.actions.is_empty() {
             let category_identifier = self.register_category(&notification.actions);
             content.setCategoryIdentifier(&NSString::from_str(&category_identifier));
@@ -283,6 +283,14 @@ impl NotificationCenter {
     }
 }
 
+/// The system replaces `%%` in a notification's body with `%` and strips other
+/// printf-style escapes. Apple documents this only for the body, not the title.
+///
+/// <https://developer.apple.com/documentation/usernotifications/unmutablenotificationcontent/body>
+fn escape_body(body: &str) -> String {
+    body.replace('%', "%%")
+}
+
 struct DelegateIvars {
     sender: mpsc::UnboundedSender<SystemNotificationResponse>,
 }
@@ -356,6 +364,14 @@ impl NotificationResponseDelegate {
 mod tests {
     use super::*;
     use futures::FutureExt as _;
+
+    #[test]
+    fn body_percent_signs_are_escaped() {
+        assert_eq!(
+            escape_body("50% done, %d and %% <b>"),
+            "50%% done, %%d and %%%% <b>"
+        );
+    }
 
     #[gpui::test]
     async fn test_notification_commands_do_not_wait_for_the_service(cx: &mut gpui::TestAppContext) {

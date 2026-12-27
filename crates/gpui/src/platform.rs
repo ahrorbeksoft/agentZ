@@ -729,7 +729,7 @@ pub struct SystemNotification {
     pub tag: SharedString,
     /// The notification's headline.
     pub title: SharedString,
-    /// Additional text displayed below the title.
+    /// Additional plain text displayed below the title. Markup is shown as written.
     pub body: SharedString,
     /// Buttons offered on the notification. Platforms that cannot display
     /// action buttons show the notification without them.
