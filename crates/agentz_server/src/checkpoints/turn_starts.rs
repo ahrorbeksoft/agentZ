@@ -45,7 +45,7 @@ impl Checkpoints {
         // A stale start from a turn that never ended, and was reverted past, can't stand for
         // this one's.
         for (_, name) in self.turn_starts_after(turn).await? {
-            git(&self.cwd, &["update-ref", "-d", &name], &[]).await?;
+            self.delete_ref(&name).await?;
         }
         self.capture(&reference).await
     }

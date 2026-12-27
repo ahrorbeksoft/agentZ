@@ -24,17 +24,11 @@ impl Checkpoints {
         let Some(latest) = self.latest().await? else {
             return Ok(());
         };
-        git(
-            &self.cwd,
-            &[
-                "update-ref",
-                &self.message_ref(entry),
-                &format!("{}^{{commit}}", self.turn_ref(latest)),
-            ],
-            &[],
+        self.update_ref(
+            &self.message_ref(entry),
+            &format!("{}^{{commit}}", self.turn_ref(latest)),
         )
-        .await?;
-        Ok(())
+        .await
     }
 
     /// The checkpoint the turn of the message at `entry` started from, if it was marked.
@@ -122,15 +116,10 @@ impl Checkpoints {
             .map(|(number, _)| *number)
         {
             for (number, _) in turns.iter().filter(|(number, _)| *number > restored) {
-                git(
-                    &self.cwd,
-                    &["update-ref", "-d", &self.turn_ref(*number)],
-                    &[],
-                )
-                .await?;
+                self.delete_ref(&self.turn_ref(*number)).await?;
             }
             for (_, name) in self.turn_starts_after(restored).await? {
-                git(&self.cwd, &["update-ref", "-d", &name], &[]).await?;
+                self.delete_ref(&name).await?;
             }
         }
         self.forget_messages_from(entry).await
@@ -157,7 +146,7 @@ impl Checkpoints {
                 .next()
                 .and_then(|entry| entry.parse::<usize>().ok());
             if marked.is_some_and(|marked| marked >= entry) {
-                git(&self.cwd, &["update-ref", "-d", name], &[]).await?;
+                self.delete_ref(name).await?;
             }
         }
         Ok(())

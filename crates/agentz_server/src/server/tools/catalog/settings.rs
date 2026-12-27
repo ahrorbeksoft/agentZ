@@ -535,9 +535,10 @@ fn workspace_remove(
     Ok(bare(
         format!("Remove the workspace {path}"),
         vec![if force {
-            "Uncommitted changes and commits the project doesn't have go with it.".to_string()
+            "Uncommitted changes, stashes and commits the project doesn't have go with it."
+                .to_string()
         } else {
-            "Refused while it has uncommitted changes.".to_string()
+            "Refused while it has work that would go with it.".to_string()
         }],
         format!("agentz_workspace_remove:{path}"),
         // Removing answers with how it went, not a bare `Ok`: a folder with work it would

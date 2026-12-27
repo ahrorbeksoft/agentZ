@@ -131,7 +131,8 @@ impl Server {
     /// program for it.
     pub(super) fn folder_is_gone(&self, thread_id: ThreadId) -> Option<String> {
         let folder = self.projects.thread(thread_id)?.workspace.as_deref()?;
-        if folder.exists() || self.projects.thread_workspace(thread_id).is_some() {
+        let is_there = folder.exists() && !self.cleanups.removing.contains(folder);
+        if is_there || self.projects.thread_workspace(thread_id).is_some() {
             return None;
         }
         Some(format!(
@@ -187,8 +188,16 @@ impl Server {
             .context("the thread has no workspace")?;
         anyhow::ensure!(
             !self.cleanups.removing.contains(&workspace.path),
-            "the thread's {} is being removed by a cleanup; send the message again in a moment",
+            "the thread's {} is being removed; send the message again in a moment",
             workspace.kind.label().to_lowercase()
+        );
+        // Made again meanwhile, it would take the place git keeps for the one on the drive.
+        anyhow::ensure!(
+            workspace.removed || !workspaces::may_be_away(&workspace.path, &self.data_dir),
+            "the thread's {} isn't there: {}. If it's on a drive that isn't connected, connect it \
+             and send the message again. If it was deleted, remove it from its project first",
+            workspace.kind.label().to_lowercase(),
+            workspace.path.display()
         );
         let branch = workspace
             .branch

@@ -1,14 +1,17 @@
 //! Workspaces' tests: reading worktree lists, and making, removing and remaking worktrees,
-//! with the helpers that make repositories; pastures' and branches' are under `tests/`.
+//! with the helpers that make repositories; pastures', branches', and those of what removing
+//! loses and leaves are under `tests/`.
 
-use agentz_protocol::workspace::Checkout;
+use agentz_protocol::workspace::{Checkout, WorkspaceRemoval};
 
 use super::branches::local_branches;
 use super::checkouts::parse_worktree_list;
 use super::*;
 
 mod branches;
+mod losses;
 mod pastures;
+mod removal;
 
 async fn run(cwd: &Path, args: &[&str]) -> String {
     let env = [

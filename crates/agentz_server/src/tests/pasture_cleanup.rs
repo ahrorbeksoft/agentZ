@@ -1,5 +1,6 @@
-//! Pastures' cleanup: the merged rule removing pastures, and deleting their build output by
-//! hand or once their threads are idle, skipping a pasture whose thread works.
+//! Pastures' cleanup: the merged rule removing pastures, what else they alone hold keeping them,
+//! and deleting their build output by hand or once their threads are idle, skipping a pasture
+//! whose thread works.
 
 use super::*;
 use agentz_protocol::storage::{CleanupOutcome, CleanupRules, IdleCleanup};
@@ -43,6 +44,36 @@ impl TestClient {
             .and_then(|thread| thread.workspace.clone())
             .expect("the thread works in a pasture");
         (thread_id, path)
+    }
+
+    /// Waits for a cleanup run to say this of the folder.
+    async fn wait_for_reason(&mut self, path: &Path, reason: &str) {
+        self.wait_until(|client| {
+            client.last_cleanup().is_some_and(|report| {
+                report
+                    .entries
+                    .iter()
+                    .any(|entry| entry.path == path && entry.reason == reason)
+            })
+        })
+        .await;
+    }
+
+    async fn prompt_in_pasture(&mut self, thread_id: ThreadId, text: &str) {
+        let connection = ConnectionId::Thread(thread_id);
+        self.subscribe_thread(connection).await;
+        self.ok(Request::Prompt {
+            connection,
+            prompt: PromptPart::text(text),
+            message_id: None,
+        })
+        .await;
+        self.wait_until(|client| {
+            client.user_messages(thread_id).contains(&text.to_string())
+                && !client.thread(connection).is_working()
+                && client.thread(connection).workspace_setup().is_none()
+        })
+        .await;
     }
 
     fn last_cleanup(&self) -> Option<&agentz_protocol::storage::CleanupReport> {
@@ -103,7 +134,6 @@ fn write(path: &Path, bytes: usize) {
 /// The merged rule removes a pasture whose commit is in origin's main, though it was pushed
 /// from the project, so the pasture's own remote branches never saw it; one whose branch is
 /// pushed but not merged stays.
-#[cfg(target_os = "macos")]
 #[tokio::test(flavor = "multi_thread")]
 async fn merged_pastures_are_removed() {
     let Some(server) = TestServer::start() else {
@@ -171,11 +201,157 @@ async fn merged_pastures_are_removed() {
     assert!(unmerged_path.exists());
 }
 
+/// An archived thread's pasture stays for what a clean status and a pushed `HEAD` don't tell, a
+/// paused rebase and a commit on another branch, and while its project's folder is missing.
+/// With neither it goes, and comes back with the commit only origin had.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pasture_stays_for_what_only_it_holds() {
+    use agentz_protocol::storage::ArchivedCleanup;
+
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let (_remotes, repository, _origin) = project_with_origin(&server).await;
+    let mut client = server.connect().await;
+    client.ok(Request::SubscribeSession).await;
+    let project_id = client.add_project(&repository).await;
+    let (thread, path) = client.thread_in_new_pasture(project_id).await;
+    client
+        .ok(Request::UnsubscribeThread(ConnectionId::Thread(thread)))
+        .await;
+    std::fs::write(path.join("work.md"), "work\n").expect("a file");
+    git(&path, &["add", "."]).await;
+    commit(&path, "work").await;
+    git(&path, &["push", "-q", "origin", "HEAD:work"]).await;
+    git(&path, &["branch", "spike"]).await;
+    git(
+        &path,
+        &[
+            "-c",
+            "sequence.editor=echo break >",
+            "rebase",
+            "-q",
+            "-i",
+            "HEAD",
+        ],
+    )
+    .await;
+    client.ok(Request::ArchiveThread(thread)).await;
+    client
+        .ok(Request::SetCleanupRules(CleanupRules {
+            archived: ArchivedCleanup::RightAway,
+            ..CleanupRules::default()
+        }))
+        .await;
+    client.wait_for_reason(&path, "A rebase is paused").await;
+    git(&path, &["rebase", "--abort"]).await;
+
+    git(&path, &["checkout", "-q", "spike"]).await;
+    std::fs::write(path.join("spike.md"), "spike\n").expect("a file");
+    git(&path, &["add", "."]).await;
+    commit(&path, "spike").await;
+    git(&path, &["checkout", "-q", "-"]).await;
+    client.ok(Request::CleanUpNow).await;
+    client
+        .wait_for_reason(&path, "Has commits on spike the project doesn't have")
+        .await;
+    git(&path, &["push", "-q", "origin", "spike"]).await;
+
+    let moved = repository.with_file_name("moved");
+    std::fs::rename(&repository, &moved).expect("moves the project");
+    client.ok(Request::CleanUpNow).await;
+    client
+        .wait_for_reason(&path, "Its project's folder is missing")
+        .await;
+    std::fs::rename(&moved, &repository).expect("moves it back");
+    assert!(path.exists());
+
+    client.ok(Request::CleanUpNow).await;
+    client.wait_for_reason(&path, "Archived").await;
+    assert!(!path.exists());
+    client.ok(Request::UnarchiveThread(thread)).await;
+    client.prompt_in_pasture(thread, "again").await;
+    assert!(path.join("work.md").exists());
+}
+
+/// Pastures kept on another drive, whose folder is gone while it isn't connected: the project
+/// still has them, a message to one's thread says so instead of making another, and once the
+/// drive is back all is as it was.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pasture_on_a_drive_that_isnt_connected_is_kept() {
+    let drives = tempfile::tempdir().expect("temp dir");
+    let drives = dunce::canonicalize(drives.path()).expect("a resolved path");
+    let drive = drives.join("Work");
+    std::fs::create_dir_all(drive.join("pastures")).expect("a folder");
+    let data_dir = tempfile::tempdir().expect("temp dir");
+    std::os::unix::fs::symlink(drive.join("pastures"), data_dir.path().join("pastures"))
+        .expect("a link");
+    let project_dir = tempfile::tempdir().expect("temp dir");
+    let Some(server) = TestServer::start_with(data_dir, project_dir) else {
+        return;
+    };
+    let (_remotes, repository, _origin) = project_with_origin(&server).await;
+    let mut client = server.connect().await;
+    client.ok(Request::SubscribeSession).await;
+    let project_id = client.add_project(&repository).await;
+    let (thread, path) = client.thread_in_new_pasture(project_id).await;
+    assert!(path.starts_with(&drive), "{}", path.display());
+    std::fs::write(path.join("work.md"), "the only copy\n").expect("a file");
+    client.ok(Request::Shutdown).await;
+    tokio::time::timeout(TIMEOUT, server.handle.stopped())
+        .await
+        .expect("the server stops");
+    drop(client);
+
+    // A starting server forgets workspaces that were deleted.
+    let unplugged = drives.join("unplugged");
+    std::fs::rename(&drive, &unplugged).expect("disconnects the drive");
+    let Some(server) = TestServer::start_with(server.data_dir, server.project_dir) else {
+        return;
+    };
+    let mut client = server.connect().await;
+    client.ok(Request::SubscribeSession).await;
+    let connection = ConnectionId::Thread(thread);
+    client.subscribe_thread(connection).await;
+    let refused = client
+        .request(Request::Prompt {
+            connection,
+            prompt: PromptPart::text("hello?"),
+            message_id: None,
+        })
+        .await
+        .expect_err("its folder is away");
+    assert!(
+        refused.message.contains("on a drive that isn't connected"),
+        "{}",
+        refused.message
+    );
+    let removal = client
+        .ok(Request::RemoveWorkspace {
+            path: path.clone(),
+            force: false,
+        })
+        .await;
+    assert!(
+        matches!(
+            removal,
+            Response::WorkspaceRemoval(WorkspaceRemoval::NeedsConfirmation(_))
+        ),
+        "{removal:?}"
+    );
+
+    std::fs::rename(&unplugged, &drive).expect("connects the drive");
+    client.prompt_in_pasture(thread, "again").await;
+    assert_eq!(
+        std::fs::read_to_string(path.join("work.md")).expect("the file"),
+        "the only copy\n"
+    );
+}
+
 /// Clean build output deletes `target`, `.build`, `DerivedData` and `.turbo` at a pasture's
 /// top, nothing else and not what a link points at, and skips a pasture whose thread works,
 /// refusing to clean that one by name. The idle rule cleans a pasture whose threads have been
 /// idle that long, and leaves a recent one.
-#[cfg(target_os = "macos")]
 #[tokio::test(flavor = "multi_thread")]
 async fn build_output_is_cleaned() {
     let Some(server) = TestServer::start() else {

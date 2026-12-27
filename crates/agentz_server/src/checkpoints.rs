@@ -20,7 +20,7 @@ use agentz_protocol::diff::{DiffScope, DiffStatus, FinishedTurn};
 use anyhow::{Context as _, Result};
 use projects::ThreadId;
 
-use crate::git::{base_ref, git, git_limited, is_repository};
+use crate::git::{NO_HOOKS, base_ref, git, git_limited, is_repository};
 
 mod file_changes;
 mod messages;
@@ -43,7 +43,8 @@ const DURABLE_WRITE: [&str; 4] = [
     "-c",
     "core.fsyncMethod=fsync",
 ];
-const INDEX_CONFIG: [&str; 2] = ["-c", "core.fsmonitor=false"];
+/// The private index isn't one the user's hooks are told of (`post-index-change`) either.
+const INDEX_CONFIG: [&str; 4] = ["-c", "core.fsmonitor=false", NO_HOOKS[0], NO_HOOKS[1]];
 const AUTHOR: [(&str, &str); 4] = [
     ("GIT_AUTHOR_NAME", "agentZ"),
     ("GIT_AUTHOR_EMAIL", "agentz@users.noreply.github.com"),
@@ -240,12 +241,9 @@ impl Checkpoints {
         .is_ok();
         if has_head && !reuse_index(cwd, index, &env).await {
             remove_if_present(index).await?;
-            git(
-                cwd,
-                &[INDEX_CONFIG[0], INDEX_CONFIG[1], "read-tree", "HEAD"],
-                &env,
-            )
-            .await?;
+            let mut read_tree = Vec::from(INDEX_CONFIG);
+            read_tree.extend(["read-tree", "HEAD"]);
+            git(cwd, &read_tree, &env).await?;
         }
         let mut add = Vec::from(INDEX_CONFIG);
         add.extend(DURABLE_WRITE);
@@ -465,10 +463,10 @@ impl Checkpoints {
         // Once the files are back, keep the undo refs even if dropping a reverted ref fails:
         // Undo Revert can still put the folder back as it was.
         for turn in target + 1..=turns {
-            git(&self.cwd, &["update-ref", "-d", &self.turn_ref(turn)], &[]).await?;
+            self.delete_ref(&self.turn_ref(turn)).await?;
         }
         for (_, name) in starts {
-            git(&self.cwd, &["update-ref", "-d", &name], &[]).await?;
+            self.delete_ref(&name).await?;
         }
         Ok(())
     }
@@ -539,7 +537,7 @@ impl Checkpoints {
         )
         .await?;
         for name in refs.lines() {
-            git(&self.cwd, &["update-ref", "-d", name], &[]).await?;
+            self.delete_ref(name).await?;
         }
         Ok(())
     }
@@ -556,7 +554,15 @@ impl Checkpoints {
 
     async fn update_ref(&self, reference: &str, commit: &str) -> Result<()> {
         let mut update_ref = Vec::from(DURABLE_WRITE);
+        update_ref.extend(NO_HOOKS);
         update_ref.extend(["update-ref", reference, commit]);
+        git(&self.cwd, &update_ref, &[]).await?;
+        Ok(())
+    }
+
+    async fn delete_ref(&self, reference: &str) -> Result<()> {
+        let mut update_ref = Vec::from(NO_HOOKS);
+        update_ref.extend(["update-ref", "-d", reference]);
         git(&self.cwd, &update_ref, &[]).await?;
         Ok(())
     }
@@ -625,7 +631,7 @@ impl Checkpoints {
         )
         .await?;
         for name in refs.lines() {
-            git(&self.cwd, &["update-ref", "-d", name], &[]).await?;
+            self.delete_ref(name).await?;
         }
         Ok(())
     }
@@ -645,18 +651,9 @@ async fn reuse_index(cwd: &Path, index: &Path, env: &[(&str, &str)]) -> bool {
         let source = PathBuf::from(source.trim());
         let modified = tokio::fs::metadata(&source).await?.modified()?;
         tokio::fs::copy(&source, index).await?;
-        git(
-            cwd,
-            &[
-                INDEX_CONFIG[0],
-                INDEX_CONFIG[1],
-                "read-tree",
-                "--reset",
-                "HEAD",
-            ],
-            env,
-        )
-        .await?;
+        let mut read_tree = Vec::from(INDEX_CONFIG);
+        read_tree.extend(["read-tree", "--reset", "HEAD"]);
+        git(cwd, &read_tree, env).await?;
         // `read-tree` rewrote the index just now. Dating it back below the user's index keeps
         // git's racy-file check: files changed in the same second as that index get hashed.
         let since_epoch = modified.duration_since(SystemTime::UNIX_EPOCH)?;
@@ -728,6 +725,55 @@ mod tests {
         run(dir.path(), &["add", "."]).await;
         run(dir.path(), &["commit", "-q", "-m", "first"]).await;
         dir
+    }
+
+    /// t3code's cd0bfd703: a checkpoint isn't the user's git command, so none of its ref updates
+    /// and none of its private index run their hooks, which run for their own.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn checkpoints_run_none_of_the_repositorys_hooks() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let repository = repository().await;
+        let cwd = repository.path();
+        let log = cwd.join(".git/hook.log");
+        std::fs::create_dir_all(cwd.join(".git/hooks")).expect("a folder");
+        for name in ["reference-transaction", "post-index-change"] {
+            let hook = cwd.join(".git/hooks").join(name);
+            let script = format!("#!/bin/sh\necho {name} >> '{}'\n", log.display());
+            std::fs::write(&hook, script).expect("a hook");
+            std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755))
+                .expect("a hook");
+        }
+        let checkpoints = Checkpoints::new(cwd.to_path_buf(), "mac", ThreadId(1));
+        for (turn, text) in ["one\n", "two\n", "three\n"].iter().enumerate() {
+            let message = Some(turn);
+            checkpoints.on_turn(TurnPoint::Starting { message }).await;
+            std::fs::write(cwd.join("notes.txt"), text).expect("a file");
+            checkpoints.on_turn(TurnPoint::Ended).await;
+        }
+        assert_eq!(checkpoints.latest().await.expect("the turns"), Some(3));
+        checkpoints
+            .diff(DiffScope::WorkingTree)
+            .await
+            .expect("a diff");
+        assert_eq!(std::fs::read_to_string(&log).unwrap_or_default(), "");
+
+        // Putting files back changes the user's own index, but no refs of theirs.
+        checkpoints
+            .restore(DiffScope::LatestTurn)
+            .await
+            .expect("reverts");
+        checkpoints.undo_restore().await.expect("undoes it");
+        checkpoints.restore_message(1).await.expect("puts it back");
+        checkpoints.delete().await.expect("deletes them");
+        assert_eq!(run(cwd, &["for-each-ref", "refs/agentz"]).await, "");
+        let ran = std::fs::read_to_string(&log).unwrap_or_default();
+        assert!(!ran.contains("reference-transaction"), "{ran}");
+
+        run(cwd, &["commit", "-q", "--allow-empty", "-m", "theirs"]).await;
+        let ran = std::fs::read_to_string(&log).expect("the user's hooks run");
+        assert!(ran.contains("reference-transaction"), "{ran}");
     }
 
     fn files(patch: &str) -> Vec<(String, u32, u32)> {

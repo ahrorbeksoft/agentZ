@@ -10,7 +10,6 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use agentz_protocol::workspace::WorkspaceRemoval;
 use anyhow::{Context as _, Result};
 use projects::{Workspace, WorkspaceKind};
 
@@ -21,25 +20,27 @@ mod checkout_workers;
 mod checkouts;
 mod commits;
 mod free_branch;
+mod losses;
 mod pastures;
 pub(crate) mod project_skills;
+mod removal;
 mod sync;
 #[cfg(test)]
 mod tests;
 
-use branches::has_branch;
 pub(crate) use branches::{
     branch_for_title, current_branch, fetch_base, fetch_origin, origin_branch_has, origin_default,
     rename_branch, temporary_branch,
 };
+use branches::{fetch_quietly, has_branch};
 pub(crate) use checkouts::{main_checkout, project_git, repository_and_base, repository_checkouts};
-pub(crate) use commits::{
-    changed_files, has_commit, has_own_commits, has_unpushed_commits, head_commit,
-    pasture_unpushed_commits, unpushed_commits,
-};
+pub(crate) use commits::{has_commit, head_commit, pasture_unpushed_commits, unpushed_commits};
 pub(crate) use free_branch::free_branch;
+pub(crate) use losses::{Loss, losses};
 pub(crate) use pastures::{clean_build_output, is_build_output};
 use pastures::{copy_project, create_pasture, finish_pasture, switch_copy};
+pub(crate) use removal::{delete, delete_leftovers, is_leftover, may_be_away, remove, why_ask};
+use removal::{forget_deleted_worktree_of, forget_worktree};
 pub(crate) use sync::{bring_back, sync};
 
 pub(crate) struct NewWorkspace {
@@ -185,61 +186,6 @@ pub(crate) fn has_submodules(folder: &Path) -> bool {
     folder.join(".gitmodules").exists()
 }
 
-/// Deletes the workspace's folder, keeping its branch (herdr). Without `force`, a workspace with
-/// work that would be lost is left alone and the reason returned.
-pub(crate) async fn remove(
-    repo: &Path,
-    workspace: &Workspace,
-    force: bool,
-) -> Result<WorkspaceRemoval> {
-    let path = &workspace.path;
-    match workspace.kind {
-        WorkspaceKind::Worktree => {
-            if !path.exists() {
-                git(repo, &["worktree", "prune"], &[]).await?;
-                return Ok(WorkspaceRemoval::Removed);
-            }
-            let path_arg = path.to_string_lossy();
-            let mut args = vec!["worktree", "remove"];
-            if force {
-                args.push("--force");
-            }
-            args.push(&path_arg);
-            match git(repo, &args, &[]).await {
-                Ok(_) => Ok(WorkspaceRemoval::Removed),
-                Err(error) if !force => Ok(WorkspaceRemoval::NeedsConfirmation(format!(
-                    "{error:#}. Removing it anyway loses its changed and untracked files."
-                ))),
-                Err(error) => Err(error),
-            }
-        }
-        WorkspaceKind::Pasture => {
-            if !force && path.exists() {
-                let mut losses = Vec::new();
-                let status = git(path, &["status", "--porcelain"], &[]).await?;
-                let changed = status.lines().count();
-                if changed > 0 {
-                    losses.push(plural(changed, "uncommitted change"));
-                }
-                if has_own_commits(repo, path).await {
-                    losses.push("commits the project doesn't have".to_string());
-                }
-                if !losses.is_empty() {
-                    return Ok(WorkspaceRemoval::NeedsConfirmation(format!(
-                        "This pasture has {}. Removing it loses them; bring its branch to the \
-                         project first to keep its commits.",
-                        losses.join(" and ")
-                    )));
-                }
-            }
-            if path.exists() {
-                remove_folder(path).await?;
-            }
-            Ok(WorkspaceRemoval::Removed)
-        }
-    }
-}
-
 /// Makes a worktree or pasture of the repository `folder` is in, from what `folder` has
 /// checked out unless `base` says otherwise. Returns the repository's main checkout with it.
 pub(crate) async fn create_from(
@@ -264,7 +210,7 @@ pub(crate) async fn create_from(
 
 /// Makes a workspace a cleanup removed again at its folder (t3code): a worktree on its branch,
 /// a pasture as a new copy of the project on it. A branch that's gone starts again from `head`,
-/// the commit it was at, if the project has it, or else from the workspace's base.
+/// the commit it was at, if the project has it or can fetch it, or else from the workspace's base.
 pub(crate) async fn recreate(repo: &Path, workspace: &Workspace, head: Option<&str>) -> Result<()> {
     let path = &workspace.path;
     anyhow::ensure!(!path.exists(), "{} already exists", path.display());
@@ -279,13 +225,14 @@ pub(crate) async fn recreate(repo: &Path, workspace: &Workspace, head: Option<&s
         .await
         .with_context(|| format!("creating {}", parent.display()))?;
     let start = match head {
-        Some(head) if has_commit(repo, head).await => head.to_string(),
+        Some(head) if has_or_fetches(repo, head).await => head.to_string(),
         _ => workspace.base.clone().unwrap_or_else(|| "HEAD".into()),
     };
     match workspace.kind {
         WorkspaceKind::Worktree => {
             // The removed worktree's entry, if its folder went some other way.
-            git(repo, &["worktree", "prune"], &[]).await?;
+            forget_worktree(repo, path).await;
+            forget_deleted_worktree_of(repo, branch).await?;
             if has_branch(repo, branch).await {
                 let path_arg = path.to_string_lossy();
                 checkout_workers::worktree_add(repo, &[&path_arg, branch]).await?;
@@ -306,6 +253,18 @@ pub(crate) async fn recreate(repo: &Path, workspace: &Workspace, head: Option<&s
         }
     }
     Ok(())
+}
+
+/// Whether the project has the commit, fetching it if need be: a pasture's work pushed from there
+/// is on origin before the project has it.
+async fn has_or_fetches(repo: &Path, commit: &str) -> bool {
+    if has_commit(repo, commit).await {
+        return true;
+    }
+    if let Err(error) = fetch_quietly(repo).await {
+        log::info!("couldn't fetch {commit} to make its workspace again: {error:#}");
+    }
+    has_commit(repo, commit).await
 }
 
 /// The data folder's folder for the kind, which keeps one folder per repository.

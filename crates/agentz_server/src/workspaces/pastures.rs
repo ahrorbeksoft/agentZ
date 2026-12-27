@@ -12,6 +12,7 @@ use anyhow::anyhow;
 use anyhow::{Context as _, Result};
 use serde::Deserialize;
 
+use super::losses::forget_paused_operations;
 use super::remove_folder;
 #[cfg(target_os = "linux")]
 use super::short_id;
@@ -70,6 +71,7 @@ pub(super) async fn copy_project(repo: &Path, path: &Path) -> Result<()> {
 }
 
 pub(super) async fn finish_pasture(repo: &Path, path: &Path) -> Result<()> {
+    forget_paused_operations(path).await?;
     remove_runtime_files(path).await?;
     let config = repo.join(".cow.json");
     if config.exists() {

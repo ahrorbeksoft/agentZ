@@ -243,8 +243,8 @@ impl SettingsPage {
                 1 => "Uncommitted changes in 1 file".to_string(),
                 files => format!("Uncommitted changes in {files} files"),
             }
-        } else if checkout.has_own_commits {
-            "Commits the project doesn't have".to_string()
+        } else if let Some(own_work) = &checkout.own_work {
+            own_work.clone()
         } else {
             thread_state(&threads, checkout, crate::clock::now())
         };
