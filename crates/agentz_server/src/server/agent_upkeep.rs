@@ -236,14 +236,14 @@ impl Server {
     }
 
     /// Has the thread's agent idle as if it had been for `ago` (tests).
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub(crate) fn idle_for(&mut self, thread_id: ThreadId, ago: Duration) {
         self.agents_idle_since
             .insert(thread_id, Instant::now() - ago);
     }
 
     /// How long the thread's agent has been idle, as far as its timeout goes (tests).
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub(crate) fn idle_time(&self, thread_id: ThreadId) -> Option<Duration> {
         self.agents_idle_since
             .get(&thread_id)
