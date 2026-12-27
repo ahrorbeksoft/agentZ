@@ -25,7 +25,9 @@ its tool call runs until the command ends, and every `idle` lists the command in
 by its terminal, as Claude Agent does. The command is `sleep <seconds>`, a timer; with
 "server" it's `npm run dev`, which the agent leaves running.
 "background-task [seconds] limit" uses the account's limit up as its turn ends, which fails
-with "Usage limit reached", the command still running. "subagents [seconds]" runs two
+with "Usage limit reached", the command still running. "leave-running <command>" runs a shell
+command in a session of its own, as Claude Code runs each, leaves it, saying nothing of it on
+ACP but "Left running: <pid>.", and ends its turn. "subagents [seconds]" runs two
 subagents at once, as Claude Agent does: to clients that take ACP's subagent sessions
 (`clientCapabilities.subagents`) it runs them in those (`subagent_update`, with each prompt a
 `session_message`), sending their searches, reads and reports in their own sessions, a step
@@ -2279,6 +2281,12 @@ for message in incoming():
             send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
             threading.Thread(target=work_in_background, args=(params["sessionId"],),
                              daemon=True).start()
+        elif prompt_text.startswith("leave-running "):
+            left = subprocess.Popen(["/bin/sh", "-c", prompt_text.split(" ", 1)[1]],
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL, start_new_session=True)
+            update(params["sessionId"], text_chunk("agent_message_chunk", f"Left running: {left.pid}."))
+            send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
         elif prompt_text == "background-task" or prompt_text.startswith("background-task "):
             session_id = params["sessionId"]
             words = prompt_text.split()

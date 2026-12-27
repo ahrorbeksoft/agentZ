@@ -30,6 +30,11 @@ impl std::fmt::Display for AgentId {
     }
 }
 
+/// The environment variable that marks one launch of an agent, by which the server finds what
+/// the agent leaves running when it ends (`agent_thread`'s `left_running`). An app or a server
+/// an agent starts drops it, so what they start in turn isn't taken for the agent's.
+pub const LAUNCH_VARIABLE: &str = "AGENTZ_AGENT_LAUNCH";
+
 /// How to start an installed agent.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct AgentCommand {

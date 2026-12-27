@@ -67,6 +67,8 @@ mod fusion;
 mod github_skills;
 mod https_exit;
 mod instructions;
+#[cfg(target_os = "linux")]
+mod left_running;
 mod logins;
 mod machine_load;
 mod machines;

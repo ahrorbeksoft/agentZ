@@ -72,9 +72,29 @@ script or agent CLI ─► agentz-server call <tool> [json] ─unix socket─►
   subscription a client only keeps (`Request::UnwatchThread`, Kept threads) doesn't count as
   open. What it sends
   counts because agents work after their turns (Claude Agent's background tasks); ACP has no
-  other sign of it, so work that stays silent that long is stopped. Opening the thread again
-  starts it and loads its session. Each agent runs in its own process group, killed whole, so
-  what it started stops with it (Zed's `util::process::Child`).
+  other sign of it, so work that stays silent that long is stopped. An agent whose dev server
+  listens is kept, as in t3code (`Server::agents_server_listens`; with no app open the servers
+  are read once its time is up), but an archived thread's isn't. Opening the thread again
+  starts it and loads its session. Each agent runs in its own process group, killed whole
+  (Zed's `util::process::Child`).
+- **What an agent leaves running** (`agent_thread/src/left_running.rs`, `ProcessGuard`;
+  t3code's `agentScope.ts` on macOS) ends with it too: agents run commands in groups and
+  sessions of their own (Claude Code runs each so, `nohup`, `setsid`), which its process group
+  doesn't hold. Each launch of an agent has a mark of its own in its environment
+  (`AGENTZ_AGENT_LAUNCH`), which what it starts inherits. 2 seconds after the agent ended, for
+  whatever reason (its thread deleted or archived, idle, switched, reloaded, crashed), a
+  thread of its own reads the machine's processes (`/proc/<pid>/environ` on Linux, where
+  t3code uses systemd scopes that an SSH server can't count on; `KERN_PROCARGS2` on macOS) and
+  ends those that carry its mark: SIGTERM, then SIGKILL after 2 more seconds, each only after
+  reading that the process still is the one it was. A stopping server does it before it exits
+  (`end_left_running`). What stays: an app the agent opened, with everything under it (by its
+  `.app` on macOS; on Linux, a process with a display and a library that draws on it), and
+  what it started with the variable taken out of its environment. macOS hides the environment
+  of its own programs (`/bin/zsh`, `/bin/sleep`), so one of those is ended only with the marked
+  process that started it, and one left alone lives on. The app and `agentz-server` drop the
+  mark as they start (`agentz-server start` before it starts the server), so neither they nor the
+  user's terminals pass for what the agent that started them left. A handed-off agent's mark goes
+  with it, and nothing ends. Windows ends an agent with its job object, which holds everything.
 - **Keeping the machine awake** (`keep_awake.rs`, `Server::keep_awake`, Zed's
   `prevent_idle_sleep`): while any of the machine's agents works (a turn that isn't waiting on
   a permission or an answer, a command an agent started, or an agent CLI
@@ -3950,9 +3970,9 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   version it started on (the registry's installed version, or a custom agent's `agentInfo`
   version from its last save; handed over with the thread). Once another is installed, each
   running thread on the old one restarts its agent by itself as soon as it's idle (Ready or
-  waiting for a login, no turn, nothing waiting on the user or queued, no background work,
-  not during a server handoff): it stops it and starts it again as a switch does, loading its
-  session, and marks where in the conversation (`AgentUpdate`, saved in the transcript), for
+  waiting for a login, no turn, nothing waiting on the user or queued, no background work, no
+  dev server of its own listening, not during a server handoff): it stops it and starts it
+  again as a switch does, loading its session, and marks where in the conversation (`AgentUpdate`, saved in the transcript), for
   a divider there, "Claude Agent updated to 0.34.0" with the agent's icon. No button; a
   thread whose agent wasn't running starts on the new version when it next opens, with no
   divider.
@@ -5871,7 +5891,8 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   turn after what came before it (a second marker). It answers `A` for ready-with-agents; an
   older server answers `R` and the agents end with the old one. Agents are killed by
   `ProcessGuard` rather than `kill_on_drop`, so a released one outlives the old server; an
-  adopted one's end is seen by its stdout closing. Others (starting, logging in, or with
+  adopted one's end is seen by its stdout closing, and what it left running goes on with it (its
+  mark is in the snapshot). Others (starting, logging in, or with
   another request in flight, or not paused within 5 seconds) end with the old server and load
   their sessions in the new one; `TurnsRunning` lists only their running turns. MCP bridges
   reconnect when their connection closes; follow-ups go in the manifest. While handing off,

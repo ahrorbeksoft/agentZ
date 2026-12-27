@@ -8,6 +8,8 @@ mod failures;
 #[cfg(unix)]
 mod hand_off;
 mod instructions;
+#[cfg(target_os = "linux")]
+mod left_running;
 mod logins;
 mod modes;
 mod prompt_suggestions;

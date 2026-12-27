@@ -269,7 +269,9 @@ From Zed's guidelines, which this code follows:
   `idle`, on v2, where its tool call runs until the command ends, every `idle` lists the
   command in `background`, and `tool_call/cancel` stops it; the command is `sleep`, a timer,
   or with `server`, `npm run dev`; `background-task 4 limit` uses the account's limit up as
-  its turn ends, the command still running). `subagents [seconds]` runs two subagents at once in ACP's subagent sessions, as
+  its turn ends, the command still running). `leave-running <command>` leaves a real one
+  running in a session of its own, as Claude Code runs commands, naming only its process id
+  ("Left running: 4242."). `subagents [seconds]` runs two subagents at once in ACP's subagent sessions, as
   Claude Agent does (`subagents permission` has the first ask for permission, and
   `subagents resume` then sends the first more work; `subagent-stop` runs one there that
   searches until it's stopped).

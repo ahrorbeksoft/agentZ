@@ -19,6 +19,11 @@ mod failures;
 mod hand_off;
 mod inbox;
 mod instructions;
+#[cfg(unix)]
+mod left_running;
+#[cfg(windows)]
+#[path = "left_running/windows.rs"]
+mod left_running;
 mod logins;
 mod message_marks;
 mod message_parts;
@@ -43,6 +48,8 @@ mod wire;
 pub use attachments::{AttachmentWriter, Attachments};
 pub use background_work::BackgroundWait;
 pub use instructions::DeliveredInstructions;
+#[cfg(unix)]
+pub use left_running::end_left_running;
 pub use message_parts::MessagePart;
 pub use quota::{QUOTA_EXCEEDED, QuotaExceeded, parse_time as parse_quota_time};
 pub use secret_requests::{HIDDEN, names_request_secret};
@@ -584,6 +591,9 @@ pub struct AgentThread {
     process: Option<AgentProcess>,
     /// Stops an adopted agent, which isn't this process's child, with the thread.
     adopted_process: Option<ProcessGuard>,
+    /// When the running agent got its first message ([`Self::left_commands_running`]).
+    #[cfg(unix)]
+    first_prompt_at: Option<u64>,
     /// A pause in progress (see [`Self::pause`]).
     pausing: Option<Arc<Mutex<PauseSlot>>>,
     /// An adopted agent's session, open once its new connection is.
@@ -683,6 +693,10 @@ pub struct AgentThread {
 struct AgentProcess {
     pid: u32,
     armed: Arc<AtomicBool>,
+    /// What it and all it starts carry in their environment ([`left_running`]). None for one
+    /// that an older server started.
+    #[cfg(unix)]
+    mark: Option<String>,
     /// Keeps the job object alive for as long as the process can be stopped through it.
     #[cfg(windows)]
     job: Option<Arc<util::process::JobObject>>,
@@ -692,10 +706,23 @@ struct AgentProcess {
 /// was handed to another server.
 struct ProcessGuard(AgentProcess);
 
+impl ProcessGuard {
+    /// The agent exited by itself: its id may be reused now, so there's only what it left
+    /// running to end.
+    fn exited(&self) {
+        if self.0.armed.swap(false, Ordering::SeqCst) {
+            #[cfg(unix)]
+            self.0.end_left_running();
+        }
+    }
+}
+
 impl Drop for ProcessGuard {
     fn drop(&mut self) {
         if self.0.armed.swap(false, Ordering::SeqCst) {
             kill(&self.0);
+            #[cfg(unix)]
+            self.0.end_left_running();
         }
     }
 }
@@ -786,6 +813,12 @@ pub struct AgentSnapshot {
     replaced: Vec<ReplacedPart>,
     stderr_lines: Vec<String>,
     pid: u32,
+    /// [`AgentProcess::mark`].
+    #[serde(default)]
+    mark: Option<String>,
+    /// [`AgentThread::first_prompt_at`].
+    #[serde(default)]
+    first_prompt_at: Option<u64>,
     /// The prompt the agent works on, by its JSON-RPC id.
     prompt_id: Option<Value>,
     /// The agent works without a prompt ([`AgentThread::working_on_its_own`]).
@@ -950,6 +983,8 @@ impl AgentThread {
             wire: None,
             process: None,
             adopted_process: None,
+            #[cfg(unix)]
+            first_prompt_at: None,
             pausing: None,
             #[cfg(unix)]
             pending_session: None,

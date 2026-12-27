@@ -242,6 +242,7 @@ impl Server {
             usage_stats: Default::default(),
             machine_load: Default::default(),
             scanning_local_servers: false,
+            local_servers_read_at: None,
             cleanups: workspace_cleanup::Cleanups::new(&cleanup_file),
             artifacts,
             pages: artifact_pages,

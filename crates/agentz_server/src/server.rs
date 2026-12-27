@@ -361,6 +361,8 @@ pub(crate) struct Server {
     reading_spaces_git: bool,
     /// A read of the local servers threads started is running.
     scanning_local_servers: bool,
+    /// When one last ended.
+    local_servers_read_at: Option<Instant>,
     /// What agentZ keeps on the machine, as last measured, for Settings › Storage.
     storage: Storage,
     storage_reads: storage_reads::StorageReads,

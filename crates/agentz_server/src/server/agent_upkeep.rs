@@ -156,7 +156,8 @@ impl Server {
     /// Stops the agents of threads that have had nothing to do, sent nothing, and no client
     /// watching them for [`AGENT_IDLE_TIMEOUT`], or for a moment once archived, as t3code
     /// releases idle provider sessions. Opening the thread again starts its agent and loads its
-    /// session.
+    /// session. An agent whose dev server listens is kept, as in t3code: what an agent left
+    /// running ends with it. An archived thread's isn't.
     pub(super) fn stop_idle_agents(&mut self) {
         let now = Instant::now();
         let watched = self.watched_threads();
@@ -168,6 +169,8 @@ impl Server {
             .collect();
         self.agents_idle_since
             .retain(|thread_id, _| idle.contains(thread_id));
+        let knows_servers = self.knows_local_servers();
+        let mut waits_for_servers = false;
         let mut stopping = Vec::new();
         let mut next_due: Option<Instant> = None;
         for thread_id in idle {
@@ -180,12 +183,30 @@ impl Server {
             } else {
                 AGENT_IDLE_TIMEOUT
             };
-            let due = *self.agents_idle_since.entry(thread_id).or_insert(now) + timeout;
+            let mut due = *self.agents_idle_since.entry(thread_id).or_insert(now) + timeout;
+            if due <= now && !is_archived {
+                if !knows_servers {
+                    // Decided once they're read, which comes back here.
+                    waits_for_servers = true;
+                    continue;
+                }
+                if self.agents_server_listens(thread_id) {
+                    log::info!(
+                        "keeping the idle agent of thread {}, whose server listens",
+                        thread_id.0
+                    );
+                    self.agents_idle_since.insert(thread_id, now);
+                    due = now + timeout;
+                }
+            }
             if due <= now {
                 stopping.push((thread_id, is_archived));
             } else {
                 next_due = Some(next_due.map_or(due, |next| next.min(due)));
             }
+        }
+        if waits_for_servers {
+            self.read_local_servers();
         }
         for (thread_id, is_archived) in stopping {
             if is_archived {
@@ -212,6 +233,29 @@ impl Server {
                 },
             );
         }
+    }
+
+    /// Has the thread's agent idle as if it had been for `ago` (tests).
+    #[cfg(test)]
+    pub(crate) fn idle_for(&mut self, thread_id: ThreadId, ago: Duration) {
+        self.agents_idle_since
+            .insert(thread_id, Instant::now() - ago);
+    }
+
+    /// How long the thread's agent has been idle, as far as its timeout goes (tests).
+    #[cfg(test)]
+    pub(crate) fn idle_time(&self, thread_id: ThreadId) -> Option<Duration> {
+        self.agents_idle_since
+            .get(&thread_id)
+            .map(|since| since.elapsed())
+    }
+
+    /// The process of the thread's agent, while it runs (tests).
+    #[cfg(test)]
+    pub(crate) fn agent_pid(&self, thread_id: ThreadId) -> Option<u32> {
+        self.threads
+            .get(&thread_id)
+            .and_then(AgentThread::agent_pid)
     }
 
     /// Whether a thread's agent has something to do or to finish: a turn, a question or login

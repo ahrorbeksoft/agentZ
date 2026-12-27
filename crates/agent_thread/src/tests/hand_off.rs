@@ -4,7 +4,7 @@ use super::*;
 
 /// Pauses the thread, hands its agent to a new thread as another server would, and
 /// drops the old one.
-async fn hand_to_new_thread(mut old: TestThread) -> TestThread {
+pub(super) async fn hand_to_new_thread(mut old: TestThread) -> TestThread {
     old.update(|thread| assert!(thread.pause(), "pausing starts"));
     old.wait_until(|thread| thread.wire.as_ref().is_some_and(Wire::is_paused))
         .await;

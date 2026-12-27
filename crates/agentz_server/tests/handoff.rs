@@ -20,6 +20,10 @@ use agentz_protocol::thread::{Entry, ThreadView};
 use agentz_protocol::{CAPABILITY_HAND_OFF, ClientKind, ConnectionId, Event, Request, Response};
 use futures::StreamExt as _;
 
+#[cfg(target_os = "linux")]
+#[path = "support/processes.rs"]
+mod processes;
+
 const TIMEOUT: Duration = Duration::from_secs(30);
 
 async fn connect(socket: &Path) -> anyhow::Result<Connection> {
@@ -168,7 +172,8 @@ async fn open_terminal(connection: &Connection, folder: &Path) -> TerminalKey {
 
 /// A server started from the shell of an account's agent (one that relaunched the app) doesn't
 /// pass that account's folder on, to its terminals or to the server that takes over, or the
-/// External account's agents run in that account's folder.
+/// External account's agents run in that account's folder. Nor does it carry that agent's
+/// mark, or it and its terminals would end with the agent, as what the agent left running.
 #[tokio::test(flavor = "multi_thread")]
 async fn leaves_out_an_account_folder_it_inherited() {
     let data_dir = tempfile::Builder::new()
@@ -183,14 +188,21 @@ async fn leaves_out_an_account_folder_it_inherited() {
             "CLAUDE_CONFIG_DIR",
             data_dir.path().join("accounts/claude-acp/3"),
         )
+        .env(agentz_protocol::agents::LAUNCH_VARIABLE, "an-agents")
         .env("AGENTZ_TEST_KEPT", "kept")
         .status()
         .expect("start");
     assert!(status.success());
-    let check = r#"echo "inherited-[$CLAUDE_CONFIG_DIR]-$AGENTZ_TEST_KEPT""#;
+    let check = r#"echo "inherited-[$CLAUDE_CONFIG_DIR$AGENTZ_AGENT_LAUNCH]-$AGENTZ_TEST_KEPT""#;
 
     let connection = connect(&socket).await.expect("connects");
     let old_pid = connection.welcome().pid;
+    #[cfg(target_os = "linux")]
+    {
+        let environment =
+            std::fs::read(format!("/proc/{old_pid}/environ")).expect("its environment");
+        assert!(!String::from_utf8_lossy(&environment).contains("an-agents"));
+    }
     let key = open_terminal(&connection, data_dir.path()).await;
     type_line(&connection, &key, check);
     assert_eq!(
@@ -283,17 +295,15 @@ fn agent_text(view: &ThreadView) -> String {
         .collect()
 }
 
-/// An agent in the middle of a turn goes on with it in the new server: the same process, on
-/// the same session, without starting again.
-#[tokio::test(flavor = "multi_thread")]
-async fn hands_agents_to_a_new_server() {
+/// A server running the mock agent, by its data directory. `None` without python3 to run it.
+fn start_with_the_mock() -> Option<tempfile::TempDir> {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let Some(python) = std::env::split_paths(&path)
         .map(|dir| dir.join("python3"))
         .find(|candidate| candidate.is_file())
     else {
         eprintln!("skipping: python3 not found");
-        return;
+        return None;
     };
     let script = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../agent_thread/test_support/mock_agent.py");
@@ -301,7 +311,6 @@ async fn hands_agents_to_a_new_server() {
         .prefix("az")
         .tempdir_in("/tmp")
         .expect("temp dir");
-    let project_dir = tempfile::tempdir().expect("temp dir");
     std::fs::create_dir_all(data_dir.path().join("agents")).expect("agents dir");
     std::fs::write(
         data_dir.path().join("agents/custom.json"),
@@ -317,7 +326,6 @@ async fn hands_agents_to_a_new_server() {
         serde_json::json!({"mock": {"accounts": [{"id": 1}], "last_id": 1}}).to_string(),
     )
     .expect("the mock's account");
-    let socket = data_dir.path().join("server.sock");
     let status = std::process::Command::new(env!("CARGO_BIN_EXE_agentz-server"))
         .arg("start")
         .env("AGENTZ_DATA_DIR", data_dir.path())
@@ -325,12 +333,14 @@ async fn hands_agents_to_a_new_server() {
         .status()
         .expect("start");
     assert!(status.success());
+    Some(data_dir)
+}
 
-    let (connection, mut events) = connect_app(&socket).await.expect("connects");
-    let old_pid = connection.welcome().pid;
+/// A new thread with the mock agent, working in `folder`.
+async fn open_thread(connection: &Connection, folder: &Path) -> (ConnectionId, ThreadView) {
     let Response::ProjectAdded(project_id) = connection
         .request(Request::AddProject {
-            path: project_dir.path().to_path_buf(),
+            path: folder.to_path_buf(),
         })
         .await
         .expect("adds a project")
@@ -359,23 +369,27 @@ async fn hands_agents_to_a_new_server() {
     else {
         panic!("expected the thread");
     };
-    let mut view = window.into_view();
+    (thread, window.into_view())
+}
+
+async fn prompt(connection: &Connection, thread: ConnectionId, text: &str) {
     let response = connection
         .request(Request::Prompt {
             connection: thread,
-            prompt: agentz_protocol::PromptPart::text("slow"),
+            prompt: agentz_protocol::PromptPart::text(text),
             message_id: None,
         })
         .await
         .expect("prompts");
     assert_eq!(response, Response::Ok);
-    wait_for_thread(&mut events, thread, &mut view, |view| {
-        agent_text(view).starts_with("One")
-    })
-    .await;
-    assert!(view.is_working());
+}
 
-    // The turn can be handed over, so the server doesn't ask to stop it.
+/// Hands off to a new server, stopping no turn for it, and connects to it.
+async fn hand_off(
+    connection: Connection,
+    socket: &Path,
+) -> (Connection, futures::channel::mpsc::UnboundedReceiver<Event>) {
+    let old_pid = connection.welcome().pid;
     let response = connection
         .request(Request::HandOff {
             stop_running_turns: false,
@@ -384,17 +398,74 @@ async fn hands_agents_to_a_new_server() {
         .await
         .expect("hands off");
     assert_eq!(response, Response::Ok);
-
     let deadline = Instant::now() + TIMEOUT;
-    let (connection, mut events) = loop {
-        if let Ok((connection, events)) = connect_app(&socket).await
+    loop {
+        if let Ok((connection, events)) = connect_app(socket).await
             && connection.welcome().pid != old_pid
         {
-            break (connection, events);
+            return (connection, events);
         }
         assert!(Instant::now() < deadline, "no new server");
         tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// What an agent left running goes on in the new server, which ends it as it stops.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+async fn what_an_agent_left_running_ends_with_the_last_server() {
+    let Some(data_dir) = start_with_the_mock() else {
+        return;
     };
+    let project_dir = tempfile::tempdir().expect("temp dir");
+    let socket = data_dir.path().join("server.sock");
+    let (connection, mut events) = connect_app(&socket).await.expect("connects");
+    let (thread, mut view) = open_thread(&connection, project_dir.path()).await;
+    prompt(&connection, thread, "leave-running exec sleep 600").await;
+    wait_for_thread(&mut events, thread, &mut view, |view| {
+        !view.is_working() && agent_text(view).starts_with("Left running: ")
+    })
+    .await;
+    let left = agent_text(&view)
+        .trim_start_matches("Left running: ")
+        .trim_end_matches('.')
+        .to_string();
+    assert!(processes::is_running(&left));
+
+    let (connection, _events) = hand_off(connection, &socket).await;
+    // The old server has gone by then, with what it does as it stops.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(processes::is_running(&left), "the agent goes on");
+
+    drop(connection.request(Request::Shutdown));
+    let deadline = Instant::now() + TIMEOUT;
+    while processes::is_running(&left) {
+        assert!(Instant::now() < deadline, "it outlived the server");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(!socket.exists());
+}
+
+/// An agent in the middle of a turn goes on with it in the new server: the same process, on
+/// the same session, without starting again.
+#[tokio::test(flavor = "multi_thread")]
+async fn hands_agents_to_a_new_server() {
+    let Some(data_dir) = start_with_the_mock() else {
+        return;
+    };
+    let project_dir = tempfile::tempdir().expect("temp dir");
+    let socket = data_dir.path().join("server.sock");
+    let (connection, mut events) = connect_app(&socket).await.expect("connects");
+    let (thread, mut view) = open_thread(&connection, project_dir.path()).await;
+    prompt(&connection, thread, "slow").await;
+    wait_for_thread(&mut events, thread, &mut view, |view| {
+        agent_text(view).starts_with("One")
+    })
+    .await;
+    assert!(view.is_working());
+
+    // The turn can be handed over, so the server doesn't ask to stop it.
+    let (connection, mut events) = hand_off(connection, &socket).await;
     let Response::Thread(window) = connection
         .request(Request::SubscribeThread(thread))
         .await
@@ -409,15 +480,7 @@ async fn hands_agents_to_a_new_server() {
 
     // The same agent answers on: a new one couldn't load the session (the mock keeps no
     // history), and the earlier messages would be gone.
-    let response = connection
-        .request(Request::Prompt {
-            connection: thread,
-            prompt: agentz_protocol::PromptPart::text("hello"),
-            message_id: None,
-        })
-        .await
-        .expect("prompts");
-    assert_eq!(response, Response::Ok);
+    prompt(&connection, thread, "hello").await;
     wait_for_thread(&mut events, thread, &mut view, |view| {
         !view.is_working() && agent_text(view).ends_with("Echo: hello")
     })

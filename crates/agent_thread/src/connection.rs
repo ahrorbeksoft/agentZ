@@ -114,11 +114,14 @@ async fn connect_with(
     for variable in &command.env_remove {
         process_command.env_remove(variable);
     }
+    process_command.args(&command.args).envs(&command.env);
     #[cfg(unix)]
-    process_command.process_group(0);
+    let mark = crate::left_running::new_mark();
+    #[cfg(unix)]
+    process_command
+        .process_group(0)
+        .env(agentz_protocol::agents::LAUNCH_VARIABLE, &mark);
     let mut child = process_command
-        .args(&command.args)
-        .envs(&command.env)
         .current_dir(cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -147,6 +150,8 @@ async fn connect_with(
     let process = AgentProcess {
         pid,
         armed: Arc::new(AtomicBool::new(true)),
+        #[cfg(unix)]
+        mark: Some(mark),
         #[cfg(windows)]
         job,
     };
@@ -161,8 +166,7 @@ async fn connect_with(
                 Ok(status) => format!("The agent exited ({status})."),
                 Err(error) => format!("The agent stopped: {error}"),
             };
-            // Its id may be reused now.
-            guard.0.armed.store(false, Ordering::SeqCst);
+            guard.exited();
             if reports_exit.load(Ordering::SeqCst) {
                 sender.send(MessageKind::Exited(message)).ok();
             }
