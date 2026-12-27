@@ -132,6 +132,10 @@ pub struct TabGroup {
     /// The thread's own, where it was selected last, also while it isn't drawn: what shows is
     /// [`PanelTabs::selected`].
     selected: usize,
+    /// What showed before the thread's own tab was selected, which shows again beside the
+    /// thread.
+    #[serde(skip)]
+    behind_own: Option<PanelTab>,
 }
 
 /// A group as saved, whose tabs may be of kinds agentZ had before: those are left out.
@@ -146,6 +150,7 @@ impl From<SavedTabGroup> for TabGroup {
         let mut group = Self {
             tabs: Vec::with_capacity(saved.tabs.len()),
             selected: saved.selected,
+            behind_own: None,
         };
         for (index, tab) in saved.tabs.into_iter().enumerate() {
             match serde_json::from_value(tab) {
@@ -170,6 +175,16 @@ impl TabGroup {
         if self.selected > index || self.selected >= self.tabs.len() {
             self.selected = self.selected.saturating_sub(1);
         }
+    }
+
+    fn select(&mut self, index: usize) {
+        if self.tabs.get(index) == Some(&PanelTab::Own)
+            && let Some(shown) = self.tabs.get(self.selected)
+            && *shown != PanelTab::Own
+        {
+            self.behind_own = Some(shown.clone());
+        }
+        self.selected = index;
     }
 }
 
@@ -230,15 +245,47 @@ impl PanelTabs {
     /// first.
     pub fn set_shows_own(&mut self, shows_own: bool) {
         self.shows_own = shows_own;
-        if !shows_own || self.find(&PanelTab::Own).is_some() {
-            return;
+        if shows_own && self.find(&PanelTab::Own).is_none() {
+            self.put_own_first();
         }
-        let first = self.layout().pane_ids().first().map(|pane| pane.0);
-        if let Some(group) = first.and_then(|id| self.group_mut(id)) {
+    }
+
+    /// Where the thread's own tab is until it's dragged: before the others of the first group.
+    fn first_place(&self) -> Option<(u64, usize)> {
+        let panes = self.layout().pane_ids();
+        // A group whose tabs were all left out as it loaded goes, and isn't the tab's to keep.
+        let group = panes
+            .iter()
+            .find(|pane| {
+                self.group(pane.0)
+                    .is_some_and(|group| !group.tabs.is_empty())
+            })
+            .or(panes.first())?;
+        Some((group.0, 0))
+    }
+
+    /// Puts the thread's own tab there, what each group shows staying in front.
+    fn put_own_first(&mut self) {
+        let place = self.first_place();
+        let found = self.find(&PanelTab::Own);
+        let Some((first, _)) = place.filter(|_| found != place) else {
+            return;
+        };
+        if let Some((from, index)) = found {
+            let shown = self.selected(from).unwrap_or(index);
+            if let Some(group) = self.group_mut(from) {
+                group.selected = shown;
+                group.remove(index);
+            }
+        }
+        if let Some(group) = self.group_mut(first) {
             if !group.tabs.is_empty() {
                 group.selected += 1;
             }
             group.tabs.insert(0, PanelTab::Own);
+        }
+        if let Some((from, _)) = found {
+            self.drop_if_empty(from);
         }
     }
 
@@ -340,10 +387,18 @@ impl PanelTabs {
         }
     }
 
-    /// The tab a group shows. Beside the thread, where its own was selected it's the next one,
-    /// or the last.
+    /// The tab a group shows. Beside the thread, where its own was selected it's the one that
+    /// showed before it, or else the next one, or the last.
     pub fn selected(&self, id: u64) -> Option<usize> {
-        let selected = self.group(id)?.selected;
+        let group = self.group(id)?;
+        let mut selected = group.selected;
+        if !self.shows_own
+            && group.tabs.get(selected) == Some(&PanelTab::Own)
+            && let Some(behind) = &group.behind_own
+            && let Some(index) = group.tabs.iter().position(|tab| tab == behind)
+        {
+            selected = index;
+        }
         let drawn = self.drawn_tabs(id);
         drawn
             .iter()
@@ -411,13 +466,15 @@ impl PanelTabs {
         self.focus = PaneId(focused);
     }
 
-    /// With nothing opened yet there's `first`, behind the thread itself where that's a tab.
+    /// With nothing opened yet there's `first`, behind the thread itself: also once that's a
+    /// tab, as nobody asked for `first`.
     pub fn fill(&mut self, first: PanelTab) {
         if self.is_empty() {
             self.open(first);
-            if self.shows_own {
-                self.open(PanelTab::Own);
-            }
+            let shows_own = self.shows_own;
+            self.set_shows_own(true);
+            self.open(PanelTab::Own);
+            self.set_shows_own(shows_own);
         }
     }
 
@@ -425,7 +482,7 @@ impl PanelTabs {
         if let Some(shown) = self.group_mut(group)
             && index < shown.tabs.len()
         {
-            shown.selected = index;
+            shown.select(index);
             self.focus = PaneId(group);
             // Behind a zoomed group the tab would open out of sight.
             if self.zoomed != Some(group) {
@@ -511,6 +568,19 @@ impl PanelTabs {
     /// Moves a tab to another group's bar or edge (or within its own bar). A group it leaves
     /// empty goes.
     pub fn move_tab(&mut self, from: u64, index: usize, to: u64, drop: TabDrop) -> bool {
+        // Beside the thread nobody sees its own tab lose its place to another.
+        let keeps_own_first = !self.shows_own
+            && self
+                .find(&PanelTab::Own)
+                .is_some_and(|own| Some(own) == self.first_place());
+        let has_moved = self.move_tab_to(from, index, to, drop);
+        if has_moved && keeps_own_first {
+            self.put_own_first();
+        }
+        has_moved
+    }
+
+    fn move_tab_to(&mut self, from: u64, index: usize, to: u64, drop: TabDrop) -> bool {
         let Some(tab) = self
             .group(from)
             .and_then(|group| group.tabs.get(index))
@@ -533,7 +603,10 @@ impl PanelTabs {
                 };
                 let at = at.min(target.tabs.len());
                 target.tabs.insert(at, tab);
-                target.selected = at;
+                if target.selected >= at && target.tabs.len() > 1 {
+                    target.selected += 1;
+                }
+                target.select(at);
                 self.focus = PaneId(to);
                 self.drop_if_empty(from);
                 true
@@ -554,7 +627,7 @@ impl PanelTabs {
                     new_id,
                     TabGroup {
                         tabs: vec![tab],
-                        selected: 0,
+                        ..TabGroup::default()
                     },
                 ));
                 if let Some(source) = self.group_mut(from) {
@@ -607,7 +680,13 @@ impl PanelTabs {
         if !consistent {
             let tabs: Vec<PanelTab> = self.tabs().map(|(_, tab)| tab.clone()).collect();
             *self = Self {
-                groups: vec![(1, TabGroup { tabs, selected: 0 })],
+                groups: vec![(
+                    1,
+                    TabGroup {
+                        tabs,
+                        ..TabGroup::default()
+                    },
+                )],
                 shows_own: self.shows_own,
                 ..Self::default()
             };

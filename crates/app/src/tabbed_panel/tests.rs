@@ -1,5 +1,8 @@
 //! Tests of what a panel's tabs do: opening, closing, dragging, splitting and zooming them, the
-//! thread's own tab among them, and loading what was saved.
+//! thread's own tab among them, loading what was saved, and what holds whatever is done
+//! (`random.rs`).
+
+mod random;
 
 use super::*;
 
@@ -52,17 +55,16 @@ fn what_a_thread_starts_with_is_only_for_nothing_opened() {
     let mut panel = PanelTabs::default();
     panel.fill(PanelTab::Changes);
     assert!(panel.shows(&PanelTab::Changes));
-    panel.open(thread(2));
-    panel.close_tab(1, 0);
-    panel.fill(PanelTab::Changes);
-    assert_eq!(tabs_of(&panel, 1), [thread(2)]);
-
-    // Where the thread is a tab too it's the one in front.
-    let mut panel = PanelTabs::default();
+    // Nobody asked for them: where the thread is a tab too it's the one in front.
     panel.set_shows_own(true);
-    panel.fill(PanelTab::Changes);
     assert_eq!(tabs_of(&panel, 1), [PanelTab::Own, PanelTab::Changes]);
     assert!(panel.shows(&PanelTab::Own));
+    panel.set_shows_own(false);
+    panel.open(thread(2));
+    panel.remove(&PanelTab::Changes);
+    panel.fill(PanelTab::Changes);
+    assert_eq!(tabs_of(&panel, 1), [PanelTab::Own, thread(2)]);
+    assert_eq!(panel.shown_tabs(), [&thread(2)]);
 }
 
 #[test]
@@ -244,16 +246,24 @@ fn the_threads_tab_keeps_its_place_beside_the_thread() {
     assert!(panel.shows(&thread(3)));
 }
 
-/// What was in front beside the thread stays there as the thread joins, though the thread was
-/// in front when its tab was last drawn.
+/// What was in front beside the thread stays there as the thread joins, and shows beside it
+/// again though the thread was in front meanwhile.
 #[test]
 fn full_screen_again_keeps_what_shows_in_front() {
     let mut panel = full_screen();
     panel.open(PanelTab::Own);
     panel.set_shows_own(false);
-    assert_eq!(panel.shown_tabs(), [&PanelTab::Changes]);
+    assert_eq!(panel.shown_tabs(), [&thread(2)]);
     panel.keep_selected();
     panel.set_shows_own(true);
+    assert_eq!(panel.shown_tabs(), [&thread(2)]);
+
+    // Dragged in front along its line, and with the other closed there's the next one.
+    assert!(panel.move_tab(1, 0, 1, TabDrop::Bar(3)));
+    assert!(panel.shows(&PanelTab::Own));
+    panel.set_shows_own(false);
+    assert_eq!(panel.shown_tabs(), [&thread(2)]);
+    panel.remove(&thread(2));
     assert_eq!(panel.shown_tabs(), [&PanelTab::Changes]);
 }
 
@@ -286,6 +296,37 @@ fn a_group_of_only_the_threads_tab_goes_and_comes_back() {
     panel.set_shows_own(true);
     assert_eq!(panel.root(), &full_screen_root);
     assert_eq!(panel.shown_tabs(), [&thread(3), &PanelTab::Own]);
+}
+
+/// Until it's dragged the thread's tab is the first, also where another was dragged before it
+/// while it wasn't drawn. Where it was put, it stays.
+#[test]
+fn dragging_beside_the_thread_leaves_its_tab_the_first() {
+    for was_in_front in [false, true] {
+        let mut panel = full_screen();
+        if was_in_front {
+            panel.open(PanelTab::Own);
+        }
+        panel.set_shows_own(false);
+        assert!(panel.move_tab(1, 2, 1, TabDrop::Edge(NavDirection::Left)));
+        assert_eq!(
+            panel.shown_tabs(),
+            [&PanelTab::Changes, &thread(2)],
+            "each its half"
+        );
+        panel.keep_selected();
+        panel.set_shows_own(true);
+        assert_eq!(tabs_of(&panel, 2), [PanelTab::Own, thread(2)]);
+        assert_eq!(tabs_of(&panel, 1), [PanelTab::Changes]);
+        assert_eq!(panel.shown_tabs(), [&PanelTab::Changes, &thread(2)]);
+    }
+
+    let mut panel = full_screen();
+    assert!(panel.move_tab(1, 0, 1, TabDrop::Bar(3)));
+    panel.set_shows_own(false);
+    assert!(panel.move_tab(1, 1, 1, TabDrop::Edge(NavDirection::Up)));
+    panel.set_shows_own(true);
+    assert_eq!(tabs_of(&panel, 1), [PanelTab::Changes, PanelTab::Own]);
 }
 
 /// Neither its own ×, closing its group, nor closing every other tab takes the thread's.
@@ -354,4 +395,26 @@ fn a_saved_panel_loads_without_what_is_gone() {
     assert_eq!(panel.group_count(), 1);
     assert_eq!(tabs_of(&panel, 1), [PanelTab::Changes, thread(2)]);
     assert_eq!(panel.shown_tabs(), [&thread(2)]);
+}
+
+/// A group whose tabs are all of a kind that's gone doesn't stay for the thread's own tab, though
+/// it's the first and the panel is full screen as the thread is first gone to.
+#[test]
+fn a_group_left_empty_isnt_the_threads() {
+    let saved = serde_json::json!({
+        "root": {"Split": {"direction": "Vertical", "ratio": 0.5,
+            "first": {"Pane": 1}, "second": {"Pane": 2}}},
+        "focus": 1,
+        "groups": [
+            [1, {"tabs": [{"kind": "terminal"}], "selected": 0}],
+            [2, {"tabs": [{"kind": "changes"}], "selected": 0}],
+        ],
+        "zoomed": 1,
+    });
+    let mut panel: PanelTabs = serde_json::from_value(saved).expect("loads");
+    panel.set_shows_own(true);
+    panel.retain(|_| true);
+    assert_eq!(panel.group_count(), 1);
+    assert_eq!(tabs_of(&panel, 2), [PanelTab::Own, PanelTab::Changes]);
+    assert_eq!(panel.shown_tabs(), [&PanelTab::Changes]);
 }

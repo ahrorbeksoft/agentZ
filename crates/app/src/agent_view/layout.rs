@@ -403,9 +403,10 @@ impl Render for AgentView {
         self.composer_bounds.set(None);
         self.remeasure_loaded_images(window, cx);
         if !self.in_mobile_shell && self.drawer.is_some() {
-            self.drop_drawer();
+            self.drop_drawer(cx);
         }
         self.refocus_after_drawer(window, cx);
+        self.refocus_after_files(window, cx);
         self.sync_mention_query(cx);
         let menu_open = self.mention_query.is_some() || !self.matching_commands(cx).is_empty();
         self.composer

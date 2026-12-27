@@ -240,6 +240,8 @@ pub struct Shell {
     lacks_panel_room: bool,
     /// Whether something else had the open thread's place as it was last drawn.
     was_thread_covered: bool,
+    /// The threads on screen as it was last drawn, by themselves and as tabs.
+    drawn_threads: Vec<ThreadKey>,
     sidebar: Entity<Sidebar>,
     update_button: Entity<crate::updates::UpdateButton>,
     /// A draft New Thread is making, so another press doesn't make a second.
@@ -356,6 +358,7 @@ impl Shell {
                 let threads: HashMap<ThreadKey, Option<Thread>> = this
                     .open_threads
                     .keys()
+                    .chain(this.panel_views.keys())
                     .map(|key| (*key, this.thread(*key, cx)))
                     .collect();
                 let is_live = |key: ThreadKey| threads.get(&key).is_some_and(Option::is_some);
@@ -365,10 +368,18 @@ impl Shell {
                     }
                 }
                 this.open_threads.retain(|key, _| is_live(*key));
+                // One whose machine is off or removed keeps its tab, with a view of that machine
+                // once it's back.
+                let tab_views = this.panel_views.len();
+                this.panel_views.retain(|key, _| is_live(*key));
+                if this.panel_views.len() < tab_views {
+                    this.refocus_after_panel_close = true;
+                }
                 let machines = this.machines.read(cx);
                 let states: Vec<(ThreadView, SharedString, bool, bool)> = this
                     .open_threads
                     .iter()
+                    .chain(&this.panel_views)
                     .filter_map(|(key, open_thread)| {
                         let thread = threads.get(key)?.as_ref()?;
                         let has_agent = machines.projects(key.machine, cx).is_some_and(|store| {
@@ -438,7 +449,7 @@ impl Shell {
                 this.follow_terminals(cx);
                 this.sync_panel(cx);
                 this.open_pending_draft(window, cx);
-                this.mark_active_thread_viewed(window, cx);
+                this.mark_shown_threads_viewed(window, cx);
                 cx.notify();
             }),
             cx.subscribe_in(
@@ -475,7 +486,7 @@ impl Shell {
                     this.sidebar
                         .update(cx, |sidebar, cx| sidebar.hide_jump_hints(cx));
                 }
-                this.mark_active_thread_viewed(window, cx)
+                this.mark_shown_threads_viewed(window, cx)
             }),
             // t3code's notice takes Cmd-Z even in a text field until another key is pressed.
             cx.observe_keystrokes(|this, event, _, cx| {
@@ -555,6 +566,7 @@ impl Shell {
             is_phone: crate::responsive::has_phone_chrome(window),
             lacks_panel_room: false,
             was_thread_covered: false,
+            drawn_threads: Vec::new(),
             sidebar,
             update_button,
             _starting_draft: None,

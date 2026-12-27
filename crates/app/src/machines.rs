@@ -328,6 +328,24 @@ pub fn init_for_test(clients: Vec<Entity<ServerClient>>, cx: &mut App) {
     cx.set_global(GlobalMachines(machines));
 }
 
+#[cfg(test)]
+impl Machines {
+    /// The machines there are from now on, as once one is added, removed or switched off in
+    /// Settings.
+    pub fn set_clients_for_test(
+        &mut self,
+        clients: Vec<Entity<ServerClient>>,
+        cx: &mut Context<Self>,
+    ) {
+        self.clients.clear();
+        self.subscriptions.clear();
+        for client in clients {
+            self.add(client, cx);
+        }
+        cx.notify();
+    }
+}
+
 impl Machines {
     /// The app's, when it was started (a dialog's tests may have none).
     pub fn try_global(cx: &App) -> Option<Entity<Self>> {

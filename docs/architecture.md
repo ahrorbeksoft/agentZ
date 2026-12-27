@@ -2277,21 +2277,26 @@ thread, or closing its last tab (`shell/side_panel.rs`).
 - **Full screen**, by the button at the end of the tabs, which is the way back too: the thread is
   a tab of the panel (`PanelTab::Own`), the first until it's dragged. It has no ×, and its header
   goes: its tab has its name, with the title's menu in the tab's own (`AgentView::title_items`),
-  Rename opens where the header was, and what else the header had is at the end of its group's
+  Rename opens where the header was, the thread coming to the front for it, and what else the header had is at the end of its group's
   tabs while its tab shows, Details first of all (`render_tab_tools`; a terminal thread's
-  Restart). The tab that was selected stays in front (`PanelTabs::keep_selected`). It's the same
+  Restart). The tab that was selected stays in front (`PanelTabs::keep_selected`), and shows
+  beside the thread again though the thread was in front meanwhile. It's the same
   view in both places, so its draft, its place, a dictation and the focus go along. A panel that's
   open where it has no room beside the thread fills its place the same way
   (`Shell::is_panel_full`), without the button.
 - **Another thread** finds the panel as it is, with its own tabs (`PanelLayouts::tabs`): one with
-  nothing opened yet has its changes (`Shell::fill_panel`), behind the thread itself full screen.
+  nothing opened yet has its changes (`Shell::fill_panel`), behind the thread itself full screen,
+  also where it was given them beside it.
   With every tab closed the thread is alone, with its header, until something is opened. What's
-  covered by another tab counts as out of sight (`Shell::is_thread_covered`): its finishing is
-  unread until its tab is picked, and what takes the focus in the thread (Add to Prompt, ⌘⇧E, a
+  covered by another tab counts as out of sight (`Shell::is_thread_covered`), and what a tab
+  shows as in sight (`Shell::shown_threads`): a thread's finishing is
+  unread until its tab is picked, a dictation into it has its pill meanwhile, and what takes the focus in the thread (Add to Prompt, ⌘⇧E, a
   notification, its card again) brings it to the front (`Shell::show_own_thread`). A deleted
   thread's tabs are let go of (`PanelLayouts::forget`).
 
-A phone has no side panel: threads open full screen there, and Changes over the thread.
+A phone has no side panel: threads open full screen there, and Changes over the thread. A window
+narrowed to a phone's width lets go of a file or a terminal in the thread's place
+(`Shell::sync_window`).
 
 The sidebar, the docked thread panel and the side panel resize (`design/panels`, topics 3
 to 5). Each has Zed's invisible edge, a 6 px strip over its border that drags it (never under
@@ -2359,7 +2364,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   panes): Changes (the `DiffPanel`, kept hidden while its thread's view is, with its scope and
   what's viewed, when it loads nothing (`shell/changes_panel.rs`); ⌘D and the thread panel's
   Changes row open or select it, or close it when it shows) and threads, each a live `AgentView`
-  with its own composer (`show_in_panel_tab`): subthreads and subchats opened as tabs
+  with its own composer (`show_in_panel_tab`), the one view the thread has anywhere (Kept
+  threads): subthreads and subchats opened as tabs
   (`agent_view/open_subthread.rs` emits `OpenInPanel`; a new `/btw` subchat too), any thread whose
   sidebar card is dropped on it, files (Files, below), and each terminal
   (`shell/terminals.rs`; `design/december-26`, topic 8 A): `PanelTab::Terminal` has its thread
@@ -2380,11 +2386,13 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   that the bar scrolls, with the selected one in view, whole, and
   staying there as the bar narrows, until the user scrolls it away (`followed_tab.rs`, also for
   a phone's strip of terminals; Zed's `scroll_to_item`, t3code's `scrollIntoView`).
-  Its buttons follow: + (Changes, New Terminal, New Subchat), the one that makes it large (Full Screen while there's room beside the thread,
-  else Zoom with several groups, and the way back from either), and with several groups Close (the
-  group with its tabs, but the thread's own). A tab's right-click menu has Split Right and
+  Its buttons follow: + (Changes, New Terminal, New Subchat), with several groups Close (the
+  group with its tabs, but the thread's own), and at the end the one that makes it large (Full
+  Screen while there's room beside the thread, else Zoom with several groups), whose way back is
+  in the same place though the thread joined as another group. A tab's right-click menu has Split Right and
   Split Down (that tab to a new group beside), Zoom with several groups and Close Tab. Dividers drag; the focused group has the
-  accent outline. A tab opened behind a zoomed
+  accent outline, and is the one with the keys (`Shell::follow_panel_focus`): a press on its line
+  of tabs gives them to what it shows, and so do a drop, a split and Zoom. A tab opened behind a zoomed
   group zooms out, and a focused tab gives its focus to the thread as it closes, or to the tab
   that shows in its place.
 - **Dragging a tab** (`tab_drag.rs`; `design/december-26`, topic 17), any of them, the thread's
@@ -2395,7 +2403,10 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   nothing. The thread's own tab is always in the model (`PanelTabs`), so its place is kept for
   that thread while it isn't drawn (`PanelTabs::set_shows_own`): beside the thread the others
   close ranks (`drawn_tabs`), and a group with only that tab leaves its half to its neighbor
-  (`draws_node`) until the next full screen has both where they were.
+  (`draws_node`) until the next full screen has both where they were. Until it's been dragged
+  it stays the first of the first group, though another tab makes a group before it there
+  (`put_own_first`). A tab held while its group's tabs change (⌘D, a terminal that ends) or
+  another thread is gone to is let go of where it was (`Shell::end_lost_tab_drag`).
 - **Files** (`file_explorer.rs` with `file_explorer/tree.rs` and `render.rs`, `file_viewer.rs`
   with its modules in `file_viewer/`, `agent_view/files.rs`,
   `shell/tabbed_panel/file_tabs.rs`; `design/panels`, topics 6 E and 12 to 15, and
@@ -2775,6 +2786,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   (`design/thread-panel-3`, topics 3 A and 4 B): Top; Lineage and Chats, which always take the
   room left between Top and Bottom and scroll there with a scrollbar (`thread-panel-lineage`), and
   only they go there; and Bottom, pinned to the panel's foot under a line (`thread-panel-foot`).
+  Where Top itself has no room, as in half of the side panel's height, all above the foot scrolls.
   Any other block goes in Top or Bottom (`AppSettings::thread_panel_parts`, `ThreadPanelPart`,
   keeping only a part unlike the block's default: the meters start in Bottom, the rest in Top, and
   a meter in Top is an ordinary section). Within its part a block follows the user's order
@@ -4234,7 +4246,10 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   set_view_kept}`, `server/thread_watching.rs`): switching threads is instant, as in t3code.
   Leaving a thread keeps its view hidden, with its rows, parsed markdown and scroll position,
   for the 8 threads left most recently (`KEPT_THREADS`); older ones close, except
-  one with a secret typed in its card, which is nowhere else. A kept view saves
+  one with a secret typed in its card, which is nowhere else. A thread has one view, which
+  moves between its own place, a tab of another thread's side panel and hidden
+  (`Shell::view_in_main`, `view_in_tab`, `keep_tab_views`), so what's typed in one is there in
+  the next: two would each have a draft. A kept view saves
   what's typed, hides its terminals so they stop streaming, and once no view shows the thread
   its `AgentThread` tells the server `Request::UnwatchThread`: the subscription stays, so the
   conversation keeps following the thread, but the server no longer counts it as open (Agent

@@ -7,7 +7,7 @@
 use gpui::{App, Context, MouseButton, Window};
 use ui::{Tooltip, prelude::*};
 
-use super::{Shell, ThreadView};
+use super::Shell;
 use crate::ToggleSidePanel;
 use crate::machines::ThreadKey;
 use crate::panel_layouts::PanelLayouts;
@@ -45,13 +45,17 @@ impl Shell {
         let is_phone = crate::responsive::has_phone_chrome(window);
         if self.is_phone != is_phone {
             self.change_panel(
-                |this, _| {
-                    // A phone has the terminals under the conversation.
-                    if is_phone && let Some((_, PanelTab::Terminal { .. })) = this.full_place.open()
-                    {
+                |this, cx| {
+                    this.is_phone = is_phone;
+                    // A phone draws only the changes over its thread, and a window with the
+                    // panel open has nothing in its thread's place.
+                    let is_drawn = match this.full_place.open() {
+                        Some((_, PanelTab::Changes)) => this.panel_state(cx) == PanelState::Closed,
+                        _ => !is_phone,
+                    };
+                    if !is_drawn {
                         this.clear_full_place();
                     }
-                    this.is_phone = is_phone;
                 },
                 cx,
             );
@@ -151,11 +155,15 @@ impl Shell {
                 if let Some(tab) = &in_place {
                     this.update_tabs_of(thread, |tabs| tabs.open(tab.clone()), cx);
                 } else if covered.is_none() && this.has_changes(thread, cx) {
+                    let is_full = this.is_panel_full(cx);
                     this.update_tabs_of(
                         thread,
                         |tabs| {
-                            if tabs.is_empty() {
+                            // Over the thread's place too, the icon shows the panel.
+                            if is_full && tabs.is_empty() {
                                 tabs.open(PanelTab::Changes);
+                            } else {
+                                tabs.fill(PanelTab::Changes);
                             }
                         },
                         cx,
@@ -183,12 +191,7 @@ impl Shell {
     ) {
         let tab = PanelTab::thread(thread);
         self.update_tabs_of(parent, |tabs| tabs.open(tab.clone()), cx);
-        if let Some(open_thread) = self.open_threads.remove(&thread) {
-            if let ThreadView::Agent(view) = &open_thread.view {
-                view.update(cx, |view, cx| view.show_in_panel_tab(cx));
-            }
-            self.panel_views.insert(thread, open_thread);
-        }
+        self.view_in_tab(thread, window, cx);
         self.open_thread(parent, window, cx);
         self.focus_panel_tab = Some(tab);
     }

@@ -304,6 +304,9 @@ fn bind_keys(cx: &mut App) {
         // Zed's for its right dock, and t3code's for its right panel.
         KeyBinding::new(secondary!("alt-b"), ToggleSidePanel, context),
         KeyBinding::new("escape", menu::Cancel, Some(shell::FULL_PLACE_KEY_CONTEXT)),
+        // Zed's, in every menu. A text field with a menu of its own has the owner's keys.
+        KeyBinding::new("escape", menu::Cancel, Some("menu && !TextInput")),
+        KeyBinding::new("enter", menu::Confirm, Some("menu && !TextInput")),
         // Zed's, for its project panel.
         KeyBinding::new(secondary!("shift-e"), BrowseFiles, context),
         KeyBinding::new(secondary!("j"), ToggleTerminal, context),

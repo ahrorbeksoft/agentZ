@@ -134,6 +134,18 @@ impl AgentView {
         cx.notify();
     }
 
+    /// Gives the composer the focus of the explorer's field, gone with the panel as the side
+    /// panel took its room: no key would reach the app from there.
+    pub(super) fn refocus_after_files(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let is_out_of_sight = !self.shows_inspector() && !self.file_explorer.is_beside_file;
+        if is_out_of_sight
+            && let Some(explorer) = &self.file_explorer.explorer
+            && explorer.focus_handle(cx).is_focused(window)
+        {
+            window.focus(&self.focus_handle(cx), cx);
+        }
+    }
+
     /// The explorer, while it has the panel.
     pub(super) fn shown_file_explorer(&self) -> Option<Entity<FileExplorer>> {
         self.file_explorer

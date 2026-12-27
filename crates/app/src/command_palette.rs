@@ -370,9 +370,9 @@ mod tests {
 
     #[test]
     fn a_query_lights_up_where_it_appears_whole() {
-        let name = "layout: full screen";
-        assert_eq!(match_name("full", name), Some(vec![8, 9, 10, 11]));
-        assert_eq!(match_name("lfs", name), Some(vec![0, 8, 13]));
+        let name = "agentz: toggle side panel";
+        assert_eq!(match_name("side", name), Some(vec![15, 16, 17, 18]));
+        assert_eq!(match_name("tsp", name), Some(vec![4, 15, 20]));
         assert_eq!(match_name("diff", name), None);
     }
 
@@ -416,8 +416,8 @@ mod tests {
     fn queries_match_either_way_of_naming() {
         assert_eq!(normalize_action_query("split  right"), "split right");
         assert_eq!(
-            normalize_action_query("layout::fullscreen"),
-            "layout:fullscreen"
+            normalize_action_query("agentz::togglesidepanel"),
+            "agentz:togglesidepanel"
         );
         assert_eq!(normalize_action_query("new_thread"), "new thread");
     }

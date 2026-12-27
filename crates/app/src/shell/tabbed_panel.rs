@@ -148,6 +148,10 @@ impl Shell {
     /// ⌘D and the thread panel's Changes row: the changes open, or are selected, or, shown
     /// already, close. The panel stays as it is. A chat has no changes.
     pub(super) fn toggle_diff(&mut self, _: &ToggleDiff, _: &mut Window, cx: &mut Context<Self>) {
+        // Under Settings they would take the keys out of sight.
+        if self.has_sheet() {
+            return;
+        }
         let Some(key) = self.active_thread else {
             return;
         };
@@ -221,13 +225,14 @@ impl Shell {
         )
     }
 
-    /// Drops the tabs of threads that are gone, makes or drops the Changes panel, drops the
+    /// Drops the tabs of threads that are gone, makes or drops the Changes panel, hides the
     /// views of thread tabs no longer in the panel, and tells the views what shows.
     pub(super) fn sync_panel(&mut self, cx: &mut Context<Self>) {
         let is_full = self.is_panel_full(cx);
         let panel = self
             .active_thread
             .map(|key| (key, self.drop_gone_tabs(key, cx)));
+        self.end_lost_tab_drag(panel.as_ref());
         let open = panel
             .as_ref()
             .filter(|(key, _)| self.open_threads.contains_key(key));
@@ -243,12 +248,19 @@ impl Shell {
                     .collect()
             })
             .unwrap_or_default();
-        let before = self.panel_views.len();
-        self.panel_views.retain(|key, _| wanted.contains(key));
+        let gone: Vec<ThreadKey> = self
+            .panel_views
+            .keys()
+            .filter(|key| !wanted.contains(key))
+            .copied()
+            .collect();
         let dropped_files = self.sync_panel_files(cx);
-        if self.panel_views.len() < before || dropped_files {
+        if !gone.is_empty() || dropped_files {
             // A closed tab may have had focus, which goes back to the thread.
             self.refocus_after_panel_close = true;
+        }
+        if !gone.is_empty() {
+            self.keep_tab_views(gone, cx);
         }
         self.drop_terminal_views(cx);
         let shows_changes = open
@@ -299,6 +311,7 @@ impl Shell {
         if let Some((machine, path, line)) = self.pending_file_open.take() {
             self.open_file_in_panel(machine, &path, line, window, cx);
         }
+        self.follow_panel_focus(window, cx);
         let panel = self.shown_panel(cx);
         // Each group's bar keeps its handle, where a dragged tab finds its tabs.
         let groups = panel
@@ -330,11 +343,7 @@ impl Shell {
             .map(|(_, tabs)| tabs.shown_tabs().into_iter().cloned().collect())
             .unwrap_or_default();
         for key in shown.iter().filter_map(PanelTab::thread_key) {
-            if !self.panel_views.contains_key(&key)
-                && let Some(open_thread) = self.start_thread(key, true, window, cx)
-            {
-                self.panel_views.insert(key, open_thread);
-            }
+            self.view_in_tab(key, window, cx);
         }
         for tab in shown
             .iter()
@@ -376,12 +385,18 @@ impl Shell {
             self.focus_main(window, cx);
         }
         self.panel_group_focus.retain(|id, _| groups.contains(id));
-        // Back in sight, what the thread did meanwhile is seen.
+        // Back in sight, what a thread did meanwhile is seen.
+        let threads = self.shown_threads(cx);
+        let before = std::mem::replace(&mut self.drawn_threads, threads);
+        if self
+            .drawn_threads
+            .iter()
+            .any(|thread| !before.contains(thread))
+        {
+            self.mark_shown_threads_viewed(window, cx);
+        }
         let is_covered = self.is_thread_covered(cx);
         let was_covered = std::mem::replace(&mut self.was_thread_covered, is_covered);
-        if was_covered && !is_covered {
-            self.mark_active_thread_viewed(window, cx);
-        }
         // The thread may have had the focus as it was covered, which shows once it's no longer
         // drawn. On a phone it's the message box's to keep.
         if is_covered && !was_covered && !self.is_phone {
@@ -389,6 +404,33 @@ impl Shell {
                 this.refocus_after_panel_close = true;
                 cx.notify();
             });
+        }
+    }
+
+    /// The group with the keys is the focused one, also where they moved without a press in
+    /// it, as another group's tab closes. A press on a bar, which is nothing to type in, gives
+    /// them to what its group shows.
+    fn follow_panel_focus(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.focus_panel_tab.is_some()
+            || !self.left_panel_tabs.is_empty()
+            || self.panel_tab_drag.is_some()
+        {
+            return;
+        }
+        let Some((host, tabs)) = self.shown_panel(cx) else {
+            return;
+        };
+        if self.panel_focus.is_focused(window) {
+            self.focus_panel_tab = tabs.selected_tab(tabs.focused()).cloned();
+            return;
+        }
+        let focused = tabs.visible_groups().into_iter().find(|id| {
+            self.panel_group_focus
+                .get(id)
+                .is_some_and(|focus| focus.contains_focused(window, cx))
+        });
+        if let Some(id) = focused.filter(|id| *id != tabs.focused()) {
+            self.update_tabs_of(host, |tabs| tabs.focus_group(id), cx);
         }
     }
 
@@ -456,6 +498,27 @@ impl Shell {
         self.update_panel(|tabs| tabs.close_group(group), cx);
     }
 
+    /// Moves a tab of the open thread's panel, which has the keys where it lands.
+    fn move_panel_tab(
+        &mut self,
+        group: u64,
+        index: usize,
+        move_tab: impl FnOnce(&mut PanelTabs) -> bool,
+        cx: &mut Context<Self>,
+    ) {
+        let moved = self.update_panel(
+            |tabs| {
+                let tab = tabs.group(group)?.tabs.get(index)?.clone();
+                move_tab(tabs).then_some(tab)
+            },
+            cx,
+        );
+        if let Some(tab) = moved.flatten() {
+            self.note_terminal_shown(Some(&tab));
+            self.focus_panel_tab = Some(tab);
+        }
+    }
+
     /// Split Right or Split Down in a tab's menu: the tab moves to a new group beside.
     pub(super) fn split_panel_tab(
         &mut self,
@@ -464,11 +527,19 @@ impl Shell {
         direction: Direction,
         cx: &mut Context<Self>,
     ) {
-        self.update_panel(|tabs| tabs.split(group, index, direction), cx);
+        self.move_panel_tab(group, index, |tabs| tabs.split(group, index, direction), cx);
     }
 
     pub(super) fn toggle_panel_zoom(&mut self, group: u64, cx: &mut Context<Self>) {
-        self.update_panel(|tabs| tabs.toggle_zoom(group), cx);
+        self.focus_panel_tab = self
+            .update_panel(
+                |tabs| {
+                    tabs.toggle_zoom(group);
+                    tabs.selected_tab(group).cloned()
+                },
+                cx,
+            )
+            .flatten();
     }
 
     pub(super) fn focus_panel_group(&mut self, group: u64, cx: &mut Context<Self>) {
@@ -479,6 +550,15 @@ impl Shell {
             self.note_terminal_shown(tabs.selected_tab(group));
             cx.notify();
         }
+    }
+
+    /// A group's + opens in it, though the keys were in another group, which its menu gives
+    /// them back to.
+    pub(super) fn go_to_panel_group(&mut self, group: u64, cx: &mut Context<Self>) {
+        self.focus_panel_group(group, cx);
+        self.focus_panel_tab = self
+            .panel_tabs(cx)
+            .and_then(|(_, tabs)| tabs.selected_tab(group).cloned());
     }
 
     /// The + menu's New Subchat: a subchat of the thread, which opens where subchats open.

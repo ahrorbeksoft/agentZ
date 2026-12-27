@@ -5,8 +5,11 @@
 //! A kept thread doesn't count as open on the server (`AgentView::set_kept`): its agent stops
 //! once idle and an empty draft is removed, as when its view closed, while its conversation
 //! still follows the thread's changes.
+//!
+//! A thread has one view, in the main area or in a tab of the side panel: it moves between
+//! them, so what's typed in it, a dictation into it and where it's scrolled go along.
 
-use gpui::Context;
+use gpui::{Context, Window};
 
 use super::{Shell, ThreadView};
 use crate::dictation::session::DictationSession;
@@ -24,6 +27,78 @@ impl Shell {
     pub(super) fn keep_recent_threads(&mut self, active: ThreadKey, cx: &mut Context<Self>) {
         self.recent_threads.retain(|key| *key != active);
         self.recent_threads.push(active);
+        self.trim_kept_threads(cx);
+    }
+
+    /// Gives a tab of the side panel its thread's view: the one kept hidden, or a new one.
+    pub(super) fn view_in_tab(
+        &mut self,
+        key: ThreadKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.panel_views.contains_key(&key) {
+            return;
+        }
+        let open_thread = match self.open_threads.remove(&key) {
+            Some(open_thread) => open_thread,
+            None => match self.start_thread(key, window, cx) {
+                Some(open_thread) => open_thread,
+                None => return,
+            },
+        };
+        if let ThreadView::Agent(view) = &open_thread.view {
+            view.update(cx, |view, cx| {
+                view.set_kept(false, cx);
+                view.show_in_panel_tab(cx);
+            });
+        }
+        self.panel_views.insert(key, open_thread);
+    }
+
+    /// Gives the main area the thread's view: the one its tab has, the one kept hidden, or a
+    /// new one. False where there's none.
+    pub(super) fn view_in_main(
+        &mut self,
+        key: ThreadKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.open_threads.contains_key(&key) {
+            let open_thread = match self.panel_views.remove(&key) {
+                Some(open_thread) => open_thread,
+                None => match self.start_thread(key, window, cx) {
+                    Some(open_thread) => open_thread,
+                    None => return false,
+                },
+            };
+            self.open_threads.insert(key, open_thread);
+        }
+        if let Some(view) = self.agent_view(key) {
+            view.update(cx, |view, cx| view.show_in_main_area(cx));
+        }
+        true
+    }
+
+    /// Keeps the views of tabs that aren't in the panel anymore, as left just before the open
+    /// thread; a deleted thread's goes.
+    pub(super) fn keep_tab_views(&mut self, gone: Vec<ThreadKey>, cx: &mut Context<Self>) {
+        for key in gone {
+            let Some(open_thread) = self.panel_views.remove(&key) else {
+                continue;
+            };
+            if self.thread(key, cx).is_none() {
+                continue;
+            }
+            self.open_threads.insert(key, open_thread);
+            self.recent_threads.retain(|recent| *recent != key);
+            let active = self
+                .recent_threads
+                .iter()
+                .position(|recent| Some(*recent) == self.active_thread)
+                .unwrap_or(self.recent_threads.len());
+            self.recent_threads.insert(active, key);
+        }
         self.trim_kept_threads(cx);
     }
 

@@ -31,6 +31,8 @@ pub(crate) enum BlockGroup {
 /// What a block is drawn from.
 pub(crate) struct BlockInputs {
     pub is_new_thread: bool,
+    /// The panel is a column as high as the thread, rather than a card as high as its blocks.
+    pub is_docked: bool,
     pub inspector: Entity<ThreadInspector>,
 }
 

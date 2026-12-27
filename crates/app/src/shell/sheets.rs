@@ -80,7 +80,7 @@ impl Shell {
         self.usage_sheet = None;
         self.sheet_previous_focus = None;
         self.focus_main(window, cx);
-        self.mark_active_thread_viewed(window, cx);
+        self.mark_shown_threads_viewed(window, cx);
         self.sync_panel(cx);
         self.open_pending_draft(window, cx);
     }
@@ -298,7 +298,7 @@ impl Shell {
             Some(focus) => window.focus(&focus, cx),
             None => self.focus_main(window, cx),
         }
-        self.mark_active_thread_viewed(window, cx);
+        self.mark_shown_threads_viewed(window, cx);
         self.open_pending_draft(window, cx);
         cx.notify();
     }

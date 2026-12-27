@@ -83,8 +83,8 @@ goes before you send, and the two threads link to each other.
 
 ### Terminals
 
-- **Real terminals** as threads of their own, in each thread's terminal
-  drawer, and live in agents' tool calls, with scrollback, find and the mouse.
+- **Real terminals** as threads of their own, beside a thread or in its place, and live in
+  agents' tool calls, with scrollback, find and the mouse.
 - **Agent CLIs** (Claude Code, Codex, Devin, Antigravity, OpenCode and more) in them: agentZ
   sees when one is working, done or waiting for you, and tells you.
 - **Beside a thread**, a panel holds its changes, files, terminals and other threads in tabs
