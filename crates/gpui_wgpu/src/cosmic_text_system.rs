@@ -1796,6 +1796,23 @@ mod tests {
         Ok(())
     }
 
+    /// IBM Plex Sans moves the accent up over a capital letter. Positions grow downwards, so its
+    /// y is negative.
+    #[test]
+    fn raised_marks_are_positioned_above_the_baseline() -> Result<()> {
+        let text_system = text_system()?;
+        let layout = layout_text(&text_system, "X\u{0301}")?;
+        let glyphs = layout
+            .runs
+            .iter()
+            .flat_map(|run| run.glyphs.iter())
+            .collect::<Vec<_>>();
+        assert_eq!(glyphs.len(), 2);
+        assert_eq!(glyphs[0].position.y, gpui::px(0.0));
+        assert!(glyphs[1].position.y < gpui::px(0.0), "{glyphs:?}");
+        Ok(())
+    }
+
     /// Mirrors the original crash: mixed-direction text reaching the shaper
     /// through `shape_text`, which only splits lines on `\n`.
     #[test]
