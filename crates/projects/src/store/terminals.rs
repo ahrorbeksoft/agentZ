@@ -3,9 +3,36 @@
 
 use std::collections::BTreeMap;
 
-use crate::{LocalServer, ProjectStore, TerminalFolder, ThreadId};
+use crate::{LocalServer, ProjectId, ProjectStore, TerminalCommand, TerminalFolder, ThreadId};
 
 impl ProjectStore {
+    /// The thread the shell in Workspace mode's `pane` became, which may be deleted since.
+    pub fn workspace_shell(&self, pane: u64) -> Option<ThreadId> {
+        self.workspace_shells.get(&pane).copied()
+    }
+
+    /// Adds the terminal thread the shell in Workspace mode's `pane` becomes. Both are saved at
+    /// once.
+    pub fn add_workspace_shell(
+        &mut self,
+        pane: u64,
+        project_id: ProjectId,
+        command: TerminalCommand,
+    ) -> Option<ThreadId> {
+        let id = self.add_terminal_thread(project_id, command)?;
+        self.workspace_shells.insert(pane, id);
+        self.changed();
+        Some(id)
+    }
+
+    /// The file Workspace mode's shells came from is gone.
+    pub fn forget_workspace_shells(&mut self) {
+        if !self.workspace_shells.is_empty() {
+            self.workspace_shells.clear();
+            self.changed();
+        }
+    }
+
     /// The agent CLI a terminal thread runs, if any.
     pub fn terminal_agent(&self, id: ThreadId) -> Option<&str> {
         self.terminal_agents.get(&id).map(String::as_str)

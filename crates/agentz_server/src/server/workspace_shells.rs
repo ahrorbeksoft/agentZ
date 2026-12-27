@@ -12,7 +12,7 @@ use util::ResultExt as _;
 
 use super::Server;
 use super::terminal_requests::folder_title;
-use crate::workspace_shells::{self, WorkspaceShell};
+use crate::workspace_shells::{self, SavedShells, WorkspaceShell};
 
 /// What's left to do for the shells once this server owns the state.
 pub(super) struct KeptShells {
@@ -30,13 +30,24 @@ impl Server {
         running: Vec<(u64, Option<PathBuf>)>,
     ) -> HashMap<u64, ThreadId> {
         let path = self.data_dir.join("spaces.json");
-        // One that can't be read stays, for the user to look into.
-        let saved = workspace_shells::load(&path)
-            .context("Workspace mode's shells can't be read, so the file stays where it is")
-            .log_err()
-            .flatten();
-        let has_saved = saved.is_some();
-        let mut saved = saved.unwrap_or_default();
+        let (has_saved, mut saved) = match workspace_shells::load(&path) {
+            Ok(Some(saved)) => (true, saved),
+            Ok(None) => {
+                if running.is_empty() {
+                    self.projects.forget_workspace_shells();
+                    self.terminals.sessions.forget_panes();
+                }
+                (false, SavedShells::default())
+            }
+            // It stays, for the user to look into.
+            Err(error) => {
+                log::error!(
+                    "Workspace mode's shells can't be read, so the file stays where it is: \
+                     {error:#}"
+                );
+                (false, SavedShells::default())
+            }
+        };
         // A running shell is kept whether or not the file has it.
         let unsaved = running
             .iter()
@@ -62,8 +73,16 @@ impl Server {
                 .find(|(running, _)| *running == pane)
                 .map(|(_, folder)| folder.clone());
             let is_running = seen_in.is_some();
-            let Some(thread_id) = self.add_workspace_shell(shell, seen_in.flatten()) else {
-                continue;
+            // Kept already by a server that ended before it removed the file.
+            let kept = self.projects.workspace_shell(pane);
+            let thread_id = match kept {
+                Some(thread_id) if self.projects.thread(thread_id).is_some() => thread_id,
+                // Closed since.
+                Some(_) if !is_running => continue,
+                _ => match self.add_workspace_shell(shell, seen_in.flatten()) {
+                    Some(thread_id) => thread_id,
+                    None => continue,
+                },
             };
             let key = TerminalKey::Thread(thread_id);
             self.terminals.sessions.move_pane(pane, key.clone());
@@ -107,9 +126,11 @@ impl Server {
         };
         let command = shell.command.filter(|command| !command.trim().is_empty());
         let is_shell = command.is_none();
-        let thread_id = self
-            .projects
-            .add_terminal_thread(project_id, TerminalCommand { command })?;
+        let thread_id = self.projects.add_workspace_shell(
+            shell.pane,
+            project_id,
+            TerminalCommand { command },
+        )?;
         self.projects.set_thread_workspace(thread_id, workspace);
         if is_shell {
             let folder = seen_in.unwrap_or(folder);
@@ -148,8 +169,10 @@ impl Server {
             );
             return;
         }
-        std::fs::remove_file(&saved)
-            .with_context(|| format!("removing {}", saved.display()))
-            .log_err();
+        let removed =
+            std::fs::remove_file(&saved).with_context(|| format!("removing {}", saved.display()));
+        if removed.log_err().is_some() {
+            self.terminals.sessions.forget_panes();
+        }
     }
 }

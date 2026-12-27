@@ -1,8 +1,8 @@
 //! The sidebar drawn as the phone's home screen (`design/mobile-view`, topic 4 C; the mock is
 //! `thread-list-C`): the same threads the desktop's cards show, as flat rows in Needs you,
-//! Running and Recent, behind the phone's own search field. Rows are a wrapper and their
-//! content as separate elements, so the row swipe can slide the content sideways while a
-//! revealed action stays put underneath.
+//! Running and Recent, then its Shells and Workspaces shelves, behind the phone's own search
+//! field. Rows are a wrapper and their content as separate elements, so the row swipe can slide
+//! the content sideways while a revealed action stays put underneath.
 
 use gpui::{
     Animation, AnimationExt as _, App, Context, FontWeight, ScrollSource, SharedString, TouchPhase,
@@ -228,8 +228,21 @@ impl Sidebar {
         });
         let mut recent_rows = drafts;
         recent_rows.append(&mut recent);
+        // The sidebar's shelves, whose threads nothing else lists here.
+        let shelf = |threads: Vec<(MachineId, Thread)>| {
+            threads
+                .into_iter()
+                .filter_map(|(machine, thread)| self.phone_row(machine, thread, cx))
+                .collect::<Vec<_>>()
+        };
+        let machines = self.machines.read(cx);
+        let shells = shelf(machines.shell_threads(cx));
+        let workspaces = shelf(machines.workspaces_threads(cx));
 
-        if needs_you.is_empty() && running.is_empty() && recent_rows.is_empty() {
+        if [&needs_you, &running, &recent_rows, &shells, &workspaces]
+            .iter()
+            .all(|rows| rows.is_empty())
+        {
             return v_flex()
                 .flex_1()
                 .items_center()
@@ -291,13 +304,16 @@ impl Sidebar {
                 list = list.child(self.render_phone_row(row, window, cx));
             }
         }
-        if !recent_rows.is_empty() {
-            list = list.child(heading(
-                "Recent".into(),
-                colors.text_placeholder,
-                "phone-section-recent",
-            ));
-            for row in recent_rows {
+        for (title, selector, rows) in [
+            ("Recent", "phone-section-recent", recent_rows),
+            ("Shells", "phone-section-shells", shells),
+            ("Workspaces", "phone-section-workspaces", workspaces),
+        ] {
+            if rows.is_empty() {
+                continue;
+            }
+            list = list.child(heading(title.into(), colors.text_placeholder, selector));
+            for row in rows {
                 list = list.child(self.render_phone_row(row, window, cx));
             }
         }

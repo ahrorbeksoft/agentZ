@@ -811,8 +811,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   `shell/mobile_home.rs`, `sidebar/phone_home.rs`, `sidebar/phone_gestures.rs`, `touch_pan.rs`,
   `edge_swipe.rs`, `settings_page/phone.rs`; `design/mobile-view`): the web app under 640 px
   shows one phone page at a time. The Threads home is the sidebar drawn as Needs you / Running /
-  Recent behind the phone search; opening a thread pushes it under its own back header. The
-  list is the route `/` and a
+  Recent, then its Shells and Workspaces shelves, behind the phone search; opening a thread
+  pushes it under its own back header. The list is the route `/` and a
   pushed thread its own (`shell/routes.rs`), so going back (the header's chevron, the edge
   swipe, the browser's Back) closes the thread and the URL and title follow; no draft opens
   over the phone's list. Touch gestures follow GPUI's touch scrolls through
@@ -5960,7 +5960,9 @@ Zed's `terminal` and `terminal_view`, t3code's drawer, herdr's surface interest.
   `SavedTerminalKey` reads); after a plain start it's a new shell in its folder, or its agent
   CLI resumed as below. Threads and their own terminals that were in panes were the threads'
   already. `spaces.json` is removed once `state.json` and `terminal-agents.json` are written with
-  them, so it happens once; one that can't be read stays, with an error in the log.
+  them, so it happens once: until then `state.json` names each pane's thread
+  (`ProjectStore::workspace_shell`), for a server that ended, or a handoff that failed, on the
+  way. One that can't be read stays, with an error in the log.
 - **Resuming agents after a restart** (`agent_resume.rs` with `agent_resume/agent_files.rs`,
   `server/terminal_requests/agent_resume.rs`; herdr's `agent_resume.rs` and deferred
   resumes): the handoff keeps terminals running across Update Server, but a full restart or

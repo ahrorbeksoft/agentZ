@@ -8,6 +8,7 @@ use gpui::{
     ScrollEvent, ScrollSource, Subscription, Task, TouchPhase, Window, anchored, black, deferred,
     div, point, px,
 };
+use projects::Thread;
 use ui::prelude::*;
 use ui::{CommonAnimationExt as _, ContextMenu, rems_from_px};
 
@@ -111,10 +112,11 @@ impl Sidebar {
         cx.stop_propagation();
         let width = window.viewport_size().width;
         let key = self.phone_pan_row;
+        // As the thread menu, which archives neither a terminal nor a thread in no project.
         let row_is_thread = key.is_some_and(|key| {
             self.store(key.machine, cx)
                 .and_then(|store| store.read(cx).thread(key.thread))
-                .is_some_and(|thread| !thread.is_draft)
+                .is_some_and(Thread::can_snooze)
         });
         match step {
             PanStep::Moved => {

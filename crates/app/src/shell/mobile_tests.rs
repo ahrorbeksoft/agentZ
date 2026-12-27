@@ -152,3 +152,41 @@ fn desktop_viewport_keeps_desktop_header_and_layout(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("mobile-home-header").is_none());
     assert!(cx.debug_bounds("mobile-home").is_none());
 }
+
+/// Terminals in no project are listed without one, in place of Welcome.
+#[gpui::test]
+fn phone_lists_terminals_without_a_project(cx: &mut TestAppContext) {
+    init_shell_with_thread(cx);
+    let (_, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
+    cx.simulate_window_resize(cx.window_handle(), size(px(390.), px(844.)));
+    let show = |threads: Vec<projects::Thread>, cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, cx| {
+            let client = Machines::local(cx);
+            let projects = client.read(cx).projects().clone();
+            projects.update(cx, |store, cx| {
+                store.set_snapshot(
+                    ProjectsSnapshot {
+                        threads,
+                        ..Default::default()
+                    },
+                    cx,
+                )
+            });
+        });
+        cx.run_until_parked();
+    };
+    show(Vec::new(), cx);
+    assert!(cx.debug_bounds("welcome-Open Folder…").is_some());
+
+    let shell = serde_json::from_value(serde_json::json!({
+        "id": 11,
+        "project_id": ProjectId::WORKSPACES,
+        "title": "api",
+        "workspace": "/srv/api",
+        "terminal": {"command": null},
+    }))
+    .expect("a terminal thread");
+    show(vec![shell], cx);
+    assert!(cx.debug_bounds("phone-row-local-11").is_some());
+    assert!(cx.debug_bounds("welcome-Open Folder…").is_none());
+}
