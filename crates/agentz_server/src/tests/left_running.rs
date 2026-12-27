@@ -4,7 +4,7 @@
 use super::*;
 
 /// Whether the process runs: one that ended but that nobody waited for doesn't.
-fn runs(pid: u32) -> bool {
+pub(super) fn runs(pid: u32) -> bool {
     std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
         stat.rsplit_once(')')
             .is_some_and(|(_, fields)| !fields.trim_start().starts_with(['Z', 'X']))

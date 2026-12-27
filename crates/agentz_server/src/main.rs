@@ -353,7 +353,8 @@ fn run(handoff: bool, restarted: bool) -> Result<()> {
         // SAFETY: no other thread runs yet.
         unsafe { std::env::remove_var(&variable) };
     }
-    forget_agent_launch();
+    // SAFETY: no other thread runs yet.
+    unsafe { agentz_protocol::agents::forget_launch() };
     let socket = paths::server_socket();
     #[cfg(windows)]
     if handoff {
@@ -397,14 +398,6 @@ fn run(handoff: bool, restarted: bool) -> Result<()> {
     #[cfg(unix)]
     agent_thread::end_left_running();
     result
-}
-
-/// Drops the mark of the agent that started this server, from its shell or through the app
-/// ([`agentz_protocol::agents::LAUNCH_VARIABLE`]): the server, and the terminals and agents it
-/// starts, aren't what that agent left running. Call it before any other thread runs.
-fn forget_agent_launch() {
-    // SAFETY: no other thread runs yet.
-    unsafe { std::env::remove_var(agentz_protocol::agents::LAUNCH_VARIABLE) };
 }
 
 async fn serve(
@@ -669,7 +662,8 @@ fn start() -> Result<()> {
     // let go of it at once, so it closes, rather than showing until the server is up.
     #[cfg(windows)]
     leave_own_console();
-    forget_agent_launch();
+    // SAFETY: no other thread runs yet.
+    unsafe { agentz_protocol::agents::forget_launch() };
     let socket = paths::server_socket();
     if server_listening(&socket) {
         return Ok(());

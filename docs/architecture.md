@@ -88,12 +88,13 @@ script or agent CLI ─► agentz-server call <tool> [json] ─unix socket─►
   ends those that carry its mark: SIGTERM, then SIGKILL after 2 more seconds, each only after
   reading that the process still is the one it was. A stopping server does it before it exits
   (`end_left_running`). What stays: an app the agent opened, with everything under it (by its
-  `.app` on macOS; on Linux, a process with a display and a library that draws on it), and
+  `.app` on macOS; on Linux, a process with a display and a library that draws on it, and what
+  an AppImage or a Flatpak runs on away from the app, its FUSE file system and D-Bus proxy), and
   what it started with the variable taken out of its environment. macOS hides the environment
   of its own programs (`/bin/zsh`, `/bin/sleep`), so one of those is ended only with the marked
   process that started it, and one left alone lives on. The app and `agentz-server` drop the
-  mark as they start (`agentz-server start` before it starts the server), so neither they nor the
-  user's terminals pass for what the agent that started them left. A handed-off agent's mark goes
+  mark as they start (`agents::forget_launch`, from the environment the system shows of them
+  too), so neither they nor the user's terminals pass for what the agent that started them left. A handed-off agent's mark goes
   with it, and nothing ends. Windows ends an agent with its job object, which holds everything.
 - **Agents after a network change** (`server/dead_connections.rs`,
   `Server::leave_dead_connection`, `network/addresses.rs`' `InternetRoute`; t3code #62515): after
@@ -4143,7 +4144,9 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   version from its last save; handed over with the thread). Once another is installed, each
   running thread on the old one restarts its agent by itself as soon as it's idle (Ready or
   waiting for a login, no turn, nothing waiting on the user or queued, no background work, no
-  dev server of its own listening, not during a server handoff): it stops it and starts it
+  dev server of its own listening, no command of a turn left running, which would end with it
+  (`AgentThread::restart_ends_commands`, asked again every 30 seconds), not during a server
+  handoff): it stops it and starts it
   again as a switch does, loading its session, and marks where in the conversation (`AgentUpdate`, saved in the transcript), for
   a divider there, "Claude Agent updated to 0.34.0" with the agent's icon. No button; a
   thread whose agent wasn't running starts on the new version when it next opens, with no

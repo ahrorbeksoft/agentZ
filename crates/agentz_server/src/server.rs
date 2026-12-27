@@ -543,10 +543,12 @@ pub(crate) struct Server {
     /// Since when each running agent has had nothing to do, sent nothing, and no client watching
     /// its thread (see [`Self::stop_idle_agents`]).
     agents_idle_since: HashMap<ThreadId, Instant>,
-    /// Where each running agent connected from ([`Self::leave_dead_connection`]).
-    pub(crate) agent_connections: dead_connections::AgentConnections,
     /// When the next of them is due to stop.
     agent_sweep_at: Option<Instant>,
+    /// Where each running agent connected from ([`Self::leave_dead_connection`]).
+    pub(crate) agent_connections: dead_connections::AgentConnections,
+    /// The agents that restart on a new version once what they left running ends.
+    updates_waiting_for_commands: agent_updates::CommandWaits,
     /// The [`AgentThread::conversation_revision`] each running thread's transcript was last
     /// saved or loaded at.
     saved_transcripts: HashMap<ThreadId, u64>,

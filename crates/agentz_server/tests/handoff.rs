@@ -243,6 +243,41 @@ async fn leaves_out_an_account_folder_it_inherited() {
     }
 }
 
+/// A server an agent runs itself, not through `start`, isn't shown as what that agent left
+/// running either, or it would end with the agent, and the user's terminals in it.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_server_an_agent_runs_shows_no_mark() {
+    let data_dir = tempfile::Builder::new()
+        .prefix("az")
+        .tempdir_in("/tmp")
+        .expect("temp dir");
+    let socket = data_dir.path().join("server.sock");
+    let mut server = std::process::Command::new(env!("CARGO_BIN_EXE_agentz-server"))
+        .arg("run")
+        .env("AGENTZ_DATA_DIR", data_dir.path())
+        .env("AGENTZ_TAILSCALE", "")
+        .env(agentz_protocol::agents::LAUNCH_VARIABLE, "an-agents")
+        .env("AGENTZ_TEST_KEPT", "kept")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("runs");
+    let deadline = Instant::now() + TIMEOUT;
+    while !socket.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let listened = socket.exists();
+    let environment = std::fs::read(format!("/proc/{}/environ", server.id()));
+    server.kill().expect("ends it");
+    server.wait().expect("waits for it");
+    assert!(listened, "the server didn't start");
+    let environment = environment.expect("its environment");
+    let environment = String::from_utf8_lossy(&environment);
+    assert!(!environment.contains("an-agents"));
+    assert!(environment.contains("AGENTZ_TEST_KEPT=kept"));
+}
+
 /// Connects as the app does, with the events (and so the answers) passed on.
 async fn connect_app(
     socket: &Path,

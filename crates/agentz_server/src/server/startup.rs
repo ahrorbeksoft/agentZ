@@ -316,6 +316,7 @@ impl Server {
             draft_due: HashMap::default(),
             agents_idle_since: HashMap::default(),
             agent_connections: Default::default(),
+            updates_waiting_for_commands: Default::default(),
             agent_sweep_at: None,
             draft_sweep_at: None,
             saved_transcripts: HashMap::default(),
