@@ -10,8 +10,8 @@
 //! agent's last message, or the error. The parent hears of the end in a message sent to it once
 //! it's idle, with the results, or through `task_status`; it never waits in a tool call, so it
 //! ends its turn instead. Both the outcome and whether the parent has it are saved, so a
-//! restart loses neither. A thread runs at most [`Server::subthread_limit`] tasks at once; the
-//! rest wait their turn ([`Task::queued`]).
+//! restart loses neither. A thread runs at most [`Server::subthread_limit`] tasks at once; one
+//! more isn't started, and its error says what runs.
 //!
 //! The policy is t3code's, but for reaching the machine's other projects
 //! (`tools/project_tools.rs`): a caller can't message, wait for or interrupt itself, and can't
@@ -71,8 +71,8 @@ use super::{ClientId, FollowUp, Input, Server};
 use workspaces::{AskedWorkspace, Folder, Placement, asked_workspace, workspace_strategy};
 
 const MAX_BATCH_THREADS: usize = 20;
-/// Tasks `delegate_tasks` starts at once: a project done in one go takes hundreds, which a
-/// thread runs a few at a time.
+/// Tasks `delegate_tasks` takes: with no subthread limit, a project done in one go can start
+/// this many.
 const MAX_BATCH_TASKS: usize = 100;
 const MAX_PROMPT_CHARS: usize = 120_000;
 const MAX_TITLE_CHARS: usize = 512;

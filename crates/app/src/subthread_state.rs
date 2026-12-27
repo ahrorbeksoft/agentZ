@@ -1,8 +1,8 @@
 //! How a subthread stands, wherever it shows (`design/small-and-wide`, topic 11 A): one mark for
 //! the conversation, the agent panel's list, its tabs and the breadcrumbs. A ring turns round
-//! the agent's logo while it works and is dashed while it's queued; when it needs the user or
-//! has ended, a small sign sits at the corner, and only needing the user and failing keep a
-//! colored ring. An agent's own subagents have the same mark (topic 40 A).
+//! the agent's logo while it works; when it needs the user or has ended, a small sign sits at
+//! the corner, and only needing the user and failing keep a colored ring. An agent's own
+//! subagents have the same mark (topic 40 A).
 
 use std::time::Duration;
 
@@ -23,7 +23,6 @@ const RING_MAX_FPS: f32 = 30.;
 /// How a subthread stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SubthreadState {
-    Queued,
     Working,
     NeedsYou,
     Done,
@@ -42,7 +41,6 @@ impl SubthreadState {
             return Some(Self::NeedsYou);
         }
         Some(match task.outcome.as_ref().map(|outcome| outcome.end) {
-            None if task.is_queued() => Self::Queued,
             None => Self::Working,
             Some(_) if works_again(store, thread) => Self::Working,
             // Sent more once it was done, its last turn failed.
@@ -78,7 +76,6 @@ impl SubthreadState {
 
     pub(crate) fn word(self) -> &'static str {
         match self {
-            Self::Queued => "Queued",
             Self::Working => "Working",
             Self::NeedsYou => "Needs you",
             Self::Done => "Done",
@@ -102,7 +99,7 @@ impl SubthreadState {
             Self::NeedsYou => Color::Warning,
             Self::Done => Color::Success,
             Self::Failed => Color::Error,
-            Self::Queued | Self::Stopped => Color::Placeholder,
+            Self::Stopped => Color::Placeholder,
         }
     }
 
@@ -110,7 +107,7 @@ impl SubthreadState {
         matches!(self, Self::Done | Self::Failed | Self::Stopped)
     }
 
-    /// Whether it has started and not ended.
+    /// Whether it hasn't ended.
     pub(crate) fn is_live(self) -> bool {
         matches!(self, Self::Working | Self::NeedsYou)
     }
@@ -164,14 +161,14 @@ fn works_again(store: &ProjectStore, thread: &projects::Thread) -> bool {
     )
 }
 
-/// How long a subthread has worked, or worked in all. None while it's queued, and for an
-/// ended one that works again, whose time is its first task's.
+/// How long a subthread has worked, or worked in all. None for an ended one that works again,
+/// whose time is its first task's.
 pub(crate) fn state_time(state: SubthreadState, thread: &projects::Thread) -> Option<Duration> {
     let ended = thread
         .task
         .as_ref()
         .is_some_and(|task| task.outcome.is_some());
-    if state == SubthreadState::Queued || (ended && !state.has_ended()) {
+    if ended && !state.has_ended() {
         return None;
     }
     subthread_ran(thread, crate::clock::now())
@@ -232,9 +229,6 @@ impl RenderOnce for SubthreadMark {
         };
         let still = "icons/subthreads/ring.svg";
         let rings = match state {
-            SubthreadState::Queued => {
-                vec![ring("icons/subthreads/ring_dashed.svg", color.opacity(0.8))]
-            }
             SubthreadState::Working => vec![
                 ring(still, color.opacity(0.25)),
                 ring("icons/subthreads/ring_arc.svg", color).with_timed_transformation(
@@ -246,14 +240,14 @@ impl RenderOnce for SubthreadMark {
             SubthreadState::Done | SubthreadState::Stopped => Vec::new(),
         };
         let sign = match state {
-            SubthreadState::Queued | SubthreadState::Working => None,
+            SubthreadState::Working => None,
             SubthreadState::NeedsYou => Some("icons/subthreads/sign_needs_you.svg"),
             SubthreadState::Done => Some("icons/subthreads/sign_done.svg"),
             SubthreadState::Failed => Some("icons/subthreads/sign_failed.svg"),
             SubthreadState::Stopped => Some("icons/subthreads/sign_stopped.svg"),
         };
         let logo_size = if rings.is_empty() { 15_f32 } else { 12_f32 };
-        let is_faded = matches!(state, SubthreadState::Queued | SubthreadState::Stopped);
+        let is_faded = state == SubthreadState::Stopped;
         div()
             .debug_selector(move || format!("subthread-mark-{state:?}"))
             .relative()
@@ -312,15 +306,10 @@ pub(crate) fn render_state_words(
     time: Option<String>,
 ) -> impl IntoElement {
     let color = match state {
-        SubthreadState::Queued | SubthreadState::Stopped => Color::Muted,
+        SubthreadState::Stopped => Color::Muted,
         _ => state.color(),
     };
-    let time = time.filter(|_| {
-        !matches!(
-            state,
-            SubthreadState::NeedsYou | SubthreadState::Failed | SubthreadState::Queued
-        )
-    });
+    let time = time.filter(|_| !matches!(state, SubthreadState::NeedsYou | SubthreadState::Failed));
     h_flex()
         .debug_selector(move || format!("subthread-state-{state:?}"))
         .flex_none()

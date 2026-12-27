@@ -2636,8 +2636,7 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   one: "Lineage" over the parent (t3code's corner-up arrow, a one-line row), then this thread's
   own subthreads (not, inside a subthread, its siblings or its parent's other children) in groups
   (`render_subthread_groups`): Running, with how many need you and work, oldest start first so
-  rows don't jump; Queued, the ones waiting their turn in the order they'll start, labeled Next,
-  #2 and so on; and the ended ones folded under "Previous agents", with its count, how many
+  rows don't jump; and the ended ones folded under "Previous agents", with its count, how many
   failed, newest first, folded by default, six at first and twelve more a click. The agent's own
   subagents are among them, also once they end. A row is a 28 px line (`design/small-and-wide`,
   topic 41 B): the subthread's mark (see Subthreads), its title, a muted "Subagent" on an agent's
@@ -3172,7 +3171,8 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   `mcp__agentz__…`, "agentz/…", "(agentz MCP Server)", `agentz_…`), and get the agentZ mark and
   say what they did (`OwnTool::sentence`): "Started a subthread:" and its title (looked up by
   thread id, never another machine's), "Starting a subthread…" while running, the base form
-  when failed, and rows that made a subthread, thread or terminal end in "Open". A folded run
+  when failed ("Couldn't start 2 subthreads" when the subthread limit had room for none of a
+  `delegate_tasks`), and rows that made a subthread, thread or terminal end in "Open". A folded run
   counts them ("Started 3 subthreads"), first. Picked in `design/agentz-tools/`, a done row
   says what came of it after the sentence, dimmer (`OwnTool::result`: "3 agents", "2
   threads", "Done in 2m 14s", "Exit 0 · 14s", "Pasture on agentz/brave-otter", or +12 −1 for a
@@ -3685,8 +3685,8 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   so the waiting switch doesn't take the messages queued behind it until that steered
   message has gone and its turn has ended. A model and effort picked with the switch are
   kept in `next_agent` until then and merged into the new session's choices as it starts. A
-  subthread agentZ delegated can switch too (topic 9 A); an agent's own subagent, a queued
-  task and one running elsewhere can't. Between turns, picking another agent or account (of
+  subthread agentZ delegated can switch too (topic 9 A); an agent's own subagent and a
+  task running elsewhere can't. Between turns, picking another agent or account (of
   any agent) stops the thread's agent, keeping the conversation in its transcript, and starts
   the new one in the same thread and folder: in the session it had in the thread, if it was
   there before (`Thread::other_sessions`, each with how many entries it saw), or in a new one.
@@ -3704,7 +3704,7 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   same agent), from `ThreadState::handoffs`. Each finished turn records who answered it, with
   which model and effort, and how it ended (`TurnTime`), so the handoff names them. A
   subthread agentZ delegated can switch too; the agent's own subagents run on their parent's
-  agent, and a queued task or one running elsewhere has no agent here to switch.
+  agent, and a task running elsewhere has no agent here to switch.
 - **Forking** (`Request::{ForkThread, MergeBack}`, `Server::{fork_thread, merge_back}` in
   `server/workspace_requests.rs`, `agentz_protocol::thread::{fork_handoff, merge_handoff}`,
   `Thread::forked_from`, `agent_view/forks.rs`'s `render_fork_dividers`, `render_fork_source_pill`
@@ -5126,8 +5126,9 @@ for `t3_`.
   the task is over there, its outcome ends the stand-in, which the parent then hears of as of
   any task; a task whose thread there was deleted ends as Failed. `task_cancel` cancels it
   there, and `task_send` sends it more work there (`task_send_elsewhere`), which reopens the
-  stand-in until the task ends again. A stand-in counts toward its parent's subthread limit
-  but is never queued: its machine started it already. Any thread may delegate there as it may here. It works only while the app is open:
+  stand-in until the task ends again. A stand-in counts toward its parent's subthread limit,
+  and one over it isn't started there; the other machine's own limit doesn't count. Any thread
+  may delegate there as it may here. It works only while the app is open:
   without the app, the stand-in waits until the app relays again.
 
 ### Secret requests
@@ -5228,9 +5229,10 @@ of an owner-only file holding it, to read inside the command that needs it
 t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSubagentBar.tsx`).
 
 - A subthread is a thread with a `task` (`projects::Task`): parent, prompt, outcome. It
-  gets the task prompt only, and the parent's mode, never broader. `delegate_tasks` starts
-  up to 100 at once (each `task` with the shared `instructions` after it, its results in order,
-  a `clientRequestId` that's each one's with `#1`, `#2`, … after it). A subthread may
+  gets the task prompt only, and the parent's mode, never broader. `delegate_tasks` takes
+  up to 100 (each `task` with the shared `instructions` after it, its results in order,
+  a `clientRequestId` that's each one's with `#1`, `#2`, … after it) and starts the first of
+  them that the subthread limit has room for. A subthread may
   delegate tasks of its own only with `canDelegate` (`Task::can_delegate`, false by default;
   `capability_denied` otherwise).
 - **What agents are told** (`agentz_server::orchestration_instructions`, t3code's
@@ -5281,7 +5283,7 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   agent's efforts can change with it; it's checked against the target model's own list where
   the account learned it (`model_efforts`), failing then with `effort_unavailable`, and
   where not learned it's left for the session, which fails the launch rather than running
-  at another effort (`AgentThread::require_launch_effort`). A queued task keeps it in its `QueuedStart`.
+  at another effort (`AgentThread::require_launch_effort`).
   A task on another machine is sent the delegating thread's agent, since that machine has no
   calling thread to take it from.
 - **Ending the turn**: `delegate_task` and `delegate_tasks` return at once, with a `note`
@@ -5317,26 +5319,32 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   failure, the server stopping) is told again. One the parent reads with `task_status` while
   it waits, or whose task it sends more work, is dropped (`AgentThread::forget_task_notice`),
   so it doesn't cost the parent a turn.
-- **The subthread limit** (`start_task_here`, `start_queued_tasks`, `at_subthread_limit`,
-  `running_tasks`): a parent runs as many tasks at once as the setting allows (Subthreads at
-  once, 4 by default, or every one at once with No limit); more wait their turn
-  (`Task::queued`, with the model and mode to start with: `QueuedStart`), with status
-  `queued` and work state `waiting_to_start`, and start oldest first after every batch as
-  others end or the limit rises, noting when (`Task::started_at`). Queued tasks stay queued across a
-  restart; one cancelled never starts, and those of a parent that ended are cancelled with it.
+- **The subthread limit** (`server/subthread_limit.rs`, `over_subthread_limit` in
+  `tools/delegation.rs`): a parent runs as many tasks at once as the setting allows (Subthreads
+  at once, 4 by default, or No limit). One more isn't started, and nothing waits for a free
+  place (the user's request of December 26, 2026): `delegate_task` fails at once with
+  `subthread_limit_reached`, which names the limit and each task running with its id and title,
+  so the agent waits for one to end, stops one or goes on without it. `delegate_tasks` starts
+  the first that fit, in order, and gives each of the others the error in its place, only the
+  first of them naming what runs. A retry with the same `clientRequestId` starts those left, as
+  far as there's room, and finds the rest. A task takes its place (`place_under_limit`,
+  `StartingTask`) before its worktree is made or another machine is asked, so calls made
+  together don't pass the limit between them, and nothing is made for one that isn't started.
+  An ended task that `task_send` runs again isn't held to the limit, but counts toward it.
+  A task that an older server's `state.json` still has waiting ends as Cancelled when it's
+  loaded (`task::never_started`), and its parent is told.
 - **More work** (`task_send`, picked in `design/subthreads-machines/`): the parent sends a
   task more work as a message from it, steered directly into a running turn when its agent
   supports steering (`AgentThread::steer_from`, `delivery: "steered"`, as `agentz_thread_send`
-  in `auto` mode also does), otherwise queued behind the running turn (or, for a queued task,
-  behind its prompt), or starting one. An ended task runs again (`reopen_task`): its outcome
+  in `auto` mode also does), otherwise queued behind the running turn, or starting one. An ended task runs again (`reopen_task`): its outcome
   and changes are cleared, and its parent is told again once it ends. `agentz_thread_send`
   refuses subthreads and points to `task_send`. With `agentId`, `account`, `model`,
   `sidekick` or `effort`, `task_send` first switches the task as the user's model picker does
   (`switch_task` in `tools/tasks.rs`, resolved as `delegate_task`'s `launch_spec`, then
   `Server::switch_agent`): it goes on in the same thread and folder, its message going to the
   new agent with what that agent hasn't seen; a running task switches once its turn ends, and
-  a queued one or one on another machine is refused (the user's request of December 14, 2026,
-  to move running builds from Devin to Claude).
+  one on another machine is refused (the user's request of December 14, 2026, to move running
+  builds from Devin to Claude).
 - **Ended tasks at work again** (`sync_followed_subthreads`): a task the user messaged after
   it ended keeps its first result but is followed again while its thread works, and its mark
   and word say it works.
@@ -5371,8 +5379,8 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   result the agent went on to.
 - **How one stands** (`subthread_state.rs`; `design/small-and-wide`, topic 11 A): one mark
   everywhere, the conversation, the agent panel's list, the tabs, the breadcrumbs
-  and Workspace mode's panes and sidebar (`SubthreadMark`): a ring turns round the agent's logo while the subthread works and is
-  dashed while it's queued; when it needs the user or has ended, a small sign sits at the
+  and Workspace mode's panes and sidebar (`SubthreadMark`): a ring turns round the agent's logo while the subthread works;
+  when it needs the user or has ended, a small sign sits at the
   corner (!, ✓, × or a square), and only needing the user and failing keep a colored ring.
   `SubthreadState::of` decides it: needing the user is a permission, a question or a secret of
   its own. A failed one's word says what went wrong (Failed turns). The ring is a timed transformation, so it turns with no render, and one out of view
@@ -5413,7 +5421,7 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   agent's own subagent is read-only and shows t3code's `ReadOnlyComposerBar` in the composer's
   place (`render_read_only_bar` in `agent_view/subthreads.rs`; topic 10 A): a lock icon, "<agent>
   runs this subagent itself, so it takes no messages. Message its parent instead." and Open
-  Parent. A queued task and one running on another machine stay bar-less without a composer.
+  Parent. A task running on another machine stays bar-less without a composer.
   Ctrl-− (Zed's Go Back, on macOS too) runs `agent::OpenParentThread` anywhere in the subthread or
   subchat, which the command palette lists there, and the parent's crumb shows it in its tooltip.
 - **On another machine** (`Machines::working_thread`, `Machines::root_thread`): a task
@@ -5427,7 +5435,7 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   `design/small-and-wide`, topics 38 A and 40 A): the subthreads that calls one after another
   started (`delegation_batch`), agentZ's (`ToolCallKind::delegated_subthreads`) and the agent's
   own subagents alike, kept by entry in `delegated_subthreads`, share one card in place of the
-  calls' rows: "3 subthreads", with how many need you, work, wait and ended each way, then a
+  calls' rows: "3 subthreads", with how many need you, work and ended each way, then a
   36 px line each in the order they started, for good. A line has the mark, the title (its
   model and branch in the tooltip), "Subagent" on an agent's own, what it does now (its latest
   step or words; `sync_subagent_threads` follows those at work) or its result's first line, the
@@ -5443,14 +5451,13 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   does. Finished runs don't fold the card.
 - **Stop with subthreads at work** (`AgentView::stop_turn`, `ConfirmRequest::stop_thread`;
   picked in `design/planned-ui/`, topic 6 A): Stop in the composer, Escape there and the
-  command palette's Stop Generation, while the turn runs and subthreads it delegated run or
-  wait, ask first in the app's confirm dialog: "Stop “<title>”?", "Its turn stops now.", and
-  a box, ticked, "Also stop its 6 subthreads (4 running, 2 queued)" (`ConfirmCheck`); Cancel
+  command palette's Stop Generation, while the turn runs and subthreads it delegated run, ask
+  first in the app's confirm dialog: "Stop “<title>”?", "Its turn stops now.", and
+  a box, ticked, "Also stop its 4 subthreads" (`ConfirmCheck`); Cancel
   or Stop. Ticked, the server stops the turn and every task it delegated that hasn't ended
   (`Request::CancelWithSubthreads`, `Server::cancel_subthreads`, as t3code's Stop on a parent
-  stops its subagents, `cascadeTerminalizeRunOwnedSubagents`): the running ones stop, the
-  queued ones never start, each Cancelled, "Stopped with the thread that delegated it.", and
-  the parent isn't told. Unticked, only the turn stops (`Request::Cancel`). Without
+  stops its subagents, `cascadeTerminalizeRunOwnedSubagents`), each Cancelled, "Stopped with
+  the thread that delegated it.", and the parent isn't told. Unticked, only the turn stops (`Request::Cancel`). Without
   subthreads at work, Stop doesn't ask. The agent's own subagents stop with its turn and
   aren't counted.
 - **The results** (`render_task_results`, `agent_view/delegation.rs`; `design/small-and-wide`,
@@ -5464,7 +5471,7 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
 - **Working while they work** (`subthreads_at_work`, `render_thinking_row`;
   `design/subthreads-3` topic 1 B): once the parent's turn ends while subthreads it started
   still work, its conversation goes on ending with the thinking row, "Waiting on 3
-  subthreads" (queued ones count), until the last one ends. The composer
+  subthreads", until the last one ends. The composer
   keeps Send.
 
 ### Agents' own subagents

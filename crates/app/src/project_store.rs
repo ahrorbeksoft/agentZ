@@ -1177,10 +1177,8 @@ mod tests {
                     runs_on: None,
                     parent_machine: None,
                     stoppable: false,
-                    queued: None,
                     can_delegate: false,
                     changes: None,
-                    started_at: None,
                 },
                 None,
             )

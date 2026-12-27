@@ -1,6 +1,6 @@
-//! The thread's lineage, as t3code's: its parent, its subthreads in Running, Queued and
-//! Previous agents groups (`lineage_tree.rs`) and its subchats, each a row with a card beside
-//! it on hover.
+//! The thread's lineage, as t3code's: its parent, its subthreads in Running and Previous
+//! agents groups (`lineage_tree.rs`) and its subchats, each a row with a card beside it on
+//! hover.
 
 use agentz_protocol::{Request, Response};
 use gpui::{AnyElement, App, Context, anchored, deferred, px};
@@ -462,7 +462,7 @@ enum LineageKind {
 /// or its result's first line.
 pub(super) fn render_subthread_card(card: &SubthreadCard, cx: &App) -> AnyElement {
     let color = match card.state {
-        SubthreadState::Queued | SubthreadState::Stopped => Color::Muted,
+        SubthreadState::Stopped => Color::Muted,
         state => state.color(),
     };
     let icon = match card.state {
@@ -470,7 +470,6 @@ pub(super) fn render_subthread_card(card: &SubthreadCard, cx: &App) -> AnyElemen
         SubthreadState::Failed => IconName::XCircle,
         SubthreadState::Working => IconName::LoadCircle,
         SubthreadState::NeedsYou => IconName::Warning,
-        SubthreadState::Queued => IconName::Clock,
         SubthreadState::Stopped => IconName::Circle,
     };
     let mut rows = Vec::new();
@@ -560,7 +559,6 @@ pub(super) fn render_card_beside(card: AnyElement) -> AnyElement {
 pub(super) enum LineageGroup {
     Related,
     Running,
-    Queued,
     Previous,
     Chats,
 }
@@ -570,7 +568,6 @@ impl LineageGroup {
         match self {
             Self::Related => "inspector-related-more",
             Self::Running => "inspector-running-more",
-            Self::Queued => "inspector-queued-more",
             Self::Previous => "inspector-previous-more",
             Self::Chats => "inspector-chats-more",
         }

@@ -442,9 +442,11 @@ pub(crate) struct Server {
     generated_titles: HashSet<ThreadId>,
     /// Days of inactivity after which threads are archived ([`Self::archive_stale_threads`]).
     auto_archive_days: Option<u32>,
-    /// How many delegated tasks a thread runs at once ([`Self::start_queued_tasks`]); `None`
-    /// runs every one at once.
+    /// How many delegated tasks a thread runs at once ([`Self::place_under_limit`]); `None`
+    /// is no limit.
     subthread_limit: Option<u32>,
+    /// The tasks let start whose subthreads aren't there yet.
+    starting_tasks: subthread_limit::StartingTasks,
     /// The catalog tools that change without asking ([`Self::always_allows`]).
     always_allowed_tools: Vec<String>,
     /// Shared's model preferences for each agent, the app's.

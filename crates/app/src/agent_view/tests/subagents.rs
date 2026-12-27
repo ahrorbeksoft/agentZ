@@ -22,10 +22,8 @@ fn subagent_snapshot(running: bool) -> ProjectsSnapshot {
         runs_on: None,
         parent_machine: None,
         stoppable: false,
-        queued: None,
         can_delegate: false,
         changes: None,
-        started_at: None,
     });
     snapshot.threads.push(subagent);
     snapshot

@@ -321,6 +321,17 @@ async fn agents_work_on_other_machines_through_the_app() {
         .await;
     assert_eq!(status["status"], json!("waiting"));
     assert_eq!(status["threadStatus"], json!("waiting_for_approval"));
+    // It counts toward the limit, and one more isn't started there either.
+    caller.ok(Request::SetSubthreadLimit(Some(1))).await;
+    let code = caller
+        .tool_failure(
+            ToolCaller::Thread(orchestrator),
+            "delegate_task",
+            json!({"task": "hi", "machine": "devbox"}),
+        )
+        .await;
+    assert_eq!(code, "subthread_limit_reached");
+    caller.ok(Request::SetSubthreadLimit(None)).await;
     let asking_there = ThreadId(
         status["runsOn"]["threadId"]
             .as_u64()

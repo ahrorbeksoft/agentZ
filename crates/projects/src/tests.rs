@@ -295,10 +295,8 @@ fn subthreads_belong_to_their_parent() {
         runs_on: None,
         parent_machine: None,
         stoppable: false,
-        queued: None,
         can_delegate: false,
         changes: None,
-        started_at: None,
     };
     let child = store.add_subthread(task(parent), None).expect("subthread");
     let grandchild = store.add_subthread(task(child), None).expect("subthread");
@@ -327,26 +325,16 @@ fn subthreads_belong_to_their_parent() {
     assert!(store.snapshot().secret_threads.is_empty());
 }
 
-/// A task saved while tasks had roles still loads, a queued one with its model and effort.
+/// A task saved while tasks had roles still loads.
 #[test]
 fn tasks_saved_with_roles_still_load() {
     let task: Task = serde_json::from_value(serde_json::json!({
         "parent": 1,
         "prompt": "Look into it",
         "role": "research",
-        "queued": {"model": ["model", "haiku"], "effort": ["effort", "high"]},
     }))
     .expect("an old task loads");
     assert_eq!(task.parent, ThreadId(1));
-    let queued = task.queued.expect("still queued");
-    assert_eq!(
-        queued.model,
-        Some(("model".to_string(), "haiku".to_string()))
-    );
-    assert_eq!(
-        queued.effort,
-        Some(("effort".to_string(), "high".to_string()))
-    );
 }
 
 /// An update carries only the threads that changed, and brings an older snapshot to the
@@ -566,10 +554,8 @@ fn threads_work_in_workspaces() {
                 runs_on: None,
                 parent_machine: None,
                 stoppable: false,
-                queued: None,
                 can_delegate: false,
                 changes: None,
-                started_at: None,
             },
             None,
         )
@@ -649,10 +635,8 @@ fn workspaces_threads_work_in_any_folder_until_moved_to_a_project() {
                 runs_on: None,
                 parent_machine: None,
                 stoppable: false,
-                queued: None,
                 can_delegate: false,
                 changes: None,
-                started_at: None,
             },
             None,
         )

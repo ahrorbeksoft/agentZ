@@ -895,8 +895,7 @@ impl AgentThread {
         self.request(Request::Cancel, cx)
     }
 
-    /// Stops the turn and every subthread the thread delegated that hasn't ended, the queued
-    /// ones included.
+    /// Stops the turn and every subthread the thread delegated that hasn't ended.
     pub fn cancel_with_subthreads(&mut self, cx: &mut Context<Self>) {
         self.request(Request::CancelWithSubthreads, cx)
     }

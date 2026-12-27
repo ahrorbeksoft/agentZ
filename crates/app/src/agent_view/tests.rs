@@ -543,10 +543,8 @@ fn subthreads_snapshot(running: &[u64]) -> ProjectsSnapshot {
             runs_on: None,
             parent_machine: None,
             stoppable: false,
-            queued: None,
             can_delegate: false,
             changes: None,
-            started_at: None,
         });
         snapshot.threads.push(subthread);
     }
@@ -631,10 +629,8 @@ fn delegated_snapshots() -> (ProjectsSnapshot, ProjectsSnapshot) {
         runs_on: None,
         parent_machine: Some("This Mac".into()),
         stoppable: false,
-        queued: None,
         can_delegate: false,
         changes: None,
-        started_at: None,
     });
     devbox.threads.push(working);
     (mac, devbox)

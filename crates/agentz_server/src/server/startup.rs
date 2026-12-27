@@ -285,6 +285,7 @@ impl Server {
             generated_titles: HashSet::default(),
             auto_archive_days,
             subthread_limit,
+            starting_tasks: Vec::new(),
             always_allowed_tools,
             model_preferences,
             acp_v2,

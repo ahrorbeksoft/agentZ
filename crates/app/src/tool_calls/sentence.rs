@@ -201,12 +201,19 @@ impl OwnTool {
                     .and_then(Value::as_array)
                     .cloned()
                     .unwrap_or_default();
+                let results = output
+                    .and_then(|output| output.get("tasks"))
+                    .and_then(Value::as_array);
+                // One the subthread limit had no room for has an error in its place.
+                let started_count = results.map_or(specs.len(), |tasks| {
+                    tasks
+                        .iter()
+                        .filter(|task| task.get("error").is_none())
+                        .count()
+                });
                 match specs.as_slice() {
                     [spec] => {
-                        let started = output
-                            .and_then(|output| output.get("tasks"))
-                            .and_then(Value::as_array)
-                            .and_then(|tasks| tasks.first());
+                        let started = results.and_then(|tasks| tasks.first());
                         let thread_id = started
                             .and_then(|task| {
                                 thread_id_in(task.get("childThreadId"))
@@ -217,7 +224,10 @@ impl OwnTool {
                             verbs(
                                 "Start a subthread:",
                                 "Starting a subthread:",
-                                "Started a subthread:",
+                                match started_count {
+                                    0 => "Couldn't start a subthread:",
+                                    _ => "Started a subthread:",
+                                },
                             ),
                             made(thread_id, spec, started, "task"),
                             thread_id,
@@ -229,7 +239,13 @@ impl OwnTool {
                             verbs(
                                 &format!("Start {count} subthreads"),
                                 &format!("Starting {count} subthreads"),
-                                &format!("Started {count} subthreads"),
+                                &match started_count {
+                                    0 => format!("Couldn't start {count} subthreads"),
+                                    started if started < count => {
+                                        format!("Started {started} of {count} subthreads")
+                                    }
+                                    _ => format!("Started {count} subthreads"),
+                                },
                             ),
                             None,
                             None,

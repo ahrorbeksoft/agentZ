@@ -51,17 +51,14 @@ fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// How long a subthread has worked, or worked in all once it ended, from when it started (after
-/// its wait in the queue).
+/// How long a subthread has worked, or worked in all once it ended, from when it started.
 pub(crate) fn subthread_ran(thread: &projects::Thread, now: SystemTime) -> Option<Duration> {
     let task = thread.task.as_ref()?;
     let until = task
         .outcome
         .as_ref()
         .map_or(now, |outcome| outcome.ended_at);
-    let ran = until
-        .duration_since(task.started_at(thread.created_at)?)
-        .ok()?;
+    let ran = until.duration_since(thread.created_at?).ok()?;
     Some(ran.max(Duration::from_secs(1)))
 }
 

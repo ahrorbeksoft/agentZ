@@ -62,7 +62,6 @@ Tests that caught a real mistake in agentZ's own code between November 25 and De
 | --- | --- | --- |
 | `an_image_opens_whole_in_the_viewer` | `src/agent_view/tests/composer_images.rs` | Likely: Opening folded tool output didn't redraw the window. |
 | `scrolling_over_a_tool_calls_output_scrolls_only_the_output` | `src/agent_view/tests/conversation.rs` | Opening a fold at the end of a thread pushed the clicked line up. |
-| `a_card_of_many_subthreads_keeps_its_start_order` | `src/agent_view/tests/delegation.rs` | Likely: A queued subthread offered a Stop button though it had nothing to stop. |
 | `clean_up_replaces_the_words_and_undo_brings_them_back` | `src/agent_view/tests/dictation.rs` | Skipping or escaping dictation clean-up updated the composer from inside itself and crashed. |
 | `a_file_chip_shows_its_folder_and_opens_it` | `src/agent_view/tests/file_chips.rs` | A file chip's folder tip stayed on screen after clicking the link. |
 | `a_subchats_breadcrumb_goes_back_to_its_parent` | `src/agent_view/tests/header_and_panel.rs` | The slash in a subthread's breadcrumb sat off center between the titles. |

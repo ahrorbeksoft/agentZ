@@ -6,7 +6,7 @@
 use super::*;
 
 /// Thread 2's subthreads: 10 running with a child 14, its child 15, its child 16 and its child
-/// 17, four levels down; 11 done; 18 waiting its turn; and 19, the agent's own subagent at work.
+/// 17, four levels down; 11 done; and 19, the agent's own subagent at work.
 fn family_snapshot() -> ProjectsSnapshot {
     let mut snapshot = subthreads_snapshot(&[10]);
     // The finished one's parent still works, so it starts at Previous agents' top level.
@@ -24,20 +24,18 @@ fn family_snapshot() -> ProjectsSnapshot {
         .find(|thread| thread.id == ThreadId(10))
         .cloned()
         .expect("subthread 10");
-    for (id, parent, queued, own) in [
-        (14, 10, false, false),
-        (15, 14, false, false),
-        (16, 15, false, false),
-        (17, 16, false, false),
-        (18, 2, true, false),
-        (19, 2, false, true),
+    for (id, parent, own) in [
+        (14, 10, false),
+        (15, 14, false),
+        (16, 15, false),
+        (17, 16, false),
+        (19, 2, true),
     ] {
         let mut copy = running.clone();
         copy.id = ThreadId(id);
         copy.title = format!("Task {id}");
         if let Some(task) = copy.task.as_mut() {
             task.parent = ThreadId(parent);
-            task.queued = queued.then(projects::QueuedStart::default);
             task.agent_session = own.then(|| "its-agents-session".to_string());
         }
         snapshot.threads.push(copy);
@@ -59,9 +57,9 @@ fn row_tops(ids: &[u64], cx: &mut VisualTestContext) -> Vec<gpui::Pixels> {
         .collect()
 }
 
-/// The subthreads at work are Running, the ones waiting their turn Queued with their places,
-/// and the ended fold under Previous agents, the agent's own subagents too. One line each;
-/// within a group each child is under its parent, up to three levels in.
+/// The subthreads at work are Running, and the ended fold under Previous agents, the agent's
+/// own subagents too. One line each; within a group each child is under its parent, up to three
+/// levels in.
 #[gpui::test]
 fn the_panel_groups_running_and_ended_subthreads(cx: &mut TestAppContext) {
     let (view, cx) = open_parent(family_snapshot(), cx);
@@ -77,8 +75,6 @@ fn the_panel_groups_running_and_ended_subthreads(cx: &mut TestAppContext) {
         top("inspector-heading-Running", cx),
         tops[0],
         tops[5],
-        top("inspector-heading-Queued", cx),
-        top("inspector-subthread-18", cx),
         top("inspector-previous", cx),
     ];
     assert!(order.is_sorted(), "{order:?}");
@@ -95,9 +91,7 @@ fn the_panel_groups_running_and_ended_subthreads(cx: &mut TestAppContext) {
     assert!(lefts.windows(2).all(|pair| pair[0] < pair[1]), "{lefts:?}");
     // Deeper than three levels, it indents no further.
     assert_eq!(left(17, cx), left(16, cx));
-    for selector in ["inspector-trailing-18-Next", "inspector-subagent-19"] {
-        assert!(cx.debug_bounds(selector).is_some(), "{selector} is shown");
-    }
+    assert!(cx.debug_bounds("inspector-subagent-19").is_some());
     assert!(cx.debug_bounds("inspector-subagent-10").is_none());
 
     // Previous agents is folded until it's opened; there an ended child of a running parent
@@ -145,10 +139,9 @@ fn the_panel_groups_running_and_ended_subthreads(cx: &mut TestAppContext) {
     assert_eq!(row_tops(&running[..4], cx), tops[..4]);
 }
 
-/// Running keeps the order the subthreads started, oldest first; Queued follows it in the
-/// order they'll start, each with its place.
+/// Running keeps the order the subthreads started, oldest first.
 #[gpui::test]
-fn running_is_in_start_order_before_the_queued(cx: &mut TestAppContext) {
+fn running_is_in_start_order(cx: &mut TestAppContext) {
     let now = crate::clock::now();
     let minutes_ago = |minutes: u64| now - Duration::from_secs(minutes * 60);
     let mut snapshot = subthreads_snapshot(&[10]);
@@ -163,31 +156,17 @@ fn running_is_in_start_order_before_the_queued(cx: &mut TestAppContext) {
         .find(|thread| thread.id == ThreadId(10))
         .cloned()
         .expect("subthread 10");
-    // 14 was delegated first; 15 before 10 too, but it waited its turn and started 2
-    // minutes ago; 16 and 17 wait theirs.
-    for (id, created, started, queued) in [
-        (14, 20, None, false),
-        (15, 30, Some(2), false),
-        (16, 1, None, true),
-        (17, 1, None, true),
-    ] {
+    for (id, created) in [(14, 20), (15, 2)] {
         let mut copy = running.clone();
         copy.id = ThreadId(id);
         copy.created_at = Some(minutes_ago(created));
-        if let Some(task) = copy.task.as_mut() {
-            task.started_at = started.map(minutes_ago);
-            task.queued = queued.then(projects::QueuedStart::default);
-        }
         snapshot.threads.push(copy);
     }
     let (_view, cx) = open_parent(snapshot, cx);
     cx.simulate_resize(gpui::size(px(1440.), px(900.)));
     cx.run_until_parked();
-    let tops = row_tops(&[14, 10, 15, 16, 17], cx);
+    let tops = row_tops(&[14, 10, 15], cx);
     assert!(tops.is_sorted(), "{tops:?}");
-    for selector in ["inspector-trailing-16-Next", "inspector-trailing-17-#2"] {
-        assert!(cx.debug_bounds(selector).is_some(), "{selector} is shown");
-    }
 }
 
 /// A row's Stop takes the time's place with the pointer on it, and the row stays as it is.
@@ -279,7 +258,6 @@ fn a_subthreads_lineage_shows_only_its_own_subthreads(cx: &mut TestAppContext) {
         "inspector-subthread-11",
         "inspector-subthread-14",
         "inspector-subthread-15",
-        "inspector-subthread-18",
         "inspector-subthread-19",
     ] {
         assert!(cx.debug_bounds(selector).is_none(), "{selector} is hidden");

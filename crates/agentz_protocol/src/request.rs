@@ -375,7 +375,7 @@ pub enum Request {
     },
     Cancel(ConnectionId),
     /// Stops the thread's turn, as [`Request::Cancel`] does, and every subthread it delegated
-    /// that hasn't ended: the running ones stop and the queued ones never start.
+    /// that hasn't ended.
     CancelWithSubthreads(ConnectionId),
     /// Adds a message to the thread's queue ([`thread::ThreadState::queued_messages`]), which
     /// the server keeps and sends one at a time whenever the agent is free, as Zed's queue does.
@@ -992,9 +992,9 @@ pub enum Request {
     /// archives none. The app's setting, given to each server as it connects and as it
     /// changes. The server keeps it, so threads archive while the app is closed.
     SetAutoArchive(Option<u32>),
-    /// How many delegated tasks each thread runs at once; more wait their turn. `None` is no
-    /// limit: every task starts at once. The app's setting, given to each server as it
-    /// connects and as it changes.
+    /// How many delegated tasks each thread runs at once; an agent delegating one more gets an
+    /// error that says what runs. `None` is no limit. The app's setting, given to each server as
+    /// it connects and as it changes.
     SetSubthreadLimit(Option<u32>),
     /// The catalog tools that change without asking on this machine, from
     /// [`crate::setup::ASKING_TOOLS`]; a card's Always Allow adds one.

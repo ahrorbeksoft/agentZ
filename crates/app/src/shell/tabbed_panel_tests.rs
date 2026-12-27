@@ -136,10 +136,8 @@ fn a_subthreads_tab_has_its_mark(cx: &mut TestAppContext) {
                 runs_on: None,
                 parent_machine: None,
                 stoppable: false,
-                queued: None,
                 can_delegate: false,
                 changes: None,
-                started_at: None,
             });
             store.set_snapshot(snapshot, cx);
         });

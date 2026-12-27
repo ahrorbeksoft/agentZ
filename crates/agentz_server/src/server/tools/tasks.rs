@@ -6,7 +6,7 @@ use std::time::SystemTime;
 use agentz_protocol::ConnectionId;
 use agentz_protocol::accounts::AccountChoice;
 use agentz_protocol::agents::AgentId;
-use projects::{ProjectStore, Task, TaskEnd, TaskOutcome, ThreadCreator, ThreadId};
+use projects::{ProjectStore, TaskEnd, TaskOutcome, ThreadCreator, ThreadId};
 use serde_json::{Value, json};
 use util::ResultExt as _;
 
@@ -53,12 +53,6 @@ impl Server {
             return self.task_send_elsewhere(task, arguments);
         }
         if switch {
-            if delegated.is_queued() {
-                return Err(failure(
-                    "thread_not_sendable",
-                    "The task hasn't started yet; switch it once it has.",
-                ));
-            }
             self.switch_task(caller, task, arguments)?;
         }
         let from = caller.creator();
@@ -69,19 +63,6 @@ impl Server {
             question: None,
             mcp_notice: false,
         };
-        // It goes after the task's own prompt, once the task starts.
-        if delegated.is_queued() {
-            self.follow_ups
-                .entry(task)
-                .or_default()
-                .push_back(follow_up);
-            return Ok(Step::Done(json!({
-                "taskId": task.0,
-                "delivery": "queued",
-                "status": "queued",
-                "note": END_TURN_NOTE,
-            })));
-        }
         self.start(task)?;
         match self.thread_status(task) {
             "failed" => {
@@ -320,7 +301,6 @@ impl Server {
                 });
                 // The parent asked, so it isn't told again.
                 task.delivered = true;
-                task.queued = None;
             });
             self.stop_requested(thread_id);
             self.follow_ups.remove(&thread_id);
@@ -477,16 +457,7 @@ impl Server {
         {
             return (outcome.end.as_str(), "result_available");
         }
-        if self
-            .projects
-            .thread(task)
-            .and_then(|thread| thread.task.as_ref())
-            .is_some_and(Task::is_queued)
-        {
-            return ("queued", "waiting_to_start");
-        }
         let status = match self.task_thread_status(task) {
-            "starting" => "queued",
             "waiting_for_approval" | "waiting_for_input" | "needs_login" => "waiting",
             _ => "running",
         };
@@ -531,13 +502,9 @@ pub(in crate::server) fn interrupt_unfinished_tasks(
     let unfinished: Vec<ThreadId> = projects
         .threads()
         .iter()
-        // Queued ones never started, so they start once there's room.
         .filter(|thread| {
             thread.task.as_ref().is_some_and(|task| {
-                task.outcome.is_none()
-                    && task.queued.is_none()
-                    && !task.is_agents_own()
-                    && task.runs_on.is_none()
+                task.outcome.is_none() && !task.is_agents_own() && task.runs_on.is_none()
             }) && !go_on(thread.id)
         })
         .map(|thread| thread.id)

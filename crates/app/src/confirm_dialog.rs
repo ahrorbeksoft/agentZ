@@ -150,24 +150,18 @@ impl ConfirmRequest {
         }
     }
 
-    /// Stop on a thread with subthreads running or queued (`design/planned-ui`, topic 6 A):
-    /// its turn stops, and with the box, ticked to start with, its subthreads too.
-    /// `on_confirm` is told whether the box was ticked.
+    /// Stop on a thread with `running` subthreads (`design/planned-ui`, topic 6 A): its turn
+    /// stops, and with the box, ticked to start with, its subthreads too. `on_confirm` is told
+    /// whether the box was ticked.
     pub fn stop_thread(
         title: &str,
         running: usize,
-        queued: usize,
         on_confirm: impl Fn(bool, &mut Window, &mut App) + 'static,
     ) -> Self {
-        let label = match running + queued {
+        let label = match running {
             1 => "Also stop its subthread".to_string(),
             count => format!("Also stop its {count} subthreads"),
         };
-        let counts: Vec<String> = [(running, "running"), (queued, "queued")]
-            .into_iter()
-            .filter(|(count, _)| *count > 0)
-            .map(|(count, state)| format!("{count} {state}"))
-            .collect();
         let ticked = Rc::new(Cell::new(true));
         Self {
             icon: IconName::Stop,
@@ -182,7 +176,7 @@ impl ConfirmRequest {
             cancel_label: "Cancel".into(),
             check: Some(ConfirmCheck {
                 label: label.into(),
-                detail: Some(format!("({})", counts.join(", ")).into()),
+                detail: None,
                 ticked,
             }),
         }
@@ -655,7 +649,7 @@ mod tests {
         let stopped = Rc::new(Cell::new(None));
         let request = {
             let stopped = stopped.clone();
-            ConfirmRequest::stop_thread("Speed up the checkout page", 4, 2, move |all, _, _| {
+            ConfirmRequest::stop_thread("Speed up the checkout page", 6, move |all, _, _| {
                 stopped.set(Some(all))
             })
         };
