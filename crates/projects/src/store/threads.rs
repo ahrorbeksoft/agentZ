@@ -342,7 +342,8 @@ impl ProjectStore {
         if until <= now {
             anyhow::bail!("the wake time has passed");
         }
-        if self.is_thread_or_subthread_blocked(id) || self.is_thread_awaiting_input(id) {
+        if self.is_thread_or_subthread_blocked(id) || self.is_thread_or_subthread_awaiting_input(id)
+        {
             anyhow::bail!("the thread is waiting for your answer, so it can't be snoozed");
         }
         let thread = self
@@ -403,7 +404,7 @@ impl ProjectStore {
         });
         finished_since
             || self.is_thread_or_subthread_blocked(id)
-            || self.is_thread_awaiting_input(id)
+            || self.is_thread_or_subthread_awaiting_input(id)
     }
 
     /// Unpins the thread, which goes back to where it was among the rest.

@@ -698,6 +698,7 @@ impl AgentView {
                 sync_elicitation_cards(&mut this.elicitation_cards, &thread, None, cx);
                 this.sync_setup_cards(cx);
                 this.sync_secret_cards(cx);
+                this.sync_asked_steps(cx);
                 this.schedule_find_rescan(cx);
                 cx.notify();
             }),

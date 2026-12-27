@@ -809,6 +809,21 @@ fn snoozed_threads_wake_on_time_or_once_they_need_the_user() {
     store.set_thread_awaiting_input(thread, true);
     assert!(!store.is_thread_snoozed(thread, now), "asks for input");
     store.set_thread_awaiting_input(thread, false);
+    let subchat = store.add_thread(project, "Why?", None).expect("subchat");
+    store.set_subchat(
+        subchat,
+        Subchat {
+            parent: thread,
+            entries: 1,
+        },
+    );
+    store.set_thread_awaiting_input(subchat, true);
+    assert!(
+        !store.is_thread_snoozed(thread, now),
+        "asks for a subchat's or subthread's"
+    );
+    assert!(store.snooze_thread(thread, now + 2 * hour).is_err());
+    store.set_thread_awaiting_input(subchat, false);
     store.set_thread_working(thread, true);
     assert!(
         store.is_thread_snoozed(thread, now),

@@ -183,6 +183,23 @@ fn a_subthreads_plan_is_read_and_approved_in_its_parent(cx: &mut TestAppContext)
     assert!(cx.debug_bounds("phone-approval-plan").is_some());
 }
 
+/// An edit's diff is in the phone's dock too: it isn't in the conversation under it.
+#[gpui::test]
+fn a_subthreads_edit_is_read_on_a_phone(cx: &mut TestAppContext) {
+    let (_, subthread, cx) = open_asking(true, cx);
+    let edit = work("edit-1", acp::ToolKind::Edit, Some("/tmp/demo/.env"));
+    ask_permission(&subthread, edit, "Edit .env", cx);
+    cx.simulate_window_resize(cx.window_handle(), gpui::size(px(390.), px(660.)));
+    cx.run_until_parked();
+    let dock = cx.debug_bounds("phone-dock").expect("the dock");
+    let diff = cx.debug_bounds("phone-approval-diff").expect("the diff");
+    let buttons = cx
+        .debug_bounds("phone-approval-buttons")
+        .expect("the choices");
+    assert!(diff.size.height > px(20.), "{diff:?}");
+    assert!(diff.bottom() <= buttons.top() && buttons.bottom() <= dock.bottom());
+}
+
 /// A subthread's question shows in its parent with no line of the subthread there (it was
 /// started by another subthread, say), and is answered to the subthread, on a phone in the dock.
 #[gpui::test]
@@ -269,4 +286,120 @@ fn a_subthreads_change_is_allowed_in_its_parent(cx: &mut TestAppContext) {
         id: 7,
         answer: SetupAnswer::Allow,
     }));
+}
+
+/// A subchat asks in the thread it was opened beside too: that one counts as waiting for the
+/// user, so what it waits for has to be there.
+#[gpui::test]
+fn a_subchats_permission_is_answered_in_its_parent(cx: &mut TestAppContext) {
+    let mut snapshot = subthreads_snapshot(&[]);
+    let mut subchat = thread(12, Some("side"));
+    subchat.title = "A tangent".into();
+    subchat.subchat = Some(projects::Subchat {
+        parent: ThreadId(2),
+        entries: 1,
+    });
+    snapshot.threads.push(subchat);
+    snapshot.blocked_threads = vec![ThreadId(12)];
+    let (view, cx) = open_parent(snapshot, cx);
+    let (store, client) = view.read_with(cx, |view, _| (view.store.clone(), view.client.clone()));
+    assert_eq!(
+        store.read_with(cx, |store, _| store.thread_status(ThreadId(2))),
+        Some(crate::project_store::ThreadStatus::PendingApproval)
+    );
+    let subchat = cx.update(|_, cx| AgentThread::shared(&client, ThreadId(12), cx));
+    let edit = work("edit-1", acp::ToolKind::Edit, Some("/tmp/demo/.env"));
+    ask_permission(&subchat, edit, "Edit .env", cx);
+    assert_in_view("subthread-permission-details-0", cx);
+}
+
+/// Thread 2 with the agent's own subagent 12, which waits for the permission to do `step`: one
+/// of thread 2's agent, or of its subthread 10's (`nested`). The agent that runs it asks.
+fn open_subagent_asking(
+    step: Entry,
+    nested: bool,
+    cx: &mut TestAppContext,
+) -> (Entity<AgentView>, &mut VisualTestContext) {
+    let runner = ThreadId(if nested { 10 } else { 2 });
+    let mut snapshot = subthreads_snapshot(if nested { &[10] } else { &[] });
+    let mut subagent = thread(12, None);
+    subagent.title = "Find where the login view is drawn".into();
+    subagent.task = snapshot
+        .threads
+        .iter()
+        .find_map(|thread| thread.task.clone())
+        .map(|task| projects::Task {
+            parent: runner,
+            agent_session: Some("subagent-session".into()),
+            outcome: None,
+            ..task
+        });
+    snapshot.threads.push(subagent);
+    snapshot.blocked_threads = vec![runner, ThreadId(12)];
+    let (view, cx) = open_parent(snapshot, cx);
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    let [runner, subagent] =
+        cx.update(|_, cx| [runner, ThreadId(12)].map(|id| AgentThread::shared(&client, id, cx)));
+    cx.run_until_parked();
+    let Entry::ToolCall(mut step) = step else {
+        panic!("a tool call");
+    };
+    step.status = acp::ToolCallStatus::Pending;
+    let card = acp::ToolCallId::new("subagent:subagent-session");
+    let request = PermissionRequest {
+        tool_call_id: step.id.clone(),
+        title: step.title.clone(),
+        options: run_tests_options(),
+        subagent_card: Some(card.clone()),
+    };
+    let mut call = ToolCall::new(
+        card,
+        "Find where the login view is drawn".into(),
+        acp::ToolKind::Other,
+        acp::ToolCallStatus::InProgress,
+    );
+    call.subthread = Some(ThreadId(12));
+    subagent.update(cx, |thread, cx| {
+        thread.set_entries_for_test(vec![Entry::ToolCall(step)], cx)
+    });
+    runner.update(cx, |thread, cx| {
+        let task = Entry::UserMessage("Look into it".into());
+        thread.set_entries_for_test(vec![task, Entry::ToolCall(call)], cx);
+        thread.set_permission_requests_for_test(vec![request], cx);
+    });
+    cx.run_until_parked();
+    (view, cx)
+}
+
+/// An agent's own subagent asks in the thread of the agent that runs it, for a step in its own:
+/// the card has that step, and opens the subagent.
+#[gpui::test]
+fn a_subagents_edit_is_read_before_its_answered(cx: &mut TestAppContext) {
+    assert_subagents_edit_is_read(false, cx);
+}
+
+/// So does one of a subthread's agent.
+#[gpui::test]
+fn a_subthreads_subagents_edit_is_read_before_its_answered(cx: &mut TestAppContext) {
+    assert_subagents_edit_is_read(true, cx);
+}
+
+fn assert_subagents_edit_is_read(nested: bool, cx: &mut TestAppContext) {
+    let edit = work("edit-1", acp::ToolKind::Edit, Some("/tmp/demo/.env"));
+    let (view, cx) = open_subagent_asking(edit, nested, cx);
+    assert_in_view("subthread-permission-details-0", cx);
+    let opened = opened_in_panel(&view, cx);
+    click("subthread-permission-header-0", cx);
+    assert_eq!(*opened.borrow(), vec![ThreadId(12)]);
+}
+
+/// The plan a subagent asks to approve is read in the card too.
+#[gpui::test]
+fn a_subagents_plan_is_read_before_its_approved(cx: &mut TestAppContext) {
+    let mut plan = work("plan-1", acp::ToolKind::SwitchMode, None);
+    if let Entry::ToolCall(tool_call) = &mut plan {
+        tool_call.text = vec!["## Port the icon picker\n\n1. Copy it.\n2. Wire it.".into()];
+    }
+    let (_, cx) = open_subagent_asking(plan, false, cx);
+    assert_in_view("subthread-permission-details-0", cx);
 }

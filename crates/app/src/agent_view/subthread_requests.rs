@@ -1,8 +1,10 @@
-//! What this thread's subthreads, at any depth, need from the user, asked and answered at the
-//! conversation's end as the thread's own requests are: a permission or a plan to approve, a
-//! question or a form, a change to agentZ to allow, and a secret. One of the agent's own
-//! subagents asks for permission in the thread whose agent runs it, so its request shows
-//! beside them. The subthread's line in its card says what it waits for (`subthread_card.rs`).
+//! What this thread's subthreads and subchats, at any depth, need from the user, asked and
+//! answered at the conversation's end as the thread's own requests are: a permission or a plan
+//! to approve, a question or a form, a change to agentZ to allow, and a secret. One of an
+//! agent's own subagents asks for permission in the thread whose agent runs it, for a step in
+//! its own. The subthread's line in its card says what it waits for (`subthread_card.rs`).
+
+use std::path::PathBuf;
 
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::thread::{Entry, PermissionRequest, ToolCall};
@@ -15,7 +17,6 @@ use crate::elicitation_card::{ElicitationCard, sync_elicitation_cards};
 use crate::secret_card::{SecretCard, sync_secret_cards};
 use crate::setup_card::{SetupCardView, sync_setup_cards};
 use crate::subthread_rows::wants_other_place;
-use crate::subthread_state::SubthreadState;
 use crate::thread_entity::AgentThread;
 use crate::tool_calls::{ToolCallKind, commands};
 
@@ -24,8 +25,8 @@ use super::subthread_card::{render_line, wanted_line};
 use super::tool_call::is_plan;
 use super::{AgentView, with_scrollbar};
 
-/// A subthread that waits for the user, followed where it works: a task delegated to another
-/// machine asks there.
+/// A subthread or subchat that waits for the user, followed where it works: a task delegated
+/// to another machine asks there.
 pub(super) struct AskingSubthread {
     thread: Entity<AgentThread>,
     questions: Vec<Entity<ElicitationCard>>,
@@ -59,16 +60,14 @@ impl AskingSubthread {
 }
 
 /// A permission one of the subthreads waits for.
-struct AskedPermission {
+pub(super) struct AskedPermission {
     /// The subthread that asks, which this machine may not know for an agent's own subagent.
     subthread: Option<ThreadId>,
-    asker: SharedString,
-    /// The thread the request is answered in: the subthread's own, or for one of its agent's
-    /// subagents this one.
+    pub(super) asker: SharedString,
+    /// The thread the request is answered in: the subthread's own, or for an agent's own
+    /// subagent the one whose agent runs it.
     thread: Entity<AgentThread>,
     request: PermissionRequest,
-    /// The step it's for, once here whole.
-    tool_call: Option<ToolCall>,
 }
 
 /// The step `request` is for, by its entry.
@@ -102,11 +101,9 @@ impl AgentView {
             .thread_and_subthreads(self.thread_id)
             .into_iter()
             .skip(1)
+            // As the thread's own status counts them ([`ProjectStore::thread_status`]).
             .filter(|thread_id| {
-                store
-                    .thread(*thread_id)
-                    .and_then(|thread| SubthreadState::of(store, thread))
-                    == Some(SubthreadState::NeedsYou)
+                store.is_thread_blocked(*thread_id) || store.is_thread_awaiting_input(*thread_id)
             })
             .collect();
         let followed = self.asking_subthreads.len();
@@ -124,6 +121,7 @@ impl AgentView {
                 let thread = AgentThread::shared(&client, working_thread, cx);
                 let subscription = cx.observe(&thread, move |this, _, cx| {
                     this.sync_asking_subthread(thread_id, cx);
+                    this.sync_asked_steps(cx);
                     cx.notify();
                 });
                 self.asking_subthreads.insert(
@@ -141,16 +139,11 @@ impl AgentView {
             // Its title may have changed.
             self.sync_asking_subthread(thread_id, cx);
         }
+        self.sync_asked_steps(cx);
     }
 
     fn sync_asking_subthread(&mut self, thread_id: ThreadId, cx: &mut Context<Self>) {
-        let asker: SharedString = self
-            .store
-            .read(cx)
-            .thread(thread_id)
-            .map(|thread| thread.title.clone())
-            .unwrap_or_default()
-            .into();
+        let asker = self.subthread_title(thread_id, cx);
         let Some(asking) = self.asking_subthreads.get_mut(&thread_id) else {
             return;
         };
@@ -158,25 +151,39 @@ impl AgentView {
         sync_elicitation_cards(&mut asking.questions, &thread, Some(asker.clone()), cx);
         sync_setup_cards(&mut asking.setup_cards, &thread, Some(asker.clone()), cx);
         sync_secret_cards(&mut asking.secret_cards, &thread, Some(asker), cx);
+        self.remeasure_tail();
+    }
 
-        let mut plans: Vec<(acp::ToolCallId, String)> = Vec::new();
-        let mut cut_short: Vec<usize> = Vec::new();
-        let read = thread.read(cx);
-        for request in &read.state.permission_requests {
-            let Some((entry, tool_call)) = requested_call(read, request) else {
+    /// Keeps the plans the subthreads ask to approve as markdown, and fetches the steps they
+    /// ask for that were sent cut short.
+    pub(super) fn sync_asked_steps(&mut self, cx: &mut Context<Self>) {
+        let mut plans: Vec<(ThreadId, acp::ToolCallId, String)> = Vec::new();
+        let mut cut_short: Vec<(Entity<AgentThread>, usize)> = Vec::new();
+        for asked in self.asked_permissions(cx) {
+            let Some((thread, entry, tool_call)) = self.asked_step(&asked, cx) else {
                 continue;
             };
-            if is_plan(tool_call) {
-                plans.push((tool_call.id.clone(), tool_call.text.join("\n\n")));
+            if let Some(subthread) = asked.subthread
+                && is_plan(tool_call)
+            {
+                let text = tool_call.text.join("\n\n");
+                plans.push((subthread, tool_call.id.clone(), text));
             }
-            if is_cut_short(read, entry) {
-                cut_short.push(entry);
+            if is_cut_short(thread.read(cx), entry) {
+                cut_short.push((thread.clone(), entry));
             }
         }
-        asking
-            .plans
-            .retain(|(kept, ..)| plans.iter().any(|(id, _)| id == kept));
-        for (id, text) in plans {
+        for (thread_id, asking) in &mut self.asking_subthreads {
+            asking.plans.retain(|(kept, ..)| {
+                plans
+                    .iter()
+                    .any(|(subthread, id, _)| subthread == thread_id && id == kept)
+            });
+        }
+        for (subthread, id, text) in plans {
+            let Some(asking) = self.asking_subthreads.get_mut(&subthread) else {
+                continue;
+            };
             match asking.plans.iter().find(|(kept, ..)| *kept == id) {
                 Some((_, markdown, _)) => markdown.update(cx, |markdown, cx| {
                     if markdown.source().as_ref() != text {
@@ -194,70 +201,105 @@ impl AgentView {
                 }
             }
         }
-        if !cut_short.is_empty() {
-            thread.update(cx, |thread, cx| thread.fetch_bodies(cut_short, cx));
+        for (thread, entry) in cut_short {
+            thread.update(cx, |thread, cx| thread.fetch_bodies([entry], cx));
         }
-        self.remeasure_tail();
+    }
+
+    fn subthread_title(&self, thread_id: ThreadId, cx: &App) -> SharedString {
+        self.store
+            .read(cx)
+            .thread(thread_id)
+            .map(|thread| thread.title.clone())
+            .unwrap_or_default()
+            .into()
     }
 
     /// The permissions the subthreads wait for: this thread's agent's own subagents', in the
     /// order they asked, then the others' in their order.
     fn asked_permissions(&self, cx: &App) -> Vec<AskedPermission> {
-        let own_thread = self.thread.read(cx);
-        // A step of an agent's own subagent is in its thread, not in the one that asks.
-        let subagent_step = |subthread: Option<ThreadId>, request: &PermissionRequest| {
-            let steps = self.asking_subthreads.get(&subthread?)?.thread.read(cx);
-            let (entry, tool_call) = requested_call(steps, request)?;
-            (!is_cut_short(steps, entry)).then(|| tool_call.clone())
-        };
-        let own = own_thread
-            .state
-            .permission_requests
+        let others = self
+            .asking_subthreads
             .iter()
-            .filter_map(|request| {
-                let card = request.subagent_card.as_ref()?;
-                let call = own_thread.entries().iter().find_map(|entry| match entry {
-                    Entry::ToolCall(tool_call) if &tool_call.id == card => Some(tool_call),
-                    _ => None,
-                })?;
+            .map(|(thread_id, asking)| (&asking.thread, Some(*thread_id)));
+        std::iter::once((&self.thread, None))
+            .chain(others)
+            .flat_map(|(thread, subthread)| {
+                let requests = &thread.read(cx).state.permission_requests;
+                requests.iter().filter_map(move |request| {
+                    self.asked_permission(thread, subthread, request, cx)
+                })
+            })
+            .collect()
+    }
+
+    /// `request`, which waits in `thread`: this one, which asks here only for its agent's own
+    /// subagents, or `subthread`'s.
+    fn asked_permission(
+        &self,
+        thread: &Entity<AgentThread>,
+        subthread: Option<ThreadId>,
+        request: &PermissionRequest,
+        cx: &App,
+    ) -> Option<AskedPermission> {
+        let read = thread.read(cx);
+        let subagent = request.subagent_card.as_ref().and_then(|card| {
+            read.entries().iter().find_map(|entry| match entry {
+                Entry::ToolCall(tool_call) if &tool_call.id == card => Some(tool_call),
+                _ => None,
+            })
+        });
+        let (subthread, asker) = match subagent {
+            Some(call) => {
                 let asker = match ToolCallKind::of(call) {
                     ToolCallKind::Subagent(subagent) => subagent.description,
                     _ => call.title.clone(),
                 };
-                Some(AskedPermission {
-                    subthread: call.subthread,
-                    asker: asker.into(),
-                    thread: self.thread.clone(),
-                    tool_call: subagent_step(call.subthread, request),
-                    request: request.clone(),
-                })
-            });
-        let others = self
-            .asking_subthreads
-            .iter()
-            .flat_map(|(thread_id, asking)| {
-                let thread = asking.thread.read(cx);
-                let asker: SharedString = self
-                    .store
-                    .read(cx)
-                    .thread(*thread_id)
-                    .map(|thread| thread.title.clone())
-                    .unwrap_or_default()
-                    .into();
-                thread.state.permission_requests.iter().map(move |request| {
-                    let tool_call = requested_call(thread, request)
-                        .filter(|(entry, _)| !is_cut_short(thread, *entry))
-                        .map(|(_, tool_call)| tool_call.clone());
-                    AskedPermission {
-                        subthread: Some(*thread_id),
-                        asker: asker.clone(),
-                        thread: asking.thread.clone(),
-                        request: request.clone(),
-                        tool_call,
-                    }
-                })
-            });
-        own.chain(others).collect()
+                // Another machine's own ids mean nothing here.
+                let own = call.subthread.filter(|_| read.client() == &self.client);
+                (own.or(subthread), asker.into())
+            }
+            None => (subthread, self.subthread_title(subthread?, cx)),
+        };
+        Some(AskedPermission {
+            subthread,
+            asker,
+            thread: thread.clone(),
+            request: request.clone(),
+        })
+    }
+
+    /// The permission that waits in `thread` for `tool_call_id`, if a subthread asks for it.
+    pub(super) fn asked_permission_for(
+        &self,
+        thread: &Entity<AgentThread>,
+        tool_call_id: &acp::ToolCallId,
+        cx: &App,
+    ) -> Option<AskedPermission> {
+        self.asked_permissions(cx)
+            .into_iter()
+            .find(|asked| asked.thread == *thread && asked.request.tool_call_id == *tool_call_id)
+    }
+
+    /// The step a permission is for, with the thread it's in and its entry there: the
+    /// subthread's own, a subagent's too, though its agent asks elsewhere.
+    fn asked_step<'a>(
+        &'a self,
+        asked: &'a AskedPermission,
+        cx: &'a App,
+    ) -> Option<(&'a Entity<AgentThread>, usize, &'a ToolCall)> {
+        let thread = match &asked.request.subagent_card {
+            Some(_) => &self.asking_subthreads.get(&asked.subthread?)?.thread,
+            None => &asked.thread,
+        };
+        let (entry, tool_call) = requested_call(thread.read(cx), &asked.request)?;
+        Some((thread, entry, tool_call))
+    }
+
+    /// The step a permission is for, once here whole.
+    pub(super) fn asked_tool_call(&self, asked: &AskedPermission, cx: &App) -> Option<ToolCall> {
+        let (thread, entry, tool_call) = self.asked_step(asked, cx)?;
+        (!is_cut_short(thread.read(cx), entry)).then(|| tool_call.clone())
     }
 
     /// Whether a subthread waits for the user here, for the waiting pill.
@@ -326,13 +368,15 @@ impl AgentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let details = self.render_permission_details(place, &asked, window, cx);
+        let tool_call = self.asked_tool_call(&asked, cx);
+        let details = tool_call.as_ref().and_then(|tool_call| {
+            self.render_permission_details(place, &asked, tool_call, window, cx)
+        });
         let AskedPermission {
             subthread,
             asker,
             thread,
             request,
-            tool_call,
         } = asked;
         let buttons = {
             let view = cx.entity().downgrade();
@@ -422,36 +466,17 @@ impl AgentView {
         &self,
         place: usize,
         asked: &AskedPermission,
+        tool_call: &ToolCall,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let tool_call = asked.tool_call.as_ref()?;
-        let folder = asked
-            .subthread
-            .and_then(|thread_id| self.store.read(cx).thread_folder(thread_id));
         let details: Vec<AnyElement> = if is_plan(tool_call) {
-            let plan = self.render_subthread_plan(asked.subthread?, &tool_call.id, window, cx)?;
+            let plan = self.render_asked_plan(asked, window, cx)?;
             vec![div().px(px(12.)).py(px(10.)).child(plan).into_any_element()]
         } else if !tool_call.diffs.is_empty() {
-            // Beyond the entries, whose own diffs have their places' ids.
-            let entry = self.thread.read(cx).entries().len() + place;
-            tool_call
-                .diffs
-                .iter()
-                .enumerate()
-                .map(|(part, diff)| {
-                    let with_header = tool_call.diffs.len() > 1;
-                    self.render_file_diff(
-                        diff,
-                        (entry, part),
-                        with_header,
-                        folder.as_deref(),
-                        window,
-                        cx,
-                    )
-                })
-                .collect()
+            self.render_asked_diffs(place, asked, tool_call, window, cx)
         } else {
+            let folder = self.asker_folder(asked, cx);
             let command = commands::command(tool_call, folder.as_deref())
                 .filter(|command| command.more_lines() > 0)?;
             vec![
@@ -483,20 +508,54 @@ impl AgentView {
         )
     }
 
-    /// The plan a subthread asks to approve, as markdown.
-    pub(super) fn render_subthread_plan(
+    /// The folder the subthread works in, which its files are named from.
+    fn asker_folder(&self, asked: &AskedPermission, cx: &App) -> Option<PathBuf> {
+        self.store.read(cx).thread_folder(asked.subthread?)
+    }
+
+    /// The diffs of the edit a subthread asks for.
+    pub(super) fn render_asked_diffs(
         &self,
-        subthread: ThreadId,
-        tool_call_id: &acp::ToolCallId,
+        place: usize,
+        asked: &AskedPermission,
+        tool_call: &ToolCall,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let folder = self.asker_folder(asked, cx);
+        // Beyond the entries, whose own diffs have their places' ids.
+        let entry = self.thread.read(cx).entries().len() + place;
+        let with_header = tool_call.diffs.len() > 1;
+        tool_call
+            .diffs
+            .iter()
+            .enumerate()
+            .map(|(part, diff)| {
+                self.render_file_diff(
+                    diff,
+                    (entry, part),
+                    with_header,
+                    folder.as_deref(),
+                    window,
+                    cx,
+                )
+            })
+            .collect()
+    }
+
+    /// The plan a subthread asks to approve, as markdown.
+    pub(super) fn render_asked_plan(
+        &self,
+        asked: &AskedPermission,
         window: &Window,
         cx: &App,
     ) -> Option<MarkdownElement> {
         let (_, plan, _) = self
             .asking_subthreads
-            .get(&subthread)?
+            .get(&asked.subthread?)?
             .plans
             .iter()
-            .find(|(id, ..)| id == tool_call_id)?;
+            .find(|(id, ..)| *id == asked.request.tool_call_id)?;
         Some(
             MarkdownElement::new(plan.clone(), prose_style(window, cx)).on_url_click(
                 |url, _, cx| {

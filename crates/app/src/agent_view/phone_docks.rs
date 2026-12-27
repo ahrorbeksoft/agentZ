@@ -8,15 +8,13 @@ use agentz_protocol::thread::ToolCall;
 use gpui::{AnyElement, Context, Entity, SharedString, Window, px};
 use ui::prelude::*;
 
-use agentz_protocol::thread::Entry;
-
 use crate::thread_entity::AgentThread;
 use crate::touch_controls::{touch_button, wrapping_touch_button};
 
 use super::format::one_line;
+use super::subthread_requests::requested_call;
 use super::tool_call::{command_text, is_plan};
 use super::{AgentView, MAX_CONTENT_WIDTH};
-use crate::tool_calls::ToolCallKind;
 
 impl AgentView {
     /// The dock over the composer's place: the approval card first, then every waiting
@@ -85,20 +83,15 @@ impl AgentView {
         &self,
         thread: &Entity<AgentThread>,
         tool_call_id: &acp::ToolCallId,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let request = thread.read(cx).permission_request(tool_call_id)?.clone();
-        let tool_call = thread
-            .read(cx)
-            .entries()
-            .iter()
-            .find_map(|entry| match entry {
-                Entry::ToolCall(tool_call) if &tool_call.id == tool_call_id => {
-                    Some(tool_call.clone())
-                }
-                _ => None,
-            });
+        let asked = self.asked_permission_for(thread, tool_call_id, cx);
+        let tool_call = match &asked {
+            Some(asked) => self.asked_tool_call(asked, cx),
+            None => requested_call(thread.read(cx), &request).map(|(_, call)| call.clone()),
+        };
         let title: SharedString = match &tool_call {
             Some(tool_call) if is_plan(tool_call) => "Approve this plan?".into(),
             Some(tool_call) => match tool_call.kind {
@@ -112,39 +105,17 @@ impl AgentView {
             None => "Allow this?".into(),
         };
 
-        let subthread = self
-            .asking_subthreads
-            .iter()
-            .find(|(_, asking)| asking.thread() == thread)
-            .map(|(thread_id, _)| *thread_id);
-        // Who asks: the agent's own subagent (its card's description) or a subthread (its
-        // title), each as the tail rows name them.
-        let asker: Option<String> = if let Some(card) = &request.subagent_card {
-            thread
-                .read(cx)
-                .entries()
-                .iter()
-                .find_map(|entry| match entry {
-                    Entry::ToolCall(tool_call) if &tool_call.id == card => {
-                        match ToolCallKind::of(tool_call) {
-                            ToolCallKind::Subagent(subagent) => Some(subagent.description),
-                            _ => Some(tool_call.title.clone()),
-                        }
-                    }
-                    _ => None,
-                })
-        } else {
-            subthread.and_then(|thread_id| {
-                self.store
-                    .read(cx)
-                    .thread(thread_id)
-                    .map(|thread| thread.title.clone())
-            })
-        };
-
-        // A subthread's plan is in its conversation, not in this one, so the card has it.
-        let plan = subthread
-            .and_then(|thread_id| self.render_subthread_plan(thread_id, tool_call_id, window, cx));
+        // What a subthread asks for is in its conversation, not in this one, so the card has it.
+        let (mut plan, mut diffs) = (None, Vec::new());
+        if let Some((asked, tool_call)) = asked.as_ref().zip(tool_call.as_ref()) {
+            if is_plan(tool_call) {
+                plan = self.render_asked_plan(asked, window, cx);
+            } else {
+                diffs = self.render_asked_diffs(0, asked, tool_call, window, cx);
+            }
+        }
+        // Who asks, when it isn't the thread's own agent.
+        let asker = asked.map(|asked| asked.asker);
         // The detail block: the command for a command, nothing for a plan (it's in the
         // conversation), else the request's own words.
         let detail: Option<String> = match &tool_call {
@@ -175,10 +146,11 @@ impl AgentView {
 
         let colors = cx.theme().colors();
         let warning = cx.theme().status().warning;
-        let (panel_background, detail_fill, text_muted) = (
+        let (panel_background, detail_fill, text_muted, border) = (
             colors.panel_background,
             colors.editor_background,
             colors.text_muted,
+            colors.border,
         );
         let buttons = self.render_phone_approval_buttons(
             thread,
@@ -257,6 +229,19 @@ impl AgentView {
                         .py(px(6.))
                         .child(plan)
                 }))
+                .when(!diffs.is_empty(), |card| {
+                    card.child(
+                        div()
+                            .id("phone-approval-diff")
+                            .debug_selector(|| "phone-approval-diff".into())
+                            .my(px(6.))
+                            .max_h(px(220.))
+                            .overflow_y_scroll()
+                            .border_y_1()
+                            .border_color(border)
+                            .children(diffs),
+                    )
+                })
                 .child(buttons)
                 .into_any_element(),
         )
