@@ -1,6 +1,8 @@
 //! Tests of a turn's work: its summary, folding under one line, the live row and thoughts,
 //! and runs opening to their steps.
 
+use agentz_protocol::thread::{BackgroundTask, BackgroundTaskKind};
+
 use super::*;
 
 /// t3code's summary of a work group: two kinds, commands and edits first, then the rest.
@@ -551,6 +553,76 @@ fn the_live_line_describes_a_command_and_its_row_shows_it(cx: &mut TestAppContex
     });
     assert_eq!(lines.0, "Run the app's tests");
     assert_eq!(lines.1, "Running cargo test -p app");
+}
+
+/// Calls sent together all show as running, though Claude loads tools only once the command
+/// before them ended: the live line names the command, and opened, the run says each call once,
+/// in its own row, under what it did so far.
+#[gpui::test]
+fn a_call_waiting_behind_a_command_shows_once(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let command = running_command(1);
+    let mut loading = work("load-1", acp::ToolKind::Other, None);
+    if let Entry::ToolCall(tool_call) = &mut loading {
+        tool_call.status = acp::ToolCallStatus::InProgress;
+        tool_call.title = "ToolSearch".into();
+        tool_call.tool_name = Some("ToolSearch".into());
+        tool_call.raw_input =
+            Some(serde_json::json!({"query": "select:request_secret,task_send"}).to_string());
+    }
+    let named = |view: &Entity<AgentView>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, cx| {
+            let Some(Row::Group(group)) = view.rows.get(view.entry_row(1)) else {
+                panic!("the turn's live run");
+            };
+            view.running_step(group, cx)
+                .map(|tool_call| tool_call.id.0.to_string())
+        })
+    };
+    let show = |entries: Vec<Entry>, cx: &mut VisualTestContext| {
+        thread.update(cx, |thread, cx| {
+            thread.set_entries_for_test(entries, cx);
+            thread.set_working_for_test(true, cx);
+        });
+        cx.run_until_parked();
+    };
+    let message = || Entry::UserMessage("Test it".into());
+    show(vec![message(), command.clone(), loading.clone()], cx);
+    assert_eq!(named(&view, cx).as_deref(), Some("run-1"));
+    assert!(cx.debug_bounds("work-live-step-1").is_some());
+    // It waits for no command left running in the background: it's what runs now.
+    let background = |tasks: Vec<BackgroundTask>, cx: &mut VisualTestContext| {
+        thread.update(cx, |thread, cx| {
+            thread.update_state_for_test(|state| state.background_tasks = tasks, cx)
+        });
+        cx.run_until_parked();
+    };
+    let left_running = BackgroundTask {
+        id: "run-1".into(),
+        name: "run-1".into(),
+        kind: BackgroundTaskKind::Shell,
+        tool_call_id: Some(acp::ToolCallId::new("run-1")),
+        awaited: false,
+        can_stop: true,
+        stopping: false,
+        started_at: crate::clock::now(),
+    };
+    background(vec![left_running], cx);
+    assert_eq!(named(&view, cx).as_deref(), Some("load-1"));
+    background(Vec::new(), cx);
+    show(vec![message(), loading.clone()], cx);
+    assert_eq!(named(&view, cx).as_deref(), Some("load-1"));
+
+    show(vec![message(), command, loading], cx);
+    click_on("work-live-1", cx);
+    assert!(cx.debug_bounds("tool-call-row-1").is_some());
+    assert!(cx.debug_bounds("tool-call-row-2").is_some());
+    assert!(
+        cx.debug_bounds("work-live-step-1").is_none(),
+        "the line over the rows repeats neither"
+    );
+    assert!(cx.debug_bounds("work-live-label-1").is_some());
 }
 
 fn running_command(step: usize) -> Entry {

@@ -3026,7 +3026,11 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   closed), so no row moves and the box scrolls as far as before; a lone call
   or thought is its own row. Its last run is a live line instead (`render_live_line`): the
   call running now, shimmering, or the latest step, with the thought just before it, opening
-  on click; with nothing to show, "Thinking" with the brain ends the turn
+  on click; calls sent together all show as running, so a read, a search or a quiet call
+  ("Loading tools") beside another gives way to it (`running_step`, t3code's
+  `latestRunningWork`), unless that one was left running in the background, and opened, a line
+  that would say what a row under it says gives the run's summary instead; with nothing to
+  show, "Thinking" with the brain ends the turn
   (`render_thinking_row`, also "Starting Claude Agent…" and "Waiting on 2 subthreads"). Once
   the turn ends, everything before its last message folds under "Worked for 7m 0s ›" ("You
   stopped after 1m 12s", `format_work_duration`; turns from before they were recorded say what
