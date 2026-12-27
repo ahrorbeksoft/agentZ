@@ -36,6 +36,8 @@ const ICON_HANDLE_WIDTH: Pixels = px(31.);
 const METER_ROW_HEIGHT: Pixels = px(28.);
 /// Between the menu and the panel's left edge, beside which it opens.
 const MENU_GAP: Pixels = px(4.);
+/// What the blocks that take the room left keep of it in a docked panel: a heading and two rows.
+const MIN_FILLS_HEIGHT: Pixels = px(96.);
 
 /// The panel's drag in progress and its menu, kept by the thread's view.
 #[derive(Default)]
@@ -166,7 +168,12 @@ impl AgentView {
                     // content's, so a basis of nothing would leave none.
                     v_flex()
                         .flex_auto()
-                        .min_h_0()
+                        // Without room for the blocks above, it scrolls along with them.
+                        .min_h(if inputs.is_docked {
+                            MIN_FILLS_HEIGHT
+                        } else {
+                            px(0.)
+                        })
                         .when(has_line, |this| this.border_t_1().border_color(hairline)),
                     format!("thread-panel-lineage-{}", self.thread_id.0),
                     ScrollAxes::Vertical,

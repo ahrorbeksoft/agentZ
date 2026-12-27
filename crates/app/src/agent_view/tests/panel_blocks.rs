@@ -516,3 +516,29 @@ fn a_push_can_be_stopped(cx: &mut TestAppContext) {
         Some("Committed abcdef1; push stopped".to_string())
     );
 }
+
+/// In half a window's height, as a thread split off in the side panel has, the blocks that don't
+/// fit scroll over the foot rather than being drawn through it, the ones that take the room
+/// left after them.
+#[gpui::test]
+fn a_short_panel_scrolls_its_blocks(cx: &mut TestAppContext) {
+    let (view, cx) = open_on_main(cx);
+    has_worked(&view, cx);
+    let files = "panel-block-files";
+    let foot = |cx: &mut VisualTestContext| bounds("thread-panel-foot", cx).top();
+    assert!(bounds(files, cx).bottom() <= foot(cx));
+
+    cx.simulate_resize(gpui::size(px(1000.), px(260.)));
+    cx.run_until_parked();
+    let top = bounds("thread-panel-top", cx);
+    assert!(top.bottom() <= foot(cx));
+    assert!(bounds(files, cx).bottom() > foot(cx), "more than fits");
+    cx.simulate_event(gpui::ScrollWheelEvent {
+        position: top.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-1000.))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    let files = bounds(files, cx);
+    assert!(top.top() <= files.top() && files.bottom() <= foot(cx));
+}

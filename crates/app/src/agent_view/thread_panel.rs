@@ -79,6 +79,7 @@ impl AgentView {
         let inspector = self.inspector.clone()?;
         let inputs = BlockInputs {
             is_new_thread,
+            is_docked: placement == PanelPlacement::Docked,
             inspector,
         };
         // The explorer, opened from the Files row, has the whole panel.
@@ -92,7 +93,7 @@ impl AgentView {
             },
             None => self.arrange_panel_blocks(&inputs, window, cx),
         };
-        let colors = cx.theme().colors();
+        let colors = cx.theme().colors().clone();
         let has_body = !body.is_empty();
         let is_floating = placement != PanelPlacement::Docked;
         let panel = v_flex()
@@ -108,7 +109,7 @@ impl AgentView {
                 cx.listener(Self::on_panel_right_click),
             )
             .child(self.measure_panel())
-            .child(
+            .child(with_scrollbar(
                 v_flex()
                     .id("thread-panel")
                     .debug_selector(|| "thread-panel-top".into())
@@ -116,10 +117,18 @@ impl AgentView {
                     // gives way under the card's height.
                     .flex_auto()
                     .min_h_0()
+                    // A thread with half of the side panel's height has no room for them all.
+                    // The explorer scrolls by itself.
+                    .when(!is_showing_files, |this| this.overflow_y_scroll())
                     .children(body)
                     // Docked, the space left goes under them, so the foot sits at the bottom.
                     .when(!fills && !is_floating, |this| this.child(div().flex_auto())),
-            )
+                v_flex().flex_auto().min_h_0(),
+                format!("thread-panel-top-{}", self.thread_id.0),
+                ScrollAxes::Vertical,
+                window,
+                cx,
+            ))
             .when(!foot.is_empty(), |panel| {
                 panel.child(
                     v_flex()

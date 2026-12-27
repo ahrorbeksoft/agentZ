@@ -2674,6 +2674,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   (`design/thread-panel-3`, topics 3 A and 4 B): Top; Lineage and Chats, which always take the
   room left between Top and Bottom and scroll there with a scrollbar (`thread-panel-lineage`), and
   only they go there; and Bottom, pinned to the panel's foot under a line (`thread-panel-foot`).
+  Where Top itself has no room, as in half of the side panel's height, all above the foot scrolls.
   Any other block goes in Top or Bottom (`AppSettings::thread_panel_parts`, `ThreadPanelPart`,
   keeping only a part unlike the block's default: the meters start in Bottom, the rest in Top, and
   a meter in Top is an ordinary section). Within its part a block follows the user's order
