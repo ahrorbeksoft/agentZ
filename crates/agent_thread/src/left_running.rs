@@ -52,7 +52,7 @@ struct Process {
     /// the process.
     started: u64,
     launch: Launch,
-    /// An app the user sees, as opposed to a job.
+    /// An app the user sees, or what one runs on away from it, as opposed to a job.
     is_app: bool,
 }
 

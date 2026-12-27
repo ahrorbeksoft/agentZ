@@ -30,8 +30,9 @@ pub(super) fn read(pid: u32) -> Option<Process> {
     let environment = std::fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
     let mark = variable(&environment, LAUNCH_VARIABLE);
     let is_app = mark.is_some()
-        && std::fs::read(format!("/proc/{pid}/maps"))
-            .is_ok_and(|maps| shows_windows(&environment, &String::from_utf8_lossy(&maps)));
+        && (std::fs::read(format!("/proc/{pid}/maps"))
+            .is_ok_and(|maps| shows_windows(&environment, &String::from_utf8_lossy(&maps)))
+            || holds_an_app(pid));
     Some(Process {
         parent,
         started,
@@ -87,4 +88,19 @@ pub(super) fn shows_windows(environment: &[u8], maps: &str) -> bool {
         && ["/libwayland-client.so", "/libX11.so", "/libxcb.so"]
             .iter()
             .any(|library| maps.contains(library))
+}
+
+/// Whether a process that shows no windows itself runs what an app needs, away from the app,
+/// which would end with it: the file system an AppImage runs from, which its runtime serves with
+/// FUSE from a daemon (`type2-runtime`), or a Flatpak app's D-Bus proxy, which Flatpak starts
+/// apart (`flatpak_run_maybe_start_dbus_proxy`) and is told by the file its sandbox has. Each
+/// ends by itself once its app has.
+fn holds_an_app(pid: u32) -> bool {
+    let serves_files = std::fs::read_dir(format!("/proc/{pid}/fd")).is_ok_and(|descriptors| {
+        descriptors.flatten().any(|descriptor| {
+            std::fs::read_link(descriptor.path())
+                .is_ok_and(|file| file == std::path::Path::new("/dev/fuse"))
+        })
+    });
+    serves_files || std::path::Path::new(&format!("/proc/{pid}/root/.flatpak-info")).exists()
 }

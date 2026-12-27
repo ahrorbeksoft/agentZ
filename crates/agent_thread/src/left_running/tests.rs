@@ -197,3 +197,36 @@ fn a_process_is_read_from_proc() {
         "no display to show them on"
     );
 }
+
+/// The file system an AppImage runs from is served by a process of its own, away from the app:
+/// ending it would end the app.
+#[cfg(target_os = "linux")]
+#[test]
+fn what_serves_an_apps_files_stays() {
+    let start = |input: std::process::Stdio| {
+        std::process::Command::new("sleep")
+            .arg("60")
+            .env(VARIABLE, MARK)
+            .stdin(input)
+            .spawn()
+            .expect("sleep")
+    };
+    let Ok(fuse) = std::fs::File::open("/dev/fuse") else {
+        eprintln!("skipping: /dev/fuse can't be opened");
+        return;
+    };
+    let mut serving = start(fuse.into());
+    let mut job = start(std::process::Stdio::null());
+    let processes: HashMap<u32, Process> = [&serving, &job]
+        .into_iter()
+        .filter_map(|child| Some((child.id(), super::platform::read(child.id())?)))
+        .collect();
+    let left = left(&processes);
+    let expected = [job.id()];
+    for child in [&mut serving, &mut job] {
+        child.kill().expect("ends it");
+        child.wait().expect("waits for it");
+    }
+    assert_eq!(processes.len(), 2);
+    assert_eq!(left, expected);
+}

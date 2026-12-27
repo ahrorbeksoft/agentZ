@@ -88,7 +88,8 @@ script or agent CLI ─► agentz-server call <tool> [json] ─unix socket─►
   ends those that carry its mark: SIGTERM, then SIGKILL after 2 more seconds, each only after
   reading that the process still is the one it was. A stopping server does it before it exits
   (`end_left_running`). What stays: an app the agent opened, with everything under it (by its
-  `.app` on macOS; on Linux, a process with a display and a library that draws on it), and
+  `.app` on macOS; on Linux, a process with a display and a library that draws on it, and what
+  an AppImage or a Flatpak runs on away from the app, its FUSE file system and D-Bus proxy), and
   what it started with the variable taken out of its environment. macOS hides the environment
   of its own programs (`/bin/zsh`, `/bin/sleep`), so one of those is ended only with the marked
   process that started it, and one left alone lives on. The app and `agentz-server` drop the
