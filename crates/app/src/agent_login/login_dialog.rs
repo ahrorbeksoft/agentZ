@@ -16,6 +16,7 @@ use crate::dialog_layout::{
 };
 use crate::quick_loading::loading_line;
 use crate::settings_page::{ADD_ACCOUNT_DIALOG_WIDTH, logged_in_title};
+use crate::status_marks::render_failed_icon;
 use crate::thread_entity::AgentThread;
 
 /// A thread's login after a message: Add Account's dialog over the thread, titled "Log in to
@@ -143,9 +144,8 @@ impl LoginDialog {
             }
             ConnectionStatus::Failed(error) => {
                 let body = centered(vec![
-                    Icon::new(IconName::XCircle)
+                    render_failed_icon()
                         .size(IconSize::Medium)
-                        .color(Color::Error)
                         .into_any_element(),
                     Label::new(format!("Couldn't start {agent_name}")).into_any_element(),
                     Label::new(error)

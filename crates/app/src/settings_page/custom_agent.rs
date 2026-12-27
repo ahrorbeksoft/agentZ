@@ -13,6 +13,7 @@ use super::agent_env::{EnvRow, new_text_input, new_variable_row};
 use super::rows::{render_row, render_section, render_section_with_actions};
 use super::{AgentsPage, SettingsPage};
 use crate::controls::{ActionButton, ActionStyle, text_field};
+use crate::status_marks::render_failed_icon;
 
 impl SettingsPage {
     /// Opens Add Custom Agent, or the form for the custom agent given, filled in from it.
@@ -263,11 +264,7 @@ impl SettingsPage {
                 .debug_selector(|| "custom-agent-error".into())
                 .gap_2()
                 .items_start()
-                .child(
-                    Icon::new(IconName::XCircle)
-                        .size(IconSize::Small)
-                        .color(Color::Error),
-                )
+                .child(render_failed_icon())
                 .child(Label::new(error).size(LabelSize::Small).color(Color::Error))
                 .into_any_element()
         });

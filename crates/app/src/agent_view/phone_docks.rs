@@ -8,6 +8,8 @@ use agentz_protocol::thread::ToolCall;
 use gpui::{AnyElement, Context, Entity, SharedString, Window, px};
 use ui::prelude::*;
 
+use crate::project_store::ThreadStatus;
+use crate::status_marks::render_status_icon;
 use crate::thread_entity::AgentThread;
 use crate::touch_controls::{touch_button, wrapping_touch_button};
 
@@ -178,11 +180,7 @@ impl AgentView {
                         .pt(px(12.))
                         .pb(px(4.))
                         .gap(px(8.))
-                        .child(
-                            Icon::new(IconName::Shield)
-                                .size(IconSize::Small)
-                                .color(Color::Warning),
-                        )
+                        .child(render_status_icon(ThreadStatus::PendingApproval))
                         .child(
                             div()
                                 .flex_1()

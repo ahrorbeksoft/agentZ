@@ -656,9 +656,52 @@ fn a_request_out_of_view_has_a_pill_to_it(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("permission-buttons-1").is_none());
+    assert!(cx.debug_bounds("waiting-pill-Pending Approval").is_some());
     click("waiting-pill", cx);
     assert!(cx.debug_bounds("permission-buttons-1").is_some());
     assert!(cx.debug_bounds("waiting-pill").is_none());
+}
+
+/// The pill is a question's once the user has scrolled a little up from one.
+#[gpui::test]
+fn a_question_out_of_view_has_its_own_pill(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let mut entries = vec![Entry::UserMessage("Go".into())];
+    entries.extend((0..80).map(|index| Entry::AgentMessage(format!("Message {index}"))));
+    let request = serde_json::from_value(serde_json::json!({
+        "mode": "form",
+        "sessionId": "session",
+        "message": "Which test runner should the tests use?",
+        "requestedSchema": {"type": "object", "properties": {
+            "runner": {"type": "string", "title": "Test runner", "enum": ["Vitest", "Jest"]},
+        }},
+    }))
+    .expect("a question");
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(entries, cx);
+        thread.update_state_for_test(
+            |state| {
+                state.elicitations = vec![agentz_protocol::thread::Elicitation {
+                    id: 1,
+                    request,
+                    opened: false,
+                }]
+            },
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("waiting-pill").is_none());
+    for _ in 0..10 {
+        cx.simulate_event(gpui::ScrollEvent {
+            position: gpui::point(px(400.), px(300.)),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(120.))),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+    }
+    assert!(cx.debug_bounds("waiting-pill-Awaiting Input").is_some());
 }
 
 /// Scrolled up, sending a message, or queueing one and steering it into the turn, goes back to the end and

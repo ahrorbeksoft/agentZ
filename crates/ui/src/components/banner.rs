@@ -93,7 +93,7 @@ impl RenderOnce for Banner {
                 cx.theme().status().warning_border.opacity(0.4),
             ),
             Severity::Error => (
-                IconName::XCircle,
+                IconName::StatusFailed,
                 Color::Error,
                 cx.theme().status().error.opacity(0.1),
                 cx.theme().status().error.opacity(0.2),

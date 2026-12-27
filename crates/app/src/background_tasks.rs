@@ -5,9 +5,11 @@
 
 use agentz_protocol::thread::{BackgroundTask, BackgroundTaskKind};
 use gpui::{AnyElement, App, Entity, relative};
-use ui::{CommonAnimationExt as _, Tooltip, prelude::*};
+use ui::{Tooltip, prelude::*};
 
 use crate::controls::stop_button;
+use crate::project_store::ThreadStatus;
+use crate::status_marks::render_status_icon;
 use crate::thread_entity::AgentThread;
 use crate::times::format_elapsed;
 
@@ -32,9 +34,10 @@ pub(crate) fn background_tasks_label(tasks: &[BackgroundTask]) -> &'static str {
     }
 }
 
-/// A row each, hanging off the line as t3code's `BackgroundWorkBranchRow` does: a spinner, the
-/// name, "Shell · 13s" under it ("Shell · Waiting · 13s" for what the agent waits for), and
-/// Stop where the agent lets it be stopped, which says while it is.
+/// A row each, hanging off the line as t3code's `BackgroundWorkBranchRow` does: the icon of
+/// Working, or of Waiting for what the agent waits for, the name, "Shell · 13s" under it
+/// ("Shell · Waiting · 13s"), and Stop where the agent lets it be stopped, which says while it
+/// is.
 pub(crate) fn render_background_task_rows(
     thread: &Entity<AgentThread>,
     tasks: &[BackgroundTask],
@@ -77,14 +80,11 @@ pub(crate) fn render_background_task_rows(
                 .gap_2()
                 .px_1p5()
                 .py_1()
-                .child(
-                    div().pt_0p5().child(
-                        Icon::new(IconName::LoadCircle)
-                            .size(IconSize::XSmall)
-                            .color(Color::Muted)
-                            .with_rotate_animation(2),
-                    ),
-                )
+                .child(div().pt_0p5().child(render_status_icon(if waits {
+                    ThreadStatus::Waiting
+                } else {
+                    ThreadStatus::Working
+                })))
                 .child(
                     v_flex()
                         .flex_1()

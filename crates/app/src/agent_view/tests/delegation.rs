@@ -61,7 +61,7 @@ fn subthreads_started_together_share_a_card(cx: &mut TestAppContext) {
         .expect("the second row");
     assert!(first.top() < second.top());
     assert_eq!(first.size.height, px(36.));
-    for selector in ["subthread-count-1-Working", "subthread-count-1-Done"] {
+    for selector in ["subthread-count-1 working", "subthread-count-1 completed"] {
         assert!(cx.debug_bounds(selector).is_some(), "{selector} is shown");
     }
     // The ended one shows its result's first line, as plain text.
@@ -180,7 +180,7 @@ fn a_card_of_many_subthreads_keeps_its_start_order(cx: &mut TestAppContext) {
     for row in ["subthread-batch-row-16", "subthread-batch-row-18"] {
         assert!(cx.debug_bounds(row).is_none(), "{row} is hidden");
     }
-    assert!(cx.debug_bounds("subthread-count-8-Working").is_some());
+    assert!(cx.debug_bounds("subthread-count-8 working").is_some());
     assert!(cx.debug_bounds("subthread-batch-ran-11").is_some());
     hover("subthread-batch-row-10", cx);
     assert!(cx.debug_bounds("subthread-batch-stop-10").is_some());
@@ -191,8 +191,8 @@ fn a_card_of_many_subthreads_keeps_its_start_order(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(tops(cx, &first_six), before);
     assert!(cx.debug_bounds("subthread-batch-stop-10").is_none());
-    assert!(cx.debug_bounds("subthread-count-7-Working").is_some());
-    assert!(cx.debug_bounds("subthread-count-1-Failed").is_some());
+    assert!(cx.debug_bounds("subthread-count-7 working").is_some());
+    assert!(cx.debug_bounds("subthread-count-1 failed").is_some());
 
     click("subthread-batch-show-more-1", cx);
     assert!(cx.debug_bounds("subthread-batch-show-more-1").is_none());
@@ -388,7 +388,7 @@ fn a_result_shows_how_its_subthread_ended_then(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     assert!(cx.debug_bounds("task-result-1-10-Failed").is_some());
-    assert!(cx.debug_bounds("task-result-1-10-Done").is_none());
+    assert!(cx.debug_bounds("task-result-1-10-Completed").is_none());
     assert!(cx.debug_bounds("task-result-3-10-Stopped").is_some());
     // The notice says how it ended then, not how it ended last.
     assert!(cx.debug_bounds("task-result-3-11-Failed").is_some());

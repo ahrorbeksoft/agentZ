@@ -9,16 +9,17 @@ use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::thread::{FileDiff, ToolAnswer, ToolCall};
 use gpui::{AnyElement, App, Context, Entity, Window};
 use markdown::{MarkdownFont, MarkdownStyle};
-use ui::{CommonAnimationExt as _, ScrollAxes, prelude::*};
+use ui::{ScrollAxes, prelude::*};
 
 use crate::animated_height::{Motion, animated_height};
+use crate::project_store::ThreadStatus;
 use crate::quick_loading::loading_line;
+use crate::status_marks::render_status_icon;
 use crate::terminal_entity::Terminal;
 use crate::times::{format_duration, format_relative_time};
 use crate::tool_calls::commands;
 use crate::tool_calls::{
-    self, CallState, Described, OwnPart, OwnResult, OwnTool, SpanStyle, ThreadLine, ThreadState,
-    ToolCallKind,
+    self, CallState, Described, OwnPart, OwnResult, OwnTool, SpanStyle, ThreadLine, ToolCallKind,
 };
 
 use super::format::{diff_stat, one_line};
@@ -407,12 +408,12 @@ impl AgentView {
                         ),
                 )
             })
-            .when(is_running && !is_live, |this| {
+            .when(needs_confirmation, |this| {
                 this.child(
-                    Icon::new(IconName::LoadCircle)
-                        .size(IconSize::XSmall)
-                        .color(Color::Muted)
-                        .with_rotate_animation(2),
+                    div()
+                        .flex_none()
+                        .debug_selector(move || format!("tool-call-waiting-{index}"))
+                        .child(render_status_icon(ThreadStatus::PendingApproval)),
                 )
             })
             .when_some(status, |this, (word, color)| {
@@ -664,11 +665,9 @@ impl AgentView {
         };
         let thread = |line: ThreadLine| {
             let dot = div().size(px(6.)).flex_none().rounded_full();
-            let dot = match line.state {
-                ThreadState::Working => dot.bg(colors.text_accent),
-                ThreadState::Waiting => dot.bg(status.warning),
-                ThreadState::Failed => dot.bg(status.error),
-                ThreadState::Idle => dot.border_1().border_color(colors.text_placeholder),
+            let dot = match line.status {
+                Some(status) => dot.bg(status.color().color(cx)),
+                None => dot.border_1().border_color(colors.text_placeholder),
             };
             let at = line
                 .at

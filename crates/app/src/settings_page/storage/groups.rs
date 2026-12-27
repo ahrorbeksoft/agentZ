@@ -19,7 +19,7 @@ use crate::confirm_dialog::ConfirmRequest;
 use crate::controls::fold_arrow;
 use crate::machines::MachineId;
 use crate::project_info::{render_project_icon, workspace_icon};
-use crate::project_store::ProjectStore;
+use crate::project_store::{ProjectStore, ThreadStatus};
 use crate::server_client::ServerClient;
 use crate::show_more::show_more_parts;
 use crate::times::{format_ago, format_relative_time};
@@ -78,7 +78,7 @@ impl SettingsPage {
                     .into_any_element(),
                 name: thread.title.clone(),
                 detail: None,
-                tag: thread.is_working.then_some(("Working", Color::Warning)),
+                tag: thread.is_working.then(working_tag),
                 bytes: thread.bytes,
                 when: Some(
                     thread
@@ -248,7 +248,7 @@ impl SettingsPage {
             thread_state(&threads, checkout, crate::clock::now())
         };
         let tag = if is_working {
-            Some(("Working", Color::Warning))
+            Some(working_tag())
         } else if checkout.has_changes() {
             Some(("Has changes", Color::Success))
         } else {
@@ -644,6 +644,12 @@ pub(super) fn listed_threads(
         .collect();
     projects.sort_by_key(|project| std::cmp::Reverse(project.bytes));
     (chats, projects)
+}
+
+/// The tag of a thread at work, and of a checkout one works in.
+fn working_tag() -> (&'static str, Color) {
+    let working = ThreadStatus::Working;
+    (working.label(), working.color())
 }
 
 /// What a checkout's threads did last, when none is working: the newest one's.

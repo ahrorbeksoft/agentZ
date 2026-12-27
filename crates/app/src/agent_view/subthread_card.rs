@@ -150,7 +150,7 @@ impl AgentView {
         // One that waits for the user is never behind "Show more".
         let last_waiting = rows
             .iter()
-            .rposition(|row| row.state.needs_user())
+            .rposition(|row| row.state.needs_you())
             .map_or(0, |place| place + 1);
         let shown = self
             .shown_subthreads
@@ -254,7 +254,7 @@ impl AgentView {
         let Some(thread) = thread.filter(|_| call.is_none() || asks_here) else {
             let call = call?;
             let state = match call.status {
-                acp::ToolCallStatus::Completed => SubthreadState::Done,
+                acp::ToolCallStatus::Completed => SubthreadState::Completed,
                 acp::ToolCallStatus::Failed => SubthreadState::Failed,
                 _ => SubthreadState::Working,
             };
@@ -282,7 +282,10 @@ impl AgentView {
         let is_agents_own = task.is_agents_own();
         let line = match (asked, state) {
             (Some(asked), _) => asked,
-            (None, SubthreadState::PendingApproval | SubthreadState::AwaitingInput) => {
+            (None, SubthreadState::PendingApproval) => {
+                vec![LinePart::plain("Waits for your approval")]
+            }
+            (None, SubthreadState::AwaitingInput) => {
                 vec![LinePart::plain(
                     if store.is_thread_asking_for_secret(thread_id) {
                         "Asks for a secret"
@@ -322,9 +325,9 @@ impl AgentView {
         })
     }
 
-    /// The first thing the subthread waits for the user to answer: "Wants to run `npm audit`",
-    /// or its agent's question, and how it stands for that. One of the agent's own subagents asks
-    /// in this thread, at its call, for a step in its own.
+    /// The first thing the subthread waits for the user to answer, and how it stands by it:
+    /// "Wants to run `npm audit`", or its agent's question. One of the agent's own subagents
+    /// asks in this thread, at its call, for a step in its own.
     fn asked_line(
         &self,
         thread_id: ThreadId,
@@ -338,12 +341,16 @@ impl AgentView {
         };
         let Some(request) = request else {
             let question = asking?.waiting_questions(cx).next()?;
-            let line = vec![LinePart::plain(question.read(cx).asked())];
-            return Some((SubthreadState::AwaitingInput, line));
+            return Some((
+                SubthreadState::AwaitingInput,
+                vec![LinePart::plain(question.read(cx).asked())],
+            ));
         };
         let tool_call = asking.and_then(|asking| requested_call(asking.thread().read(cx), request));
-        let line = wanted_line(tool_call.map(|(_, tool_call)| tool_call), &request.title);
-        Some((SubthreadState::PendingApproval, line))
+        Some((
+            SubthreadState::PendingApproval,
+            wanted_line(tool_call.map(|(_, tool_call)| tool_call), &request.title),
+        ))
     }
 
     /// What a subthread at work does now: the step it's on, or its agent's last line.
@@ -509,7 +516,7 @@ impl AgentView {
             format!("subthread-batch-line-{id}"),
             line,
             line_color,
-            state.needs_user(),
+            state.needs_you(),
             cx,
         );
         let row = h_flex()

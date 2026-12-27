@@ -11,6 +11,8 @@ use ui::prelude::*;
 use crate::answer_line::{AnswerMark, answer_line};
 use crate::controls::{ActionButton, ActionStyle};
 use crate::mcp_sign_in::McpSignInDialog;
+use crate::project_store::ThreadStatus;
+use crate::status_marks::render_status_icon;
 
 use super::{AgentView, AgentViewEvent};
 
@@ -67,22 +69,14 @@ impl AgentView {
                     .bg(cx.theme().colors().panel_background)
                     .when(!card.waiting, |card| card.items_center())
                     .child(
-                        // The waiting card's plug in its square; the notice's is the bare
-                        // warning icon.
+                        // The notice only warns: its thread goes on without the sign-in.
                         if card.waiting {
+                            // On its title's line.
                             div()
                                 .flex_none()
-                                .size(px(28.))
-                                .rounded_md()
-                                .bg(cx.theme().colors().ghost_element_background)
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(
-                                    Icon::new(IconName::Plug)
-                                        .size(IconSize::Small)
-                                        .color(Color::Default),
-                                )
+                                .self_start()
+                                .mt_1()
+                                .child(render_status_icon(ThreadStatus::AwaitingInput))
                                 .into_any_element()
                         } else {
                             Icon::new(IconName::Warning)

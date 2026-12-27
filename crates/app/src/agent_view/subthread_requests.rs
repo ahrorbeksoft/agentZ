@@ -14,8 +14,10 @@ use projects::ThreadId;
 use ui::{ScrollAxes, prelude::*};
 
 use crate::elicitation_card::{ElicitationCard, sync_elicitation_cards};
+use crate::project_store::ThreadStatus;
 use crate::secret_card::{SecretCard, sync_secret_cards};
 use crate::setup_card::{SetupCardView, sync_setup_cards};
+use crate::status_marks::render_status_icon;
 use crate::subthread_rows::wants_other_place;
 use crate::thread_entity::AgentThread;
 use crate::tool_calls::{ToolCallKind, commands};
@@ -306,20 +308,27 @@ impl AgentView {
         (!is_cut_short(thread.read(cx), entry)).then(|| tool_call.clone())
     }
 
-    /// Whether a subthread waits for the user here, for the waiting pill.
-    pub(super) fn has_subthread_request(&self, cx: &App) -> bool {
-        self.thread
+    /// What the subthreads wait for here, the most pressing of it, for the waiting pill.
+    pub(super) fn subthreads_waiting_for(&self, cx: &App) -> Option<ThreadStatus> {
+        let own_subagents = self
+            .thread
             .read(cx)
             .state
             .permission_requests
             .iter()
-            .any(|request| request.subagent_card.is_some())
-            || self.asking_subthreads.values().any(|asking| {
-                !asking.thread.read(cx).state.permission_requests.is_empty()
-                    || asking.waiting_questions(cx).next().is_some()
-                    || !asking.setup_cards.is_empty()
-                    || !asking.secret_cards.is_empty()
-            })
+            .any(|request| request.subagent_card.is_some());
+        let approval = own_subagents.then_some(ThreadStatus::PendingApproval);
+        let others = self.asking_subthreads.values().flat_map(|asking| {
+            let asks_permission = !asking.thread.read(cx).state.permission_requests.is_empty();
+            let asks_input =
+                asking.waiting_questions(cx).next().is_some() || !asking.secret_cards.is_empty();
+            asks_permission
+                .then_some(ThreadStatus::PendingApproval)
+                .into_iter()
+                .chain(asks_input.then_some(ThreadStatus::AwaitingInput))
+                .chain(asking.setup_cards.iter().map(|card| card.read(cx).status()))
+        });
+        approval.into_iter().chain(others).max()
     }
 
     /// The requests, after the thread's own. A phone's dock has the permissions and questions.
@@ -408,11 +417,7 @@ impl AgentView {
             .px_2p5()
             .gap_2()
             .bg(Self::tool_card_header_bg(cx))
-            .child(
-                Icon::new(IconName::Warning)
-                    .size(IconSize::Small)
-                    .color(Color::Warning),
-            )
+            .child(render_status_icon(ThreadStatus::PendingApproval))
             .child(
                 div().min_w_0().max_w(relative(0.5)).child(
                     Label::new(asker)

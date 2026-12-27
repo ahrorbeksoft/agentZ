@@ -39,23 +39,25 @@ fn sections_stack_in_order_and_a_row_tap_opens_its_thread(cx: &mut TestAppContex
 
     for selector in [
         "phone-section-needs-you",
-        "phone-section-running",
+        "phone-section-working",
         "phone-section-recent",
+        "phone-row-status-1-Working",
+        "phone-row-status-2-Pending Approval",
     ] {
         bounds(cx, selector);
     }
     let needs_you = bounds(cx, "phone-section-needs-you");
-    let running = bounds(cx, "phone-section-running");
+    let working = bounds(cx, "phone-section-working");
     let recent = bounds(cx, "phone-section-recent");
-    assert!(needs_you.top() < running.top(), "Needs you above Running");
-    assert!(running.top() < recent.top(), "Running above Recent");
+    assert!(needs_you.top() < working.top(), "Needs you above Working");
+    assert!(working.top() < recent.top(), "Working above Recent");
 
-    // The blocked thread's row sits inside Needs you, the working one inside Running.
+    // The blocked thread's row sits inside Needs you, the working one inside Working.
     let blocked_row = bounds(cx, "phone-row-local-2");
     assert!(blocked_row.top() >= needs_you.bottom());
-    assert!(blocked_row.top() < running.top());
+    assert!(blocked_row.top() < working.top());
     let working_row = bounds(cx, "phone-row-local-1");
-    assert!(working_row.top() >= running.bottom());
+    assert!(working_row.top() >= working.bottom());
     assert!(working_row.top() < recent.top());
     // A thread at rest is Recent.
     let plain_row = bounds(cx, "phone-row-local-3");

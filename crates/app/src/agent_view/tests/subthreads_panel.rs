@@ -57,11 +57,11 @@ fn row_tops(ids: &[u64], cx: &mut VisualTestContext) -> Vec<gpui::Pixels> {
         .collect()
 }
 
-/// The subthreads at work are Running, and the ended fold under Previous agents, the agent's
+/// The subthreads at work are under Working, and the ended fold under Previous agents, the agent's
 /// own subagents too. One line each; within a group each child is under its parent, up to three
 /// levels in.
 #[gpui::test]
-fn the_panel_groups_running_and_ended_subthreads(cx: &mut TestAppContext) {
+fn the_panel_groups_working_and_ended_subthreads(cx: &mut TestAppContext) {
     let (view, cx) = open_parent(family_snapshot(), cx);
     cx.simulate_resize(gpui::size(px(1440.), px(1000.)));
     cx.run_until_parked();
@@ -72,13 +72,13 @@ fn the_panel_groups_running_and_ended_subthreads(cx: &mut TestAppContext) {
         "one line each: {tops:?}"
     );
     let order = [
-        top("inspector-heading-Running", cx),
+        top("inspector-heading-Working", cx),
         tops[0],
         tops[5],
         top("inspector-previous", cx),
     ];
     assert!(order.is_sorted(), "{order:?}");
-    assert!(cx.debug_bounds("subthread-count-6-Working").is_some());
+    assert!(cx.debug_bounds("subthread-count-6 working").is_some());
     let left = |id: u64, cx: &mut VisualTestContext| {
         cx.debug_bounds(format!("inspector-title-{id}").leak())
             .unwrap_or_else(|| panic!("{id}'s title is shown"))
@@ -139,9 +139,9 @@ fn the_panel_groups_running_and_ended_subthreads(cx: &mut TestAppContext) {
     assert_eq!(row_tops(&running[..4], cx), tops[..4]);
 }
 
-/// Running keeps the order the subthreads started, oldest first.
+/// Working keeps the order the subthreads started, oldest first.
 #[gpui::test]
-fn running_is_in_start_order(cx: &mut TestAppContext) {
+fn working_is_in_start_order(cx: &mut TestAppContext) {
     let now = crate::clock::now();
     let minutes_ago = |minutes: u64| now - Duration::from_secs(minutes * 60);
     let mut snapshot = subthreads_snapshot(&[10]);
@@ -167,6 +167,57 @@ fn running_is_in_start_order(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let tops = row_tops(&[14, 10, 15], cx);
     assert!(tops.is_sorted(), "{tops:?}");
+}
+
+/// A subthread says which of the two it needs, a yes or an answer, and together they need the
+/// user.
+#[gpui::test]
+fn a_subthread_says_what_it_waits_for(cx: &mut TestAppContext) {
+    let mut snapshot = family_snapshot();
+    snapshot.blocked_threads.push(ThreadId(14));
+    snapshot.awaiting_input_threads.push(ThreadId(16));
+    let (_view, cx) = open_parent(snapshot, cx);
+    cx.simulate_resize(gpui::size(px(1440.), px(1000.)));
+    cx.run_until_parked();
+    for selector in [
+        "inspector-trailing-14-Pending Approval",
+        "inspector-trailing-16-Awaiting Input",
+        "subthread-count-2 need you",
+        "subthread-count-4 working",
+    ] {
+        assert!(cx.debug_bounds(selector).is_some(), "{selector} is shown");
+    }
+}
+
+/// A chat's row says how it stands in its card's words, and one at rest when it last did
+/// something. One that waits on its background work goes on by itself, but isn't at work.
+#[gpui::test]
+fn a_chats_row_says_how_it_stands(cx: &mut TestAppContext) {
+    let mut snapshot = subthreads_snapshot(&[]);
+    for id in 21..=24 {
+        let mut chat = thread(id, Some("side"));
+        chat.last_activity_at = Some(crate::clock::now() - Duration::from_secs(3 * 60 * 60));
+        chat.subchat = Some(projects::Subchat {
+            parent: ThreadId(2),
+            entries: 1,
+        });
+        snapshot.threads.push(chat);
+    }
+    snapshot.working_threads.push(ThreadId(21));
+    snapshot.waiting_threads.push(ThreadId(22));
+    snapshot.blocked_threads.push(ThreadId(23));
+    let (_view, cx) = open_parent(snapshot, cx);
+    cx.simulate_resize(gpui::size(px(1440.), px(1000.)));
+    cx.run_until_parked();
+    for selector in [
+        "inspector-heading-Chats · 1 working",
+        "inspector-trailing-21-Working",
+        "inspector-trailing-22-Waiting",
+        "inspector-trailing-23-Pending Approval",
+        "inspector-trailing-24-3h",
+    ] {
+        assert!(cx.debug_bounds(selector).is_some(), "{selector} is shown");
+    }
 }
 
 /// A row's Stop takes the time's place with the pointer on it, and the row stays as it is.
@@ -228,7 +279,7 @@ fn a_subthread_at_work_again_is_working(cx: &mut TestAppContext) {
     cx.simulate_resize(gpui::size(px(1300.), px(800.)));
     cx.run_until_parked();
     assert!(cx.debug_bounds("inspector-subthread-10").is_some());
-    assert!(cx.debug_bounds("subthread-count-1-Working").is_some());
+    assert!(cx.debug_bounds("subthread-count-1 working").is_some());
     let store = view.read_with(cx, |view, _| view.store.clone());
     store.read_with(cx, |store, _| {
         let thread = store.thread(ThreadId(10)).expect("the subthread");

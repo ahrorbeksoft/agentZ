@@ -33,7 +33,7 @@ pub use described::{Described, describe, described_label, markdown_source, refer
 pub use mcp::RequestLine;
 pub use row_parts::{
     ActionLabel, CallState, LabelPart, OwnPart, OwnResult, Sentence, Span, SpanStyle, Subject,
-    SubjectStyle, ThreadLine, ThreadState,
+    SubjectStyle, ThreadLine,
 };
 pub use small_calls::{Reference, Referred};
 pub use titles::plain_label;
@@ -402,7 +402,7 @@ impl OwnTool {
             Self::WorkspaceSync => "Synced this pasture".to_string(),
             Self::WorkspaceBringBack => "Brought this pasture's branch to the project".to_string(),
             Self::TaskStatus => counted("Checked on a subthread", "Checked on {} subthreads"),
-            Self::TaskCancel => counted("Cancelled a subthread", "Cancelled {} subthreads"),
+            Self::TaskCancel => counted("Stopped a subthread", "Stopped {} subthreads"),
             Self::TaskSend => counted(
                 "Sent more work to a subthread",
                 "Sent more work to {} subthreads",

@@ -119,8 +119,8 @@ impl AgentView {
             && self.editing.is_none()
             && self.editing_queued.is_none()
             && !thread.is_working()
+            && !thread.is_pending_approval()
             && !thread.is_awaiting_input()
-            && thread.state.permission_requests.is_empty()
             && self.last_finished_reply(cx).is_some()
     }
 

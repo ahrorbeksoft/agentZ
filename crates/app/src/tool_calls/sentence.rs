@@ -322,7 +322,7 @@ impl OwnTool {
                 None,
             ),
             Self::TaskCancel => (
-                verbs("Cancel", "Cancelling", "Cancelled"),
+                verbs("Stop", "Stopping", "Stopped"),
                 thread("taskId", "a subthread", "a subthread"),
                 None,
             ),

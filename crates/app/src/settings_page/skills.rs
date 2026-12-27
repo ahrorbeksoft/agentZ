@@ -27,6 +27,7 @@ use super::sharing::{MachineScope, count_summary};
 use super::{SettingsPage, account_entry, account_tag, on_page, render_section};
 use crate::machines::MachineId;
 use crate::shared_settings::{self, SharedSection, SharedSkill};
+use crate::status_marks::render_failed_icon;
 
 pub(super) use form::SkillForm;
 pub(crate) use github::AddFromGitHubDialog;
@@ -615,11 +616,7 @@ pub(super) fn render_error(error: SharedString, selector: &'static str) -> AnyEl
         .debug_selector(move || selector.into())
         .gap_2()
         .items_start()
-        .child(
-            Icon::new(IconName::XCircle)
-                .size(IconSize::Small)
-                .color(Color::Error),
-        )
+        .child(render_failed_icon())
         .child(Label::new(error).size(LabelSize::Small).color(Color::Error))
         .into_any_element()
 }

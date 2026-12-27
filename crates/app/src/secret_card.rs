@@ -34,6 +34,8 @@ use crate::controls::{
 };
 use crate::elicitation_card::display_url_segments;
 use crate::form_fields::{FocusNextField, FocusPreviousField};
+use crate::project_store::ThreadStatus;
+use crate::status_marks::render_status_icon;
 use crate::thread_entity::AgentThread;
 
 pub use outcome::render_secret_outcome;
@@ -560,11 +562,7 @@ impl Render for SecretCard {
                     .px(px(14.))
                     .py(px(10.))
                     .gap_2()
-                    .child(
-                        Icon::new(IconName::Lock)
-                            .size(IconSize::Small)
-                            .color(Color::Accent),
-                    )
+                    .child(render_status_icon(ThreadStatus::AwaitingInput))
                     .child(
                         div().flex_1().min_w_0().child(
                             Label::new(title)

@@ -856,7 +856,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   `shell/mobile_pages.rs`,
   `shell/mobile_home.rs`, `sidebar/phone_home.rs`, `sidebar/phone_gestures.rs`, `touch_pan.rs`,
   `edge_swipe.rs`, `settings_page/phone.rs`; `design/mobile-view`): the web app under 640 px
-  shows one phone page at a time. The Threads home is the sidebar drawn as Needs you / Running /
+  shows one phone page at a time. The Threads home is the sidebar drawn as Needs you / Working /
   Recent, then its Shells and Workspaces shelves, behind the phone search; opening a thread
   pushes it under its own back header. The list is the route `/` and a
   pushed thread its own (`shell/routes.rs`), so going back (the header's chevron, the edge
@@ -1009,7 +1009,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   reading; t3code's own code lets a read Approval recede), an unseen Completed, a Woke one
   and one whose machine is offline keep a full title in the medium weight. Project, machine
   and time stay muted, a step below. Statuses take t3code's colors
-  (`parts::status_color`, everywhere a status is drawn): Working the theme's info
+  (`ThreadStatus::color`, everywhere a status is drawn): Working the theme's info
   blue, Waiting muted, Pending Approval warning, Awaiting Input the theme's purple (fourth
   player color, for t3code's indigo), Completed success, only while unseen; Woke warning.
   Each has a 14 px outline icon of its own, and none moves (How a thread stands, below).
@@ -1048,17 +1048,29 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   loaded them (`AgentAccounts::give_colors`, `colors_given`), so No Color from the account's
   Color menu stays. They're drawn at 60% of their saturation (`controls::account_color`,
   `account_fill_color`), as Tailwind's shades glowed beside the theme's grays.
-- **How a thread stands** (`status_marks.rs`; `design/december-26`, topics 13 A, 14 B and 16)
-  is drawn the same everywhere, and nothing in it moves. Where a status shows by itself (the
-  sidebar's cards, the phone's list, thread header and attention banner, the project picker) it
-  has an icon of its own (`render_status_icon`), lucide's outlines in the status's color
-  (`IconName::Status…`): a dashed circle for Working, ?, !, ✓ and × in a circle for Awaiting
+- **How a thread stands** (`status_marks.rs`; `design/december-26`, topics 13 A, 14 B and 16,
+  and `design/consistency`, topics 1 to 3) is said and drawn the same everywhere, and nothing
+  in it moves. `project_store/status.rs` has each status's name, icon and color
+  (`ThreadStatus::label`, `icon`, `color`), and no view has its own. Where a status shows by
+  itself (the sidebar's cards, the phone's list, thread header and attention banner, the project
+  picker) it has an icon of its own (`render_status_icon`), lucide's outlines in the status's
+  color (`IconName::Status…`): a dashed circle for Working, ?, !, ✓ and × in a circle for Awaiting
   Input, Pending Approval, Completed and Failed, and a clock for Waiting. At the corner of an
   agent's icon (tabs, the line back, the lineage, the phone's rows, a subthread's mark) there's
   a small mark (`CornerMark`): a dot while it works, a muted one while it waits on background
   work, and else the same sign, filled (`icons/marks/`). It's cut out of the color behind it,
   which each place names (the agent panel's is another while it floats,
   `ThreadInspector::background`). A terminal's icon has the dot too while something runs in it.
+  What in the thread has a status starts with that status's icon: a question, form, page,
+  secret or sign-in with Awaiting Input's, a request to allow something (a subthread's, agentZ's
+  own card, a pairing, the phone's approval) with Pending Approval's, which the row of a tool
+  call that waits for a choice ends in. The pill "Claude Agent is waiting for you" and the
+  phone's banner have the icon and color of what waits. Anything that failed (a turn, a login, a
+  message not sent, a download) has Failed's (`render_failed_icon`); the triangle only warns, in
+  amber.
+  The steps of a list (the agent's plan over the composer, making a worktree or pasture) have
+  Working's, Completed's and Failed's icons, and one not started a plain gray circle
+  (`render_step_icon`).
 - **Generated titles** (`agentz_server/src/title_generation.rs`, `server/title_requests.rs`,
   Settings › Thread titles; t3code's text generation): off by default, and kept per
   machine in `title-generation.json`. Once on, after a thread's first turn, the server asks
@@ -1874,7 +1886,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   - *In a thread*: a call that fails for an ended sign-in gets a notice once per turn ("linear
     needs a sign-in in agentZ", Authenticate), settling to "Signed in to linear" once signed in;
     one still unanswered from an earlier turn moves down to the new turn rather than showing
-    twice. It's a neutral box with an amber ⚠ and a Filled 22 px Authenticate
+    twice. It's a neutral box with an amber ⚠, as it only warns, and a Filled 22 px Authenticate
     (`design/thread-callouts`, 3 D).
     `Server::wait_for_mcp_sign_in` is the seam for an agent's add call
     (`design/agent-control-everything` decides that tool; it has no caller but tests yet): the
@@ -2079,7 +2091,8 @@ phone (`responsive.rs`'s `is_phone`/`is_touch_layout`, which the web app also an
 touch device), the shell shows its own chrome and the thread view its compact layout.
 
 - **Shell** (`shell/mobile_home.rs`, `shell/mobile_thread_header.rs`): the home screen is the
-  thread list; a pushed thread gets a 52 px header — Back (closing the changes first), the
+  thread list, a thread's status at its row's right as on its card, its time once it's at
+  rest; a pushed thread gets a 52 px header — Back (closing the changes first), the
   title over its status, agent, project and machine, and the ⋯ — then the slim attention
   banner (`render_mobile_attention_banner`) when another thread waits: its status, "{agent} on
   {machine} needs approval/input", a tap opening that thread. The desktop's diff toggle and
@@ -2695,7 +2708,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   the user's next message. If the turn completes with nothing done past a block (no later call that
   worked but for tool lookups and task lists, and no message of the user's; a call sent along with
   the blocked one doesn't count), its notice becomes a Warning and the thread needs the user:
-  Awaiting Input, its sound and its notification in place of Finished's, until the thread is
+  Awaiting Input, its sound and its notification in place of Completed's, until the thread is
   opened, over background work it left too. A delegated task isn't marked: its result to its
   parent ends with what was blocked. A call the user's hook refused, or a file tool's by a path
   rule, shows only as failed, as Claude Code doesn't report those.
@@ -2806,7 +2819,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   `thread_inspector/lineage_tree.rs`; `design/composer-subthreads`, topic 7 A), only when there is
   one: "Lineage" over the parent (t3code's corner-up arrow, a one-line row), then this thread's
   own subthreads (not, inside a subthread, its siblings or its parent's other children) in groups
-  (`render_subthread_groups`): Running, with how many need you and work, oldest start first so
+  (`render_subthread_groups`): Working, with how many need you and work, oldest start first so
   rows don't jump; and the ended ones folded under "Previous agents", with its count, how many
   failed, newest first, folded by default, six at first and twelve more a click. The agent's own
   subagents are among them, also once they end. A row is a 28 px line (`design/small-and-wide`,
@@ -2819,6 +2832,9 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   lit (`set_open_beside`). The subchats are in a section of their own, "Chats" (one-line rows; a
   right-click offers Delete…, the only place a subchat is deleted from, and one started with
   nothing sent isn't listed until its first message), which shows six rows, then "Show 12 more".
+  The parent's row and a chat's have their status's mark at the icon's corner and its name at
+  the right, in its color, or when the thread last did something once it's at rest, and the
+  heading says how many chats are at work ("Chats · 2 working").
   Servers (t3code's `ThreadServersPanel`) lists the local servers the thread's agent and terminals
   left listening, "localhost:3000" alone, which opens the page in the browser (this Mac only:
   another machine's localhost is its own), with Stop (`Request::StopLocalServer`). The server
@@ -3216,7 +3232,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   code font, "Edited" and the path (or "Edited N files") with +added −removed, or the agent's
   title with the thread folder stripped, always on one line (`one_line`: newlines and runs of
   spaces become one space, as t3code's truncated rows show a multi-line command, and a
-  command's `\`-newline continuations too); a spinner while it runs, "Failed" when it fails
+  command's `\`-newline continuations too); its words shimmer while it runs, and Pending
+  Approval's icon stands at its end while it waits for the user's choice; "Failed" when it fails
   (marks at its end, icons with their words on hover: a red ✕ with the exit code when it
   failed, a warning for grep's or diff's code 1, Stop when the turn's stop cut it off, a
   slash when a command printed nothing; "Denied", dim, when the user said no to it), an
@@ -3386,11 +3403,12 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   `delegate_tasks`), and rows that made a subthread, thread or terminal end in "Open". A folded run
   counts them ("Started 3 subthreads"), first. Picked in `design/agentz-tools/`, a done row
   says what came of it after the sentence, dimmer (`OwnTool::result`: "3 agents", "2
-  threads", "Done in 2m 14s", "Exit 0 · 14s", "Pasture on agentz/brave-otter", or +12 −1 for a
+  threads", "Completed in 2m 14s", "Exit 0 · 14s", "Pasture on agentz/brave-otter", or +12 −1 for a
   thread's changes), and a terminal's says what was typed ("Typed `npm test ⏎` into …",
   `Sentence::object`). Opened, it shows what came back in words (`OwnTool::view`,
-  `render_own_view`): threads one a line with a dot for their state, agent, model, status and
-  when; a command's or terminal's output as printed, in the code font; a workspace in a
+  `render_own_view`): threads one a line with a dot in their status's color, agent, model,
+  status in its card's words (`row_parts::thread_status`) and when; a command's or terminal's
+  output as printed, in the code font; a workspace in a
   sentence and its folder; each agent with its models; a thread's changed files with +/−. An
   answer a tool has no view for reads as its fields in words (`tool_calls/json_words.rs`: a
   line each, its name dim, lists an item a line by their names), never as JSON; tools that
@@ -3500,8 +3518,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   necessary state"): nothing for a message that went through, a faint "Sending…" under it
   once the server hasn't answered for a second (`pending::SENDING_AFTER`), a faint "Not read
   yet" while the server has it but the agent hasn't taken it in (a mark unread: the server
-  reads its files first, or it waits for the turn to end), and "Not sent · Retry" with the
-  thread's warning icon in its error color when the request failed (refused, or the
+  reads its files first, or it waits for the turn to end), and "Not sent · Retry" with
+  Failed's icon when the request failed (refused, or the
   connection lost before the answer) or the server took it but lost it. Retry sends it again
   with the same id; its text stays until then, also across a reconnect. A queued row shows
   "Sending…" and "Not sent · Retry" the same way, but never "Not read yet": the queue, and
@@ -3687,8 +3705,9 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   and it asks for attention only once it's done; one the user stopped brings no result. A
   turn's Stop leaves listed tool calls running, as Zed does. They're t3code's line at the end of
   the conversation (`backgroundWorkNowItem`, `render_background_work_line`), during the turn
-  and after it: a terminal icon, "Waiting · ./watch.sh" while anything holds or "Running · npm
-  run dev" (several: "Waiting on 2 commands", their names after it, dimmed), then one task's
+  and after it: "Waiting · ./watch.sh" with Waiting's icon while anything holds or "Running · npm
+  run dev" with Working's (several: "Waiting on 2 commands", their names after it, dimmed),
+  then one task's
   time, Details, and Stop for all of them (`tool_call/cancel` or `terminal/cancel`), off while
   the turn runs, whose Stop is the composer's. Details (t3code 3f787bcd1's
   `BackgroundWorkDetailsPanel`, without its output; `design/upstream-features`, topic 7 A)
@@ -3696,8 +3715,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   several lines, or wider than the line, which a canvas measures as it's laid out, as t3code
   measures its line); it unfolds the rows under the line, in the conversation, and becomes
   Hide. They hang off t3code's spine under a Commands label (Tasks when not all are
-  commands), each a spinner, the name, "Shell · Waiting · 1m 12s" under it ("Waiting" for
-  those that hold) and its own Stop, which says "Stopping…" while the time goes on
+  commands), each with its icon as the line has, the name, "Shell · Waiting · 1m 12s" under it
+  ("Waiting" for those that hold) and its own Stop, which says "Stopping…" while the time goes on
   (`render_background_task_rows`). The next work after the
   line goes starts folded. Subagents show on
   their cards instead. Anything listed
@@ -5144,8 +5163,10 @@ Claude Code's artifacts, kept on each machine, as picked in `design/artifacts/` 
 herdr's states, t3code's labels and colors, Zed's notifications and sound, herdr's two sounds.
 Designed in `design/sounds/` and `design/notifications/`.
 
-- The server sends facts: `working_threads`, `blocked_threads` (a permission waiting, its own
-  or a subthread's), `awaiting_input_threads` (a request for input waiting),
+- The server sends facts: `working_threads`, `blocked_threads` (a yes waited for, its own
+  or a subthread's: a permission, or one of agentZ's own cards that asks to allow a change or a
+  pairing, `ThreadView::is_pending_approval`), `awaiting_input_threads` (a request for input
+  waiting, `ThreadView::is_awaiting_input`: a question, a sign-in, a secret),
   `waiting_threads` (`Server::is_waiting`: the turn ended with background work it waits for,
   or within 15 seconds of that ending by itself, while the agent is due to go on with its
   result, `AgentThread::is_waiting`, on ACP v2 (Background tasks); or with subthreads whose
@@ -5157,10 +5178,10 @@ Designed in `design/sounds/` and `design/notifications/`.
   completions it has displayed (`viewed.json`, `project_store/viewed.rs`; tests keep theirs in
   memory), so viewing in one client doesn't clear another. Mark Unread takes one back.
 - Statuses by priority: Pending Approval (warning), Awaiting Input (purple, each theme's fourth
-  player color; a waiting secret card counts, `ThreadView::is_awaiting_input`), Working, what
+  player color), Working, what
   a failed turn says (error), Waiting, Completed (Awaiting Input for a turn that stopped at an
   action Claude Code blocked, until it's seen). `ThreadStatus::label` names each, for every
-  view that does. Agent control's tools report `waiting_for_input`.
+  view that does. Agent control's tools report `waiting_for_approval` and `waiting_for_input`.
 - **Failed turns** (`projects::TurnFailure`, `Thread::failure`; `design/small-and-wide`, topic
   36 D): what went wrong, in two words: "Connection lost", "Limit reached", "Login needed",
   "Verification needed", "Service busy", "Agent stopped" (it exited in the middle of a turn),
@@ -5186,16 +5207,16 @@ Designed in `design/sounds/` and `design/notifications/`.
   the level and plays the finished sound at it. Only when a thread needs you, a switch under
   System notifications (`notify_only_when_needed`, off by default; t3code 13df8580d's
   switch, which quiets its sounds too; `design/upstream-features`, topic 1 A), keeps finished
-  turns quiet: no finished sound, no soft tap for background work and no Finished
+  turns quiet: no finished sound, no soft tap for background work and no Completed
   notification, while approvals, questions and failed turns still sound and notify
   (`ThreadStatus::needs_user`, `sound::play_for_status`, `attention::should_notify`). While
   it's on, the Sound
   when finished row dims and its dropdown is off. Subthreads make no sound and no
   notification: their requests show on their top-level thread silently, and their parent
   plays its own once it's done.
-- **Notifications** (`Shell::notify_attention`): "Waiting for tool confirmation", "Waiting for
-  your input", what a failed turn says, or "Finished", only while agentZ isn't the active app (t3code's rule; Settings ›
-  Notifications › System notifications turns them off, or Finished alone with Only when a
+- **Notifications** (`Shell::notify_attention`): the project and the thread's status, by its
+  name ("storefront · Pending Approval"), only while agentZ isn't the active app (t3code's rule; Settings ›
+  Notifications › System notifications turns them off, or Completed alone with Only when a
   thread needs you). macOS only shows them for an app bundle
   (`tooling/bundle-mac.sh`).
 
@@ -5330,7 +5351,8 @@ for `t3_`.
   yet, so the tool answers `not_available`. Not Now, Deny and Cancel fold every kind
   and refuse it again until the user's next message. In the app (`setup_card.rs`,
   `setup_card/kinds.rs`, `agent_view/setup_cards.rs`) open cards sit at the
-  conversation's end with the other requests and count for the waiting pill, a card
+  conversation's end with the other requests and count for the waiting pill (a change to
+  allow and a pairing as Pending Approval, the sign-ins as Awaiting Input), a card
   acting on another machine says "on <machine>", ⌘Y and ⌘⌥Z answer the first change to
   allow when no permission request waits (never always-allow), and an answered card
   folds to a line under the entry that raised it (`render_setup_outcome`, Answers above).
@@ -5491,7 +5513,8 @@ of an owner-only file holding it, to read inside the command that needs it
   (`Request::AnswerSecretRequest`), from the app anywhere or the web app. Nothing is
   remembered for next time (topic 11 A).
 - **The card** (`app/src/secret_card.rs`, topic 1 A): t3code's `SecretRequestCard` inside the
-  form card's frame: a lock and the label in its header; the reason, "Open {host}" with the
+  form card's frame: Awaiting Input's icon and the label in its header; the reason, "Open
+  {host}" with the
   full address under it (`SecretRequest::page`: `url`, or the one http(s) link in the reason),
   and a field for each value (`TextInput::masked`, with the eye to show and hide it, plain for
   `secret: false`) in its body; Save Securely beside a single field or in the footer for
@@ -5698,12 +5721,16 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   result the agent went on to.
 - **How one stands** (`subthread_state.rs`; `design/small-and-wide`, topic 11 A, and
   `design/december-26`, topic 13 A): one mark
-  everywhere, the conversation, the agent panel's list and the card beside its rows, the tabs
+  everywhere, the conversation, the agent panel's list (the card beside its rows has the
+  status's icon by its word), the tabs
   (`SubthreadMark`): the agent's logo with a blue dot at
   its corner while the subthread works, and a small sign there when it needs the user or has
   ended (!, ?, ✓, × or a square), the marks threads have (How a thread stands, under Threads).
-  `SubthreadState::of` decides it: needing the user is a permission (!), a question or a secret (?) of
-  its own. A failed one's word says what went wrong (Failed turns).
+  `SubthreadState::of` decides it: Pending Approval for a permission or a change to allow of
+  its own, Awaiting Input for a question or a secret. Its word and color are the thread's status
+  (`SubthreadState::status`), and a failed one's word says what went wrong (Failed turns). A
+  list's counts put an answer and a yes together: "1 needs you · 2 working · 1 completed"
+  (`render_state_counts`).
 - **What subthreads need** (`agent_view/subthread_requests.rs`): whatever a subthread, or a
   subchat, at any depth needs from the user is asked at the end of the thread's conversation, after the
   thread's own requests, and answered there over the subthread's own thread, on its own
@@ -5725,7 +5752,7 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   card shows t3code's running-subagents badge (a bot and a count, `sidebar/thread_card.rs`),
   which opens a menu of its subthreads that opens the one picked, and is marked while one of
   its subthreads is open; the details popover says what its
-  lineage holds ("3 subthreads, 1 running · 2 subchats"; `lineage_label` in
+  lineage holds ("3 subthreads, 1 working · 2 subchats"; `lineage_label` in
   `sidebar/parts.rs`).
 - **An open subthread** (`agent_view/open_subthread.rs`,
   `subthread_rows.rs`; `design/panels`, topic 7 A; `design/small-and-wide`, topics 1 and 13) is a

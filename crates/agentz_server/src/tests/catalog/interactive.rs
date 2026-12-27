@@ -65,6 +65,7 @@ async fn a_login_card_logs_the_account_in_here() {
     assert_eq!(added.value["account"], json!(2), "{}", added.value);
 
     let mut app = server.connect().await;
+    follow_threads(&mut app).await;
     let connection = ConnectionId::Thread(thread_id);
     app.subscribe_thread(connection).await;
     let id = call_started(
@@ -84,6 +85,14 @@ async fn a_login_card_logs_the_account_in_here() {
         panic!("a login card, not yet started");
     };
     assert_eq!(name, "Mock");
+    // It waits for the user to sign in, not for a yes.
+    app.wait_until(move |client| {
+        client.projects.as_ref().is_some_and(|projects| {
+            projects.awaiting_input_threads.contains(&thread_id)
+                && !projects.blocked_threads.contains(&thread_id)
+        })
+    })
+    .await;
 
     app.ok(Request::AnswerSetupCard {
         thread_id,

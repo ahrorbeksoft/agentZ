@@ -25,6 +25,7 @@ use super::{
 use crate::confirm_dialog::ConfirmRequest;
 use crate::controls::{ActionButton, ActionStyle, account_badge, avatar, status_dot};
 use crate::quick_loading::ask_again_button;
+use crate::status_marks::render_failed_icon;
 use crate::usage_limits::render_limit_cell;
 
 impl SettingsPage {
@@ -83,7 +84,7 @@ impl SettingsPage {
                 "Checking whether {agent_name} is logged in…"
             ))),
             AccountState::Failed => rows.push(render_status_row(
-                status_dot(status_colors.error).into_any_element(),
+                render_failed_icon().into_any_element(),
                 format!("Couldn't start {agent_name}").into(),
                 failure.map(|error| (error, Color::Error)),
                 vec![

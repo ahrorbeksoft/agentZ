@@ -169,11 +169,7 @@ impl AgentView {
             h_flex()
                 .debug_selector(|| "message-not-sent".into())
                 .gap_1()
-                .child(
-                    Icon::new(IconName::Warning)
-                        .size(IconSize::XSmall)
-                        .color(Color::Error),
-                )
+                .child(render_failed_icon().size(IconSize::XSmall))
                 .child(
                     Label::new("Not sent")
                         .size(LabelSize::XSmall)

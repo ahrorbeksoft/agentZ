@@ -1,13 +1,17 @@
 //! The conversation list's rows: dividers to the parent, each entry's row and the rows
 //! after the last entry, and getting around it: turns, the waiting pill and scrolling to the end.
 
+use std::cmp::Reverse;
+
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::thread::Entry;
 use gpui::{AnyElement, App, Context, FollowMode, ListOffset, ListState, Window, canvas};
 use ui::{Tooltip, prelude::*};
 use util::ResultExt as _;
 
+use crate::project_store::ThreadStatus;
 use crate::quick_loading::loading_line;
+use crate::status_marks::render_status_icon;
 
 use super::timeline::Row;
 use super::turn_rail::TurnsInView;
@@ -352,9 +356,10 @@ impl AgentView {
         }
     }
 
-    /// The row of the first request in the conversation waiting on the user: a permission's
-    /// tool call, or the tail, where the other requests show, the subthreads' among them.
-    fn waiting_row(&self, cx: &App) -> Option<usize> {
+    /// The first request in the conversation waiting on the user: its row, a permission's tool
+    /// call, or the tail, where the other requests show, the subthreads' among them; and what
+    /// it waits for, the most pressing of those in that row, as the thread's status has it.
+    fn first_waiting(&self, cx: &App) -> Option<(usize, ThreadStatus)> {
         let thread = self.thread.read(cx);
         let entries = thread.entries();
         let tail = self.rows.len().saturating_sub(1);
@@ -367,15 +372,21 @@ impl AgentView {
                 })
                 .map_or(tail, |entry| self.entry_row(entry))
         });
-        let elsewhere = (self.has_subthread_request(cx)
-            || self.has_open_setup_card()
-            || self.has_waiting_secret_card(cx)
+        let asks_input = self.has_waiting_secret_card(cx)
             || self.elicitation_cards.iter().any(|card| {
                 let card = card.read(cx);
                 card.is_waiting() && !card.is_for_request()
-            }))
-        .then_some(tail);
-        permissions.chain(elsewhere).min()
+            });
+        let elsewhere = self
+            .setup_cards
+            .iter()
+            .map(|card| card.read(cx).status())
+            .chain(asks_input.then_some(ThreadStatus::AwaitingInput))
+            .chain(self.subthreads_waiting_for(cx));
+        permissions
+            .map(|row| (row, ThreadStatus::PendingApproval))
+            .chain(elsewhere.map(|status| (tail, status)))
+            .min_by_key(|(row, status)| (*row, Reverse(*status)))
     }
 
     /// Whether the conversation's first request waiting on the user is out of view: above it,
@@ -393,14 +404,14 @@ impl AgentView {
 
     /// While a request waits out of view, a pill over the composer that scrolls to it.
     pub(super) fn render_waiting_pill(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let row = self.waiting_row(cx);
-        let is_above = Self::waiting_out_of_view(&self.list_state, row)?;
-        let warning = cx.theme().status().warning;
+        let (row, status) = self.first_waiting(cx)?;
+        let is_above = Self::waiting_out_of_view(&self.list_state, Some(row))?;
+        let color = status.color().color(cx);
         // Opaque, as the thread's background is see-through over a picture and the text
         // behind the pill would show through.
         let mut thread_background = cx.theme().colors().editor_background;
         thread_background.a = 1.;
-        let background = thread_background.blend(warning.opacity(0.16));
+        let background = thread_background.blend(color.opacity(0.16));
         Some(
             h_flex()
                 .absolute()
@@ -420,13 +431,13 @@ impl AgentView {
                         .gap_1p5()
                         .rounded_full()
                         .border_1()
-                        .border_color(warning.opacity(0.4))
+                        .border_color(color.opacity(0.4))
                         .bg(background)
                         .text_size(rems_from_px(12_f32))
-                        .text_color(warning)
+                        .text_color(color)
                         .cursor_pointer()
                         .on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(row) = this.waiting_row(cx) {
+                            if let Some((row, _)) = this.first_waiting(cx) {
                                 // Following the end would take it back down at once.
                                 this.list_state.pause_following_tail();
                                 this.list_state.scroll_to_reveal_item(row);
@@ -434,9 +445,9 @@ impl AgentView {
                             }
                         }))
                         .child(
-                            Icon::new(IconName::Warning)
-                                .size(IconSize::XSmall)
-                                .color(Color::Warning),
+                            div()
+                                .debug_selector(move || format!("waiting-pill-{}", status.label()))
+                                .child(render_status_icon(status)),
                         )
                         .child(format!("{} is waiting for you", self.agent_name(cx)))
                         .child(
@@ -446,7 +457,7 @@ impl AgentView {
                                 IconName::ArrowDown
                             })
                             .size(IconSize::XSmall)
-                            .color(Color::Warning),
+                            .color(status.color()),
                         ),
                 )
                 .into_any_element(),
@@ -533,7 +544,7 @@ impl AgentView {
             .collect();
         let list_state = self.list_state.clone();
         let drawn_turns = TurnsInView::of(&list_state, &turns);
-        let waiting_row = self.waiting_row(cx);
+        let waiting_row = self.first_waiting(cx).map(|(row, _)| row);
         let drawn_waiting = Self::waiting_out_of_view(&list_state, waiting_row);
         let drawn_at_end = self.drawn_at_end;
         let fetches_older = self.thread.read(cx).first_loaded() > 0;

@@ -15,6 +15,7 @@ use super::{
 };
 use crate::controls::{ActionButton, ActionStyle, code_boxes, field_label, link_host, text_field};
 use crate::quick_loading::loading_line;
+use crate::status_marks::render_failed_icon;
 use crate::terminal_view::TerminalView;
 
 impl AgentLogin {
@@ -73,11 +74,7 @@ impl AgentLogin {
                     .items_center()
                     .gap_3()
                     .text_center()
-                    .child(
-                        Icon::new(IconName::XCircle)
-                            .size(IconSize::Medium)
-                            .color(Color::Error),
-                    )
+                    .child(render_failed_icon().size(IconSize::Medium))
                     .child(Label::new("Couldn't log in"))
                     .child(
                         div()

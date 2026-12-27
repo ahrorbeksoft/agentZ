@@ -84,8 +84,7 @@ impl Server {
             }
             self.projects.set_thread_blocked(
                 *thread_id,
-                !thread.state.permission_requests.is_empty()
-                    || asking_subagents.contains(thread_id),
+                thread.is_pending_approval() || asking_subagents.contains(thread_id),
             );
             self.projects
                 .set_thread_awaiting_input(*thread_id, thread.is_awaiting_input());

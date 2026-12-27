@@ -8,11 +8,12 @@ use agentz_protocol::PromptPart;
 use agentz_protocol::attachments::AttachmentId;
 use agentz_protocol::thread::{PlanItem, QueuedMessage};
 use gpui::{AnyElement, App, Context, Focusable, ObjectFit, ScrollHandle, Window, img};
-use ui::{CommonAnimationExt as _, Disclosure, ScrollAxes, Tooltip, prelude::*};
+use ui::{Disclosure, ScrollAxes, Tooltip, prelude::*};
 
 use crate::animated_height::{Motion, animated_height};
 use crate::attachment_image::ImagePreviewTooltip;
 use crate::markdown_text::markdown_text;
+use crate::status_marks::{StepState, render_step_icon};
 use crate::thread_entity::Delivery;
 use crate::thread_find::FindTarget;
 
@@ -644,17 +645,11 @@ fn render_plan_entries(
         .max_h_40()
         .overflow_y_scroll()
         .children(plan.iter().enumerate().map(|(index, item)| {
-            let (icon_name, icon_color) = match item.status {
-                acp::PlanEntryStatus::InProgress => (IconName::TodoProgress, Color::Accent),
-                acp::PlanEntryStatus::Completed => (IconName::TodoComplete, Color::Success),
-                _ => (IconName::TodoPending, Color::Muted),
-            };
-            let icon = Icon::new(icon_name).size(IconSize::Small).color(icon_color);
-            let icon = if item.status == acp::PlanEntryStatus::InProgress {
-                icon.with_rotate_animation(2).into_any_element()
-            } else {
-                icon.into_any_element()
-            };
+            let icon = render_step_icon(match item.status {
+                acp::PlanEntryStatus::InProgress => StepState::Working,
+                acp::PlanEntryStatus::Completed => StepState::Done,
+                _ => StepState::NotStarted,
+            });
             // An item longer than the row ends in an ellipsis, as the summary's does, and shows
             // in full in its tooltip, as Zed's does.
             let content: SharedString = item.content.clone().into();

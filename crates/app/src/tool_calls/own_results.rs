@@ -4,14 +4,15 @@
 use serde_json::Value;
 
 use super::row_parts::{
-    OwnPart, OwnResult, Span, ThreadLine, capitalized, code_spans, counted, exit_words,
-    printed_lines, terminal_line, thread_status, workspace_kind,
+    OwnPart, OwnResult, Span, ThreadLine, code_spans, counted, exit_words, printed_lines,
+    terminal_line, thread_status, workspace_kind,
 };
 use super::{OwnTool, text_in};
+use crate::project_store::ThreadStatus;
 
 impl OwnTool {
     /// What came of a finished call, after its sentence and dimmer (`design/agentz-tools`,
-    /// topic 2): "8 threads", "Done in 2m 14s", "Exit 0 · 14s", or the lines a thread changed.
+    /// topic 2): "8 threads", "Completed in 2m 14s", "Exit 0 · 14s", or the lines a thread changed.
     /// Calls that made a thread or a terminal have Open instead, and those that only did
     /// something have nothing to add. `duration` is how long the call took, in words.
     pub fn result(
@@ -63,14 +64,14 @@ impl OwnTool {
                 if text_in(output.get("turnError")).is_some() {
                     return words("Failed".to_string());
                 }
-                match text_in(output.get("status")).as_deref() {
-                    Some("idle") => words(match duration {
-                        Some(duration) => format!("Done in {duration}"),
-                        None => "Done".to_string(),
-                    }),
-                    Some(status) => words(capitalized(thread_status(status).0)),
-                    None => None,
+                if text_in(output.get("status")).as_deref() == Some("idle") {
+                    let completed = ThreadStatus::Completed.label();
+                    return words(match duration {
+                        Some(duration) => format!("{completed} in {duration}"),
+                        None => completed.to_string(),
+                    });
                 }
+                words(thread_status(output)?.0)
             }
             Self::ThreadDiff => {
                 let files = output.get("files").and_then(Value::as_array)?;
@@ -89,13 +90,13 @@ impl OwnTool {
                 })
             }
             Self::TaskStatus => {
-                let status = text_in(output.get("status"))?;
-                if status == "running"
+                let (status_words, status) = thread_status(output)?;
+                if status == Some(ThreadStatus::Working)
                     && text_in(output.get("workState")).as_deref() == Some("waiting_for_children")
                 {
                     return words("Waiting for its subthreads".to_string());
                 }
-                words(capitalized(thread_status(&status).0))
+                words(status_words)
             }
             Self::WorkspaceStatus => {
                 let kind = workspace_kind(&text_in(output.get("kind"))?);

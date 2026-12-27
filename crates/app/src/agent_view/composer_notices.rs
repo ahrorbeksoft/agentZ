@@ -107,7 +107,11 @@ impl ComposerNotice {
         let status = cx.theme().status();
         // Each keeps its faint tint, as Zed's callouts have it.
         let (icon, icon_color, tint) = match self.severity {
-            Severity::Error => (IconName::XCircle, Color::Error, status.error.opacity(0.08)),
+            Severity::Error => (
+                IconName::StatusFailed,
+                Color::Error,
+                status.error.opacity(0.08),
+            ),
             Severity::Warning => (
                 IconName::Warning,
                 Color::Warning,

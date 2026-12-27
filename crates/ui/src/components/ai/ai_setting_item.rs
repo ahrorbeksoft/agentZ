@@ -395,7 +395,7 @@ impl Component for AiSettingItem {
                         )
                         .details(
                             details_row(
-                                IconName::XCircle,
+                                IconName::StatusFailed,
                                 Color::Error,
                                 "Failed to connect: connection refused",
                             )

@@ -61,12 +61,7 @@ impl Shell {
         let Some(thread) = store.thread(thread_id.thread) else {
             return;
         };
-        let caption = match status {
-            ThreadStatus::PendingApproval => "Waiting for tool confirmation",
-            ThreadStatus::AwaitingInput => "Waiting for your input",
-            ThreadStatus::Failed(failure) => failure.words(),
-            ThreadStatus::Working | ThreadStatus::Waiting | ThreadStatus::Completed => "Finished",
-        };
+        let caption = status.label();
         let project = store
             .thread_project(thread.id)
             .and_then(|project| store.project(project));

@@ -132,10 +132,6 @@ pub(crate) fn thread_account_color(machine: MachineId, thread: &Thread, cx: &App
     account_fill_color(hex)
 }
 
-/// Purple, apart from the other statuses' colors. Every bundled theme's fourth player color is
-/// one, and `Color::Player` skips the first (the local user's).
-pub(crate) const AWAITING_INPUT_COLOR: Color = Color::Player(2);
-
 /// The thread's subthreads that the parent's badge counts.
 pub(super) fn listed_subthreads(
     store: &projects::ProjectStore,
@@ -176,35 +172,35 @@ pub(super) fn subchat_count(store: &projects::ProjectStore, thread: projects::Th
         .count()
 }
 
-/// "3 subthreads, 1 running", or nothing without any.
-pub(super) fn subthreads_label(count: usize, running: usize) -> Option<String> {
-    match (count, running) {
+/// "3 subthreads, 1 working", or nothing without any.
+pub(super) fn subthreads_label(count: usize, working: usize) -> Option<String> {
+    match (count, working) {
         (0, _) => None,
         (1, 0) => Some("1 subthread".to_string()),
         (count, 0) => Some(format!("{count} subthreads")),
-        (count, running) => Some(format!("{count} subthreads, {running} running")),
+        (count, working) => Some(format!("{count} subthreads, {working} working")),
     }
 }
 
-/// "3 subthreads, 1 running · 2 subchats", what the details popover says a card's lineage
+/// "3 subthreads, 1 working · 2 subchats", what the details popover says a card's lineage
 /// holds, now that the sidebar no longer lists it.
-pub(super) fn lineage_label(subthreads: usize, running: usize, subchats: usize) -> Option<String> {
+pub(super) fn lineage_label(subthreads: usize, working: usize, subchats: usize) -> Option<String> {
     let subchats = match subchats {
         0 => None,
         1 => Some("1 subchat".to_string()),
         count => Some(format!("{count} subchats")),
     };
-    match (subthreads_label(subthreads, running), subchats) {
+    match (subthreads_label(subthreads, working), subchats) {
         (Some(subthreads), Some(subchats)) => Some(format!("{subthreads} · {subchats}")),
         (subthreads, subchats) => subthreads.or(subchats),
     }
 }
 
-/// t3code's running-subagents badge: "2 subagents running".
-pub(super) fn running_subagents_label(running: usize) -> String {
-    match running {
-        1 => "1 subagent running".to_string(),
-        running => format!("{running} subagents running"),
+/// t3code's running-subagents badge: "2 subagents working".
+pub(super) fn working_subagents_label(working: usize) -> String {
+    match working {
+        1 => "1 subagent working".to_string(),
+        working => format!("{working} subagents working"),
     }
 }
 
@@ -214,28 +210,13 @@ pub(super) fn is_listed_in_sidebar(thread: &Thread) -> bool {
     thread.parent().is_none() && thread.remote_parent().is_none()
 }
 
-/// t3code's status colors (`SidebarThreadRow`'s `runStatus`): Working in the info color,
-/// Waiting muted, Approval warning, Input indigo (the theme's purple here), and Done in the
-/// success color, which shows only while the turn hasn't been seen. A failed turn is the error
-/// color's (`design/small-and-wide`, topic 36 D).
-pub(crate) fn status_color(status: ThreadStatus) -> Color {
-    match status {
-        ThreadStatus::PendingApproval => Color::Warning,
-        ThreadStatus::AwaitingInput => AWAITING_INPUT_COLOR,
-        ThreadStatus::Working => Color::Info,
-        ThreadStatus::Waiting => Color::Muted,
-        ThreadStatus::Failed(_) => Color::Error,
-        ThreadStatus::Completed => Color::Success,
-    }
-}
-
 /// t3code's status pill: the status's icon and its label in the status color.
 pub(crate) fn render_status_pill(status: ThreadStatus) -> impl IntoElement {
     h_flex().gap_1().child(render_status_icon(status)).child(
         Label::new(status.label())
             .size(LabelSize::Small)
             .weight(FontWeight::MEDIUM)
-            .color(status_color(status)),
+            .color(status.color()),
     )
 }
 

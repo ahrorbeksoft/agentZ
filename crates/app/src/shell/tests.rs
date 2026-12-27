@@ -133,12 +133,8 @@ fn agents_sound_and_notify_as_the_settings_say(cx: &mut TestAppContext) {
     assert_eq!(
         shown(cx),
         [
-            notification("thread-local-5", "Fix the login", "demo · Finished"),
-            notification(
-                "thread-local-6",
-                "Write the docs",
-                "demo · Waiting for your input"
-            ),
+            notification("thread-local-5", "Fix the login", "demo · Completed"),
+            notification("thread-local-6", "Write the docs", "demo · Awaiting Input"),
         ]
     );
 
@@ -176,16 +172,8 @@ fn agents_sound_and_notify_as_the_settings_say(cx: &mut TestAppContext) {
         shown(cx)[2..],
         [
             notification("thread-local-5", "Fix the login", "demo · Connection lost"),
-            notification(
-                "thread-local-5",
-                "Fix the login",
-                "demo · Waiting for tool confirmation"
-            ),
-            notification(
-                "thread-local-6",
-                "Write the docs",
-                "demo · Waiting for your input"
-            ),
+            notification("thread-local-5", "Fix the login", "demo · Pending Approval"),
+            notification("thread-local-6", "Write the docs", "demo · Awaiting Input"),
         ]
     );
 

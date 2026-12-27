@@ -23,7 +23,9 @@ use crate::controls::{
     ActionButton, ActionStyle, CONTROL_TEXT_SIZE, fold_arrow, key_hint, link_host,
 };
 use crate::form_fields::{FocusNextField, FocusPreviousField};
+use crate::project_store::ThreadStatus;
 use crate::quick_loading::loading_line;
+use crate::status_marks::render_status_icon;
 use crate::thread_entity::AgentThread;
 use fields::one_line;
 use form::{Field, FormState, property_description};
@@ -573,15 +575,7 @@ impl Render for ElicitationCard {
                     .px(px(14.))
                     .py(px(10.))
                     .gap_2()
-                    .child(
-                        Icon::new(if is_url {
-                            IconName::ToolWeb
-                        } else {
-                            IconName::Chat
-                        })
-                        .size(IconSize::Small)
-                        .color(Color::Accent),
-                    )
+                    .child(render_status_icon(ThreadStatus::AwaitingInput))
                     .child(
                         div().flex_1().min_w_0().child(
                             Label::new(title)

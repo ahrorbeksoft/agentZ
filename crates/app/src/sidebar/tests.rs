@@ -8,7 +8,7 @@ fn the_lineage_counts_subthreads_and_subchats() {
     assert_eq!(lineage_label(0, 0, 1).as_deref(), Some("1 subchat"));
     assert_eq!(
         lineage_label(2, 1, 0).as_deref(),
-        Some("2 subthreads, 1 running")
+        Some("2 subthreads, 1 working")
     );
     assert_eq!(
         lineage_label(1, 0, 3).as_deref(),
@@ -17,13 +17,13 @@ fn the_lineage_counts_subthreads_and_subchats() {
 }
 
 #[test]
-fn subthreads_are_counted_with_those_running() {
+fn subthreads_are_counted_with_those_at_work() {
     assert_eq!(subthreads_label(0, 0), None);
     assert_eq!(subthreads_label(1, 0).as_deref(), Some("1 subthread"));
     assert_eq!(subthreads_label(3, 0).as_deref(), Some("3 subthreads"));
     assert_eq!(
         subthreads_label(3, 1).as_deref(),
-        Some("3 subthreads, 1 running")
+        Some("3 subthreads, 1 working")
     );
 }
 
