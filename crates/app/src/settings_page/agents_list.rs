@@ -762,7 +762,6 @@ fn render_agent_links(agent: &AgentListing) -> Vec<AnyElement> {
                 icon,
             )
             .icon_size(IconSize::Small)
-            .icon_color(Color::Muted)
             .tooltip(move |_, cx| Tooltip::with_meta(title, None, tooltip_url.clone(), cx))
             .on_click(move |_, _, cx| cx.open_url(&url))
             .into_any_element(),

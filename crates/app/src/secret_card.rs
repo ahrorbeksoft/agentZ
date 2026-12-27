@@ -391,7 +391,6 @@ impl SecretCard {
                                 },
                             )
                             .icon_size(IconSize::XSmall)
-                            .icon_color(Color::Muted)
                             .tooltip(Tooltip::text(if is_masked { "Show" } else { "Hide" }))
                             .on_click(move |_, _, cx| {
                                 input.update(cx, |input, cx| input.set_masked(!is_masked, cx))

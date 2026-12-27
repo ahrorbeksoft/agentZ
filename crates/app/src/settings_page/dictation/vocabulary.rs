@@ -197,7 +197,6 @@ impl SettingsPage {
                     .child(
                         IconButton::new(("dictation-term-remove", index), IconName::Close)
                             .icon_size(IconSize::XSmall)
-                            .icon_color(Color::Muted)
                             .tooltip(Tooltip::text("Remove Term"))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if index < this.vocabulary_rows.len() {

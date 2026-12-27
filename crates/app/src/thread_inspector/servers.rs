@@ -82,7 +82,6 @@ impl ThreadInspector {
                     .child(
                         IconButton::new(("inspector-server-stop", index), IconName::Stop)
                             .icon_size(IconSize::Small)
-                            .icon_color(Color::Muted)
                             .disabled(stopping)
                             .tooltip(Tooltip::text(if stopping {
                                 "Stopping…"

@@ -265,7 +265,6 @@ impl AgentView {
                                                             IconName::Pencil,
                                                         )
                                                         .icon_size(IconSize::XSmall)
-                                                        .icon_color(Color::Muted)
                                                         .tooltip(Tooltip::text("Edit from Here"))
                                                         .on_click(cx.listener(
                                                             move |this, _, window, cx| {

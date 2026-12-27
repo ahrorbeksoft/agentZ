@@ -370,7 +370,6 @@ impl SettingsPage {
             .child(
                 IconButton::new("sessions-refresh", IconName::RotateCw)
                     .icon_size(IconSize::Small)
-                    .icon_color(Color::Muted)
                     .tooltip(Tooltip::text("Refresh"))
                     .on_click(cx.listener(|this, _, _, cx| this.list_agent_sessions(cx))),
             )

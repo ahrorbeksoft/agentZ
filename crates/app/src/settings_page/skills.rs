@@ -437,8 +437,7 @@ impl SettingsPage {
                     })
                     .trigger_with_tooltip(
                         IconButton::new(("skill-menu", index), IconName::Ellipsis)
-                            .icon_size(IconSize::Small)
-                            .icon_color(Color::Muted),
+                            .icon_size(IconSize::Small),
                         Tooltip::text("More"),
                     )
                     .anchor(gpui::Anchor::TopRight),

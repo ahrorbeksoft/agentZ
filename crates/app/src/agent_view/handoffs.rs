@@ -318,7 +318,6 @@ impl AgentView {
                     .child(
                         IconButton::new(("drop-handoff", index), IconName::Close)
                             .icon_size(IconSize::XSmall)
-                            .icon_color(Color::Muted)
                             .tooltip(Tooltip::text(drop_tooltip))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.expanded_handoff = None;

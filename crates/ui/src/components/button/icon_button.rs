@@ -36,8 +36,10 @@ impl IconButton {
             base: ButtonLike::new(id),
             shape: IconButtonShape::Wide,
             icon,
-            icon_size: IconSize::default(),
-            icon_color: Color::Default,
+            // agentZ's look for every button that is only an icon, not Zed's 16 px in the
+            // text's color: 14 px in the muted gray (`design/consistency`, topic 7).
+            icon_size: IconSize::Small,
+            icon_color: Color::Muted,
             hover_color: None,
             selected_icon: None,
             selected_icon_color: None,

@@ -423,7 +423,6 @@ impl SettingsPage {
                         .debug_selector(|| "settings-search-clear".into())
                         .child(
                             IconButton::new("settings-search-clear", IconName::Close)
-                                .icon_color(Color::Muted)
                                 .icon_size(IconSize::Small)
                                 .tooltip(Tooltip::text("Clear"))
                                 .on_click(cx.listener(|this, _, _, cx| {

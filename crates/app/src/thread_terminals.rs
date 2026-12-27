@@ -211,7 +211,6 @@ pub(crate) fn fill_row(
                 .child(
                     IconButton::new(ElementId::Name(close), IconName::Close)
                         .icon_size(IconSize::XSmall)
-                        .icon_color(Color::Muted)
                         .tooltip(Tooltip::text("Close Terminal"))
                         .on_click(move |event, window, cx| {
                             cx.stop_propagation();

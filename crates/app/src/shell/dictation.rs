@@ -62,7 +62,6 @@ impl Shell {
             .child(
                 IconButton::new("dictation-away-cancel", IconName::Close)
                     .icon_size(IconSize::XSmall)
-                    .icon_color(Color::Muted)
                     .tooltip(Tooltip::text("Cancel Voice Input"))
                     .on_click(|_, _, cx| {
                         cx.stop_propagation();

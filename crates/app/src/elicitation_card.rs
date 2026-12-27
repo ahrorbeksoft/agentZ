@@ -603,7 +603,6 @@ impl Render for ElicitationCard {
                     .child(
                         IconButton::new(("elicitation-cancel", id), IconName::Close)
                             .icon_size(IconSize::Small)
-                            .icon_color(Color::Muted)
                             .tooltip(Tooltip::text("Cancel"))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if is_opened {

@@ -60,7 +60,6 @@ impl SettingsPage {
         let machine = self.machines.read(cx).label(self.agents_machine, cx);
         let check_again = IconButton::new("account-check", IconName::RotateCw)
             .icon_size(IconSize::Small)
-            .icon_color(Color::Muted)
             .tooltip(Tooltip::text("Check Again"))
             .on_click(cx.listener(|this, _, _, cx| {
                 if let Some(panel) = this.agent_panel_mut() {

@@ -296,7 +296,6 @@ impl ThreadInspector {
                     .child(
                         IconButton::new("inspector-reveal-folder", IconName::Folder)
                             .icon_size(IconSize::Small)
-                            .icon_color(Color::Muted)
                             .disabled(!is_local)
                             .tooltip(move |_, cx| {
                                 let title = if is_local {

@@ -44,7 +44,6 @@ pub(crate) fn render_updated_notice(cx: &App) -> Option<AnyElement> {
                                 IconButton::new("updated-notice-dismiss", IconName::Close)
                                     .tooltip(Tooltip::text("Dismiss"))
                                     .icon_size(IconSize::XSmall)
-                                    .icon_color(Color::Muted)
                                     .on_click(|_, _, cx| {
                                         Updates::global(cx).update(cx, |updates, cx| {
                                             updates.dismiss_updated_notice(cx)

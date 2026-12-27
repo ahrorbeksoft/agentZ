@@ -252,7 +252,6 @@ impl SettingsPage {
         let copy = |id: &'static str, text: String, tooltip: &'static str| {
             IconButton::new(id, IconName::Copy)
                 .icon_size(IconSize::Small)
-                .icon_color(Color::Muted)
                 .tooltip(Tooltip::text(tooltip))
                 .on_click(move |_, _, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
@@ -312,7 +311,6 @@ impl SettingsPage {
                                             IconName::ArrowUpRight,
                                         )
                                         .icon_size(IconSize::Small)
-                                        .icon_color(Color::Muted)
                                         .tooltip(Tooltip::text("Open Link"))
                                         .on_click(move |_, _, cx| cx.open_url(&link)),
                                     ),
@@ -346,7 +344,6 @@ impl SettingsPage {
                     .child(
                         IconButton::new("sharing-cancel-offer", IconName::Close)
                             .icon_size(IconSize::Small)
-                            .icon_color(Color::Muted)
                             .tooltip(Tooltip::text("Withdraw Code"))
                             .on_click(cx.listener({
                                 let client = client.clone();

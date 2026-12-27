@@ -335,7 +335,6 @@ impl AgentView {
                             .child(
                                 IconButton::new(("dismiss-session-notice", id), IconName::Close)
                                     .icon_size(IconSize::Small)
-                                    .icon_color(Color::Muted)
                                     .aria_label(format!("Dismiss notice: {}", notice.title))
                                     .tooltip(Tooltip::text("Dismiss Notice"))
                                     .on_click(cx.listener(
@@ -640,7 +639,6 @@ impl AgentView {
                 div().debug_selector(|| "dismiss-error".into()).child(
                     IconButton::new("dismiss-error", IconName::Close)
                         .icon_size(IconSize::Small)
-                        .icon_color(Color::Muted)
                         .tooltip(Tooltip::text("Dismiss"))
                         .on_click({
                             let key = key.clone();

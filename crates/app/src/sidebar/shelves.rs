@@ -223,7 +223,6 @@ impl Sidebar {
                 .child(
                     IconButton::new(thread_element_id(name, thread_id), icon)
                         .icon_size(IconSize::Small)
-                        .icon_color(Color::Muted)
                         .tooltip(Tooltip::text(tooltip))
                         .on_click(move |_, _, cx| {
                             cx.stop_propagation();

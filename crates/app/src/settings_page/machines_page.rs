@@ -320,7 +320,6 @@ impl SettingsPage {
         let update_button = client.clone().filter(|_| needs_update).map(|client| {
             IconButton::new(element_id("update"), IconName::CircleArrowUp)
                 .icon_size(IconSize::Small)
-                .icon_color(Color::Muted)
                 // This Mac's app updates itself; elsewhere the server brings its app along.
                 .tooltip(move |_, cx| {
                     if machine == MachineId::Local && cfg!(not(target_family = "wasm")) {
@@ -371,14 +370,12 @@ impl SettingsPage {
                 };
                 IconButton::new(element_id("retry"), IconName::RotateCw)
                     .icon_size(IconSize::Small)
-                    .icon_color(Color::Muted)
                     .tooltip(Tooltip::text(tooltip))
                     .on_click(move |_, _, cx| client.update(cx, |client, cx| client.reconnect(cx)))
             });
         let restart_button = (profile.is_none() && is_online).then(|| {
             IconButton::new(element_id("restart"), IconName::ArrowCircle)
                 .icon_size(IconSize::Small)
-                .icon_color(Color::Muted)
                 .tooltip(Tooltip::text("Restart Server…"))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.confirm_restart_server(Machines::local(cx), window, cx)
@@ -391,7 +388,6 @@ impl SettingsPage {
                 let profile = profile.clone();
                 IconButton::new(element_id("edit"), IconName::Pencil)
                     .icon_size(IconSize::Small)
-                    .icon_color(Color::Muted)
                     .tooltip(Tooltip::text("Edit…"))
                     .on_click(cx.listener(move |_, _, _, cx| {
                         cx.emit(SettingsPageEvent::EditMachine(Some(profile.clone())))
@@ -402,7 +398,6 @@ impl SettingsPage {
             let name = label.clone();
             IconButton::new(element_id("remove"), IconName::Trash)
                 .icon_size(IconSize::Small)
-                .icon_color(Color::Muted)
                 .tooltip(Tooltip::text("Remove…"))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.confirm_remove_machine(id, name.clone(), window, cx)
@@ -426,8 +421,7 @@ impl SettingsPage {
             })
             .trigger_with_tooltip(
                 IconButton::new(element_id("icon-trigger"), current_icon)
-                    .icon_size(IconSize::Medium)
-                    .icon_color(Color::Muted),
+                    .icon_size(IconSize::Medium),
                 Tooltip::text("Change Icon"),
             )
             .anchor(gpui::Anchor::TopLeft)

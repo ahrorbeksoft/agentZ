@@ -201,7 +201,6 @@ impl AddSecretDialog {
                             },
                         )
                         .icon_size(IconSize::XSmall)
-                        .icon_color(Color::Muted)
                         .tooltip(Tooltip::text(if is_masked { "Show" } else { "Hide" }))
                         .on_click(move |_, _, cx| {
                             input.update(cx, |input, cx| input.set_masked(!is_masked, cx))
@@ -305,7 +304,6 @@ impl Render for AddSecretDialog {
                         IconButton::new("add-secret-close", IconName::Close)
                             .tooltip(Tooltip::text("Close"))
                             .icon_size(IconSize::Small)
-                            .icon_color(Color::Muted)
                             .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
                     ),
             )
