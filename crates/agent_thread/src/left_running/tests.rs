@@ -204,6 +204,10 @@ fn a_process_is_read_from_proc() {
 /// The file system an AppImage runs from is served by a process of its own, away from the app:
 /// ending it would end the app.
 #[cfg(target_os = "linux")]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a plain test, with no executor to block"
+)]
 #[test]
 fn what_serves_an_apps_files_stays() {
     let start = |input: std::process::Stdio| {
@@ -220,10 +224,20 @@ fn what_serves_an_apps_files_stays() {
     };
     let mut serving = start(fuse.into());
     let mut job = start(std::process::Stdio::null());
-    let processes: HashMap<u32, Process> = [&serving, &job]
-        .into_iter()
-        .filter_map(|child| Some((child.id(), super::platform::read(child.id())?)))
-        .collect();
+    let read = || -> HashMap<u32, Process> {
+        [&serving, &job]
+            .into_iter()
+            .filter_map(|child| Some((child.id(), super::platform::read(child.id())?)))
+            .filter(|(_, process)| process.launch == marked())
+            .collect()
+    };
+    // A program that's only just starting shows no environment yet.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut processes = read();
+    while processes.len() < 2 && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        processes = read();
+    }
     let left = left(&processes);
     let expected = [job.id()];
     for child in [&mut serving, &mut job] {
