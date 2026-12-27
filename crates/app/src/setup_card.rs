@@ -16,6 +16,7 @@ use text_input::TextInput;
 use ui::prelude::*;
 
 use crate::agent_login::{AgentLogin, LoginLayout};
+use crate::answer_line::{AnswerMark, answer_line};
 use crate::controls::CONTROL_TEXT_SIZE;
 use crate::thread_entity::AgentThread;
 
@@ -319,39 +320,50 @@ impl Render for SetupCardView {
     }
 }
 
-/// The line an answered card folds to, under the row that raised it: a check for what went
-/// ahead, a cross for a no.
+/// The line an answered card folds to, under the row that raised it.
 pub(crate) fn render_setup_outcome(card: &SetupCard, cx: &App) -> Option<AnyElement> {
     let outcome = card.outcome.clone()?;
-    let colors = cx.theme().colors();
-    let went_ahead = !(outcome.starts_with("You denied")
-        || outcome.starts_with("You chose Not Now")
-        || outcome.starts_with("You cancelled")
-        || outcome == "Not answered");
     let id = card.id;
     Some(
-        h_flex()
-            .debug_selector(move || format!("setup-card-outcome-{id}"))
-            .ml(px(30.))
-            .pb_1()
-            .gap_1p5()
-            .min_w_0()
-            .text_size(rems_from_px(12_f32))
-            .text_color(colors.text_placeholder)
+        // As far in as the row, whose own answers have the same line.
+        div()
+            .mx_5()
             .child(
-                Icon::new(if went_ahead {
-                    IconName::Check
-                } else {
-                    IconName::Close
-                })
-                .size(IconSize::XSmall)
-                .color(if went_ahead {
-                    Color::Success
-                } else {
-                    Color::Muted
-                }),
+                answer_line(outcome_mark(&outcome), outcome, None, cx)
+                    .debug_selector(move || format!("setup-card-outcome-{id}")),
             )
-            .child(div().min_w_0().truncate().child(outcome))
             .into_any_element(),
     )
+}
+
+/// The mark for the server's words (`agentz_server`'s `server/tools/setup.rs`): a yes says what
+/// it did ("You allowed it", "Logged in to Codex as Work").
+fn outcome_mark(outcome: &str) -> AnswerMark {
+    match outcome {
+        "You allowed it from now on" => AnswerMark::FromNowOn,
+        "You denied it" | "You chose Not Now" | "You cancelled it" => AnswerMark::No,
+        "Not answered" => AnswerMark::Ended,
+        _ => AnswerMark::Yes,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AnswerMark, outcome_mark};
+
+    /// Every outcome the server gives a card, in its words (`server/tools/setup.rs`).
+    #[test]
+    fn marks_what_the_user_answered() {
+        for (outcome, mark) in [
+            ("You allowed it", AnswerMark::Yes),
+            ("Logged in to Codex as Work", AnswerMark::Yes),
+            ("You allowed it from now on", AnswerMark::FromNowOn),
+            ("You denied it", AnswerMark::No),
+            ("You chose Not Now", AnswerMark::No),
+            ("You cancelled it", AnswerMark::No),
+            ("Not answered", AnswerMark::Ended),
+        ] {
+            assert_eq!(outcome_mark(outcome), mark, "{outcome}");
+        }
+    }
 }

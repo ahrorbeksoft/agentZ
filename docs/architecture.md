@@ -4684,12 +4684,16 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   Other is a folded "Other…" line. While the card asks them, the tool call that asks has no
   row (`AgentView::is_asking_questions`). A page's card is titled with the agent's message on
   one line, then its host large with a lock (a warning for non-ASCII hosts), the whole
-  address behind Show Address, and Decline, Copy link and "Open <host>". An opened page stays
+  address behind Show Address, and Copy link, Decline and "Open <host>". An opened page stays
   as "Waiting for you to finish in your browser" until the agent sends
   `elicitation/complete`. × cancels.
 - **Answers** (`ToolCall::answer`, `ToolAnswer`, `agentz_protocol::thread::form_answer`): the
   permission option chosen, or the form answered or declined, stays on the tool call that
-  asked, and a dim line under its row says it (`render_answer_line`, `chosen_words`): "You
+  asked, and a dim line under its row says it (`render_answer_line`, `chosen_words`,
+  `answer_line.rs`, which every answer's line is drawn with, agentZ's own cards', secrets' and
+  MCP sign-ins' too: `design/consistency` topic 8): 30 px in, a 12 px gray mark (✓ for a yes or
+  an answer, ✓✓ for one from now on, × for a no, a dash for a request that ended without the
+  user), then the words, 12 px and faint: "You
   allowed it once", "You allowed npm test commands from now on" (from a "don't ask again
   for …" choice), "You denied it", "You chose: <name>" for other choices, "You answered: …".
   A question's row turns to "Asked: <headers>", and a No marks the row "Denied". A plan to
@@ -5225,7 +5229,10 @@ for `t3_`.
   conversation's end with the other requests and count for the waiting pill, a card
   acting on another machine says "on <machine>", ⌘Y and ⌘⌥Z answer the first change to
   allow when no permission request waits (never always-allow), and an answered card
-  folds to a line under the entry that raised it.
+  folds to a line under the entry that raised it (`render_setup_outcome`, Answers above).
+  Every card's answers are a question card's (`design/consistency` topic 8): `ActionButton`s
+  of 28 px, the yes last and tinted (Allow, Sign In, Retry), the no plain at its left and
+  Always Allow gray between them, with their keys.
 
   What only the app can do — its own settings, the machines list, Shared's values,
   account sync and exits across machines — goes to the latest peers-sending client as
@@ -5388,7 +5395,7 @@ of an owner-only file holding it, to read inside the command that needs it
   password managers to leave a field alone, so none is told.
 - **Rows** (`app/src/secret_card/outcome.rs`, topic 5 B): `OwnTool::RequestSecret` reads
   "Asking for" or "Asked for" the label with a lock; while its card waits, neither the row
-  nor the running turn's live step shows, and once answered it says "Saved · kept until 15:42 tomorrow" with Delete Now on hover, "Declined",
+  nor the running turn's live step shows, and once answered it says "You saved it · kept until 15:42 tomorrow" with Delete Now on hover, "You declined",
   "Request ended" or "Deleted".
 - **In the conversation** (`app/src/agent_view/secret_requests.rs`): cards go after
   permissions and elicitations. A subthread's card shows in its parent too, headed

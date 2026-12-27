@@ -52,7 +52,7 @@ async fn always_allow_lets_the_tool_change_without_asking() {
             .state
             .setup_cards
             .iter()
-            .any(|card| card.outcome.as_deref() == Some("You always allow it"))
+            .any(|card| card.outcome.as_deref() == Some("You allowed it from now on"))
     })
     .await;
     let allowed = server

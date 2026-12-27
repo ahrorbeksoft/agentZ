@@ -6,6 +6,7 @@ use agentz_protocol::thread::{PermissionOption, SetupAnswer, ToolAnswer, ToolCal
 use gpui::{AnyElement, App, Context, Entity, Focusable};
 use ui::prelude::*;
 
+use crate::answer_line::{AnswerMark, answer_line};
 use crate::thread_entity::AgentThread;
 
 use super::tool_call::tool_call_motion_key;
@@ -242,51 +243,29 @@ fn permission_action(kind: acp::PermissionOptionKind) -> Option<&'static dyn gpu
     }
 }
 
-/// The dim line under a tool call's row saying how the user answered it, with its mark.
+/// The dim line under a tool call's row saying how the user answered it.
 pub(super) fn render_answer_line(index: usize, answer: &ToolAnswer, cx: &App) -> AnyElement {
-    let colors = cx.theme().colors();
-    let (icon, color, said, answers) = match answer {
+    let (mark, said, answers) = match answer {
         ToolAnswer::Chose(option) => {
-            let (icon, said) = chosen_words(option);
-            (icon, Color::Muted, said, None)
+            let (mark, said) = chosen_words(option);
+            (mark, said, None)
         }
         ToolAnswer::Answered { answers, .. } => (
-            IconName::Check,
-            Color::Accent,
+            AnswerMark::Yes,
             "You answered:".to_string(),
             Some(answers.join("; ")),
         ),
-        ToolAnswer::Declined { .. } => (
-            IconName::Close,
-            Color::Muted,
-            "You declined".to_string(),
-            None,
-        ),
+        ToolAnswer::Declined { .. } => (AnswerMark::No, "You declined".to_string(), None),
     };
-    h_flex()
+    answer_line(mark, said, answers, cx)
         .debug_selector(move || format!("tool-call-answer-{index}"))
-        .ml(px(30.))
-        .pb_1()
-        .gap_1p5()
-        .min_w_0()
-        .text_size(rems_from_px(12_f32))
-        .text_color(colors.text_placeholder)
-        .child(Icon::new(icon).size(IconSize::XSmall).color(color))
-        .child(div().flex_none().child(said))
-        .children(answers.map(|answers| {
-            div()
-                .min_w_0()
-                .truncate()
-                .text_color(colors.text_muted)
-                .child(answers)
-        }))
         .into_any_element()
 }
 
 /// What choosing a permission option did, in words: the plain choices by what they do
 /// ("You allowed it once"), the always-allow ones by what they allow from now on, and any
 /// other by its name.
-pub(super) fn chosen_words(option: &PermissionOption) -> (IconName, String) {
+pub(super) fn chosen_words(option: &PermissionOption) -> (AnswerMark, String) {
     let name = option.name.trim().trim_end_matches('.');
     let plain = name.to_lowercase();
     match option.kind {
@@ -296,7 +275,7 @@ pub(super) fn chosen_words(option: &PermissionOption) -> (IconName, String) {
                 "yes" | "allow" | "allow once" | "yes, allow once" | "approve" | "ok"
             ) =>
         {
-            (IconName::Check, "You allowed it once".to_string())
+            (AnswerMark::Yes, "You allowed it once".to_string())
         }
         acp::PermissionOptionKind::AllowAlways => {
             let subject = plain
@@ -307,7 +286,7 @@ pub(super) fn chosen_words(option: &PermissionOption) -> (IconName, String) {
                 .map(|(_, subject)| subject.trim());
             match subject {
                 Some(subject) => (
-                    IconName::CheckDouble,
+                    AnswerMark::FromNowOn,
                     format!("You allowed {subject} from now on"),
                 ),
                 None if matches!(
@@ -316,16 +295,16 @@ pub(super) fn chosen_words(option: &PermissionOption) -> (IconName, String) {
                 ) =>
                 {
                     (
-                        IconName::CheckDouble,
+                        AnswerMark::FromNowOn,
                         "You allowed it from now on".to_string(),
                     )
                 }
-                None => (IconName::CheckDouble, format!("You chose: {name}")),
+                None => (AnswerMark::FromNowOn, format!("You chose: {name}")),
             }
         }
         acp::PermissionOptionKind::RejectOnce | acp::PermissionOptionKind::RejectAlways => {
-            (IconName::Close, "You denied it".to_string())
+            (AnswerMark::No, "You denied it".to_string())
         }
-        _ => (IconName::Check, format!("You chose: {name}")),
+        _ => (AnswerMark::Yes, format!("You chose: {name}")),
     }
 }

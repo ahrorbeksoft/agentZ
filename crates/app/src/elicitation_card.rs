@@ -502,7 +502,6 @@ impl ElicitationCard {
         }
         let open_label = link_host(&url).map_or("Open".to_string(), |host| format!("Open {host}"));
         footer
-            .child(decline)
             .child(div().flex_1())
             .child(
                 div()
@@ -513,6 +512,7 @@ impl ElicitationCard {
                             .tooltip_label("Copy Link"),
                     ),
             )
+            .child(decline)
             .child(
                 ActionButton::new(("elicitation-open", id), open_label)
                     .style(ActionStyle::Primary)

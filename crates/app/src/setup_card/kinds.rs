@@ -8,7 +8,7 @@ use ui::{CopyButton, Tooltip, prelude::*};
 
 use crate::agent_view::{AllowAlways, AllowOnce, RejectOnce};
 use crate::controls::{
-    ActionButton, CONTROL_TEXT_SIZE, code_boxes, link_host, spinner, text_field,
+    ActionButton, ActionStyle, CONTROL_TEXT_SIZE, code_boxes, link_host, spinner, text_field,
 };
 
 use super::SetupCardView;
@@ -222,84 +222,83 @@ impl SetupCardView {
             .into_any_element()
     }
 
+    /// The card's answers, as a question's (`design/consistency`, topic 8): the yes last and
+    /// tinted, the no plain at its left.
     pub(super) fn render_footer(&self, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors();
         let id = self.card.id;
         let answering = self.answering;
         let button = |name: &'static str, label: &'static str, answer: SetupAnswer| {
-            Button::new((name, id), label)
-                .label_size(LabelSize::Small)
+            ActionButton::new((name, id), label)
                 .disabled(answering)
                 .on_click(cx.listener(move |this, _, _, cx| this.answer(answer, cx)))
         };
+        let no = |name, label, answer| button(name, label, answer).style(ActionStyle::Ghost);
+        let yes = |name, label, answer| button(name, label, answer).style(ActionStyle::Primary);
         let footer = h_flex()
             .px(px(14.))
             .py(px(10.))
             .gap_2()
+            // Three answers with their keys take a second line on a phone.
+            .flex_wrap()
+            .justify_end()
             .border_t_1()
             .border_color(colors.border);
+        // Beside an answer, what the card waits for, filling the line.
+        let waiting = |text: String| {
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_1p5()
+                .child(spinner(Color::Muted))
+                // It wraps beside the answers where they leave it little room.
+                .child(
+                    div()
+                        .min_w_0()
+                        .child(Label::new(text).size(LabelSize::Small).color(Color::Muted)),
+                )
+        };
         let footer = match &self.card.kind {
             SetupKind::Confirm {
                 can_always_allow, ..
             } => footer
-                .child(div().flex_1())
-                .child(
-                    Button::new(("setup-card-deny", id), "Deny")
-                        .label_size(LabelSize::Small)
-                        .disabled(answering)
-                        .key_binding(
-                            ui::KeyBinding::for_action(&RejectOnce, cx).size(rems_from_px(10_f32)),
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| this.answer(SetupAnswer::Deny, cx))),
-                )
+                .child(named(
+                    "setup-card-deny",
+                    id,
+                    no("setup-card-deny", "Deny", SetupAnswer::Deny)
+                        .key_binding(ui::KeyBinding::for_action(&RejectOnce, cx)),
+                ))
                 .when(*can_always_allow, |footer| {
                     footer.child(
-                        div()
-                            .debug_selector(move || format!("setup-card-always-allow-{id}"))
-                            .child(
-                                Button::new(("setup-card-always-allow", id), "Always Allow")
-                                    .label_size(LabelSize::Small)
-                                    .disabled(answering)
-                                    .tooltip(Tooltip::text(
-                                        "Allow, and let agents do this without asking from now on",
-                                    ))
-                                    .key_binding(
-                                        ui::KeyBinding::for_action(&AllowAlways, cx)
-                                            .size(rems_from_px(10_f32)),
-                                    )
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.answer(SetupAnswer::AlwaysAllow, cx)
-                                    })),
-                            ),
+                        named(
+                            "setup-card-always-allow",
+                            id,
+                            button(
+                                "setup-card-always-allow",
+                                "Always Allow",
+                                SetupAnswer::AlwaysAllow,
+                            )
+                            .key_binding(ui::KeyBinding::for_action(&AllowAlways, cx)),
+                        )
+                        .id(("setup-card-always-allow-tip", id))
+                        .tooltip(Tooltip::text(
+                            "Allow, and let agents do this without asking from now on",
+                        )),
                     )
                 })
-                .child(
-                    Button::new(("setup-card-allow", id), "Allow")
-                        .label_size(LabelSize::Small)
-                        .style(ButtonStyle::Filled)
-                        .disabled(answering)
-                        .key_binding(
-                            ui::KeyBinding::for_action(&AllowOnce, cx).size(rems_from_px(10_f32)),
-                        )
-                        .on_click(
-                            cx.listener(|this, _, _, cx| this.answer(SetupAnswer::Allow, cx)),
-                        ),
-                ),
+                .child(named(
+                    "setup-card-allow",
+                    id,
+                    yes("setup-card-allow", "Allow", SetupAnswer::Allow)
+                        .key_binding(ui::KeyBinding::for_action(&AllowOnce, cx)),
+                )),
             SetupKind::Login { session: None, .. } => footer
-                .child(div().flex_1())
-                .child(button("setup-card-not-now", "Not Now", SetupAnswer::NotNow))
-                .child(
-                    button("setup-card-sign-in", "Sign In", SetupAnswer::SignIn)
-                        .style(ButtonStyle::Filled),
-                ),
+                .child(no("setup-card-not-now", "Not Now", SetupAnswer::NotNow))
+                .child(yes("setup-card-sign-in", "Sign In", SetupAnswer::SignIn)),
             SetupKind::Login { error, .. } => footer
-                .child(div().flex_1())
-                .child(button("setup-card-cancel", "Cancel", SetupAnswer::Cancel))
+                .child(no("setup-card-cancel", "Cancel", SetupAnswer::Cancel))
                 .when(error.is_some(), |footer| {
-                    footer.child(
-                        button("setup-card-try-again", "Retry", SetupAnswer::TryAgain)
-                            .style(ButtonStyle::Filled),
-                    )
+                    footer.child(yes("setup-card-try-again", "Retry", SetupAnswer::TryAgain))
                 }),
             SetupKind::McpSignIn {
                 url,
@@ -311,28 +310,17 @@ impl SetupCardView {
                 if *started && error.is_none() {
                     let url = url.clone();
                     footer
-                        .child(
-                            h_flex()
-                                .flex_1()
-                                .gap_1p5()
-                                .child(spinner(Color::Muted))
-                                .child(
-                                    Label::new(format!(
-                                        "Waiting for you in the browser at {host}…"
-                                    ))
-                                    .size(LabelSize::Small)
-                                    .color(Color::Muted),
-                                ),
-                        )
-                        .child(button("setup-card-cancel", "Cancel", SetupAnswer::Cancel))
+                        .child(waiting(format!(
+                            "Waiting for you in the browser at {host}…"
+                        )))
                         .child(
                             CopyButton::new(("setup-card-copy-page", id), url.clone())
                                 .icon_size(IconSize::XSmall)
                                 .tooltip_label("Copy Link"),
                         )
+                        .child(no("setup-card-cancel", "Cancel", SetupAnswer::Cancel))
                         .child(
-                            Button::new(("setup-card-open-again", id), "Open Again")
-                                .label_size(LabelSize::Small)
+                            ActionButton::new(("setup-card-open-again", id), "Open Again")
                                 .disabled(answering)
                                 .end_icon(Icon::new(IconName::ArrowUpRight).size(IconSize::XSmall))
                                 .on_click(move |_, _, cx| cx.open_url(&url)),
@@ -344,55 +332,45 @@ impl SetupCardView {
                         ("Sign In", SetupAnswer::SignIn)
                     };
                     footer
-                        .child(div().flex_1())
-                        .child(button("setup-card-cancel", "Cancel", SetupAnswer::Cancel))
-                        .child(
-                            button("setup-card-sign-in", label, answer).style(ButtonStyle::Filled),
-                        )
+                        .child(no("setup-card-cancel", "Cancel", SetupAnswer::Cancel))
+                        .child(yes("setup-card-sign-in", label, answer))
                 }
             }
             SetupKind::Pairing { started, .. } => {
                 if *started && self.offer.is_some() {
                     footer
-                        .child(
-                            h_flex()
-                                .flex_1()
-                                .gap_1p5()
-                                .child(spinner(Color::Muted))
-                                .child(
-                                    Label::new("Waiting for the device…")
-                                        .size(LabelSize::Small)
-                                        .color(Color::Muted),
-                                ),
-                        )
-                        .child(button("setup-card-cancel", "Cancel", SetupAnswer::Cancel))
+                        .child(waiting("Waiting for the device…".to_string()))
+                        .child(no("setup-card-cancel", "Cancel", SetupAnswer::Cancel))
                 } else if *started {
                     // Another app allowed it: the code is there, never here.
                     footer
                         .child(
-                            div().flex_1().child(
+                            div().flex_1().min_w_0().child(
                                 Label::new("The code is on the device that allowed it.")
                                     .size(LabelSize::Small)
                                     .color(Color::Muted),
                             ),
                         )
-                        .child(button("setup-card-cancel", "Cancel", SetupAnswer::Cancel))
+                        .child(no("setup-card-cancel", "Cancel", SetupAnswer::Cancel))
                 } else {
                     footer
-                        .child(div().flex_1())
-                        .child(button("setup-card-deny", "Deny", SetupAnswer::Deny))
+                        .child(no("setup-card-deny", "Deny", SetupAnswer::Deny))
                         .child(
                             div()
                                 .id(("setup-card-allow-tip", id))
                                 .tooltip(Tooltip::text("Shows a code here for the device"))
-                                .child(
-                                    button("setup-card-allow", "Allow", SetupAnswer::Allow)
-                                        .style(ButtonStyle::Filled),
-                                ),
+                                .child(yes("setup-card-allow", "Allow", SetupAnswer::Allow)),
                         )
                 }
             }
         };
         footer.into_any_element()
     }
+}
+
+/// `button`, as tests find it.
+fn named(name: &'static str, id: u64, button: ActionButton) -> Div {
+    div()
+        .debug_selector(move || format!("{name}-{id}"))
+        .child(button)
 }

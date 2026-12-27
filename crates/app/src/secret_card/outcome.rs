@@ -9,6 +9,8 @@ use chrono::{DateTime, Local, TimeZone};
 use gpui::{AnyElement, App, Window};
 use ui::prelude::*;
 
+use crate::answer_line::{AnswerMark, answer_line};
+
 /// agentZ's 24-hour clock, unpadded, as the snooze menu writes it.
 const TIME_FORMAT: &str = "%-H:%M";
 
@@ -39,33 +41,23 @@ pub fn render_secret_outcome(
     delete: impl Fn(&mut Window, &mut App) + 'static,
     cx: &App,
 ) -> Option<AnyElement> {
-    let (icon, color, words, can_delete) = match &request.status {
+    let (mark, words, can_delete) = match &request.status {
         SecretStatus::Pending => return None,
         SecretStatus::Saved { deleted_at } => (
-            IconName::Check,
-            Color::Success,
-            format!("Saved · kept until {}", kept_until(*deleted_at, now)),
+            AnswerMark::Yes,
+            format!("You saved it · kept until {}", kept_until(*deleted_at, now)),
             true,
         ),
-        SecretStatus::Declined => (IconName::Close, Color::Muted, "Declined".into(), false),
-        SecretStatus::Cancelled => (IconName::Dash, Color::Muted, "Request ended".into(), false),
-        SecretStatus::Deleted => (IconName::Trash, Color::Muted, "Deleted".into(), false),
+        SecretStatus::Declined => (AnswerMark::No, "You declined".into(), false),
+        SecretStatus::Cancelled => (AnswerMark::Ended, "Request ended".into(), false),
+        SecretStatus::Deleted => (AnswerMark::Deleted, "Deleted".into(), false),
     };
-    let colors = cx.theme().colors();
     let group = SharedString::from(format!("secret-outcome-{index}"));
     Some(
-        h_flex()
+        answer_line(mark, words, None, cx)
             .id(("secret-outcome", index))
             .debug_selector(move || format!("secret-outcome-{index}"))
             .group(group.clone())
-            .ml(px(30.))
-            .pb_1()
-            .gap_1p5()
-            .min_w_0()
-            .text_size(rems_from_px(12_f32))
-            .text_color(colors.text_placeholder)
-            .child(Icon::new(icon).size(IconSize::XSmall).color(color))
-            .child(div().flex_none().child(words))
             .when(can_delete, |this| {
                 this.child(
                     div()
