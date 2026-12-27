@@ -55,7 +55,7 @@ fn phone_viewport_shows_mobile_home_pushes_thread_and_returns(cx: &mut TestAppCo
     cx.simulate_window_resize(cx.window_handle(), size(px(390.), px(844.)));
     cx.run_until_parked();
 
-    // Home screen: two-row mobile header + Needs you/Running/Recent list; no desktop sidebar.
+    // Home screen: two-row mobile header + Needs you/Working/Recent list; no desktop sidebar.
     assert!(cx.debug_bounds("mobile-home-header").is_some());
     assert!(cx.debug_bounds("mobile-home").is_some());
     assert!(cx.debug_bounds("mobile-thread-header").is_none());

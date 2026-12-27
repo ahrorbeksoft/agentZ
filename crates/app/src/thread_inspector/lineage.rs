@@ -19,6 +19,7 @@ use crate::sidebar::{DETAILS_DELAY, details_card};
 use crate::status_marks::{CornerMark, render_subthread_icon};
 use crate::subthread_rows::wants_other_place;
 use crate::subthread_state::SubthreadState;
+use crate::times::format_relative_time;
 
 impl ThreadInspector {
     /// A subchat (t3code's side chat): a conversation beside this thread, which opens full

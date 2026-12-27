@@ -49,15 +49,15 @@ pub(crate) fn render_background_task_rows(
         .enumerate()
         .map(|(index, task)| {
             let ran = format_elapsed(crate::clock::elapsed(task.started_at));
-            let details = if task.holds_turn() {
+            let waits = task.holds_turn();
+            let details = if waits {
                 format!("{} · Waiting · {ran}", background_task_kind(task.kind))
             } else {
                 format!("{} · {ran}", background_task_kind(task.kind))
             };
             let name = task.name.clone();
-            let about = task
-                .holds_turn()
-                .then_some("The agent goes on once this ends, so the thread waits for it.");
+            let about =
+                waits.then_some("The agent goes on once this ends, so the thread waits for it.");
             let stop =
                 task.tool_call_id
                     .clone()

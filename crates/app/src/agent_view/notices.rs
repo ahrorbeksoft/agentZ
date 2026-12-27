@@ -19,6 +19,7 @@ use crate::mention_menu::Mention;
 use crate::model_picker::model_and_effort;
 use crate::server_client::MachineStatus;
 use crate::settings_page::account_entry;
+use crate::status_marks::render_failed_icon;
 use crate::times::format_moment;
 
 use super::composer_notices::{ComposerNotice, composer_place_bar, notice_button};
