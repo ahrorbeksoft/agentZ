@@ -29,8 +29,6 @@ pub(super) struct Terminals {
     /// Those shown since their thread was opened. Kept hidden for the next time, when they
     /// stream nothing and have their last screen at once.
     views: HashMap<Place, Entity<TerminalView>>,
-    /// Those that just ended, whose focus goes to what shows in their place.
-    ended: Vec<Entity<TerminalView>>,
     /// The one each thread showed last, which ⌘J goes to.
     last_shown: HashMap<ThreadKey, u32>,
     /// What each machine's server listed last.
@@ -204,10 +202,7 @@ impl Shell {
     fn end_terminal(&mut self, place: Place, cx: &mut Context<Self>) {
         let (thread, number) = place;
         let tab = PanelTab::terminal(thread, number);
-        // Kept until the focus it had has moved.
-        self.terminals
-            .ended
-            .extend(self.terminals.views.remove(&place));
+        self.terminals.views.remove(&place);
         if self.terminals.last_shown.get(&thread) == Some(&number) {
             self.terminals.last_shown.remove(&thread);
         }
@@ -337,10 +332,5 @@ impl Shell {
                 || tabs.contains(&(*thread, *number))
                 || full_place.draws(*thread, &PanelTab::terminal(*thread, *number))
         });
-    }
-
-    /// The focus has moved from the terminals that ended.
-    pub(super) fn forget_ended_terminals(&mut self) {
-        self.terminals.ended.clear();
     }
 }
