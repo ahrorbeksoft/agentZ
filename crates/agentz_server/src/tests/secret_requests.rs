@@ -3,8 +3,8 @@
 //! user would from the app. Every value is searched for where it must never be.
 
 use agentz_protocol::thread::{
-    SECRET_NOT_STORED, SECRET_REQUEST_ANSWERED, SecretAnswer, SecretRequest, SecretStatus,
-    SecretValue,
+    SECRET_NOT_STORED, SECRET_REQUEST_ANSWERED, SECRET_REQUEST_ENDED, SecretAnswer, SecretRequest,
+    SecretStatus, SecretValue,
 };
 
 use super::*;
@@ -12,7 +12,10 @@ use super::*;
 const VALUE: &str = "cf-token-0123456789abcdef";
 
 async fn start() -> Option<(TestServer, TestClient, ConnectionId)> {
-    let mut command = mock_agent()?;
+    start_with(mock_agent()?).await
+}
+
+async fn start_with(mut command: AgentCommand) -> Option<(TestServer, TestClient, ConnectionId)> {
     command.env.insert("MOCK_MCP_ACP".into(), "1".into());
     let data_dir = tempfile::tempdir().expect("temp dir");
     let control = crate::AgentControl {
@@ -77,6 +80,46 @@ async fn ask(client: &mut TestClient, connection: ConnectionId, text: &str) -> S
         })
         .await;
     client.thread(connection).secret_requests()[asked].clone()
+}
+
+/// Waits for what the agent answers the message agentZ sent it once the user answered a card
+/// no call waited on any more.
+async fn answer_to_message(client: &mut TestClient, connection: ConnectionId) -> String {
+    client
+        .wait_until(|client| {
+            let thread = client.thread(connection);
+            !thread.is_working()
+                && matches!(
+                    thread.entries(),
+                    [.., Entry::UserMessage(sent), Entry::AgentMessage(_)]
+                        if sent.starts_with("The user answered your request_secret card")
+                )
+        })
+        .await;
+    let thread = client.thread(connection);
+    assert!(thread.is_task_notice(thread.entries().len() - 2));
+    match thread.entries() {
+        [.., Entry::AgentMessage(answer)] => answer.to_string(),
+        entries => panic!("no answer: {entries:?}"),
+    }
+}
+
+/// Has calls answer that they wait for the user at once, not after a minute.
+async fn stop_calls_waiting(server: &TestServer) {
+    server
+        .handle
+        .on_server(|server| {
+            server.set_setup_times(Duration::from_millis(100), Duration::from_secs(60))
+        })
+        .await;
+}
+
+fn decline(connection: ConnectionId, request: u64) -> Request {
+    Request::AnswerSecretRequest {
+        connection,
+        request,
+        answer: SecretAnswer::Decline,
+    }
 }
 
 fn save(connection: ConnectionId, request: u64, values: &[(&str, &str)]) -> Request {
@@ -226,49 +269,185 @@ async fn a_saved_secret_reaches_only_its_file() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn each_ending_tells_the_agent_what_to_do() {
-    let Some((_server, mut client, connection)) = start().await else {
+    let Some((server, mut client, connection)) = start().await else {
         return;
     };
     let text = r#"secret {"label": "PIN", "reason": "Pairs the phone."}"#;
     let request = ask(&mut client, connection, text).await;
-    client
-        .ok(Request::AnswerSecretRequest {
-            connection,
-            request: request.id,
-            answer: SecretAnswer::Decline,
-        })
-        .await;
+    client.ok(decline(connection, request.id)).await;
     assert_eq!(
         answer_to(&mut client, connection, text).await,
         "Secret: declined"
     );
     assert!(!client.thread(connection).is_awaiting_input());
 
+    // Stopping the turn closes its card, and a late answer writes nothing.
+    let request = ask(&mut client, connection, text).await;
+    client.ok(Request::Cancel(connection)).await;
+    assert_eq!(
+        answer_to(&mut client, connection, text).await,
+        "Secret: cancelled"
+    );
+    assert_eq!(
+        status(&client, connection, request.id),
+        SecretStatus::Cancelled
+    );
+    let late = client
+        .request(save(connection, request.id, &[("", VALUE)]))
+        .await
+        .expect_err("its card closed");
+    assert!(late.message.contains(SECRET_REQUEST_ENDED));
+    assert_eq!(files_written(&server), 0);
+
+    // The call can't wait for long, and the agent can't have the card wait less: its turn
+    // ends, and the card stays, answered with a message.
+    stop_calls_waiting(&server).await;
     let text = r#"secret {"label": "PIN", "reason": "Pairs the phone.", "timeoutMs": 1000}"#;
     let request = ask(&mut client, connection, text).await;
     assert_eq!(
         answer_to(&mut client, connection, text).await,
-        "Secret: timed_out"
+        "Secret: waiting_for_user"
     );
+    assert!(client.thread(connection).is_awaiting_input());
+    // Stopping another turn leaves it.
+    prompt(&mut client, connection, "slow").await;
+    client
+        .wait_until(|client| client.thread(connection).is_working())
+        .await;
+    client.ok(Request::Cancel(connection)).await;
+    client
+        .wait_until(|client| !client.thread(connection).is_working())
+        .await;
     assert_eq!(
         status(&client, connection, request.id),
-        SecretStatus::TimedOut
+        SecretStatus::Pending
+    );
+    client.ok(decline(connection, request.id)).await;
+    assert_eq!(
+        answer_to_message(&mut client, connection).await,
+        "Secret: declined"
     );
 
-    // The call went away: the card closes with it, and a late answer writes nothing.
-    let text = r#"secret-cancel {"label": "PIN", "reason": "Pairs the phone."}"#;
-    prompt(&mut client, connection, text).await;
+    // Archiving the thread closes its card.
+    let request = ask(&mut client, connection, text).await;
+    let ConnectionId::Thread(thread_id) = connection else {
+        unreachable!()
+    };
+    client.ok(Request::ArchiveThread(thread_id)).await;
+    client
+        .wait_until(|client| status(client, connection, request.id) == SecretStatus::Cancelled)
+        .await;
+}
+
+/// How many files the server keeps secrets in.
+fn files_written(server: &TestServer) -> usize {
+    std::fs::read_dir(server.data_dir.path().join("secrets/files")).map_or(0, Iterator::count)
+}
+
+/// An agent whose MCP client gave up on the call: the card stays, asking again is the same
+/// card, and what the user answers once no call waits goes to the agent in a message, the
+/// value still only in its file.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_card_outlives_the_call_that_gave_up() {
+    let Some((server, mut client, connection)) = start().await else {
+        return;
+    };
+    let gives_up = r#"secret-cancel {"label": "Cloudflare token", "reason": "Deploys staging."}"#;
+    prompt(&mut client, connection, gives_up).await;
     assert_eq!(
-        answer_to(&mut client, connection, text).await,
+        answer_to(&mut client, connection, gives_up).await,
         "Secret: error -32800"
     );
+    let first = client.thread(connection).secret_requests()[0].clone();
+    assert!(first.is_pending());
+
+    let again = r#"secret {"label": "Cloudflare token", "reason": "Deploys staging."}"#;
+    prompt(&mut client, connection, again).await;
     client
         .wait_until(|client| {
-            client
-                .thread(connection)
-                .secret_requests()
-                .last()
-                .is_some_and(|request| request.status == SecretStatus::Cancelled)
+            client.thread(connection).secret_requests()[0].asked_at > first.asked_at
+        })
+        .await;
+    client.ok(save(connection, first.id, &[("", VALUE)])).await;
+    let answer = answer_to(&mut client, connection, again).await;
+    assert!(answer.starts_with("Secret: saved, "), "{answer}");
+    assert_eq!(client.thread(connection).secret_requests().len(), 1);
+
+    prompt(&mut client, connection, gives_up).await;
+    answer_to(&mut client, connection, gives_up).await;
+    let second = client.thread(connection).secret_requests()[1].clone();
+    client.ok(save(connection, second.id, &[("", VALUE)])).await;
+    let answer = answer_to_message(&mut client, connection).await;
+    assert!(
+        answer.starts_with(&format!(
+            "Secret: saved, {} characters, sha256 ",
+            VALUE.len()
+        )),
+        "{answer}"
+    );
+    let sent = serde_json::to_string(client.thread(connection)).expect("JSON");
+    assert!(!sent.contains(VALUE));
+    assert_eq!(
+        files_holding(server.data_dir.path(), VALUE),
+        Vec::<PathBuf>::new()
+    );
+}
+
+/// A server that restarts (its machine did, or its update couldn't hand the agent over) keeps
+/// the card, whose answer starts the agent's next turn, and the message of one answered while
+/// the agent worked.
+#[tokio::test(flavor = "multi_thread")]
+async fn cards_and_their_answers_outlive_a_restart() {
+    let folder = tempfile::tempdir().expect("temp dir");
+    let Some(mut command) = mock_agent() else {
+        return;
+    };
+    // The agent started again loads its session.
+    let history = folder.path().join("history.json");
+    command.args.push(history.to_string_lossy().into_owned());
+    let Some((server, mut client, connection)) = start_with(command.clone()).await else {
+        return;
+    };
+    stop_calls_waiting(&server).await;
+    let waits = r#"secret {"label": "PIN", "reason": "Pairs the phone."}"#;
+    let waiting = ask(&mut client, connection, waits).await;
+    answer_to(&mut client, connection, waits).await;
+    let answered = r#"secret {"label": "Token", "reason": "Deploys staging."}"#;
+    let token = ask(&mut client, connection, answered).await;
+    answer_to(&mut client, connection, answered).await;
+    prompt(&mut client, connection, "running").await;
+    client
+        .wait_until(|client| {
+            matches!(client.thread(connection).entries().last(),
+                Some(Entry::ToolCall(call)) if call.is_running())
+        })
+        .await;
+    client.ok(save(connection, token.id, &[("", VALUE)])).await;
+    client.ok(Request::Shutdown).await;
+    server.handle.stopped().await;
+
+    let server = TestServer::start_with_agent(server.data_dir, server.project_dir, command)
+        .expect("the server starts again");
+    let mut client = server.connect().await;
+    client.ok(Request::SubscribeSession).await;
+    client.subscribe_thread(connection).await;
+    let answer = answer_to_message(&mut client, connection).await;
+    assert!(
+        answer.starts_with(&format!("Secret: saved, {} characters", VALUE.len())),
+        "{answer}"
+    );
+    assert_eq!(
+        status(&client, connection, waiting.id),
+        SecretStatus::Pending
+    );
+    client
+        .ok(save(connection, waiting.id, &[("", "0451")]))
+        .await;
+    client
+        .wait_until(|client| {
+            matches!(client.thread(connection).entries().last(),
+                Some(Entry::AgentMessage(answer))
+                    if answer.starts_with("Secret: saved, 4 characters, sha256 "))
         })
         .await;
 }
@@ -392,4 +571,126 @@ async fn fields_pasted_values_and_retries() {
         assert!(Instant::now() < deadline, "the file is still there");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+}
+
+/// A task whose subthread asks for a secret goes on until the user has answered: its call's
+/// wait ending, and its turn with it, isn't the task's end.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_waits_for_its_card() {
+    let Some((server, mut client, connection)) = start().await else {
+        return;
+    };
+    let ConnectionId::Thread(parent) = connection else {
+        unreachable!()
+    };
+    stop_calls_waiting(&server).await;
+    let task = r#"secret {"label": "PIN", "reason": "Pairs the phone."}"#;
+    let delegated = client
+        .tool(parent, "delegate_task", json!({"task": task}))
+        .await;
+    let subthread = ThreadId(delegated["taskId"].as_u64().expect("a task"));
+    let asking = ConnectionId::Thread(subthread);
+    client.subscribe_thread(asking).await;
+    assert_eq!(
+        answer_to(&mut client, asking, task).await,
+        "Secret: waiting_for_user"
+    );
+    let status = client
+        .tool(parent, "task_status", json!({"taskId": subthread.0}))
+        .await;
+    assert_ne!(status["status"], json!("completed"), "{status}");
+
+    let request = client.thread(asking).secret_requests()[0].id;
+    client.ok(save(asking, request, &[("", "0451")])).await;
+    let announced = format!("Delegated task {} ", subthread.0);
+    client
+        .wait_until(|client| {
+            client
+                .thread(connection)
+                .entries()
+                .iter()
+                .any(|entry| {
+                    matches!(entry, Entry::UserMessage(text)
+                        if text.starts_with(&announced) && text.contains("Secret: saved, 4 characters"))
+                })
+        })
+        .await;
+}
+
+/// An agent that failed can't use an answer: none is written, and the card is there for once
+/// it's started again. Editing the message that led to a card closes it, as the agent's new
+/// session never asked.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_card_waits_for_a_failed_agent_and_goes_with_an_edit() {
+    let folder = tempfile::tempdir().expect("temp dir");
+    let Some(mut command) = mock_agent() else {
+        return;
+    };
+    // The agent started again loads its session.
+    let history = folder.path().join("history.json");
+    command.args.push(history.to_string_lossy().into_owned());
+    command.env.insert(
+        "MOCK_CRASH_FILE".into(),
+        folder.path().join("crashed").to_string_lossy().into_owned(),
+    );
+    let Some((server, mut client, connection)) = start_with(command).await else {
+        return;
+    };
+    let ConnectionId::Thread(thread_id) = connection else {
+        unreachable!()
+    };
+    stop_calls_waiting(&server).await;
+    let text = r#"secret {"label": "PIN", "reason": "Pairs the phone."}"#;
+    let request = ask(&mut client, connection, text).await;
+    answer_to(&mut client, connection, text).await;
+    prompt(&mut client, connection, "crash").await;
+    client
+        .wait_until(|client| {
+            matches!(
+                client.thread(connection).status(),
+                ConnectionStatus::Failed(_)
+            )
+        })
+        .await;
+    let error = client
+        .request(save(connection, request.id, &[("", "0451")]))
+        .await
+        .expect_err("nobody to read it");
+    assert!(error.message.contains(SECRET_REQUEST_ENDED));
+    assert_eq!(
+        status(&client, connection, request.id),
+        SecretStatus::Pending
+    );
+    assert_eq!(files_written(&server), 0);
+    client.ok(Request::Reload(connection)).await;
+    client
+        .wait_until(|client| *client.thread(connection).status() == ConnectionStatus::Ready)
+        .await;
+    client
+        .ok(save(connection, request.id, &[("", "0451")]))
+        .await;
+    let answer = answer_to_message(&mut client, connection).await;
+    assert!(
+        answer.starts_with("Secret: saved, 4 characters"),
+        "{answer}"
+    );
+
+    let request = ask(&mut client, connection, text).await;
+    answer_to(&mut client, connection, text).await;
+    let entries = client.thread(connection).entries();
+    let asked = entries
+        .iter()
+        .rposition(|entry| matches!(entry, Entry::UserMessage(_)))
+        .expect("the message");
+    client
+        .ok(Request::EditMessage {
+            thread_id,
+            entry: asked,
+            prompt: PromptPart::text("hello"),
+            put_files_back: false,
+        })
+        .await;
+    client
+        .wait_until(|client| status(client, connection, request.id) == SecretStatus::Cancelled)
+        .await;
 }

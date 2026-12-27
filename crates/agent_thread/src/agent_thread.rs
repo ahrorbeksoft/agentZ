@@ -222,9 +222,12 @@ pub type TerminalHost = Arc<dyn Fn(TerminalRequest) + Send + Sync>;
 
 /// Answers the agent's `mcp/message` requests to the MCP servers declared on the ACP connection
 /// itself (MCP-over-ACP's `acp` servers), routed by the server id. It must answer without
-/// blocking: a tool call answers later.
-pub type McpHost =
-    Arc<dyn Fn(acp::MessageMcpRequest, Responder<acp::MessageMcpResponse>) + Send + Sync>;
+/// blocking: a tool call answers later, its progress sent on the connection meanwhile.
+pub type McpHost = Arc<
+    dyn Fn(acp::MessageMcpRequest, Responder<acp::MessageMcpResponse>, ConnectionTo<Agent>)
+        + Send
+        + Sync,
+>;
 
 /// The result of background work, for [`AgentThread::handle`].
 pub struct ThreadMessage {

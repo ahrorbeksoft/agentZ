@@ -265,9 +265,8 @@ fn claimed_protocol(message: &Value) -> Option<&str> {
 
 /// Whether `line` cancels the request `id`.
 fn cancels(line: &str, id: &Value) -> bool {
-    serde_json::from_str::<Value>(line).is_ok_and(|message| {
-        message["method"] == "notifications/cancelled" && message["params"]["requestId"] == *id
-    })
+    serde_json::from_str::<Value>(line)
+        .is_ok_and(|message| super::cancelled_request(&message) == Some(id))
 }
 
 /// `Mcp-Method` for every message, and `Mcp-Name` for the tool, prompt or resource a

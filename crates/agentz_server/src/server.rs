@@ -148,6 +148,7 @@ pub(crate) enum Input {
     AgentMcp(
         acp::MessageMcpRequest,
         agent_client_protocol::v1::Responder<acp::MessageMcpResponse>,
+        agent_client_protocol::v1::ConnectionTo<agent_client_protocol::Agent>,
     ),
     /// An event from a terminal's run (`serial`).
     Terminal {
@@ -179,8 +180,9 @@ pub(crate) struct FollowUp {
     /// The subthread and question this wakes the parent to, which it isn't sent once the
     /// question was answered or dismissed.
     question: Option<(ThreadId, u64)>,
-    /// A sign-in's word to a call that waited for it — sent like a task result, with no
-    /// task it announces (`mcp_cards`).
+    /// What the user did about a call that no longer waits for it — a sign-in finished
+    /// (`mcp_cards`), or a secret card was answered (`tools/secret_requests.rs`) — sent like a
+    /// task result, with no task it announces.
     #[serde(default)]
     mcp_notice: bool,
 }

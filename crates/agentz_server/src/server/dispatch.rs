@@ -414,7 +414,9 @@ impl Server {
             Input::AgentTerminal(thread_id, request) => {
                 self.agent_terminal_request(thread_id, request)
             }
-            Input::AgentMcp(request, responder) => self.answer_mcp_message(request, responder),
+            Input::AgentMcp(request, responder, agent) => {
+                self.answer_mcp_message(request, responder, agent)
+            }
             Input::Thread(connection, message) => {
                 let thread = match connection {
                     ConnectionId::Thread(id) => self.threads.get_mut(&id),
@@ -681,6 +683,9 @@ impl Server {
                     ConnectionId::LoginSession(_) => false,
                 };
                 if !is_subagent {
+                    if let ConnectionId::Thread(thread_id) = connection {
+                        self.close_stopped_turns_secrets(thread_id);
+                    }
                     self.update_thread(connection, |thread| thread.cancel())?;
                 }
                 Ok(Response::Ok)
@@ -688,6 +693,7 @@ impl Server {
             Request::CancelWithSubthreads(connection) => {
                 if let ConnectionId::Thread(thread_id) = connection {
                     self.cancel_subthreads(thread_id);
+                    self.close_stopped_turns_secrets(thread_id);
                 }
                 self.update_thread(connection, |thread| thread.cancel())?;
                 Ok(Response::Ok)

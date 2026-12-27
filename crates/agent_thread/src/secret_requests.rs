@@ -102,6 +102,22 @@ impl AgentThread {
         }
     }
 
+    /// Closes the waiting requests `ends` picks, whose cards the user can no longer answer.
+    /// Returns whether there were any.
+    pub fn close_secret_requests(&mut self, ends: impl Fn(&SecretRequest) -> bool) -> bool {
+        let mut changed = false;
+        for request in &mut self.view.state.secret_requests {
+            if request.is_pending() && ends(request) {
+                request.status = SecretStatus::Cancelled;
+                changed = true;
+            }
+        }
+        if changed {
+            self.conversation_revision += 1;
+        }
+        changed
+    }
+
     /// Marks saved requests whose files are gone as deleted.
     pub fn mark_secret_files_deleted(&mut self, gone: impl Fn(&SecretRequest) -> bool) {
         let mut changed = false;
@@ -117,13 +133,13 @@ impl AgentThread {
     }
 }
 
-/// Requests as a kept transcript brings them back: a card can't outlive the turn that asked,
-/// and a file can't outlive its time.
+/// Requests as a kept transcript brings them back: a card still waits, as its answer goes to
+/// the agent as a message (`agentz_server`'s `secret_requests`), and a file can't outlive its
+/// time.
 pub(crate) fn restored(mut requests: Vec<SecretRequest>) -> Vec<SecretRequest> {
     let now = SystemTime::now();
     for request in &mut requests {
         match &request.status {
-            SecretStatus::Pending => request.status = SecretStatus::Cancelled,
             SecretStatus::Saved { deleted_at }
                 if *deleted_at <= now || request.files.iter().all(|(_, path)| !path.exists()) =>
             {

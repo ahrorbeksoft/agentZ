@@ -458,6 +458,18 @@ async fn agents_call_tools_on_their_acp_connection() {
         .await,
         "MCP: error -32800"
     );
+    // One that takes long says it's still at work, or Claude Code gives up on it.
+    let progress = prompt_for_answer(
+        &mut client,
+        connection,
+        r#"mcp-progress agentz_command_run {"command": "sleep 0.5"}"#,
+    )
+    .await;
+    let count: usize = progress
+        .strip_prefix("MCP: progress ")
+        .and_then(|count| count.parse().ok())
+        .expect("a count");
+    assert!(count > 1, "{progress}");
 }
 
 /// Sends the prompt and waits for the agent's answer to it.

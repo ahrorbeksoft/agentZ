@@ -3907,7 +3907,8 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
 - **Kept threads** (`shell/kept_threads.rs`, `AgentView::set_kept`, `AgentThread::{add_view,
   set_view_kept}`, `server/thread_watching.rs`): switching threads is instant, as in t3code.
   Leaving a thread keeps its view hidden, with its rows, parsed markdown and scroll position,
-  for the 8 threads left most recently (`KEPT_THREADS`); older ones close. A kept view saves
+  for the 8 threads left most recently (`KEPT_THREADS`); older ones close, except
+  one with a secret typed in its card, which is nowhere else. A kept view saves
   what's typed, hides its terminals so they stop streaming, and once no view shows the thread
   its `AgentThread` tells the server `Request::UnwatchThread`: the subscription stays, so the
   conversation keeps following the thread, but the server no longer counts it as open (Agent
@@ -4897,11 +4898,26 @@ for `t3_`.
   (`$/cancel_request`) stops waiting, as one whose bridge went away does. The others get
   `agentz-server mcp-bridge` as a stdio MCP server, with the credential in its environment
   (`agent_thread::servers_the_agent_takes` gives each agent one of the two). Both answer as
-  `mcp_tools.rs` says, and run the same calls. Agents and terminals also get `AGENTZ_SOCKET`,
+  `mcp_tools.rs` says, and run the same calls: the bridge opens a connection for each
+  `tools/call` and closes it when the agent cancels it (`notifications/cancelled`), so the
+  server hears that nobody waits there too. Agents and terminals also get `AGENTZ_SOCKET`,
   `AGENTZ_THREAD_ID` and `AGENTZ_BIN_PATH`, for `agentz-server call <tool> [json]` (t3code's
   `acp-mcp-call`), and agent commands alone get `AGENTZ_TOOL_TOKEN`, the session credential
   `agentz-server call` sends as `ToolCaller::Session` so the catalog below can tell an
   agent's call from anything else's; it is never printed and reaches no user terminal.
+- **How long a call may take**: each agent's MCP client gives up on a call by itself, and agentZ
+  can't raise that for all of them. Claude Agent's adapter serves the ACP connection's servers to
+  Claude Code over HTTP on 127.0.0.1 with no `timeout`, where Claude Code (`MCP_TOOL_TIMEOUT` and
+  `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT` in its docs) fails a request with no answer begun after 60
+  seconds and one without progress after 5 minutes; Codex (`tool_timeout_sec`) and MCP's TypeScript
+  SDK give 60 seconds by default. So a call that waits sends MCP's `notifications/progress` every 10
+  seconds when the agent gave it a `progressToken` (`mcp_tools::Progress`, on both ways), which
+  begins the adapter's answer and keeps Claude Code waiting: `agentz_thread_wait`,
+  `agentz_terminal_wait` and long commands go on that way. A wait on the user relies on none of it:
+  it lasts at most 50 seconds (`Server::card_wait`) and then answers `waiting_for_user`, the user's
+  answer going to the agent as a message (the setup cards below, Secret requests), as
+  `delegate_task`'s ends at 45 (Subthreads). t3code raises Claude's and Codex's timeouts to 65
+  minutes instead, which its own adapters can.
 - **Tools** (`server/tools.rs`, which runs a call and checks its caller; their definitions in
   `tools/definitions.rs`): `orchestrator_capabilities` (each agent's models, efforts and modes,
   and each account's, or `sameAsAgent` for one that matches — and for Devin's model grammar a
@@ -5106,27 +5122,38 @@ of an owner-only file holding it, to read inside the command that needs it
   in a `SecretValue` (`agentz_protocol/src/thread/secret_request.rs`), whose `Debug` prints
   `(hidden)` and which zeroizes on drop. Answering fails only with the known `SECRET_*`
   messages, and the app shows nothing else (`secret_answer_error`).
-- **The tool** (`agentz_server/src/server/tools/secret_requests.rs`, also in `CHAT_TOOLS`):
-  `label`, `reason`, `url` (http or https only), `placeholder`, `fields` (1 to 8, each masked
-  unless `secret: false`), `value`, `timeoutMs` (10 minutes, at most 60) and
-  `clientRequestId`; its description is t3code's, and `prompt_instructions` and
-  `mcp_instructions` say when to call it, and `delegate_task`'s `task` says no secrets go in
-  it. It adds a `SecretRequest` to the thread's state (`ThreadState::secret_requests`,
-  `AgentThread::add_secret_request`, tied to the agent's tool call by its title), and waits as
-  `request_secret (wait)`, retried after every change like `agentz_thread_wait`. It returns
-  `{"status": "saved", "file" | "files", "deletedAt", "note"}`, or `declined`, `cancelled` or
-  `timed_out` with t3code's note for each (topic 14 A). The card closes as `cancelled` when the
-  turn ends (stopped, or ended by a message; a CLI caller's thread needs no turn), when the
-  call goes away (the agent cancelled it, its bridge died: `drop_waiting_call`), and before a
-  handoff to a newer server, whose calls don't cross over; an answer is taken only while a
-  call can still hand over the file. A retry with the same `clientRequestId` waits on the same
-  card or gets the same file. With `value` (a secret the user pasted), no card: the file at
+- **The tool** (`agentz_server/src/server/tools/secret_requests.rs`, also in `CHAT_TOOLS`): `label`,
+  `reason`, `url` (http or https only), `placeholder`, `fields` (1 to 8, each masked unless `secret:
+  false`), `value` and `clientRequestId`; its description is t3code's, but for `waiting_for_user`,
+  and `prompt_instructions` and `mcp_instructions` say when to call it, and `delegate_task`'s `task`
+  says no secrets go in it. It adds a `SecretRequest` to the thread's state
+  (`ThreadState::secret_requests`, `AgentThread::add_secret_request`, tied to the agent's tool call
+  by its title), and waits as `request_secret (wait)`, retried after every change like
+  `agentz_thread_wait`. It returns `{"status": "saved", "file" | "files", "deletedAt", "note"}`, or
+  `declined`, `cancelled` or `waiting_for_user` with a note for each (topic 14 A, `result_of`).
+- **The card stays until it's answered** (item 12 of December 26's list; the agent can't set how
+  long): the call waits up to 50 seconds (How long a call may take, under Agent control), then
+  answers `waiting_for_user`, and the card goes on without it, its thread Awaiting Input while the
+  agent works on or its turn ends. An agent that gives up on the call sooner leaves the card too.
+  Answered or declined with no call waiting, the agent gets the result the call would have given as
+  a message of the server's (`tell_agent_of_secret`, a `FollowUp` with `mcp_notice`, as a finished
+  sign-in's): into its running turn when it takes messages there, else as its next prompt, and not
+  shown in the conversation. A task's subthread doesn't end while its card waits. Asked again for
+  the same label and fields while the card is open, or with the same `clientRequestId`, the call
+  waits on that card (or gets the same file). The card closes as `cancelled` only when the user, or
+  a parent's agent, stops the turn that asked for it (`close_stopped_turns_secrets`; a later turn's
+  stop leaves it), its thread is archived or its task cancelled, the message before it is edited
+  (`replace_from`), or a script's call (the CLI without a session's credential, which waits as long
+  as the script does) ends. It crosses a handoff and a restart (`secret_requests::restored`). Saving
+  while the thread's agent has failed is refused (`SECRET_REQUEST_ENDED`) and leaves the card for
+  when it's started again.
+- **Pasted, and who may ask**: with `value` (a secret the user pasted), no card: the file at
   once. Only a thread asks (MCP, or `agentz-server call` with `AGENTZ_THREAD_ID`); a directory
-  or relayed caller is refused. No agent can read or answer a card: `agentz_pending_request`
-  and the parent's question notices list forms only.
+  or relayed caller is refused. No agent can read or answer a card: `agentz_pending_request` and
+  the parent's question notices list forms only.
 - **Kept** (topic 8 A): the request, its outcome, when, and the files' paths, in the thread's
-  state and transcript (`Transcript::secret_requests`; a restored card that was waiting comes
-  back `Cancelled`, and one whose files are gone `Deleted`). The tool call's input keeps every
+  state and transcript (`Transcript::secret_requests`; a restored card that was waiting still
+  waits, and one whose files are gone is `Deleted`). The tool call's input keeps every
   argument but `value`, shown as `(hidden)` (`agent_thread/src/secret_requests.rs`
   `hide_secret_values`, applied wherever a raw input is kept). The agent's own session files
   keep what it sent, which agentZ can't change.
@@ -5147,12 +5174,14 @@ of an owner-only file holding it, to read inside the command that needs it
   standalone: it answers through a `SendSecretAnswer`, and `for_thread` sends over the
   thread's own client (`AgentThread::answer_secret_request`, whose errors are only the
   `SECRET_*` messages). Save replaces the typed fields with empty ones, so neither the card
-  nor an undo keeps the value; Enter saves once every field has text. GPUI has no way to tell
+  nor an undo keeps the value, and puts what was typed back only if the answer failed, as
+  t3code's does (`put_back`; held in `SecretValue`s until then). A kept thread with something
+  typed in its card isn't closed. Enter saves once every field has text. GPUI has no way to tell
   password managers to leave a field alone, so none is told.
 - **Rows** (`app/src/secret_card/outcome.rs`, topic 5 B): `OwnTool::RequestSecret` reads
   "Asking for" or "Asked for" the label with a lock; while its card waits, neither the row
   nor the running turn's live step shows, and once answered it says "Saved · kept until 15:42 tomorrow" with Delete Now on hover, "Declined",
-  "Request ended", "No answer in time" or "Deleted".
+  "Request ended" or "Deleted".
 - **In the conversation** (`app/src/agent_view/secret_requests.rs`): cards go after
   permissions and elicitations. A subthread's card shows in its parent too, headed
   "{subthread} asks", and answers over the subthread's own machine (topic 12 B).
@@ -5180,8 +5209,10 @@ of an owner-only file holding it, to read inside the command that needs it
   (`secret_chip`), opens nothing, and comes back as the chip when the message is edited or
   recalled; a title made from the message names only NAME.
 - **Tests**: `agentz_server/src/tests/secret_requests.rs` drives the mock's `secret <json>`
-  and `secret-cancel <json>` prompts over MCP-over-ACP, and searches the data folder, the
-  thread's state and `agentz_thread_read` for the value; `tests/message_secrets.rs` sends a
+  and `secret-cancel <json>` prompts over MCP-over-ACP, has its calls answer
+  `waiting_for_user` at once (`set_setup_times`), and searches the data folder, the
+  thread's state and `agentz_thread_read` for the value; `tests/agent_control.rs` gives up on
+  a call through the real bridge; `tests/message_secrets.rs` sends a
   message with a secret added and searches the same. `app/src/message_secret/tests.rs` and
   `agent_view/tests/message_secrets.rs` drive the dialog and the composer.
 

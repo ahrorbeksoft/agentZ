@@ -18,8 +18,9 @@ pub(super) const KEPT_THREADS: usize = 8;
 
 impl Shell {
     /// Shows `active`, keeps the threads opened before it, most recent first, up to
-    /// [`KEPT_THREADS`], and closes the rest. Terminal threads stay open, and so does the
-    /// thread a dictation types into: its view is the session's target.
+    /// [`KEPT_THREADS`], and closes the rest. Terminal threads stay open, and so do the
+    /// thread a dictation types into (its view is the session's target) and one with a secret
+    /// typed in its card, which is nowhere else.
     pub(super) fn keep_recent_threads(&mut self, active: ThreadKey, cx: &mut Context<Self>) {
         self.recent_threads.retain(|key| *key != active);
         self.recent_threads.push(active);
@@ -51,6 +52,7 @@ impl Shell {
                 || matches!(open_thread.view, ThreadView::Terminal(_))
                 || Some(*key) == dictation_target
                 || kept.contains(key)
+                || matches!(&open_thread.view, ThreadView::Agent(view) if view.read(cx).has_typed_secret(cx))
         });
         let open_threads = &self.open_threads;
         self.recent_threads

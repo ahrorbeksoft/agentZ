@@ -430,6 +430,12 @@ impl Server {
         })
     }
 
+    /// How long a call waits on a card before it answers `waiting_for_user`, a secret's
+    /// (`secret_requests.rs`) as well.
+    pub(super) fn card_wait(&self) -> Duration {
+        self.setup.wait
+    }
+
     /// The setup timing tests shorten.
     #[cfg(test)]
     pub(crate) fn set_setup_times(&mut self, wait: Duration, expiry: Duration) {

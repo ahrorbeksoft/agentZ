@@ -153,6 +153,14 @@ impl AgentView {
             .any(|card| card.read(cx).is_waiting())
     }
 
+    /// Whether a card here holds something typed and not saved, which only the view has: it's
+    /// never kept as a draft is.
+    pub(crate) fn has_typed_secret(&self, cx: &App) -> bool {
+        self.waiting_secret_cards()
+            .iter()
+            .any(|card| card.read(cx).has_typed(cx))
+    }
+
     /// Whether the tool call's card waits: its row hides meanwhile, as a question's does.
     pub(super) fn is_requesting_secret(&self, tool_call: &ToolCall, cx: &App) -> bool {
         self.secret_cards

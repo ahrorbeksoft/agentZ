@@ -144,7 +144,6 @@ fn a_secret_card_stands_for_its_row_until_answered(cx: &mut TestAppContext) {
     for status in [
         SecretStatus::Declined,
         SecretStatus::Cancelled,
-        SecretStatus::TimedOut,
         SecretStatus::Deleted,
     ] {
         thread.update(cx, |thread, cx| {

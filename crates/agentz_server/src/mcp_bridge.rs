@@ -2,7 +2,10 @@
 //! MCP's stdio transport (newline-delimited JSON-RPC) to the agent, and passes `tools/list` and
 //! `tools/call` on to the server, with the session's credential so the server knows which
 //! thread is calling. Calls are answered as they finish, so a waiting tool doesn't hold up the
-//! others.
+//! others, and report progress while they wait ([`mcp_tools::Progress`]). Each has a connection
+//! of its own, which closes when the agent cancels it, so the server hears that nobody waits.
+
+use std::collections::HashMap;
 
 use agentz_protocol::{ClientKind, Request, Response, ToolCaller};
 use agentz_server::{mcp_tools, orchestration_instructions};
@@ -43,6 +46,8 @@ pub(crate) async fn run() -> Result<()> {
         anyhow::Ok(())
     });
 
+    // The calls not answered yet, by their request's id.
+    let mut calls: HashMap<String, tokio::task::AbortHandle> = HashMap::new();
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     while let Some(line) = lines.next_line().await.context("reading stdin")? {
         if line.trim().is_empty() {
@@ -63,7 +68,12 @@ pub(crate) async fn run() -> Result<()> {
             continue;
         };
         let Some(id) = message.get("id").cloned() else {
-            // Notifications (`initialized`, `cancelled`) need no answer.
+            // Notifications need no answer, and `initialized` nothing else.
+            if let Some(call) =
+                cancelled_request(&message).and_then(|id| calls.remove(&id.to_string()))
+            {
+                call.abort();
+            }
             continue;
         };
         let params = message.get("params").cloned().unwrap_or(Value::Null);
@@ -89,20 +99,25 @@ pub(crate) async fn run() -> Result<()> {
                 );
             }
             "ping" => send(&outgoing, result_response(id, json!({}))),
-            "tools/list" | "tools/call" if connection.is_closed() => {
-                // The server was updated: the new one listens on the same socket, and knows
-                // this bridge's credential.
-                match crate::connect_for_tools(ClientKind::Mcp).await {
-                    Ok(reconnected) => connection = reconnected,
-                    Err(error) => {
-                        send(&outgoing, error_response(id, -32603, &format!("{error:#}")));
-                        continue;
+            "tools/list" => {
+                if connection.is_closed() {
+                    // The server was updated: the new one listens on the same socket, and
+                    // knows this bridge's credential.
+                    match crate::connect_for_tools(ClientKind::Mcp).await {
+                        Ok(reconnected) => connection = reconnected,
+                        Err(error) => {
+                            send(&outgoing, error_response(id, -32603, &format!("{error:#}")));
+                            continue;
+                        }
                     }
                 }
-                handle(&connection, &outgoing, &token, id, &method, params);
+                list_tools(&connection, &outgoing, &token, id);
             }
-            "tools/list" | "tools/call" => {
-                handle(&connection, &outgoing, &token, id, &method, params)
+            "tools/call" => {
+                calls.retain(|_, call| !call.is_finished());
+                let key = id.to_string();
+                let call = tokio::spawn(call_tool(outgoing.clone(), token.clone(), id, params));
+                calls.insert(key, call.abort_handle());
             }
             _ => send(
                 &outgoing,
@@ -116,60 +131,88 @@ pub(crate) async fn run() -> Result<()> {
     Ok(())
 }
 
-/// Passes a `tools/list` or `tools/call` on to the server, answering when it does.
-fn handle(
+/// The request a message of the agent's cancels, if it does.
+fn cancelled_request(message: &Value) -> Option<&Value> {
+    (message["method"] == "notifications/cancelled")
+        .then(|| &message["params"]["requestId"])
+        .filter(|id| !id.is_null())
+}
+
+/// Passes a `tools/list` on to the server, answering when it does.
+fn list_tools(
     connection: &agentz_client::Connection,
     outgoing: &mpsc::UnboundedSender<Value>,
     token: &str,
     id: Value,
-    method: &str,
+) {
+    let response = connection.request(Request::ListTools {
+        caller: Some(ToolCaller::Session(token.to_string())),
+    });
+    let outgoing = outgoing.clone();
+    tokio::spawn(async move {
+        let message = match response.await {
+            Ok(Response::Tools(tools)) => result_response(id, json!({"tools": tools})),
+            Ok(response) => {
+                error_response(id, -32603, &format!("unexpected response: {response:?}"))
+            }
+            Err(error) => error_response(id, -32603, &format!("{error:#}")),
+        };
+        send(&outgoing, message);
+    });
+}
+
+/// A call's connection to the server, closed with the call: the server drops a call whose
+/// client went.
+struct CallConnection(agentz_client::Connection);
+
+impl Drop for CallConnection {
+    fn drop(&mut self) {
+        self.0.close();
+    }
+}
+
+/// Runs a `tools/call` on the server and answers it. Aborted, it cancels the call.
+async fn call_tool(
+    outgoing: mpsc::UnboundedSender<Value>,
+    token: String,
+    id: Value,
     params: Value,
 ) {
-    match method {
-        "tools/list" => {
-            let response = connection.request(Request::ListTools {
-                caller: Some(ToolCaller::Session(token.to_string())),
-            });
-            let outgoing = outgoing.clone();
-            tokio::spawn(async move {
-                let message = match response.await {
-                    Ok(Response::Tools(tools)) => result_response(id, json!({"tools": tools})),
-                    Ok(response) => {
-                        error_response(id, -32603, &format!("unexpected response: {response:?}"))
-                    }
-                    Err(error) => error_response(id, -32603, &format!("{error:#}")),
-                };
-                send(&outgoing, message);
-            });
+    let Some(name) = params["name"].as_str() else {
+        send(&outgoing, error_response(id, -32602, "name is required"));
+        return;
+    };
+    let connection = match crate::connect_for_tools(ClientKind::Mcp).await {
+        Ok(connection) => CallConnection(connection),
+        Err(error) => {
+            send(&outgoing, error_response(id, -32603, &format!("{error:#}")));
+            return;
         }
-        "tools/call" => {
-            let Some(name) = params["name"].as_str() else {
-                send(outgoing, error_response(id, -32602, "name is required"));
-                return;
-            };
-            let response = connection.request(Request::CallTool {
-                caller: ToolCaller::Session(token.to_string()),
-                name: name.to_string(),
-                arguments: params.get("arguments").cloned().unwrap_or(Value::Null),
-            });
-            let outgoing = outgoing.clone();
-            tokio::spawn(async move {
-                let message = match response.await {
-                    Ok(Response::ToolResult(result)) => {
-                        result_response(id, mcp_tools::call_result(result))
-                    }
-                    Ok(response) => {
-                        error_response(id, -32603, &format!("unexpected response: {response:?}"))
-                    }
-                    Err(error) => {
-                        result_response(id, mcp_tools::call_failure(format!("{error:#}")))
-                    }
-                };
-                send(&outgoing, message);
-            });
+    };
+    let response = connection.0.request(Request::CallTool {
+        caller: ToolCaller::Session(token),
+        name: name.to_string(),
+        arguments: params.get("arguments").cloned().unwrap_or(Value::Null),
+    });
+    let progress = mcp_tools::Progress::of(params.get("_meta"), {
+        let outgoing = outgoing.clone();
+        move |params| {
+            send(
+                &outgoing,
+                json!({
+                    "jsonrpc": "2.0",
+                    "method": mcp_tools::PROGRESS_NOTIFICATION,
+                    "params": params,
+                }),
+            )
         }
-        _ => {}
-    }
+    });
+    let message = match progress.during(response).await {
+        Ok(Response::ToolResult(result)) => result_response(id, mcp_tools::call_result(result)),
+        Ok(response) => error_response(id, -32603, &format!("unexpected response: {response:?}")),
+        Err(error) => result_response(id, mcp_tools::call_failure(format!("{error:#}"))),
+    };
+    send(&outgoing, message);
 }
 
 fn send(outgoing: &mpsc::UnboundedSender<Value>, message: Value) {
