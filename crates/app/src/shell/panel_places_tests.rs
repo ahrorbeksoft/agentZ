@@ -323,7 +323,7 @@ fn what_takes_the_focus_is_not_behind_the_panel(cx: &mut TestAppContext) {
     };
 
     open_tab(&shell, pay.clone(), cx);
-    assert_eq!(shown(cx), [pay.clone()]);
+    assert_eq!(shown(cx), std::slice::from_ref(&pay));
     cx.dispatch_action(crate::ToggleTerminalDrawer);
     cx.run_until_parked();
     assert_eq!(shown(cx), [PanelTab::Terminal]);

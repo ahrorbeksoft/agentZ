@@ -150,7 +150,7 @@ fn the_icon_moves_what_is_open_beside_the_thread(cx: &mut TestAppContext) {
         assert!(is_shown("agent-conversation", cx), "{tab:?}");
         tabs.push(tab.clone());
         assert_eq!(drawn_tabs(&shell, cx), [tabs.clone()]);
-        assert_eq!(shown_tabs(&shell, cx), [tab.clone()]);
+        assert_eq!(shown_tabs(&shell, cx), std::slice::from_ref(&tab));
         assert!(!thread_has_focus(&shell, cx), "{tab:?} keeps the keys");
 
         click("toggle-side-panel", cx);
@@ -412,7 +412,7 @@ fn the_threads_tab_is_dragged_as_any_other(cx: &mut TestAppContext) {
     drag(own, line, cx);
     let_go(line, cx);
     let order = [pay(), PanelTab::Own, PanelTab::Changes];
-    assert_eq!(drawn_tabs(&shell, cx), [order.clone()]);
+    assert_eq!(drawn_tabs(&shell, cx), std::slice::from_ref(&order));
 
     // Along the line, then back beside the thread and full screen again: it stays there.
     let own = bounds("panel-tab-own", cx).center();
@@ -420,7 +420,7 @@ fn the_threads_tab_is_dragged_as_any_other(cx: &mut TestAppContext) {
     drag(own, end, cx);
     let_go(end, cx);
     let order = [pay(), PanelTab::Changes, PanelTab::Own];
-    assert_eq!(drawn_tabs(&shell, cx), [order.clone()]);
+    assert_eq!(drawn_tabs(&shell, cx), std::slice::from_ref(&order));
     set_panel(&shell, PanelState::Open, cx);
     set_panel(&shell, PanelState::FullScreen, cx);
     assert_eq!(drawn_tabs(&shell, cx), [order]);
@@ -479,7 +479,7 @@ fn a_drop_lights_up_over_whatever_shows(cx: &mut TestAppContext) {
     ] {
         press(ToggleDiff, cx);
         click(tab, cx);
-        assert_eq!(shown_tabs(&shell, cx), [over.clone()]);
+        assert_eq!(shown_tabs(&shell, cx), std::slice::from_ref(&over));
         let group = bounds("panel-group-1", cx);
         for (y, top, bottom) in [
             (group.top() + px(60.), false, true),

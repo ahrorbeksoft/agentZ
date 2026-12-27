@@ -59,11 +59,10 @@ impl Shell {
             ),
         };
 
-        let switcher_shell = shell.clone();
         let switcher = PopoverMenu::new("mobile-project-switcher")
             .with_handle(self.switcher_handle.clone())
             .menu(move |window, cx| {
-                let shell = switcher_shell.clone();
+                let shell = shell.clone();
                 let open_project_settings = move |project_id, window: &mut Window, cx: &mut App| {
                     shell
                         .update(cx, |shell, cx| {
