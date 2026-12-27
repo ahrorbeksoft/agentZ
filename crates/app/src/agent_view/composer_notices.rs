@@ -102,8 +102,7 @@ impl ComposerNotice {
         )
     }
 
-    /// The notice as a section of a card: the top one has the card's corners, and each has a
-    /// line under it but one with nothing below, which ends the card.
+    /// The notice as a section of a card.
     fn render(self, place: SectionPlace, window: &Window, cx: &App) -> AnyElement {
         let status = cx.theme().status();
         // Each keeps its faint tint, as Zed's callouts have it.
@@ -134,9 +133,9 @@ impl ComposerNotice {
             .gap_2()
             .items_start()
             .when_some(place.top_radius, |this, radius| this.rounded_t(radius))
-            .map(|this| match place.bottom_radius {
-                Some(radius) => this.rounded_b(radius),
-                None => this.border_b_1().border_color(cx.theme().colors().border),
+            .when_some(place.bottom_radius, |this, radius| this.rounded_b(radius))
+            .when(place.has_line, |this| {
+                this.border_b_1().border_color(cx.theme().colors().border)
             })
             .bg(tint)
             .child(
@@ -200,10 +199,12 @@ impl ComposerNotice {
     }
 }
 
-/// The corners a section has to follow: the card's, where it's at its top or bottom.
+/// What a section draws by where it is: the card's corners at its top or bottom, and a line
+/// to the section under it.
 struct SectionPlace {
     top_radius: Option<Pixels>,
     bottom_radius: Option<Pixels>,
+    has_line: bool,
 }
 
 /// The gray button of a notice, and of the card in the composer's place.
@@ -231,6 +232,7 @@ impl AgentView {
             let place = SectionPlace {
                 top_radius: sections.is_empty().then_some(radius),
                 bottom_radius: None,
+                has_line: true,
             };
             sections.push(error.render(place, window, cx));
         }
@@ -253,6 +255,7 @@ impl AgentView {
                 let place = SectionPlace {
                     top_radius: (index == 0).then_some(radius),
                     bottom_radius: (ends_card && index == last).then_some(radius),
+                    has_line: index < last,
                 };
                 notice.render(place, window, cx)
             })
@@ -267,6 +270,10 @@ impl AgentView {
                     this.max_h(self.view_height * NOTICES_MAX_PART)
                 })
                 .overflow_y_scroll()
+                // The stack's own, so it's there too while the last notice is scrolled out.
+                .when(!ends_card, |this| {
+                    this.border_b_1().border_color(cx.theme().colors().border)
+                })
                 .children(sections)
                 .into_any_element(),
         )
