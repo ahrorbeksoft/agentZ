@@ -282,7 +282,7 @@ impl Shell {
         let shown = open
             .filter(|(_, tabs)| !tabs.is_empty())
             .map(|(key, _)| *key);
-        // Only the Threads view's thread has the panel, in Side; a chat's button waits for tabs.
+        // Only the open thread has the panel, in Side; a chat's button waits for tabs.
         let can_show = panel.as_ref().and_then(|(key, tabs)| {
             (!is_in_place && (!tabs.is_empty() || self.has_changes(*key, cx))).then_some(*key)
         });

@@ -1,8 +1,9 @@
 //! The web app's addresses, as t3code's web app gives each thread its own
 //! (`/$environmentId/$threadId`, TanStack Router over the browser's history): a thread is
-//! `/<machine>/<thread>` and Settings `/settings`, so the address bar names what's shown, a reload or a copied link reopens it in the same browser, and Back
-//! and Forward (and ⌘[ and ⌘], the browser's own keys) go through what was shown. `shell/
-//! browser.rs` keeps the browser's history in step.
+//! `/<machine>/<thread>` and Settings `/settings`, so the address bar names what's shown, a
+//! reload or a copied link reopens it in the same browser, and Back and Forward (and ⌘[ and
+//! ⌘], the browser's own keys) go through what was shown. `shell/browser.rs` keeps the
+//! browser's history in step.
 
 // Natively only its tests use it.
 #![cfg_attr(not(target_family = "wasm"), allow(dead_code))]

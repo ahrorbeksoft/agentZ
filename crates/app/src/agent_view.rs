@@ -335,7 +335,7 @@ pub struct AgentView {
     /// Whether the shell shows this thread's changes beside it.
     is_diff_open: bool,
     /// The tabbed panel beside this thread: whether it shows, or `None` when it has nothing
-    /// to show (a chat with no tabs, or a thread not in the Threads view).
+    /// to show (a chat with no tabs).
     tabbed_panel: Option<bool>,
     thread: Entity<AgentThread>,
     title: SharedString,

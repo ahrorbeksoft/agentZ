@@ -1,5 +1,5 @@
 //! New threads and drafts: New Thread and New Chat, the project a draft opens in, reusing the
-//! open draft, and the draft that opens once the Threads view has no thread to show (t3code's
+//! open draft, and the draft that opens once there's no thread to show (t3code's
 //! index route).
 
 use std::path::PathBuf;
@@ -237,7 +237,7 @@ impl Shell {
         if self.has_sheet() || self.active_thread.is_some() || self._starting_draft.is_some() {
             return;
         }
-        // On the phone the Agents list is itself the landing: no blank draft opens over it
+        // On the phone the thread list is itself the landing: no blank draft opens over it
         // (each visit to `/` would start another empty thread, which the server then reaps).
         if crate::responsive::has_phone_chrome(window) {
             return;

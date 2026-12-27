@@ -12,7 +12,7 @@ use crate::web_routes::Route;
 
 #[cfg_attr(not(any(test, target_family = "wasm")), allow(dead_code))]
 impl Shell {
-    /// The route what's on screen now answers to. On the phone the Agents list is Home even
+    /// The route what's on screen now answers to. On the phone the thread list is Home even
     /// while a thread stays open underneath it, because the list is what shows.
     pub(super) fn current_route(&self, window: &Window) -> Route {
         if self.settings_page.is_some() {

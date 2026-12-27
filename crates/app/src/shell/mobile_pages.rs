@@ -1,4 +1,4 @@
-//! The Agents view's phone pages and the edge swipe that carries a pushed thread back to the
+//! The phone's pages and the edge swipe that carries a pushed thread back to the
 //! home page.
 
 use gpui::{AnyElement, Context, Hsla, ScrollEvent, Window};
