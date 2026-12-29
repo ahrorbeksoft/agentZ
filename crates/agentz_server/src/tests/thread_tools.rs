@@ -657,6 +657,8 @@ async fn a_request_id_reused_for_another_message_is_refused() {
 
 /// Reading, waiting for or mentioning a thread whose agent isn't running takes what's kept of
 /// it: each started the agent and waited for its session, and left it running for half an hour.
+/// The helper that has its agent idle that long is built only where this runs.
+#[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_thread_is_read_without_starting_its_agent() {
     let Some(server) = TestServer::start() else {
@@ -665,6 +667,7 @@ async fn a_thread_is_read_without_starting_its_agent() {
     let mut client = server.connect().await;
     client.ok(Request::SubscribeSession).await;
     let idle = client.create_thread(&server).await;
+    prompt_and_wait(&mut client, idle, "max-tokens").await;
     prompt_and_wait(&mut client, idle, "hello").await;
     let reader = client.create_thread(&server).await;
     client
@@ -690,8 +693,8 @@ async fn a_thread_is_read_without_starting_its_agent() {
         .tool(reader, "agentz_thread_read", json!({"threadId": idle.0}))
         .await;
     assert_eq!(read["items"][0]["createdBy"], json!("user"));
-    assert_eq!(read["items"][1]["text"], json!("Echo: hello"));
-    assert_eq!(read["thread"]["itemCount"], json!(3));
+    assert_eq!(read["items"][3]["text"], json!("Echo: hello"));
+    assert_eq!(read["thread"]["itemCount"], json!(5));
     let waited = client
         .tool(reader, "agentz_thread_wait", json!({"threadId": idle.0}))
         .await;
@@ -703,6 +706,8 @@ async fn a_thread_is_read_without_starting_its_agent() {
         panic!("expected the conversation");
     };
     assert!(text.contains("Echo: hello"), "{text}");
+    // How each turn ended is told too, as of a running thread.
+    assert!(text.contains("status=\"truncated\""), "{text}");
     let connection = ConnectionId::Thread(reader);
     client.subscribe_thread(connection).await;
     client

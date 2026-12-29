@@ -39,17 +39,25 @@ impl Server {
         &self,
         thread_id: ThreadId,
     ) -> Option<impl Future<Output = Option<ThreadView>> + Send + use<>> {
-        if !transcripts::path(&self.data_dir, thread_id).exists() {
+        // An agent that just stopped may have its first save on its way still.
+        if !self.transcript_saver.is_pending(thread_id)
+            && !transcripts::path(&self.data_dir, thread_id).exists()
+        {
             return None;
         }
         let transcript = self.read_transcript(thread_id);
         Some(async move {
             let transcript = transcript.await.log_err().flatten()?;
+            // With all that's told of the entries: who sent them, and which agent answered and
+            // how its turn ended, as a mention says (`mentioned_thread`).
             (!transcript.entries.is_empty()).then(|| ThreadView {
                 entries: transcript.entries,
                 state: ThreadState {
                     plan: transcript.plan,
+                    finished_turns: transcript.finished_turns,
                     prompts_from_agents: transcript.prompts_from_agents,
+                    task_notices: transcript.task_notices,
+                    handoffs: transcript.handoffs,
                     ..ThreadState::default()
                 },
             })

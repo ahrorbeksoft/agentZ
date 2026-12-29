@@ -110,6 +110,15 @@ impl TranscriptSaver {
         })
     }
 
+    /// Whether a save or removal of the thread's transcript hasn't landed yet, so its file, or
+    /// that it has none, says nothing.
+    pub(crate) fn is_pending(&self, thread_id: ThreadId) -> bool {
+        self.pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains_key(&thread_id)
+    }
+
     /// Serializes `transcript` and queues its durable write on the background thread. Returns
     /// how long it is.
     pub(crate) fn save(&self, thread_id: ThreadId, transcript: TranscriptRef<'_>) -> Result<usize> {
