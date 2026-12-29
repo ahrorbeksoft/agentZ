@@ -213,7 +213,7 @@ impl WebWindow {
             title: String::new(),
             input_handler: None,
             is_fullscreen: false,
-            is_active: document_is_active(&browser_window, touch_input),
+            is_active: document_is_active(&browser_window),
             visibility: document_visibility(&browser_window),
             is_hovered: false,
             mouse_position: Point::default(),
@@ -472,7 +472,7 @@ impl WebWindowInner {
     }
 
     pub(crate) fn refresh_active_status(&self) {
-        let active = document_is_active(&self.browser_window, self.touch_input);
+        let active = document_is_active(&self.browser_window);
         if std::mem::replace(&mut self.state.borrow_mut().is_active, active) != active {
             self.with_callback(
                 |callbacks| &mut callbacks.active_status_change,
@@ -722,14 +722,30 @@ fn document_visibility(browser_window: &web_sys::Window) -> WindowVisibility {
 
 /// A phone shows one app at a time, so a page that shows there is the one in use, focused or
 /// not: it isn't after it comes back from the background, until the first tap, and an
-/// inactive window draws at half the frame rate.
-fn document_is_active(browser_window: &web_sys::Window, touch_input: bool) -> bool {
+/// inactive window draws at half the frame rate. A tablet may have another app beside it.
+fn document_is_active(browser_window: &web_sys::Window) -> bool {
     document_visibility(browser_window).is_visible()
-        && (touch_input
+        && (is_phone_screen(browser_window)
             || browser_window
                 .document()
                 .and_then(|document| document.has_focus().ok())
                 .unwrap_or(true))
+}
+
+fn is_phone_screen(browser_window: &web_sys::Window) -> bool {
+    const NARROWEST_TABLET: i32 = 600;
+    let is_touch = browser_window
+        .match_media("(pointer: coarse)")
+        .ok()
+        .flatten()
+        .is_some_and(|query| query.matches());
+    is_touch
+        && browser_window.screen().is_ok_and(|screen| {
+            matches!(
+                (screen.width(), screen.height()),
+                (Ok(width), Ok(height)) if width.min(height) < NARROWEST_TABLET
+            )
+        })
 }
 
 struct MqlHandle {
@@ -1061,6 +1077,10 @@ impl PlatformWindow for WebWindow {
     }
 
     fn draw(&self, scene: &Scene) {
+        if self.inner.graphics_are_lost.get() {
+            // The size asked for meanwhile is taken in by the first frame after recovering.
+            return;
+        }
         if let Some((width, height)) = self.inner.pending_physical_size.take() {
             if self.inner.canvas.width() != width || self.inner.canvas.height() != height {
                 self.inner.canvas.set_width(width);

@@ -306,14 +306,25 @@ fn a_phones_thread_opens_and_scrolls_without_the_keyboard(cx: &mut TestAppContex
     scroll(gpui::ScrollSource::Touch, cx);
     assert!(!is_typing(cx));
 
-    // Turned on its side, wide enough for the desktop's page, whose keys need a focus.
+    // A tap on what was said does too, though its text takes the focus first, to select it.
     click("phone-composer-pill", cx);
-    scroll(gpui::ScrollSource::Touch, cx);
+    assert!(cx.debug_bounds("phone-composer-pill").is_none());
+    let markdown = view.read_with(cx, |view, _| view.focus_handle.clone());
     view.update_in(cx, |view, window, cx| {
-        view.set_in_mobile_shell(false, window, cx)
+        window.focus(&markdown, cx);
+        view.put_phone_keyboard_away(window, cx);
     });
     cx.run_until_parked();
-    assert!(is_typing(cx));
+    assert!(cx.debug_bounds("phone-composer-pill").is_some());
+
+    // Turned on its side, wide enough for the desktop's page, it still hears the app's keys.
+    view.update(cx, |view, cx| {
+        view.set_in_mobile_shell(false);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(!is_typing(cx), "nor does the keyboard come up");
+    assert!(cx.update(|window, _| !window.context_stack().is_empty()));
 }
 
 /// On a phone a notice opens the composer's card, as the pill has no room for it. Once the

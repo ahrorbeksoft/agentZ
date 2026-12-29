@@ -296,8 +296,10 @@ impl SettingsPage {
                 .into_any_element()
         };
         let id = settings_nav_id(section);
+        let pressed = cx.theme().colors().element_active;
         h_flex()
             .id(id.clone())
+            .active(move |style| style.bg(pressed))
             .debug_selector(move || id.to_string())
             .h(px(48.))
             .flex_none()
@@ -343,6 +345,10 @@ impl SettingsPage {
                     .clone()
                     .map(|(_, back)| (crumb.label.clone(), back))
             });
+        self.mobile_linked_pages = header.crumbs[..header.crumbs.len().saturating_sub(1)]
+            .iter()
+            .filter(|crumb| crumb.link.is_some())
+            .count();
         self.mobile_page_back = linked_back.as_ref().map(|(_, back)| back.clone());
         let back_label = linked_back
             .as_ref()
@@ -474,9 +480,14 @@ impl SettingsPage {
         }
     }
 
-    /// Whether a page is pushed over the root list.
-    pub(crate) fn has_phone_page(&self) -> bool {
-        self.mobile_detail_open
+    /// How many pages are pushed over the root list, each closed by one Back.
+    #[cfg_attr(not(any(test, target_family = "wasm")), allow(dead_code))]
+    pub(crate) fn phone_page_depth(&self) -> usize {
+        if self.mobile_detail_open {
+            1 + self.mobile_linked_pages
+        } else {
+            0
+        }
     }
 
     /// What the pushed header's back control does: up one sub-page level when it has one, else

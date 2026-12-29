@@ -138,16 +138,27 @@ pub fn sidebar_is_drawer(window: &Window) -> bool {
     is_tablet_portrait(window) || is_narrow_desktop(window)
 }
 
+/// Whether the device's own pointer is a finger. Only a browser runs on one.
+fn has_coarse_pointer() -> bool {
+    #[cfg(target_family = "wasm")]
+    return web_sys::window()
+        .and_then(|window| window.match_media("(pointer: coarse)").ok().flatten())
+        .is_some_and(|query| query.matches());
+    #[cfg(not(target_family = "wasm"))]
+    false
+}
+
+/// Whether typing takes a software keyboard, which giving a text the focus brings up. A narrow
+/// browser window on a computer has the phone's page without it. Tests stand in for a phone.
+pub fn is_touch_device() -> bool {
+    cfg!(test) || has_coarse_pointer()
+}
+
 /// Whether the device has a coarse (touch) pointer or shows the web app's phone chrome, so we
 /// hide keyboard shortcut hints, window controls, resize handles, and hover-only affordances
 /// (`design/mobile-view`, topic 16 A–E). A narrow native window keeps its mouse chrome.
 pub fn is_touch_layout(window: &Window) -> bool {
-    #[cfg(target_family = "wasm")]
-    let coarse = web_sys::window()
-        .and_then(|win| win.match_media("(pointer: coarse)").ok().flatten())
-        .is_some_and(|mql| mql.matches());
-    #[cfg(not(target_family = "wasm"))]
-    let coarse = false;
+    let coarse = has_coarse_pointer();
     #[cfg(test)]
     if stands_in_for_a_desktop_pane() {
         return coarse;

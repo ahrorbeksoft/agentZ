@@ -992,21 +992,8 @@ impl AgentView {
         AgentIcon::new(self.agent_icon(Color::Muted, cx), account_color)
     }
 
-    pub(crate) fn set_in_mobile_shell(
-        &mut self,
-        in_mobile_shell: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let left_the_phone = self.in_mobile_shell && !in_mobile_shell;
+    pub(crate) fn set_in_mobile_shell(&mut self, in_mobile_shell: bool) {
         self.in_mobile_shell = in_mobile_shell;
-        // Only a phone's page gives the conversation the focus. Elsewhere nothing would have it,
-        // and no shortcut would work.
-        if left_the_phone && self.focus_handle.is_focused(window) {
-            cx.defer_in(window, |this, window, cx| {
-                window.focus(&this.focus_handle(cx), cx);
-            });
-        }
     }
 
     pub(crate) fn agent_name(&self, cx: &App) -> SharedString {
@@ -1069,7 +1056,10 @@ impl Focusable for AgentView {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         // Focus brings up a phone's keyboard, which a thread opened to read doesn't ask for: a
         // tap on its message box does.
-        let is_read_first = self.in_mobile_shell && !self.phone_composer_open && !self.is_draft(cx);
+        let is_read_first = self.in_mobile_shell
+            && crate::responsive::is_touch_device()
+            && !self.phone_composer_open
+            && !self.is_draft(cx);
         if !self.takes_messages(cx) || is_read_first {
             self.focus_handle.clone()
         } else {

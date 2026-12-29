@@ -55,7 +55,9 @@ impl AgentView {
     /// Leaves the message being typed as it is and gives its keyboard's room to the
     /// conversation.
     pub(super) fn put_phone_keyboard_away(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.in_mobile_shell || !self.composer.focus_handle(cx).is_focused(window) {
+        // A message's text tapped has the focus already.
+        let is_open = self.phone_composer_open || self.composer.focus_handle(cx).is_focused(window);
+        if !self.in_mobile_shell || !is_open {
             return;
         }
         self.phone_composer_open = false;

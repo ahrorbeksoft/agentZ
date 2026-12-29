@@ -774,8 +774,8 @@ impl Render for Shell {
         let is_agent_panel_undocked =
             widths.undocks_agent_panel() || self.side_room_undocks_agent_panel(window, cx);
         if let Some(ThreadView::Agent(view)) = &active_view {
-            view.update(cx, |view, cx| {
-                view.set_in_mobile_shell(is_phone_shell, window, cx);
+            view.update(cx, |view, _| {
+                view.set_in_mobile_shell(is_phone_shell);
                 view.set_undocked(is_agent_panel_undocked);
             });
         }

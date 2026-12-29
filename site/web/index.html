@@ -247,17 +247,6 @@
           sans-serif;
       }
 
-      /* On an iPhone's Home Screen a page as tall as its parent can end above the home bar;
-         with no browser bars there, the viewport is the screen. */
-      @supports (-webkit-touch-callout: none) {
-        @media (display-mode: standalone) {
-          html,
-          body {
-            height: 100vh;
-          }
-        }
-      }
-
       #loader {
         position: fixed;
         inset: 0;
@@ -1116,10 +1105,12 @@
       });
       observer.observe(document.body, { childList: true });
 
+      let isDownloaded = Boolean(window.agentzModuleFromWorker);
+
       // Fills the bar as the module arrives, once it's clearly downloading rather than read
       // from the cache, then goes back to the sliding bar while it compiles and starts.
       async function showProgress(response) {
-        if (!progress || !response.body || !(MODULE_SIZE > 0)) return;
+        if (!progress || !response.body) return;
         const started = performance.now();
         const reader = response.body.getReader();
         let received = 0;
@@ -1137,6 +1128,7 @@
             }
           }
         }
+        isDownloaded = true;
         progress.classList.remove("determinate");
         downloading.textContent = "Starting agentZ…";
       }
@@ -1185,8 +1177,8 @@
         observer.disconnect();
         loader.classList.add("error");
         downloading.classList.remove("shown");
-        // A download cut off, or never begun, is a TypeError; anything else is the browser's.
-        const isOffline = error instanceof TypeError || navigator.onLine === false;
+        // Cut off, or never begun; once it's all there, what fails is the browser's.
+        const isOffline = !isDownloaded || navigator.onLine === false;
         status.textContent = isOffline
           ? "agentZ couldn't be downloaded. Check your connection."
           : "agentZ couldn't start in this browser.";

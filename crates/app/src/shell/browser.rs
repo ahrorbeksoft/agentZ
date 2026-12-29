@@ -211,7 +211,7 @@ mod history {
 }
 
 /// How long the browser may take to go back where it was asked to, before it's asked again.
-const GOING_BACK_MS: f64 = 1_000.;
+const GOING_BACK_MS: f64 = 3_000.;
 
 impl Shell {
     /// Has the browser's history mirror what a phone shows (`back_stack.rs`). Called as the
@@ -364,15 +364,37 @@ impl Shell {
         }
         // Kept for as long as the page.
         on_pop.forget();
+        // Entries wait for the page to be touched (`history::is_page_touched`), which it counts
+        // as only once the touch has been handled: what the first one opened gets its then.
+        let (sender, touched) = futures::channel::oneshot::channel::<()>();
+        let mut sender = Some(sender);
+        let on_touch = Closure::<dyn FnMut()>::new(move || {
+            if let Some(sender) = sender.take() {
+                sender.send(()).ok();
+            }
+        });
+        if let Some(browser) = web_sys::window() {
+            browser
+                .add_event_listener_with_callback("touchend", on_touch.as_ref().unchecked_ref())
+                .ok();
+        }
+        on_touch.forget();
+        cx.spawn(async move |this, cx| {
+            if touched.await.is_ok() {
+                this.update(cx, |_, cx| cx.notify()).ok();
+            }
+        })
+        .detach();
         cx.spawn_in(window, async move |this, cx| {
             while let Some(path) = popped.next().await {
                 let applied = this.update_in(cx, |this, window, cx| {
+                    // Whatever the page was opened at, the user goes elsewhere.
+                    history::OPENED_AT.with(|opened| opened.borrow_mut().take());
                     if has_phone_chrome(window) {
                         this.phone_history_moved(&path, window, cx);
                         return;
                     }
                     history::SHOWN.with(|shown| *shown.borrow_mut() = Some(path.clone()));
-                    history::OPENED_AT.with(|opened| opened.borrow_mut().take());
                     history::REPLACE_NEXT.with(|replace| replace.set(true));
                     this.show_route(Route::parse(&path), window, cx);
                 });

@@ -482,10 +482,14 @@ impl Render for AgentView {
             })
             // Otherwise clicking the conversation would take focus from the message editor.
             // On a phone it's tracked too, so a tap on the conversation can collapse the
-            // composer onto it.
-            .when(!self.takes_messages(cx) || self.in_mobile_shell, |this| {
-                this.track_focus(&self.focus_handle)
-            })
+            // composer onto it, and it keeps the focus as the phone is turned on its side:
+            // without one no button's action would reach the app.
+            .when(
+                !self.takes_messages(cx)
+                    || self.in_mobile_shell
+                    || self.focus_handle.is_focused(window),
+                |this| this.track_focus(&self.focus_handle),
+            )
             // Escape closes the panel floating over the conversation before it reaches the
             // composer, where it would stop the turn. The composer's own menus, under the
             // keys, close first.

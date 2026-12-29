@@ -441,9 +441,11 @@ impl WebWindowInner {
         if enabled {
             viewport.hold_canvas_height(&self.browser_window, &self.canvas);
         } else {
-            viewport.release_canvas_height();
+            let was_held = viewport.release_canvas_height();
             drop(viewport);
-            self.fit_window_once_released();
+            if was_held {
+                self.fit_window_once_released();
+            }
         }
     }
 
