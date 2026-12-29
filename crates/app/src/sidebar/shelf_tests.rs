@@ -209,3 +209,22 @@ fn a_search_result_has_its_threads_status(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("search-status-3").is_none());
     assert!(cx.debug_bounds("search-status-4").is_some());
 }
+
+/// With no project and nothing in the list, one line says so at its top left, whether or not
+/// chats are on.
+#[gpui::test]
+fn an_empty_sidebar_looks_the_same_with_chats_on_or_off(cx: &mut TestAppContext) {
+    let (sidebar, store, cx) = new_sidebar(cx);
+    show_snapshot(&store, ProjectsSnapshot::default(), cx);
+    let line = bounds(cx, "empty-sidebar");
+    let list = sidebar.read_with(cx, |sidebar, _| sidebar.thread_list.viewport_bounds());
+    assert!(line.top() < list.top() + px(20.), "{line:?} in {list:?}");
+
+    cx.update(|_, cx| {
+        crate::app_settings::AppSettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(|settings| settings.chats = false, cx)
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(bounds(cx, "empty-sidebar"), line);
+}

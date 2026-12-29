@@ -157,6 +157,9 @@ pub struct ExtraUsage {
     pub label: String,
     /// What's left of it, or that it's off: "$228.60 of $500.00 left this month", "Off".
     pub summary: String,
+    /// Why it's off, where the agent says: "Disabled by your organization".
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 /// An account's limit resets (decisions.md §9), as Codex's `rateLimitResetCredits` counts them.

@@ -52,6 +52,7 @@ fn offer_at(address: &str) -> PairingOffer {
         secret: "secret".into(),
         address: address.into(),
         link: format!("https://agent.1lc.uz/pair#{address}/secret"),
+        only_here: None,
         expires_at: 0,
     }
 }
