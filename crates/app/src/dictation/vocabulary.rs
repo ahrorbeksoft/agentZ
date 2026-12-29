@@ -519,12 +519,20 @@ fn strip(word: &str) -> &str {
     word.trim_matches(matching::is_punctuation)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How often two spellings' words were compared, for the test that it's few.
+    static COMPARISONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn contains(big: &[String], small: &[String]) -> bool {
     !small.is_empty() && small.len() <= big.len() && big.windows(small.len()).any(|w| w == small)
 }
 
 /// Whether one ends with up to `top` words the other starts with.
 fn edge(first: &[String], second: &[String], top: usize) -> bool {
+    #[cfg(test)]
+    COMPARISONS.with(|comparisons| comparisons.set(comparisons.get() + 1));
     let limit = top.min(first.len()).min(second.len());
     (1..=limit).any(|count| {
         first[first.len() - count..] == second[..count]
