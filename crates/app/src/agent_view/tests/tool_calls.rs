@@ -653,6 +653,40 @@ fn an_opened_edit_makes_only_the_lines_in_view(cx: &mut TestAppContext) {
     assert_eq!(made(cx), 4 + 1);
 }
 
+/// The widest line sets how far an edit's lines scroll sideways, whatever it's written in: a
+/// Cyrillic comment has more bytes than a line of code twice as wide, whose end was out of
+/// reach.
+#[gpui::test]
+fn an_edits_widest_line_is_scrolled_to_its_end(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let code = "n".repeat(220);
+    let width = |comment: &str, cx: &mut VisualTestContext| {
+        let mut edit = completed_call("edit", "Edit", acp::ToolKind::Edit, None);
+        edit.diffs = vec![FileDiff {
+            path: "/tmp/demo/long.ts".into(),
+            old_text: None,
+            new_text: format!("// {comment}\nlet new = \"{code}\";\n"),
+            start_line: Some(1),
+        }];
+        let entries = vec![
+            Entry::UserMessage("Edit it".into()),
+            Entry::ToolCall(edit),
+            Entry::AgentMessage("Done.".into()),
+        ];
+        thread.update(cx, |thread, cx| thread.set_entries_for_test(entries, cx));
+        cx.run_until_parked();
+        if cx.debug_bounds("tool-diff-lines-1-0").is_none() {
+            open_work(&view, cx);
+            click("tool-call-row-1", cx);
+        }
+        let lines = cx.debug_bounds("tool-diff-lines-1-0");
+        lines.expect("the diff's lines").size.width
+    };
+    let latin = width("the total", cx);
+    assert_eq!(width(&"итог".repeat(40), cx), latin);
+}
+
 /// A long diff line is wider than its card and scrolls sideways inside it, while a vertical
 /// wheel keeps scrolling the conversation (`design/mobile-view`, topic 7 A).
 #[gpui::test]

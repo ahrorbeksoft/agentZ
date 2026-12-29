@@ -8,6 +8,7 @@ use std::rc::Rc;
 use agentz_protocol::thread::{DiffLineKind, FileDiff};
 use gpui::{AnyElement, App, Window};
 use ui::prelude::*;
+use unicode_width::UnicodeWidthStr as _;
 
 use super::tool_call_details::{GUTTER_PADDING, gutter_width};
 use crate::fixed_rows::fixed_rows;
@@ -30,7 +31,7 @@ pub(super) struct DiffLines {
     /// How many digits the longest line number has, when they're known.
     number_length: Option<usize>,
     /// The line that sets how far they scroll sideways.
-    longest: Option<usize>,
+    widest: Option<usize>,
 }
 
 impl DiffLines {
@@ -58,7 +59,7 @@ impl DiffLines {
                 .filter_map(|line| line.number)
                 .max()
                 .map(|number| number.to_string().len()),
-            longest: (0..lines.len()).max_by_key(|index| lines[*index].text.len()),
+            widest: widest_line(lines.iter().map(|line| line_text(diff, line))),
             lines,
             diff: diff.clone(),
         }
@@ -91,9 +92,7 @@ impl DiffLines {
             DiffLineKind::Removed => ("−", Some(colors.editor_diff_hunk_deleted_background)),
             DiffLineKind::Added => ("+", Some(colors.editor_diff_hunk_added_background)),
         };
-        let text = diff_text(&self.diff, line.kind)
-            .get(line.text.clone())
-            .unwrap_or_default();
+        let text = line_text(&self.diff, line);
         h_flex()
             .size_full()
             .pl_1()
@@ -144,7 +143,22 @@ fn diff_text(diff: &FileDiff, kind: DiffLineKind) -> &str {
     }
 }
 
-/// The lines, each `line_height` tall and as wide as the longest.
+fn line_text<'a>(diff: &'a FileDiff, line: &DiffLine) -> &'a str {
+    diff_text(diff, line.kind)
+        .get(line.text.clone())
+        .unwrap_or_default()
+}
+
+/// The line that takes the most columns of a monospaced font. The one with the most bytes, as a
+/// Cyrillic or a Chinese one, can be half as wide as another.
+pub(super) fn widest_line<'a>(lines: impl Iterator<Item = &'a str>) -> Option<usize> {
+    lines
+        .enumerate()
+        .max_by_key(|(_, line)| line.width())
+        .map(|(index, _)| index)
+}
+
+/// The lines, each `line_height` tall and as wide as the widest.
 pub(super) fn render_diff_lines(
     lines: &Rc<DiffLines>,
     (entry, part): (usize, usize),
@@ -152,17 +166,15 @@ pub(super) fn render_diff_lines(
     cx: &App,
 ) -> AnyElement {
     let count = lines.lines.len();
-    let longest = lines
-        .longest
-        .map(|index| lines.render_line(index, None, cx));
+    let widest = lines.widest.map(|index| lines.render_line(index, None, cx));
     let lines = lines.clone();
     v_flex()
         .debug_selector(move || format!("tool-diff-lines-{entry}-{part}"))
         .flex_none()
         .min_w_full()
-        // Not seen, it makes the column as wide as its longest line, for the rest to be made
+        // Not seen, it makes the column as wide as its widest line, for the rest to be made
         // only in view.
-        .children(longest.map(|line| div().h_0().overflow_hidden().child(line)))
+        .children(widest.map(|line| div().h_0().overflow_hidden().child(line)))
         .child(fixed_rows(count, line_height, move |index, _, cx| {
             let selector = (index == 0).then(|| format!("tool-diff-line-{entry}-{part}"));
             lines.render_line(index, selector, cx)
