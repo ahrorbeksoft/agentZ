@@ -8,10 +8,10 @@
 //! - **Messages:** [`Request`]s carry ids and get one [`Response`] each. Subscriptions start
 //!   with a snapshot in the response, then [`Event`]s follow.
 //! - **Compatibility:** the app and its servers update together, so enums refuse variants they
-//!   don't know, but for the few a saved file can hold. A change
-//!   the other side would refuse raises [`PROTOCOL_VERSION`]; peers whose versions differ then
-//!   speak only the [`bare`] protocol, which updates the server. What a server can't do on its
-//!   platform is missing from its [`ServerWelcome::capabilities`].
+//!   don't know, but for the few a saved file can hold. A change the other side would refuse
+//!   raises [`PROTOCOL_VERSION`]; peers whose versions differ then speak only the [`bare`]
+//!   protocol, which updates the server. What a server can't do on its platform is missing from
+//!   its [`ServerWelcome::capabilities`].
 
 pub mod account_sync;
 pub mod accounts;
@@ -79,6 +79,7 @@ pub const PROTOCOL_VERSION: u32 = 7;
 /// [`ServerWelcome::capabilities`]: the server can hand its terminals to the binary installed
 /// now and exit ([`Request::HandOff`]), so updating it keeps them running.
 pub const CAPABILITY_HAND_OFF: &str = "hand_off";
+
 /// How many delegated tasks a thread runs at once until the user picks another number
 /// ([`Request::SetSubthreadLimit`]).
 pub const DEFAULT_SUBTHREAD_LIMIT: u32 = 4;

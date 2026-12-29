@@ -86,7 +86,6 @@ pub(super) struct Media {
     items: Vec<Item>,
     shown: usize,
     picture: Picture,
-    /// Of the picture's bytes, to leave it be when it's read again as it was.
     /// The file's [`content_hash`], to be sent it again only once it's another.
     hash: Option<String>,
     zoom: f32,

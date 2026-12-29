@@ -786,8 +786,6 @@ impl Network {
     }
 }
 
-/// The link a session's ensure answered with: the machine's credential, the account and
-/// key access is checked with, and the tunnel's token.
 /// What the account answers an app linking the machine, for the tests that stand for one.
 #[cfg(test)]
 pub(crate) async fn tunnel_for_an_app(
@@ -805,6 +803,8 @@ pub(crate) async fn tunnel_for_an_app(
         })
 }
 
+/// The link a session's ensure answered with: the machine's credential, the account and
+/// key access is checked with, and the tunnel's token.
 fn linked_with(
     ensured: RelayTunnel,
     base_url: String,

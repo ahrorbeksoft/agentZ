@@ -249,6 +249,7 @@ pub(super) struct AdoptedPty {
     ended: std::os::unix::net::UnixStream,
     watching: Arc<AtomicBool>,
 }
+
 impl AdoptedPty {
     /// Also the side that tells `ended`, for the PTY's reader.
     pub(super) fn new(child_pid: Option<u32>) -> Result<(Self, std::os::unix::net::UnixStream)> {
@@ -284,6 +285,7 @@ impl AdoptedPty {
         ))
     }
 }
+
 impl Drop for AdoptedPty {
     fn drop(&mut self) {
         self.watching.store(false, Ordering::Release);
@@ -321,6 +323,7 @@ fn is_zombie(pid: u32) -> bool {
 fn is_zombie(_pid: u32) -> bool {
     false
 }
+
 pub(super) fn set_nonblocking(file: &File) -> Result<()> {
     let fd = std::os::fd::AsRawFd::as_raw_fd(file);
     // SAFETY: only reads and sets the descriptor's flags.

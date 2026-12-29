@@ -10,9 +10,9 @@
 //! own, since the old server holds the port until it has handed over.
 //!
 //! Another machine's artifacts come through the app: a request naming one is passed to the
-//! server actor ([`PageAsk`]), which relays it as [`agentz_protocol::Event::RelayArtifact`]. Pages hear of
-//! publishes, picks, deletions and theme changes over `/events` (SSE). The pages themselves
-//! are in `pages/`.
+//! server actor ([`PageAsk`]), which relays it as [`agentz_protocol::Event::RelayArtifact`].
+//! Pages hear of publishes, picks, deletions and theme changes over `/events` (SSE). The pages
+//! themselves are in `pages/`.
 
 #[cfg(unix)]
 use std::os::fd::OwnedFd;
