@@ -3880,7 +3880,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   thumbnails. Edit keeps the message's place in the queue, marked "Editing…", and puts it in
   the composer with its chips (files, folders, threads, images) as they were
   (`AgentView::restore_prompt`); Send updates it in place (`Request::UpdateQueuedMessage`),
-  while Escape leaves the edit. Zed's queue
+  and the composer has the edit back when that doesn't get through or the message went
+  meanwhile (`AgentView::send_queued_edit`), while Escape leaves the edit. Zed's queue
   keys do the same from the composer while there's a queue (`agent::SendNextQueuedMessage`,
   `EditFirstQueuedMessage`, `ClearMessageQueue`): ⌘⇧⌥↩ sends the next message now, ⌃⌘E
   edits it, ⌥⌘⌫ clears the queue (Ctrl-Shift-Alt-Enter, Ctrl-Alt-E and Ctrl-Alt-Backspace on
@@ -3903,7 +3904,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   (`ThreadState::queue_refusal`, "Its folder is gone"), its Send Now tries at once, and a
   snoozed thread wakes. The queue can be edited and cleared also while the thread takes no
   messages. A mention of a thread deleted meanwhile, while a workspace was made for the message
-  too, goes as a note that it was.
+  too, goes as a note that it was, and so does an image that can't be read (`MISSING_IMAGE`).
 - **Sent messages show at once** (`app/src/thread_entity/pending.rs`,
   `agent_view/delivery.rs`, `server/message_ids.rs`, `agent_thread/src/message_marks.rs`):
   a message showed only once the server sent it back, a round trip later (300 ms or more
@@ -3929,14 +3930,18 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   Failed's icon when the request failed (refused, or the
   connection lost before the answer) or the server took it but lost it. Retry sends it again
   with the same id; its text stays until then. One the connection dropped with goes again by
-  itself once the server is back (`AgentThread::resend_cut_off`). A queued row shows
+  itself once the server is back (`AgentThread::resend_cut_off`); from a draft the server
+  removed meanwhile, having had it as empty, it goes from the one made again in its place
+  (`AgentView::rescue_draft`). A queued row shows
   "Sending…" and "Not sent · Retry" the same way, but never "Not read yet": the queue, and
   "Steering…" for a steered message, already say so. A pending row has no buttons but Edit once
   it didn't get through, and the queue's keys skip it.
   Until the server has a message it's kept on this device (`thread_entity/unsent.rs`,
   `unsent-messages/`), written as it's sent, so it comes back as "Not sent · Retry" with its
-  thread after the thread closed or the app quit. One the server took after all goes: the thread
-  shows its id, or the same words sent since. Edit (its pencil, in the conversation or the
+  thread after the thread closed or the app quit, or, if the server removed its draft meanwhile, as
+  a draft made again with it (`unsent::removed_drafts`, as the machine connects). One the server
+  took after all goes: the thread shows its id, or the same words sent since that it knows by no
+  other id. Edit (its pencil, in the conversation or the
   queue) puts it back in the composer, before what's typed there.
 - **A local copy of threads** (`app/src/server_client/local_copy.rs`, with
   `local_copy/indexed_db.rs`; `thread_entity/resume.rs`): the app keeps, for each machine,
@@ -4681,9 +4686,9 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   client has had it open for 3 seconds (60 after it's made, or found at start, for a far
   client to open it, and 10 minutes if its client's connection ended with it open, as a sleeping
   computer's does; quitting looks the same). Settings isn't leaving. A draft it removed with text
-  only the app has is made again there (`AgentView::rescue_draft`). A draft with
-  text stays, as a draft row in the sidebar. The first message makes it a thread
-  (`ThreadEvent::FirstPrompt`). A continuation is a draft too: a message queued for a login
+  only the app has, typed or sent, is made again there (`AgentView::rescue_draft`). A draft with
+  text stays, as a draft row in the sidebar. The first message makes it a thread as the server
+  takes it, while what it mentions is still read too (`Server::user_prompt`). A continuation is a draft too: a message queued for a login
   keeps it, and dropping the context makes it an ordinary draft.
 - **Threads in no project** (`ProjectId::WORKSPACES`, `Request::CreateWorkspacesThread`): until
   0.8 an agent's thread could be started in a workspace's pane, working where the pane was, in no
@@ -6979,7 +6984,10 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   another request in flight, or not paused within 5 seconds) end with the old server and load
   their sessions in the new one; `TurnsRunning` lists only their running turns. MCP bridges
   connect again with the next call; follow-ups go in the manifest. While handing off,
-  changes to a paused thread are refused.
+  changes to a paused thread are refused, and the user's messages are kept unanswered
+  (`Server::hold_for_hand_off`): the new server has read the queues already, so the app sends them
+  to it by itself as the old one's connections end, and the old one goes on with them if the
+  handoff fails.
 - **Updating by restarting** (`restart_update.rs`, `server/restart_update.rs`,
   `restart_command.rs`, `previous_binary.rs`; the app's `settings_page/restart_updates.rs`;
   `design/windows/` topic 8 A, t3code's restart and `RestartContinuation.ts`): a server that

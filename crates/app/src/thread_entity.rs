@@ -920,13 +920,14 @@ impl AgentThread {
     }
 
     /// Replaces a queued message's prompt, keeping its place in the queue.
+    /// Changes the queued message, unless it was sent meanwhile.
     pub fn update_queued_message(
-        &mut self,
+        &self,
         id: u64,
         prompt: Vec<agentz_protocol::PromptPart>,
-        cx: &mut Context<Self>,
-    ) {
-        self.request(
+        cx: &App,
+    ) -> futures::future::BoxFuture<'static, anyhow::Result<()>> {
+        self.request_with_answer(
             |connection| Request::UpdateQueuedMessage {
                 connection,
                 id,

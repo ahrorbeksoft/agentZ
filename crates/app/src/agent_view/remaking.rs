@@ -300,7 +300,10 @@ impl AgentView {
     /// Whether closing the view would lose something: the thread is being made again, or the
     /// message has an attachment on its way or text its machine doesn't have.
     pub(crate) fn has_unkept_draft(&self, cx: &App) -> bool {
-        self.replacing.is_some() || self.has_pending_uploads(cx) || self.has_unkept_text(cx)
+        self.replacing.is_some()
+            || self.has_pending_uploads(cx)
+            || self.has_unkept_text(cx)
+            || self.outlives_thread(cx)
     }
 
     pub(super) fn has_pending_uploads(&self, cx: &App) -> bool {

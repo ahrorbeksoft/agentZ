@@ -17,7 +17,7 @@ use futures::FutureExt as _;
 use futures::future::BoxFuture;
 use gpui::{App, AppContext as _, Context, EventEmitter, Task, WeakEntity};
 use projects::{
-    PlannedWorkspace, ProjectIcon, ProjectId, ProjectsSnapshot, ThreadCreator, ThreadId,
+    PlannedWorkspace, ProjectIcon, ProjectId, ProjectsSnapshot, Thread, ThreadCreator, ThreadId,
     ThreadOrder, ThreadSection, TurnFailure, UnsentMention, WorkspaceKind,
 };
 use util::ResultExt as _;
@@ -407,6 +407,37 @@ impl ProjectStore {
             thread_response,
             cx,
         )
+    }
+
+    /// A new thread as the draft `thread` was, which its server removed.
+    pub(crate) fn create_again(
+        &mut self,
+        thread: &Thread,
+        account: AccountChoice,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<ThreadId>> {
+        let Some(agent_id) = thread.agent_id.clone().map(AgentId::new) else {
+            return Task::ready(Err(anyhow!("the thread had no agent")));
+        };
+        let workspace = workspace_choice(thread);
+        match thread.starting_folder().filter(|_| thread.in_workspaces()) {
+            Some(folder) => self.create_workspaces_thread(
+                folder.clone(),
+                agent_id,
+                workspace,
+                account,
+                Vec::new(),
+                cx,
+            ),
+            None => self.create_thread(
+                thread.project_id,
+                agent_id,
+                workspace,
+                account,
+                Vec::new(),
+                cx,
+            ),
+        }
     }
 
     /// A thread that runs a terminal instead of an agent. Resolves once the thread is in
@@ -923,6 +954,25 @@ impl ProjectStore {
             },
             cx,
         )
+    }
+}
+
+/// Where the thread works now, as a choice for a thread made in its place. A Workspaces
+/// thread's checkout is the folder it was started in.
+pub(crate) fn workspace_choice(thread: &Thread) -> WorkspaceChoice {
+    if let Some(plan) = &thread.planned_workspace {
+        return WorkspaceChoice::New {
+            kind: plan.kind,
+            base: plan.base.clone(),
+            branch: plan.branch.clone(),
+        };
+    }
+    match &thread.workspace {
+        Some(_) if thread.in_workspaces() && thread.started_in.is_none() => {
+            WorkspaceChoice::Checkout
+        }
+        Some(path) => WorkspaceChoice::Existing(path.clone()),
+        None => WorkspaceChoice::Checkout,
     }
 }
 

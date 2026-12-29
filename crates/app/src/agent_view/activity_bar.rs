@@ -18,6 +18,7 @@ use crate::theme_colors::words_on;
 use crate::thread_entity::Delivery;
 use crate::thread_find::FindTarget;
 
+use super::drafts::ComposerDraft;
 use super::find::found_text;
 use super::{
     AgentView, ClearMessageQueue, EditFirstQueuedMessage, MAX_CONTENT_WIDTH, SendNextQueuedMessage,
@@ -586,6 +587,36 @@ impl AgentView {
         self.restore_prompt(&message.prompt, cx);
         window.focus(&self.composer.focus_handle(cx), cx);
         cx.notify();
+    }
+
+    /// Changes the queued message to `prompt`. When that doesn't get through, or the message
+    /// went as it was meanwhile, the composer has the `edit` back: nothing else does.
+    pub(super) fn send_queued_edit(
+        &mut self,
+        id: u64,
+        prompt: Vec<PromptPart>,
+        edit: ComposerDraft,
+        cx: &mut Context<Self>,
+    ) {
+        let changed = self.thread.read(cx).update_queued_message(id, prompt, cx);
+        cx.spawn(async move |this, cx| {
+            let Err(error) = changed.await else {
+                return;
+            };
+            log::error!("couldn't change a queued message: {error:#}");
+            this.update(cx, |this, cx| {
+                // Still the edit it was, with nothing begun since.
+                if !this.has_typed(cx) && this.editing.is_none() {
+                    this.editing_queued = Some(id);
+                }
+                this.put_back_before(edit, cx);
+                this.continue_error =
+                    Some(format!("Couldn't change the queued message: {error:#}").into());
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Leaves a queued message's edit without stopping the turn.
