@@ -214,7 +214,7 @@ pub(super) fn definitions(design_defaults: &DesignDefaults, native_subagents: bo
         {
             "name": "agentz_thread_organize",
             "title": "Organize an agentZ thread",
-            "description": "Pin, unpin, archive or unarchive a thread, in any project. Omit threadId for this thread. Pinned threads list first in the sidebar; pinning an archived thread brings it back. Archiving doesn't stop a turn in progress; archived threads move to Thread History, unpinned. Deleting threads is left to the user.",
+            "description": "Pin, unpin, archive or unarchive a thread, in any project. Omit threadId for this thread. Pinned threads list first in the sidebar; pinning an archived thread brings it back. Archiving doesn't stop a turn in progress; archived threads move to Archived, unpinned. Deleting threads is left to the user.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

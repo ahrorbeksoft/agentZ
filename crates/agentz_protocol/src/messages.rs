@@ -214,7 +214,8 @@ pub enum Response {
     },
     /// What a finished action did, to show the user.
     Message(String),
-    /// The files [`Request::ChangesSinceMessage`] found changed, relative to the thread's folder.
+    /// The files [`Request::ChangesSinceMessage`] found changed, or those that keep
+    /// [`Request::UndoRevert`] from going on, relative to the thread's folder.
     ChangedFiles(Vec<String>),
     /// What an edit replaced ([`Request::ReplacedEntries`]).
     Entries(Vec<crate::thread::Entry>),

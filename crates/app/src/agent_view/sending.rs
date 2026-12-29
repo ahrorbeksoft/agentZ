@@ -184,6 +184,14 @@ impl AgentView {
         cx.notify();
     }
 
+    /// Whether [`Self::accept_slash_command`] has something to take: a mention, a command or
+    /// the suggested prompt.
+    pub(super) fn has_something_to_accept(&self, cx: &App) -> bool {
+        (self.mention_query.is_some() && !self.mention_matches.is_empty())
+            || !self.matching_commands(cx).is_empty()
+            || self.offered_prompt_suggestion(cx).is_some()
+    }
+
     pub(super) fn accept_slash_command(
         &mut self,
         _: &AcceptSlashCommand,

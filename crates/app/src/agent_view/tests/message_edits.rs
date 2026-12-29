@@ -317,6 +317,25 @@ fn a_rewrite_whose_message_is_gone_is_not_lost_silently(cx: &mut TestAppContext)
     }
 }
 
+/// On ACP v2 the agent goes back in its session before the server answers, and the message being
+/// edited goes with that: the composer still empties once the edit is sent.
+#[gpui::test]
+fn an_edit_ends_once_its_sent_though_its_message_goes_first(cx: &mut TestAppContext) {
+    let (view, _, cx) = open_conversation(&[], cx);
+    view.update_in(cx, |view, window, cx| view.edit_message(2, window, cx));
+    cx.run_until_parked();
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    view.update(cx, |view, cx| {
+        view.send_edit(PromptPart::text("Check signup and reset"), cx)
+    });
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(conversation().0[..2].to_vec(), cx)
+    });
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |view, _| view.editing.is_none()));
+    assert_eq!(composer_text(&view, cx), "");
+}
+
 /// Where an edit replaced messages, a divider says how many, and opens to them, dimmed,
 /// above the edited message (topic 10 B).
 #[gpui::test]

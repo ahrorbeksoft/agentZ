@@ -206,6 +206,28 @@ async fn a_pastures_own_branches_tags_and_stashes_are_told() {
     assert!(!path.exists());
 }
 
+/// Branches are asked about together, and told apart: one on origin isn't lost, and those on top
+/// of it each are, though one has the other's commit too.
+#[tokio::test]
+async fn branches_on_top_of_each_other_are_told_apart() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let repo = project(root.path()).await;
+    let pasture = workspace(root.path(), &repo, WorkspaceKind::Pasture, "copy").await;
+    let path = &pasture.path;
+    for branch in ["pushed", "middle", "top"] {
+        run(path, &["checkout", "-q", "-b", branch]).await;
+        commit(path, &format!("{branch}.txt"), "work\n").await;
+    }
+    run(path, &["push", "-q", "origin", "pushed"]).await;
+    assert_eq!(
+        losses(path, &pasture).await.expect("reads"),
+        [Loss::Commits {
+            on: vec!["middle".into(), "top".into()],
+            of_project: false,
+        }]
+    );
+}
+
 /// A worktree's branches and stashes are the project's and stay, but not commits it made on none.
 #[tokio::test]
 async fn a_worktrees_commits_on_no_branch_are_told() {

@@ -133,6 +133,24 @@ impl AgentView {
         })
     }
 
+    /// Whether [`Self::answer_first_request`] has something to answer with a choice of this
+    /// kind.
+    pub(super) fn can_answer_first_request(
+        &self,
+        kind: acp::PermissionOptionKind,
+        cx: &App,
+    ) -> bool {
+        match self.first_permission_request(cx) {
+            Some((thread, tool_call_id)) => thread
+                .read(cx)
+                .permission_request(&tool_call_id)
+                .is_some_and(|request| request.options.iter().any(|option| option.kind == kind)),
+            None => self.first_setup_card(cx).is_some_and(|card| {
+                kind != acp::PermissionOptionKind::AllowAlways || card.read(cx).can_always_allow()
+            }),
+        }
+    }
+
     /// Zed's AllowOnce, AllowAlways and RejectOnce: the first request's first choice of that
     /// kind.
     pub(super) fn answer_first_request(

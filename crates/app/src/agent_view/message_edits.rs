@@ -222,6 +222,7 @@ impl AgentView {
                         }
                         this.composer
                             .update(cx, |composer, _| composer.set_locked(false));
+                        this.drop_stale_edit(cx);
                         this.continue_error =
                             Some(format!("Couldn't edit the message: {error:#}").into());
                     }
