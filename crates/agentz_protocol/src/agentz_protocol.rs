@@ -38,6 +38,7 @@ mod prompts;
 mod request;
 pub mod server_status;
 pub mod setup;
+pub mod sign_in_page;
 pub mod skills;
 pub mod storage;
 pub mod terminal;

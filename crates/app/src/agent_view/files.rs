@@ -174,10 +174,9 @@ impl AgentView {
             .filter(|_| self.file_explorer.is_shown)
     }
 
-    /// Whether there's a composer to mention lines in: an agent's own subagent and an archived
-    /// thread have none.
+    /// Whether there's a composer to mention lines in: an agent's own subagent has none.
     pub(crate) fn has_composer(&self, cx: &App) -> bool {
-        self.takes_messages(cx) && !self.is_archived
+        self.takes_messages(cx)
     }
 
     /// Mentions a file's lines in the composer, its chip named as the file and lines

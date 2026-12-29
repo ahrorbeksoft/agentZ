@@ -122,6 +122,32 @@ fn a_waiting_thread_asks_for_attention_once_done(cx: &mut TestAppContext) {
     );
 }
 
+/// The answer to a message that left its thread snoozed asks for no attention, as the thread
+/// stays away; a question after it does.
+#[gpui::test]
+fn a_thread_left_snoozed_asks_for_attention_only_when_it_needs_the_user(cx: &mut TestAppContext) {
+    let mut demo = Demo::new(cx);
+    let thread = demo
+        .server
+        .add_thread(demo.project, "Thread", None)
+        .expect("thread");
+    demo.server
+        .snooze_thread(thread, projects::indefinitely())
+        .expect("snooze");
+    demo.server.keep_snoozed(thread);
+    demo.show(thread, cx);
+
+    demo.server.set_thread_working(thread, true);
+    demo.show(thread, cx);
+    demo.server.set_thread_working(thread, false);
+    assert_eq!(demo.show(thread, cx), Some(ThreadStatus::Completed));
+    assert!(demo.attention().is_empty());
+
+    demo.server.set_thread_awaiting_input(thread, true);
+    demo.show(thread, cx);
+    assert_eq!(demo.attention(), [(thread, ThreadStatus::AwaitingInput)]);
+}
+
 /// A subthread never asks for attention: its request shows on its parent, silently, and
 /// its end is the parent's to hear.
 #[gpui::test]

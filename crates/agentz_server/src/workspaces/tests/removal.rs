@@ -95,7 +95,7 @@ async fn half_of_a_worktree_made_again_is_cleared() {
         &["worktree", "lock", "--reason", "initializing", &path],
     )
     .await;
-    let is_whole = is_whole_or_cleared(&repo, &workspace, &CheckedOut::default()).await;
+    let is_whole = is_whole_or_cleared(&repo, &workspace, &CheckedOut::default(), false).await;
     assert!(is_whole.expect("looks at it"), "locked, but whole");
     std::fs::remove_file(workspace.path.join("README.md")).expect("remove");
     let index = run(
@@ -105,7 +105,7 @@ async fn half_of_a_worktree_made_again_is_cleared() {
     .await;
     std::fs::remove_file(index.trim()).expect("remove");
 
-    let is_whole = is_whole_or_cleared(&repo, &workspace, &CheckedOut::default()).await;
+    let is_whole = is_whole_or_cleared(&repo, &workspace, &CheckedOut::default(), false).await;
     assert!(!is_whole.expect("clears it"));
     recreate(&repo, &workspace, &CheckedOut::default())
         .await
@@ -113,9 +113,33 @@ async fn half_of_a_worktree_made_again_is_cleared() {
     assert!(workspace.path.join("README.md").exists());
 
     std::fs::write(workspace.path.join("newer.txt"), "newer\n").expect("write");
-    let is_whole = is_whole_or_cleared(&repo, &workspace, &CheckedOut::default()).await;
+    let is_whole = is_whole_or_cleared(&repo, &workspace, &CheckedOut::default(), false).await;
     assert!(is_whole.expect("looks at it"));
     assert!(workspace.path.join("newer.txt").exists());
+}
+
+/// A pasture made again that's at its branch is whole, unless setup commands were to run in it:
+/// the server may have stopped before they had.
+#[tokio::test]
+async fn a_pasture_whose_setup_commands_may_not_have_run_is_cleared() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let repo = repository(root.path()).await;
+    let pasture = super::super::create(NewWorkspace {
+        kind: WorkspaceKind::Pasture,
+        repo: repo.clone(),
+        data_dir: root.path().join("data"),
+        base: Some("main".into()),
+        branch: Some("work".into()),
+        submodules: false,
+    })
+    .await
+    .expect("a pasture");
+    let was = CheckedOut::of(&pasture.path).await;
+    let is_whole = is_whole_or_cleared(&repo, &pasture, &was, false).await;
+    assert!(is_whole.expect("looks at it"));
+    let is_whole = is_whole_or_cleared(&repo, &pasture, &was, true).await;
+    assert!(!is_whole.expect("clears it"));
+    assert!(!pasture.path.exists());
 }
 
 /// t3code's 0d413237b: git deletes a worktree file by file, so a server stopped meanwhile left

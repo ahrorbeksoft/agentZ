@@ -248,10 +248,7 @@ fn a_network_machines_login_completes_when_the_browser_comes_back(cx: &mut gpui:
     }
     let response = browser.join().expect("the browser's thread");
     assert!(response.starts_with("HTTP/1.1 200"), "{response}");
-    assert!(
-        response.contains("Logged in. You can close this tab and go back to agentZ."),
-        "{response}"
-    );
+    assert!(response.contains("<h1>Logged in</h1>"), "{response}");
     let sent: Vec<Request> = client.read_with(cx, |client, _| {
         client
             .sent_for_test()

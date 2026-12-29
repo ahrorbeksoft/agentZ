@@ -376,6 +376,16 @@ fn custom_snooze_asks_for_how_long(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     assert!(shell.read_with(cx, |shell, _| shell.overlay.is_none()));
+
+    // Edit Snooze Options opens them in Settings, in the dialog's place.
+    open_dialog(cx);
+    let edit = cx
+        .debug_bounds("custom-snooze-edit-options")
+        .expect("Edit Snooze Options is shown");
+    cx.simulate_click(edit.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(shell.read_with(cx, |shell, _| shell.overlay.is_none()));
+    assert!(cx.debug_bounds("snooze-option-0").is_some());
 }
 
 #[gpui::test]

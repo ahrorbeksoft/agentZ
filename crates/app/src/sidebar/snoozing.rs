@@ -59,15 +59,21 @@ impl Sidebar {
     ) {
         let limit_reset = self.limit_reset(thread, cx);
         let sidebar = cx.entity().downgrade();
-        let menu = ContextMenu::build(window, cx, move |menu, _, _| {
+        let menu = ContextMenu::build(window, cx, move |menu, _, cx| {
             let sidebar = sidebar.clone();
-            snooze::snooze_menu(menu, Rc::from([thread]), limit_reset, move |_, cx| {
-                sidebar
-                    .update(cx, |_, cx| {
-                        cx.emit(SidebarEvent::CustomSnooze(vec![thread]))
-                    })
-                    .ok();
-            })
+            snooze::snooze_menu(
+                menu,
+                Rc::from([thread]),
+                limit_reset,
+                move |_, cx| {
+                    sidebar
+                        .update(cx, |_, cx| {
+                            cx.emit(SidebarEvent::CustomSnooze(vec![thread]))
+                        })
+                        .ok();
+                },
+                cx,
+            )
         });
         self.open_card_menu(CardMenuKind::Snooze, thread, menu, position, window, cx);
     }
