@@ -421,11 +421,11 @@ impl AgentView {
             acp::CompactionStatus::Completed if compaction.idle => {
                 "Auto-compacted before cache expiry"
             }
-            acp::CompactionStatus::InProgress => "Compacting Context…",
-            acp::CompactionStatus::Completed => "Context Compacted",
-            acp::CompactionStatus::Failed => "Compaction Failed",
-            acp::CompactionStatus::Cancelled => "Compaction Canceled",
-            _ => "Context Compaction",
+            acp::CompactionStatus::InProgress => "Compacting context…",
+            acp::CompactionStatus::Completed => "Context compacted",
+            acp::CompactionStatus::Failed => "Compaction failed",
+            acp::CompactionStatus::Cancelled => "Compaction canceled",
+            _ => "Context compaction",
         };
         let header = h_flex()
             .gap_1()

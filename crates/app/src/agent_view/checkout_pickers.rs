@@ -229,7 +229,7 @@ impl AgentView {
                         }
                     };
                     menu = menu
-                        .header("Where It Works")
+                        .header("Where it works")
                         .item(
                             ContextMenuEntry::new("Local checkout")
                                 .icon(IconName::Folder)
@@ -358,7 +358,7 @@ impl AgentView {
                             .log_err();
                         }
                     };
-                    menu.header("Where It Works")
+                    menu.header("Where it works")
                         .item(
                             ContextMenuEntry::new("Current checkout")
                                 .icon(IconName::Folder)

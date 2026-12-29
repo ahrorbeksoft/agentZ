@@ -26,9 +26,7 @@ use agentz_protocol::bare::{BareResponse, UpdateStage, UpdateStep};
 use futures::FutureExt as _;
 use futures::StreamExt as _;
 use futures::channel::mpsc;
-use gpui::{
-    AnyWindowHandle, AsyncApp, Context, Entity, PromptLevel, SharedString, Task, WeakEntity,
-};
+use gpui::{AsyncApp, Context, Entity, SharedString, Task, WeakEntity};
 use http_client::HttpClient;
 use util::ResultExt as _;
 
@@ -36,15 +34,15 @@ use super::plan::{AgentUpdateRow, How, MachineAgentsRow, ServerRow, UpdatePlan};
 #[cfg(target_family = "wasm")]
 use super::web_check;
 use super::{AppUpdate, Updates, UpdatesEvent, install};
-use crate::confirm_dialog::ConfirmRequest;
+use crate::confirm_dialog::{ConfirmRequest, awaited};
 use crate::machines::MachineId;
-use crate::server_client::{MachineStatus, ServerClient, ServerUpdate};
+use crate::server_client::{ServerClient, ServerUpdate};
 #[cfg(not(target_family = "wasm"))]
 use crate::server_client::{ServerFallback, release_server_binary};
-use crate::settings_page::{RestartStops, handoff_failed_message, restart_update_message};
+use crate::settings_page::{
+    RestartStops, handoff_failed_message, restart_update_message, wait_until_back,
+};
 
-/// t3code's `HANDOFF_TIMEOUT_MS`: how long a server has to come back after handing off.
-pub(super) const HANDOFF_TIMEOUT: Duration = Duration::from_secs(120);
 /// How long an agent may show neither an update under way nor its end before it counts as
 /// settled at the version it has.
 const AGENT_SETTLES_WITHIN: Duration = Duration::from_secs(30);
@@ -79,6 +77,8 @@ pub(crate) enum RowState {
     /// Where it is: "downloading 42%", "handing off".
     Working(SharedString),
     Done,
+    /// The user chose to let it go on as it is.
+    Skipped(SharedString),
     Failed(SharedString),
 }
 
@@ -126,7 +126,7 @@ impl Updates {
 
     /// Retry on the button's list: the app's download again, and the Update again for what's
     /// still out of date, the failed servers among it.
-    pub(crate) fn retry(&mut self, window: AnyWindowHandle, cx: &mut Context<Self>) {
+    pub(crate) fn retry(&mut self, cx: &mut Context<Self>) {
         if matches!(self.app, AppUpdate::Failed { .. }) {
             self.check(true, cx);
         }
@@ -139,7 +139,7 @@ impl Updates {
             self.run = None;
             let plan = UpdatePlan::new(self, cx);
             if plan.can_update() {
-                self.start_update(plan, window, cx);
+                self.start_update(plan, cx);
             }
         }
         cx.notify();
@@ -148,12 +148,7 @@ impl Updates {
     /// Updates agents first (per machine, with per-machine progress), then every server the
     /// plan lists, then restarts the app into its update. On the web, re-checks `/version.json`
     /// before starting so an outdated page never updates a machine.
-    pub(crate) fn start_update(
-        &mut self,
-        plan: UpdatePlan,
-        window: AnyWindowHandle,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn start_update(&mut self, plan: UpdatePlan, cx: &mut Context<Self>) {
         if self.is_updating() || self.web_reload.is_some() || !plan.can_update() {
             return;
         }
@@ -203,7 +198,7 @@ impl Updates {
             for (index, server) in servers.into_iter().enumerate() {
                 let row_index = first_server + index;
                 set_state(&this, row_index, RowState::Working("starting".into()), cx);
-                let state = update_server(&this, row_index, server, &fallback, window, cx).await;
+                let state = update_server(&this, row_index, server, &fallback, cx).await;
                 set_state(&this, row_index, state, cx);
             }
             this.update(cx, |this, cx| this.finish(cx)).ok();
@@ -218,17 +213,21 @@ impl Updates {
         cx.notify();
     }
 
-    /// Every server has had its turn: with none failed, the app restarts into its update,
-    /// whatever became of the agents (one that can't be installed would otherwise keep the app
-    /// from its update for good, and is listed again after the restart). Without an update of
-    /// the app, the Update is over once nothing failed.
+    /// Every server has had its turn: with all of them updated, the app restarts into its
+    /// update, whatever became of the agents (one that can't be installed would otherwise keep
+    /// the app from its update for good, and is listed again after the restart). Else the
+    /// Update is over once nothing failed: one the user let go on is offered again.
     fn finish(&mut self, cx: &mut Context<Self>) {
         let Some(run) = &mut self.run else { return };
         run.finished = true;
         let is_done = |row: &RunRow| row.state == RowState::Done;
+        let has_failed = run
+            .rows
+            .iter()
+            .any(|row| matches!(row.state, RowState::Failed(_)));
         if run.restarts_app && run.rows.iter().skip(run.first_server).all(is_done) {
             self.restart(cx);
-        } else if run.rows.iter().all(is_done) {
+        } else if !has_failed {
             self.run = None;
         }
         cx.notify();
@@ -278,7 +277,6 @@ async fn update_server(
     index: usize,
     server: ServerRow,
     fallback: &Fallback,
-    window: AnyWindowHandle,
     cx: &mut AsyncApp,
 ) -> RowState {
     let client = server.client.clone();
@@ -352,12 +350,23 @@ async fn update_server(
                 set_state(this, index, RowState::Working(step.into()), cx);
                 // A machine too old to connect to waits to retry; the new server is there now.
                 client.update(cx, |client, _| client.retry());
-                return wait_until_back(&client, before, cx).await;
+                return match wait_until_back(&client, before, cx).await {
+                    Ok(()) => RowState::Done,
+                    Err(reason) => RowState::Failed(reason.into()),
+                };
             }
             Asked::Current => return RowState::Done,
             Asked::TurnsRunning(threads) if !stop_running_turns => {
-                if !confirm_stopping_turns(&threads, window, cx).await {
-                    return RowState::Failed("Not updated, so its running turns go on.".into());
+                if !ask(
+                    this,
+                    awaited(|on_confirm| {
+                        ConfirmRequest::stop_turns_to_update(&threads, on_confirm)
+                    }),
+                    cx,
+                )
+                .await
+                {
+                    return RowState::Skipped("Not updated, so its running turns go on.".into());
                 }
                 stop_running_turns = true;
             }
@@ -367,8 +376,8 @@ async fn update_server(
                     turns: turns.len(),
                     terminals: usize::try_from(terminals).unwrap_or(usize::MAX),
                 };
-                if !confirm_restarting(&stops, window, cx).await {
-                    return RowState::Failed("Not updated, so what runs there goes on.".into());
+                if !confirm_restarting(this, &stops, cx).await {
+                    return RowState::Skipped("Not updated, so what runs there goes on.".into());
                 }
                 stop_running_turns = true;
             }
@@ -402,54 +411,30 @@ fn step_text(step: UpdateStep) -> String {
     }
 }
 
-/// Update Server's question, for turns that can't be handed over yet.
-async fn confirm_stopping_turns(
-    threads: &[String],
-    window: AnyWindowHandle,
+/// Asks in the window, whose shell shows the question once no other one is open, and waits for
+/// the answer.
+async fn ask(
+    this: &WeakEntity<Updates>,
+    (request, answer): (ConfirmRequest, impl Future<Output = bool>),
     cx: &mut AsyncApp,
 ) -> bool {
-    let detail = format!(
-        "{} will stop: {}. Terminals keep running.",
-        if threads.len() == 1 {
-            "This thread's turn".to_string()
-        } else {
-            format!("These {} threads' turns", threads.len())
-        },
-        threads.join(", ")
-    );
-    let Ok(answer) = window.update(cx, |_, window, cx| {
-        window.prompt(
-            PromptLevel::Info,
-            "Stop the running turns and update?",
-            Some(&detail),
-            &["Update", "Cancel"],
-            cx,
-        )
-    }) else {
-        return false;
-    };
-    answer.await == Ok(0)
+    this.update(cx, |_, cx| cx.emit(UpdatesEvent::Ask(request)))
+        .log_err();
+    answer.await
 }
 
 /// Update Server's question for a server that can't hand off, which restarting answers.
 async fn confirm_restarting(
+    this: &WeakEntity<Updates>,
     stops: &RestartStops,
-    window: AnyWindowHandle,
     cx: &mut AsyncApp,
 ) -> bool {
     let (title, message) = restart_update_message(std::slice::from_ref(stops));
-    let Ok(answer) = window.update(cx, |_, window, cx| {
-        window.prompt(
-            PromptLevel::Info,
-            &title,
-            Some(&message),
-            &["Restart and Update", "Cancel"],
-            cx,
-        )
-    }) else {
-        return false;
-    };
-    answer.await == Ok(0)
+    let question = awaited(|on_confirm| ConfirmRequest {
+        opens_by_itself: true,
+        ..ConfirmRequest::restart_to_update(title, message, on_confirm)
+    });
+    ask(this, question, cx).await
 }
 
 /// Today's dialog for a failed hand-off (topic 10 D): the old server keeps its terminals and
@@ -475,7 +460,7 @@ fn ask_to_restart(
             // The app starts the server again when the connection drops.
             client.read(cx).restart_server(cx);
         });
-        cx.emit(UpdatesEvent::HandOffFailed(request));
+        cx.emit(UpdatesEvent::Ask(request));
     })
     .log_err();
 }
@@ -593,28 +578,4 @@ fn show_progress(
         _ => format!("updating {} agents ({done}/{})", agents.len(), agents.len()),
     };
     set_state(this, index, RowState::Working(step.into()), cx);
-}
-
-/// Waits for the machine's server to be a new one (another process, or version), connected
-/// or asking for an update, as t3code waits for the host to come back.
-async fn wait_until_back(
-    client: &Entity<ServerClient>,
-    before: (Option<u32>, Option<String>),
-    cx: &mut AsyncApp,
-) -> RowState {
-    let mut waited = Duration::ZERO;
-    while waited < HANDOFF_TIMEOUT {
-        cx.background_executor().timer(BACK_POLL_INTERVAL).await;
-        waited += BACK_POLL_INTERVAL;
-        let is_back = client.read_with(cx, |client, _| {
-            matches!(
-                client.status(),
-                MachineStatus::Online | MachineStatus::NeedsUpdate { .. }
-            ) && client.running_server() != before
-        });
-        if is_back {
-            return RowState::Done;
-        }
-    }
-    RowState::Failed("Not back after 2 minutes.".into())
 }

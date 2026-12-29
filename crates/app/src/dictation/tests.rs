@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use futures::StreamExt as _;
 
-use super::helper::{HelperEvent, ListenOptions, decode_audio, run_helper};
+use super::helper::{HelperEvent, decode_audio, listen_arguments, run_helper};
 use super::insertion::{self, DraftChanged, Edit, Placement};
 use super::{ErrorCode, InputDeviceInfo, PermissionStatus};
 
@@ -102,11 +102,11 @@ fn reads_the_helpers_audio() {
 
 #[test]
 fn asks_the_helper_to_listen() {
-    let options = ListenOptions {
-        microphone: Some("built-in".into()),
-    };
-    assert_eq!(options.arguments(), ["listen", "--microphone", "built-in"]);
-    assert_eq!(ListenOptions::default().arguments(), ["listen"]);
+    assert_eq!(
+        listen_arguments(Some("built-in")),
+        ["listen", "--microphone", "built-in"]
+    );
+    assert_eq!(listen_arguments(None), ["listen"]);
 }
 
 #[test]
@@ -213,6 +213,25 @@ fn spaces_the_words_from_the_text_around_them() {
     // Inside a word, or in an empty message: none.
     assert_eq!(dictate("abcd", 2..2, &["x"]), ["abxcd"]);
     assert_eq!(dictate("", 0..0, &["Hi"]), ["Hi"]);
+    // After a mark that ends a word, but not one that begins or belongs to it.
+    for (before, joined) in [
+        ("100%", "100% of"),
+        ("5€", "5€ of"),
+        ("20°", "20° of"),
+        ("so…", "so… of"),
+        ("“done”", "“done” of"),
+        ("nice 👍", "nice 👍 of"),
+        ("love ❤\u{fe0f}", "love ❤\u{fe0f} of"),
+        ("echo 5 $", "echo 5 $of"),
+        ("€", "€of"),
+        ("%", "%of"),
+    ] {
+        assert_eq!(
+            dictate(before, before.len()..before.len(), &["of"]),
+            [joined]
+        );
+    }
+    assert_eq!(dictate("100%", 4..4, &[", yes"]), ["100%, yes"]);
     // Japanese has no spaces between words.
     let mut placement = Placement::new("今日", 6..6);
     let edit = placement.show("今日", "は", "ja-JP").ok().flatten();
@@ -337,13 +356,8 @@ fn runs_a_dictation_with_a_helper() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let helper = fake_helper(directory.path());
     let (sender, mut events) = futures::channel::mpsc::unbounded();
-    let (mut input, pump) = run_helper(
-        &helper,
-        &ListenOptions::default().arguments(),
-        sender,
-        sleep,
-    )
-    .expect("starting the helper");
+    let (mut input, pump) =
+        run_helper(&helper, &listen_arguments(None), sender, sleep).expect("starting the helper");
     let pumping = smol::spawn(pump);
     smol::block_on(async {
         let mut seen = Vec::new();

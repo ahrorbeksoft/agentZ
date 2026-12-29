@@ -7,15 +7,10 @@ use wasm_bindgen::{JsCast as _, JsValue, closure::Closure};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{IdbDatabase, IdbRequest, IdbTransactionMode};
 
+use crate::web_storage::js_error;
+
 const DATABASE: &str = "agentZ-machine-copies";
 const STORE: &str = "machines";
-
-fn js_error(error: JsValue) -> anyhow::Error {
-    anyhow!(
-        "{}",
-        error.as_string().unwrap_or_else(|| format!("{error:?}"))
-    )
-}
 
 fn factory() -> Result<web_sys::IdbFactory> {
     web_sys::window()

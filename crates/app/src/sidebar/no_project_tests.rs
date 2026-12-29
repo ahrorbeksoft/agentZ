@@ -205,3 +205,22 @@ fn the_phone_lists_shells_and_workspaces_threads(cx: &mut TestAppContext) {
         .collect();
     assert_eq!(archived, [Request::ArchiveThread(ThreadId(1))]);
 }
+
+/// A new thread not sent yet goes by what was typed in it, everywhere it's listed: every one's
+/// title is "New thread".
+#[gpui::test]
+fn a_draft_is_called_by_its_first_line(cx: &mut TestAppContext) {
+    let (_, store, cx) = new_sidebar(cx);
+    let title = |thread: &Thread, cx: &mut VisualTestContext| {
+        store.read_with(cx, |store, _| {
+            crate::sidebar::thread_card::shown_title(store, thread).to_string()
+        })
+    };
+    let typed = thread(1, true, Some("\n  \n**Fix** the cart\nand its tests"));
+    assert_eq!(title(&typed, cx), "Fix the cart");
+    let mut sent = thread(2, false, Some("And then"));
+    sent.title = "Cart total".into();
+    assert_eq!(title(&sent, cx), "Cart total");
+    let blank = thread(3, true, None);
+    assert_eq!(title(&blank, cx), blank.title);
+}

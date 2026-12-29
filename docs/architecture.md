@@ -555,7 +555,8 @@ for the server's designated requirement, so it survives updates as the app's doe
   it, and otherwise shows Update's restart. Each restart carries what's typed in every
   composer (`updates/carried-drafts.json`), since a composer's text reaches its machine only
   while it's connected: the next launch opens those composers with it and gives each
-  machine its threads' once it connects (`Request::SetUnsentText`). Update Server's tooltip
+  machine its threads' once it says what it has (`Request::SetUnsentText`), unless the thread
+  is gone or has other text since. What a machine that stays away would get is kept a week. Update Server's tooltip
   on another machine, and the Update dialog when a server downloads its update, say its
   installed app updates too.
 - **One Update for the app, its servers, and its agents** (`updates/plan.rs`, `run.rs`,
@@ -595,7 +596,11 @@ for the server's designated requirement, so it survives updates as the app's doe
   Download, checksum, install and not-back failures, the app's own download included, turn
   it red ("devbox1 failed", "2 failed") with each reason in the list and Retry, which runs
   the Update again for what's still out of date; while a server failed the app waits ("ready,
-  restarts last"), but a failed agent doesn't keep it from restarting. A failed hand-off still asks at once in today's dialog (`restart_after_failed_handoff`).
+  restarts last"), but a failed agent doesn't keep it from restarting. A failed hand-off still
+  asks at once in today's dialog (`restart_after_failed_handoff`), and
+  every question on the way goes through the shell's modal layer (`UpdatesEvent::Ask`,
+  `confirm_dialog::awaited`). With nothing to update, as when only the app's own update failed,
+  a press on the button keeps its list open in place of the dialog.
 - **Website** (`site/`, `.github/workflows/pages.yml`): the landing page on GitHub Pages,
   published by hand (`gh workflow run pages.yml`): the hero with the agents' icons from the ACP Registry
   (`site/images/agents/`), then a section per feature, each with a window and a detail cut out
@@ -757,7 +762,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   in the cache folder, at the settings' volume (`--volume`: a factor for `pw-play`, 0 to 65536
   for `paplay`).
 - **Names**: the local machine is "This Computer" (`machines::LOCAL_MACHINE_NAME`), and folders
-  are revealed "in File Manager" (`ui::utils::reveal_in_file_manager_label`).
+  are shown "in Files" (`machine_files::reveal_label`).
 - **Data** is in `~/.agentz`, as for a server there.
 - **Bundle** (`tooling/bundle-linux.sh`, Zed's `bundle-linux`): `agentz.app` with `bin/agentz`,
   the static musl `agentz-server` beside it (so it can install itself on a machine like this),
@@ -841,8 +846,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
 - **Notifications**: GPUI's Windows toasts (`gpui_windows/src/system_notifications.rs`),
   shown once the app sets its AppUserModelID, `dev.agentz.agentZ` (`App::set_app_identity` in
   `main.rs`, which registers its name under `HKCU\Software\Classes\AppUserModelId`).
-- **File Explorer**: folders are revealed and shown "in File Explorer"
-  (`ui::utils::reveal_in_file_manager_label`, Open In's menu, account folders, project icons),
+- **File Explorer**: folders are shown "in File Explorer"
+  (`machine_files::reveal_label`, Open In's menu, account folders, project icons),
   through GPUI's `explorer /select`. Open In finds editors as t3code does on Windows
   (`agentz_server/src/editors.rs`): `.exe`, `.cmd` or `.bat` on `PATH`, a JetBrains IDE's
   `<name>64.exe` beside its `.bat`, and the installers' folders in `%LOCALAPPDATA%\Programs`
@@ -876,17 +881,37 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   so no dialog is ever wider than its window at any size. On desktop the dialogs present
   centered at their preferred width, the pickers near the top as Zed's. Under the phone
   breakpoint the shell's modal layer gives each dialog one of three presentations: short
-  ones (Sign In, confirmations, snooze) as a bottom sheet — full width, as tall as
+  ones (Sign In, confirmations, snooze, a project's icon, Update) as a bottom sheet — full width, as tall as
   their content, grabber on top, safe-area padding below; long ones (Add Machine, New Thread,
   Add Project) as a full-height sheet under a 24 px strip of dimmed app, the title,
   Cancel and the dialog's action in the sheet's header; the pickers (command palette, Go To,
-  shortcuts, icons) as a card the window's width less margins at the top. In a sheet the
+  shortcuts) as a card the window's width less margins at the top. In a sheet the
   dialogs draw their fields taller, their footers as two buttons sharing a row at touch size,
   and no keyboard hints.
   The prompts `window.prompt` shows (`ui_prompt.rs`, a lean port of Zed's `ui_prompt` crate,
-  used everywhere but macOS, which keeps the system alert) follow the same rule: a themed,
-  keyboard-driven card on desktop, drawn as the confirms are with its first answer as the main
-  button, and the same bottom sheet on a phone.
+  used on macOS too, in place of the system's alert) follow the same rule: a themed,
+  keyboard-driven card on desktop, drawn as the confirms are (`question_heading`) with its first
+  answer as the main button, and the same bottom sheet on a phone. Escape and a press beside it
+  are Cancel, or OK where that's all there is. A dialog taller than its window scrolls its body
+  over its foot.
+- **The modal layer** (`shell/modal_layer.rs`, `shell/modals.rs`): `Shell::shown_modal` draws one
+  modal at a time: a question (`confirm_dialog`), an agent's account, a sign-in or a thread's
+  login, then the overlay, one of `OverlayKind`'s dialogs and pickers. A question shows in place
+  of whatever is open and gives it back. One that opens by itself (`opens_by_itself`: a server
+  that couldn't hand over, or whose turns an update would stop) isn't answered by Enter, which
+  may be meant for what the user was typing in, and waits for the one before it
+  (`Shell::ask_in_turn`). A press on the dimmed app closes the modal, but
+  not a dialog with something typed in it (`Overlay::holds_draft`) nor a login under way, whose
+  way back from the browser is a press on this window. Focus that's lost with what had it, a
+  menu's item or a field that closed, goes to the open dialog or the main area
+  (`Shell::focus_lost`).
+- **The keyboard in dialogs, Settings and the sheets** (`form_fields.rs`, one place for all of
+  them): `keyboard_scope` around a dialog, a prompt or a sheet makes everything in it with an
+  `on_click`, and every text field, a stop of Tab and Shift-Tab (GPUI's `tab_scope`, agentZ's
+  own), so a control needs nothing for it. The one the keyboard is on has the app's focus ring
+  and scrolls into view, and Enter or Space presses it; Enter in a field submits; the arrows go
+  between a question's answers. Tab goes round within the scope. A menu over it has its own
+  keys, and `skip_tab_scope` leaves an element out.
 - **One look for every dialog** (`dialog_layout.rs`; `design/consistency`, topic 12): Add
   Account's frame (`DialogFrame::Card`: 12 px corners, a soft shadow), a `dialog_body` with a
   15 px semibold title and the line under it (`dialog_heading`), 28 px text boxes with a focus
@@ -1107,7 +1132,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   and one whose machine is offline keep a full title in the medium weight. Project, machine
   and time stay muted, a step below. Statuses take t3code's colors
   (`ThreadStatus::color`, everywhere a status is drawn): Working the theme's info
-  blue, Waiting muted, Pending Approval warning, Awaiting Input the theme's purple (fourth
+  blue, Waiting muted, Pending approval warning, Awaiting input the theme's purple (fourth
   player color, for t3code's indigo), Completed success, only while unseen; Woke warning.
   Each has a 14 px outline icon of its own, and none moves (How a thread stands, below).
   A turn that failed says what went wrong in the error color where Completed would be, until
@@ -1151,15 +1176,15 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   itself (the sidebar's cards and the shells that run something, the phone's list, thread header
   and attention banner, the project picker) it has an icon of its own (`render_status_icon`), lucide's outlines in the status's
   color (`IconName::Status…`): a dashed circle for Working, ?, !, ✓ and × in a circle for Awaiting
-  Input, Pending Approval, Completed and Failed, and a clock for Waiting. At the corner of an
+  input, Pending approval, Completed and Failed, and a clock for Waiting. At the corner of an
   agent's icon (tabs, the line back, the lineage, the phone's rows, a subthread's mark) there's
   a small mark (`CornerMark`): a dot while it works, a muted one while it waits on background
   work, and else the same sign, filled (`icons/marks/`). It's cut out of the color behind it,
   which each place names (the agent panel's is another while it floats,
   `ThreadInspector::background`). A terminal's icon has the dot too while something runs in it.
   What in the thread has a status starts with that status's icon: a question, form, page,
-  secret or sign-in with Awaiting Input's, a request to allow something (a subthread's, agentZ's
-  own card, a pairing, the phone's approval) with Pending Approval's, which the row of a tool
+  secret or sign-in with Awaiting input's, a request to allow something (a subthread's, agentZ's
+  own card, a pairing, the phone's approval) with Pending approval's, which the row of a tool
   call that waits for a choice ends in. The pill "Claude Agent is waiting for you" and the
   phone's banner have the icon and color of what waits. Anything that failed (a turn, a login, a
   message not sent, a download, an image that can't load) has Failed's (`render_failed_icon`);
@@ -1193,7 +1218,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   title, over the thread's messages within t3code's budget (`title_generation::thread_context`,
   from its transcript when its agent isn't running). The new title replaces even the user's
   own. The entry reads "Regenerating Title…", disabled, till the server answers
-  (`ServerClient::regenerate_title`).
+  (`ServerClient::regenerate_title`); a failure says why for a moment in the notice at the
+  sidebar's foot (`Sidebar::show_refusal`).
 - **A thread as Markdown** (`thread_markdown.rs`, `agentz_protocol::thread::thread_markdown`,
   `agentz_server`'s `server/thread_markdown.rs`; Zed's Open Thread as Markdown and
   `AcpThread::to_markdown`; design round `design/next-ideas/`, 8 A): Copy as Markdown and Open
@@ -1208,8 +1234,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   each diff as "Diff: path" with its new text, and what an agent terminal still shows as
   "Terminal:"; compactions as "## Context Compaction (Completed)" with the summary. The plan
   isn't written, as Zed keeps it out of the thread. Copy puts it on the clipboard; Open writes
-  it to `agentZ/<title>.md` in this Mac's temporary folder (the title made a safe file name)
-  and opens it in the editor the panel's Open in names on this Mac (`Choices::preferred`),
+  it to `exports/<title>.md` in the data directory (the title made a safe file name), where only
+  the user's account reads it and files a week old go as one is written, and opens it in the editor the panel's Open in names on this Mac (`Choices::preferred`),
   or with the system's app for Markdown when none is found.
 - **Pinned threads** (`sidebar/drag.rs`, `sidebar/thread_menu.rs`, `Machines::active_threads`, `projects::order_key`; t3code's
   `pinnedAt`, order keys and `planSidebarThreadDrop`, the user's picks in `design/pins/`):
@@ -1449,7 +1475,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   as tall as they are, newest first, with its project (not with one selected, as on the cards),
   a gray "Draft" badge at the end of that line
   (`render_draft_badge`, picked in `design/draft-cards/` over t3code's yellow pen and tint,
-  which read like Pending Approval), and the first line of the text, under it the machine and the
+  which read like Pending approval), and the first line of the text, under it the machine and the
   agent it will start with (`design/december-29`, topic 11.2 A), and × (Discard Draft) in
   the badge's place on hover. The open draft's row is the one it had when opened
   (`Sidebar::frozen_draft`), so it doesn't repaint as you type, and a draft never left has
@@ -1495,9 +1521,13 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   section (Cmd-,, the menus, the connection status, Manage Accounts…, Manage Models…, a
   project's Project Settings, Install an Agent…). × at the right of the page's header
   (`close-settings`),
-  Escape (`CloseSettings` in the page's key context, the search box included) and a press on
-  the dimmed app close it; a press on the title bar doesn't, so its tabs and status still
-  work. Focus goes to the search as it opens, as in Zed, and back to what had it as it
+  Escape (`CloseSettings` in the page's key context, `SettingsPage::escape`: back from a form
+  first, then out of a search) and a press on the dimmed app close it; a press on the title
+  bar doesn't, so its tabs and status still work. A form left before it's
+  saved (a skill, an MCP server, a custom agent) keeps what was typed until the app closes and
+  shows it as the same form next opens (`kept_forms.rs`); its Cancel throws it away. In the
+  sections list and its search ↑ and ↓ go through the pages and Enter into the open one, and
+  Page Up and Page Down scroll it. Focus goes to the search as it opens, as in Zed, and back to what had it as it
   closes (`sheet_previous_focus`), or to the main area if that's gone meanwhile (the
   thread was deleted). Modals Settings opens (accounts, machines, confirmations, icons) show
   over it.
@@ -1505,13 +1535,13 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   8 A, t3code's `SidebarUtilityItem` with labels): the sidebar ends in a
   44 px row with two 32 px buttons, each with its icon and name, Settings (`OpenSettings`) and
   Usage (the gauge, `OpenUsage`), with their keys in the tooltip. Stats has no button: it's the
-  Usage sheet's "Activity & Cost" (topic 9, "one sheet already").
+  Usage sheet's "Activity & cost" (topic 9, "one sheet already").
   The snooze notice stays over the row.
 - **Usage and Stats sheets** (`shell/sheets.rs` `UsageSheet`, `Shell::{open_usage,
   open_stats, close_usage_sheet}`; `design/app-redesign` topic 6 B): both open in a focused
   centered modal sheet capped at `1020 × 820` (`SHEET_MIN = 860 × 580`, `SHEET_MAX = 1020 × 820`;
   the same `render_sheet`: dimmed window, a press outside, × or Escape closes it, focus given
-  back), with a shared `Limits | Activity & Cost` tab switch (`sheet_header::render_usage_stats_tabs`)
+  back), with a shared `Limits | Activity & cost` tab switch (`sheet_header::render_usage_stats_tabs`)
   in the header to jump between them in place. One sheet shows at a time (`replace_sheet`).
   The header is one, the same on both tabs (`sheet_header::render_sheet_header`;
   `design/usage-3` topic 5 A and the user's comment there): Settings' 48 px bar
@@ -1797,8 +1827,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   Each account has its own login session (`OpenLoginSession` with the account) while the page
   is open, and its login rows while logged out. Add Account (topic 6, t3code's Add account
   dialog) opens a dialog while the server makes the account (`AddingAccount`), which isn't on
-  the page until it's done. Its steps follow the account's login session: the agent's login
-  methods as a list (`AgentLogin` with `LoginLayout::Dialog`) with "Copy settings from" (the
+  the page until it's done. Its steps follow the account's login session: the ways to
+  log in (`AgentLogin` with `LoginLayout::Dialog`) with "Copy settings from" (the
   other accounts, the default one first, or Nothing), which starts the session again with
   them; then the picked method's progress in the dialog (the browser page or code, the
   terminal, the key's fields with Log In), with Back (`AgentLogin::back`) and Cancel; a failed
@@ -1807,7 +1837,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   login already listed; a read that fails says why (`Account::read_error`) with Retry
   (`Request::RefreshUsage`), and Done keeps the account. Then it's "Account added": a
   small card with the account's email, plan and limits, where its settings were copied from,
-  and Done. Cancel, Escape or the backdrop remove an account that isn't logged in
+  and Done. Cancel, Escape or, before a login is under way, the backdrop remove an account that isn't logged in
   (`SettingsPage::account_dialog_closed`). The server refuses a login that's an account
   already listed: the first read to find an account Add Account made logged in
   (`Server::added_accounts`, so an account kept from before is never taken for one), with
@@ -1906,10 +1936,9 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   skill of its own by that name, naming the accounts when only some do. Add Skill is Add from
   Folder… (a folder on this Mac, sent in base64 up to 32 MB without `.git`, `.DS_Store` or
   linked folders, `Request::AddSkill`) and Create a Skill (Zed's form and checks, Enter making
-  a new line in its content, `Request::CreateSkill`). Tab and Shift-Tab go round a form's
-  fields, as Zed's forms take them (`form_fields.rs`): this one, Add Custom Agent's, an MCP
-  server's and the Add Machine dialog's; an agent's form card goes through its fields and
-  checkboxes in the window's Tab order, as Zed's elicitation card does. The server writes a skill into a hidden
+  a new line in its content, `Request::CreateSkill`). An agent's form card
+  in a thread goes through its fields and checkboxes with Tab in the window's Tab order, as Zed's
+  elicitation card does (`FocusNextField`). The server writes a skill into a hidden
   folder and moves it in place, then links each skill on its own into every account's skills
   folder (`skills::sync`): the first of its agent's `AgentDescription::skills_folders` that
   isn't `~/.agents/skills`, which many agents read whatever their home and agentZ never writes
@@ -1985,7 +2014,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   Local or Remote tag, the command line or URL, a line naming the installed agents that don't
   get it, then Configure, Uninstall (at once, as in Zed) and a switch that turns it off
   (`Request::SetMcpServerEnabled`). Add Server is Add Local Server (Server Name, Command,
-  Arguments, Environment Variables) and Add Remote Server (Server Name, URL, Headers), Zed's
+  Arguments, Environment variables) and Add Remote Server (Server Name, URL, Headers), Zed's
   form as a sub-page with its checks and words; Zed's timeout is left out, ACP having none
   (`Request::SaveMcpServer`). A value may be `${NAME}`, filled from the machine's environment
   (MCP sign-in, below). agentZ's own `agentz` server is listed first
@@ -2377,11 +2406,13 @@ another keystroke (🌐↵, ⌘⇧↵): the composer has the key context `dictat
   `shell/dictation.rs`). The words go into the composer at the cursor with the guess dimmed
   (`dictation/insertion.rs`), each guess replacing the last in one undo step and leaving a cursor
   the user moved elsewhere where it is (`TextInput::replace_guess`); the session edits the
-  composer directly, never through its view,
-  which is often mid-update when it calls. A failure keeps the audio for Retry. A new thread
-  made again for another agent, project, machine or account takes the dictation with its draft
-  (`session/handover.rs`): the microphone stays on, and the words go on where the draft put
-  them. One replaced by a terminal thread, which has no composer, ends it.
+  composer directly, never through its view, which is often mid-update when it calls. A failure
+  keeps the audio for Retry, a microphone that goes in the middle included, and Retry waits while
+  the language is downloaded again. Editing the words while they're cleaned up ends the clean-up
+  and leaves them unsent. A new thread made again for another agent, project, machine or account
+  takes the dictation with its draft (`session/handover.rs`): the microphone stays on, and the
+  words go on where the draft put them. One replaced by a terminal thread, which has no composer,
+  ends it.
 - **Model packs** (`dictation/models.rs`, with `models/native.rs` on disk and `models/web.rs`
   in the worker; `speech/src/packs.rs`, `speech/src/store.rs`): Settings › Dictation lists
   Auto-Detect, Your languages and All languages, one row per language (`languages.rs`, with
@@ -2536,7 +2567,10 @@ Panels) puts every width back to its default, for every thread (`PanelLayouts::r
 on the web), written once a drag rests or as the app quits: the sidebar's one, and the
 thread panel's and the side panel's per thread or, with Settings › Appearance › Panel
 widths' "The same for every thread", one each for all; both kinds are kept, so switching
-loses neither. Each thread's tabs and the side panel's state are saved there too; a deleted
+loses neither. The window's place is kept there too (`main_window.rs`): its size, its place on
+its display, and whether it filled the screen, so the app opens as it was left, after an update
+as well, or centered at 1440 × 900 once that display is gone. Each thread's tabs and the side
+panel's state are saved there too; a deleted
 thread's go, once its machine's list says so (`Shell::forget_deleted_threads`). A tab of a kind
 that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the rest staying.
 
@@ -2758,7 +2792,11 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   (`LinkChipLook::Filled`): the file's icon, its name, and its line dim if the link has one.
   It lights up under the mouse, its folder shows once the mouse has rested on it, a click opens
   it (`AgentView::open_link`), and it copies as it was written. A link with other words keeps
-  them, and a folder's stays a link.
+  them, and a folder's stays a link. A file named in backticks (`src/cart.ts:12`), as agents
+  mostly name one, stays code in a link's color and opens the same way
+  (`agent_view/named_files.rs`; Zed's code span links): the thread's machine says which of a
+  message's paths are files there (`Request::ExistingFiles`), and is asked again about the rest
+  as each turn ends.
 - **Scrollbars** (`agent_view.rs`'s `with_scrollbar`; Zed's `vertical_scrollbar_for` on its
   thread's list): the conversation has Zed's scrollbar, and so does every area in the thread
   that scrolls: a tool call's output (an edit's long lines sideways in their card), the Agents, Plan and
@@ -2963,7 +3001,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   the user's next message. If the turn completes with nothing done past a block (no later call that
   worked but for tool lookups and task lists, and no message of the user's; a call sent along with
   the blocked one doesn't count), its notice becomes a Warning and the thread needs the user:
-  Awaiting Input, its sound and its notification in place of Completed's, until the thread is
+  Awaiting input, its sound and its notification in place of Completed's, until the thread is
   opened, over background work it left too. A delegated task isn't marked: its result to its
   parent ends with what was blocked. A call the user's hook refused, or a file tool's by a path
   rule, shows only as failed, as Claude Code doesn't report those.
@@ -3060,7 +3098,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   base has no Commit (with its Push) and no "+0 −0" Changes row (t3code's `quietEmptyDraft`, PR
   #25251); "Show 12 more" has a chevron, as the plus means "add". agentZ has no pull request rows,
   so t3code's Merge and Fix pills have no place here. The place: the machine, with the folder's
-  Reveal in Finder (this Mac only), and "Open in <editor>" (`open_in_editor::render_panel_row`,
+  Show in Finder (this Mac only), and "Open in <editor>" (`open_in_editor::render_panel_row`,
   below); the branch, whose menu lists the checkout's branches (`Request::ListBranches`) to switch
   to, with a field that makes a new one (`Request::SwitchBranch`); Commit, whose menu takes a
   message and commits, or commits and pushes (`Request::GitCommit`, then `Request::GitPush`),
@@ -3116,7 +3154,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   `side="left"`; an anchored element, as GPUI's tooltips follow the pointer), in the sidebar's
   details card: a subthread's is t3code's `SubagentTooltipContent`, the title, the agent and
   model, its state and time, and its latest line or its result's first (`followed`); the parent's
-  and subchats' the title and what a click does ("Open parent agent in this chat"). Clicking a
+  and subchats' the title and what a click does ("Open Parent Thread"). Clicking a
   subthread row or subchat opens it where things open (An open subthread, under
   Subthreads); clicking the parent opens it in the main view. The foot has t3code's context bar
   (`agent_view/thread_panel/context.rs`, the "context" block, back on the user's word of December
@@ -4554,7 +4592,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   new one".
 - **Welcome** (`welcome.rs`, `Shell::render_welcome`; Zed's Welcome page, picked in
   `design/empty-states/`): before the first project and the first agent, the window shows
-  "Welcome to agentZ" and Get Started: Add Project…, Install an Agent… (the registry in
+  "Welcome to agentZ" and Get started: Add Project…, Install an Agent… (the registry in
   Settings › Agents, until an agent is installed on a machine), Add Machine… and Settings, with their keys. The sidebar only says
   "No projects yet". The first project opens a draft in it.
 - **Agent registry** (`registry`, `registry_store.rs`): install, update, uninstall from the ACP
@@ -4694,25 +4732,28 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   thread's other pages outside a login (which the user may have asked for), opens in the real
   browser. The mock agent's `relogin` prompt drives the case of a login that runs out
   (`tests/browser.rs`).
-- **The login panel** (`agent_login.rs` with `agent_login/layouts.rs`, `agent_login/steps.rs` and
-  `agent_login/login_dialog.rs`, the login round's picks, in the look of Add Account's
-  dialog, since Zed only has a callout): one look everywhere (topic 6), only the frame differs.
-  The methods are rows (topic 2): the method's icon in a tile, its name, the agent's
-  description of it and a chevron; a click starts it. The picked one's step takes their place
-  (topic 4): the code with Copy Code and Open, the method's name over its terminal, the key's
-  field; it ends in Back to the methods and Cancel, or Log In for a key
-  (`AgentLogin::render_footer`). `LoginLayout::Rows` is an account's card on the agent's page,
-  `LoginLayout::Dialog` Add Account's dialog, and `LoginLayout::Card` an empty thread's login
-  (topic 1 A): a 440 px card in its middle, the agent's icon and "Log in to <agent>", under it
-  what the agent said, else "Every thread with <agent> shares the login." or with several
-  accounts the thread's (topic 3 B, Zed's description), then the rows or the step. After a
-  message (topic 1 C), the thread shows only a notice over the composer, "<agent> needs a
-  login to answer" with each of the agent's ways to log in as a button, the first one
-  last, as Zed's "Authentication Required" callout has them (`AgentView::render_login_notice`,
-  `design/agent-input/` topic 9). Each opens `LoginDialog` over the thread on its step
-  (`LoginDialog::choose`), titled "Log in to <agent>": the step, Back to the rows, then
-  "Logged in as …" with Done. It doesn't open by itself, and Escape, Cancel or the backdrop
-  close it, ending a login under way. While logged out, the thread's composer is dimmed, says
+- **The login panel** (`agent_login.rs` with `agent_login/layouts.rs`, `agent_login/ways.rs`,
+  `agent_login/steps.rs` and `agent_login/login_dialog.rs`; `design/december-29`, topic 3 A):
+  one look everywhere, a 440 px card. The usual way to log in is its one button, with what it
+  does under it, and the others are rows folded under Other ways (`ways::by_use`): the way's
+  icon in a tile, its name, what it does and a chevron. `ways::KNOWN_WAYS` has the words, icons
+  and usual way of Codex, Claude Agent, Antigravity and Devin, whose own descriptions repeat
+  the names; any other method keeps its agent's words, and the usual one is then the first
+  that asks for nothing. Its head (`login_head`) is the agent's logo beside "Log in to <agent>"
+  and under it what the agent said, else the thread's account with several of them, else "Every
+  thread with <agent> shares the login.". The way picked takes the ways' place as its step, and
+  its name the line under the title (`AgentLogin::step_line`): the code in boxes with Copy Code
+  and Open, the browser to finish in, its terminal, the key's field, or why it failed with
+  Retry. Under a line, Back goes to the ways and Log In sends a key; only a dialog has Cancel,
+  which closes it (`login_foot`). `LoginLayout::Card` is an empty thread's login, in its middle,
+  where Tab goes from the message box and Escape back,
+  `LoginLayout::Dialog` the body of Add Account's dialog and of a thread's, and
+  `LoginLayout::Rows` an account's card on the agent's page, whose own head says the step.
+  After a message, the thread shows only a notice over the composer, "<agent> needs a login to
+  answer", whose Log In (`AgentView::render_login_notice`) opens `LoginDialog` in the shell's
+  modal layer (`AgentViewEvent::OpenLogin`), over the thread while it's on screen, on the ways;
+  then "Logged in as …" with Done. It doesn't open by itself. Escape, Cancel or the
+  thread's closing end a login under way; the backdrop closes it only while there's none. While logged out, the thread's composer is dimmed, says
   "Log in to <agent> to send a message" (or "Your message is sent once you're logged in" when
   one failed for the login), and doesn't send. Once the agent takes messages again, the
   message that failed for the login goes by itself
@@ -5502,9 +5543,9 @@ Designed in `design/sounds/` and `design/notifications/`.
   decides "done" against the
   completions it has displayed (`viewed.json`, `project_store/viewed.rs`; tests keep theirs in
   memory), so viewing in one client doesn't clear another. Mark Unread takes one back.
-- Statuses by priority: Pending Approval (warning), Awaiting Input (purple, each theme's fourth
+- Statuses by priority: Pending approval (warning), Awaiting input (purple, each theme's fourth
   player color), Working, what
-  a failed turn says (error), Waiting, Completed (Awaiting Input for a turn that stopped at an
+  a failed turn says (error), Waiting, Completed (Awaiting input for a turn that stopped at an
   action Claude Code blocked, until it's seen). `ThreadStatus::label` names each, for every
   view that does. Agent control's tools report `waiting_for_approval` and `waiting_for_input`.
 - **Failed turns** (`projects::TurnFailure`, `Thread::failure`; `design/small-and-wide`, topic
@@ -5540,7 +5581,7 @@ Designed in `design/sounds/` and `design/notifications/`.
   notification: their requests show on their top-level thread silently, and their parent
   plays its own once it's done.
 - **Notifications** (`Shell::notify_attention`): the project and the thread's status, by its
-  name ("storefront · Pending Approval"), only while agentZ isn't the active app (t3code's rule; Settings ›
+  name ("storefront · Pending approval"), only while agentZ isn't the active app (t3code's rule; Settings ›
   Notifications › System notifications turns them off, or Completed alone with Only when a
   thread needs you). macOS only shows them for an app bundle
   (`tooling/bundle-mac.sh`).
@@ -5685,7 +5726,7 @@ for `t3_`.
   and refuse it again until the user's next message. In the app (`setup_card.rs`,
   `setup_card/kinds.rs`, `agent_view/setup_cards.rs`) open cards sit at the
   conversation's end with the other requests and count for the waiting pill (a change to
-  allow and a pairing as Pending Approval, the sign-ins as Awaiting Input), a card
+  allow and a pairing as Pending approval, the sign-ins as Awaiting input), a card
   acting on another machine says "on <machine>", ⌘Y and ⌘⌥Z answer the first change to
   allow when no permission request waits (never always-allow), and an answered card
   folds to a line under the entry that raised it (`render_setup_outcome`, Answers above).
@@ -5698,7 +5739,8 @@ for `t3_`.
   `Event::AppCall` (`tools/app_calls.rs`, `app_calls` on the server): the app answers
   `Request::AppCallResult`, only the client the call went to may, and a 10-second wait
   or a disconnected app fails the call as "agentZ isn't open on any of your devices;
-  this setting is kept by the app." App settings split into `GetSetting`/`SetSetting`
+  this setting is kept by the app." What reaches another machine or a server's update waits
+  60 seconds, then says the app is still at it. App settings split into `GetSetting`/`SetSetting`
   (`{key, value}`); Shared reads split into `ListSkills`/`ListMcpServers`/
   `GetTitleGeneration`/`GetCleanupRules`, and every read projects only the public
   shape (`mcp_servers.rs::mcp_summary`: env and header names, an endpoint's host,
@@ -5815,7 +5857,7 @@ of an owner-only file holding it, to read inside the command that needs it
   `declined`, `cancelled` or `waiting_for_user` with a note for each (topic 14 A, `result_of`).
 - **The card stays until it's answered** (item 12 of December 26's list; the agent can't set how
   long): the call waits up to 50 seconds (How long a call may take, under Agent control), then
-  answers `waiting_for_user`, and the card goes on without it, its thread Awaiting Input while the
+  answers `waiting_for_user`, and the card goes on without it, its thread Awaiting input while the
   agent works on or its turn ends. An agent that gives up on the call sooner leaves the card too.
   Answered or declined with no call waiting, the agent gets the result the call would have given as
   a message of the server's (`tell_agent_of_secret`, a `FollowUp` with `mcp_notice`, as a finished
@@ -5880,7 +5922,7 @@ of an owner-only file holding it, to read inside the command that needs it
   (`Request::AnswerSecretRequest`), from the app anywhere or the web app. Nothing is
   remembered for next time (topic 11 A).
 - **The card** (`app/src/secret_card.rs`, topic 1 A): t3code's `SecretRequestCard` inside the
-  form card's frame: Awaiting Input's icon and the label in its header; the reason, "Open
+  form card's frame: Awaiting input's icon and the label in its header; the reason, "Open
   {host}" with the
   full address under it (`SecretRequest::page`: `url`, or the one http(s) link in the reason),
   and a field for each value (`TextInput::masked`, with the eye to show and hide it, plain for
@@ -5903,7 +5945,7 @@ of an owner-only file holding it, to read inside the command that needs it
   permissions and elicitations. A subthread's card shows in its parent too, headed
   "{subthread} asks", and answers over the subthread's own machine (topic 12 B; What
   subthreads need, under Subthreads).
-- **Waiting**: a pending card is Awaiting Input, with its notification and sound
+- **Waiting**: a pending card is Awaiting input, with its notification and sound
   (`ThreadView::is_awaiting_input`), and `waiting_for_input` to agent control. The server
   also reports such threads in `secret_threads` (`ProjectStore::set_thread_asking_for_secret`),
   so a subthread's line says it asks for a secret.
@@ -6101,8 +6143,8 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   (`SubthreadMark`): the agent's logo with a blue dot at
   its corner while the subthread works, and a small sign there when it needs the user or has
   ended (!, ?, ✓, × or a square), the marks threads have (How a thread stands, under Threads).
-  `SubthreadState::of` decides it: Pending Approval for a permission or a change to allow of
-  its own, Awaiting Input for a question or a secret. Its word and color are the thread's status
+  `SubthreadState::of` decides it: Pending approval for a permission or a change to allow of
+  its own, Awaiting input for a question or a secret. Its word and color are the thread's status
   (`SubthreadState::status`), and a failed one's word says what went wrong (Failed turns). A
   list's counts put an answer and a yes together: "1 needs you · 2 working · 1 completed"
   (`render_state_counts`).
@@ -6120,7 +6162,7 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   text or an edit's diffs, and the questions are the dock's. From 0.8.0 to 0.8.2 permissions and questions
   were answered in the subthread's line of its card, far above the end, which was easy to miss,
   and a question of one with no line there didn't show. The thread counts as waiting for the user meanwhile
-  (`ProjectStore::thread_status`: Pending Approval, or Awaiting Input), without a sound. It
+  (`ProjectStore::thread_status`: Pending approval, or Awaiting input), without a sound. It
   waits for its subthreads and completes once, after the last one's end reaches it.
 - **In the sidebar:** subthreads aren't listed, as t3code keeps delegated threads under
   their parent (`delegatedUnderParent`); they open from the inspector's Lineage. The parent's
@@ -6990,7 +7032,8 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   `service status --json`, so one set up from a shell shows on; under its description is
   "Running as a service · up 3d 4h" (`Request::ServerStatus`'s start), or the first problem
   with its command, in the warning color. Turning it off stops the server, which the app
-  starts again as it reconnects. An SSH machine's Edit… dialog has Keep running at boot (topic
+  starts again as it reconnects, so with turns or terminals running it asks first, naming them
+  (`restart_stops_message`, as Restart Server… does). An SSH machine's Edit… dialog has Keep running at boot (topic
   9 A), which runs the same commands there through the machine's shared connection
   (`~/.agentz/server/agentz-server service …`) as it's switched, and shows a problem with the
   command to run on that machine ("… Run `sudo loginctl enable-linger root` on devbox1.").
@@ -7674,12 +7717,16 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
   Worker refuses such a session's vault writes, links and relay removals with 403
   (`sessions.remembered`); it may still read the vault and ask for relay access.
 - **Account UI** (`crates/app/src/user_account_modal.rs`, `crates/app/src/settings_page/user_account.rs`,
-  `crates/app/src/shell/account_menu.rs`, `crates/app/src/shell.rs`): Sign In / Create Account /
-  Change Password modal matching `PairModal`, Welcome screen Sign In row, an avatar menu
+  `crates/app/src/shell/account_menu.rs`, `crates/app/src/shell.rs`): one narrow dialog (a sheet
+  on phones) to sign in, create an account or change the password, whose mistakes, its own
+  and the server's, show under the field they're about and the rest under the button (no
+  answer, or a page that isn't the server's, reads "Can't reach agent.1lc.uz"); then, with a
+  setup on both sides, how to combine them: Merge, the account's, or this device's, which makes
+  the account a copy of it; Welcome screen Sign In row, an avatar menu
   with sync status and quick actions in the title bar and the phone's header (the account's
   picture is `controls::avatar` everywhere, with a dot for the sync there), and Settings › Account with profile, per-category sync
   switches, Connected apps (the address, each app with Remove, and Connect an App…, also in the
-  command palette), and Signed-in Devices: each session's name, kind, when it signed in and was last
+  command palette), and Signed-in devices: each session's name, kind, when it signed in and was last
   seen, or This device, with End on the others.
 - **Public computers** (the user's decision of December 16, 2026; `crates/app/src/browser_data.rs`,
   `crates/app/src/web_storage.rs`, `crates/app/src/user_account/store/browser.rs`): the web's

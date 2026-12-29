@@ -693,11 +693,7 @@ pub(super) fn wanted_line(tool_call: Option<&ToolCall>, title: &str) -> Vec<Line
 
 /// The first line of a finished subagent's report.
 fn first_line(report: &[String]) -> Option<LinePart> {
-    let text = crate::markdown_text::markdown_text(report.first()?);
-    text.lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .map(|line| LinePart::plain(line.to_string()))
+    crate::markdown_text::first_line(report.first()?).map(LinePart::plain)
 }
 
 #[cfg(test)]

@@ -5,9 +5,14 @@
 //! for a moment); an Update shows "Updating…" with each machine's state in the list; failures
 //! turn it red, "devbox1 failed" or "2 failed", with each reason and Retry (topic 10 D).
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{Anchor, Context, EventEmitter, MouseButton, Task, Window, deferred};
+use gpui::{
+    Anchor, Bounds, Context, EventEmitter, MouseButton, MouseDownEvent, Task, Window, canvas,
+    deferred,
+};
 use ui::{CommonAnimationExt as _, prelude::*};
 
 use super::plan::{AppPlan, UpdatePlan};
@@ -29,6 +34,10 @@ pub(crate) enum UpdateButtonEvent {
 
 pub(crate) struct UpdateButton {
     list_open: bool,
+    /// A press on the button opened the list, which stays until another, on it or elsewhere.
+    list_pinned: bool,
+    /// Where the button was last drawn.
+    button_bounds: Rc<Cell<Bounds<Pixels>>>,
     /// The button and its list each report their own hover, in either order as the mouse
     /// crosses from one to the other.
     button_hovered: bool,
@@ -76,6 +85,8 @@ impl UpdateButton {
         let machines = Machines::global(cx);
         Self {
             list_open: false,
+            list_pinned: false,
+            button_bounds: Rc::default(),
             button_hovered: false,
             list_hovered: false,
             close_task: None,
@@ -102,7 +113,7 @@ impl UpdateButton {
             self.close_task = Some(cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(CLOSE_DELAY).await;
                 this.update(cx, |this, cx| {
-                    if !this.button_hovered && !this.list_hovered {
+                    if !this.button_hovered && !this.list_hovered && !this.list_pinned {
                         this.list_open = false;
                         cx.notify();
                     }
@@ -122,7 +133,12 @@ pub(crate) fn button_state(updates: &Updates, plan: &UpdatePlan) -> Option<Butto
         let done = run
             .rows
             .iter()
-            .filter(|row| matches!(row.state, RowState::Done | RowState::Failed(_)))
+            .filter(|row| {
+                matches!(
+                    row.state,
+                    RowState::Done | RowState::Skipped(_) | RowState::Failed(_)
+                )
+            })
             .count();
         return Some(ButtonState::Updating { done, total });
     }
@@ -202,6 +218,9 @@ fn list_rows(updates: &Updates, plan: &UpdatePlan) -> Vec<ListRow> {
                 RowState::Waiting => ("waiting".into(), Color::Muted, None),
                 RowState::Working(step) => (step.clone(), Color::Muted, None),
                 RowState::Done => ("done".into(), Color::Success, None),
+                RowState::Skipped(reason) => {
+                    ("not updated".into(), Color::Muted, Some(reason.clone()))
+                }
                 RowState::Failed(reason) => ("failed".into(), Color::Error, Some(reason.clone())),
             };
             ListRow {
@@ -311,7 +330,10 @@ impl Render for UpdateButton {
             }
         };
         let reloads_web = matches!(state, ButtonState::ReloadWeb);
-        let opens_dialog = matches!(state, ButtonState::Update | ButtonState::Failed { .. });
+        let is_pressable = matches!(state, ButtonState::Update | ButtonState::Failed { .. });
+        // Without anything to update, as when the app's own update failed, a press keeps the
+        // list open instead: it has the reason and Retry, which a touch reaches no other way.
+        let opens_dialog = plan.can_update();
         let colors = cx.theme().colors();
         let status = cx.theme().status();
         const TINT: f32 = 0.16;
@@ -335,6 +357,15 @@ impl Render for UpdateButton {
             .relative()
             // Keeps a press on the button from starting a window drag.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child({
+                let button_bounds = self.button_bounds.clone();
+                canvas(
+                    move |bounds, _, _| button_bounds.set(bounds),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full()
+            })
             .child(
                 h_flex()
                     .id("update-button")
@@ -343,14 +374,18 @@ impl Render for UpdateButton {
                     .gap_1p5()
                     .rounded_md()
                     .bg(background)
-                    .when(opens_dialog || reloads_web, |button| {
+                    .when(is_pressable || reloads_web, |button| {
                         button
                             .cursor_pointer()
-                            .on_click(cx.listener(move |_, _, _, cx| {
+                            .on_click(cx.listener(move |this, _, _, cx| {
                                 if reloads_web {
                                     Updates::global(cx).read(cx).hard_reload_web();
-                                } else {
+                                } else if opens_dialog {
                                     cx.emit(UpdateButtonEvent::OpenDialog);
+                                } else {
+                                    this.list_pinned = !this.list_pinned;
+                                    this.list_open = this.list_pinned;
+                                    cx.notify();
                                 }
                             }))
                     })
@@ -385,6 +420,14 @@ impl UpdateButton {
             .on_hover(
                 cx.listener(|this, hovered: &bool, _, cx| this.set_hovered(true, *hovered, cx)),
             )
+            .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                // A press on the button is its own to answer.
+                if this.list_pinned && !this.button_bounds.get().contains(&event.position) {
+                    this.list_pinned = false;
+                    this.list_open = false;
+                    cx.notify();
+                }
+            }))
             .children(rows.into_iter().map(|row| {
                 v_flex()
                     .gap_px()
@@ -413,10 +456,8 @@ impl UpdateButton {
                         div().debug_selector(|| "update-retry".into()).child(
                             ActionButton::new("update-retry", "Retry")
                                 .style(ActionStyle::Outline)
-                                .on_click(|_, window, cx| {
-                                    let handle = window.window_handle();
-                                    Updates::global(cx)
-                                        .update(cx, |updates, cx| updates.retry(handle, cx));
+                                .on_click(|_, _, cx| {
+                                    Updates::global(cx).update(cx, |updates, cx| updates.retry(cx));
                                 }),
                         ),
                     ),

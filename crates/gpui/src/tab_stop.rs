@@ -17,6 +17,9 @@ pub(crate) struct TabStopMap {
     by_id: FxHashMap<FocusId, usize>,
     nodes: Vec<TabStopNode>,
     sorted: bool,
+    /// The [`crate::tab_scope`] being painted, counted from 1, or 0 outside of any.
+    current_scope: usize,
+    scope_count: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -24,6 +27,8 @@ pub enum TabStopOperation {
     Insert(FocusHandle),
     Group(TabIndex),
     GroupEnd,
+    Scope,
+    ScopeEnd,
 }
 
 impl TabStopOperation {
@@ -51,6 +56,9 @@ struct TabStopNode {
 
     /// Whether this node is a tab stop
     tab_stop: bool,
+
+    /// The scope it's in, or 0.
+    scope: usize,
 }
 
 impl Ord for TabStopNode {
@@ -79,6 +87,7 @@ impl TabStopMap {
             node_insertion_index: self.insertion_history.len() - 1,
             tab_stop: focus_handle.tab_stop,
             path,
+            scope: self.current_scope,
         });
     }
 
@@ -93,7 +102,21 @@ impl TabStopMap {
         self.current_path.0.pop();
     }
 
+    /// Scopes don't nest: one drawn in another ends it.
+    pub fn begin_scope(&mut self) {
+        self.insertion_history.push(TabStopOperation::Scope);
+        self.scope_count += 1;
+        self.current_scope = self.scope_count;
+    }
+
+    pub fn end_scope(&mut self) {
+        self.insertion_history.push(TabStopOperation::ScopeEnd);
+        self.current_scope = 0;
+    }
+
     pub fn clear(&mut self) {
+        self.current_scope = 0;
+        self.scope_count = 0;
         self.current_path.0.clear();
         self.insertion_history.clear();
         self.by_id.clear();
@@ -123,6 +146,35 @@ impl TabStopMap {
             .rev()
             .chain(self.nodes[end..].iter().rev())
             .find(|node| node.tab_stop)?;
+        self.focus_handle_for_order(node)
+    }
+
+    /// The stop after the focused one in its scope, or before it, going round. None when what's
+    /// focused is outside of any scope.
+    pub fn next_in_scope(
+        &mut self,
+        focused_id: Option<&FocusId>,
+        forward: bool,
+    ) -> Option<FocusHandle> {
+        self.ensure_sorted();
+        let position = *self.by_id.get(focused_id?)?;
+        let scope = self.nodes.get(position)?.scope;
+        if scope == 0 {
+            return None;
+        }
+        let is_stop = |node: &&TabStopNode| node.tab_stop && node.scope == scope;
+        let node = if forward {
+            self.nodes[position + 1..]
+                .iter()
+                .chain(&self.nodes[..position])
+                .find(is_stop)
+        } else {
+            self.nodes[..position]
+                .iter()
+                .rev()
+                .chain(self.nodes[position + 1..].iter().rev())
+                .find(is_stop)
+        }?;
         self.focus_handle_for_order(node)
     }
 
@@ -156,6 +208,8 @@ impl TabStopMap {
                 TabStopOperation::Insert(focus_handle) => self.insert(focus_handle),
                 TabStopOperation::Group(tab_index) => self.begin_group(*tab_index),
                 TabStopOperation::GroupEnd => self.end_group(),
+                TabStopOperation::Scope => self.begin_scope(),
+                TabStopOperation::ScopeEnd => self.end_scope(),
             }
         }
     }

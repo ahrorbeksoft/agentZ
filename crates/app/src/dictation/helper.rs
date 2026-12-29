@@ -88,21 +88,14 @@ pub fn decode_audio(samples: &str) -> Result<Vec<f32>> {
         .collect())
 }
 
-/// What a dictation asks the helper for.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct ListenOptions {
-    /// The input device's CoreAudio UID, or `None` for the automatic choice.
-    pub microphone: Option<String>,
-}
-
-impl ListenOptions {
-    pub fn arguments(&self) -> Vec<String> {
-        let mut arguments = vec!["listen".to_string()];
-        if let Some(microphone) = &self.microphone {
-            arguments.extend(["--microphone".to_string(), microphone.clone()]);
-        }
-        arguments
+/// What a dictation asks the helper for: `microphone` is the input device's CoreAudio UID, or
+/// `None` for the automatic choice.
+pub fn listen_arguments(microphone: Option<&str>) -> Vec<String> {
+    let mut arguments = vec!["listen".to_string()];
+    if let Some(microphone) = microphone {
+        arguments.extend(["--microphone".to_string(), microphone.to_string()]);
     }
+    arguments
 }
 
 /// The helper's input, where the composer stops or cancels it. Dropping it closes the input,
@@ -266,13 +259,13 @@ impl HelperEvent {
 /// `events`.
 pub(super) fn record(
     helper: &Path,
-    options: &ListenOptions,
+    arguments: &[String],
     events: UnboundedSender<SourceEvent>,
     executor: gpui::BackgroundExecutor,
 ) -> Result<HelperInput> {
     let (sender, mut helper_events) = futures::channel::mpsc::unbounded();
     let timer = executor.clone();
-    let (input, pump) = run_helper(helper, &options.arguments(), sender, move |duration| {
+    let (input, pump) = run_helper(helper, arguments, sender, move |duration| {
         timer.timer(duration)
     })?;
     executor.spawn(pump).detach();

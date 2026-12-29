@@ -270,10 +270,7 @@ fn failed_agent_update_surfaces_with_retry(cx: &mut TestAppContext) {
     );
 
     asked.borrow_mut().clear();
-    cx.update(|window, cx| {
-        let window = window.window_handle();
-        Updates::global(cx).update(cx, |updates, cx| updates.retry(window, cx))
-    });
+    cx.update(|_, cx| Updates::global(cx).update(cx, |updates, cx| updates.retry(cx)));
     cx.run_until_parked();
     assert_eq!(*asked.borrow(), ["claude"]);
 }

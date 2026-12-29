@@ -57,6 +57,7 @@ impl ServerClient {
         self.shared_design_defaults_applied = None;
         self.shared_titles_sent = None;
         self.shared_cleanup_sent = None;
+        self.shared_instructions_sent = None;
         self.page_theme_sent = None;
         self.watches_storage_sent = false;
         self.session_loaded = false;
@@ -137,11 +138,14 @@ impl ServerClient {
                 session
             }
             Ok(response) => {
-                log::error!("expected a session snapshot, got {response:?}");
+                log::error!(
+                    "expected {}'s session snapshot, got {response:?}",
+                    self.label
+                );
                 return;
             }
             Err(error) => {
-                log::error!("failed to subscribe to the session: {error:#}");
+                log::error!("failed to subscribe to {}'s session: {error:#}", self.label);
                 return;
             }
         };
@@ -541,10 +545,21 @@ pub(super) async fn maintain_connection(
                     connector.install_over(&this, install_over, &connection, upload_progress, cx);
                 }
                 let mut liveness = Liveness::new(route.kind);
+                // This computer's own socket has no route above it and shows no round trip, so
+                // it's probed only when asked.
+                let is_probed = route.kind != RouteKind::Local;
                 // The first measures the round trip at once.
                 let mut depth = ProbeDepth::Network;
-                let mut probing = connector.probe(&this, &connection, &route, depth, cx);
-                let mut probe_timer = cx.background_executor().timer(PROBE_INTERVAL).fuse();
+                let mut probing = if is_probed {
+                    connector.probe(&this, &connection, &route, depth, cx)
+                } else {
+                    Fuse::terminated()
+                };
+                let mut probe_timer = if is_probed {
+                    cx.background_executor().timer(PROBE_INTERVAL).fuse()
+                } else {
+                    Fuse::terminated()
+                };
                 let mut health_timer = cx.background_executor().timer(CHECK_INTERVAL).fuse();
                 // Over Cloud Relay the account's access lasts minutes: it's renewed while
                 // connected, and the server closes the connection once it isn't.
@@ -718,11 +733,13 @@ pub(super) async fn maintain_connection(
             Err(status) => status,
         };
         let (retry_now, retry_requested) = oneshot::channel();
-        let Ok(woke_recently) = this.update(cx, |this, cx| {
+        let Ok((label, woke_recently)) = this.update(cx, |this, cx| {
             this.retry_now = Some(retry_now);
             this.disconnected(status.clone(), cx);
-            this.woke_at
-                .is_some_and(|woke_at| woke_at.elapsed() < WAKE_RECOVERY_PERIOD)
+            let woke_recently = this
+                .woke_at
+                .is_some_and(|woke_at| woke_at.elapsed() < WAKE_RECOVERY_PERIOD);
+            (this.label.clone(), woke_recently)
         }) else {
             return;
         };
@@ -733,7 +750,7 @@ pub(super) async fn maintain_connection(
             _ if woke_recently => delay.min(WAKE_RETRY_DELAY),
             _ => delay,
         };
-        log::warn!("{status:?}; retrying in {wait:?}");
+        log::warn!("{label}: {status:?}; retrying in {wait:?}");
         let mut asked = false;
         futures::select_biased! {
             retry = retry_requested.fuse() => {

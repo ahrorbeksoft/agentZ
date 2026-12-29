@@ -9,6 +9,7 @@ mod img;
 mod list;
 mod surface;
 mod svg;
+mod tab_scope;
 mod text;
 mod uniform_list;
 
@@ -23,5 +24,6 @@ pub use img::*;
 pub use list::*;
 pub use surface::*;
 pub use svg::*;
+pub use tab_scope::*;
 pub use text::*;
 pub use uniform_list::*;

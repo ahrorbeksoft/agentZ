@@ -23,15 +23,16 @@ use crate::times::format_relative_time;
 
 impl ThreadInspector {
     /// A subchat (t3code's side chat): a conversation beside this thread, which opens full
-    /// screen, as a subthread does. `/btw` gives it its first message, which it sends.
-    pub fn new_subchat(&mut self, prompt: Option<String>, cx: &mut Context<Self>) {
+    /// screen, as a subthread does. `/btw` gives it its first message, which it sends. False
+    /// while another is still being made, which one at a time is enough of.
+    pub fn new_subchat(&mut self, prompt: Option<String>, cx: &mut Context<Self>) -> bool {
         if self.creating_subchat.is_some() {
-            return;
+            return false;
         }
         self.subchat_error = None;
         let request = self.client.read(cx).request(Request::ForkSubchat {
             thread_id: self.thread_id,
-            prompt,
+            prompt: prompt.clone(),
             draft: None,
         });
         self.creating_subchat = Some(cx.spawn(async move |this, cx| {
@@ -47,11 +48,11 @@ impl ThreadInspector {
                     }
                     Ok(response) => {
                         log::error!("unexpected answer to a subchat: {response:?}");
-                        this.subchat_error = Some("Couldn't start a subchat".into());
+                        this.subchat_failed(prompt, "Couldn't start a subchat".into(), cx);
                     }
                     Err(error) => {
-                        this.subchat_error =
-                            Some(format!("Couldn't start a subchat: {error:#}").into());
+                        let reason = format!("Couldn't start a subchat: {error:#}");
+                        this.subchat_failed(prompt, reason.into(), cx);
                     }
                 }
                 cx.notify();
@@ -59,6 +60,21 @@ impl ThreadInspector {
             .log_err();
         }));
         cx.notify();
+        true
+    }
+
+    /// The question goes back to the composer it came from, with the reason; without one, the
+    /// panel's Chats say it.
+    fn subchat_failed(
+        &mut self,
+        question: Option<String>,
+        reason: SharedString,
+        cx: &mut Context<Self>,
+    ) {
+        match question {
+            Some(question) => cx.emit(ThreadInspectorEvent::SubchatFailed { question, reason }),
+            None => self.subchat_error = Some(reason),
+        }
     }
 
     /// t3code's lineage (`ThreadRelationshipsControl`): the parent, which a click goes back
@@ -67,11 +83,10 @@ impl ThreadInspector {
     fn lineage_rows(&self, cx: &mut Context<Self>) -> LineageRows {
         let store = self.store.read(cx);
         let thread = store.thread(self.thread_id);
-        let is_subchat = thread.is_some_and(|thread| thread.is_subchat());
         let related: Vec<LineageRow> = thread
             .and_then(|thread| thread.parent())
             .and_then(|parent| store.thread(parent))
-            .map(|parent| LineageRow::new(parent, LineageKind::Parent { is_subchat }, store))
+            .map(|parent| LineageRow::new(parent, LineageKind::Parent, store))
             .into_iter()
             .collect();
         let mut chats: Vec<LineageRow> = store
@@ -250,20 +265,15 @@ impl ThreadInspector {
         let background = self.background(cx);
         let hover = rows::row_hover(cx);
         let icon = match &kind {
-            LineageKind::Parent { .. } => Icon::new(IconName::CornerLeftUp),
+            LineageKind::Parent => Icon::new(IconName::CornerLeftUp),
             LineageKind::Subchat => Icon::new(IconName::Chat),
         };
-        // t3code's `relationshipHint`: what a click does.
+        // What a click does, as t3code's `relationshipHint` says.
         let (selector, hint): (String, &str) = match kind {
-            LineageKind::Parent { is_subchat: true } => {
-                ("inspector-parent".into(), "Open parent thread in this chat")
-            }
-            LineageKind::Parent { is_subchat: false } => {
-                ("inspector-parent".into(), "Open parent agent in this chat")
-            }
-            LineageKind::Subchat => (format!("inspector-subchat-{}", id.0), "Open chat"),
+            LineageKind::Parent => ("inspector-parent".into(), "Open Parent Thread"),
+            LineageKind::Subchat => (format!("inspector-subchat-{}", id.0), "Open Chat"),
         };
-        let is_parent = matches!(kind, LineageKind::Parent { .. });
+        let is_parent = matches!(kind, LineageKind::Parent);
         let delete_title = title.clone();
         let card = (self.card_row == Some(id)).then(|| {
             details_card(
@@ -441,7 +451,7 @@ pub(super) struct SubthreadCard {
 
 #[derive(Clone)]
 enum LineageKind {
-    Parent { is_subchat: bool },
+    Parent,
     Subchat,
 }
 

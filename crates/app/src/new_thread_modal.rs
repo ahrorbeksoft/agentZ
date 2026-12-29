@@ -327,7 +327,7 @@ impl Render for NewThreadModal {
             .map(|root| {
                 if sheet {
                     root.child(sheet_header(
-                        "New Thread",
+                        "New thread",
                         cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
                         None,
                         cx,

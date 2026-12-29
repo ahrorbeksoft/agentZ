@@ -22,12 +22,11 @@ use agentz_protocol::{
 use anyhow::Result;
 use gpui::{App, AppContext as _, Context, Entity, Task, WeakEntity};
 use projects::ThreadId;
-use util::ResultExt as _;
 
 use crate::terminal_entity::Terminal;
 use crate::thread_entity::AgentThread;
 
-use super::ServerClient;
+use super::{ServerClient, ServerClientEvent};
 
 /// Each agent's accounts on a machine ([`ServerClient::accounts`]).
 pub type SharedAccounts = BTreeMap<AgentId, Arc<AgentAccounts>>;
@@ -379,9 +378,13 @@ impl ServerClient {
         cx.notify();
         let response = self.request(Request::RegenerateTitle(thread_id));
         cx.spawn(async move |this, cx| {
-            response.await.log_err();
+            let result = response.await;
             this.update(cx, |this, cx| {
                 this.regenerating_titles.remove(&thread_id);
+                if let Err(error) = result {
+                    log::error!("couldn't title the thread: {error:#}");
+                    cx.emit(ServerClientEvent::TitleFailed(format!("{error:#}")));
+                }
                 cx.notify();
             })
             .ok();

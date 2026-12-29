@@ -312,15 +312,29 @@ impl AgentView {
         }
     }
 
-    /// What the composer holds, for a restart to carry to the next launch
-    /// (`updates/carried_drafts.rs`).
+    pub(crate) fn is_composer_of(&self, machine: &str, thread: ThreadId, cx: &App) -> bool {
+        self.thread_id == thread && self.store.read(cx).machine().slug() == machine
+    }
+
+    /// What the composer holds and its machine doesn't have, for a restart to carry to the
+    /// next launch (`updates/carried_drafts.rs`).
     pub(crate) fn draft_to_carry(&self, cx: &App) -> Option<crate::updates::CarriedDraft> {
         let draft = self.typed_draft(cx);
-        Some(crate::updates::CarriedDraft {
-            machine: self.store.read(cx).machine().slug(),
+        let text = draft.text?;
+        let store = self.store.read(cx);
+        let is_kept = store.thread(self.thread_id).is_some_and(|thread| {
+            thread.unsent_text.as_deref() == Some(text.as_str())
+                && thread.unsent_mentions == draft.mentions
+        });
+        (!is_kept).then(|| crate::updates::CarriedDraft {
+            machine: store.machine().slug(),
             thread: self.thread_id.0,
-            text: draft.text?,
+            text,
             mentions: draft.mentions,
+            machine_had: store
+                .thread(self.thread_id)
+                .and_then(|thread| thread.unsent_text.clone()),
+            carried_at: crate::updates::carried_now(),
         })
     }
 

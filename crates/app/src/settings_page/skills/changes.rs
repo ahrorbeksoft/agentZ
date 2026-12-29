@@ -259,21 +259,16 @@ fn pick_skill_folder(cx: &mut Context<SettingsPage>) -> Task<Result<Option<Vec<S
         use base64::Engine as _;
         let picked = crate::browser_files::pick(crate::browser_files::PickOptions {
             folder: true,
+            max_size: Some(agentz_protocol::skills::MAX_FOLDER_SIZE),
             ..Default::default()
         });
         cx.spawn(async move |_, _| {
-            let Some(files) = picked.await? else {
+            let Some(picked) = picked.await? else {
                 return Ok(None);
             };
-            let mut files: Vec<SkillFile> = files
+            let mut files: Vec<SkillFile> = picked
+                .files
                 .into_iter()
-                // A clone's `.git` and Finder's `.DS_Store` aren't part of the skill.
-                .filter(|file| {
-                    !file
-                        .path
-                        .split('/')
-                        .any(|name| name == ".git" || name == ".DS_Store")
-                })
                 .map(|file| SkillFile {
                     path: file.path,
                     data: base64::engine::general_purpose::STANDARD.encode(file.bytes),
@@ -281,11 +276,6 @@ fn pick_skill_folder(cx: &mut Context<SettingsPage>) -> Task<Result<Option<Vec<S
                     executable: false,
                 })
                 .collect();
-            let size: usize = files.iter().map(|file| file.data.len() / 4 * 3).sum();
-            anyhow::ensure!(
-                size <= agentz_protocol::skills::MAX_FOLDER_SIZE,
-                agentz_protocol::skills::FOLDER_TOO_LARGE
-            );
             files.sort_by(|a, b| a.path.cmp(&b.path));
             Ok(Some(files))
         })
