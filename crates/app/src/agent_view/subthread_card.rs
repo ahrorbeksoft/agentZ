@@ -47,7 +47,19 @@ struct StartedRow {
     can_stop: bool,
     /// Its model and branch, as the title's tooltip.
     about: Option<SharedString>,
-    line: Vec<LinePart>,
+    line: StartedLine,
+}
+
+/// What a row says under its title. An agent's message or a report is read for it only as the
+/// row is drawn, which one behind "Show more" isn't.
+enum StartedLine {
+    Known(Vec<LinePart>),
+    /// The step it's on, or its agent's last line.
+    Working,
+    /// The first line of what came of it, or of what the call at this entry tells.
+    Result(usize),
+    /// Only as the call at this entry tells.
+    CallResult(usize),
 }
 
 /// A piece of a line: plain, or a command or path in the code font.
@@ -268,7 +280,7 @@ impl AgentView {
                 changes: None,
                 can_stop: false,
                 about: None,
-                line: first_line(&call.text).into_iter().collect(),
+                line: StartedLine::CallResult(entry),
             });
         };
         let task = thread.task.as_ref()?;
@@ -281,25 +293,19 @@ impl AgentView {
         };
         let is_agents_own = task.is_agents_own();
         let line = match (asked, state) {
-            (Some(asked), _) => asked,
+            (Some(asked), _) => StartedLine::Known(asked),
             (None, SubthreadState::PendingApproval) => {
-                vec![LinePart::plain("Waits for your approval")]
+                StartedLine::Known(vec![LinePart::plain("Waits for your approval")])
             }
-            (None, SubthreadState::AwaitingInput) => {
-                vec![LinePart::plain(
-                    if store.is_thread_asking_for_secret(thread_id) {
-                        "Asks for a secret"
-                    } else {
-                        "Waits for your answer"
-                    },
-                )]
-            }
-            (None, SubthreadState::Working) => self.working_line(thread_id, cx),
-            (None, _) => result_line(task)
-                .map(LinePart::plain)
-                .or_else(|| first_line(&call?.text))
-                .into_iter()
-                .collect(),
+            (None, SubthreadState::AwaitingInput) => StartedLine::Known(vec![LinePart::plain(
+                if store.is_thread_asking_for_secret(thread_id) {
+                    "Asks for a secret"
+                } else {
+                    "Waits for your answer"
+                },
+            )]),
+            (None, SubthreadState::Working) => StartedLine::Working,
+            (None, _) => StartedLine::Result(entry),
         };
         let branch = store
             .thread_workspace(thread_id)
@@ -351,6 +357,25 @@ impl AgentView {
             SubthreadState::PendingApproval,
             wanted_line(tool_call.map(|(_, tool_call)| tool_call), &request.title),
         ))
+    }
+
+    /// A row's line, read as it's drawn.
+    fn started_line(&self, thread_id: ThreadId, line: StartedLine, cx: &App) -> Vec<LinePart> {
+        let told = |entry| first_line(&self.subagent_call(entry, cx)?.text);
+        match line {
+            StartedLine::Known(line) => line,
+            StartedLine::Working => self.working_line(thread_id, cx),
+            StartedLine::Result(entry) => self
+                .store
+                .read(cx)
+                .thread(thread_id)
+                .and_then(|thread| result_line(thread.task.as_ref()?))
+                .map(LinePart::plain)
+                .or_else(|| told(entry))
+                .into_iter()
+                .collect(),
+            StartedLine::CallResult(entry) => told(entry).into_iter().collect(),
+        }
     }
 
     /// What a subthread at work does now: the step it's on, or its agent's last line.
@@ -407,6 +432,7 @@ impl AgentView {
             about,
             line,
         } = row;
+        let line = self.started_line(thread_id, line, cx);
         let id = thread_id.0 as usize;
         let colors = cx.theme().colors();
         let (border, background, hover) = (
@@ -696,11 +722,7 @@ pub(super) fn wanted_line(tool_call: Option<&ToolCall>, title: &str) -> Vec<Line
 
 /// The first line of a finished subagent's report.
 fn first_line(report: &[String]) -> Option<LinePart> {
-    let text = crate::markdown_text::markdown_text(report.first()?);
-    text.lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .map(|line| LinePart::plain(line.to_string()))
+    crate::markdown_text::first_line(report.first()?).map(LinePart::plain)
 }
 
 #[cfg(test)]

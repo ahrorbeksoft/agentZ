@@ -294,6 +294,10 @@ impl ElicitationCard {
                 h_flex()
                     .id(SharedString::from(format!("elicitation-bool-{id}-{name}")))
                     .tab_index(0)
+                    // As wide as its words, with room for the ring around them.
+                    .self_start()
+                    .mx(px(-4.))
+                    .px(px(4.))
                     .gap_2()
                     .when(has_touch_sizes(cx), |this| this.min_h(TOUCH_HEIGHT))
                     .cursor_pointer()

@@ -1136,7 +1136,9 @@
       // Reloads the page, once for this build: a page kept from an older build whose files are
       // gone gets the newer one, cached by now or downloaded with the reload, and a connection
       // that dropped is tried again. False once that was done.
+      let isReloading = false;
       function reloadOnce() {
+        if (isReloading) return true;
         const reloaded = `agentz-reloaded-${BUILD_HASH}`;
         try {
           if (sessionStorage.getItem(reloaded)) return false;
@@ -1144,6 +1146,7 @@
         } catch {
           return false;
         }
+        isReloading = true;
         location.reload();
         return true;
       }
@@ -1183,6 +1186,9 @@
       // Imported here rather than at the top of the script, none of which runs when its
       // download fails.
       async function startApp() {
+        // Asked for before the JS has come, so the first visit says how far it is throughout.
+        const module = moduleResponse();
+        module.catch(() => {});
         let start;
         try {
           ({ default: start } = await import("/__AGENTZ_JS__"));
@@ -1190,7 +1196,7 @@
           if (reloadOnce()) return;
           throw error;
         }
-        await start({ module_or_path: moduleResponse() });
+        await start({ module_or_path: module });
       }
 
       startApp().catch((error) => {

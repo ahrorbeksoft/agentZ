@@ -49,6 +49,8 @@ pub(crate) enum ActionSize {
     Default,
     /// 40 px tall, 15 px text: a sheet header's action.
     Touch,
+    /// 36 px tall, 14 px text, filling its row: the one thing a login's card asks for.
+    Wide,
     /// 44 px tall, 16 px text, filling its row: a sheet's footer buttons.
     Sheet,
 }
@@ -63,6 +65,7 @@ pub(crate) struct ActionButton {
     label: SharedString,
     style: ActionStyle,
     size: ActionSize,
+    start_icon: Option<Icon>,
     end_icon: Option<Icon>,
     key_binding: Option<ui::KeyBinding>,
     disabled: bool,
@@ -79,6 +82,7 @@ impl ActionButton {
             label: label.into(),
             style: ActionStyle::Outline,
             size: ActionSize::Default,
+            start_icon: None,
             end_icon: None,
             key_binding: None,
             disabled: false,
@@ -96,6 +100,11 @@ impl ActionButton {
 
     pub(crate) fn size(mut self, size: ActionSize) -> Self {
         self.size = size;
+        self
+    }
+
+    pub(crate) fn start_icon(mut self, icon: impl Into<Icon>) -> Self {
+        self.start_icon = Some(icon.into());
         self
     }
 
@@ -232,12 +241,13 @@ impl RenderOnce for ActionButton {
             ),
             // As big as a thumb needs, whatever the text size.
             ActionSize::Touch => (px(40.).into(), px(14.), TOUCH_RADIUS, 15.),
+            ActionSize::Wide => (px(36.).into(), px(14.), px(8.), 14.),
             ActionSize::Sheet => (px(44.).into(), px(14.), TOUCH_RADIUS, 16.),
         };
         h_flex()
             .id(self.id)
             .map(|this| match self.size {
-                ActionSize::Sheet => this.w_full(),
+                ActionSize::Wide | ActionSize::Sheet => this.w_full(),
                 _ => this.flex_none(),
             })
             .h(height)
@@ -271,6 +281,7 @@ impl RenderOnce for ActionButton {
                 _ => this,
             })
             .when_some(self.tooltip, |this, tooltip| this.tooltip(tooltip))
+            .children(self.start_icon.map(|icon| icon.color(accessory)))
             .child(self.label)
             .children(self.end_icon.map(|icon| icon.color(accessory)))
             .children(

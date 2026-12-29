@@ -23,7 +23,7 @@ fn ended_turn(range: Range<usize>, outcome: TurnOutcome) -> TurnTime {
 }
 
 /// A refused turn ends with a red line naming its agent, Zed's description on hover; one cut
-/// at the output limit with a warning after what it wrote. A turn that ended as usual has
+/// at the output limit with a warning after what it wrote, over its footer. A turn that ended as usual has
 /// neither.
 #[gpui::test]
 fn refused_and_cut_turns_end_with_a_row(cx: &mut TestAppContext) {
@@ -67,7 +67,10 @@ fn refused_and_cut_turns_end_with_a_row(cx: &mut TestAppContext) {
     let reply = cx
         .debug_bounds("reply-footer-2")
         .expect("the cut reply's footer");
-    assert!(reply.bottom() <= cut.top());
+    assert!(
+        cut.bottom() <= reply.top(),
+        "how it ended is over the reply's buttons, as a failure is"
+    );
     assert!(cx.debug_bounds("turn-end-2").is_none());
 
     assert!(cx.debug_bounds("turn-end-description-0").is_none());

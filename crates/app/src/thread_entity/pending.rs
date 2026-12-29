@@ -13,8 +13,9 @@
 //! connection dropped before the answer goes once. Its delivery shows only where it's needed
 //! (the user's word of December 16, 2026): "Sending…" once a second has passed without the
 //! server's answer, "Not read yet" while the server holds it but the agent hasn't taken it in,
-//! and "Not sent · Retry" when it didn't get through. Until the server has it, it's kept on
-//! this device (`unsent.rs`).
+//! and "Not sent · Retry" when it didn't get through. One the connection dropped goes again by
+//! itself once the server is back. Until the server has it, it's kept on this device
+//! (`unsent.rs`).
 
 use std::time::{Duration, SystemTime};
 
@@ -56,6 +57,8 @@ pub struct PendingMessage {
     state: PendingState,
     /// A second has passed without the server's answer.
     slow: bool,
+    /// Its connection closed, or there was none, before the server answered.
+    cut_off: bool,
     _request: Task<()>,
 }
 
@@ -107,6 +110,7 @@ impl PendingMessage {
             restored: true,
             state: PendingState::Failed,
             slow: false,
+            cut_off: false,
             _request: Task::ready(()),
         }
     }
@@ -168,6 +172,7 @@ impl AgentThread {
             restored: false,
             state: PendingState::Sending,
             slow: false,
+            cut_off: false,
             _request: Task::ready(()),
         });
         self.save_unsent(cx);
@@ -190,6 +195,18 @@ impl AgentThread {
         };
         self.request_pending(index, cx);
         cx.notify();
+    }
+
+    /// Sends the messages a dropped connection took again, now that the thread shows what the
+    /// server got of them. One whose words it shows may be there already, from a server that
+    /// restarted and no longer knows its id: that's for the user to tell, with Retry.
+    pub(super) fn resend_cut_off(&mut self, cx: &mut Context<Self>) {
+        for index in 0..self.local.messages.len() {
+            let message = &self.local.messages[index];
+            if message.cut_off && !self.shows_since(message) {
+                self.request_pending(index, cx);
+            }
+        }
     }
 
     fn request_pending(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -218,7 +235,9 @@ impl AgentThread {
                 message_id,
             }
         };
-        let response = self.client.read(cx).request(request);
+        let client = self.client.read(cx);
+        let sent_over = client.connection().cloned();
+        let response = client.request(request);
         let timer = cx.background_executor().timer(SENDING_AFTER);
         let task = cx.spawn(async move |this, cx| {
             let slow = futures::FutureExt::fuse(timer);
@@ -232,6 +251,7 @@ impl AgentThread {
                             message.slow = true;
                             cx.notify();
                         }
+                        this.client.read(cx).answer_is_due();
                     })
                     .ok();
                     response.await
@@ -249,6 +269,8 @@ impl AgentThread {
                         PendingState::Failed
                     };
                     message.slow = false;
+                    message.cut_off =
+                        !delivered && sent_over.is_none_or(|connection| connection.is_closed());
                 }
                 this.settle_local(cx);
             })
@@ -257,6 +279,7 @@ impl AgentThread {
         if let Some(message) = self.local.messages.get_mut(index) {
             message.state = PendingState::Sending;
             message.slow = false;
+            message.cut_off = false;
             message._request = task;
         }
     }

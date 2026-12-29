@@ -44,7 +44,7 @@ pub(super) enum Layer {
     SettingsPage,
     /// The thread's own sheet: its menu, its settings, what to add, a message's actions.
     ThreadSheet,
-    /// The thread's own login dialog or an image of it, over the whole window.
+    /// An image of the thread's, over the whole window.
     ThreadOverlay,
     /// A dialog, a picker or a form.
     Dialog,
@@ -161,14 +161,14 @@ impl Shell {
                 stack.push(BackEntry::Layer(Layer::ThreadOverlay));
             }
         }
-        if self.shown_modal().is_some() {
+        if self.shown_modal(cx).is_some() {
             stack.push(BackEntry::Layer(Layer::Dialog));
             // A confirmation the account dialog asks for gives it back.
             if self.account_dialog.is_some() && self.confirm_dialog.is_some() {
                 stack.push(BackEntry::Layer(Layer::Dialog));
             }
         }
-        if is_menu_focused(window) {
+        if self.switcher_handle.is_deployed() || is_menu_focused(window) {
             stack.push(BackEntry::Layer(Layer::Menu));
         }
         stack
@@ -189,6 +189,9 @@ impl Shell {
     pub(super) fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let stack = self.back_stack(window, cx);
         match stack.last() {
+            Some(BackEntry::Layer(Layer::Menu)) if self.switcher_handle.is_deployed() => {
+                self.switcher_handle.hide(cx);
+            }
             Some(BackEntry::Layer(Layer::Menu)) => {
                 window.dispatch_action(Box::new(menu::Cancel), cx);
             }

@@ -126,6 +126,11 @@ impl ServerClient {
         cx.notify();
     }
 
+    /// Whether the turns a restart cuts short go on by themselves.
+    pub fn continues_after_restarts(&self) -> bool {
+        self.continue_after_restarts
+    }
+
     pub fn choose_continue_after_restarts(&mut self, enabled: bool, cx: &mut Context<Self>) {
         if enabled == self.continue_after_restarts {
             return;

@@ -64,7 +64,6 @@ async fn a_parent_completes_after_its_last_task() {
     assert!(is_waiting(&client));
     assert_eq!(completed_at(&client), None);
     assert_eq!(busy_since(&client), since);
-    assert_eq!(busy_since(&client), since);
 
     let connection = ConnectionId::Thread(blocked);
     client.subscribe_thread(connection).await;
@@ -189,8 +188,17 @@ async fn delegate_and_end(client: &mut TestClient, parent: ThreadId, task: &str)
         })
         .await;
     // Nothing shows it: the notice goes once the task's changes are read, then waits.
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    client.settle(Duration::from_millis(500)).await;
     helper
+}
+
+impl TestClient {
+    /// Gives the server `time` to do what it shouldn't, and takes in what it sent meanwhile: a
+    /// sleep alone reads nothing, so a check after one looks at the copy from before it.
+    pub(super) async fn settle(&mut self, time: Duration) {
+        tokio::time::sleep(time).await;
+        self.ok(Request::Ping).await;
+    }
 }
 
 /// A task that ends while its parent's turn runs is told to the parent in that turn when its
@@ -381,12 +389,10 @@ async fn a_tasks_result_waiting_for_its_parents_turn_is_told_after_a_restart() {
         return;
     };
     let helper = delegate_and_end(&mut client, parent, "hello").await;
-    let told = tokio::time::timeout(
-        Duration::from_millis(500),
-        client.wait_until(|client| client.task(helper).is_some_and(|task| task.delivered)),
-    )
-    .await;
-    assert!(told.is_err(), "the result waits for the turn to end");
+    assert!(
+        !client.task(helper).is_some_and(|task| task.delivered),
+        "the result waits for the turn to end"
+    );
     assert_eq!(client.user_messages(parent), ["permission"]);
 
     client.ok(Request::Shutdown).await;
@@ -433,7 +439,7 @@ async fn a_result_read_while_it_waits_for_the_turn_is_not_told_again() {
     client
         .wait_until(|client| !client.thread(connection).is_working())
         .await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    client.settle(Duration::from_millis(300)).await;
     assert!(!client.thread(connection).is_working());
     assert_eq!(client.user_messages(parent), ["permission"]);
     assert!(client.task(helper).is_some_and(|task| task.delivered));

@@ -1,7 +1,9 @@
 //! What the Disk row shows (t3code's `ThreadDetailsMachineLoad.logic.ts`): the gauge's disk
-//! and every local disk, and bytes written as t3code's `formatBytes` writes them.
+//! and every local disk.
 
 use agentz_protocol::machine_load::MachineLoad;
+
+use crate::sizes::format_size;
 
 /// A share from 0 to 1 as a whole percentage.
 pub(super) fn percent_of(fraction: f64) -> u32 {
@@ -14,38 +16,6 @@ fn percent_used(used: u64, total: u64) -> u32 {
     } else {
         0
     }
-}
-
-/// Rounded to two decimals under 10, one under 100, none above, as t3code's `roundScaled`.
-fn round_scaled(value: f64) -> (f64, usize) {
-    let two_decimals = (value * 100.).round() / 100.;
-    if two_decimals < 10. {
-        return (two_decimals, 2);
-    }
-    let one_decimal = (value * 10.).round() / 10.;
-    if one_decimal < 100. {
-        return (one_decimal, 1);
-    }
-    (value.round(), 0)
-}
-
-/// t3code's `formatBytes`: "839 GB", "24.7 GB", "1.50 TB".
-pub(super) fn format_bytes(value: u64) -> String {
-    if value < 1_024 {
-        return format!("{value} B");
-    }
-    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
-    let mut next = value as f64 / 1_024.;
-    let mut unit = 0;
-    let mut scaled = round_scaled(next);
-    // The unit after rounding, so 1023.6 KB reads "1.00 MB", not "1024 KB".
-    while scaled.0 >= 1_024. && unit < UNITS.len() - 1 {
-        next /= 1_024.;
-        unit += 1;
-        scaled = round_scaled(next);
-    }
-    let (rounded, digits) = scaled;
-    format!("{rounded:.digits$} {}", UNITS[unit])
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -139,7 +109,6 @@ pub(super) fn summarize_storage(load: &MachineLoad) -> Option<StorageSummary> {
 }
 
 impl StorageSummary {
-    /// Whether the tooltip lists the disks: several, or one that isn't the gauge's.
     pub(super) fn single_disk_matches_gauge(&self) -> bool {
         match self.disks.as_slice() {
             [disk] => {
@@ -151,6 +120,7 @@ impl StorageSummary {
         }
     }
 
+    /// Whether the tooltip lists the disks: several, or one that isn't the gauge's.
     pub(super) fn shows_disk_breakdown(&self) -> bool {
         self.disks.len() > 1 || (self.disks.len() == 1 && !self.single_disk_matches_gauge())
     }
@@ -162,12 +132,12 @@ impl StorageSummary {
             (
                 format!(
                     "{} free across {disk_count} disks",
-                    format_bytes(self.free_all_bytes)
+                    format_size(self.free_all_bytes)
                 ),
                 format!(
                     "{} / {} used ({}%)",
-                    format_bytes(self.used_all_bytes),
-                    format_bytes(self.total_all_bytes),
+                    format_size(self.used_all_bytes),
+                    format_size(self.total_all_bytes),
                     self.all_used_percent
                 ),
             )
@@ -175,8 +145,8 @@ impl StorageSummary {
             (
                 format!(
                     "{} free of {}",
-                    format_bytes(self.free_all_bytes),
-                    format_bytes(self.total_all_bytes)
+                    format_size(self.free_all_bytes),
+                    format_size(self.total_all_bytes)
                 ),
                 format!(
                     "{}% used · 1 disk · {}",
@@ -187,8 +157,8 @@ impl StorageSummary {
             (
                 format!(
                     "{} free of {}",
-                    format_bytes(self.primary.free_bytes),
-                    format_bytes(self.primary.total_bytes)
+                    format_size(self.primary.free_bytes),
+                    format_size(self.primary.total_bytes)
                 ),
                 format!("{}% used", self.primary.used_percent),
             )
@@ -215,17 +185,6 @@ mod tests {
     }
 
     #[test]
-    fn bytes_read_as_t3codes() {
-        assert_eq!(format_bytes(512), "512 B");
-        assert_eq!(format_bytes(1_536), "1.50 KB");
-        assert_eq!(format_bytes(24_700 * 1_024 * 1_024 + GB / 40), "24.1 GB");
-        assert_eq!(format_bytes(839 * GB), "839 GB");
-        assert_eq!(format_bytes(1_536 * GB), "1.50 TB");
-        // Rounded before the unit is picked.
-        assert_eq!(format_bytes(1_048_167), "1.00 MB");
-    }
-
-    #[test]
     fn the_gauge_is_agentzs_disk_and_lists_the_others() {
         let load = MachineLoad {
             disk_free_bytes: Some(400 * GB),
@@ -245,7 +204,7 @@ mod tests {
             summary.summary_lines(),
             (
                 "500 GB free across 2 disks".to_string(),
-                "1000 GB / 1.46 TB used (67%)".to_string()
+                "1000 GB / 1.5 TB used (67%)".to_string()
             )
         );
     }

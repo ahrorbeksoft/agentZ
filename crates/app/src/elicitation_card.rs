@@ -91,6 +91,16 @@ pub(crate) fn sync_elicitation_cards(
     }
 }
 
+/// Whether the agent asks its own questions, still waiting for their answers: the card is the
+/// one title of the tool call that asks ([`ElicitationCard::asks_questions_for`]).
+pub(crate) fn asks_own_questions(elicitation: &Elicitation) -> bool {
+    !elicitation.opened
+        && matches!(
+            &elicitation.request.mode,
+            acp::ElicitationMode::Form(mode) if form_questions(&mode.requested_schema).is_some()
+        )
+}
+
 pub struct ElicitationCard {
     thread: Entity<AgentThread>,
     elicitation: Elicitation,

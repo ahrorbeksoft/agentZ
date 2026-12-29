@@ -407,13 +407,13 @@ impl Route {
                 let source_id = self.source.read(cx).machine_id();
                 if let Some(source_id) = &source_id {
                     machines.update(cx, |machines, cx| {
-                        machines.push_login_now(
+                        drop(machines.push_login_now(
                             source_id,
                             &self.agent_id,
                             self.account,
                             self.target,
                             cx,
-                        )
+                        ))
                     });
                 }
                 let found = found?;

@@ -335,6 +335,8 @@ pub struct TextInput {
     goal_x: Option<Pixels>,
     menu_open: bool,
     handles_paste: bool,
+    /// The user can't change the text now ([`TextInput::set_locked`]).
+    locked: bool,
     /// The edit menu a right-click or long press opened, while it's up.
     edit_menu: Option<EditMenu>,
     /// What a software keyboard's confirm key advertises ([`TextInput::input_action`]).
@@ -448,7 +450,15 @@ impl Render for TextInput {
                 }
                 context
             })
-            .track_focus(&self.focus_handle(cx))
+            .track_focus(&{
+                let focus_handle = self.focus_handle(cx);
+                // Every field in a dialog or a page of controls is one of its stops.
+                if window.is_in_tab_scope() {
+                    focus_handle.tab_stop(true)
+                } else {
+                    focus_handle
+                }
+            })
             .cursor(CursorStyle::IBeam)
             .on_action(cx.listener(Self::backspace))
             .on_action(cx.listener(Self::undo))

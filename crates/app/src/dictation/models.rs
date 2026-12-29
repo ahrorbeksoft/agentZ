@@ -60,6 +60,17 @@ pub(crate) fn set_recognizer_for_test(recognizer: Arc<dyn Recognizer>, cx: &mut 
     cx.refresh_windows();
 }
 
+/// Takes the recognizer a test set, as when its pack is being downloaded again.
+#[cfg(test)]
+pub(crate) fn take_recognizer_for_test(cx: &mut App) -> Arc<dyn Recognizer> {
+    cx.remove_global::<TestRecognizer>().0
+}
+
+/// Whether a picked language is on its way.
+pub(crate) fn is_downloading(cx: &App) -> bool {
+    DictationModels::global(cx).is_some_and(|models| !models.read(cx).downloads.is_empty())
+}
+
 /// What a dictation would recognize with now; `None` until a needed pack is downloaded.
 pub(crate) fn recognizer(cx: &App) -> Option<Arc<dyn Recognizer>> {
     #[cfg(test)]
@@ -84,7 +95,7 @@ pub(crate) fn recognizer(cx: &App) -> Option<Arc<dyn Recognizer>> {
 #[derive(Clone, Debug, PartialEq)]
 pub enum PackStatus {
     NotSelected,
-    /// Its files are downloading: the bytes so far, of those still missing.
+    /// Its files are downloading: the bytes so far, of those it lacked as the downloads began.
     Downloading {
         done: u64,
         total: u64,
@@ -124,6 +135,9 @@ pub struct DictationModels {
     /// Whether the files have been looked for yet: nothing is downloaded before.
     looked: bool,
     downloads: HashMap<&'static str, Download>,
+    /// The files installed since nothing was downloading, which still count in a bar's bytes:
+    /// left out, it would step back as each one ends.
+    just_installed: HashSet<&'static str>,
     /// Why a file's last download failed, until it's tried again.
     failures: HashMap<&'static str, SharedString>,
     /// Lets go of the loaded models once dictation has been idle for [`UNLOAD_AFTER`].
@@ -166,6 +180,7 @@ fn init_with_backend(backend: Box<dyn Backend>, cx: &mut App) {
             installed: HashSet::new(),
             looked: false,
             downloads: HashMap::new(),
+            just_installed: HashSet::new(),
             failures: HashMap::new(),
             unload: None,
         };
@@ -265,13 +280,18 @@ impl DictationModels {
         if missing.is_empty() {
             return PackStatus::Ready;
         }
+        let arrived: u64 = Self::files(pack)
+            .filter(|file| self.just_installed.contains(file.name))
+            .map(|file| file.size)
+            .sum();
+        let done: u64 = missing
+            .iter()
+            .filter_map(|file| self.downloads.get(file.name))
+            .map(|download| download.done)
+            .sum();
         PackStatus::Downloading {
-            done: missing
-                .iter()
-                .filter_map(|file| self.downloads.get(file.name))
-                .map(|download| download.done)
-                .sum(),
-            total: missing.iter().map(|file| file.size).sum(),
+            done: arrived + done,
+            total: arrived + missing.iter().map(|file| file.size).sum::<u64>(),
         }
     }
 
@@ -319,11 +339,16 @@ impl DictationModels {
             .collect();
         for file in &unwanted {
             self.installed.remove(file.name);
+            self.just_installed.remove(file.name);
             // Dropping the download stops it, and its temporary files go with it.
             self.downloads.remove(file.name);
         }
         if !unwanted.is_empty() {
             self.backend.remove(unwanted, cx);
+        }
+        // What came with downloads that are over isn't part of the next ones.
+        if self.downloads.is_empty() {
+            self.just_installed.clear();
         }
 
         for file in wanted {
@@ -367,6 +392,7 @@ impl DictationModels {
         match result {
             Ok(()) => {
                 self.installed.insert(file.name);
+                self.just_installed.insert(file.name);
             }
             Err(error) => {
                 log::error!("couldn't download {}: {error:#}", file.name);
@@ -375,6 +401,9 @@ impl DictationModels {
                     format!("Couldn't download: {}", error.root_cause()).into(),
                 );
             }
+        }
+        if self.downloads.is_empty() {
+            self.just_installed.clear();
         }
         cx.notify();
     }
@@ -465,6 +494,77 @@ impl Recognition for FakeRecognition {
         (self.on_update)(Update::Done {
             text: "Hello um world.".into(),
             language: "en".into(),
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::TestAppContext;
+
+    use super::*;
+
+    /// Downloads nothing: the test says how each file goes.
+    struct Nothing;
+
+    impl Backend for Nothing {
+        fn look(&self, _: &mut Context<DictationModels>) {}
+        fn download(&self, _: &'static ModelFile, _: &mut Context<DictationModels>) -> Task<()> {
+            Task::ready(())
+        }
+        fn remove(&self, _: Vec<&'static ModelFile>, _: &mut Context<DictationModels>) {}
+        fn unload(&self, _: &'static Pack) {}
+        fn unload_all(&self) {}
+        fn recognizer(&self, _: Vec<&'static Pack>, _: DictationSettings) -> Arc<dyn Recognizer> {
+            Arc::new(FakeRecognizer)
+        }
+    }
+
+    /// A pack's bar goes on as one of its files ends, rather than start over with what's left.
+    #[gpui::test]
+    fn a_finished_file_stays_in_the_bar(cx: &mut TestAppContext) {
+        let pack = &PACKS[0];
+        let models = cx.new(|cx| {
+            let mut models = DictationModels {
+                backend: Box::new(Nothing),
+                selected: vec![pack.id.to_string()],
+                installed: HashSet::new(),
+                looked: false,
+                downloads: HashMap::new(),
+                just_installed: HashSet::new(),
+                failures: HashMap::new(),
+                unload: None,
+            };
+            models.found(HashSet::new(), cx);
+            models
+        });
+        let bar =
+            |cx: &mut TestAppContext| match models.read_with(cx, |models, _| models.status(pack)) {
+                PackStatus::Downloading { done, total } => (done, total),
+                status => panic!("{status:?}"),
+            };
+        let (_, total) = bar(cx);
+        models.update(cx, |models, cx| {
+            models.progressed(&pack.file, pack.file.size, cx);
+            models.downloaded(&pack.file, Ok(()), cx);
+        });
+        assert_eq!(bar(cx), (pack.file.size, total));
+
+        // Unpicked, and another picked later: its bar starts empty.
+        let other = &PACKS[1];
+        models.update(cx, |models, cx| {
+            for file in SHARED {
+                models.downloaded(file, Ok(()), cx);
+            }
+            models.selected = Vec::new();
+            models.reconcile(cx);
+            assert!(models.just_installed.is_empty());
+            models.selected = vec![other.id.to_string()];
+            models.reconcile(cx);
+            assert!(matches!(
+                models.status(other),
+                PackStatus::Downloading { done: 0, .. }
+            ));
         });
     }
 }

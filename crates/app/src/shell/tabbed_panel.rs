@@ -387,7 +387,7 @@ impl Shell {
         let had_focus = self.focus_panel_tab.is_none() && left == Some(None);
         // A modal has the keys, and Go To opened as a file goes would lose them to the thread
         // behind it: what's to have them waits until it closes.
-        let has_modal = self.shown_modal().is_some();
+        let has_modal = self.shown_modal(cx).is_some();
         if !has_modal && let Some(tab) = self.focus_panel_tab.take().or(left.flatten()) {
             self.focus_tab(&tab, window, cx);
             // Something new is known to be in its group, for the outline, only once drawn.
@@ -415,6 +415,14 @@ impl Shell {
             .any(|thread| !before.contains(thread))
         {
             self.mark_shown_threads_viewed(window, cx);
+        }
+        // A login that comes back with its thread takes the keys from the message box under it.
+        let login_is_back = self
+            .login_dialog
+            .as_ref()
+            .is_some_and(|(thread, ..)| !before.contains(thread) && self.shown_login().is_some());
+        if login_is_back && let Some(shown) = self.shown_modal(cx) {
+            window.focus(&shown.focus_handle, cx);
         }
         let is_covered = self.is_thread_covered(cx);
         let was_covered = std::mem::replace(&mut self.was_thread_covered, is_covered);

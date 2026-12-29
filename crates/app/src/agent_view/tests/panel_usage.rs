@@ -378,7 +378,7 @@ fn hovering_a_row_projects_its_pace_beside_the_panel(cx: &mut TestAppContext) {
         },
         now,
     )));
-    let (_view, cx) = open_with_usage(accounts, CLAUDE_MODELS, "opus", cx);
+    let (view, cx) = open_with_usage(accounts, CLAUDE_MODELS, "opus", cx);
     let mark = cx
         .debug_bounds("panel-usage-mark")
         .expect("the heading's mark");
@@ -407,6 +407,19 @@ fn hovering_a_row_projects_its_pace_beside_the_panel(cx: &mut TestAppContext) {
         .debug_bounds("panel-usage-tooltip")
         .expect("the row's tooltip");
     assert!(tooltip.right() <= panel.left(), "{tooltip:?} {panel:?}");
+
+    // Leaving the thread drops it, as the row goes with no word of the pointer's leaving.
+    view.update(cx, |view, cx| {
+        view.set_kept(true, cx);
+        view.set_kept(false, cx);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("panel-usage-tooltip").is_none());
+    cx.simulate_mouse_move(gpui::point(px(4.), px(400.)), None, gpui::Modifiers::none());
+    cx.simulate_mouse_move(row.center(), None, gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("panel-usage-tooltip").is_some());
 
     // Off the rows, it goes.
     cx.simulate_mouse_move(gpui::point(px(4.), px(400.)), None, gpui::Modifiers::none());

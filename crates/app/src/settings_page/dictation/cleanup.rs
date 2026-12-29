@@ -355,7 +355,7 @@ impl SettingsPage {
         .disabled(trying)
         .on_click(cx.listener(move |this, _, _, cx| this.try_cleanup(cleanup.clone(), cx)));
         let row = render_row(
-            "Try It",
+            "Try it",
             "",
             div()
                 .debug_selector(|| "dictation-cleanup-try-button".into())

@@ -72,15 +72,15 @@ impl SettingsPage {
                 Some(agent) => header
                     .sub_page(agent.name().clone(), AGENTS_CRUMB, to_installed)
                     .sub_page(
-                        "Configure Custom Agent",
+                        "Configure custom agent",
                         "settings-crumb-agent",
                         |this, window, cx| this.close_custom_agent_form(window, cx),
                     ),
                 None => header.sub_page(
                     if form.agent_id.is_some() {
-                        "Configure Custom Agent"
+                        "Configure custom agent"
                     } else {
-                        "Add Custom Agent"
+                        "Add custom agent"
                     },
                     AGENTS_CRUMB,
                     to_installed,
@@ -193,7 +193,7 @@ impl SettingsPage {
                             .log_err();
                     })
                     .separator()
-                    .header("Learn More")
+                    .header("Learn more")
                     .item(
                         ContextMenuEntry::new("ACP Docs")
                             .icon(IconName::ArrowUpRight)
@@ -324,7 +324,7 @@ impl SettingsPage {
                     }),
                 ),
                 ToggleButtonSimple::new(
-                    "Not Installed",
+                    "Not installed",
                     cx.listener(|this, _, _, cx| {
                         this.set_registry_filter(RegistryFilter::NotInstalled, cx)
                     }),

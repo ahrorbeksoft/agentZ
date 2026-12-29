@@ -129,8 +129,13 @@ impl OwnTool {
             }
             Self::TerminalList => words(counted(count("terminals")?, "terminal", "terminals")),
             Self::TerminalRead => {
-                let text = output.get("text").and_then(Value::as_str)?;
-                words(counted(printed_lines(text), "line", "lines"))
+                // A long read's text comes cut short until its row is opened, so the server
+                // counts its lines.
+                let lines = match output.get("lines").and_then(Value::as_u64) {
+                    Some(lines) => lines as usize,
+                    None => printed_lines(output.get("text").and_then(Value::as_str)?),
+                };
+                words(counted(lines, "line", "lines"))
             }
             Self::TerminalWait => {
                 if output.get("matched").and_then(Value::as_bool) == Some(true) {
@@ -211,21 +216,58 @@ impl OwnTool {
     /// something, and for the publishes and secret requests whose card says it all.
     pub fn view(self, arguments: &Value, output: &Value) -> Vec<OwnPart> {
         let parts = self.own_view(arguments, output);
-        let says_nothing = matches!(
-            self,
-            Self::DocumentPublish
-                | Self::DesignPublish
-                | Self::RequestSecret
-                | Self::PendingRequest
-                | Self::ThreadUpdate
-                | Self::ThreadOrganize
-                | Self::TaskCancel
-                | Self::TerminalSend
-        );
-        if parts.is_empty() && !says_nothing {
+        if parts.is_empty() && !self.has_nothing_to_show(output) {
             return super::json_words::parts(output);
         }
         parts
+    }
+
+    /// Whether an answer its view shows nothing of is one it knows, with nothing in it: a
+    /// command that printed nothing, a list of none. Any other is an answer of another shape.
+    fn has_nothing_to_show(self, output: &Value) -> bool {
+        let key = match self {
+            Self::DocumentPublish
+            | Self::DesignPublish
+            | Self::RequestSecret
+            | Self::PendingRequest
+            | Self::ThreadUpdate
+            | Self::ThreadOrganize
+            | Self::TaskCancel
+            | Self::TerminalSend => return true,
+            // The thread's turn ended without a message.
+            Self::ThreadWait => return output.get("status").is_some(),
+            Self::Capabilities | Self::Usage => "agents",
+            Self::ThreadList | Self::CreateThreads => "threads",
+            Self::ThreadRead => "items",
+            Self::ThreadDiff => "files",
+            Self::DelegateTasks => "tasks",
+            Self::WorkspaceList => "workspaces",
+            Self::TerminalList => "terminals",
+            Self::TerminalRead | Self::TerminalWait | Self::ArtifactRead => "text",
+            Self::CommandRun => "output",
+            Self::ToolSearch => "tools",
+            Self::ArtifactList => "artifacts",
+            Self::ProjectList => "projects",
+            Self::ThreadLaunch
+            | Self::ThreadSend
+            | Self::ThreadInterrupt
+            | Self::DelegateTask
+            | Self::TaskStatus
+            | Self::TaskSend
+            | Self::WorkspaceStatus
+            | Self::WorkspaceHandoff
+            | Self::WorkspaceSync
+            | Self::WorkspaceBringBack
+            | Self::TerminalStart
+            | Self::BackgroundWait
+            | Self::ToolCall
+            | Self::ProjectAdd => return false,
+        };
+        match output.get(key) {
+            Some(Value::String(text)) => text.trim().is_empty(),
+            Some(Value::Array(items)) => items.is_empty(),
+            _ => false,
+        }
     }
 
     fn own_view(self, arguments: &Value, output: &Value) -> Vec<OwnPart> {
@@ -462,7 +504,8 @@ impl OwnTool {
             Self::TerminalStart => terminal_line(output).into_iter().collect(),
             Self::TerminalRead | Self::TerminalWait => printed("text").into_iter().collect(),
             Self::CommandRun => printed("output").into_iter().collect(),
-            Self::BackgroundWait | Self::Usage | Self::RequestSecret => Vec::new(),
+            Self::Usage => super::usage_view::parts(output, crate::clock::now()),
+            Self::BackgroundWait | Self::RequestSecret => Vec::new(),
             Self::ToolSearch => output
                 .get("tools")
                 .and_then(Value::as_array)

@@ -109,6 +109,13 @@ impl AgentThread {
                 }
                 let session = setup.session_id.0.to_string();
                 let reported_state = opening_states.remove(&session);
+                // The conversation agentZ kept is there, whether or not the agent replays it.
+                let shown_restore = match setup.restore {
+                    SessionRestore::ResumedWithoutHistory if self.has_conversation => {
+                        SessionRestore::Loaded
+                    }
+                    restore => restore,
+                };
                 self.has_conversation = true;
                 self.fork_source = None;
                 self.view.state.config_options = setup.config_options;
@@ -126,7 +133,7 @@ impl AgentThread {
                 // agent's own mode is `default` in both.
                 self.synthetic_yolo &= self.synthesizes_yolo;
                 self.offer_synthetic_yolo();
-                self.view.state.session_restore = Some(setup.restore);
+                self.view.state.session_restore = Some(shown_restore);
                 self.session = Some(Session {
                     connection,
                     session_id: setup.session_id,

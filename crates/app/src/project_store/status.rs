@@ -9,8 +9,8 @@ use super::ThreadStatus;
 impl ThreadStatus {
     pub(crate) fn label(self) -> &'static str {
         match self {
-            Self::PendingApproval => "Pending Approval",
-            Self::AwaitingInput => "Awaiting Input",
+            Self::PendingApproval => "Pending approval",
+            Self::AwaitingInput => "Awaiting input",
             Self::Failed(failure) => failure.words(),
             Self::Working => "Working",
             Self::Waiting => "Waiting",

@@ -202,13 +202,18 @@ impl SettingsPage {
         };
         let picked = crate::browser_files::pick(crate::browser_files::PickOptions {
             accept: Some("image/*"),
-            multiple: false,
-            folder: false,
-            capture: false,
+            max_size: Some(agentz_protocol::attachments::MAX_ATTACHMENT_SIZE),
+            ..Default::default()
         });
         cx.spawn(async move |this, cx| {
-            let Some(file) = picked.await?.and_then(|files| files.into_iter().next()) else {
+            let Some(picked) = picked.await? else {
                 return anyhow::Ok(());
+            };
+            if let Some(reason) = picked.refused.first() {
+                anyhow::bail!(reason.clone());
+            }
+            let Some(file) = picked.files.into_iter().next() else {
+                return Ok(());
             };
             let request = Request::BrowserFiles(BrowserFilesRequest::ImportProjectIcon {
                 name: file.path,

@@ -455,6 +455,9 @@ impl Connection {
         }
         // In a browser the WebSocket's task ends with the messages to send, closing it.
         self.outgoing.close_channel();
+        // A socket whose other end is gone closes only once the browser stops waiting for it,
+        // which can take a minute: what waits for an answer is told now.
+        self.pending.lock().take();
     }
 
     pub fn is_closed(&self) -> bool {

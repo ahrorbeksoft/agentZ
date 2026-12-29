@@ -96,9 +96,6 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("enter", menu::Confirm, Some("TextInput && menu")),
         // Zed's key for copying what's selected in a message.
         KeyBinding::new(secondary!("c"), markdown::Copy, Some("Markdown")),
-        // Zed's Go Back in its agent thread, which leaves a subagent for its parent. Ctrl on
-        // macOS too, as in Zed.
-        KeyBinding::new("ctrl--", OpenParentThread, Some(THREAD_KEY_CONTEXT)),
         // Without a composer, which has its own: back from a subthread in its
         // parent's place.
         KeyBinding::new("escape", menu::Cancel, Some(THREAD_KEY_CONTEXT)),
@@ -149,6 +146,18 @@ pub fn init(cx: &mut App) {
             KeyBinding::new("alt-r", ToggleRegex, context),
         ]);
     }
+    // Zed's Go Back in its agent thread, which leaves a subagent for its parent. Off macOS
+    // Ctrl-minus makes the text smaller.
+    let go_back = if cx.platform_info().is_mac() {
+        "ctrl--"
+    } else {
+        "ctrl-alt--"
+    };
+    cx.bind_keys([KeyBinding::new(
+        go_back,
+        OpenParentThread,
+        Some(THREAD_KEY_CONTEXT),
+    )]);
     // Zed's keys for answering a permission request.
     if cx.platform_info().is_mac() {
         cx.bind_keys([

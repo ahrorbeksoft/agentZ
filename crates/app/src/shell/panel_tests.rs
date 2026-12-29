@@ -1,6 +1,8 @@
 //! Tests of the panels' widths (`design/panels`, topics 3 to 5): the sidebar's and Changes'
 //! edges, double-clicks that put them back, shrinking before hiding, widths kept per thread
 //! or shared, and Reset Layout.
+pub(super) mod support;
+
 use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point};
 use projects::{ProjectsSnapshot, ThreadId};
 

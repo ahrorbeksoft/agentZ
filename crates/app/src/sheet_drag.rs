@@ -19,8 +19,8 @@ use crate::touch_pan::{PanStep, TouchPan, touch_pan_layer};
 const HANDLE_HEIGHT: Pixels = px(56.);
 /// Dragged this far it closes when let go.
 const CLOSE_TRAVEL: Pixels = px(110.);
-/// Or let go while it moves this much between two events.
-const CLOSE_FLING: Pixels = px(9.);
+/// Or let go while it moves this many pixels a second.
+const CLOSE_FLING: Pixels = px(540.);
 /// How far under its place a sheet starts as it opens.
 const RISE: Pixels = px(56.);
 const RISE_DURATION: Duration = Duration::from_millis(180);
@@ -174,6 +174,11 @@ mod tests {
 
     /// The steps of a drag from `y`, by these deltas, over a sheet that starts at 200.
     fn steps(y: f32, is_at_top: bool, deltas: &[f32]) -> Vec<SheetStep> {
+        steps_and_pause(y, is_at_top, deltas, false)
+    }
+
+    /// The same, the finger resting before it lifts with `pauses`, which is no fling.
+    fn steps_and_pause(y: f32, is_at_top: bool, deltas: &[f32], pauses: bool) -> Vec<SheetStep> {
         let mut drag = SheetDrag::default();
         let last = deltas.len() - 1;
         deltas
@@ -185,6 +190,9 @@ mod tests {
                     _ if index == last => TouchPhase::Ended,
                     _ => TouchPhase::Moved,
                 };
+                if pauses && index == last {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
                 drag.step(&event(phase, y, *delta), px(200.), is_at_top)
             })
             .collect()
@@ -198,7 +206,7 @@ mod tests {
             [Dragged, Dragged, Dragged, Closed]
         );
         assert_eq!(
-            steps(210., false, &[4., 20., 2., 0.]).last(),
+            steps_and_pause(210., false, &[4., 20., 2., 0.], true).last(),
             Some(&Dragged)
         );
         // Flung, a short way does.

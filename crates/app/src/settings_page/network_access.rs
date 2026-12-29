@@ -23,6 +23,7 @@ use super::rows::{render_empty_row, render_row_with_details, render_row_with_sta
 use super::search::{always_kept, is_only_matching, wrap_section};
 use super::skills::render_error;
 use super::{SettingsPage, render_section};
+use crate::controls::code_boxes;
 use crate::machines::MachineId;
 use crate::quick_loading::loading_line;
 use crate::server_client::ServerClient;
@@ -321,12 +322,8 @@ impl SettingsPage {
                     .gap_2()
                     .child(
                         h_flex()
-                            .gap_2()
-                            .child(
-                                Label::new(offer.spaced_code())
-                                    .size(LabelSize::Large)
-                                    .buffer_font(cx),
-                            )
+                            .gap(px(10.))
+                            .child(code_boxes(&offer.spaced_code(), cx))
                             .child(copy("sharing-copy-code", offer.code.clone(), "Copy Code")),
                     )
                     .when(browser_reachable, |column| {

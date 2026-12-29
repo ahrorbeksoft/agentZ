@@ -86,7 +86,7 @@ fn phone_never_opens_a_blank_draft(cx: &mut TestAppContext) {
     assert!(created.borrow().is_empty());
     shell.update(cx, |shell, _| {
         assert_eq!(shell.active_thread, None);
-        assert!(shell._starting_draft.is_none());
+        assert!(shell.starting_draft.is_none());
     });
     assert!(cx.debug_bounds("mobile-home").is_some());
 
@@ -219,6 +219,13 @@ fn phone_back_goes_through_what_is_open(cx: &mut TestAppContext) {
     tap(cx, "mobile-avatar");
     assert_eq!(top(cx), BackEntry::Page(Route::Settings));
     assert!(back(cx));
+    assert_eq!(top(cx), BackEntry::Page(Route::Home));
+
+    // The projects open without the search's keyboard over them, and close with Back too.
+    tap(cx, "mobile-project-switcher");
+    assert_eq!(top(cx), BackEntry::Layer(Layer::Menu));
+    assert!(back(cx));
+    shell.update(cx, |shell, _| assert!(!shell.switcher_handle.is_deployed()));
     assert_eq!(top(cx), BackEntry::Page(Route::Home));
 
     shell.update_in(cx, |shell, window, cx| shell.open_thread(key, window, cx));

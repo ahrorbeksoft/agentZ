@@ -27,6 +27,7 @@ use crate::controls::ACCOUNT_COLORS;
 use crate::machines::MachineId;
 use crate::quick_loading::loading_line;
 use crate::responsive::is_touch_layout;
+use crate::sizes::format_size;
 use groups::listed_threads;
 
 const ROW_GROUP: &str = "storage-row";
@@ -376,28 +377,6 @@ impl SettingsPage {
             cx,
         ));
         sections
-    }
-}
-
-/// As `du -h` rounds: whole numbers from 10 up, a decimal under.
-pub(crate) fn format_size(bytes: u64) -> String {
-    const KB: f64 = 1024.;
-    const MB: f64 = KB * 1024.;
-    const GB: f64 = MB * 1024.;
-    let bytes_f = bytes as f64;
-    let (value, unit) = if bytes_f < KB {
-        return format!("{bytes} B");
-    } else if bytes_f < MB {
-        (bytes_f / KB, "KB")
-    } else if bytes_f < GB {
-        (bytes_f / MB, "MB")
-    } else {
-        (bytes_f / GB, "GB")
-    };
-    if value < 10. {
-        format!("{value:.1} {unit}")
-    } else {
-        format!("{value:.0} {unit}")
     }
 }
 

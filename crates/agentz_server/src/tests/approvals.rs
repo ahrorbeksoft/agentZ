@@ -125,3 +125,31 @@ async fn a_turn_stopped_at_a_block_marks_its_thread() {
             .is_some_and(|thread| !thread.stopped_at_block)
     );
 }
+
+/// A thread keeps the mode it was in before Plan while it's in Plan, for whichever app leaves
+/// it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_in_plan_mode_keeps_the_mode_before_it() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let mut client = connect_to_session(&server).await;
+    let thread_id = client.create_thread(&server).await;
+    client.wait_until_ready(thread_id).await;
+    for (mode, before_plan) in [("plan", Some("default")), ("default", None)] {
+        client
+            .ok(Request::SetConfigOption {
+                connection: ConnectionId::Thread(thread_id),
+                config_id: acp::SessionConfigId::new("mode"),
+                value: acp::SessionConfigOptionValue::value_id(mode),
+            })
+            .await;
+        client
+            .wait_until(|client| {
+                client
+                    .project_thread(thread_id)
+                    .is_some_and(|thread| thread.mode_before_plan.as_deref() == before_plan)
+            })
+            .await;
+    }
+}

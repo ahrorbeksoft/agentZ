@@ -292,7 +292,7 @@ pub(crate) fn render_usage_stats_tabs(
 ) -> AnyElement {
     let tabs = [
         ToggleButtonSimple::new("Limits", on_limits),
-        ToggleButtonSimple::new("Activity & Cost", on_stats),
+        ToggleButtonSimple::new("Activity & cost", on_stats),
     ];
     let id = "usage-sheet-tabs";
     let picked = usize::from(is_stats);

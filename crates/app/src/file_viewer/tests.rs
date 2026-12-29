@@ -300,6 +300,13 @@ fn find_steps_through_matches(cx: &mut TestAppContext) {
     });
     cx.simulate_keystrokes("enter");
     assert_eq!(current(&viewer, cx), Some((2, 1)));
+    // ‹ goes back, as the other find bars' does.
+    let previous = cx
+        .debug_bounds("file-viewer-find-previous")
+        .expect("the previous match's button");
+    cx.simulate_click(previous.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(current(&viewer, cx), Some((2, 0)));
     cx.simulate_keystrokes("escape");
     assert!(viewer.read_with(cx, |viewer, _| viewer.find.is_none()));
 }

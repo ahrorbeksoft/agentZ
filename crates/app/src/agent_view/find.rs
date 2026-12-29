@@ -3,23 +3,25 @@
 
 use std::ops::Range;
 
+use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::thread::{Entry, ToolCall};
 use collections::HashSet;
 use gpui::{
     AnyElement, App, Bounds, Context, Entity, Focusable, FollowMode, HighlightStyle, ListOffset,
-    Pixels, Point, StyledText, WeakEntity, Window, point,
+    Pixels, Point, StyledText, WeakEntity, Window, canvas, point,
 };
 use text_input::{TextInput, TextInputEvent};
-use ui::{Tooltip, prelude::*, utils::has_touch_sizes};
+use ui::{prelude::*, utils::has_touch_sizes};
 use util::ResultExt as _;
 
 use crate::attachment_image::{MessagePiece, image_link_ranges, message_pieces};
 use crate::controls::{error_line, field_frame};
+use crate::find_bar::{find_button, find_close, find_steps};
 use crate::thread_find::{
     FindOptions, FindTarget, MATCH_TOP_OFFSET, RESCAN_DELAY, Searched, ThreadFind, find_matches,
     find_query, merge_ranges,
 };
-use crate::tool_calls::{self, ActionLabel};
+use crate::tool_calls::{self, ActionLabel, ToolCallKind};
 
 use super::timeline::Row;
 use super::tool_call::{is_plan, named_tool_call};
@@ -84,11 +86,25 @@ impl AgentView {
                     }
                 });
                 // While find is open the conversation stays where its matches take it, rather
-                // than following what the agent writes.
-                self.list_state.set_follow_mode(FollowMode::Normal);
-                self.find = Some(ThreadFind::new(input.clone(), subscription));
+                // than following what the agent writes. At its end, that's once the bar has taken
+                // its room, or it would push the last lines under the composer.
+                let mut find = ThreadFind::new(input.clone(), subscription);
+                find.opened_at_end = self.list_state.is_following_tail();
+                if !find.opened_at_end {
+                    self.list_state.set_follow_mode(FollowMode::Normal);
+                }
+                self.find = Some(find);
                 input
             }
+        }
+    }
+
+    /// The conversation stops following its end, which is in view under the bar now.
+    fn stop_following_for_find(&mut self) {
+        if let Some(find) = &mut self.find
+            && std::mem::take(&mut find.opened_at_end)
+        {
+            self.list_state.set_follow_mode(FollowMode::Normal);
         }
     }
 
@@ -170,7 +186,7 @@ impl AgentView {
     /// Searches the conversation for the query, as Zed's thread search does: the current match
     /// stays current where it still is; otherwise the one in its place, or the first, becomes
     /// current and is shown.
-    fn search_thread(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn search_thread(&mut self, cx: &mut Context<Self>) {
         let Some(find) = &mut self.find else {
             return;
         };
@@ -198,7 +214,7 @@ impl AgentView {
         };
         let previous_index = find.active;
         let previous = find.active_match().cloned();
-        find.matches = matches;
+        find.set_matches(matches);
         find.unparsed = unparsed;
         let kept =
             previous.and_then(|previous| find.matches.iter().position(|found| *found == previous));
@@ -260,20 +276,21 @@ impl AgentView {
                     }
                 }
                 Entry::ToolCall(tool_call) => {
-                    if let Some(line) = self.tool_call_line_of(index, tool_call, cx) {
-                        sources.extend(line_pieces(&line).into_iter().enumerate().map(
-                            |(piece, text)| {
+                    sources.extend(
+                        self.searched_line(index, tool_call, cx)
+                            .into_iter()
+                            .enumerate()
+                            .map(|(piece, text)| {
                                 Source::Text(Searched {
                                     target: FindTarget::Title {
                                         entry: index,
                                         piece,
                                     },
-                                    text: text.into(),
+                                    text,
                                     hidden: Vec::new(),
                                 })
-                            },
-                        ));
-                    }
+                            }),
+                    );
                     if is_plan(tool_call) {
                         for part in 0..tool_call.text.len() {
                             sources.push(Source::Markdown((index, part + 1), false));
@@ -375,8 +392,8 @@ impl AgentView {
         }
     }
 
-    /// Shows the current match, as t3code does: what holds it opens (a folded run, a plan's
-    /// card, the plan section) and it's scrolled to about 96 px below the top.
+    /// Shows the current match, as t3code does: what holds it opens (a folded run, a folded
+    /// message, a plan's card, the plan section) and it's scrolled to about 96 px below the top.
     fn reveal_find_match(&mut self, cx: &mut Context<Self>) {
         let Some(found) = self
             .find
@@ -408,6 +425,7 @@ impl AgentView {
         match found.target {
             FindTarget::Markdown(key) => {
                 self.open_plan_for_find(entry, cx);
+                self.open_message_for_find(entry, cx);
                 if let Some(find) = &self.find {
                     find.scroll_to_line.set(None);
                 }
@@ -462,6 +480,60 @@ impl AgentView {
         }
     }
 
+    /// Opens the message at `entry` if it shows only a part of its text: one that another
+    /// thread or the CLI sent folds to its first line, and a long one of the user's own is cut.
+    fn open_message_for_find(&mut self, entry: usize, cx: &mut Context<Self>) {
+        let is_folded = self.message_sender(entry, cx).is_some();
+        if is_folded {
+            // Opened, it scrolls by itself past 384 px, so the match is scrolled to there too.
+            self.found_message_scrolls.entry(entry).or_default();
+        } else if !self.may_be_long(entry, cx) {
+            return;
+        }
+        if self.expanded_messages.insert(entry) {
+            self.remeasure_entry(entry);
+        }
+    }
+
+    /// The words of a tool call's line as find searches them. Those of a command or a file that
+    /// has ended are kept with their entry's revision, as nothing but the call decides them;
+    /// others name another thread, say who waits, or follow another call.
+    fn searched_line(&self, index: usize, tool_call: &ToolCall, cx: &App) -> Vec<SharedString> {
+        let thread = self.thread.read(cx);
+        let revision = thread.entry_revisions().get(index).copied();
+        let is_kept = !tool_call.is_running()
+            && matches!(
+                tool_call.kind,
+                acp::ToolKind::Execute
+                    | acp::ToolKind::Read
+                    | acp::ToolKind::Edit
+                    | acp::ToolKind::Delete
+                    | acp::ToolKind::Move
+                    | acp::ToolKind::Search
+            )
+            && thread.permission_request(&tool_call.id).is_none();
+        let kept = self.find.as_ref().filter(|_| is_kept).zip(revision);
+        if let Some((find, revision)) = kept
+            && let Some((kept_revision, words)) = find.call_lines.borrow().get(&index)
+            && *kept_revision == revision
+        {
+            return words.clone();
+        }
+        let words: Vec<SharedString> = self
+            .tool_call_line_of(index, tool_call, cx)
+            .map(|line| line_pieces(&line).into_iter().map(Into::into).collect())
+            .unwrap_or_default();
+        if let Some((find, revision)) = kept
+            && matches!(ToolCallKind::of(tool_call), ToolCallKind::Plain)
+            && self.described_call(tool_call, cx).is_none()
+        {
+            find.call_lines
+                .borrow_mut()
+                .insert(index, (revision, words.clone()));
+        }
+        words
+    }
+
     /// The line a tool call's row shows, when it has one of its own: subagents' and published
     /// artifacts' cards, a delegated task's card, a hidden call and one whose card asks its
     /// questions have none.
@@ -503,28 +575,12 @@ impl AgentView {
         let has_matches = !find.matches.is_empty();
         let is_invalid = find.error.is_some() || (!query.is_empty() && !has_matches);
         let focus = find.input.focus_handle(cx);
-        // Zed's: a click puts the cursor in the query, and acts as the key would there.
-        let button = |id: &'static str,
+        let option = |id: &'static str,
                       icon: IconName,
                       tooltip: &'static str,
                       action: &'static dyn gpui::Action,
-                      toggled: bool,
-                      enabled: bool| {
-            let focus_for_click = focus.clone();
-            let focus = focus.clone();
-            div().debug_selector(move || id.into()).child(
-                IconButton::new(id, icon)
-                    .shape(ui::IconButtonShape::Square)
-                    .toggle_state(toggled)
-                    .disabled(!enabled)
-                    .on_click(move |_, window, cx| {
-                        if !focus_for_click.is_focused(window) {
-                            window.focus(&focus_for_click, cx);
-                        }
-                        window.dispatch_action(action.boxed_clone(), cx);
-                    })
-                    .tooltip(move |_, cx| Tooltip::for_action_in(tooltip, action, &focus, cx)),
-            )
+                      is_on: bool| {
+            find_button(id, icon, tooltip, action, is_on, true, &focus)
         };
         let options = find.options;
         // On a phone the query has the width, and what narrows and steps it a row of its own.
@@ -533,71 +589,39 @@ impl AgentView {
             h_flex()
                 .flex_none()
                 .gap_1()
-                .child(button(
+                .child(option(
                     "thread-find-case",
                     IconName::CaseSensitive,
                     "Match Case Sensitivity",
                     &ToggleCaseSensitive,
                     options.case_sensitive,
-                    true,
                 ))
-                .child(button(
+                .child(option(
                     "thread-find-word",
                     IconName::WholeWord,
                     "Match Whole Words",
                     &ToggleWholeWord,
                     options.whole_word,
-                    true,
                 ))
-                .child(button(
+                .child(option(
                     "thread-find-regex",
                     IconName::Regex,
                     "Use Regular Expressions",
                     &ToggleRegex,
                     options.regex,
-                    true,
                 ))
         };
         let steps = || {
-            h_flex()
-                .flex_none()
-                .gap_1()
-                .child(button(
-                    "thread-find-previous",
-                    IconName::ChevronLeft,
-                    "Previous Match",
-                    &SelectPreviousThreadMatch,
-                    false,
-                    has_matches,
-                ))
-                .child(button(
-                    "thread-find-next",
-                    IconName::ChevronRight,
-                    "Next Match",
-                    &SelectNextThreadMatch,
-                    false,
-                    has_matches,
-                ))
-                .child(
-                    div()
-                        .debug_selector(|| "thread-find-count".into())
-                        .ml_1()
-                        .min_w(rems(2.5))
-                        .child(
-                            Label::new(find.count(&query))
-                                .size(LabelSize::Small)
-                                .when(!has_matches, |this| this.color(Color::Muted)),
-                        ),
-                )
+            find_steps(
+                "thread-find",
+                find.count(&query),
+                has_matches,
+                &SelectPreviousThreadMatch,
+                &SelectNextThreadMatch,
+                &focus,
+            )
         };
-        let close = button(
-            "thread-find-close",
-            IconName::Close,
-            "Close Search",
-            &DismissThreadSearch,
-            false,
-            true,
-        );
+        let close = find_close("thread-find", &DismissThreadSearch, &focus);
         let field = field_frame(focus.is_focused(window), is_invalid, cx)
             .min_w_32()
             .flex_1()
@@ -607,7 +631,6 @@ impl AgentView {
                     .debug_selector(|| "thread-find-query".into())
                     .flex_1()
                     .min_w_0()
-                    .when(is_invalid, |this| this.text_color(Color::Error.color(cx)))
                     .child(find.input.clone()),
             )
             .when(!is_stacked, |field| field.child(choices()));
@@ -617,10 +640,26 @@ impl AgentView {
                 .key_context(FIND_KEY_CONTEXT)
                 .flex_none()
                 .w_full()
-                .p_1p5()
+                .px_2()
+                .py_1()
                 .bg(colors.editor_background)
                 .border_b_1()
-                .border_color(colors.border.opacity(0.6))
+                .border_color(colors.border)
+                .children(find.opened_at_end.then(|| {
+                    // Once the frame it's drawn in is laid out, the list under it too.
+                    let view = cx.entity().downgrade();
+                    canvas(
+                        move |_, window, cx| {
+                            window.defer(cx, move |_, cx| {
+                                view.update(cx, |view, _| view.stop_following_for_find())
+                                    .log_err();
+                            });
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .size_full()
+                }))
                 .child(
                     h_flex()
                         .w_full()
@@ -653,10 +692,13 @@ impl AgentView {
 /// color, as Zed paints them.
 pub(crate) fn found_text(
     text: impl Into<SharedString>,
-    found: Vec<(Range<usize>, bool)>,
+    mut found: Vec<(Range<usize>, bool)>,
     cx: &App,
 ) -> AnyElement {
     let text = text.into();
+    // Text that changed is searched again only in a moment, and what was found in the old one
+    // may be past the new one's end.
+    found.retain(|(range, _)| text.get(range.clone()).is_some());
     if found.is_empty() {
         return text.into_any_element();
     }

@@ -188,7 +188,7 @@ async fn steering_waits_for_a_running_tool_calls_step() {
         .ok(Request::SteerQueuedMessage { connection, id })
         .await;
 
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    client.settle(Duration::from_millis(300)).await;
     let thread = client.thread(connection);
     assert!(thread.is_working());
     assert!(thread.state.steering_queued);
@@ -416,7 +416,7 @@ async fn task_send_steers_a_running_subthread_when_its_agent_supports_steering()
     assert_eq!(sent["delivery"], json!("steered"), "{sent}");
     // The parent's message isn't the user's: it isn't in the child's queue, and it waits for
     // the agent's step without stopping it.
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    client.settle(Duration::from_millis(300)).await;
     let state = &client.thread(connection).state;
     assert!(state.steering_messages.is_empty());
     assert!(state.queued_messages.is_empty());

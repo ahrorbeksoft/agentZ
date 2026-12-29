@@ -29,6 +29,11 @@ const QUIET_BEFORE_PING: Duration = if cfg!(target_family = "wasm") {
 /// timeout with the thread standing still.
 const TIMEOUT_AFTER_WAKING_IN_A_BROWSER: Duration = Duration::from_secs(3);
 
+/// How long a connection has, once a message sent over it waits for its answer, to show that
+/// it's there. A phone's network can go without the page hearing of it, and the usual timeouts
+/// would leave the message "Sending…" for most of a minute.
+const TIMEOUT_WITH_AN_ANSWER_DUE: Duration = Duration::from_secs(8);
+
 /// How long after a ping with nothing coming in the connection is given up on.
 fn timeout(route: RouteKind) -> Duration {
     match route {
@@ -52,8 +57,8 @@ pub(super) struct Liveness {
     timeout: Duration,
     /// The timeout of a ping sent on waking.
     waking_timeout: Duration,
-    /// Whether the ping out was sent on waking.
-    woke: bool,
+    /// The timeout of the ping out.
+    ping_timeout: Duration,
     /// When the ping still waiting for any frame was sent.
     pinged_at: Option<Instant>,
 }
@@ -74,7 +79,7 @@ impl Liveness {
         Self {
             timeout: timeout(route),
             waking_timeout: waking_timeout.min(timeout(route)),
-            woke: false,
+            ping_timeout: timeout(route),
             pinged_at: None,
         }
     }
@@ -83,16 +88,11 @@ impl Liveness {
     pub(super) fn check(&mut self, since_last_frame: Duration, now: Instant) -> Verdict {
         if let Some(pinged_at) = self.pinged_at {
             let since_ping = now.saturating_duration_since(pinged_at);
-            let timeout = if self.woke {
-                self.waking_timeout
-            } else {
-                self.timeout
-            };
             if since_last_frame <= since_ping {
                 // Something came after the ping, or with it where the clock can't tell
                 // them apart (a browser's is coarse): alive.
                 self.pinged_at = None;
-            } else if since_ping >= timeout {
+            } else if since_ping >= self.ping_timeout {
                 return Verdict::Dead;
             } else {
                 return Verdict::Fine;
@@ -100,7 +100,7 @@ impl Liveness {
         }
         if since_last_frame >= QUIET_BEFORE_PING {
             self.pinged_at = Some(now);
-            self.woke = false;
+            self.ping_timeout = self.timeout;
             return Verdict::Ping;
         }
         Verdict::Fine
@@ -115,7 +115,21 @@ impl Liveness {
             return false;
         }
         self.pinged_at = Some(now);
-        self.woke = true;
+        self.ping_timeout = self.waking_timeout;
+        true
+    }
+
+    /// A message has waited a while for its answer: a ping, unless one is out, and either must
+    /// be answered, or followed by anything, soon. Whether to send one.
+    pub(super) fn answer_is_due(&mut self, now: Instant) -> bool {
+        let timeout = self.timeout.min(TIMEOUT_WITH_AN_ANSWER_DUE);
+        if let Some(pinged_at) = self.pinged_at {
+            let since_ping = now.saturating_duration_since(pinged_at);
+            self.ping_timeout = self.ping_timeout.min(since_ping + timeout);
+            return false;
+        }
+        self.pinged_at = Some(now);
+        self.ping_timeout = timeout;
         true
     }
 }
@@ -215,6 +229,33 @@ mod tests {
         assert_eq!(alive.check(Duration::ZERO, at(1)), Verdict::Fine);
         assert_eq!(alive.check(Duration::from_secs(5), at(6)), Verdict::Ping);
         assert_eq!(alive.check(Duration::from_secs(14), at(15)), Verdict::Fine);
+    }
+
+    #[test]
+    fn a_dead_connection_with_a_message_waiting_is_given_up_on_soon() {
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        let quiet = Duration::from_secs(600);
+
+        let mut dead = Liveness::new(RouteKind::Relay);
+        assert!(dead.answer_is_due(start));
+        assert_eq!(dead.check(quiet, at(7)), Verdict::Fine);
+        assert_eq!(dead.check(quiet, at(8)), Verdict::Dead);
+
+        // With the usual ping out already, it counts from the message, not anew each time.
+        let mut pinged = Liveness::new(RouteKind::Relay);
+        assert_eq!(pinged.check(quiet, start), Verdict::Ping);
+        assert!(!pinged.answer_is_due(at(10)));
+        assert!(!pinged.answer_is_due(at(15)));
+        assert_eq!(pinged.check(quiet, at(17)), Verdict::Fine);
+        assert_eq!(pinged.check(quiet, at(18)), Verdict::Dead);
+
+        // Alive but slow to answer, it keeps its usual patience after.
+        let mut alive = Liveness::new(RouteKind::Relay);
+        assert!(alive.answer_is_due(start));
+        assert_eq!(alive.check(Duration::ZERO, at(5)), Verdict::Fine);
+        assert_eq!(alive.check(quiet, at(30)), Verdict::Ping);
+        assert_eq!(alive.check(quiet, at(50)), Verdict::Fine);
     }
 
     /// This machine's server answers within the clock's resolution of the ping: the answer

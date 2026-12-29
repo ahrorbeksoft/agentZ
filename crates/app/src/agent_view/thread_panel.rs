@@ -31,8 +31,8 @@ pub(super) use arrange::MENU_KEY_CONTEXT as BLOCKS_MENU_KEY_CONTEXT;
 pub(crate) use arrange::PanelBlocksState;
 use blocks::BlockInputs;
 
-/// The servers' block: its heading and five rows before it scrolls.
-const SERVERS_MAX_HEIGHT: Pixels = px(190.);
+/// A listed section, as Servers: its heading and five rows before it scrolls.
+const LISTED_SECTION_MAX_HEIGHT: Pixels = px(190.);
 
 /// Where the thread panel draws (`design/panels`, topics 1 A and 2 A).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -252,7 +252,7 @@ impl AgentView {
     fn render_commit_block(
         &self,
         inputs: &BlockInputs,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if inputs.is_new_thread {
@@ -260,7 +260,7 @@ impl AgentView {
         }
         let has_turns = self.has_turns(cx);
         inputs.inspector.update(cx, |inspector, cx| {
-            inspector.render_commit_block(has_turns, cx)
+            inspector.render_commit_block(has_turns, window, cx)
         })
     }
 
@@ -303,31 +303,43 @@ impl AgentView {
             .inspector
             .update(cx, |inspector, cx| inspector.render_servers(cx))?;
         Some(
-            v_flex()
+            self.render_listed_section("Servers", "thread-panel-servers", servers, window, cx)
                 .debug_selector(|| "inspector-servers".into())
-                .max_h(SERVERS_MAX_HEIGHT)
-                .child(
-                    h_flex().flex_none().h(px(28.)).px(rows::ROW_PADDING).child(
-                        Label::new("Servers")
-                            .size(LabelSize::XSmall)
-                            .color(Color::Muted),
-                    ),
-                )
-                .child(with_scrollbar(
-                    v_flex()
-                        .id("thread-panel-servers")
-                        .flex_auto()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .child(servers),
-                    v_flex().flex_auto().min_h_0(),
-                    format!("thread-panel-servers-{}", self.thread_id.0),
-                    ScrollAxes::Vertical,
-                    window,
-                    cx,
-                ))
                 .into_any_element(),
         )
+    }
+
+    /// `rows` under their heading, scrolling past five.
+    fn render_listed_section(
+        &self,
+        heading: &'static str,
+        id: &'static str,
+        rows: impl IntoElement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        v_flex()
+            .max_h(LISTED_SECTION_MAX_HEIGHT)
+            .child(
+                h_flex().flex_none().h(px(28.)).px(rows::ROW_PADDING).child(
+                    Label::new(heading)
+                        .size(LabelSize::XSmall)
+                        .color(Color::Muted),
+                ),
+            )
+            .child(with_scrollbar(
+                v_flex()
+                    .id(id)
+                    .flex_auto()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(rows),
+                v_flex().flex_auto().min_h_0(),
+                format!("{id}-{}", self.thread_id.0),
+                ScrollAxes::Vertical,
+                window,
+                cx,
+            ))
     }
 
     fn render_lineage_block(
@@ -400,20 +412,10 @@ impl AgentView {
                     .into_any_element(),
             ),
             None => {
+                place.push(self.render_machine_choice(style, cx));
                 if self.in_workspaces(cx) {
-                    place.push(self.render_machine_label("new-thread-machine", style, cx));
                     place.push(self.render_folder_picker(style, cx));
-                } else if is_chat {
-                    place.push(
-                        self.render_chat_machine_picker(style, cx)
-                            .unwrap_or_else(|| {
-                                self.render_machine_label("new-thread-machine", style, cx)
-                            }),
-                    );
-                } else {
-                    place.push(self.render_machine_picker(style, cx).unwrap_or_else(|| {
-                        self.render_machine_label("new-thread-machine", style, cx)
-                    }));
+                } else if !is_chat {
                     place.push(self.render_checkout_picker(style, cx));
                 }
             }
@@ -442,10 +444,29 @@ impl AgentView {
                         } else {
                             "Show Thread Details"
                         }))
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_inspector(cx))),
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_details(cx))),
                 )
                 .into_any_element(),
         )
+    }
+
+    /// Shows or hides the panel, from its button or the command palette.
+    pub(super) fn toggle_details(&mut self, cx: &mut Context<Self>) {
+        self.clear_panel_hover(cx);
+        if self.is_inspector_floating && !self.is_inspector_inline() {
+            self.close_floating_panel(cx);
+        } else {
+            self.toggle_inspector(cx);
+        }
+    }
+
+    /// Drops what the pointer brought up in the panel. A row that goes away under the pointer
+    /// never hears it leave, so its tooltip or card would be there when the row is next drawn.
+    pub(super) fn clear_panel_hover(&mut self, cx: &mut Context<Self>) {
+        self.panel_usage.clear_hover();
+        if let Some(inspector) = &self.inspector {
+            inspector.update(cx, |inspector, cx| inspector.clear_hover_card(cx));
+        }
     }
 }
 
@@ -491,8 +512,8 @@ impl ChangeStat {
     }
 }
 
-/// Asks the thread's server what the thread changed, for its header's button. `None` when it
-/// couldn't say.
+/// Asks the thread's server what the thread changed, for a terminal thread's header and a
+/// subthread's card. `None` when it couldn't say.
 pub(crate) fn load_change_stat(
     client: &ServerClient,
     thread_id: ThreadId,

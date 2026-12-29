@@ -17,8 +17,8 @@ use text_input::TextInput;
 use ui::prelude::*;
 
 use crate::controls::{
-    ActionButton, ActionSize, ActionStyle, TOUCH_RADIUS, card_frame_style, error_line, field_label,
-    text_field,
+    ActionButton, ActionSize, ActionStyle, CONTROL_TEXT_SIZE, TOUCH_RADIUS, card_frame_style,
+    error_line, field_label, text_field,
 };
 use crate::responsive::SafeAreaInsets;
 
@@ -109,6 +109,8 @@ pub(crate) fn dialog_surface(
     } else {
         let surface = v_flex()
             .w(dialog_width(preferred, window))
+            // Longer than the window, its body scrolls and its foot stays in reach.
+            .max_h(window.viewport_size().height - DIALOG_MARGIN * 2.)
             .overflow_hidden();
         match frame {
             DialogFrame::Picker => surface
@@ -161,12 +163,15 @@ pub(crate) fn sheet_grabber(cx: &App) -> gpui::Div {
         )
 }
 
-/// A sheet's title: 17 px semibold, as every sheet's header draws it.
+/// A sheet header's title: 17 px semibold, in one line beside its buttons.
 pub(crate) fn sheet_title(title: impl Into<SharedString>, cx: &App) -> gpui::Div {
+    title_text(title, SHEET_TITLE_SIZE.into(), cx).truncate()
+}
+
+fn title_text(title: impl Into<SharedString>, size: AbsoluteLength, cx: &App) -> gpui::Div {
     div()
         .min_w_0()
-        .truncate()
-        .text_size(SHEET_TITLE_SIZE)
+        .text_size(size)
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(cx.theme().colors().text)
         .child(title.into())
@@ -275,29 +280,18 @@ pub(crate) fn render_phone_dialog(
                 .child(content)
                 .into_any_element()
         }
-        PhoneDialog::Card => {
-            let colors = cx.theme().colors();
-            v_flex()
-                .debug_selector(|| "modal-card".into())
-                .w_full()
-                .rounded(px(12.))
-                .border_1()
-                .border_color(colors.border)
-                .bg(colors.elevated_surface_background)
-                .shadow(vec![
-                    BoxShadow::new(px(0.), px(24.), gpui::black().opacity(0.45))
-                        .blur_radius(px(64.)),
-                ])
-                .overflow_hidden()
-                .child(
-                    div()
-                        .id("modal-card-scroll")
-                        .max_h(viewport_height - insets.top - insets.bottom - DIALOG_MARGIN * 2.)
-                        .overflow_y_scroll()
-                        .child(modal),
-                )
-                .into_any_element()
-        }
+        PhoneDialog::Card => card_frame_style(v_flex(), cx)
+            .debug_selector(|| "modal-card".into())
+            .w_full()
+            .overflow_hidden()
+            .child(
+                div()
+                    .id("modal-card-scroll")
+                    .max_h(viewport_height - insets.top - insets.bottom - DIALOG_MARGIN * 2.)
+                    .overflow_y_scroll()
+                    .child(modal),
+            )
+            .into_any_element(),
     }
 }
 
@@ -348,28 +342,59 @@ pub(crate) fn sheet_header_action(
         .into_any_element()
 }
 
-/// A dialog's part over its foot, for its heading and what it says or asks.
-pub(crate) fn dialog_body(window: &Window) -> gpui::Div {
-    v_flex().gap_3().map(|body| {
+/// A dialog's part over its foot, for its heading and what it says or asks. It scrolls when
+/// the window is too low for it; a sheet scrolls whole.
+pub(crate) fn dialog_body(window: &Window) -> gpui::Stateful<gpui::Div> {
+    v_flex().id("dialog-body").gap_3().map(|body| {
         if in_sheet(window) {
             body.px_4().pt_3().pb_2()
         } else {
-            body.p_5()
+            body.p_5().min_h_0().overflow_y_scroll()
         }
     })
 }
 
-/// A dialog's title, larger in a sheet.
+/// A dialog's title, larger in a sheet. It wraps, as a question's names what it deletes, up to
+/// a few lines, so a thread's endless title can't push the buttons out of the window.
 pub(crate) fn dialog_title(title: impl Into<SharedString>, window: &Window, cx: &App) -> gpui::Div {
-    if in_sheet(window) {
-        return sheet_title(title, cx);
-    }
-    div()
-        .min_w_0()
-        .text_size(rems_from_px(DIALOG_TITLE_SIZE))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(cx.theme().colors().text)
-        .child(title.into())
+    let size = if in_sheet(window) {
+        SHEET_TITLE_SIZE.into()
+    } else {
+        rems_from_px(DIALOG_TITLE_SIZE).into()
+    };
+    title_text(title, size, cx).line_clamp(4)
+}
+
+/// A question's heading, in the confirms and the prompts alike: its icon on a tile of its
+/// color, then the title, which wraps.
+pub(crate) fn question_heading(
+    icon: IconName,
+    color: Color,
+    title: impl Into<SharedString>,
+    window: &Window,
+    cx: &App,
+) -> gpui::Div {
+    h_flex()
+        .gap_3()
+        .child(
+            div()
+                .size(px(32.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(8.))
+                .bg(color.color(cx).opacity(0.12))
+                .child(Icon::new(icon).size(IconSize::Medium).color(color)),
+        )
+        .child(dialog_title(title, window, cx).flex_1())
+}
+
+/// What a question says under its heading.
+pub(crate) fn question_line(line: impl Into<SharedString>) -> Label {
+    Label::new(line)
+        .size(LabelSize::Custom(rems_from_px(CONTROL_TEXT_SIZE)))
+        .color(Color::Muted)
 }
 
 /// A dialog's title with the line that says what it's for.
@@ -408,6 +433,7 @@ pub(crate) fn dialog_footer(
         )
     } else {
         h_flex()
+            .flex_none()
             .px_5()
             .py_3()
             .gap_2()

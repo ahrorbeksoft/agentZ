@@ -63,6 +63,8 @@ pub(super) struct McpServerForm {
     /// Why the server couldn't keep it.
     error: Option<SharedString>,
     saving: Option<Task<()>>,
+    /// Its fields' texts as it was opened.
+    opened_with: Vec<String>,
 }
 
 /// Whose server a row is.
@@ -88,12 +90,12 @@ impl SettingsPage {
         let header = match &self.mcp_servers_page {
             McpServersPage::Form(form) => header.sub_page(
                 match (&form.replacing, form.remote) {
-                    (Some(_), _) => "Configure MCP Server",
-                    (None, false) => "Add Local MCP Server",
-                    (None, true) => "Add Remote MCP Server",
+                    (Some(_), _) => "Configure MCP server",
+                    (None, false) => "Add local MCP server",
+                    (None, true) => "Add remote MCP server",
                 },
                 "settings-crumb-mcp-servers",
-                |this, _, cx| this.close_mcp_server_form(cx),
+                |this, window, cx| this.leave_form(window, cx),
             ),
             McpServersPage::List => header,
         };

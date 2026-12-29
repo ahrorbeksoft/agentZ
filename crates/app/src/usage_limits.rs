@@ -359,10 +359,10 @@ pub(crate) fn limit_tooltip(
     })
 }
 
-/// The window the gauge shows, as the setting says. The current session is the
-/// shortest window, whatever it's called, but a window that's used up stops the account until it
-/// resets, so it shows in its place, however much the session has left. Without any window's
-/// length, the session can't be told, and the tightest shows.
+/// The window the gauge shows, as the setting says. "5-hour" is the shortest window, whatever its
+/// length, but a window that's used up stops the account until it resets, so it shows in its
+/// place, however much the shortest has left. Without any window's length, the shortest can't be
+/// told, and the tightest shows.
 pub(crate) fn shown_window(
     windows: &[LimitWindow],
     which: UsageWindow,

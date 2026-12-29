@@ -13,6 +13,7 @@ use ui::prelude::*;
 use ui::rems_from_px;
 
 use super::parts::{format_relative_time, subthread_states, thread_agent_icon};
+use super::thread_card::shown_title;
 use super::{ARCHIVED_PAGE_COUNT, SEARCH_KEY_CONTEXT, Sidebar, SidebarEvent, thread_element_id};
 use crate::NewThread;
 use crate::controls::fold_arrow;
@@ -43,8 +44,9 @@ pub(super) struct PhoneRow {
     pub(super) key: ThreadKey,
     pub(super) thread: Thread,
     pub(super) status: Option<ThreadStatus>,
-    pub(super) typed_draft: bool,
     pub(super) is_snoozed: bool,
+    /// What it's called here, where `thread.title` is what a rename starts from.
+    pub(super) title: SharedString,
 }
 
 impl PhoneRow {
@@ -444,10 +446,10 @@ impl Sidebar {
     fn phone_row(&self, machine: MachineId, thread: Thread, cx: &App) -> Option<PhoneRow> {
         let store = self.store(machine, cx)?;
         let status = store.read(cx).thread_status(thread.id);
-        let typed_draft = thread.is_draft && thread.unsent_text.is_some();
         let is_snoozed = store
             .read(cx)
             .is_thread_snoozed(thread.id, crate::clock::now());
+        let title = shown_title(store.read(cx), &thread);
         Some(PhoneRow {
             key: ThreadKey {
                 machine,
@@ -455,8 +457,8 @@ impl Sidebar {
             },
             thread,
             status,
-            typed_draft,
             is_snoozed,
+            title,
         })
     }
 
@@ -657,7 +659,9 @@ impl Sidebar {
                         .child(words(label.into(), status.color()))
                         .into_any_element()
                 }
-                None if row.typed_draft => words("draft".into(), Color::Muted).into_any_element(),
+                None if thread.unsent_text.is_some() => {
+                    words("Draft".into(), Color::Muted).into_any_element()
+                }
                 None => words(age.clone(), Color::Placeholder).into_any_element(),
             }
         };
@@ -678,7 +682,7 @@ impl Sidebar {
                 .items_center()
                 .child(
                     div().flex_1().min_w_0().overflow_hidden().child(
-                        Label::new(thread.title.clone())
+                        Label::new(row.title.clone())
                             .size(LabelSize::Custom(rems_from_px(16_f32)))
                             .when(is_shelved, |title| title.color(Color::Muted))
                             .weight(if row.status == Some(ThreadStatus::Completed) {

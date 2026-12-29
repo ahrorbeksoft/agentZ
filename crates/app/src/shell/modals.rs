@@ -5,24 +5,27 @@
 use std::path::Path;
 
 use gpui::{
-    App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable as _,
-    PathPromptOptions, Window,
+    App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, PathPromptOptions,
+    PromptLevel, Window,
 };
 use ui::prelude::*;
 use util::ResultExt as _;
 
 use super::{Overlay, OverlayKind, Shell, ThreadView, reveal_project};
 use crate::add_project_modal::{AddProjectModal, AddProjectModalEvent};
+use crate::agent_login::LoginDialog;
 use crate::app_settings::MachineProfile;
 use crate::command_palette::CommandPalette;
 use crate::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::connect_app_modal::ConnectAppModal;
+use crate::dialog_layout::PhoneDialog;
 use crate::go_to_picker::{GoToPicker, thread_places};
 #[cfg(not(target_family = "wasm"))]
 use crate::machine_modal::MachineModal;
 use crate::machines::{MachineId, Machines, ProjectKey, ThreadKey};
 use crate::mcp_sign_in::McpSignInDialog;
-use crate::settings_page::{AccountDialog, ImportSkillsDialog};
+use crate::message_secret::AddSecretDialog;
+use crate::settings_page::{AccountDialog, AddFromGitHubDialog};
 use crate::shortcut_sheet::ShortcutSheet;
 use crate::snooze::{CustomSnoozeModal, EditSnoozeOptions};
 use crate::updates::UpdateDialog;
@@ -30,70 +33,102 @@ use crate::user_account::UserAccountStore;
 use crate::user_account_modal::{UserAccountModal, UserAccountModalMode};
 use crate::{AddProject, GoTo, ShowShortcuts, ToggleCommandPalette, ToggleProjectSwitcher};
 
-impl Shell {
-    pub(super) fn dismiss_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.modal_drag = Default::default();
-        // A confirmation over the account dialog gives it back.
-        if let Some((dialog, _)) = &self.account_dialog
-            && self.confirm_dialog.take().is_some()
-        {
-            window.focus(&dialog.focus_handle(cx), cx);
-            cx.notify();
-            return;
-        }
-        let had_account_dialog = self.account_dialog.take().is_some();
-        let had_import_skills_dialog = self.import_skills_dialog.take().is_some();
-        let had_mcp_sign_in = self.drop_mcp_sign_in(cx);
-        let had_add_secret = self.add_secret.take().is_some();
-        let had_new_thread_modal = self.new_thread_modal.take().is_some();
-        let had_add_project_modal = self.add_project_modal.take().is_some();
-        let had_machine_modal = self.machine_modal.take().is_some();
-        let had_confirm_dialog = self.confirm_dialog.take().is_some();
-        let overlay = self.overlay.take();
-        if let Some(focus) = overlay
-            .as_ref()
-            .and_then(|overlay| overlay.previous_focus.clone())
-            // Another thread may have opened under it meanwhile.
-            .filter(|focus| focus.is_rendered(window))
-        {
-            window.focus(&focus, cx);
-            cx.notify();
-        } else if had_new_thread_modal
-            || had_add_project_modal
-            || had_machine_modal
-            || had_confirm_dialog
-            || had_account_dialog
-            || had_import_skills_dialog
-            || had_mcp_sign_in
-            || had_add_secret
-            || overlay.is_some()
-        {
-            self.focus_main(window, cx);
-            cx.notify();
+impl OverlayKind {
+    /// A dialog, centered, rather than a picker near the window's top.
+    pub(super) fn is_dialog(self) -> bool {
+        match self {
+            Self::Machine
+            | Self::ImportSkills
+            | Self::AddSecret
+            | Self::ProjectIcon
+            | Self::GitHubSkills
+            | Self::CustomSnooze
+            | Self::UpdateDialog
+            | Self::UserAccount
+            | Self::ConnectApp => true,
+            Self::NewThread
+            | Self::AddProject
+            | Self::ShortcutSheet
+            | Self::CommandPalette
+            | Self::GoTo
+            | Self::ProjectIconFile => false,
         }
     }
 
-    /// Whether a dialog is open: one with something to answer or fill in, which nothing under it
-    /// takes the keys from. A picker isn't one; it gives way.
-    fn has_dialog(&self) -> bool {
-        self.new_thread_modal.is_some()
-            || self.add_project_modal.is_some()
-            || self.machine_modal.is_some()
-            || self.confirm_dialog.is_some()
+    /// How it shows on a phone.
+    pub(super) fn on_phone(self) -> PhoneDialog {
+        match self {
+            Self::NewThread | Self::AddProject | Self::Machine => PhoneDialog::FullSheet,
+            _ if self.is_dialog() => PhoneDialog::BottomSheet,
+            _ => PhoneDialog::Card,
+        }
+    }
+
+    /// Whether only Settings opens it, so it goes with it.
+    pub(super) fn belongs_to_settings(self) -> bool {
+        matches!(
+            self,
+            Self::ImportSkills | Self::GitHubSkills | Self::ProjectIcon | Self::ProjectIconFile
+        )
+    }
+}
+
+impl Overlay {
+    /// Has a press beside the overlay leave it open while `holds_draft` says something is
+    /// typed in it.
+    fn keep_draft<V: 'static>(&mut self, view: Entity<V>, holds_draft: fn(&V, &App) -> bool) {
+        self.holds_draft = Some(Box::new(move |cx| holds_draft(view.read(cx), cx)));
+    }
+}
+
+impl Shell {
+    /// Closes the modal shown, giving back the focus: a question over another dialog gives that
+    /// one back, and the others go together.
+    pub(super) fn dismiss_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.confirm_dialog.take().is_some() {
+            let focus = self.focus_under_confirm.take();
+            match self.shown_modal(cx) {
+                Some(under) => window.focus(&focus.unwrap_or(under.focus_handle), cx),
+                None => self.focus_main(window, cx),
+            }
+            if let Some(next) = self.waiting_questions.pop_front() {
+                self.open_confirm_dialog(next, window, cx);
+            }
+            cx.notify();
+            return;
+        }
+        let had_dialog = self.account_dialog.take().is_some();
+        let had_dialog = self.drop_shown_logins(cx) || had_dialog;
+        let overlay = self.overlay.take();
+        if !had_dialog && overlay.is_none() {
+            return;
+        }
+        // Another thread may have opened under it meanwhile.
+        match overlay
+            .and_then(|overlay| overlay.previous_focus)
+            .filter(|focus| focus.is_rendered(window))
+        {
+            Some(focus) => window.focus(&focus, cx),
+            None => self.focus_main(window, cx),
+        }
+        cx.notify();
+    }
+
+    /// Whether a question or a login is open, which nothing opens unseen under.
+    fn has_question(&self) -> bool {
+        self.confirm_dialog.is_some()
             || self.account_dialog.is_some()
-            || self.import_skills_dialog.is_some()
             || self.mcp_sign_in.is_some()
-            || self.add_secret.is_some()
-            || matches!(
-                self.overlay_kind(),
-                Some(
-                    OverlayKind::UserAccount
-                        | OverlayKind::GitHubSkills
-                        | OverlayKind::CustomSnooze
-                        | OverlayKind::ProjectIcon
-                        | OverlayKind::UpdateDialog
-                )
-            )
+            || self.shown_login().is_some()
+    }
+
+    /// Whether a dialog is open: one with something to answer or fill in, which nothing under
+    /// it takes the keys from. A picker isn't one; it gives way.
+    fn has_dialog(&self) -> bool {
+        self.has_question()
+            || self.overlay_kind().is_some_and(|kind| {
+                kind.is_dialog() || matches!(kind, OverlayKind::NewThread | OverlayKind::AddProject)
+            })
     }
 
     /// Closes the picker that's open, for what is about to change under it. Returns `false`
@@ -121,44 +156,48 @@ impl Shell {
     }
 
     /// Whether an overlay of `kind` may open. Its key closes it when it's open, and it takes
-    /// another picker's place, focus given back first, as Zed's modals replace each other.
-    fn make_room_for(
+    /// another's place, focus given back first, as Zed's modals replace each other. A picker,
+    /// which a key opens from anywhere, never takes a dialog's place.
+    pub(super) fn make_room_for(
         &mut self,
         kind: OverlayKind,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.has_dialog() {
+        if self.has_question() {
             return false;
         }
         match self.overlay_kind() {
+            Some(open) if open.is_dialog() && !kind.is_dialog() => false,
             Some(open) => {
                 self.dismiss_modal(window, cx);
-                open != kind
+                open != kind || kind.is_dialog()
             }
             None => true,
         }
     }
 
-    fn open_overlay<V: Render + EventEmitter<DismissEvent>>(
+    pub(super) fn open_overlay<V: Focusable + Render + EventEmitter<DismissEvent>>(
         &mut self,
         kind: OverlayKind,
         view: Entity<V>,
         previous_focus: Option<FocusHandle>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> &mut Overlay {
         let subscription =
             cx.subscribe_in(&view, window, |this, _, _: &DismissEvent, window, cx| {
                 this.dismiss_modal(window, cx);
             });
-        self.overlay = Some(Overlay {
+        cx.notify();
+        self.overlay.insert(Overlay {
             kind,
+            focus_handle: view.focus_handle(cx),
             view: view.into(),
             previous_focus,
-            _subscription: subscription,
-        });
-        cx.notify();
+            holds_draft: None,
+            _subscriptions: vec![subscription],
+        })
     }
 
     /// Sign In, Create Account and the account's other forms.
@@ -189,7 +228,8 @@ impl Shell {
             previous,
             window,
             cx,
-        );
+        )
+        .keep_draft(modal.clone(), UserAccountModal::holds_draft);
         Some(modal)
     }
 
@@ -225,8 +265,9 @@ impl Shell {
         self.open_overlay(OverlayKind::ConnectApp, modal, previous, window, cx);
     }
 
-    /// A dialog the settings page made, which gives focus back to the page as it closes.
-    pub(super) fn open_settings_overlay<V: Render + EventEmitter<DismissEvent>>(
+    /// A dialog or picker the settings page made, which gives focus back to the page as it
+    /// closes.
+    pub(super) fn open_settings_overlay<V: Focusable + Render + EventEmitter<DismissEvent>>(
         &mut self,
         kind: OverlayKind,
         view: Entity<V>,
@@ -241,6 +282,19 @@ impl Shell {
             .as_ref()
             .map(|(page, _)| page.focus_handle(cx));
         self.open_overlay(kind, view, previous_focus, window, cx);
+    }
+
+    /// Add Skill's Add from GitHub….
+    pub(super) fn open_github_skills(
+        &mut self,
+        dialog: Entity<AddFromGitHubDialog>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_settings_overlay(OverlayKind::GitHubSkills, dialog.clone(), window, cx);
+        if let Some(overlay) = &mut self.overlay {
+            overlay.keep_draft(dialog, AddFromGitHubDialog::holds_draft);
+        }
     }
 
     /// The title bar's Update: what it reaches, before it starts (`design/updates/` topic 3 A).
@@ -399,12 +453,16 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.make_room_for(OverlayKind::AddProject, window, cx) {
+            return;
+        }
         let modal = cx.new(|cx| AddProjectModal::new(machine, window, cx));
         self.show_add_project_modal(modal, window, cx);
     }
 
     /// Add Project at this Mac's folders, with why `path` wasn't added, or, without one, why
-    /// the system's picker didn't open: a path can be typed there instead.
+    /// the system's picker didn't open: a path can be typed there instead. Over a dialog
+    /// opened meanwhile, only why.
     fn open_add_project_error(
         &mut self,
         path: Option<&Path>,
@@ -412,6 +470,10 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.has_dialog() || !self.make_room_for(OverlayKind::AddProject, window, cx) {
+            drop(window.prompt(PromptLevel::Critical, &error, None, &["OK"], cx));
+            return;
+        }
         let modal = cx.new(|cx| {
             AddProjectModal::new(Some(MachineId::Local), window, cx).with_error(path, error, cx)
         });
@@ -424,23 +486,19 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let subscriptions = vec![
-            cx.subscribe_in(&modal, window, |this, _, _: &DismissEvent, window, cx| {
+        let chosen = cx.subscribe_in(&modal, window, |this, _, event, window, cx| match event {
+            AddProjectModalEvent::ProjectAdded(project) => {
                 this.dismiss_modal(window, cx);
-            }),
-            cx.subscribe_in(&modal, window, |this, _, event, window, cx| match event {
-                AddProjectModalEvent::ProjectAdded(project) => {
-                    this.dismiss_modal(window, cx);
-                    reveal_project(&this.machines, *project, cx);
-                }
-                AddProjectModalEvent::ChooseLocalFolder => {
-                    this.dismiss_modal(window, cx);
-                    this.pick_local_folders(window, cx);
-                }
-            }),
-        ];
-        self.add_project_modal = Some((modal, subscriptions));
-        cx.notify();
+                reveal_project(&this.machines, *project, cx);
+            }
+            AddProjectModalEvent::ChooseLocalFolder => {
+                this.dismiss_modal(window, cx);
+                this.pick_local_folders(window, cx);
+            }
+        });
+        self.open_overlay(OverlayKind::AddProject, modal, None, window, cx)
+            ._subscriptions
+            .push(chosen);
     }
 
     pub(super) fn open_machine_modal(
@@ -457,14 +515,31 @@ impl Shell {
         }
         #[cfg(not(target_family = "wasm"))]
         {
+            if !self.make_room_for(OverlayKind::Machine, window, cx) {
+                return;
+            }
             let modal = cx.new(|cx| MachineModal::new(profile, window, cx));
-            let subscription =
-                cx.subscribe_in(&modal, window, |this, _, _: &DismissEvent, window, cx| {
-                    this.dismiss_modal(window, cx);
-                });
-            self.machine_modal = Some((modal.into(), subscription));
-            cx.notify();
+            self.show_machine_modal(modal, window, cx);
         }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn show_machine_modal(
+        &mut self,
+        modal: Entity<MachineModal>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let asks = cx.subscribe_in(
+            &modal,
+            window,
+            |this, _, request: &ConfirmRequest, window, cx| {
+                this.open_confirm_dialog(request.clone(), window, cx)
+            },
+        );
+        let overlay = self.open_overlay(OverlayKind::Machine, modal.clone(), None, window, cx);
+        overlay._subscriptions.push(asks);
+        overlay.keep_draft(modal, MachineModal::holds_draft);
     }
 
     /// The web app's Add Machine, filled in from a pairing link when it's given one.
@@ -475,6 +550,9 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.make_room_for(OverlayKind::Machine, window, cx) {
+            return;
+        }
         let modal = cx.new(|cx| {
             let modal = crate::pair_modal::PairModal::new(window, cx);
             match pairing {
@@ -482,12 +560,8 @@ impl Shell {
                 None => modal,
             }
         });
-        let subscription =
-            cx.subscribe_in(&modal, window, |this, _, _: &DismissEvent, window, cx| {
-                this.dismiss_modal(window, cx);
-            });
-        self.machine_modal = Some((modal.into(), subscription));
-        cx.notify();
+        self.open_overlay(OverlayKind::Machine, modal.clone(), None, window, cx)
+            .keep_draft(modal, crate::pair_modal::PairModal::holds_draft);
     }
 
     /// Found's Add: the machine dialog, asking for the found server's code.
@@ -513,13 +587,26 @@ impl Shell {
         }
         #[cfg(not(target_family = "wasm"))]
         {
+            if !self.make_room_for(OverlayKind::Machine, window, cx) {
+                return;
+            }
             let modal = cx.new(|cx| MachineModal::for_found(found, window, cx));
-            let subscription =
-                cx.subscribe_in(&modal, window, |this, _, _: &DismissEvent, window, cx| {
-                    this.dismiss_modal(window, cx);
-                });
-            self.machine_modal = Some((modal.into(), subscription));
-            cx.notify();
+            self.show_machine_modal(modal, window, cx);
+        }
+    }
+
+    /// A question that opens by itself waits for the one on screen, which would otherwise go
+    /// unanswered.
+    pub(super) fn ask_in_turn(
+        &mut self,
+        request: ConfirmRequest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.confirm_dialog.is_some() {
+            self.waiting_questions.push_back(request);
+        } else {
+            self.open_confirm_dialog(request, window, cx);
         }
     }
 
@@ -529,6 +616,10 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The first of two questions keeps what had focus under it.
+        if self.confirm_dialog.is_none() {
+            self.focus_under_confirm = self.shown_modal(cx).and_then(|_| window.focused(cx));
+        }
         let dialog = cx.new(|cx| ConfirmDialog::new(request, window, cx));
         let subscription =
             cx.subscribe_in(&dialog, window, |this, _, _: &DismissEvent, window, cx| {
@@ -559,7 +650,23 @@ impl Shell {
     /// it gives the focus back to the thread.
     pub(super) fn open_add_secret(
         &mut self,
-        dialog: Entity<crate::message_secret::AddSecretDialog>,
+        dialog: Entity<AddSecretDialog>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.make_room_for(OverlayKind::AddSecret, window, cx) {
+            return;
+        }
+        window.focus(&dialog.focus_handle(cx), cx);
+        self.open_overlay(OverlayKind::AddSecret, dialog.clone(), None, window, cx)
+            .keep_draft(dialog, AddSecretDialog::holds_draft);
+    }
+
+    /// A thread's login, from its "needs a login" line, focused by its step.
+    pub(super) fn open_login_dialog(
+        &mut self,
+        thread: ThreadKey,
+        dialog: Entity<LoginDialog>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -567,9 +674,33 @@ impl Shell {
             cx.subscribe_in(&dialog, window, |this, _, _: &DismissEvent, window, cx| {
                 this.dismiss_modal(window, cx);
             });
-        self.add_secret = Some((dialog.clone(), subscription));
-        window.focus(&dialog.focus_handle(cx), cx);
+        self.drop_login_dialog(cx);
+        self.login_dialog = Some((thread, dialog, subscription));
         cx.notify();
+    }
+
+    /// The login dialog, while its thread is on screen: a key can open another thread with a
+    /// login still waiting for the browser, which goes on until the user comes back to it.
+    pub(super) fn shown_login(&self) -> Option<&Entity<LoginDialog>> {
+        let (thread, dialog, _) = self.login_dialog.as_ref()?;
+        self.drawn_threads.contains(thread).then_some(dialog)
+    }
+
+    /// Ends a login whose thread's view closed.
+    pub(super) fn sync_login_dialog(&mut self, cx: &mut Context<Self>) {
+        if let Some((thread, ..)) = &self.login_dialog
+            && self.agent_view(*thread).is_none()
+        {
+            self.drop_login_dialog(cx);
+        }
+    }
+
+    fn drop_login_dialog(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some((_, dialog, _)) = self.login_dialog.take() else {
+            return false;
+        };
+        dialog.update(cx, |dialog, cx| dialog.will_dismiss(cx));
+        true
     }
 
     /// Drops the sign-in's dialog, ending an attempt still waiting for its browser step.
@@ -580,6 +711,11 @@ impl Shell {
         };
         dialog.update(cx, |dialog, cx| dialog.will_dismiss(cx));
         true
+    }
+
+    fn drop_shown_logins(&mut self, cx: &mut Context<Self>) -> bool {
+        let had_login = self.shown_login().is_some() && self.drop_login_dialog(cx);
+        self.drop_mcp_sign_in(cx) || had_login
     }
 
     /// The settings page's account dialog, which the page focuses as it opens it.
@@ -594,21 +730,6 @@ impl Shell {
                 this.dismiss_modal(window, cx);
             });
         self.account_dialog = Some((dialog, subscription));
-        cx.notify();
-    }
-
-    /// Settings › Skills' Import from Agents… dialog, which the page focuses as it opens it.
-    pub(super) fn open_import_skills_dialog(
-        &mut self,
-        dialog: Entity<ImportSkillsDialog>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let subscription =
-            cx.subscribe_in(&dialog, window, |this, _, _: &DismissEvent, window, cx| {
-                this.dismiss_modal(window, cx);
-            });
-        self.import_skills_dialog = Some((dialog, subscription));
         cx.notify();
     }
 

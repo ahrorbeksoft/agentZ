@@ -182,6 +182,7 @@ pub enum Response {
     TerminalMatches(TerminalMatches),
     Directories(DirectoryListing),
     Files(FileListing),
+    ExistingFiles(Vec<std::path::PathBuf>),
     FileStatuses(Vec<crate::prompts::FileStatus>),
     AgentIcons(Vec<AgentIcon>),
     MacPermissions(crate::mac_permissions::MacPermissions),
@@ -195,6 +196,9 @@ pub enum Response {
     ProjectFavicon(String),
     /// Where the server keeps a file sent with [`Request::UploadFile`].
     UploadedFile(PathBuf),
+    /// [`Request::ReadUploadedFile`]'s answer: the file's bytes, in base64, or `None` for a path
+    /// that isn't one of the thread's uploaded files.
+    UploadedFileData(Option<String>),
     /// [`Request::MentionedThread`]'s answer.
     Conversation {
         title: String,

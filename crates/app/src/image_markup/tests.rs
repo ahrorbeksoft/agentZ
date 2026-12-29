@@ -136,3 +136,22 @@ fn marks_are_drawn_into_a_copy() {
     assert_eq!(drawn.get_pixel(20, 15), &image::Rgba([255, 255, 255, 255]));
     assert_eq!(drawn.get_pixel(1, 1), &image::Rgba([255, 255, 255, 255]));
 }
+
+/// A phone keeps a photo on its side with a tag to turn it by: the marks go where they were
+/// drawn on it, and the copy is upright.
+#[test]
+fn marks_on_a_photo_are_where_they_were_drawn() {
+    let mut photo = Vec::new();
+    image::RgbImage::from_pixel(40, 30, image::Rgb([255, 255, 255]))
+        .write_to(&mut Cursor::new(&mut photo), image::ImageFormat::Jpeg)
+        .expect("encodes");
+    let exif =
+        b"\xff\xe1\x00\x22Exif\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0";
+    photo.splice(2..2, exif.iter().copied());
+    let renderer = SvgRenderer::new(Arc::new(()));
+    let png = draw_marks(&photo, &[rectangle((5., 5.), (25., 35.))], &renderer).expect("draws");
+    let drawn = image::load_from_memory(&png).expect("a PNG").to_rgba8();
+    assert_eq!(drawn.dimensions(), (30, 40));
+    let edge = drawn.get_pixel(15, 35);
+    assert!(edge[0] > 200 && edge[1] < 120, "{edge:?}");
+}

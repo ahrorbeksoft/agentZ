@@ -1,5 +1,6 @@
 //! The panels' widths and each thread's tabbed panel, kept on this device
-//! (`panel-widths.json`, `design/panels` topics 3 to 5 and 9): the sidebar's one width, and the
+//! (`panel-widths.json`, `design/panels` topics 3 to 5 and 9), with the window's place: the
+//! sidebar's one width, and the
 //! thread panel's and the tabbed panel's widths either per thread (the default) or one each for
 //! every thread, as Settings › Appearance › Panel widths says. Both kinds are kept, so switching
 //! loses neither. A thread's tabs are always its own, and whether the panel is open is the
@@ -7,7 +8,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use gpui::{App, AppContext as _, Context, Entity, Global, Pixels, Task, px};
 use projects::ThreadId;
@@ -16,6 +17,7 @@ use util::ResultExt as _;
 
 use crate::app_settings::{AppSettingsStore, PanelWidths};
 use crate::machines::{MachineId, ThreadKey};
+use crate::main_window::WindowPlace;
 use crate::tabbed_panel::{PanelState, PanelTab, PanelTabs};
 
 /// The sidebar's width until it's dragged.
@@ -66,13 +68,17 @@ impl Widths {
     }
 }
 
-/// How a thread's panels were left.
+/// How a thread's panels were left, and its limit notice.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 struct ThreadLayout {
     #[serde(default, skip_serializing_if = "Widths::is_empty")]
     widths: Widths,
     #[serde(default, skip_serializing_if = "is_default")]
     tabs: PanelTabs,
+    /// When the turn whose limit notice the user closed ended: it stays closed on this device
+    /// until another turn stops at a limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    closed_limit_notice: Option<SystemTime>,
 }
 
 fn is_default(tabs: &PanelTabs) -> bool {
@@ -87,6 +93,8 @@ impl ThreadLayout {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 struct Saved {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    window: Option<WindowPlace>,
     #[serde(default)]
     side_panel: PanelState,
     #[serde(default)]
@@ -201,6 +209,20 @@ impl PanelLayouts {
         cx.global::<GlobalPanelLayouts>().0.clone()
     }
 
+    /// Where the window was when it was last open.
+    pub(crate) fn window(cx: &App) -> Option<WindowPlace> {
+        Self::global(cx).read(cx).saved.window.clone()
+    }
+
+    pub(crate) fn set_window(place: WindowPlace, cx: &mut App) {
+        Self::global(cx).update(cx, |layouts, cx| {
+            if layouts.saved.window.as_ref() != Some(&place) {
+                layouts.saved.window = Some(place);
+                layouts.save_once_rested(cx);
+            }
+        });
+    }
+
     /// How the side panel is, for every thread.
     pub fn side_panel(cx: &App) -> PanelState {
         Self::global(cx).read(cx).saved.side_panel
@@ -299,6 +321,23 @@ impl PanelLayouts {
         })
     }
 
+    /// When the turn ended whose limit notice was closed in `key`'s thread.
+    pub fn closed_limit_notice(key: ThreadKey, cx: &App) -> Option<SystemTime> {
+        Self::global(cx)
+            .read(cx)
+            .saved
+            .threads
+            .get(&thread_slug(key))?
+            .closed_limit_notice
+    }
+
+    pub fn set_closed_limit_notice(key: ThreadKey, ended_at: Option<SystemTime>, cx: &mut App) {
+        Self::global(cx).update(cx, |layouts, cx| {
+            layouts.thread(key).closed_limit_notice = ended_at;
+            layouts.changed(cx);
+        });
+    }
+
     /// Closes `tab` in every thread's panel that has it: what it showed is gone.
     pub fn remove_tab(tab: &PanelTab, cx: &mut App) {
         Self::global(cx).update(cx, |layouts, cx| {
@@ -306,6 +345,22 @@ impl PanelLayouts {
             for layout in layouts.saved.threads.values_mut() {
                 if layout.tabs.find(tab).is_some() {
                     layout.tabs.remove(tab);
+                    has_changed = true;
+                }
+            }
+            if has_changed {
+                layouts.changed(cx);
+            }
+        });
+    }
+
+    /// Shows `tab` where `gone` was, in every thread's panel that has it.
+    pub fn replace_tab(gone: &PanelTab, tab: &PanelTab, cx: &mut App) {
+        Self::global(cx).update(cx, |layouts, cx| {
+            let mut has_changed = false;
+            for layout in layouts.saved.threads.values_mut() {
+                if layout.tabs.find(gone).is_some() {
+                    layout.tabs.replace(gone, tab.clone());
                     has_changed = true;
                 }
             }
@@ -350,6 +405,10 @@ impl PanelLayouts {
     fn changed(&mut self, cx: &mut Context<Self>) {
         self.saved.threads.retain(|_, layout| !layout.is_empty());
         cx.notify();
+        self.save_once_rested(cx);
+    }
+
+    fn save_once_rested(&mut self, cx: &mut Context<Self>) {
         let Some(path) = self.path.clone() else {
             return;
         };
@@ -438,6 +497,7 @@ mod tests {
                 tabbed: None,
             },
             tabs: PanelTabs::default(),
+            closed_limit_notice: None,
         };
         let start = Saved {
             sidebar: Some(300.),

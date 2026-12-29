@@ -429,7 +429,7 @@ impl SettingsPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.agents_page = page;
+        self.leave_agents_page(page, cx);
         if let AgentsPage::Registry = self.agents_page {
             self.agent_search
                 .update(cx, |search, cx| search.set_text(String::new(), cx));

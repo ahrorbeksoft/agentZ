@@ -44,7 +44,7 @@ fn sections_stack_in_order_and_a_row_tap_opens_its_thread(cx: &mut TestAppContex
         "phone-section-working",
         "phone-section-recent",
         "phone-row-status-1-Working",
-        "phone-row-status-2-Pending Approval",
+        "phone-row-status-2-Pending approval",
     ] {
         bounds(cx, selector);
     }

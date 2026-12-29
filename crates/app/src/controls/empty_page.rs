@@ -7,7 +7,6 @@ use gpui::{AnyElement, App, BoxShadow, ClickEvent, FocusHandle, FontWeight, Shar
 use ui::{Tooltip, prelude::*};
 
 use super::ActionButton;
-use crate::form_fields;
 
 const PAGE_WIDTH: Pixels = px(440.);
 
@@ -136,15 +135,14 @@ pub(crate) fn focus_next_button(
     window: &mut Window,
     cx: &mut App,
 ) {
-    if form_fields::focus_next_field(buttons, forward, window, cx) {
-        return;
-    }
-    let button = if forward {
-        buttons.first()
-    } else {
-        buttons.last()
+    let count = buttons.len();
+    let next = match buttons.iter().position(|button| button.is_focused(window)) {
+        Some(current) if forward => (current + 1) % count,
+        Some(current) => (current + count - 1) % count,
+        None if forward => 0,
+        None => count.saturating_sub(1),
     };
-    if let Some(button) = button {
+    if let Some(button) = buttons.get(next) {
         window.focus(button, cx);
     }
 }

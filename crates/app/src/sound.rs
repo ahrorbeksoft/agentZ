@@ -243,11 +243,13 @@ mod linux {
             .join("agentz")
             .join("sounds")
             .join(file_name);
-        if !path.exists() {
-            let bytes = cx
-                .asset_source()
-                .load(asset)?
-                .with_context(|| format!("no asset at {asset}"))?;
+        let bytes = cx
+            .asset_source()
+            .load(asset)?
+            .with_context(|| format!("no asset at {asset}"))?;
+        // An update can bring another sound under the same name, and a full disk cut one short.
+        let kept = std::fs::metadata(&path).map(|file| file.len()).ok();
+        if kept != Some(bytes.len() as u64) {
             if let Some(folder) = path.parent() {
                 std::fs::create_dir_all(folder)
                     .with_context(|| format!("creating {}", folder.display()))?;

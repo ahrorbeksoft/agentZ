@@ -194,6 +194,129 @@ fn an_edit_can_put_back_the_files_changed_since(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("edit-chip").is_none());
 }
 
+/// What was being written before an edit is there again once the edit is sent, and is what the
+/// thread keeps as its unsent text meanwhile. Nothing is typed over an edit on its way.
+#[gpui::test]
+fn a_sent_edit_gives_back_the_draft(cx: &mut TestAppContext) {
+    let (view, requests, cx) = open_conversation(&[], cx);
+    view.update(cx, |view, cx| view.type_for_test("half a thought", cx));
+    view.update_in(cx, |view, window, cx| view.edit_message(2, window, cx));
+    cx.run_until_parked();
+    cx.simulate_input(" and reset");
+    cx.executor().advance_clock(UNSENT_TEXT_SAVE_DELAY * 2);
+    cx.run_until_parked();
+    let edited = "Also check the signup test and reset";
+    assert_eq!(composer_text(&view, cx), edited);
+
+    view.update_in(cx, |view, window, cx| {
+        view.send(&menu::Confirm, window, cx);
+        assert!(view.is_sending_edit());
+        view.composer.update(cx, |composer, cx| {
+            gpui::EntityInputHandler::replace_text_in_range(composer, None, "!", window, cx)
+        });
+        assert_eq!(view.composer.read(cx).text(), edited);
+    });
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |view, _| view.editing.is_none()));
+    assert_eq!(composer_text(&view, cx), "half a thought");
+    cx.simulate_input(" more");
+    assert_eq!(composer_text(&view, cx), "half a thought more");
+
+    let kept: Vec<String> = requests
+        .borrow()
+        .iter()
+        .filter_map(|request| match request {
+            Request::SetUnsentText { text, .. } => text.clone(),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        !kept.is_empty() && kept.iter().all(|text| text == "half a thought"),
+        "{kept:?}"
+    );
+}
+
+/// An edit isn't begun while an attachment is on its way, which setting the message aside would
+/// lose, and marks not drawn yet come back with the message.
+#[gpui::test]
+fn an_edit_keeps_the_drafts_attachments_and_marks(cx: &mut TestAppContext) {
+    use crate::image_markup::{MarkupColor, Shape};
+
+    let (view, _, cx) = open_conversation(&[], cx);
+    let chip = view.update(cx, |view, cx| {
+        let preview = text_input::ChipPreview::Text("shot.png".into());
+        let chip = view.insert_pending_chip(None, "Image", IconName::Image, preview, cx);
+        view.uploads.insert(chip, Task::ready(()));
+        chip
+    });
+    view.update_in(cx, |view, window, cx| {
+        view.edit_message(2, window, cx);
+        assert!(view.editing.is_none());
+        assert!(view.continue_error.is_some());
+        assert_eq!(view.uploads.len(), 1);
+    });
+
+    let marks = vec![Mark::new(
+        Shape::Rectangle {
+            from: point(1., 1.),
+            to: point(2., 2.),
+        },
+        MarkupColor::Red,
+        1.,
+    )];
+    view.update_in(cx, |view, window, cx| {
+        view.upload_finished(chip, Ok(Mention::Image(image_id())), "", cx);
+        view.apply_marks(chip, image_id(), marks.clone(), cx);
+        view.edit_message(2, window, cx);
+        assert!(view.editing.is_some());
+        assert!(view.marked_chips.is_empty());
+        view.cancel_edit(cx);
+        let marked: Vec<&MarkedImage> = view.marked_chips.values().collect();
+        assert_eq!(
+            marked,
+            [&MarkedImage {
+                original: image_id(),
+                marks: marks.clone()
+            }]
+        );
+    });
+}
+
+/// When the edited message goes from the thread, cut from another device, a rewrite stays in
+/// the composer unless something was being written before, which then comes back, and it's said.
+#[gpui::test]
+fn a_rewrite_whose_message_is_gone_is_not_lost_silently(cx: &mut TestAppContext) {
+    for (draft, left) in [
+        ("", "Check all of it"),
+        ("half a thought", "half a thought"),
+    ] {
+        let (view, _, cx) = open_conversation(&[], cx);
+        view.update(cx, |view, cx| view.type_for_test(draft, cx));
+        view.update_in(cx, |view, window, cx| view.edit_message(2, window, cx));
+        view.update(cx, |view, cx| view.type_for_test("Check all of it", cx));
+        let thread = view.read_with(cx, |view, _| view.thread.clone());
+        thread.update(cx, |thread, cx| {
+            let (mut entries, mut turns) = conversation();
+            entries.truncate(2);
+            turns.truncate(1);
+            thread.update_state_for_test(
+                |state| {
+                    state.finished_turns = turns;
+                    state.sent_times.truncate(1);
+                },
+                cx,
+            );
+            thread.set_entries_for_test(entries, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(composer_text(&view, cx), left);
+        view.read_with(cx, |view, _| {
+            assert!(view.editing.is_none());
+            assert_eq!(view.continue_error.is_some(), !draft.is_empty());
+        });
+    }
+}
+
 /// On ACP v2 the agent goes back in its session before the server answers, and the message being
 /// edited goes with that: the composer still empties once the edit is sent.
 #[gpui::test]

@@ -7,9 +7,6 @@ mod fusion;
 mod reads;
 mod tabs;
 
-use std::cell::RefCell;
-use std::rc::Rc;
-
 fn model_options(
     models: &[(&str, &str)],
     current: &str,
@@ -886,27 +883,28 @@ fn favorite_keys_pick_and_cycle_across_agents(cx: &mut TestAppContext) {
     let focus = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
     cx.update(|window, cx| window.focus(&focus, cx));
     let requests = record_switch_requests(&client, cx);
-    let codex_switches =
-        |_cx: &mut VisualTestContext| {
-            requests
+    let codex_switches = || {
+        requests
             .borrow()
             .iter()
-            .filter(|request| matches!(
-                request,
-                Request::SwitchAgent { agent_id, config_options, .. }
-                    if agent_id == &AgentId::new("codex")
-                        && config_options == &vec![("model".to_string(), "gpt-5".to_string())]
-            ))
+            .filter(|request| {
+                matches!(
+                    request,
+                    Request::SwitchAgent { agent_id, config_options, .. }
+                        if agent_id == &AgentId::new("codex")
+                            && config_options == &vec![("model".to_string(), "gpt-5".to_string())]
+                )
+            })
             .count()
-        };
+    };
 
     cx.simulate_keystrokes("secondary-2");
     cx.run_until_parked();
     assert!(cx.debug_bounds("model-picker").is_none());
-    assert_eq!(codex_switches(cx), 1);
+    assert_eq!(codex_switches(), 1);
     cx.simulate_keystrokes("alt-tab");
     cx.run_until_parked();
-    assert_eq!(codex_switches(cx), 2);
+    assert_eq!(codex_switches(), 2);
     // Off macOS the desktop keeps Alt-Tab, so there's a key it leaves, and that one shows.
     let shown = if cfg!(target_os = "macos") {
         "alt-tab"
@@ -915,7 +913,7 @@ fn favorite_keys_pick_and_cycle_across_agents(cx: &mut TestAppContext) {
     };
     cx.simulate_keystrokes(shown);
     cx.run_until_parked();
-    assert_eq!(codex_switches(cx), 3);
+    assert_eq!(codex_switches(), 3);
     let binding = cx
         .update(|window, _| {
             window.highest_precedence_binding_for_action_in(&CycleFavoriteModels, &focus)
@@ -965,7 +963,7 @@ fn favorites_of_a_multi_account_agent_keep_or_resolve_their_account(cx: &mut Tes
     let focus = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
     cx.update(|window, cx| window.focus(&focus, cx));
     let requests = record_switch_requests(&client, cx);
-    let account_picks = |_cx: &mut VisualTestContext| {
+    let account_picks = || {
         requests
             .borrow()
             .iter()
@@ -989,7 +987,7 @@ fn favorites_of_a_multi_account_agent_keep_or_resolve_their_account(cx: &mut Tes
     );
     cx.simulate_keystrokes("secondary-1");
     cx.run_until_parked();
-    assert_eq!(account_picks(cx), [AccountId(1)]);
+    assert_eq!(account_picks(), [AccountId(1)]);
 
     set_global_favorites(
         vec![agentz_protocol::models::FavoriteModel::new(
@@ -1001,7 +999,7 @@ fn favorites_of_a_multi_account_agent_keep_or_resolve_their_account(cx: &mut Tes
     );
     cx.simulate_keystrokes("secondary-1");
     cx.run_until_parked();
-    assert_eq!(account_picks(cx), [AccountId(1), work]);
+    assert_eq!(account_picks(), [AccountId(1), work]);
 }
 
 /// The cascade keeps the picker's working dots: an agent with several accounts marks the

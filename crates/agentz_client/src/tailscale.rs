@@ -86,13 +86,15 @@ impl Tailscale {
     /// Serves `http://127.0.0.1:<port>` at the machine's tailnet name over HTTPS, in the
     /// background, until [`Self::serve_off`].
     pub async fn serve_on(&self, port: u16) -> Result<()> {
-        let arguments = serve_on_arguments(port);
-        let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
-        self.run(&arguments).await.map(|_| ())
+        let target = format!("http://127.0.0.1:{port}");
+        self.run(&["serve", "--bg", "--https=443", &target])
+            .await
+            .map(|_| ())
     }
 
+    /// Turns that off again, leaving whatever else is served.
     pub async fn serve_off(&self) -> Result<()> {
-        self.run(&SERVE_OFF_ARGUMENTS).await.map(|_| ())
+        self.run(&["serve", "--https=443", "off"]).await.map(|_| ())
     }
 
     async fn run(&self, arguments: &[&str]) -> Result<Vec<u8>> {
@@ -115,19 +117,6 @@ impl Tailscale {
         Ok(output.stdout)
     }
 }
-
-/// `tailscale serve`'s arguments for browsers: HTTPS on 443 to the listener on 127.0.0.1.
-pub fn serve_on_arguments(port: u16) -> Vec<String> {
-    vec![
-        "serve".into(),
-        "--bg".into(),
-        "--https=443".into(),
-        format!("http://127.0.0.1:{port}"),
-    ]
-}
-
-/// What turns it off again, leaving whatever else is served.
-pub const SERVE_OFF_ARGUMENTS: [&str; 3] = ["serve", "--https=443", "off"];
 
 /// What `tailscale status --json` says.
 #[derive(Clone, Debug, Default, PartialEq)]

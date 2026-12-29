@@ -14,7 +14,7 @@ use gpui::{
 };
 use ui::{Tooltip, prelude::*};
 
-use super::{AgentsPage, Section, SettingsPage, SettingsPageEvent, mcp_servers, skills};
+use super::{AgentsPage, Section, SettingsPage, SettingsPageEvent};
 use crate::controls::search_field;
 use crate::touch_controls::phone_search_field;
 
@@ -434,8 +434,7 @@ impl SettingsPage {
         if !matches!(self.agents_page, AgentsPage::Installed) {
             self.show_agents_page(AgentsPage::Installed, window, cx);
         }
-        self.skills_page = skills::SkillsPage::List;
-        self.mcp_servers_page = mcp_servers::McpServersPage::List;
+        self.leave_forms(cx);
     }
 
     /// Zed's search field atop the sections list, with Clear while it holds a query.
@@ -467,11 +466,16 @@ impl SettingsPage {
             })
     }
 
-    /// Escape goes back one step: it ends the recording of a shortcut, then clears what's
-    /// searched, as t3code's settings do, and then closes Settings.
+    /// Escape goes back one step: it ends the recording of a shortcut, then goes back from a
+    /// form to what it was opened from, then clears what's searched, as t3code's settings do,
+    /// and then closes Settings.
     pub(super) fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.dictation_key_capture) {
             cx.notify();
+            return;
+        }
+        if self.shows_form() {
+            self.leave_form(window, cx);
             return;
         }
         let filter = match &self.agents_page {
@@ -512,7 +516,7 @@ impl SettingsPage {
             .items_center()
             .justify_center()
             .gap_1()
-            .child(Label::new("No Results"))
+            .child(Label::new("No results"))
             .child(
                 Label::new(format!("No settings match “{}”", self.search.query))
                     .size(LabelSize::Small)

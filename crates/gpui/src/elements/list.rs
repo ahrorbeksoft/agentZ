@@ -482,8 +482,9 @@ impl ListState {
             return None;
         }
         let scroll_top = state.scroll_top(&state.logical_scroll_top());
-        // agentZ: added up from a phone's fractional pixels, the end can be a hair away.
-        Some(scroll_top + px(1.) >= scroll_max)
+        // On a display that isn't a whole number of pixels to the point, the rows' heights add
+        // up a little differently each way.
+        Some(scroll_top + px(1.) > scroll_max)
     }
 
     /// Inform the list state that the items in `old_range` have been replaced
@@ -562,6 +563,11 @@ impl ListState {
     /// Get the current scroll offset, in terms of the list's items.
     pub fn logical_scroll_top(&self) -> ListOffset {
         self.0.borrow().logical_scroll_top()
+    }
+
+    /// Changes how much is drawn past the view, as [`Self::new`] takes it.
+    pub fn set_overdraw(&self, overdraw: Pixels) {
+        self.0.borrow_mut().overdraw = overdraw;
     }
 
     /// Scroll the list by the given offset

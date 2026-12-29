@@ -37,8 +37,9 @@ pub use thread::{
 };
 pub use turn_failure::TurnFailure;
 pub use unreadable::{
-    LoadedState, ParsedState, Unreadable, UnreadableFile, load_state, parse_state, read_file,
-    salvage, set_aside, take_unreadable, tell_unreadable, try_load_state, unreadable_path,
+    LoadedState, ParsedState, Unreadable, UnreadableFile, load_state, load_state_lines,
+    parse_state, read_file, salvage, set_aside, take_unreadable, tell_unreadable, try_load_state,
+    unreadable_path,
 };
 
 use std::collections::BTreeMap;

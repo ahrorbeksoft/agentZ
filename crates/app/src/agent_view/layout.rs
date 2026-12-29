@@ -4,7 +4,7 @@
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::thread::ConnectionStatus;
 use gpui::{
-    AnyElement, App, Context, Pixels, ScrollEvent, ScrollSource, TouchPhase, Window,
+    AnyElement, App, Context, Pixels, ScrollEvent, ScrollSource, TouchPhase, Window, canvas,
     container_query, list,
 };
 use ui::{WithScrollbar as _, prelude::*};
@@ -163,7 +163,18 @@ impl AgentView {
                                 .relative()
                                 .items_center()
                                 .when(has_rows, |this| {
+                                    let row_width = self.row_width.clone();
                                     this.child(
+                                        // Before the list, whose rows need it while they're
+                                        // laid out.
+                                        canvas(
+                                            move |bounds, _, _| row_width.set(bounds.size.width),
+                                            |_, _, _, _| {},
+                                        )
+                                        .absolute()
+                                        .size_full(),
+                                    )
+                                    .child(
                                         list(
                                             self.list_state.clone(),
                                             cx.processor(|this, index: usize, window, cx| {
@@ -222,18 +233,52 @@ impl AgentView {
                                 // The login's card takes the empty thread's middle. After a message,
                                 // a line over the composer opens it in a dialog.
                                 .when(needs_login && !has_rows, |this| {
-                                    this.child(
+                                    this.child(crate::form_fields::keyboard_scope(
                                         v_flex()
-                                            .debug_selector(|| "thread-login".into())
-                                            .w_full()
-                                            .max_w(MAX_CONTENT_WIDTH)
-                                            .px_5()
-                                            .py_8()
-                                            .items_center()
+                                            .id("thread-login-scroll")
                                             .flex_1()
-                                            .justify_center()
-                                            .child(self.login.clone()),
-                                    )
+                                            .min_h_0()
+                                            .w_full()
+                                            .items_center()
+                                            .overflow_y_scroll()
+                                            .child(
+                                                // As tall as the room there is, where the card
+                                                // is in the middle, or as the card.
+                                                v_flex()
+                                                    .debug_selector(|| "thread-login".into())
+                                                    .flex_none()
+                                                    .min_h_full()
+                                                    .w_full()
+                                                    .max_w(MAX_CONTENT_WIDTH)
+                                                    .px_5()
+                                                    .py_8()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .child(
+                                                        div()
+                                                            .w_full()
+                                                            .key_context(
+                                                                crate::agent_login::DIALOG_KEY_CONTEXT,
+                                                            )
+                                                            .track_focus(&self.login_focus)
+                                                            // Escape gives the keys back to the
+                                                            // message box.
+                                                            .on_action(cx.listener(
+                                                                |this, _: &menu::Cancel, window, cx| {
+                                                                    window.focus(
+                                                                        &gpui::Focusable::focus_handle(
+                                                                            &this.composer,
+                                                                            cx,
+                                                                        ),
+                                                                        cx,
+                                                                    )
+                                                                },
+                                                            ))
+                                                            .child(self.login.clone()),
+                                                    ),
+                                            ),
+                                        cx,
+                                    ))
                                 }),
                         )
                         .children(self.render_request_elicitations(cx))
@@ -279,10 +324,7 @@ impl AgentView {
             .when(closes_on_click_outside, |this| {
                 this.on_mouse_down(
                     gpui::MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.is_inspector_floating = false;
-                        cx.notify();
-                    }),
+                    cx.listener(|this, _, _, cx| this.close_floating_panel(cx)),
                 )
             })
             .children(floating_panel.map(|panel| {
@@ -330,7 +372,6 @@ impl AgentView {
             .children(self.render_file_hover(cx))
             .children(self.render_image_viewer())
             .children(self.render_phone_sheet(window, cx))
-            .children(self.render_login_dialog())
             .into_any_element()
     }
 
@@ -434,7 +475,7 @@ impl Render for AgentView {
         // The panel comes and goes with its button and with the room there is.
         self.tell_explorer_if_shown(cx);
         self.sync_mention_query(cx);
-        let menu_open = self.mention_query.is_some() || !self.matching_commands(cx).is_empty();
+        let menu_open = self.mention_query.is_some() || self.has_matching_commands(cx);
         self.composer
             .update(cx, |composer, cx| composer.set_menu_open(menu_open, cx));
         // The thread is Zed's center pane: the editor's color, between the docks' panel color.
@@ -516,24 +557,24 @@ impl Render for AgentView {
             )
             // Escape closes the panel floating over the conversation before it reaches the
             // composer, where it would stop the turn. The composer's own menus, under the
-            // keys, close first.
-            .capture_action(cx.listener(|this, _: &menu::Cancel, _, cx| {
+            // keys, close first, and a search in the panel's files clears first.
+            .capture_action(cx.listener(|this, _: &menu::Cancel, window, cx| {
                 if this.phone_sheet.is_some() {
                     this.close_phone_sheet(cx);
                     cx.stop_propagation();
                     return;
                 }
                 let has_composer_menu = this.mention_query.is_some()
-                    || !this.matching_commands(cx).is_empty()
+                    || this.has_matching_commands(cx)
                     || this.composer.read(cx).has_edit_menu();
                 if this.is_inspector_floating
                     && !this.is_inspector_inline()
                     && this.shows_inspector()
                     && !has_composer_menu
+                    && !this.is_searching_files(window, cx)
                 {
-                    this.is_inspector_floating = false;
+                    this.close_floating_panel(cx);
                     cx.stop_propagation();
-                    cx.notify();
                 }
             }))
             .when_some(parent, |this, parent| {
@@ -580,7 +621,7 @@ impl Render for AgentView {
             .on_action(cx.listener(Self::scroll_to_next_message))
             .when(self.has_own_panel(), |this| {
                 this.on_action(
-                    cx.listener(|this, _: &ToggleThreadDetails, _, cx| this.toggle_inspector(cx)),
+                    cx.listener(|this, _: &ToggleThreadDetails, _, cx| this.toggle_details(cx)),
                 )
             })
             .when(self.can_start_subchat(cx), |this| {

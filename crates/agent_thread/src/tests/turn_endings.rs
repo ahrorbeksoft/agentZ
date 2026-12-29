@@ -92,7 +92,7 @@ async fn a_message_and_a_turns_end_are_saved_soon() {
         .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
         .await;
     let before = thread.thread.conversation_revision();
-    thread.update(|thread| thread.send("stream 400 5".into()));
+    thread.update(|thread| thread.send("stream 40 5".into()));
     let with_message = thread.thread.conversation_revision();
     assert!(thread.thread.is_working());
     assert!(thread.thread.saves_soon(before), "the message");

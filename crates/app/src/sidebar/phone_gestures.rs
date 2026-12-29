@@ -303,6 +303,9 @@ impl Sidebar {
         Some(
             div()
                 .debug_selector(|| "phone-pull-band".into())
+                // GPUI sends a pan to what's under the point it started at, which is the band
+                // once it has pushed a list pulled from near its top down past that point.
+                .on_scroll(cx.listener(Self::phone_list_pan))
                 .w_full()
                 .h(pull)
                 .flex_none()

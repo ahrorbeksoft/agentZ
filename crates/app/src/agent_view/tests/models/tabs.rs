@@ -12,8 +12,8 @@ use agentz_protocol::models::ModelPreferences;
 
 /// Opening Codex's tab shows its models and changes nothing: the composer stays on its
 /// agent and model, Codex's default model is neither checked nor highlighted, and its
-/// settings show dimmed. Clicking one of Codex's models is what switches; the composer's own
-/// tab is marked in the rail, and Escape closes the picker from any tab.
+/// settings say they're for new threads. Clicking one of Codex's models is what switches; the
+/// composer's own tab is marked in the rail, and Escape closes the picker from any tab.
 #[gpui::test]
 fn opening_another_agents_tab_picks_nothing(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
@@ -75,8 +75,8 @@ fn opening_another_agents_tab_picks_nothing(cx: &mut TestAppContext) {
     assert_eq!(after_down, Some(0));
 
     assert!(
-        cx.debug_bounds("model-picker-options-dimmed").is_some(),
-        "Codex's settings are its defaults, dimmed"
+        cx.debug_bounds("model-picker-options-other").is_some(),
+        "Codex's settings say they're for its new threads"
     );
     assert!(
         cx.debug_bounds("picker-target-current-mock-1").is_some(),
@@ -96,7 +96,7 @@ fn opening_another_agents_tab_picks_nothing(cx: &mut TestAppContext) {
         cx.debug_bounds("model-picker-header-model").is_some(),
         "the composer's own tab names its model in the right header"
     );
-    assert!(cx.debug_bounds("model-picker-options-dimmed").is_none());
+    assert!(cx.debug_bounds("model-picker-options-other").is_none());
 
     // Escape closes the picker, from any tab.
     click_selector("picker-target-codex-1", cx);
@@ -247,7 +247,7 @@ fn devin_fusion_lead_order_is_stable_across_sidekick_changes() {
 #[gpui::test]
 fn mid_switch_set_targets_clears_previous_current_agent(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
-    let client = install_picker_agents(&view, cx);
+    install_picker_agents(&view, cx);
     offer_models(&view, mock_models("sonnet", false), cx);
 
     click_on("who-answers", cx);
@@ -287,8 +287,6 @@ fn mid_switch_set_targets_clears_previous_current_agent(cx: &mut TestAppContext)
         cx.debug_bounds("picker-target-current-codex-1").is_some(),
         "new agent has the current ring"
     );
-    // Keep client alive through the test.
-    let _ = client;
 }
 
 /// Hidden models don't show on another agent's tab even if they were that agent's last model.

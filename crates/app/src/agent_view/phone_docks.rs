@@ -16,6 +16,7 @@ use crate::touch_controls::{touch_button, wrapping_touch_button};
 
 use super::composer_notices::ComposerNotice;
 use super::format::one_line;
+use super::permissions::plain_option_name;
 use super::subthread_requests::requested_call;
 use super::tool_call::{command_text, is_plan};
 use super::{AgentView, MAX_CONTENT_WIDTH};
@@ -450,40 +451,9 @@ fn is_allow(kind: acp::PermissionOptionKind) -> bool {
 }
 
 fn distinct_kinds(options: &[agentz_protocol::thread::PermissionOption]) -> bool {
-    let mut kinds: Vec<acp::PermissionOptionKind> =
-        options.iter().map(|option| option.kind).collect();
-    kinds.sort_by_key(|kind| format!("{kind:?}"));
-    kinds.dedup();
-    kinds.len() == options.len()
-}
-
-/// Whether the option's name is a plain word for its kind, so the short form can label the
-/// buttons itself.
-fn plain_option_name(kind: acp::PermissionOptionKind, name: &str) -> bool {
-    let mut normalized = name.trim().to_lowercase();
-    if normalized.ends_with('.') {
-        normalized.pop();
-    }
-    let normalized = normalized.trim();
-    match kind {
-        acp::PermissionOptionKind::AllowOnce => {
-            matches!(
-                normalized,
-                "allow" | "allow once" | "yes" | "yes, allow once" | "approve" | "ok"
-            )
-        }
-        acp::PermissionOptionKind::AllowAlways => {
-            matches!(
-                normalized,
-                "always" | "allow always" | "always allow" | "yes, always"
-            )
-        }
-        acp::PermissionOptionKind::RejectOnce => {
-            matches!(
-                normalized,
-                "deny" | "reject" | "reject once" | "no" | "decline" | "cancel"
-            )
-        }
-        _ => false,
-    }
+    options.iter().enumerate().all(|(index, option)| {
+        options[..index]
+            .iter()
+            .all(|earlier| earlier.kind != option.kind)
+    })
 }

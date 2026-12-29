@@ -9,8 +9,10 @@
 
 use gpui::{
     App, Context, DismissEvent, DragMoveEvent, EventEmitter, FocusHandle, Focusable, Pixels, Point,
-    Render, Subscription, Window, px,
+    Render, Subscription, Window, px, relative,
 };
+use theme::BufferLineHeight;
+use ui::utils::WithRemSize;
 use ui::{ListItem, ListSeparator, ListSubHeader, prelude::*};
 
 use super::{drop_line, id_index};
@@ -62,7 +64,7 @@ struct DraggedRowView {
 impl Render for DraggedRowView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors();
-        row_content(self.block, true)
+        let row = row_content(self.block, true)
             .w(MENU_WIDTH - px(8.))
             .h(ROW_HEIGHT)
             .px_1p5()
@@ -70,7 +72,8 @@ impl Render for DraggedRowView {
             .border_1()
             .border_color(colors.border)
             .bg(colors.elevated_surface_background)
-            .shadow_md()
+            .shadow_md();
+        with_menu_text(row, cx)
     }
 }
 
@@ -267,7 +270,7 @@ impl Render for BlocksMenu {
                 list = list.child(self.render_row(block, is_shown, cx));
             }
         }
-        list.child(ListSeparator).child(
+        let list = list.child(ListSeparator).child(
             div().debug_selector(|| "panel-menu-reset".into()).child(
                 ListItem::new("panel-menu-reset")
                     .inset(true)
@@ -279,8 +282,19 @@ impl Render for BlocksMenu {
                         Color::Default
                     })),
             ),
-        )
+        );
+        with_menu_text(list, cx)
     }
+}
+
+/// Zed's context menu's text around `content`, which sets its own size and line height whatever
+/// it opened from.
+fn with_menu_text(content: impl IntoElement, cx: &App) -> WithRemSize {
+    let settings = theme::theme_settings(cx);
+    WithRemSize::new(settings.ui_font_size(cx))
+        .font_family(settings.ui_font(cx).family.clone())
+        .line_height(relative(BufferLineHeight::Comfortable.value()))
+        .child(content)
 }
 
 /// A row's grip, icon and name, the icon and name dimmed while the block is hidden.

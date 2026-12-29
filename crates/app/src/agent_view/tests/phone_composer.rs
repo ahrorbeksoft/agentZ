@@ -89,6 +89,25 @@ fn typed_text_keeps_the_card_open(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("phone-composer-card").is_some());
 }
 
+/// The keyboard goes with the tap on Send, and the card with it.
+#[gpui::test]
+fn sending_folds_the_card(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    finish_thread(&view, cx);
+    phone_size(cx);
+    click_on("phone-composer-pill", cx);
+    cx.simulate_input("hello");
+    cx.run_until_parked();
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    client.update(cx, |client, cx| client.set_online_for_test(cx));
+    view.update_in(cx, |view, window, cx| {
+        view.send(&menu::Confirm, window, cx);
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("phone-composer-card").is_none());
+    assert!(cx.debug_bounds("phone-composer-pill").is_some());
+}
+
 #[gpui::test]
 fn the_desktop_keeps_its_composer(cx: &mut TestAppContext) {
     let (_view, cx) = open(2, false, cx);

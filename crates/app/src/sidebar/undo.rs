@@ -9,7 +9,7 @@ use gpui::{AnyElement, App, Context, Task};
 use ui::prelude::*;
 
 use super::{Sidebar, SidebarEvent};
-use crate::machines::{MachineId, ThreadKey};
+use crate::machines::ThreadKey;
 use crate::project_store::ThreadUndo;
 
 /// How long t3code's undo notice stays after the last thread action.
@@ -39,14 +39,13 @@ fn same_kind(a: &ThreadUndo, b: &ThreadUndo) -> bool {
 
 /// That a change was refused, as the machine named isn't connected.
 pub(super) struct RefusalNotice {
-    machine: SharedString,
+    words: SharedString,
     _expiry: Task<()>,
 }
 
 impl Sidebar {
-    /// Says for a moment, above the undo notice's place, that a change to something of the
-    /// machine's wasn't made.
-    pub(super) fn show_refusal(&mut self, machine: MachineId, cx: &mut Context<Self>) {
+    /// Says for a moment, above the undo notice's place, why what was asked for wasn't done.
+    pub(super) fn show_refusal(&mut self, words: impl Into<SharedString>, cx: &mut Context<Self>) {
         let expiry = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(UNDO_DURATION).await;
             this.update(cx, |this, cx| {
@@ -56,7 +55,7 @@ impl Sidebar {
             .ok();
         });
         self.refusal_notice = Some(RefusalNotice {
-            machine: self.machines.read(cx).label(machine, cx),
+            words: words.into(),
             _expiry: expiry,
         });
         cx.notify();
@@ -170,7 +169,7 @@ impl Sidebar {
         cx.notify();
     }
 
-    /// "devbox is offline, so nothing changed", which the shell draws while the sidebar is out
+    /// Such as "devbox is offline, so nothing changed", which the shell draws while the sidebar is out
     /// of sight.
     pub(crate) fn render_refusal_notice(&self, cx: &App) -> Option<AnyElement> {
         let refusal = self.refusal_notice.as_ref()?;
@@ -180,12 +179,9 @@ impl Sidebar {
                 .pr_2()
                 .py_1()
                 .child(
-                    Label::new(format!(
-                        "{} is offline, so nothing changed",
-                        refusal.machine
-                    ))
-                    .size(LabelSize::Small)
-                    .color(Color::Muted),
+                    Label::new(refusal.words.clone())
+                        .size(LabelSize::Small)
+                        .color(Color::Muted),
                 )
                 .map(in_notice_place),
         )
@@ -258,6 +254,8 @@ impl Sidebar {
 fn notice_frame(cx: &App) -> Div {
     let colors = cx.theme().colors();
     h_flex()
+        // On a phone it's over the list, whose row it would press too.
+        .occlude()
         .pl_2()
         .rounded_md()
         .border_1()

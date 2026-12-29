@@ -159,6 +159,22 @@ fn a_pull_starting_scrolled_down_measures_from_the_top(cx: &mut TestAppContext) 
     scroll(cx, TouchPhase::Ended, row.center(), 0., 0.);
 }
 
+/// The band opens over the point the pull started at, where the lift is still sent.
+#[gpui::test]
+fn a_pull_from_the_lists_top_edge_lets_go(cx: &mut TestAppContext) {
+    let (_sidebar, _store, cx) = one_thread(cx);
+    let top = bounds(cx, "phone-search").origin + point(px(40.), px(4.));
+    scroll(cx, TouchPhase::Started, top, 0., 60.);
+    for _ in 0..3 {
+        scroll(cx, TouchPhase::Moved, top, 0., 60.);
+    }
+    assert!(bounds(cx, "phone-pull-band").contains(&top));
+    scroll(cx, TouchPhase::Ended, top, 0., 0.);
+    cx.executor().advance_clock(Duration::from_secs(5));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("phone-pull-band").is_none());
+}
+
 #[gpui::test]
 fn a_short_pull_does_not_refresh(cx: &mut TestAppContext) {
     let (sidebar, _store, cx) = one_thread(cx);

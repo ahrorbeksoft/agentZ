@@ -5,7 +5,7 @@
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt as _;
 
-use agentz_client::network::{Credential, connect_route, probe};
+use agentz_client::network::{Credential, probe};
 use agentz_client::tailscale::Tailscale;
 use agentz_protocol::network::TailscaleState;
 
@@ -140,22 +140,8 @@ async fn the_same_tailscale_user_comes_in_without_a_code() {
     let tailnet = || Credential::Tailnet {
         name: "Studio".into(),
     };
-    let connect = |machine_id: String, credential: Credential| {
-        let address = address.clone();
-        let fingerprint = fingerprint.clone();
-        async move {
-            connect_route(
-                &tokio::runtime::Handle::current(),
-                &address,
-                &machine_id,
-                &fingerprint,
-                credential,
-                ClientKind::App,
-                "0.0.0-test".into(),
-                Vec::new(),
-            )
-            .await
-        }
+    let connect = async |machine_id: String, credential: Credential| {
+        connect_by_route(&address, &machine_id, &fingerprint, credential, Vec::new()).await
     };
     // Another machine's id at this address: nothing is sent.
     let other = connect("another-machine".into(), tailnet())
@@ -331,15 +317,7 @@ async fn the_tailnets_servers_that_serve_browsers_are_listed_for_a_browser() {
         return;
     };
     let mut peer_client = peer.connect().await;
-    let browsers_only = NetworkSettings {
-        this_network: false,
-        tailscale: false,
-        browsers: true,
-        trust_tailscale: true,
-        https_exit: false,
-        connected_apps: true,
-    };
-    let peer_port = listen(&peer, &mut peer_client, browsers_only).await;
+    let peer_port = listen(&peer, &mut peer_client, BROWSERS).await;
     let closed = std::net::TcpListener::bind("127.0.0.1:0")
         .and_then(|listener| listener.local_addr())
         .expect("a free port")

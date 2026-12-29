@@ -133,15 +133,6 @@ fn whois_tells_the_same_user() {
     assert!(!status.same_user(&tagged));
 }
 
-#[test]
-fn serve_command_lines() {
-    assert_eq!(
-        serve_on_arguments(7400),
-        ["serve", "--bg", "--https=443", "http://127.0.0.1:7400"]
-    );
-    assert_eq!(SERVE_OFF_ARGUMENTS, ["serve", "--https=443", "off"]);
-}
-
 /// The CLI runs as given, and what it prints on failure is the error.
 #[cfg(unix)]
 #[tokio::test]

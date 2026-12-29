@@ -1404,6 +1404,10 @@ pub struct Window {
     pub(crate) element_opacity: f32,
     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
+    /// The focus style of the [`crate::tab_scope`] being drawn.
+    pub(crate) tab_scope: Option<Rc<crate::StyleRefinement>>,
+    /// Whether what's focused should scroll into view as it's next drawn.
+    pub(crate) reveals_focus: bool,
     /// The [`TextInputConfiguration`] most recently forwarded to the platform
     /// window, so that only actual changes are forwarded (reconfiguring a live
     /// input session can restart the IME connection).
@@ -2627,6 +2631,8 @@ impl Window {
             content_mask_stack: Vec::new(),
             element_opacity: 1.0,
             requested_autoscroll: None,
+            tab_scope: None,
+            reveals_focus: false,
             last_text_input_configuration: None,
             focused_text_input: None,
             rendered_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
@@ -2994,6 +3000,39 @@ impl Window {
         if let Some(handle) = self.rendered_frame.tab_stops.prev(self.focus.as_ref()) {
             self.focus(&handle, cx)
         }
+    }
+
+    /// Moves focus to the next stop of the [`crate::tab_scope`] that has it, or the previous
+    /// one, going round, and scrolls it into view. Does nothing while the focus is elsewhere.
+    pub fn focus_next_in_scope(&mut self, forward: bool, cx: &mut App) {
+        if !self.focus_enabled {
+            return;
+        }
+        if let Some(handle) = self
+            .rendered_frame
+            .tab_stops
+            .next_in_scope(self.focus.as_ref(), forward)
+        {
+            self.reveals_focus = true;
+            self.focus(&handle, cx)
+        }
+    }
+
+    /// Whether what's being drawn is in a [`crate::tab_scope`].
+    pub fn is_in_tab_scope(&self) -> bool {
+        self.tab_scope.is_some()
+    }
+
+    /// Draws within a [`crate::tab_scope`] of this focus style, or out of any.
+    pub(crate) fn with_tab_scope<R>(
+        &mut self,
+        focus_style: Option<Rc<crate::StyleRefinement>>,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let outer = mem::replace(&mut self.tab_scope, focus_style);
+        let result = f(self);
+        self.tab_scope = outer;
+        result
     }
 
     /// Accessor for the text system.
@@ -4170,6 +4209,7 @@ impl Window {
                 self.glyph_cache.clear();
             }
             self.draw_roots(cx);
+            self.reveals_focus = false;
             #[cfg(feature = "profiler")]
             {
                 let viewport_size = self.viewport_size;

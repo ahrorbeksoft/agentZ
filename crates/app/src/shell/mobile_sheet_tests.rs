@@ -43,6 +43,10 @@ fn drag_grabber(cx: &mut VisualTestContext, deltas: &[f32]) {
     let start = cx.debug_bounds("sheet-grabber").expect("a sheet").center();
     let last = deltas.len() - 1;
     for (index, delta) in deltas.iter().enumerate() {
+        // It rests before it lifts, so how far it went decides rather than a fling.
+        if index == last {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
         cx.simulate_event(ScrollEvent {
             position: start,
             delta: ScrollDelta::Pixels(point(px(0.), px(*delta))),
@@ -66,7 +70,7 @@ fn a_threads_sheet_is_dragged_away_by_its_top(cx: &mut TestAppContext) {
     let place = cx.debug_bounds("phone-sheet").expect("the sheet").top();
 
     // Not far enough: it goes back to its place.
-    drag_grabber(cx, &[5., 40., 40., 1., 0.]);
+    drag_grabber(cx, &[5., 40., 40., 0.]);
     assert_eq!(cx.debug_bounds("phone-sheet").map(|b| b.top()), Some(place));
 
     drag_grabber(cx, &[5., 50., 50., 50., 50., 0.]);
@@ -80,9 +84,9 @@ fn a_dialogs_sheet_is_dragged_away_by_its_top(cx: &mut TestAppContext) {
         shell.open_new_thread_modal(window, cx)
     });
     cx.run_until_parked();
-    assert!(shell.read_with(cx, |shell, _| shell.shown_modal().is_some()));
+    assert!(shell.read_with(cx, |shell, cx| shell.shown_modal(cx).is_some()));
     drag_grabber(cx, &[5., 50., 50., 50., 50., 0.]);
-    assert!(shell.read_with(cx, |shell, _| shell.shown_modal().is_none()));
+    assert!(shell.read_with(cx, |shell, cx| shell.shown_modal(cx).is_none()));
 }
 
 /// Back closes a menu before it leaves anything: the project switcher, whose field has the
