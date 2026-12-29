@@ -43,6 +43,14 @@
           const meta = document.querySelector('meta[name="theme-color"]');
           if (meta && typeof value === "string" && value) meta.setAttribute("content", value);
         };
+        // Safari takes this as the page is added to the Home Screen: the clock and the battery
+        // are white over the app, or, for a light theme, dark over a bar in its color.
+        const useLightStatusBar = () => {
+          const meta = document.querySelector(
+            'meta[name="apple-mobile-web-app-status-bar-style"]',
+          );
+          if (meta) meta.setAttribute("content", "default");
+        };
 
         try {
           const saved = JSON.parse(localStorage.getItem("agentZ:web-theme") || "null");
@@ -60,10 +68,13 @@
             if (saved.appearance === "light" || saved.appearance === "dark") {
               root.style.colorScheme = saved.appearance;
             }
+            if (saved.appearance === "light") useLightStatusBar();
             if (saved.sidebarHidden) {
               root.dataset.sidebar = "hidden";
             }
-            setThemeColor(saved.titleBar || saved.bg);
+            // At phone width the browser's bar is over the phone header, the panel's color.
+            const isPhone = window.innerWidth < 640;
+            setThemeColor((isPhone && saved.panel) || saved.titleBar || saved.bg);
             return;
           }
         } catch (_) {}
@@ -81,6 +92,7 @@
           set("--accent", "#3b6ce2");
           root.style.colorScheme = "light";
           setThemeColor("#f1efe9");
+          useLightStatusBar();
         }
       })();
     </script>
@@ -149,6 +161,67 @@
         .sk-settings-nav {
           display: none;
         }
+        /* A phone's page: its header (52px, under the notch) over the list or the thread. */
+        #loader .sk-titlebar {
+          height: calc(52px + var(--sat));
+          padding: var(--sat) 16px 0;
+          background: var(--panel);
+        }
+        #loader .sk-tabs,
+        #loader .sk-toolbar,
+        #loader .sk-home,
+        html[data-route="settings"] #loader .sk-titlebar {
+          display: none;
+        }
+        #loader .sk-settings-backdrop {
+          background: var(--editor);
+          padding-top: var(--sat);
+        }
+        html[data-route="home"] .sk-phone-list {
+          display: flex;
+        }
+        #loader .sk-thread-composer {
+          padding: 0 14px calc(8px + var(--sab));
+        }
+        #loader .sk-thread-composer .sk-composer-card {
+          height: 40px;
+          border-radius: 20px;
+        }
+        #loader .sk-thread-composer .sk-composer-card > * {
+          display: none;
+        }
+      }
+
+      .sk-phone-list {
+        display: none;
+        flex: 1;
+        min-height: 0;
+        flex-direction: column;
+        gap: 22px;
+        padding: 20px 16px;
+        overflow: hidden;
+      }
+
+      /* A first visit downloads the app, which on a phone's connection takes long enough to
+         wonder: it says so, and how far it is. */
+      #downloading {
+        display: none;
+        position: absolute;
+        left: 50%;
+        bottom: calc(96px + var(--sab));
+        transform: translateX(-50%);
+        padding: 10px 16px;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        background: var(--surface);
+        color: var(--fg);
+        font-size: 15px;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+
+      #downloading.shown {
+        display: block;
       }
 
       *,
@@ -620,8 +693,18 @@
 
       #status {
         margin: 0;
-        font-size: 13px;
+        font-size: 15px;
         color: var(--fg);
+      }
+
+      #try-again {
+        min-height: 44px;
+        padding: 0 20px;
+        border: 0;
+        border-radius: 10px;
+        background: var(--accent);
+        color: var(--bg);
+        font: 600 15px system-ui, -apple-system, sans-serif;
       }
 
       .sr-only {
@@ -682,6 +765,7 @@
         <div class="sk sk-circle sk-strong" style="width: 26px; height: 26px"></div>
         <div class="sk-progress"><div class="sk-progress-bar"></div></div>
       </header>
+      <div id="downloading" aria-hidden="true"></div>
 
       <div class="sk-body" aria-hidden="true">
         <aside class="sk-sidebar">
@@ -816,6 +900,30 @@
                 </div>
               </div>
 
+              <div class="sk-phone-list">
+                <div class="sk" style="width: 100%; height: 36px; border-radius: 10px"></div>
+                <div class="sk-group">
+                  <div class="sk sk-strong" style="width: 70%; height: 14px"></div>
+                  <div class="sk" style="width: 46%; height: 11px"></div>
+                </div>
+                <div class="sk-group">
+                  <div class="sk sk-strong" style="width: 84%; height: 14px"></div>
+                  <div class="sk" style="width: 52%; height: 11px"></div>
+                </div>
+                <div class="sk-group">
+                  <div class="sk sk-strong" style="width: 58%; height: 14px"></div>
+                  <div class="sk" style="width: 40%; height: 11px"></div>
+                </div>
+                <div class="sk-group">
+                  <div class="sk sk-strong" style="width: 76%; height: 14px"></div>
+                  <div class="sk" style="width: 48%; height: 11px"></div>
+                </div>
+                <div class="sk-group">
+                  <div class="sk sk-strong" style="width: 64%; height: 14px"></div>
+                  <div class="sk" style="width: 44%; height: 11px"></div>
+                </div>
+              </div>
+
               <div class="sk-home">
                 <div class="sk-home-inner">
                   <div class="sk-home-head">
@@ -886,10 +994,12 @@
       </div>
     </div>
 
+    <!-- Filled in by the module script below. -->
     <div id="error-box" role="alert">
       <div id="error-card">
         <img src="/icon.svg" alt="" width="40" height="40" style="border-radius: 10px" />
         <p id="status">agentZ couldn't start in this browser.</p>
+        <button id="try-again" type="button">Try Again</button>
       </div>
     </div>
 
@@ -907,6 +1017,8 @@
       // The module's unpacked size, by which the download's progress shows.
       const MODULE_SIZE = Number("__AGENTZ_WASM_SIZE__");
       const progress = document.querySelector(".sk-progress");
+      const downloading = document.querySelector("#downloading");
+      document.querySelector("#try-again").addEventListener("click", () => location.reload());
 
       if ("serviceWorker" in navigator) {
         navigator.serviceWorker.register("/sw.js").catch(() => {});
@@ -990,11 +1102,17 @@
           if (done) break;
           received += value.byteLength;
           if (performance.now() - started > 200) {
+            const share = Math.min(1, received / MODULE_SIZE);
             progress.classList.add("determinate");
-            progress.style.setProperty("--downloaded", String(Math.min(1, received / MODULE_SIZE)));
+            progress.style.setProperty("--downloaded", String(share));
+            if (performance.now() - started > 1000) {
+              downloading.classList.add("shown");
+              downloading.textContent = `Downloading agentZ, ${Math.floor(share * 100)}%`;
+            }
           }
         }
         progress.classList.remove("determinate");
+        downloading.textContent = "Starting agentZ…";
       }
 
       // The module as it downloads, compiled meanwhile by `WebAssembly.instantiateStreaming`:
@@ -1028,7 +1146,10 @@
             )
             .catch(() => {});
         }
-        showProgress(response.clone()).catch(() => {});
+        // The service worker's copy is there at once, and copying it again only costs memory.
+        if (!window.agentzModuleFromWorker) {
+          showProgress(response.clone()).catch(() => {});
+        }
         srStatus.textContent = "Starting agentZ…";
         return response;
       }
@@ -1037,7 +1158,15 @@
         console.error(error);
         observer.disconnect();
         loader.classList.add("error");
-        status.textContent = "agentZ couldn't start in this browser.";
+        downloading.classList.remove("shown");
+        // A download cut off, or never begun, is a TypeError; anything else is the browser's.
+        const isOffline = error instanceof TypeError || navigator.onLine === false;
+        status.textContent = isOffline
+          ? "agentZ couldn't be downloaded. Check your connection."
+          : "agentZ couldn't start in this browser.";
+        if (isOffline) {
+          window.addEventListener("online", () => location.reload(), { once: true });
+        }
       });
     </script>
   </body>
