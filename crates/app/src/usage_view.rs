@@ -1,7 +1,6 @@
 //! The Usage sheet (`design/usage-stats` topics 3 D, 4 A, 15 A, 17 A, 18 B and D, and
-//! `design/composer-subthreads` topic 13 C): a strip on top with a tile per agent, what it has
-//! left across all its accounts and which account has most; under it a bordered group per
-//! agent with a row per account and its limit windows side by side. A login on several
+//! `design/composer-subthreads` topic 13 C): a bordered group per agent, headed by what it has
+//! left across all its accounts, with a row per account and its limit windows side by side. A login on several
 //! machines is one row naming them. Its header, the same on the Activity & Cost tab
 //! (`sheet_header.rs`), picks the machines, which the app's settings remember, and each
 //! agent's ↻ reads its accounts again; a line under it says while reads are partial or a
@@ -49,6 +48,7 @@ use crate::sheet_header::{
     self, CloseSheet, MachineFilter, Reach, machine_filter, machine_reach, machine_state,
     render_sheet_header,
 };
+use crate::usage_limits::refresh::{READ_TIMEOUT, ReadMark};
 use crate::usage_timeline::{TimelineAccount, TimelineAgent, TimelineZoom, UsageTimeline};
 use accounts::{
     AccountCopy, AgentOnMachine, MachineAccounts, UsageAccount, UsageAgent, usage_agents,
@@ -56,9 +56,6 @@ use accounts::{
 
 /// How often the countdowns and hover cards' "read 2m ago" are drawn again.
 const TICK: Duration = Duration::from_secs(30);
-/// How long ↻ waits for the reads it asked for before it stops spinning: a reader that hangs
-/// mustn't keep it spinning.
-const REFRESH_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// What the Usage sheet shows on both its tabs, kept in the app's settings (topic 18 D).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -92,13 +89,6 @@ pub enum UsageViewEvent {
 
 /// One machine's account of an agent.
 type CopyKey = (MachineId, AgentId, AccountId);
-
-/// What an account's last read was as ↻ asked for another, to tell when that one is in.
-#[derive(PartialEq)]
-struct ReadMark {
-    read_at: Option<SystemTime>,
-    read_error: Option<String>,
-}
 
 /// The reads an agent's ↻ asked for that haven't come in.
 struct Refresh {
@@ -239,14 +229,12 @@ impl UsageView {
                 for account in accounts
                     .accounts
                     .iter()
-                    .filter(|account| account.logged_in == Some(true))
+                    // A paused account's usage isn't read: the server refuses.
+                    .filter(|account| account.logged_in == Some(true) && !account.choices.paused)
                 {
                     waiting.insert(
                         (machine, agent.id().clone(), account.id),
-                        ReadMark {
-                            read_at: account.status.as_ref().map(|read| read.read_at),
-                            read_error: account.read_error.clone(),
-                        },
+                        ReadMark::new(&accounts, Some(account.id)),
                     );
                     let key = (machine, agent.id().clone(), account.id);
                     let response = client.request(Request::RefreshUsage {
@@ -278,7 +266,7 @@ impl UsageView {
         let timeout = cx.spawn({
             let agent_id = agent_id.clone();
             async move |this, cx| {
-                cx.background_executor().timer(REFRESH_TIMEOUT).await;
+                cx.background_executor().timer(READ_TIMEOUT).await;
                 this.update(cx, |this, cx| {
                     this.refreshes.remove(&agent_id);
                     cx.notify();
@@ -310,7 +298,7 @@ impl UsageView {
         for refresh in self.refreshes.values_mut() {
             refresh
                 .waiting
-                .retain(|(machine, agent_id, account), mark| {
+                .retain(|(machine, agent_id, account_id), mark| {
                     let Some(client) = machines
                         .client(*machine, cx)
                         .filter(|client| client.read(cx).is_online())
@@ -318,16 +306,11 @@ impl UsageView {
                         return false;
                     };
                     let accounts = client.read(cx).accounts(agent_id);
-                    let Some(account) = accounts.account(*account) else {
+                    let Some(account) = accounts.account(*account_id) else {
                         return false;
                     };
-                    let now = ReadMark {
-                        read_at: account.status.as_ref().map(|read| read.read_at),
-                        read_error: account.read_error.clone(),
-                    };
-                    let read = now.read_at.is_some_and(|at| Some(at) > mark.read_at);
-                    let failed = now.read_error.is_some() && now != *mark;
-                    !read && !failed && account.logged_in != Some(false)
+                    let is_in = mark.is_in(&accounts, Some(*account_id));
+                    !is_in && account.logged_in != Some(false)
                 });
         }
         self.refreshes
@@ -672,9 +655,13 @@ impl Render for UsageView {
                 this.focus_button(false, window, cx)
             }))
             .size_full()
-            .rounded(SETTINGS_CORNER_RADIUS)
-            .border_1()
-            .border_color(colors.border)
+            // A narrow window is all the sheet's, as Settings fills it.
+            .when(!crate::responsive::is_phone(window), |sheet| {
+                sheet
+                    .rounded(SETTINGS_CORNER_RADIUS)
+                    .border_1()
+                    .border_color(colors.border)
+            })
             .bg(colors.editor_background)
             .overflow_hidden()
             .child(header)

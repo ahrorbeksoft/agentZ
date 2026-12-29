@@ -555,6 +555,62 @@ async fn a_call_whose_sign_in_ends_on_its_way_is_answered() {
     assert!(answer.body.contains("try again"), "{}", answer.body);
 }
 
+/// An agent cancels a call by closing its request: the relay closes the one upstream too,
+/// whether the server hasn't answered yet or its answer is still streaming.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_the_agent_closes_is_closed_upstream() {
+    let server = start_server_with(true);
+    let fake = FakeOAuth::start(Registration::Dcr).await.expect("fake");
+    let mut client = connect(&server).await;
+    signed_in(&mut client, &fake, "fake").await;
+    let (entry, _thread_id) = session_server_entry(&mut client, &server, "fake").await;
+    let bearer = session_bearer(&entry);
+    let port = pages_port(&server);
+    let body = rpc(1, "tools/call");
+    let head = format!(
+        "POST /mcp/up/fake HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {bearer}\r\nAccept: application/json, text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    let start_call = async || {
+        let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .expect("connected");
+        stream.write_all(head.as_bytes()).await.expect("written");
+        stream.write_all(&body).await.expect("body written");
+        stream
+    };
+
+    fake.hold_mcp_answers(true);
+    let calls = fake.mcp_calls();
+    let unanswered = start_call().await;
+    eventually("the call reaches upstream", || fake.mcp_calls() > calls).await;
+    drop(unanswered);
+    eventually("the unanswered call is closed", || {
+        fake.mcp_calls_left() == 1
+    })
+    .await;
+
+    fake.hold_mcp_answers(false);
+    fake.hold_sse_open(true);
+    let mut streaming = start_call().await;
+    let mut seen = Vec::new();
+    tokio::time::timeout(TIMEOUT, async {
+        while !String::from_utf8_lossy(&seen).contains("data:") {
+            let mut chunk = [0u8; 1024];
+            let read = streaming.read(&mut chunk).await.expect("stream reads");
+            assert!(read > 0, "the held-open stream stayed open");
+            seen.extend_from_slice(&chunk[..read]);
+        }
+    })
+    .await
+    .expect("the answer starts");
+    drop(streaming);
+    eventually("the streaming call is closed", || {
+        fake.mcp_calls_left() == 2
+    })
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_invalid_grant_ends_the_sign_in() {
     let server = start_server_with(true);

@@ -436,15 +436,19 @@ async fn agents_call_tools_on_their_acp_connection() {
     let failure: Value =
         serde_json::from_str(failure.strip_prefix("MCP: ").expect("a tool result")).expect("JSON");
     assert_eq!(failure["code"], json!("thread_not_found"));
+    // The command ends with its call, along with what it started.
+    let marker = server.project_dir.path().join("went-on");
+    let command = format!("(sleep 1; touch '{}') & wait", marker.display());
+    let cancelled = format!(
+        "mcp-cancel agentz_command_run {}",
+        json!({ "command": command })
+    );
     assert_eq!(
-        prompt_for_answer(
-            &mut client,
-            connection,
-            r#"mcp-cancel agentz_command_run {"command": "sleep 5"}"#,
-        )
-        .await,
+        prompt_for_answer(&mut client, connection, &cancelled).await,
         "MCP: error -32800"
     );
+    tokio::time::sleep(Duration::from_millis(2_000)).await;
+    assert!(!marker.exists(), "the cancelled command went on");
     // One that takes long says it's still at work, or Claude Code gives up on it.
     let progress = prompt_for_answer(
         &mut client,

@@ -425,7 +425,6 @@ impl SettingsPage {
             let (name, agent_name, status) = (title.clone(), agent_name.clone(), status.clone());
             Some(render_limit_resets(
                 &selector,
-                IconName::RotateCcw,
                 resets,
                 panel.using_limit_reset.contains(&account),
                 crate::clock::now(),

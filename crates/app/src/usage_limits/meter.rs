@@ -18,7 +18,7 @@ use crate::thread_inspector::rows;
 use crate::times::format_span;
 
 /// t3code's least fill, `max(fill%, 6px)`, so a little left still shows.
-const MIN_FILL: Pixels = px(6.);
+pub(crate) const MIN_FILL: Pixels = px(6.);
 /// The tick reaches 3 px above and below the bar (t3code's `-top-[3px] h-[9px]`).
 const TICK_REACH: Pixels = px(3.);
 /// The hatched span's stripes and the gaps between them.

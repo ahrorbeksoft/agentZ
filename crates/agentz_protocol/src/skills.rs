@@ -128,8 +128,17 @@ pub enum FoundKind {
     Command,
 }
 
+/// The skills a project keeps in its checkout: [`crate::Request::ProjectSkills`]'s answer.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ProjectSkills {
+    pub skills: Vec<ProjectSkill>,
+    /// Why their links for the other agents couldn't be made, or taken back with the switch
+    /// off, the last time.
+    pub error: Option<String>,
+}
+
 /// A skill a project keeps in its own checkout, as the project settings' Skills section lists
-/// it (design/skills-sharing topic 3 B): [`crate::Request::ProjectSkills`]'s answer.
+/// it (design/skills-sharing topic 3 B).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ProjectSkill {
     /// The skills folder it's in, relative to the checkout (`.claude/skills`).

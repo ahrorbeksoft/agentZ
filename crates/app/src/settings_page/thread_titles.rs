@@ -292,7 +292,7 @@ fn title_value(
     }
 }
 
-/// What "Use shared settings" means for thread titles: "On · Claude · Haiku 4.5 · Low".
+/// What "Use shared settings" means for thread titles: "On · Claude · Claude Haiku 5.5 · Low".
 fn titles_summary(settings: &TitleGeneration, providers: &[TitleProviderInfo]) -> String {
     if !settings.enabled {
         return "Off".to_string();
@@ -304,6 +304,13 @@ fn titles_summary(settings: &TitleGeneration, providers: &[TitleProviderInfo]) -
             .1
             .to_string(),
     ];
-    parts.extend(settings.effort().map(effort_label));
+    // As its row, which a model that takes no effort hasn't.
+    let takes_effort = providers
+        .iter()
+        .filter(|info| info.provider == settings.provider)
+        .flat_map(|info| &info.models)
+        .find(|model| model.id == settings.model())
+        .is_none_or(|model| !model.efforts.is_empty());
+    parts.extend(settings.effort().filter(|_| takes_effort).map(effort_label));
     parts.join(" · ")
 }

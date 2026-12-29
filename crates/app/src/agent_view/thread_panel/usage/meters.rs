@@ -11,7 +11,7 @@ use std::time::SystemTime;
 use agentz_protocol::accounts::{AccountId, LimitWindow};
 use agentz_protocol::agents::AgentId;
 use gpui::{Anchor, AnyElement, App, Context, Pixels, deferred, relative};
-use ui::{ButtonLike, PopoverMenu, prelude::*};
+use ui::{ButtonLike, PopoverMenu, prelude::*, utils::capitalize};
 use util::ResultExt as _;
 
 use crate::thread_inspector::{
@@ -20,9 +20,8 @@ use crate::thread_inspector::{
 use crate::times::format_moment;
 use crate::usage_limits::meter::{MeterState, meter_state, render_meter_bar, reset_lane};
 use crate::usage_limits::model_limits::usage_tone;
-use crate::usage_limits::{
-    UsagePopover, capitalize, format_resets_in, pace, pace_note, pace_projection,
-};
+use crate::usage_limits::refresh::ReadStart;
+use crate::usage_limits::{UsagePopover, format_resets_in, pace, pace_note, pace_projection};
 
 use super::super::super::AgentView;
 
@@ -151,12 +150,12 @@ impl AgentView {
         let limit_reset = self.limit_reset_action(agent_id.clone(), account, cx);
         let client = self.client.clone();
         // The popover's Refresh turns the heading's spinner, the rows kept as they are.
-        let refresh: Rc<dyn Fn(&mut App)> = Rc::new({
+        let refresh: Rc<dyn Fn(ReadStart, &mut App)> = Rc::new({
             let view = cx.weak_entity();
             let agent_id = agent_id.clone();
-            move |cx| {
+            move |start, cx| {
                 view.update(cx, |view, cx| {
-                    view.refresh_panel_usage(agent_id.clone(), account, cx)
+                    view.await_panel_usage(agent_id.clone(), account, start, cx)
                 })
                 .log_err();
             }

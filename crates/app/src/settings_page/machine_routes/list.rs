@@ -166,7 +166,7 @@ impl SettingsPage {
                         .style(ButtonStyle::Subtle)
                         .label_size(LabelSize::XSmall)
                         .color(Color::Muted)
-                        .tooltip(Tooltip::text("Follow the order every machine follows"))
+                        .tooltip(Tooltip::text("Follow Every Machine's Order"))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.update_machine(
                                 id,
@@ -197,7 +197,7 @@ impl SettingsPage {
                     .style(ButtonStyle::Subtle)
                     .label_size(LabelSize::Small)
                     .start_icon(ask_again_icon(IconSize::XSmall, is_checking))
-                    .tooltip(Tooltip::text("Try every route now"))
+                    .tooltip(Tooltip::text("Try Every Route Now"))
                     .on_click({
                         let client = client.clone();
                         move |_, _, cx| client.update(cx, |client, cx| client.check_routes(cx))

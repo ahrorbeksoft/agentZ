@@ -50,7 +50,7 @@ fn start_renaming(sidebar: &Entity<Sidebar>, cx: &mut VisualTestContext) {
             machine: MachineId::Local,
             thread: ThreadId(1),
         };
-        sidebar.start_renaming(key, "Thread 1".into(), window, cx)
+        sidebar.start_renaming(key, window, cx)
     });
     cx.run_until_parked();
 }

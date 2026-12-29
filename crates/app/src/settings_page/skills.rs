@@ -261,7 +261,13 @@ impl SettingsPage {
             client.clone(),
             Rc::new(move |request, cx| {
                 page.update(cx, |page, cx| {
-                    page.send_skill_request(&client, request, "Couldn't change the skill", cx)
+                    page.send_skill_request(
+                        &client,
+                        request,
+                        "Couldn't change the skill",
+                        |_| {},
+                        cx,
+                    )
                 })
                 .log_err();
             }),
@@ -360,22 +366,32 @@ impl SettingsPage {
                     .children(accounts_menu)
                     .when_some(update, |actions, update| {
                         let name = skill.name.clone();
+                        let is_updating = self
+                            .updating_skills
+                            .contains(&(self.agents_machine, name.clone()));
                         let page = cx.weak_entity();
                         actions.child(
                             div()
                                 .debug_selector(move || format!("skill-update-{index}"))
-                                .child(row_button(("skill-update", index), "Update").on_click(
-                                    move |_, _, cx| {
-                                        page.update(cx, |page, cx| {
-                                            page.update_repo_skill(
-                                                name.clone(),
-                                                update.commit.clone(),
-                                                cx,
-                                            )
-                                        })
-                                        .log_err();
-                                    },
-                                )),
+                                .child(
+                                    row_button(
+                                        ("skill-update", index),
+                                        if is_updating { "Updating…" } else { "Update" },
+                                    )
+                                    .disabled(is_updating)
+                                    .on_click(
+                                        move |_, _, cx| {
+                                            page.update(cx, |page, cx| {
+                                                page.update_repo_skill(
+                                                    name.clone(),
+                                                    update.commit.clone(),
+                                                    cx,
+                                                )
+                                            })
+                                            .log_err();
+                                        },
+                                    ),
+                                ),
                         )
                     })
                     .when(!is_given, |actions| {

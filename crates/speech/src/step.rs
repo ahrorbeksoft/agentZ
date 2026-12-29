@@ -11,17 +11,12 @@ use std::collections::HashMap;
 use anyhow::{Context as _, Result};
 use tinyasr::{Models, Session};
 
-use crate::lid::{self, MAX_SPEECH_SAMPLES, PAUSE_GROWTH_MS, STEPS, SWITCH_CONFIRMED};
+use crate::lid::{self, Detector, Heard};
 use crate::packs::Pack;
 use crate::route::{Route, Router};
 use crate::text::append_words;
 use crate::words::{MAX_PUSH, Words, codes, live, whole};
 use crate::{Options, Update};
-
-/// How much more audio tinylid needs to look again.
-const LID_MIN_NEW_SAMPLES: usize = 8_000;
-/// Speech the stop's verdict needs.
-const LID_STOP_MIN_SPEECH_MS: usize = 500;
 
 /// The models a dictation can use: each pack's, and tinylid's. They live as long as the worker.
 #[derive(Clone, Default)]
@@ -37,17 +32,6 @@ impl Loaded {
             .copied()
             .with_context(|| format!("The {} model isn't loaded.", pack.title))
     }
-}
-
-/// tinylid's state, as Telegram's `asrLid…` fields.
-#[derive(Default)]
-struct Lid {
-    confirmed: bool,
-    step: usize,
-    last_size: usize,
-    prev_speech_ms: usize,
-    answered_ms: usize,
-    last_probabilities: Option<Vec<f32>>,
 }
 
 struct Running {
@@ -66,7 +50,7 @@ pub struct StepDictation {
     lid_languages: Vec<String>,
     audio: Vec<f32>,
     running: Running,
-    lid: Lid,
+    lid: Detector,
     /// The language shown: the one the words are in.
     language: String,
     /// The language tinylid was sure of, for the next dictation to start in.
@@ -105,7 +89,7 @@ impl StepDictation {
             lid_languages,
             audio: Vec::new(),
             running,
-            lid: Lid::default(),
+            lid: Detector::default(),
             language: String::new(),
             sure_of: None,
         })
@@ -186,47 +170,27 @@ impl StepDictation {
     /// route to move to when tinylid is sure of another.
     fn tick(&mut self) -> Option<Route> {
         let model = self.loaded.lid.filter(|_| self.options.detect)?;
-        if self.audio.len() < self.lid.last_size + LID_MIN_NEW_SAMPLES {
+        if !self.lid.looks(self.audio.len()) {
             return None;
         }
-        self.lid.last_size = self.audio.len();
         let speech = lid::speech_only(&self.audio);
         let speech_ms = lid::speech_ms(&speech);
-        let step = self.lid.step < STEPS.len() && speech_ms >= STEPS[self.lid.step];
-        let pause = speech_ms >= STEPS[0]
-            && speech_ms < self.lid.prev_speech_ms + PAUSE_GROWTH_MS
-            && speech_ms >= self.lid.answered_ms + PAUSE_GROWTH_MS;
-        self.lid.prev_speech_ms = speech_ms;
-        if !step && !pause {
+        if !self.lid.is_due(speech_ms) {
             return None;
         }
-        let probabilities = self.predict(model, &speech, &self.running.route.clone());
-        self.lid.answered_ms = speech_ms;
-        self.lid.step = lid::next_step(speech_ms);
-        self.lid.last_probabilities = Some(probabilities.clone());
-        let verdict = lid::verdict(
+        let route = &self.running.route;
+        let probabilities = lid::predict(model, &self.lid_languages, &speech, &self.router, route);
+        let heard = self.lid.answered(
+            speech_ms,
             &self.lid_languages,
-            &probabilities,
-            lid::min_confidence(speech_ms),
+            probabilities,
+            &self.router,
+            route,
         )?;
-        if !verdict.sure {
-            return None;
-        }
-        let route = self
-            .router
-            .route_for(&verdict.language, &self.running.route)?;
+        let route = self.take(heard);
         if route == self.running.route {
-            self.lid.confirmed = true;
-            self.language = verdict.language.clone();
-            self.sure_of = Some(verdict.language);
             return None;
         }
-        if self.lid.confirmed && verdict.probability < SWITCH_CONFIRMED {
-            return None;
-        }
-        self.lid.confirmed = true;
-        self.language = verdict.language.clone();
-        self.sure_of = Some(verdict.language);
         log::info!(
             "dictation: tinylid moves it to {}:{}",
             route.pack.id,
@@ -235,31 +199,30 @@ impl StepDictation {
         Some(route)
     }
 
-    fn predict(&self, model: &tinyasr::lid::Model, speech: &[f32], route: &Route) -> Vec<f32> {
-        let speech = &speech[..speech.len().min(MAX_SPEECH_SAMPLES)];
-        let probabilities = model.predict(speech, tinyasr::lid::Mode::Fast);
-        let allowed = self.router.lid_languages(&self.lid_languages, route);
-        if allowed.is_empty() {
-            return probabilities;
+    /// Notes the language tinylid heard; the route for it.
+    fn take(&mut self, heard: Heard) -> Route {
+        if heard.sure {
+            self.sure_of = Some(heard.language.clone());
         }
-        let allowed: Vec<&str> = allowed.iter().map(String::as_str).collect();
-        model.restrict(&probabilities, &allowed)
+        self.language = heard.language;
+        heard.route
     }
 
     /// No more audio: the final words, heard again in another route when the stop's verdict
     /// says so, or in all the candidates when none were heard.
     pub fn stop(&mut self) -> Result<Update> {
         self.hear();
-        let words = match self.stop_route() {
-            Some(route) if route != self.running.route => self.file_pass(&route)?,
+        let (mut words, mut route) = match self.stop_route() {
+            Some(route) if route != self.running.route => (self.file_pass(&route)?, route),
             _ => {
                 let events = self.running.session.finish();
                 self.running.words.handle(events);
-                std::mem::take(&mut self.running.words)
+                (
+                    std::mem::take(&mut self.running.words),
+                    self.running.route.clone(),
+                )
             }
         };
-        let mut route = self.running.route.clone();
-        let mut words = words;
         if words.text().trim().is_empty()
             && let Some(wider) = self.router.widened(&route)
         {
@@ -282,37 +245,14 @@ impl StepDictation {
     /// The stop, with a language tinylid wasn't sure of: one verdict on all the speech.
     fn stop_route(&mut self) -> Option<Route> {
         let model = self.loaded.lid.filter(|_| self.options.detect)?;
-        if self.lid.confirmed {
-            return None;
-        }
-        let route = self.running.route.clone();
-        let speech = lid::speech_only(&self.audio);
-        let speech_ms = lid::speech_ms(&speech);
-        let probabilities = match self.lid.last_probabilities.clone() {
-            Some(last) if speech_ms <= self.lid.answered_ms => last,
-            _ if speech_ms < LID_STOP_MIN_SPEECH_MS => return None,
-            _ => self.predict(model, &speech, &route),
-        };
-        let min_probability = lid::min_confidence(speech_ms).min(0.6);
-        let verdict = lid::verdict(&self.lid_languages, &probabilities, min_probability)?;
-        if verdict.sure {
-            let next = self.router.route_for(&verdict.language, &route);
-            if next.is_some() {
-                self.language = verdict.language.clone();
-                self.sure_of = Some(verdict.language);
-            }
-            next
-        } else if !(verdict.language == "other" && verdict.probability >= 0.6) {
-            let next = self
-                .router
-                .route_among(&self.lid_languages, &probabilities, &route);
-            if let Some(next) = &next {
-                self.language = next.first().to_string();
-            }
-            next
-        } else {
-            None
-        }
+        let (languages, router) = (&self.lid_languages, &self.router);
+        let route = &self.running.route;
+        let heard = self
+            .lid
+            .stop(&self.audio, languages, router, route, |speech| {
+                lid::predict(model, languages, speech, router, route)
+            })?;
+        Some(self.take(heard))
     }
 
     /// All the capture at once in `route`, the full-context pass alone.

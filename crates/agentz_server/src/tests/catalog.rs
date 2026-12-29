@@ -287,7 +287,7 @@ async fn arguments_are_checked_and_secrets_refused() {
             failure.value["message"]
                 .as_str()
                 .unwrap_or_default()
-                .contains("key card"),
+                .contains("Settings"),
             "{}",
             failure.value["message"]
         );
@@ -724,4 +724,64 @@ async fn removing_a_workspace_answers_removed() {
     assert!(!result.is_error, "{}", result.value);
     assert_eq!(result.value["removed"], json!(true));
     assert!(!linked.exists());
+}
+
+/// A message another thread's agent edited is marked as that agent's, so a card's "You asked"
+/// quotes the user's own last one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_card_quotes_the_user_and_not_an_agents_edit() {
+    let Some(server) = catalog_server() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let editor = client.create_thread(&server).await;
+    let caller = tool_token(&server, editor).await;
+    client
+        .call_tool(
+            caller.clone(),
+            "agentz_skill_create",
+            json!({"name": "the-skill", "description": "d", "body": "b"}),
+        )
+        .await;
+    let edited = client.create_thread(&server).await;
+    client.wait_until_ready(edited).await;
+    client.prompt_and_wait(edited, "hello").await;
+    client.prompt_and_wait(edited, "second").await;
+    let connection = ConnectionId::Thread(edited);
+    let entry = client
+        .thread(connection)
+        .entries()
+        .iter()
+        .position(|entry| matches!(entry, Entry::UserMessage(text) if text == "second"))
+        .expect("the message");
+
+    let mut asking = server.connect().await;
+    let result = asking
+        .call_tool(
+            caller,
+            "agentz_thread_edit",
+            json!({"threadId": edited.0, "entry": entry, "prompt": "third"}),
+        )
+        .await;
+    assert!(!result.is_error, "{}", result.value);
+    client
+        .wait_until(|client| {
+            client.user_messages(edited) == ["hello", "third"]
+                && !client.thread(connection).is_working()
+                && client.thread(connection).prompt_sender(entry)
+                    == Some(ThreadCreator::Thread(editor))
+        })
+        .await;
+
+    let caller = tool_token(&server, edited).await;
+    call_started(
+        &mut asking,
+        caller,
+        "agentz_skill_delete",
+        json!({"name": "the-skill"}),
+    )
+    .await;
+    wait_for_card(&mut client, connection).await;
+    let cards = &client.thread(connection).state.setup_cards;
+    assert_eq!(cards.last().expect("the card").because, "hello");
 }

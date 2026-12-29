@@ -280,7 +280,10 @@ mod tests {
         let other_tab = serde_json::to_vec(&AppSettings::default()).expect("the settings");
         std::fs::write(&path, other_tab).expect("writes the settings");
         settings.update(cx, |store, cx| {
-            store.update(|settings| settings.reduce_motion = true, cx)
+            store.update(
+                |settings| settings.reduce_motion = crate::app_settings::ReduceMotion::On,
+                cx,
+            )
         });
         cx.run_until_parked();
         assert!(settings.read_with(cx, |store, _| store.settings().machines.is_empty()));

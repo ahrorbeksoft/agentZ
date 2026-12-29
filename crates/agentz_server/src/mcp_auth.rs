@@ -31,7 +31,7 @@ pub(crate) use discovery::{
     require_https_or_loopback,
 };
 pub(crate) use flow::{
-    CallbackAnswer, CallbackRequest, OAuthCallback, PENDING_TTL, PkceChallenge,
+    CallbackAnswer, CallbackRequest, OAuthCallback, OAuthRefusal, PENDING_TTL, PkceChallenge,
     build_authorization_url, failure_page, generate_pkce_challenge, oauth_state,
     start_callback_listener, success_page,
 };
@@ -328,12 +328,10 @@ impl SignIns {
         }
     }
 
-    /// A request on the sign-in found it dead (`mcp_proxy`'s terminal 401): `Needs`,
-    /// unless the grant's removal already said `Expired`. A grant still standing is left
-    /// alone — the renewal path marks a dead grant `Expired` itself when it removes it.
-    /// The sign-in `name` under `url` ended on a request: if `rejected` is the kept
-    /// grant's own access token the grant is dead upstream — it's removed and the row
-    /// says `Expired` (a rejection naming an older token leaves a newer grant alone).
+    /// The sign-in `name` under `url` ended on a request (`mcp_proxy`'s terminal 401): if
+    /// `rejected` is the kept grant's own access token the grant is dead upstream — it's
+    /// removed and the row says `Expired` (a rejection naming an older token leaves a newer
+    /// grant alone).
     /// With no grant the row says `Needs` unless it already says `Expired`.
     pub(crate) fn sign_in_ended(
         &mut self,

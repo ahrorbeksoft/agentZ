@@ -10,8 +10,8 @@ use agentz_protocol::models::{FavoriteModel, ModelPreferences};
 use serde::{Deserialize, Serialize};
 
 use crate::app_settings::{
-    AppSettings, ArtifactAutoOpen, MachineProfile, PlaySound, ThemeMode, ThreadPanelPart,
-    UsageWindow,
+    AppSettings, ArtifactAutoOpen, MachineProfile, PlaySound, ReduceMotion, ThemeMode,
+    ThreadPanelPart, UsageWindow,
 };
 use crate::machines::{GroupKey, ProjectGroupingMode};
 use crate::shared_settings::{
@@ -117,7 +117,7 @@ pub(crate) struct SyncedPreferences {
     pub sound_volume: f32,
     pub notify_when_unfocused: bool,
     pub notify_only_when_needed: bool,
-    pub reduce_motion: bool,
+    pub reduce_motion: ReduceMotion,
     pub thread_panel_order: Vec<String>,
     pub thread_panel_items: BTreeMap<String, bool>,
     pub thread_panel_parts: BTreeMap<String, ThreadPanelPart>,

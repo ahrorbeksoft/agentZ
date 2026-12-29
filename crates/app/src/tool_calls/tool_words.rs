@@ -1,7 +1,9 @@
 //! A tool's name as the words of a row: `create_issue` is "Created issue", "Creating issue"
 //! while it runs and "Create issue" when it didn't (`design/small-and-wide`, topic 9 A).
 
-use super::row_parts::{CallState, capitalized};
+use ui::utils::capitalize;
+
+use super::row_parts::CallState;
 
 /// Verbs that don't follow the rules, as an order, while it runs and once it's done.
 const IRREGULAR: &[(&str, &str, &str, &str)] = &[
@@ -362,7 +364,7 @@ fn conjugated(word: &str) -> Option<[String; 3]> {
         return Some([base, present, past].map(|verb| verb.to_string()));
     }
     REGULAR.contains(&word).then(|| {
-        let base = capitalized(word);
+        let base = capitalize(word);
         let (present, past) = if let Some(stem) = base.strip_suffix('e') {
             (format!("{stem}ing"), format!("{base}d"))
         } else if let Some(stem) = base

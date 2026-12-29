@@ -33,30 +33,30 @@ pub struct ScanTarget {
 /// What a [`find`] scan found, with where each was found for the check adopting it makes.
 pub struct Found {
     pub skills: Vec<FoundSkill>,
-    /// Each found path's scan folder and home, by the path.
-    origins: BTreeMap<PathBuf, Origin>,
-}
-
-struct Origin {
-    home: PathBuf,
+    /// Each found path's home, by the path.
+    homes: BTreeMap<PathBuf, PathBuf>,
 }
 
 impl Found {
     /// The skill [`AdoptSkill`](agentz_protocol::Request::AdoptSkill) names, with the home its
     /// ancestors must really sit under.
     pub fn at(&self, path: &Path) -> Option<(&FoundSkill, &Path)> {
-        let origin = self.origins.get(path)?;
+        let home = self.homes.get(path)?;
         let skill = self.skills.iter().find(|skill| skill.path == path)?;
-        Some((skill, &origin.home))
+        Some((skill, home))
     }
 }
 
-/// The skills an agent's folder links into agentZ's own `skills_folder` are agentZ's, not
-/// its own.
-fn ours(skills_folder: &Path, path: &Path) -> bool {
-    std::fs::read_link(path)
-        .ok()
-        .is_some_and(|to| to.parent() == Some(skills_folder))
+/// The skill of agentZ's, in its `skills_folder`, that `path` is a link to: such a link in an
+/// agent's folder is agentZ's, not the agent's own skill.
+pub(crate) fn ours(skills_folder: &Path, path: &Path) -> Option<PathBuf> {
+    let to = std::fs::read_link(path).ok()?;
+    // Windows gives a long path back in its `\\?\` form.
+    let to = dunce::simplified(&to);
+    if to.parent() != Some(dunce::simplified(skills_folder)) {
+        return None;
+    }
+    Some(skills_folder.join(to.file_name()?))
 }
 
 /// Every part of `folder` under `root` is a plain directory — not a link, and no `..` or
@@ -117,7 +117,7 @@ pub fn account_skills(folders: &[PathBuf], skills_folder: &Path) -> BTreeSet<Pat
     folders
         .iter()
         .flat_map(|folder| skill_dirs(folder, false))
-        .filter(|path| !ours(skills_folder, path))
+        .filter(|path| ours(skills_folder, path).is_none())
         .collect()
 }
 
@@ -198,14 +198,14 @@ pub fn find(targets: &[ScanTarget], skills_folder: &Path, added: &[Skill]) -> Fo
     }
     let mut found = Found {
         skills: Vec::new(),
-        origins: BTreeMap::new(),
+        homes: BTreeMap::new(),
     };
     for (folder, group) in &skill_groups {
         // A skill folder that is itself a link is fine in an agent's own home; an account's
         // folder never trusts them.
         let account_owned = group.account().is_some();
         for path in skill_dirs(folder, !account_owned) {
-            if ours(skills_folder, &path) {
+            if ours(skills_folder, &path).is_some() {
                 continue;
             }
             let Some((name, description)) = skill_at(&path) else {
@@ -226,12 +226,7 @@ pub fn find(targets: &[ScanTarget], skills_folder: &Path, added: &[Skill]) -> Fo
                 kind: FoundKind::Skill,
                 already_added,
             });
-            found.origins.insert(
-                path,
-                Origin {
-                    home: group.home.clone(),
-                },
-            );
+            found.homes.insert(path, group.home.clone());
         }
     }
     for (folder, group) in &command_groups {
@@ -292,12 +287,7 @@ pub fn find(targets: &[ScanTarget], skills_folder: &Path, added: &[Skill]) -> Fo
                 kind: FoundKind::Command,
                 already_added,
             });
-            found.origins.insert(
-                path,
-                Origin {
-                    home: group.home.clone(),
-                },
-            );
+            found.homes.insert(path, group.home.clone());
         }
     }
     found
@@ -307,6 +297,7 @@ pub fn find(targets: &[ScanTarget], skills_folder: &Path, added: &[Skill]) -> Fo
 }
 
 /// The agents that load one folder, and the account it belongs to.
+#[derive(Default)]
 struct Group {
     agents: BTreeSet<AgentId>,
     accounts: BTreeSet<Option<AccountId>>,
@@ -333,16 +324,6 @@ impl Group {
         match self.accounts.iter().next() {
             Some(account) if self.accounts.len() == 1 => *account,
             _ => None,
-        }
-    }
-}
-
-impl Default for Group {
-    fn default() -> Self {
-        Self {
-            agents: BTreeSet::new(),
-            accounts: BTreeSet::new(),
-            home: PathBuf::new(),
         }
     }
 }

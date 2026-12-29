@@ -21,7 +21,12 @@ const TILE_MIN_WIDTH: Pixels = px(140.);
 const HERO_MIN_WIDTH: Pixels = px(200.);
 
 /// Accented Hero primary card + 4 elevated stat cards (`design/usage-stats-2` topic 5 A).
-pub(super) fn render_tiles(figures: &Figures, metric: StatsMetric, cx: &App) -> AnyElement {
+pub(super) fn render_tiles(
+    figures: &Figures,
+    agents: usize,
+    metric: StatsMetric,
+    cx: &App,
+) -> AnyElement {
     let colors = cx.theme().colors();
     let accent = colors.border_focused;
     let unpriced = format::share(
@@ -133,7 +138,11 @@ pub(super) fn render_tiles(figures: &Figures, metric: StatsMetric, cx: &App) -> 
             "stats-sessions",
             "Sessions",
             sessions_text,
-            "Active runs".to_string(),
+            if agents == 1 {
+                "1 agent".to_string()
+            } else {
+                format!("{agents} agents")
+            },
             Color::Default,
         ),
         (
@@ -314,19 +323,11 @@ pub(super) fn render_share(label: &str, segments: Vec<Segment>, cx: &App) -> Any
                 .gap_2()
                 .flex_wrap()
                 .children(segments.iter().map(|segment| {
-                    let pct = if total > 0. {
-                        segment.value / total * 100.
-                    } else {
-                        0.
-                    };
-                    let pct_text = if pct > 0. && pct < 1. {
-                        format!("{pct:.1}% of total")
-                    } else {
-                        format!("{}% of total", pct.round() as u8)
-                    };
+                    let share = format::percent(format::share(segment.value, total));
                     v_flex()
                         .flex_1()
-                        .min_w(px(160.))
+                        // Four fit the details dialog, and two a phone.
+                        .min_w(px(120.))
                         .px(px(10.))
                         .py(px(8.))
                         .gap(px(6.))
@@ -357,7 +358,7 @@ pub(super) fn render_share(label: &str, segments: Vec<Segment>, cx: &App) -> Any
                             Color::Default,
                             cx,
                         ))
-                        .child(render_row_description(pct_text))
+                        .child(render_row_description(format!("{share} of total")))
                 })),
         )
         .into_any_element()

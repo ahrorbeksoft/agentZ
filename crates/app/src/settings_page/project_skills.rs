@@ -29,7 +29,7 @@ impl SettingsPage {
     /// Asks the copy's machine for the project's skills afresh — a checkout's folders change
     /// with its work — for the Skills section to list.
     pub(super) fn load_project_skills(&mut self, key: ProjectKey, cx: &mut Context<Self>) {
-        self.project_skills.clear();
+        self.project_skills = Default::default();
         self.project_skills_for = None;
         self.project_skills_error = None;
         let Some(store) = self.machines.read(cx).projects(key.machine, cx) else {
@@ -117,6 +117,20 @@ impl SettingsPage {
                 .unwrap_or_else(|| gpui::Empty.into_any_element()),
             cx,
         );
+        // Why the switch's links aren't there, or are still: it says nothing of that itself.
+        let error = self
+            .project_skills
+            .error
+            .as_ref()
+            .filter(|_| self.project_skills_for == Some(key))
+            .map(|error| {
+                let failed = if share {
+                    "Couldn't link this project's skills"
+                } else {
+                    "Couldn't remove the links to this project's skills"
+                };
+                render_error(format!("{failed}: {error}").into(), "project-skills-error")
+            });
         wrap_section(section, |section| {
             v_flex()
                 .gap_2()
@@ -126,6 +140,7 @@ impl SettingsPage {
                      folders other agents read, in this checkout and its worktrees and \
                      pastures, hidden from git.",
                 ))
+                .children(error)
                 .into_any_element()
         })
     }
@@ -172,15 +187,15 @@ impl SettingsPage {
                 div()
                     .px_4()
                     .py_3()
-                    .child(render_error(error.message.clone(), "project-skills-error"))
+                    .child(render_error(error.message.clone(), "project-skills-unread"))
                     .into_any_element(),
             );
-        } else if self.project_skills.is_empty() && agentz_skills.is_empty() {
+        } else if self.project_skills.skills.is_empty() && agentz_skills.is_empty() {
             rows.push(muted_row(
                 "No skills yet — the project's skills folders are empty, and agentZ has none.",
             ));
         } else {
-            for skill in &self.project_skills {
+            for skill in &self.project_skills.skills {
                 rows.push(render_project_skill_row(skill, &installed, cx));
             }
         }

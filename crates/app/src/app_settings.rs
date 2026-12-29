@@ -25,8 +25,10 @@ use crate::usage_view::UsageFilters;
 mod dictation;
 mod other_tabs;
 mod panels;
+mod reduce_motion;
 pub use dictation::*;
 pub use panels::*;
+pub use reduce_motion::ReduceMotion;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -335,8 +337,9 @@ pub struct AppSettings {
     /// or plays a sound; finished turns stay quiet, as t3code's "Only when a thread needs you"
     /// (`design/upstream-features`, topic 1 A).
     pub notify_only_when_needed: bool,
-    /// Zed's `reduce_motion`: spinners, pulsing labels and sliding rows hold still.
-    pub reduce_motion: bool,
+    /// Zed's `reduce_motion`: spinners, pulsing labels and sliding rows hold still. What moves
+    /// asks `App::reduce_motion`, which this decides.
+    pub reduce_motion: ReduceMotion,
     /// Blurs email addresses behind a segmented soft blur (click to reveal/hide each one) and
     /// masks them in tooltips. Kept local to this device so screen sharing on one machine doesn't
     /// blur others.
@@ -405,7 +408,7 @@ impl Default for AppSettings {
             sound_volume: 1.,
             notify_when_unfocused: true,
             notify_only_when_needed: false,
-            reduce_motion: false,
+            reduce_motion: ReduceMotion::default(),
             privacy_mode: false,
             last_editor: None,
             opened_over_ssh: false,
@@ -516,7 +519,7 @@ pub fn init(cx: &mut App) {
     apply_theme(&settings, cx);
     #[cfg(target_family = "wasm")]
     save_web_loading_theme(&settings, cx);
-    cx.set_reduce_motion(settings.reduce_motion);
+    reduce_motion::init(&settings, cx);
     let store = cx.new(|_| AppSettingsStore {
         settings,
         path,
@@ -535,6 +538,7 @@ pub fn init(cx: &mut App) {
 pub fn init_for_test(cx: &mut App) {
     let settings = AppSettings::default();
     apply_theme(&settings, cx);
+    reduce_motion::init(&settings, cx);
     static NEXT_FOLDER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let folder = NEXT_FOLDER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let store = cx.new(|_| AppSettingsStore {
@@ -607,7 +611,7 @@ impl AppSettingsStore {
     /// Puts the settings to use as they are now.
     fn show(&mut self, cx: &mut Context<Self>) {
         apply_theme(&self.settings, cx);
-        cx.set_reduce_motion(self.settings.reduce_motion);
+        reduce_motion::apply(&self.settings, cx);
         cx.notify();
     }
 

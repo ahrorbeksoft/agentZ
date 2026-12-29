@@ -137,7 +137,11 @@ fn thread_titles_pick_a_cli_its_model_and_effort(cx: &mut TestAppContext) {
             TitleProviderInfo {
                 provider: TitleProvider::Claude,
                 installed: false,
-                models: vec![model("claude-haiku-4-5", "Claude Haiku 4.5", &[])],
+                models: vec![model(
+                    "claude-haiku-5-5",
+                    "Claude Haiku 5.5",
+                    &["low", "high"],
+                )],
             },
         ],
     };

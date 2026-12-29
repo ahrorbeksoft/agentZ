@@ -15,8 +15,7 @@ use super::UsageView;
 use super::rows::{account_detail, machine_tags};
 use crate::machines::Machines;
 use crate::settings_page::{read_ago, render_entry_avatar};
-use crate::times::format_moment;
-use crate::usage_limits::{render_extra_usage, render_limit_resets};
+use crate::usage_limits::{render_extra_usage, render_limit_resets, reset_phrase};
 
 const CARD_WIDTH: Pixels = px(360.);
 
@@ -89,25 +88,12 @@ impl Render for AccountHoverCard {
             let (agent_id, agent_name) = (agent.id.clone(), agent.name.clone());
             let (name, copy) = (entry.name.clone(), newest.clone());
             let view = self.view.clone();
-            render_limit_resets(
-                &key,
-                IconName::Ticket,
-                resets,
-                using,
-                now,
-                move |_, _, cx| {
-                    view.update(cx, |view, cx| {
-                        view.confirm_limit_reset(
-                            agent_id.clone(),
-                            &agent_name,
-                            &name,
-                            copy.clone(),
-                            cx,
-                        )
-                    })
-                    .log_err();
-                },
-            )
+            render_limit_resets(&key, resets, using, now, move |_, _, cx| {
+                view.update(cx, |view, cx| {
+                    view.confirm_limit_reset(agent_id.clone(), &agent_name, &name, copy.clone(), cx)
+                })
+                .log_err();
+            })
         });
         let extra_usage = status
             .extra_usage
@@ -176,10 +162,10 @@ impl Render for AccountHoverCard {
 }
 
 /// Which machine read the account and when (`design/usage-stats` topic 4 A): "on devbox1 at
-/// 14:05", with the day when it wasn't today.
+/// 14:05", or "on devbox1 Mon 14:05" when it wasn't today.
 pub(super) fn read_tooltip(machine: &str, read_at: SystemTime) -> String {
     format!(
-        "on {machine} at {}",
-        format_moment(read_at, crate::clock::now())
+        "on {machine} {}",
+        reset_phrase(read_at, crate::clock::now())
     )
 }

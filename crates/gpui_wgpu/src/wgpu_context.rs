@@ -624,6 +624,8 @@ impl WgpuContext {
         }
 
         Self::sort_adapters(&mut adapters, device_id_filter, compositor_gpu);
+        // Such an adapter passes every test below, so only use it when nothing else works.
+        adapters.sort_by_cached_key(|adapter| presents_nothing(adapter, surface));
 
         // Log all available adapters (in sorted order)
         log::info!("Found {} GPU adapter(s):", adapters.len());
@@ -669,6 +671,13 @@ impl WgpuContext {
                         info.name,
                         info.backend
                     );
+                    if presents_nothing(&adapter, surface) {
+                        log::warn!(
+                            "{} cannot draw into this window, which may stay black. \
+                             Install Mesa's OpenGL driver (libEGL), or Mesa 24.0.2 or later.",
+                            info.driver_info
+                        );
+                    }
                     return Ok((
                         adapter,
                         device,
@@ -908,6 +917,43 @@ fn gl_supports_instance_buffers(flags: wgpu::DownlevelFlags) -> bool {
     )
 }
 
+/// Whether frames that `adapter` presents to `surface` never reach the window, although
+/// configuring the surface and presenting both succeed.
+///
+/// Unless an X11 server offers DRI3 and shared-memory pixmaps, Mesa's software Vulkan driver
+/// sends it frames with `PutImage`. Before Mesa 24.0.2 it always gave them a depth of 24,
+/// which the server rejects for GPUI's windows with a depth of 32. The driver reports no
+/// opaque alpha mode for windows with an alpha channel, and always reports one on Wayland.
+///
+/// Fixed by <https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/27605>.
+/// Remove this workaround once GPUI drops support for systems with an older Mesa, such as
+/// Ubuntu 22.04 and Debian 12.
+#[cfg(not(target_family = "wasm"))]
+fn presents_nothing(adapter: &wgpu::Adapter, surface: &wgpu::Surface<'_>) -> bool {
+    is_old_software_vulkan(&adapter.get_info())
+        && !surface
+            .get_capabilities(adapter)
+            .alpha_modes
+            .contains(&wgpu::CompositeAlphaMode::Opaque)
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn is_old_software_vulkan(info: &wgpu::AdapterInfo) -> bool {
+    info.backend == wgpu::Backend::Vulkan
+        && info.driver == "llvmpipe"
+        && mesa_version(&info.driver_info).is_some_and(|version| version < [24, 0, 2])
+}
+
+/// Reads the version out of a driver description such as `Mesa 23.2.1-1ubuntu3.1 (LLVM 15.0.7)`.
+#[cfg(not(target_family = "wasm"))]
+fn mesa_version(driver_info: &str) -> Option<[u32; 3]> {
+    let version = driver_info.strip_prefix("Mesa ")?;
+    let end = version.find(|c: char| !c.is_ascii_digit() && c != '.');
+    let mut parts = version[..end.unwrap_or(version.len())].split('.');
+    let mut part = || parts.next()?.parse().ok();
+    Some([part()?, part()?, part()?])
+}
+
 #[cfg(not(target_family = "wasm"))]
 fn parse_pci_id(id: &str) -> anyhow::Result<u32> {
     let mut id = id.trim();
@@ -929,7 +975,7 @@ fn parse_pci_id(id: &str) -> anyhow::Result<u32> {
 mod tests {
     use super::{
         CompositorGpuHint, DeviceErrorState, WgpuContext, gl_supports_instance_buffers,
-        parse_pci_id, vulkan_choice_is_final,
+        is_old_software_vulkan, mesa_version, parse_pci_id, vulkan_choice_is_final,
     };
     use crate::WgpuSurfaceConfig;
     use gpui::{DevicePixels, size};
@@ -981,6 +1027,33 @@ mod tests {
         assert!(gl_supports_instance_buffers(
             storage | Flags::BUFFER_BINDINGS_NOT_16_BYTE_ALIGNED
         ));
+    }
+
+    #[test]
+    fn only_old_mesa_software_vulkan_is_a_last_resort() {
+        let old = |backend, driver: &str, driver_info: &str| {
+            is_old_software_vulkan(&wgpu::AdapterInfo {
+                backend,
+                driver: driver.into(),
+                driver_info: driver_info.into(),
+                ..adapter_info(wgpu::DeviceType::Cpu, 0x10005, 0)
+            })
+        };
+        let ubuntu_22_04 = "Mesa 23.2.1-1ubuntu3.1~22.04.4 (LLVM 15.0.7)";
+        assert!(old(wgpu::Backend::Vulkan, "llvmpipe", ubuntu_22_04));
+        assert!(old(wgpu::Backend::Vulkan, "llvmpipe", "Mesa 24.0.1"));
+        assert!(!old(wgpu::Backend::Vulkan, "llvmpipe", "Mesa 24.0.2"));
+        assert!(!old(wgpu::Backend::Vulkan, "radv", ubuntu_22_04));
+        assert!(!old(wgpu::Backend::Gl, "llvmpipe", ubuntu_22_04));
+    }
+
+    #[test]
+    fn mesa_versions_are_read_from_the_driver_info() {
+        assert_eq!(mesa_version("Mesa 22.3.6 (LLVM 15.0.6)"), Some([22, 3, 6]));
+        assert_eq!(mesa_version("Mesa 24.0.2"), Some([24, 0, 2]));
+        assert_eq!(mesa_version("Mesa 24.0.0-rc2 (git-1234)"), Some([24, 0, 0]));
+        assert_eq!(mesa_version("550.54.14"), None);
+        assert_eq!(mesa_version("Mesa"), None);
     }
 
     #[test]

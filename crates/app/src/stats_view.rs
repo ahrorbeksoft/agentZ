@@ -80,15 +80,18 @@ impl StatsView {
         body.sync(&Self::filters(cx), cx);
         let subscriptions = vec![
             cx.observe(&Machines::global(cx), |view, _, cx| {
+                view.body.machines_changed(&Self::filters(cx), cx);
                 view.ask_longest_range(cx);
                 cx.notify()
             }),
             cx.observe(&AppSettingsStore::global(cx), |view, _, cx| {
+                view.body.forget_merged();
                 view.body.sync(&Self::filters(cx), cx);
                 view.ask_longest_range(cx);
                 cx.notify()
             }),
             cx.observe(&body.store, |view, _, cx| {
+                view.body.forget_merged();
                 view.ask_longest_range(cx);
                 cx.notify()
             }),
@@ -283,9 +286,13 @@ impl Render for StatsView {
                 this.focus_button(false, window, cx)
             }))
             .size_full()
-            .rounded(SETTINGS_CORNER_RADIUS)
-            .border_1()
-            .border_color(colors.border)
+            // A narrow window is all the sheet's, as Settings fills it.
+            .when(!crate::responsive::is_phone(window), |sheet| {
+                sheet
+                    .rounded(SETTINGS_CORNER_RADIUS)
+                    .border_1()
+                    .border_color(colors.border)
+            })
             .bg(colors.editor_background)
             .overflow_hidden()
             .child(header)

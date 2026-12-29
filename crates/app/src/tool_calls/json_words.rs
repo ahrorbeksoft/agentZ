@@ -4,6 +4,7 @@
 //! shows a tool's raw JSON.
 
 use serde_json::{Map, Value};
+use ui::utils::capitalize;
 
 use super::row_parts::{OwnPart, Span};
 
@@ -194,11 +195,7 @@ pub(super) fn words_of_key(key: &str) -> String {
         previous_lower = character.is_lowercase() || character.is_ascii_digit();
         words.extend(character.to_lowercase());
     }
-    let mut characters = words.trim().chars();
-    match characters.next() {
-        Some(first) => first.to_uppercase().chain(characters).collect(),
-        None => String::new(),
-    }
+    capitalize(words.trim())
 }
 
 #[cfg(test)]

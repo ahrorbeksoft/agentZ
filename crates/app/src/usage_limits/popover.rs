@@ -8,7 +8,6 @@
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
-use agentz_protocol::Request;
 use agentz_protocol::accounts::{AccountId, LimitWindow, used_up_window};
 use agentz_protocol::agents::AgentId;
 use gpui::{
@@ -24,7 +23,7 @@ use crate::times::format_ago;
 
 use super::meter::{MeterState, meter_state, render_meter_bar};
 use super::model_limits::{Pool, pool_short_name, pools, usage_tone};
-use super::refresh::UsageRefresh;
+use super::refresh::{ReadStart, UsageRefresh, start_read};
 use super::{format_short_resets_in, pace, pace_note, render_extra_usage, render_limit_resets};
 
 /// OpenUsage's card, about half as tall as the two-line rows were.
@@ -57,7 +56,7 @@ pub(crate) struct UsagePopover {
     active_pool: usize,
     /// What Refresh does in place of asking the server itself: the thread panel's, which
     /// turns the section's spinner till the read is in.
-    on_refresh: Option<Rc<dyn Fn(&mut App)>>,
+    on_refresh: Option<Rc<dyn Fn(ReadStart, &mut App)>>,
     /// The read Refresh asked for, until it's in, while its ↻ turns.
     refresh: Option<UsageRefresh>,
     focus_handle: FocusHandle,
@@ -120,7 +119,7 @@ impl UsagePopover {
         }
     }
 
-    pub(crate) fn on_refresh(mut self, on_refresh: Rc<dyn Fn(&mut App)>) -> Self {
+    pub(crate) fn on_refresh(mut self, on_refresh: Rc<dyn Fn(ReadStart, &mut App)>) -> Self {
         self.on_refresh = Some(on_refresh);
         self
     }
@@ -201,10 +200,12 @@ impl UsagePopover {
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
+        let start = start_read(&self.client, self.agent_id.clone(), self.account, cx);
         self.refresh = Some(UsageRefresh::new(
             &self.client,
             self.agent_id.clone(),
             self.account,
+            start.clone(),
             |this, cx| {
                 this.refresh = None;
                 cx.notify();
@@ -212,13 +213,7 @@ impl UsagePopover {
             cx,
         ));
         if let Some(on_refresh) = self.on_refresh.clone() {
-            on_refresh(cx);
-        } else {
-            let request = Request::RefreshUsage {
-                agent_id: self.agent_id.clone(),
-                account: self.account,
-            };
-            self.client.read(cx).send(request, cx);
+            on_refresh(start, cx);
         }
         cx.notify();
     }
@@ -303,7 +298,6 @@ impl Render for UsagePopover {
             let ask = self.limit_reset.ask.clone();
             render_limit_resets(
                 "gauge",
-                IconName::RotateCcw,
                 resets,
                 self.limit_reset.using,
                 now,

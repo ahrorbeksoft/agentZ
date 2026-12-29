@@ -44,13 +44,13 @@ pub(super) fn agent_logo(agent: &AgentId, cx: &App) -> Icon {
     agent_logo_or(agent, IconName::Sparkle, Color::Muted, cx)
 }
 
-/// Each of the account's machines, its icon and name.
+/// Each of the account's machines, its icon and name, which is cut short where they don't fit.
 pub(super) fn machine_tags(machines: impl Iterator<Item = MachineId>, cx: &App) -> Vec<AnyElement> {
     let all = Machines::global(cx).read(cx);
     machines
         .map(|machine| {
             h_flex()
-                .flex_none()
+                .min_w_0()
                 .gap_1()
                 .child(
                     Icon::new(all.machine_icon(machine, cx))
@@ -58,9 +58,12 @@ pub(super) fn machine_tags(machines: impl Iterator<Item = MachineId>, cx: &App) 
                         .color(Color::Muted),
                 )
                 .child(
-                    Label::new(all.label(machine, cx))
-                        .size(LabelSize::Small)
-                        .color(Color::Muted),
+                    div().min_w_0().child(
+                        Label::new(all.label(machine, cx))
+                            .size(LabelSize::Small)
+                            .color(Color::Muted)
+                            .truncate(),
+                    ),
                 )
                 .into_any_element()
         })
@@ -187,6 +190,8 @@ impl UsageView {
         let key = format!("usage-{}", account.key);
         let entry = &account.entry;
         let detail = account_detail(account);
+        // A plan alone is a word, and says more than the end of a machine's name.
+        let is_plan_alone = entry.plan.as_ref() == Some(&detail);
         let is_dimmed =
             self.is_reading_account(&agent.id, account) || self.is_unreachable_account(account, cx);
         let status_windows = windows_with_pool_labels(&account.newest_copy().read.status);
@@ -205,6 +210,8 @@ impl UsageView {
             .px(CARD_INSET)
             .py_3()
             .gap_4()
+            // The windows go under the name where not even one fits beside it.
+            .flex_wrap()
             .items_center()
             .border_t_1()
             .border_color(colors.border)
@@ -244,14 +251,24 @@ impl UsageView {
                                     .min_w_0()
                                     .gap_2()
                                     .when(!detail.is_empty(), |row| {
-                                        row.child(div().min_w_0().child(
-                                            crate::privacy::blur_emails_in_text(
-                                                &format!("usage-detail-{key}"),
-                                                detail,
-                                                |part| render_row_description(part).truncate(),
-                                                cx,
-                                            ),
-                                        ))
+                                        let detail_selector = format!("{key}-detail");
+                                        row.child(
+                                            div()
+                                                .debug_selector(move || detail_selector)
+                                                .map(|detail| {
+                                                    if is_plan_alone {
+                                                        detail.flex_none()
+                                                    } else {
+                                                        detail.min_w_0()
+                                                    }
+                                                })
+                                                .child(crate::privacy::blur_emails_in_text(
+                                                    &format!("usage-detail-{key}"),
+                                                    detail,
+                                                    |part| render_row_description(part).truncate(),
+                                                    cx,
+                                                )),
+                                        )
                                     })
                                     .children(machine_tags(account.machines(), cx)),
                             ),
