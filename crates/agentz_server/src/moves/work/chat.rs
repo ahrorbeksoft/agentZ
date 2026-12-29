@@ -304,6 +304,7 @@ fn write_file(contents: &mut impl std::io::Read, path: &Path, file: &SentFile) -
 /// Makes the repository a chat's folder was, in `work.repo`, the folder made for it.
 pub(crate) async fn apply_chat(work: &ApplyWork<'_>) -> Result<()> {
     let (folder, sent) = (work.repo, work.sent);
+    sent.check(folder).await?;
     git(folder, &["init", "-q"], &[]).await?;
     work.step("fetch")?;
     super::apply::take_in(folder, work).await?;

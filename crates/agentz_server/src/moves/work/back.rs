@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use util::ResultExt as _;
 
 use super::apply::take_in;
+use super::check::overlooked_edits;
 use super::{
     AUTHOR, Applied, ApplyWork, NO_HOOKS, SentWork, WorkUndo, checkout_of, delete_refs, git,
     git_with_input, move_ref, names, snapshot, with_private,
@@ -138,17 +139,46 @@ pub(super) async fn go_back(work: &ApplyWork<'_>, undo: &mut WorkUndo) -> Result
 async fn fits(top: &Path, work: &ApplyWork<'_>, left: &LeftFolder) -> bool {
     let added = async {
         take_in(top, work).await?;
-        added(top, &left.tree, &work.sent.tree).await
+        let added = added(top, &left.tree, &work.sent.tree).await?;
+        is_free(top, left, &added).await
     };
     match added.await {
-        Ok(added) => added
-            .iter()
-            .all(|name| top.join(name).symlink_metadata().is_err()),
+        Ok(is_free) => is_free,
         Err(error) => {
             log::info!("a thread doesn't go back to {}: {error:#}", top.display());
             false
         }
     }
+}
+
+/// Whether nothing git doesn't know of stands where the files go, nor where a folder of theirs
+/// does: git would take it away.
+async fn is_free(top: &Path, left: &LeftFolder, added: &[PathBuf]) -> Result<bool> {
+    let mut looked_at = std::collections::HashSet::new();
+    for name in added {
+        if top.join(name).symlink_metadata().is_ok() {
+            return Ok(false);
+        }
+        for folder in name.ancestors().skip(1) {
+            if folder.as_os_str().is_empty() || !looked_at.insert(folder) {
+                break;
+            }
+            let is_file = top
+                .join(folder)
+                .symlink_metadata()
+                .is_ok_and(|metadata| !metadata.is_dir());
+            if !is_file {
+                continue;
+            }
+            // One of the thread's own that became a folder goes with it.
+            let folder = folder.to_string_lossy().replace('\\', "/");
+            let entry = format!("{}:{folder}", left.tree);
+            if git(top, &["cat-file", "-e", &entry], &[]).await.is_err() {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
 }
 
 /// The folder's top, when it's exactly as it was left and the thread is on the same branch.
@@ -169,7 +199,9 @@ async fn is_as_left(back: &Back, sent: &SentWork) -> Result<Option<PathBuf>> {
     let is_same = now.branch == left.branch
         && now.head == left.head
         && now.index_tree == left.index_tree
-        && now.tree == left.tree;
+        && now.tree == left.tree
+        // The snapshot doesn't see these, and git would write over them.
+        && overlooked_edits(&top).await?.is_empty();
     Ok(is_same.then_some(top))
 }
 

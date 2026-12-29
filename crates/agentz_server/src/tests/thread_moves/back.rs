@@ -129,6 +129,45 @@ async fn there_and_back_twice_is_one_thread_a_machine() {
     );
 }
 
+/// Its queue goes on also where the copy that stayed is open, which shows without an agent until
+/// the thread is on disk.
+#[tokio::test(flavor = "multi_thread")]
+async fn its_queue_comes_back_to_an_open_copy() {
+    let (Some((here, _here_history)), Some((there, _there_history))) =
+        (server_that_resumes(), server_that_resumes())
+    else {
+        return;
+    };
+    let (mut here, mut there) = two_machines_with(here, there).await;
+    let thread_id = here.worktree_thread("feature").await;
+    here.client.wait_until_ready(thread_id).await;
+    here.client.prompt_and_wait(thread_id, "hello").await;
+    let away = plan(1, &here, &there, thread_id);
+    let moved = move_thread(&mut here, &mut there, away).await;
+    let connection = ConnectionId::Thread(thread_id);
+    here.client.subscribe_thread(connection).await;
+    there.client.wait_until_ready(moved).await;
+    there
+        .queue(
+            moved,
+            vec![PromptPart::text("first"), PromptPart::text("second")],
+        )
+        .await;
+    let home = plan(2, &there, &here, moved);
+    assert_eq!(move_thread(&mut there, &mut here, home).await, thread_id);
+    here.client.subscribe_thread(connection).await;
+    here.client
+        .wait_until(|client| {
+            client.user_messages(thread_id).len() == 3 && !client.thread(connection).is_working()
+        })
+        .await;
+    assert_eq!(
+        here.client.user_messages(thread_id),
+        ["hello", "first", "second"]
+    );
+    assert!(here.client.queued_texts(thread_id).is_empty());
+}
+
 /// A folder that isn't as it was left stays as it is, and so does the project's own: the
 /// thread gets a new worktree, under its own id.
 #[tokio::test(flavor = "multi_thread")]

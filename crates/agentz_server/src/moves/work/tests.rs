@@ -677,6 +677,98 @@ async fn changes_made_meanwhile_are_named() {
         changed_since(here, &sent).await.expect("looks"),
         ["src/cart.ts", "src/later.ts"]
     );
+    run(here, &["commit", "-q", "-am", "Mine"]).await;
+    let commit = run(here, &["rev-parse", "--short", "HEAD"]).await;
+    assert_eq!(
+        changed_since(here, &sent).await.expect("looks").last(),
+        Some(&format!("commit {} Mine", commit.trim()))
+    );
+}
+
+/// What a machine ignores is its own affair: a new file only the other one's git would ignore
+/// is there all the same. A `.env` git was only told of (`git add -N`) stays as any new one.
+#[tokio::test]
+async fn files_ignored_only_there_arrive() {
+    let clones = Clones::new().await;
+    let here = &clones.here;
+    write(&clones.there, ".git/info/exclude", "*.scratch\n");
+    write(here, "notes.scratch", "notes\n");
+    run(here, &["config", "core.excludesFile", "/dev/null"]).await;
+    std::fs::remove_file(here.join(".gitignore")).expect("deletes");
+    write(here, ".env", "TOKEN=secret\n");
+    run(here, &["add", "-N", ".env"]).await;
+    let folder = clones.send(here).await.workspace.path;
+    assert_eq!(read(&folder, "notes.scratch").as_deref(), Some("notes\n"));
+    assert_eq!(read(&folder, ".env"), None);
+}
+
+/// The names another machine sends are git's arguments here: one that would do more is refused
+/// before anything is made.
+#[tokio::test]
+async fn names_that_arent_names_are_refused() {
+    let clones = Clones::new().await;
+    let here = &clones.here;
+    let sent = clones
+        .pack(here, WorkspaceKind::Worktree)
+        .await
+        .expect("packs");
+    let main = run(&clones.there, &["rev-parse", "main"]).await;
+    let reference = |name: &str, commit: &str| SentRef {
+        root: 0,
+        name: name.into(),
+        commit: commit.into(),
+    };
+    let another = format!("3 {}\nupdate refs/heads/victim", sent.head);
+    let changes: [(&str, SentWork); 6] = [
+        (
+            "a second command in a ref's name",
+            SentWork {
+                refs: vec![reference(&another, main.trim())],
+                ..sent.clone()
+            },
+        ),
+        (
+            "a commit that isn't one",
+            SentWork {
+                refs: vec![reference("3", "main")],
+                ..sent.clone()
+            },
+        ),
+        (
+            "an option for a branch",
+            SentWork {
+                branch: Some("-f".into()),
+                ..sent.clone()
+            },
+        ),
+        (
+            "an option for the commit",
+            SentWork {
+                head: "--all".into(),
+                ..sent.clone()
+            },
+        ),
+        (
+            "an upstream that isn't one",
+            SentWork {
+                upstream: Some("origin/a b".into()),
+                ..sent.clone()
+            },
+        ),
+        (
+            "a folder outside",
+            SentWork {
+                subfolder: "../other".into(),
+                ..sent.clone()
+            },
+        ),
+    ];
+    let before = clones.target_state().await;
+    for (what, sent) in changes {
+        assert!(clones.apply(&sent, None).await.is_err(), "{what}");
+        assert_eq!(clones.target_state().await, before, "{what}");
+    }
+    clones.apply(&sent, None).await.expect("as it was sent");
 }
 
 #[test]

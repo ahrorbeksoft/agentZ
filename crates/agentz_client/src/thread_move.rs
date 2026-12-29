@@ -257,7 +257,9 @@ async fn send_files(
     files: &[PackedFile],
     on_step: &mut impl FnMut(MoveStep),
 ) -> Result<()> {
-    let total = files.iter().map(|file| file.bytes).sum();
+    let total = files
+        .iter()
+        .fold(0_u64, |total, file| total.saturating_add(file.bytes));
     let mut parts = parts(files);
     let mut window = Window::default();
     // Asked of the source, and answered but behind one that isn't, in order.

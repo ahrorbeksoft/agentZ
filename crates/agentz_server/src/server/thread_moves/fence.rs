@@ -8,8 +8,12 @@ use projects::ThreadId;
 use super::super::Server;
 
 impl Server {
-    /// Why the thread takes nothing: it's moving to another machine, or went on there.
+    /// Why the thread takes nothing: it's moving to another machine, went on there, or came
+    /// from one a moment ago.
     pub(in crate::server) fn shut_by_move(&self, thread_id: ThreadId) -> Option<String> {
+        if self.is_being_saved(thread_id) {
+            return Some("The thread is still arriving. Try again in a moment.".into());
+        }
         let thread = self.projects.thread(thread_id)?;
         if let Some((machine, _)) = thread.moved_to() {
             return Some(format!("This thread goes on on {}.", machine.label));

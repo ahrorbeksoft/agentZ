@@ -82,6 +82,45 @@ pub(crate) struct SentWork {
     pub inner_repositories: Vec<String>,
 }
 
+impl SentWork {
+    /// The names another machine sent become git's arguments and commands here, so each is what
+    /// it's taken for.
+    async fn check(&self, folder: &Path) -> Result<()> {
+        let hashes = [
+            &self.head,
+            &self.index_tree,
+            &self.tree,
+            &self.index_commit,
+            &self.tree_commit,
+        ];
+        let is_known = hashes
+            .into_iter()
+            .chain(self.refs.iter().map(|sent| &sent.commit))
+            .all(|hash| {
+                matches!(hash.len(), 40 | 64) && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+            })
+            && self.refs.iter().all(|sent| {
+                let is_plain = |byte: u8| byte.is_ascii_alphanumeric() || b"-/".contains(&byte);
+                sent.name.bytes().all(is_plain) && sent.name.split('/').all(|part| !part.is_empty())
+            })
+            && Path::new(&self.subfolder)
+                .components()
+                .all(|part| matches!(part, std::path::Component::Normal(_)));
+        anyhow::ensure!(is_known, "what was sent isn't a thread's work");
+        let branch = self.branch.iter().map(|name| format!("refs/heads/{name}"));
+        let upstream = self.upstream.iter();
+        for name in branch.chain(upstream.map(|name| format!("refs/remotes/{name}"))) {
+            let is_starting_with_dash = name.splitn(3, '/').nth(2).unwrap_or("-").starts_with('-');
+            let checked = git(folder, &["check-ref-format", &name], &[]).await;
+            anyhow::ensure!(
+                checked.is_ok() && !is_starting_with_dash,
+                "{name:?} isn't a branch's name"
+            );
+        }
+        Ok(())
+    }
+}
+
 /// One of the thread's checkpoint refs.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct SentRef {
@@ -344,6 +383,8 @@ pub(crate) async fn snapshot(top: &Path) -> Result<Snapshot> {
         &with_private(&[
             "diff",
             "--cached",
+            // One only named so far (`git add -N`) would be written with the rest below.
+            "--ita-visible-in-index",
             "--name-only",
             "--no-renames",
             "--diff-filter=A",

@@ -357,7 +357,6 @@ fn artifacts_here(
         .collect()
 }
 
-/// What's left once the thread's folder is there.
 /// The copy a thread that came back takes up.
 struct Copy {
     thread: Thread,
@@ -369,6 +368,7 @@ struct Copy {
     went_back: bool,
 }
 
+/// What's left once the thread's folder is there.
 struct Files {
     copy: Option<Copy>,
     artifacts: Vec<Artifact>,

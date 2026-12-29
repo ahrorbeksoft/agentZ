@@ -43,6 +43,8 @@ pub(super) struct ThreadMoves {
     /// each waits in.
     accepted: HashMap<MoveId, (ThreadId, ClientId)>,
     arrivals: arrivals::Arrivals,
+    /// How many requests change each thread's branch or files right now.
+    changing: HashMap<ThreadId, usize>,
     /// The threads opened while they moved, or after: they show their conversation, and no
     /// agent runs in them.
     stand_ins: HashSet<ThreadId>,
@@ -54,6 +56,7 @@ impl ThreadMoves {
             outgoing: HashMap::default(),
             accepted: HashMap::default(),
             arrivals: arrivals::Arrivals::load(data_dir),
+            changing: HashMap::default(),
             stand_ins: HashSet::default(),
         }
     }
@@ -232,6 +235,9 @@ impl Server {
                 );
             }
         }
+        if self.moves.changing.contains_key(&thread_id) {
+            return Some("Its files are being changed. Wait a moment, then move it.".into());
+        }
         if self.works_now(thread_id) {
             return Some("The agent is working. Stop it or wait, then move it.".into());
         }
@@ -249,18 +255,34 @@ impl Server {
     /// Whether the thread's agent has a turn, a message on its way, or work it goes on with. A
     /// command left running doesn't count: it's named as what stops.
     fn works_now(&self, thread_id: ThreadId) -> bool {
-        let Some(thread) = self.threads.get(&thread_id) else {
-            return false;
-        };
-        thread.is_working()
-            || self.is_waiting(thread_id)
+        // A task on another machine is waited for also by a thread nobody opened since the
+        // server started.
+        self.is_waiting(thread_id)
             || self.has_waiting_prompt(thread_id)
             || self.follow_ups.contains_key(&thread_id)
-            || thread
-                .state
-                .background_tasks
-                .iter()
-                .any(|task| task.kind == BackgroundTaskKind::Subagent)
+            || self.threads.get(&thread_id).is_some_and(|thread| {
+                thread.is_working()
+                    || thread
+                        .state
+                        .background_tasks
+                        .iter()
+                        .any(|task| task.kind == BackgroundTaskKind::Subagent)
+            })
+    }
+
+    /// A request changes the thread's branch, commits or files until
+    /// [`Self::folder_changed`]: packed meanwhile, the thread would go with half of it.
+    pub(super) fn changing_folder(&mut self, thread_id: ThreadId) {
+        *self.moves.changing.entry(thread_id).or_default() += 1;
+    }
+
+    pub(super) fn folder_changed(&mut self, thread_id: ThreadId) {
+        if let Some(changes) = self.moves.changing.get_mut(&thread_id) {
+            *changes -= 1;
+            if *changes == 0 {
+                self.moves.changing.remove(&thread_id);
+            }
+        }
     }
 
     /// What ends here once the thread is on the other machine.
@@ -642,7 +664,15 @@ impl Server {
             .map(|(id, _)| id.clone())
             .collect();
         for id in ended {
-            self.moves.outgoing.remove(&id);
+            let packing = self
+                .moves
+                .outgoing
+                .remove(&id)
+                .and_then(|outgoing| outgoing.packing);
+            // Cancelled in another app: the one that moves it still waits.
+            if let Some((client, request)) = packing {
+                self.respond(client, request, Err(anyhow!("The move was cancelled.")));
+            }
             self.forget_packed(&id);
         }
         match failed {

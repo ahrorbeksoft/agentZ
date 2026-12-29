@@ -213,7 +213,14 @@ pub(crate) async fn init_submodules(path: &Path) -> Result<()> {
     if !has_submodules(path) {
         return Ok(());
     }
-    git(path, &["submodule", "update", "--init", "--recursive"], &[]).await?;
+    // Nobody can answer a login prompt for the server.
+    let env = [("GIT_TERMINAL_PROMPT", "0")];
+    git(
+        path,
+        &["submodule", "update", "--init", "--recursive"],
+        &env,
+    )
+    .await?;
     Ok(())
 }
 

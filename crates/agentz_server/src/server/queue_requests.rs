@@ -487,6 +487,7 @@ impl Server {
                     || thread.accepted_move().is_some()
             });
             if is_put_away
+                || self.is_being_saved(thread_id)
                 || thread.is_paused()
                 || thread.is_working()
                 || *thread.status() != ConnectionStatus::Ready

@@ -329,6 +329,28 @@ async fn a_machine_that_cant_write_keeps_nothing() {
     }
 }
 
+/// Sizes that add up to more than there can be are too much, not a crash.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_too_big_to_add_up_is_refused() {
+    let Some((_here, mut there)) = two_machines().await else {
+        return;
+    };
+    let file = |bytes| agentz_protocol::thread_move::PackedFile {
+        bytes,
+        sha256: "0".repeat(64),
+    };
+    let request = MoveRequest::Receive {
+        id: move_id(1),
+        project_id: Some(there.project_id),
+        agent_id: AgentId::new("mock"),
+        account: AccountChoice::Account(AccountId(1)),
+        same_login: false,
+        files: vec![file(u64::MAX), file(5)],
+    };
+    let refused = there.client.move_request(request).await;
+    assert_eq!(refused, Err("a move takes 500 MB at most".into()));
+}
+
 /// Asked twice, and by two apps at once, the machine makes one thread and gives one answer,
 /// also once that thread was deleted. What was dropped, or never came, it refuses.
 #[tokio::test(flavor = "multi_thread")]

@@ -206,7 +206,7 @@ fn megabytes(bytes: u64) -> String {
 
 /// Files marked `assume-unchanged` or `skip-worktree` that differ from the index: git shows no
 /// change in them, and neither does anything that goes by it.
-async fn overlooked_edits(top: &Path) -> Result<Vec<String>> {
+pub(super) async fn overlooked_edits(top: &Path) -> Result<Vec<String>> {
     let tags = git_with_input(top, &["ls-files", "-v", "-z"], &[], &[]).await?;
     let marked: Vec<&[u8]> = names(&tags)
         .filter(|entry| {

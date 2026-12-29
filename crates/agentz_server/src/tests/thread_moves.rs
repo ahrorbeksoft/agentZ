@@ -249,6 +249,87 @@ async fn a_thread_being_sent_is_shut_and_comes_back_as_it_was() {
     assert_eq!(client.move_state(thread_id), None);
 }
 
+/// Another app cancels the move while the thread is packed, whose app hears it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_app_hears_that_another_cancelled_its_move() {
+    let Some(server) = start_with_repository().await else {
+        return;
+    };
+    let mut client = server.connect().await;
+    client.watch_session().await;
+    let thread_id = client.create_thread(&server).await;
+    client.prompt_ready(thread_id, "hello").await;
+    let mut mover = server.connect().await;
+    let id = move_id(1);
+    let pack = Request::MoveThread(MoveRequest::Pack {
+        id: id.clone(),
+        thread_id,
+        from: machine("mac"),
+        to: machine("devbox1"),
+        have: Vec::new(),
+    });
+    let (packed, cancelled) =
+        tokio::join!(tokio::time::timeout(TIMEOUT, mover.request(pack)), async {
+            client
+                .wait_until(|client| client.move_state(thread_id) == Some(MoveState::Sending))
+                .await;
+            client.release(&id, Release::Cancelled).await
+        });
+    assert_eq!(cancelled, Ok(MoveResponse::Done));
+    let error = packed
+        .expect("it's answered")
+        .expect_err("it isn't packed any more");
+    assert_eq!(error.message, "The move was cancelled.");
+}
+
+/// A thread whose files a request is changing waits for it, or it would go with half of that.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_being_committed_waits() {
+    let Some(server) = start_with_repository().await else {
+        return;
+    };
+    let mut client = server.connect().await;
+    client.watch_session().await;
+    let thread_id = client.create_thread(&server).await;
+    client.prompt_ready(thread_id, "write work.txt one").await;
+    let folder = server.project_dir.path();
+    let hook = folder.join(".git/hooks/pre-commit");
+    let gate = folder.join(".git/go-on");
+    let script = format!(
+        "#!/bin/sh\ntouch .git/started\nwhile [ ! -e '{}' ]; do sleep 0.05; done\n",
+        gate.display()
+    );
+    std::fs::create_dir_all(folder.join(".git/hooks")).expect("a folder");
+    std::fs::write(&hook, script).expect("write");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).expect("runs");
+    }
+    let mut committing = server.connect().await;
+    let commit = Request::GitCommit {
+        thread_id,
+        message: "Mine".into(),
+        push: false,
+    };
+    let (committed, ()) = tokio::join!(committing.request(commit), async {
+        while !folder.join(".git/started").exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let waits = "Its files are being changed. Wait a moment, then move it.";
+        let check = client.check_move(thread_id).await;
+        assert_eq!(check.working.as_deref(), Some(waits));
+        assert_eq!(
+            client.pack(&move_id(1), thread_id).await,
+            Err(waits.to_string())
+        );
+        std::fs::write(&gate, "").expect("write");
+    });
+    assert!(committed.is_ok(), "{committed:?}");
+    assert_eq!(client.check_move(thread_id).await.working, None);
+}
+
 impl TestClient {
     async fn prompt_ready(&mut self, thread_id: ThreadId, text: &str) {
         self.wait_until_ready(thread_id).await;

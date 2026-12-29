@@ -14,7 +14,7 @@ use agentz_protocol::agents::{AgentId, InstallState};
 use agentz_protocol::thread_move::{MoveId, MoveResponse, PackedFile};
 use agentz_protocol::{ConnectionId, Response};
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
-use collections::HashMap;
+use collections::{HashMap, HashSet};
 use projects::{ProjectId, ThreadCreator, ThreadId};
 use util::ResultExt as _;
 
@@ -35,6 +35,10 @@ pub(super) struct Arrivals {
     /// The imports that run, with the requests each answers.
     importing: HashMap<MoveId, Vec<Waiting>>,
     after: Vec<AfterImports>,
+    /// The threads that are listed here already and not on disk yet. They take nothing before
+    /// that: a server that died then wouldn't have it, and neither would what's shown of them,
+    /// which is replaced.
+    unsaved: HashSet<ThreadId>,
 }
 
 /// A request to import, answered with the decision.
@@ -68,6 +72,7 @@ impl Arrivals {
             arriving: HashMap::default(),
             importing: HashMap::default(),
             after: Vec::new(),
+            unsaved: HashSet::default(),
         }
     }
 }
@@ -363,6 +368,7 @@ impl Server {
                 self.adopt_workspace(project_id, workspace);
             }
         }
+        self.moves.arrivals.unsaved.insert(thread_id);
         let artifacts = std::mem::take(&mut imported.artifacts);
         let prompt = imported.prompt.take();
         let copy = if imported.takes_up {
@@ -389,6 +395,7 @@ impl Server {
                     }
                     None => server.projects.delete_thread(thread_id),
                 }
+                server.moves.arrivals.unsaved.remove(&thread_id);
                 server.undo_import(import, thread_id, "Its state couldn't be written to disk.");
             },
         );
@@ -398,7 +405,9 @@ impl Server {
     fn imported(&mut self, import: Import, thread_id: ThreadId, prompt: Option<String>) {
         log::info!("thread {} came from another machine", thread_id.0);
         self.answer_import(import.id, Answer::Imported(thread_id));
-        // Shown as the copy that stayed, until now.
+        // Shown as the copy that stayed, until now. Only what's opened now has an agent, so
+        // nothing is sent before.
+        self.moves.arrivals.unsaved.remove(&thread_id);
         self.open_again(thread_id);
         if let Some(at) = self
             .projects
@@ -488,13 +497,23 @@ impl Server {
                     let response = MoveResponse::from(answer.clone());
                     server.respond(client, request, Ok(Response::MoveThread(response)));
                 }
-                if !server.is_importing() {
-                    for then in std::mem::take(&mut server.moves.arrivals.after) {
-                        then(server);
-                    }
-                }
+                server.run_after_imports();
             },
         );
+    }
+
+    /// An import ended: what waited for the last of them goes on.
+    fn run_after_imports(&mut self) {
+        if !self.is_importing() {
+            for then in std::mem::take(&mut self.moves.arrivals.after) {
+                then(self);
+            }
+        }
+    }
+
+    /// The thread came from another machine and isn't on disk yet.
+    pub(in crate::server) fn is_being_saved(&self, thread_id: ThreadId) -> bool {
+        self.moves.arrivals.unsaved.contains(&thread_id)
     }
 
     pub(super) fn drop_arrival(&mut self, id: &MoveId) -> Result<()> {
@@ -647,6 +666,7 @@ impl Server {
                 {
                     server.import_thread(client, request, id.clone(), changed);
                 }
+                server.run_after_imports();
             },
         );
     }

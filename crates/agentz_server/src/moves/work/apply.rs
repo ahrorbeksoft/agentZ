@@ -15,8 +15,8 @@ use util::ResultExt as _;
 
 use super::back::{Back, WentBack, go_back, put_back};
 use super::{
-    MOVE_REF_ROOT, SentWork, delete_refs, differing, files_count, git_with_input, listed, snapshot,
-    update_refs, with_private,
+    MOVE_REF_ROOT, PrivateIndexes, SentWork, delete_refs, differing, files_count, git_with_input,
+    listed, update_refs, with_private, write_tree,
 };
 use crate::checkpoints::Checkpoints;
 use crate::git::{NO_HOOKS, git, ref_exists};
@@ -24,6 +24,9 @@ use crate::workspaces::{self, SentBranch};
 
 /// How long asking the project's remote for commits it lacks may take.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long the submodules may take. The other machine waits with the thread shut meanwhile, and
+/// they can be fetched later as well.
+const SUBMODULES_TIMEOUT: Duration = Duration::from_secs(120);
 /// Without one of the newest commits sent here, the remote is asked for them first.
 const NEWEST: usize = 20;
 
@@ -201,6 +204,7 @@ async fn make(work: &ApplyWork<'_>, undo: &mut WorkUndo) -> Result<Applied> {
         sent,
         ..
     } = *work;
+    sent.check(repo).await?;
     (work.note_undo)(undo)?;
     if let Some(applied) = go_back(work, undo).await? {
         return Ok(applied);
@@ -308,8 +312,18 @@ impl ApplyWork<'_> {
         .await
         .ok();
         self.step("submodules")?;
-        if let Err(error) = workspaces::init_submodules(path).await {
-            log::warn!("submodules in {} are empty: {error:#}", path.display());
+        match tokio::time::timeout(SUBMODULES_TIMEOUT, workspaces::init_submodules(path)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                log::warn!("submodules in {} are empty: {error:#}", path.display())
+            }
+            Err(_) => {
+                log::warn!("submodules in {} took too long", path.display());
+                // Half a one would read as changed.
+                git(path, &["submodule", "deinit", "--all", "--force"], &[])
+                    .await
+                    .log_err();
+            }
         }
         self.step("compare")?;
         compare(path, sent).await
@@ -388,9 +402,9 @@ pub(super) async fn take_in(repository: &Path, work: &ApplyWork<'_>) -> Result<(
 /// The folder has what was sent, file for file: one that can't keep some names (two that
 /// differ only in case, one Windows has no way to write) is no place for the thread.
 async fn compare(path: &Path, sent: &SentWork) -> Result<()> {
-    let now = snapshot(path).await?;
+    let (tree, index_tree) = trees_of_sent(path, sent).await?;
     let mut lost = Vec::new();
-    for (sent, now) in [(&sent.tree, &now.tree), (&sent.index_tree, &now.index_tree)] {
+    for (sent, now) in [(&sent.tree, &tree), (&sent.index_tree, &index_tree)] {
         for file in differing(path, sent, now).await? {
             // Line endings alone are this machine's git's to choose.
             let numbers = git(
@@ -427,6 +441,33 @@ async fn compare(path: &Path, sent: &SentWork) -> Result<()> {
         files_count(lost.len()),
         listed(&lost)
     )
+}
+
+/// What the folder and its index hold of what was sent, as trees. Read by the names that were
+/// sent, as this machine may ignore some of them.
+async fn trees_of_sent(path: &Path, sent: &SentWork) -> Result<(String, String)> {
+    let index = git(
+        path,
+        &["rev-parse", "--path-format=absolute", "--git-path", "index"],
+        &[],
+    )
+    .await?;
+    let mut indexes = PrivateIndexes::new(path).await?;
+    let index = indexes
+        .copy_of(Path::new(index.trim_end_matches(['\r', '\n'])))
+        .await?;
+    let index = index.to_string_lossy().into_owned();
+    let env = [("GIT_INDEX_FILE", index.as_str())];
+    let index_tree = write_tree(path, &env).await?;
+    // Only what differs from the index is read again.
+    git(
+        path,
+        &with_private(&["read-tree", "--reset", &sent.tree]),
+        &env,
+    )
+    .await?;
+    git(path, &with_private(&["add", "-u", ":(top)"]), &env).await?;
+    Ok((write_tree(path, &env).await?, index_tree))
 }
 
 /// Takes what a move made away again.

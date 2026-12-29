@@ -76,8 +76,13 @@ impl Machine {
     }
 
     fn command(&self, argument: &str) {
+        self.command_with(argument, &std::env::var_os("PATH").unwrap_or_default());
+    }
+
+    fn command_with(&self, argument: &str, path: &std::ffi::OsStr) {
         let status = std::process::Command::new(env!("CARGO_BIN_EXE_agentz-server"))
             .arg(argument)
+            .env("PATH", path)
             .env("AGENTZ_DATA_DIR", self.data_dir.path())
             .env_remove("AGENTZ_SOCKET")
             .env(agentz_client::tailscale::TAILSCALE_ENV_VAR, "")
@@ -269,6 +274,26 @@ fn name_the_author(folder: &Path) {
     git(folder, &["config", "user.email", "test@example.com"]);
 }
 
+/// A `PATH` whose git takes a while to unlock a worktree, the first thing an undone import does.
+fn slow_git(folder: &Path) -> std::ffi::OsString {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let git = std::env::split_paths(&path)
+        .map(|dir| dir.join("git"))
+        .find(|candidate| candidate.is_file())
+        .expect("git");
+    let script = folder.join("git");
+    let text = format!(
+        "#!/bin/sh\ncase \"$*\" in *'worktree unlock'*) sleep 2;; esac\nexec '{}' \"$@\"\n",
+        git.display()
+    );
+    std::fs::write(&script, text).expect("write");
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("runs");
+    let folders = std::iter::once(folder.to_path_buf()).chain(std::env::split_paths(&path));
+    std::env::join_paths(folders).expect("a path")
+}
+
 /// The project on both machines, the second a clone of the first.
 fn make_checkouts(here: &Machine, there: &Machine) {
     make_project(here);
@@ -325,6 +350,7 @@ fn plan(number: u8, thread_id: ThreadId, to: ProjectId) -> MovePlan {
 
 /// Killed while it checks the thread's files out, the server it goes to takes away what it had
 /// made as it starts again, and no new thread gets any of it. Asked again, it makes the thread.
+/// An update asked for meanwhile waits for that alone.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_server_killed_in_an_import_starts_it_over() {
     let (Some(here), Some(there)) = (Machine::new(), Machine::new()) else {
@@ -363,8 +389,10 @@ async fn a_server_killed_in_an_import_starts_it_over() {
     until("the server died", async || !processes::is_running(&old_pid)).await;
     assert_eq!(moving.await.expect("ends"), MoveOutcome::Unknown);
 
-    there.command("start");
+    let slow = tempfile::tempdir().expect("temp dir");
+    there.command_with("start", &slow_git(slow.path()));
     let target = there.connect().await;
+    let target = there.update(&target, &[]).await;
     until("what it had made is gone", async || {
         git(there.project_dir.path(), &["worktree", "list"])
             .lines()

@@ -79,12 +79,16 @@ async fn it_goes_back_into_the_folder_it_left() {
         let checkpoints = Checkpoints::new(here.clone(), HERE, THREAD_HERE);
         turn(&checkpoints, 0, || write(here, "src/cart.ts", "turn 1\n")).await;
         make_a_mess(here).await;
+        write(here, "plain", "a file\n");
         let (folder, back) = clones.left_there(kind).await;
 
         write(here, "src/later.ts", "later\n");
         run(here, &["commit", "-q", "-am", "Later"]).await;
         std::fs::remove_file(here.join("notes and more.md")).expect("deletes");
         write(here, "docs/deep/new.md", "new\n");
+        // A file of its own that became a folder.
+        std::fs::remove_file(here.join("plain")).expect("deletes");
+        write(here, "plain/inside.md", "a folder\n");
         turn(&checkpoints, 2, || write(here, "src/cart.ts", "turn 2\n")).await;
         let sent = clones.pack(here, kind).await.expect("packs");
         let before = state(&folder).await;
@@ -138,6 +142,8 @@ async fn a_changed_folder_stays_as_it_is() {
         "a commit",
         "another branch",
         "in the way",
+        "a file in a folder's way",
+        "an edit git overlooks",
         "another branch there",
         "gone",
     ];
@@ -164,6 +170,19 @@ async fn a_changed_folder_stays_as_it_is() {
                 write(&folder, "build.log", "mine\n");
                 write(here, "build.log", "tracked\n");
                 run(here, &["add", "-f", "build.log"]).await;
+            }
+            "a file in a folder's way" => {
+                write(&folder, "data.log", "mine\n");
+                write(here, "data.log/x", "tracked\n");
+                run(here, &["add", "-f", "data.log/x"]).await;
+            }
+            "an edit git overlooks" => {
+                run(
+                    &folder,
+                    &["update-index", "--assume-unchanged", "src/old.ts"],
+                )
+                .await;
+                write(&folder, "src/old.ts", "mine\n");
             }
             "another branch there" => {
                 run(here, &["switch", "-q", "-c", "other"]).await;
@@ -195,6 +214,12 @@ async fn a_changed_folder_stays_as_it_is() {
         }
         if change == "in the way" {
             assert_eq!(read(&folder, "build.log").as_deref(), Some("mine\n"));
+        }
+        if change == "a file in a folder's way" {
+            assert_eq!(read(&folder, "data.log").as_deref(), Some("mine\n"));
+        }
+        if change == "an edit git overlooks" {
+            assert_eq!(read(&folder, "src/old.ts").as_deref(), Some("mine\n"));
         }
     }
 }

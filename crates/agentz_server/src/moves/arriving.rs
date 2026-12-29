@@ -63,7 +63,10 @@ pub(crate) fn start(
     destination: Destination,
     files: Vec<PackedFile>,
 ) -> Result<(mpsc::Sender<Part>, std::thread::JoinHandle<()>)> {
-    let total: u64 = files.iter().map(|file| file.bytes).sum();
+    let total = files
+        .iter()
+        .try_fold(0_u64, |total, file| total.checked_add(file.bytes))
+        .unwrap_or(u64::MAX);
     ensure!(
         files.len() >= 2 && files.len() <= MAX_FILES + 1,
         "a thread doesn't come as {} files",

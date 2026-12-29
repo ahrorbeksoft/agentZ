@@ -289,9 +289,14 @@ async fn largest_files(
     Ok(files)
 }
 
-/// The files in the folder that changed since it was packed, or its commit if only that did.
+/// The files in the folder that changed since it was packed, and the commit it's at if that did.
 pub(crate) async fn changed_since(folder: &Path, sent: &SentWork) -> Result<Vec<String>> {
     let (top, _) = checkout_of(folder).await?;
     let now = snapshot(&top).await?;
-    differing(&top, &sent.tree, &now.tree).await
+    let mut changed = differing(&top, &sent.tree, &now.tree).await?;
+    if now.head != sent.head {
+        let commit = git(&top, &["log", "-1", "--format=%h %s", &now.head], &[]).await?;
+        changed.push(format!("commit {}", commit.trim()));
+    }
+    Ok(changed)
 }

@@ -7203,8 +7203,11 @@ and taken only from apps.
   over 500 MB. There it always gets a folder of its own, a worktree or a pasture (`workspace_kind_for`),
   never the project's checkout, and keeps its branch's name unless that's the default branch,
   checked out somewhere, or has commits it lacks (a branch whose name nests with another's counts
-  as that); then a note says which it got. The folder is compared with what was sent, file by file,
-  before anything goes by it. A chat's folder goes as files, or as a repository when it is one.
+  as that); then a note says which it got. The names that come are checked before git gets them
+  (`SentWork::check`), submodules have two minutes and stay empty after that, and the folder is
+  compared with what was sent, file by file and whatever this machine ignores, before anything goes
+  by it. A commit, a branch switch or a revert that's still running is waited for like a turn
+  (`Server::changing_folder`). A chat's folder goes as files, or as a repository when it is one.
 - **The package** (`moves/package.rs`): file 0 says what the others are, which are stored by number,
   so no name from the other machine is ever a path; each is checked against its SHA-256 as it
   arrives (`moves/arriving.rs`). Parts are 64 KiB, one on the way at first and up to 16 while each
@@ -7221,12 +7224,14 @@ and taken only from apps.
   refused; `/a/<id>` shows the one there while the app knows that machine
   (`ArtifactListing::moved_to`). One gets a new id, in the conversation too, only when a thread that
   goes on here has the old one (after Go On Here).
-- **Its queue** goes on there in order, a secret in it as the words that it stayed. Continue at
+- **Its queue** goes on there in order, a secret in it as the words that it stayed. Between being
+  listed there and being on disk the thread takes nothing, its queue neither (`is_being_saved`):
+  what shows it then, the copy that stayed for one that comes back, has no agent and is replaced. Continue at
   reset goes only to the same login (`Receive::same_login`).
 - **Coming back** (`moves/work/back.rs`, `import.rs`' `OldCopy`): the copy that stayed is the
   thread again, under its id, so its subthreads and links work. When the worktree or pasture it left
-  is exactly as it left it (branch, commit, index and files, nobody working there, no ignored file
-  in the way), it goes back into it with the `.env` and dependencies there, and the agent's session
+  is exactly as it left it (branch, commit, index and files, nobody working there, no edit git was
+  told to overlook, and nothing git ignores where a file or a folder of its files goes), it goes back into it with the `.env` and dependencies there, and the agent's session
   from before goes on, told only what happened since; all of it when an earlier message was edited
   or the conversation compacted meanwhile. Otherwise, and always from the project's own folder, it
   gets a new worktree. Until the thread is on disk, the folder's state is kept under the move's refs
