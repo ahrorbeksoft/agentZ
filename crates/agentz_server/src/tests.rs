@@ -96,6 +96,7 @@ mod sessions;
 #[cfg(unix)]
 mod setup_commands;
 mod skills_found;
+mod snoozed_and_archived;
 mod storage;
 mod subagents;
 mod synced_exits;

@@ -53,8 +53,12 @@ pub(crate) fn format_span(duration: Duration) -> String {
 }
 
 /// t3code's countdown on a snoozed row, as short as the ages of the rows around it: "45m",
-/// "3h", "2d", rounded up, so it never reads "0m" while the thread is still away.
+/// "3h", "2d", rounded up, so it never reads "0m" while the thread is still away, and "∞" with
+/// no time to come back at.
 pub(crate) fn format_time_left(until: SystemTime, now: SystemTime) -> String {
+    if projects::is_indefinite(until) {
+        return "∞".to_string();
+    }
     let remaining = until.duration_since(now).unwrap_or_default();
     if remaining.is_zero() {
         return "now".to_string();

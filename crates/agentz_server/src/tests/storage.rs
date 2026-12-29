@@ -287,8 +287,8 @@ async fn workspaces_are_cleaned_up_by_their_rules() {
         (CleanupOutcome::Kept, "Not archived")
     );
 
-    // Unarchived, its next message makes the worktree again first, on the branch it was on.
-    client.ok(Request::UnarchiveThread(archived)).await;
+    // Its next message brings it back, and makes the worktree again first, on the branch it
+    // was on.
     let connection = ConnectionId::Thread(archived);
     client.subscribe_thread(connection).await;
     client
@@ -308,6 +308,11 @@ async fn workspaces_are_cleaned_up_by_their_rules() {
         })
         .await;
     assert!(archived_path.exists());
+    assert!(
+        client
+            .project_thread(archived)
+            .is_some_and(|thread| thread.archived_at.is_none())
+    );
     assert!(
         client
             .project_workspace(&archived_path)

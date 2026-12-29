@@ -240,6 +240,7 @@ impl SettingsPage {
         thread_rows.push(self.render_usage_window_row(window, cx));
         vec![
             render_section("Threads", thread_rows, cx),
+            self.render_snooze_section(window, cx),
             render_section("Chats", vec![self.render_chats_row(cx)], cx),
         ]
     }
