@@ -506,16 +506,10 @@ fn the_message_box_takes_the_thread_as_the_room_closes_under_it(cx: &mut TestApp
     hold(beside, cx);
     settle(cx);
     assert!(cx.debug_bounds("side-room").is_none());
-    let mentions = composer.contains(&beside);
-    assert_eq!(
-        cx.debug_bounds("held-thread-does-Mention").is_some(),
-        mentions
-    );
+    assert!(composer.contains(&beside), "the box reaches the room");
+    assert!(cx.debug_bounds("held-thread-does-Mention").is_some());
     let_go(beside, cx);
-    assert_eq!(
-        prompt(&shell, 5, cx).contains(&PromptPart::Thread(ThreadId(6))),
-        mentions
-    );
+    assert!(prompt(&shell, 5, cx).contains(&PromptPart::Thread(ThreadId(6))));
     assert!(cx.debug_bounds("tabbed-panel").is_none());
 }
 

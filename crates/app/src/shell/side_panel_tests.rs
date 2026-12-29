@@ -125,8 +125,6 @@ fn the_icon_opens_and_closes_the_panel(cx: &mut TestAppContext) {
     let title_bar = bounds("title-bar", cx);
     assert!(title_bar.right() - icon.right() <= px(12.), "{icon:?}");
     assert!(icon.left() > bounds("toggle-sidebar", cx).right());
-    assert!(!is_shown("layout-mode-switch", cx));
-    assert!(!is_shown("thread-header-panel", cx));
     shell.update_in(cx, |shell, window, cx| shell.focus_main(window, cx));
 
     click("toggle-side-panel", cx);

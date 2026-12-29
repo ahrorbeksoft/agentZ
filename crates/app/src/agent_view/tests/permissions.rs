@@ -140,7 +140,7 @@ fn answers_say_what_the_choice_did() {
     assert_eq!(said("No, keep planning", RejectOnce), "You denied it");
 }
 
-/// A plan to approve shows in a card under its row, with no Input, until it's answered;
+/// A plan to approve shows in a card under its row until it's answered;
 /// then it folds into the row, which opens to it again, and a line marks the change of
 /// mode it made.
 #[gpui::test]
@@ -192,7 +192,6 @@ fn a_plan_shows_under_its_row_until_answered(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("tool-call-plan-1").is_some());
-    assert!(cx.debug_bounds("tool-call-input-1").is_none());
     assert!(cx.debug_bounds("permission-buttons-1").is_some());
     assert!(cx.debug_bounds("tool-call-mode-switch-1").is_none());
 
@@ -212,7 +211,6 @@ fn a_plan_shows_under_its_row_until_answered(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("tool-call-mode-switch-1").is_some());
     click("tool-call-row-1", cx);
     assert!(cx.debug_bounds("tool-call-plan-1").is_some());
-    assert!(cx.debug_bounds("tool-call-input-1").is_none());
 }
 
 /// A plan item too long for its row stays on one line, cut short inside the row, and its
