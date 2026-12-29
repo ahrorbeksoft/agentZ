@@ -6119,9 +6119,12 @@ Zed's `terminal` and `terminal_view`, t3code's drawer, herdr's surface interest.
   Zed's `alacritty.rs` without GPUI. `terminals/` holds the PTY (`pty.rs`), clients' input
   (`input.rs`), reading the screen as frames and text (`screen.rs`) and its replay for a handoff
   (`replay.rs`); `server/terminal_requests/` holds agent detection, a terminal thread's folder and
-  checkpoints, and agents' terminals (logins and ACP's `terminal/*`). 5,000 lines of scrollback, kept while nobody watches.
+  checkpoints (each thread's one after another, apart from other threads'), and agents' terminals
+  (logins and ACP's `terminal/*`). 5,000 lines of scrollback, kept while nobody watches; an agent
+  reading a terminal that has as many is told its output is cut (`truncated`).
   Screens stream as lines of styled runs, only changed lines, at most every 16 ms, only to
-  subscribed clients. Building a frame holds alacritty's lock only to read the cells
+  subscribed clients. A client with two on their way still (a link slower than the output) gets no
+  more until it has taken them, then the newest (`connection::WaitingScreens`). Building a frame holds alacritty's lock only to read the cells
   (`screen::read_screen`), since the PTY's reader waits on it to parse output; links are
   looked for after it's let go. Closing a terminal ends its whole session (herdr's pane shutdown), off
   the server's request loop, and keeps reading the PTY until its process is gone: a program

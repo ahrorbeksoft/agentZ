@@ -391,8 +391,37 @@ async fn terminal_threads_show_their_agents_state() {
         .await;
 }
 
+impl TestClient {
+    /// A terminal thread with the agent CLI `codex` in it, once it's ready.
+    async fn start_agent_in_terminal(
+        &mut self,
+        project_id: ProjectId,
+        codex: &std::path::Path,
+    ) -> ThreadId {
+        let thread_id = match self
+            .ok(Request::CreateTerminalThread {
+                project_id,
+                command: TerminalCommand {
+                    // dash, Linux's `/bin/sh`, waits on a `-c` command rather than becoming it,
+                    // and the agent must lead the group to be seen.
+                    command: Some(format!("exec {}", codex.display())),
+                },
+                workspace: Default::default(),
+            })
+            .await
+        {
+            Response::ThreadCreated(thread_id) => thread_id,
+            response => panic!("unexpected response: {response:?}"),
+        };
+        let key = TerminalKey::Thread(thread_id);
+        self.subscribe_terminal(key.clone()).await;
+        self.wait_for_screen(&key, "codex ready").await;
+        thread_id
+    }
+}
+
 /// An agent CLI in a terminal thread gets checkpoints as an ACP agent's turns do, with its
-/// turns read from the screen.
+/// turns read from the screen, and waits for no other thread's.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 #[tokio::test(flavor = "multi_thread")]
 async fn terminal_agents_turns_are_checkpointed() {
@@ -427,25 +456,34 @@ async fn terminal_agents_turns_are_checkpointed() {
 
     let mut client = server.connect().await;
     client.ok(Request::SubscribeSession).await;
+    // An agent in a folder whose checkpoint never ends, which nothing here waits for.
+    let endless = tempfile::tempdir().expect("temp dir");
+    git(endless.path(), &["init", "-q", "-b", "main"]).await;
+    let stuck = endless.path().join(".git/stuck");
+    let filter = format!(
+        "touch '{0}'; while [ -e '{0}' ]; do sleep 0.1; done",
+        stuck.display()
+    );
+    git(endless.path(), &["config", "filter.endless.clean", &filter]).await;
+    std::fs::write(
+        endless.path().join(".gitattributes"),
+        "*.md filter=endless\n",
+    )
+    .expect("a file");
+    std::fs::write(endless.path().join("README.md"), "one\n").expect("a file");
+    let endless_project = client.add_project(endless.path()).await;
+    client
+        .start_agent_in_terminal(endless_project, &codex)
+        .await;
+    let deadline = Instant::now() + TIMEOUT;
+    while !stuck.exists() {
+        assert!(Instant::now() < deadline, "its baseline was never taken");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
     let project_id = client.add_project(repository).await;
-    let thread_id = match client
-        .ok(Request::CreateTerminalThread {
-            project_id,
-            command: TerminalCommand {
-                // dash, Linux's `/bin/sh`, waits on a `-c` command rather than becoming it, and
-                // the agent must lead the group to be seen.
-                command: Some(format!("exec {}", codex.display())),
-            },
-            workspace: Default::default(),
-        })
-        .await
-    {
-        Response::ThreadCreated(thread_id) => thread_id,
-        response => panic!("unexpected response: {response:?}"),
-    };
+    let thread_id = client.start_agent_in_terminal(project_id, &codex).await;
     let key = TerminalKey::Thread(thread_id);
-    client.subscribe_terminal(key.clone()).await;
-    client.wait_for_screen(&key, "codex ready").await;
     let is_working = move |client: &TestClient| {
         client
             .projects

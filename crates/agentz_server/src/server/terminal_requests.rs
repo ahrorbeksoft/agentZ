@@ -86,9 +86,11 @@ pub(super) struct Terminals {
     frames_sent_at: Option<Instant>,
     tick_scheduled: bool,
     detection_scheduled: bool,
-    /// Takes terminal threads' checkpoints one after another, so a turn's end follows its
-    /// start. Started with the first.
-    checkpoint_queue: Option<mpsc::UnboundedSender<CheckpointJob>>,
+    /// Takes each terminal thread's checkpoints one after another, so a turn's end follows its
+    /// start. Not one for all: a finished agent CLI shows as working until its checkpoint is
+    /// taken, which would then wait for another thread's large folder. Started with a thread's
+    /// first.
+    checkpoint_queues: HashMap<ThreadId, mpsc::UnboundedSender<CheckpointJob>>,
     /// The session each terminal thread's agent CLI runs, to resume it after a
     /// restart ([`crate::agent_resume`]).
     pub(super) sessions: AgentSessions,

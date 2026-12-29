@@ -128,6 +128,8 @@ impl Server {
                     Ok(running) => {
                         let (output, truncated) =
                             truncate_start(running.terminal.text(), running.output_byte_limit);
+                        // The first errors of a long build can be among what scrolled away.
+                        let truncated = truncated || running.terminal.is_history_full();
                         responder.respond(
                             acp::TerminalOutputResponse::new(output, truncated)
                                 .exit_status(running.terminal.exit().map(acp_exit_status)),

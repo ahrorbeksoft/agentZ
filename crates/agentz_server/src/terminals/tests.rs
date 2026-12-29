@@ -273,6 +273,28 @@ async fn a_killed_terminal_keeps_its_screen_and_lets_go_of_its_pty() {
     }
 }
 
+/// An agent is told when a command printed more than the history holds: what it reads then
+/// starts somewhere in the middle.
+#[tokio::test]
+async fn a_full_history_lacks_what_was_printed_first() {
+    let (mut terminal, mut inbox) = start_sh(TerminalSize::default());
+    terminal.input(TerminalInput::Bytes(b"seq 100; echo so''me\n".to_vec()));
+    wait_for(&mut terminal, &mut inbox, |terminal| {
+        terminal.screen_text().contains("\nsome")
+    })
+    .await;
+    assert!(!terminal.is_history_full());
+    terminal.input(TerminalInput::Bytes(
+        format!("seq {}; echo a''ll\n", SCROLLBACK_LINES + 100).into_bytes(),
+    ));
+    wait_for(&mut terminal, &mut inbox, |terminal| {
+        terminal.screen_text().contains("\nall")
+    })
+    .await;
+    assert!(terminal.is_history_full());
+    assert!(!terminal.text().contains("some"));
+}
+
 #[tokio::test]
 async fn frames_carry_only_changed_lines_and_follow_resizes() {
     let (mut terminal, mut inbox) = start_sh(TerminalSize::default());
