@@ -1,33 +1,49 @@
 //! What the conversation keeps of its tool calls beyond their entries: each call put in words
-//! (`tool_calls::describe`), which costs too much to do every frame for a long answer, and what
-//! the user opened inside one.
+//! (`tool_calls::describe`) and its edits' lines, which cost too much to do every frame for a
+//! long answer or a whole file, and what the user opened inside one.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use agent_client_protocol::v1::schema as acp;
-use agentz_protocol::thread::{Entry, ToolCall};
+use agentz_protocol::thread::{Entry, FileDiff, ToolCall};
 use collections::{HashMap, HashSet};
 use gpui::{App, Context, SharedString};
 
 use crate::tool_calls::{self, Described, Reference, Referred, ToolCallKind, commands};
 
 use super::AgentView;
+use super::diff_lines::DiffLines;
 use super::tool_call_live::LiveLines;
 
 /// The most of a call's Markdown drawn until Show All: laying a whole book out on every frame
 /// would slow the conversation's scrolling.
 const MARKDOWN_SHOWN: usize = 40_000;
+/// Unchanged lines shown around an edit, like a diff editor's context.
+const DIFF_CONTEXT_LINES: usize = 3;
 
 #[derive(Default)]
 pub(super) struct DescribedCalls {
     /// Each call as last described, until it changes.
     described: RefCell<HashMap<acp::ToolCallId, Kept>>,
+    /// The diffs drawn of each call, by their place in it, until it changes.
+    diffs: RefCell<HashMap<acp::ToolCallId, HashMap<usize, Rc<ShownDiff>>>>,
     /// The MCP calls whose Request is unfolded.
     pub(super) opened_requests: HashSet<acp::ToolCallId>,
     /// The calls whose long Markdown is shown to its end.
     shown_whole: HashSet<acp::ToolCallId>,
     pub(super) live: LiveLines,
+}
+
+/// An edit's diff as it's drawn.
+pub(super) struct ShownDiff {
+    pub(super) lines: DiffLines,
+    /// Its widest line is wider than its block, so it has a scrollbar, as of when it was last
+    /// laid out: laid out another way, its row is drawn again.
+    pub(super) scrolls: Cell<bool>,
+    /// The sizes of the texts compared. A subthread's edit, asked about here, changes without
+    /// an entry here changing.
+    sizes: (Option<usize>, usize),
 }
 
 struct Kept {
@@ -70,12 +86,43 @@ impl AgentView {
             .described
             .borrow_mut()
             .retain(|id, kept| !kept.refers && Some(id) != tool_call_id);
+        if let Some(id) = tool_call_id {
+            self.described_calls.diffs.borrow_mut().remove(id);
+        }
+    }
+
+    /// A call's `part`th diff.
+    pub(super) fn shown_diff(
+        &self,
+        tool_call_id: &acp::ToolCallId,
+        part: usize,
+        diff: &FileDiff,
+    ) -> Rc<ShownDiff> {
+        let sizes = (diff.old_text.as_ref().map(String::len), diff.new_text.len());
+        let mut diffs = self.described_calls.diffs.borrow_mut();
+        let parts = diffs.entry(tool_call_id.clone()).or_default();
+        if let Some(kept) = parts.get(&part)
+            && kept.sizes == sizes
+        {
+            return kept.clone();
+        }
+        let shown = Rc::new(ShownDiff {
+            lines: DiffLines::new(diff.hunks(DIFF_CONTEXT_LINES)),
+            scrolls: Cell::new(false),
+            sizes,
+        });
+        parts.insert(part, shown.clone());
+        shown
     }
 
     pub(super) fn keep_described_calls(&mut self, live_calls: &HashSet<acp::ToolCallId>) {
         let calls = &mut self.described_calls;
         calls
             .described
+            .borrow_mut()
+            .retain(|id, _| live_calls.contains(id));
+        calls
+            .diffs
             .borrow_mut()
             .retain(|id, _| live_calls.contains(id));
         calls.opened_requests.retain(|id| live_calls.contains(id));

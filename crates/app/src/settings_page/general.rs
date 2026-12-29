@@ -240,6 +240,7 @@ impl SettingsPage {
         thread_rows.push(self.render_usage_window_row(window, cx));
         vec![
             render_section("Threads", thread_rows, cx),
+            self.render_snooze_section(window, cx),
             render_section("Chats", vec![self.render_chats_row(cx)], cx),
         ]
     }
@@ -730,8 +731,8 @@ impl SettingsPage {
         render_row_with_reset(
             "Usage shown in the composer",
             "The window of an account's limits the composer's gauge and its agent picker \
-             show. The current session is the shortest window, the 5-hour one, unless a longer \
-             window is used up: then that one shows, since nothing works until it resets.",
+             show. 5-hour is an account's shortest window, unless a longer window is used up: \
+             then that one shows, since nothing works until it resets.",
             div()
                 .debug_selector(|| "usage-window".to_string())
                 .child(DropdownMenu::new("usage-window", current.label(), menu).settings_select())

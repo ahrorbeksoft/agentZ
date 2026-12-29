@@ -1,98 +1,96 @@
-//! The lines of an edit's diff, worked out once and kept while its card is drawn, of which only
-//! those in view are made: comparing a long file's lines and laying each out on every frame
-//! held up scrolling past it, and every other animation while it was in view.
+//! The lines of an edit's diff, of which only those in view are made: laying each out on every
+//! frame held up scrolling past a long file, and every other animation while it was in view.
+//! They're worked out once and kept with their call (`described_calls.rs`).
 
-use std::ops::Range;
 use std::rc::Rc;
 
-use agentz_protocol::thread::{DiffLineKind, FileDiff};
-use gpui::{AnyElement, App, Window};
+use agentz_protocol::thread::{DiffLineKind, HunkLine};
+use gpui::{AnyElement, App};
 use ui::prelude::*;
 use unicode_width::UnicodeWidthStr as _;
 
+use super::described_calls::ShownDiff;
 use super::tool_call_details::{GUTTER_PADDING, gutter_width};
 use crate::fixed_rows::fixed_rows;
 
-/// Unchanged lines shown around an edit, like a diff editor's context.
-const DIFF_CONTEXT_LINES: usize = 3;
-
-struct DiffLine {
-    kind: DiffLineKind,
-    number: Option<u32>,
-    /// Where it is in the diff's new text, or a removed one in the old.
-    text: Range<usize>,
+enum DiffRow {
+    Line(HunkLine),
+    /// The lines left out between two changes, by how many such rows are above it.
+    LeftOut(usize),
 }
 
 pub(super) struct DiffLines {
-    diff: FileDiff,
-    lines: Vec<DiffLine>,
+    rows: Vec<DiffRow>,
     pub(super) added: usize,
     pub(super) removed: usize,
     /// How many digits the longest line number has, when they're known.
     number_length: Option<usize>,
-    /// The line that sets how far they scroll sideways.
+    /// The row that sets how far they scroll sideways.
     widest: Option<usize>,
 }
 
 impl DiffLines {
-    fn new(diff: &FileDiff) -> Self {
-        let lines: Vec<DiffLine> = diff
-            .numbered_hunk(DIFF_CONTEXT_LINES)
-            .into_iter()
-            .map(|(kind, number, line)| {
-                let source = diff_text(diff, kind);
-                // It's a part of the text itself.
-                let start = line.as_ptr() as usize - source.as_ptr() as usize;
-                DiffLine {
-                    kind,
-                    number,
-                    text: start..start + line.len(),
-                }
+    pub(super) fn new(hunks: Vec<Vec<HunkLine>>) -> Self {
+        let mut rows = Vec::new();
+        for (index, hunk) in hunks.into_iter().enumerate() {
+            if index > 0 {
+                rows.push(DiffRow::LeftOut(index - 1));
+            }
+            rows.extend(hunk.into_iter().map(DiffRow::Line));
+        }
+        let lines = || {
+            rows.iter().filter_map(|row| match row {
+                DiffRow::Line(line) => Some(line),
+                DiffRow::LeftOut(_) => None,
             })
-            .collect();
-        let count = |kind| lines.iter().filter(|line| line.kind == kind).count();
+        };
+        let count = |kind| lines().filter(|line| line.kind == kind).count();
         Self {
             added: count(DiffLineKind::Added),
             removed: count(DiffLineKind::Removed),
-            number_length: lines
-                .iter()
+            number_length: lines()
                 .filter_map(|line| line.number)
                 .max()
                 .map(|number| number.to_string().len()),
-            widest: widest_line(lines.iter().map(|line| line_text(diff, line))),
-            lines,
-            diff: diff.clone(),
+            widest: widest_line(rows.iter().map(|row| match row {
+                DiffRow::Line(line) => line.text.as_ref(),
+                DiffRow::LeftOut(_) => "",
+            })),
+            rows,
         }
     }
 
-    /// The diff's lines, kept under `key` while something draws them.
-    pub(super) fn kept(
-        key: String,
-        diff: &FileDiff,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Rc<Self> {
-        let kept = window.use_keyed_state(ElementId::Name(key.into()), cx, |_, _| {
-            Rc::new(Self::new(diff))
-        });
-        if kept.read(cx).diff != *diff {
-            // Read again below, so nothing needs to be told of it.
-            kept.update(cx, |kept, _| *kept = Rc::new(Self::new(diff)));
+    fn render_row(&self, index: usize, (entry, part): (usize, usize), cx: &App) -> AnyElement {
+        match self.rows.get(index) {
+            Some(DiffRow::Line(line)) => self.render_line(
+                line,
+                (index == 0).then(|| format!("tool-diff-line-{entry}-{part}")),
+                cx,
+            ),
+            // On the Changes panel's hunk headers' background.
+            Some(DiffRow::LeftOut(gap)) => {
+                let gap = *gap;
+                let colors = cx.theme().colors();
+                div()
+                    .debug_selector(move || format!("tool-diff-gap-{entry}-{part}-{gap}"))
+                    .size_full()
+                    .pl(px(6.))
+                    .bg(colors.element_background)
+                    .text_color(colors.text_muted)
+                    .child("…")
+                    .into_any_element()
+            }
+            None => gpui::Empty.into_any_element(),
         }
-        kept.read(cx).clone()
     }
 
-    fn render_line(&self, index: usize, selector: Option<String>, cx: &App) -> AnyElement {
-        let Some(line) = self.lines.get(index) else {
-            return gpui::Empty.into_any_element();
-        };
+    fn render_line(&self, line: &HunkLine, selector: Option<String>, cx: &App) -> AnyElement {
         let colors = cx.theme().colors();
         let (marker, background) = match line.kind {
             DiffLineKind::Context => ("", None),
             DiffLineKind::Removed => ("−", Some(colors.editor_diff_hunk_deleted_background)),
             DiffLineKind::Added => ("+", Some(colors.editor_diff_hunk_added_background)),
         };
-        let text = line_text(&self.diff, line);
         h_flex()
             .size_full()
             .pl_1()
@@ -130,23 +128,10 @@ impl DiffLines {
                         this.debug_selector(move || selector)
                     })
                     .pr(px(10.))
-                    .child(text.to_string()),
+                    .child(line.text.clone()),
             )
             .into_any_element()
     }
-}
-
-fn diff_text(diff: &FileDiff, kind: DiffLineKind) -> &str {
-    match kind {
-        DiffLineKind::Removed => diff.old_text.as_deref().unwrap_or_default(),
-        DiffLineKind::Context | DiffLineKind::Added => &diff.new_text,
-    }
-}
-
-fn line_text<'a>(diff: &'a FileDiff, line: &DiffLine) -> &'a str {
-    diff_text(diff, line.kind)
-        .get(line.text.clone())
-        .unwrap_or_default()
 }
 
 /// The line that takes the most columns of a monospaced font. The one with the most bytes, as a
@@ -158,16 +143,21 @@ pub(super) fn widest_line<'a>(lines: impl Iterator<Item = &'a str>) -> Option<us
         .map(|(index, _)| index)
 }
 
-/// The lines, each `line_height` tall and as wide as the widest.
+/// The diff's lines, each `line_height` tall and as wide as the widest, with a "…" for those
+/// left out between two changes.
 pub(super) fn render_diff_lines(
-    lines: &Rc<DiffLines>,
+    shown: &Rc<ShownDiff>,
     (entry, part): (usize, usize),
     line_height: Pixels,
     cx: &App,
 ) -> AnyElement {
-    let count = lines.lines.len();
-    let widest = lines.widest.map(|index| lines.render_line(index, None, cx));
-    let lines = lines.clone();
+    let lines = &shown.lines;
+    let count = lines.rows.len();
+    let widest = lines.widest.and_then(|index| match lines.rows.get(index)? {
+        DiffRow::Line(line) => Some(lines.render_line(line, None, cx)),
+        DiffRow::LeftOut(_) => None,
+    });
+    let shown = shown.clone();
     v_flex()
         .debug_selector(move || format!("tool-diff-lines-{entry}-{part}"))
         .flex_none()
@@ -176,8 +166,7 @@ pub(super) fn render_diff_lines(
         // only in view.
         .children(widest.map(|line| div().h_0().overflow_hidden().child(line)))
         .child(fixed_rows(count, line_height, move |index, _, cx| {
-            let selector = (index == 0).then(|| format!("tool-diff-line-{entry}-{part}"));
-            lines.render_line(index, selector, cx)
+            shown.lines.render_row(index, (entry, part), cx)
         }))
         .into_any_element()
 }

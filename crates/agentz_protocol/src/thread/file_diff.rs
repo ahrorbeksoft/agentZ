@@ -2,6 +2,8 @@
 
 use std::path::PathBuf;
 
+use gpui_shared_string::SharedString;
+use imara_diff::{Algorithm, Diff, InternedInput};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -15,87 +17,88 @@ pub struct FileDiff {
     pub start_line: Option<u32>,
 }
 
+/// A line of a [`FileDiff`]'s hunk.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HunkLine {
+    pub kind: DiffLineKind,
+    /// The line's number in the new file when it's known ([`FileDiff::start_line`]). Removed
+    /// lines have none, as in Zed's editor.
+    pub number: Option<u32>,
+    pub text: SharedString,
+}
+
 impl FileDiff {
-    /// The lines that differ between the old and new text, as one removed and one added block.
-    /// The shared prefix and suffix are trimmed, which is enough for a summary card.
-    pub fn changed_lines(&self) -> (Vec<&str>, Vec<&str>) {
-        let new_lines: Vec<&str> = self.new_text.lines().collect();
-        let Some(old_text) = &self.old_text else {
-            return (Vec::new(), new_lines);
+    /// The changes, each with up to `context` unchanged lines on both sides, as a diff editor
+    /// shows them: a hunk for each run of changes whose lines around don't meet the next's. A
+    /// whole file takes a while to compare, so a view keeps them rather than ask each frame.
+    pub fn hunks(&self, context: usize) -> Vec<Vec<HunkLine>> {
+        let (input, diff) = self.compare();
+        let old_line = |index: u32| input.interner[input.before[index as usize]];
+        let new_line = |index: usize| input.interner[input.after[index]];
+        let numbered = |kind, index: usize| HunkLine {
+            kind,
+            number: self
+                .start_line
+                .map(|start| start.saturating_add(u32::try_from(index).unwrap_or(u32::MAX))),
+            text: new_line(index).into(),
         };
-        let old_lines: Vec<&str> = old_text.lines().collect();
-        let common_prefix = old_lines
-            .iter()
-            .zip(&new_lines)
-            .take_while(|(old, new)| old == new)
-            .count();
-        let common_suffix = old_lines[common_prefix..]
-            .iter()
-            .rev()
-            .zip(new_lines[common_prefix..].iter().rev())
-            .take_while(|(old, new)| old == new)
-            .count();
-        (
-            old_lines[common_prefix..old_lines.len() - common_suffix].to_vec(),
-            new_lines[common_prefix..new_lines.len() - common_suffix].to_vec(),
-        )
-    }
-
-    /// The changed region with up to `context` unchanged lines on each side, as a diff editor
-    /// would show it.
-    pub fn hunk(&self, context: usize) -> Vec<(DiffLineKind, &str)> {
-        self.numbered_hunk(context)
-            .into_iter()
-            .map(|(kind, _, line)| (kind, line))
-            .collect()
-    }
-
-    /// [`Self::hunk`], with each line's number in the new file when it's known
-    /// ([`Self::start_line`]). Removed lines have none, as in Zed's editor.
-    pub fn numbered_hunk(&self, context: usize) -> Vec<(DiffLineKind, Option<u32>, &str)> {
-        let number = |index: usize| {
-            self.start_line
-                .map(|start| start.saturating_add(u32::try_from(index).unwrap_or(u32::MAX)))
-        };
-        let new_lines: Vec<&str> = self.new_text.lines().collect();
-        let old_lines: Vec<&str> = self
-            .old_text
-            .as_deref()
-            .map(|text| text.lines().collect())
-            .unwrap_or_default();
-        let common_prefix = old_lines
-            .iter()
-            .zip(&new_lines)
-            .take_while(|(old, new)| old == new)
-            .count();
-        let common_suffix = old_lines[common_prefix..]
-            .iter()
-            .rev()
-            .zip(new_lines[common_prefix..].iter().rev())
-            .take_while(|(old, new)| old == new)
-            .count();
-
-        let mut lines = Vec::new();
-        for index in common_prefix.saturating_sub(context)..common_prefix {
-            lines.push((DiffLineKind::Context, number(index), new_lines[index]));
+        let mut hunks: Vec<Vec<HunkLine>> = Vec::new();
+        // The new text's lines before this one are shown, or left out between two hunks.
+        let mut done = 0;
+        let mut changes = diff.hunks().peekable();
+        while let Some(change) = changes.next() {
+            let added = change.after.start as usize..change.after.end as usize;
+            let context_start = added.start.saturating_sub(context);
+            let mut hunk = match hunks.pop() {
+                Some(hunk) if context_start <= done => hunk,
+                earlier => {
+                    hunks.extend(earlier);
+                    done = context_start;
+                    Vec::new()
+                }
+            };
+            hunk.extend((done..added.start).map(|index| numbered(DiffLineKind::Context, index)));
+            hunk.extend(change.before.map(|index| HunkLine {
+                kind: DiffLineKind::Removed,
+                number: None,
+                text: old_line(index).into(),
+            }));
+            hunk.extend(
+                added
+                    .clone()
+                    .map(|index| numbered(DiffLineKind::Added, index)),
+            );
+            let next = changes
+                .peek()
+                .map_or(input.after.len(), |next| next.after.start as usize);
+            done = (added.end + context).min(next);
+            hunk.extend((added.end..done).map(|index| numbered(DiffLineKind::Context, index)));
+            hunks.push(hunk);
         }
-        for line in &old_lines[common_prefix..old_lines.len() - common_suffix] {
-            lines.push((DiffLineKind::Removed, None, *line));
-        }
-        for index in common_prefix..new_lines.len() - common_suffix {
-            lines.push((DiffLineKind::Added, number(index), new_lines[index]));
-        }
-        let suffix_start = new_lines.len() - common_suffix;
-        for index in suffix_start..(suffix_start + context).min(new_lines.len()) {
-            lines.push((DiffLineKind::Context, number(index), new_lines[index]));
-        }
-        lines
+        hunks
     }
 
     /// Line counts added and removed, for the "+84 −12" summary.
     pub fn line_counts(&self) -> (usize, usize) {
-        let (removed, added) = self.changed_lines();
-        (added.len(), removed.len())
+        if self.old_text.is_none() {
+            return (self.new_text.lines().count(), 0);
+        }
+        let (_, diff) = self.compare();
+        (
+            diff.count_additions() as usize,
+            diff.count_removals() as usize,
+        )
+    }
+
+    /// The lines that differ, as Zed's editor finds them (`language::text_diff`), with changes
+    /// that could be in several places put where a person would read them.
+    fn compare(&self) -> (InternedInput<&str>, Diff) {
+        let mut input = InternedInput::default();
+        input.update_before(self.old_text.as_deref().unwrap_or_default().lines());
+        input.update_after(self.new_text.lines());
+        let mut diff = Diff::compute(Algorithm::Histogram, &input);
+        diff.postprocess_lines(&input);
+        (input, diff)
     }
 }
 

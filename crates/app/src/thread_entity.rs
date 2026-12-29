@@ -19,6 +19,7 @@ use crate::server_client::ServerClient;
 
 mod pending;
 mod resume;
+pub(crate) mod unsent;
 mod window;
 
 pub use pending::Delivery;
@@ -132,6 +133,8 @@ impl AgentThread {
         if let Some(copy) = this.client.read(cx).local_thread_copy(connection) {
             this.restore_copy(copy);
         }
+        this.connection = Some(connection);
+        this.restore_unsent(cx);
         this.attach(connection, cx);
         this
     }
@@ -298,6 +301,7 @@ impl AgentThread {
                         this.apply_server_update(update);
                     }
                     this.place_local();
+                    this.save_unsent(cx);
                     this.copy_changed(cx);
                     cx.notify();
                 }
@@ -347,6 +351,7 @@ impl AgentThread {
             Some(queued) => queued.push(update),
             None => {
                 self.apply(update);
+                self.save_unsent(cx);
                 cx.notify();
             }
         }
@@ -480,7 +485,8 @@ impl AgentThread {
         self.held = window::Held::default();
         self.entry_revisions.clear();
         self.note_changed(0..self.view.entries.len());
-        cx.notify();
+        // This app's own go after them again.
+        self.settle_local(cx);
     }
 
     /// Adds an entry as one streaming in would: the others keep their revisions.
@@ -670,10 +676,6 @@ impl AgentThread {
 
     pub fn logout(&mut self, cx: &mut Context<Self>) {
         self.request(Request::Logout, cx)
-    }
-
-    pub fn check_login(&mut self, cx: &mut Context<Self>) {
-        self.request(Request::CheckLogin, cx)
     }
 
     pub fn authenticate(

@@ -8,7 +8,8 @@ use std::path::Path;
 use anyhow::Result;
 use projects::WorkspaceKind;
 
-use super::folder_name;
+use super::branches::local_branches;
+use super::workspace_path;
 use crate::git::git;
 
 /// `requested`, or the first of `requested-2`, `requested-3`, … that no local branch of `repo`
@@ -27,25 +28,9 @@ pub(crate) async fn free_branch(
     {
         return Ok(requested.to_string());
     }
-    let output = git(
-        repo,
-        &["for-each-ref", "--format=%(refname:strip=2)", "refs/heads/"],
-        &[],
-    )
-    .await?;
-    let branches: Vec<String> = output
-        .lines()
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-        .map(str::to_string)
-        .collect();
-    let repo_name = repo
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "project".into());
-    let folders = data_dir.join(folder_name(kind)).join(repo_name);
+    let branches = local_branches(repo).await?;
     Ok(free_name(requested, &branches, |name| {
-        folders.join(name.replace('/', "-")).exists()
+        workspace_path(data_dir, kind, repo, name).exists()
     }))
 }
 

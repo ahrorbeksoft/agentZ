@@ -131,10 +131,7 @@ fn import_project_icon(folder: &Path, name: &str, bytes: &[u8]) -> Result<std::p
         .with_context(|| format!("{name} isn't a picture agentZ shows"))?;
     anyhow::ensure!(!bytes.is_empty(), "{name} is empty");
     let hash = sha2::Sha256::digest(bytes);
-    let stem: String = hash[..12]
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
+    let stem = crate::network::hex(&hash[..12]);
     std::fs::create_dir_all(folder).with_context(|| format!("creating {}", folder.display()))?;
     let path = folder.join(format!("{stem}.{extension}"));
     if !path.exists() {

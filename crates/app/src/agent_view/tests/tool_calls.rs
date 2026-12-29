@@ -651,6 +651,20 @@ fn an_opened_edit_makes_only_the_lines_in_view(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(lines(cx), px(4. * 18.));
     assert_eq!(made(cx), 4 + 1);
+
+    // Two changes far apart, each with three lines beside it, and a row for those between.
+    let written = |line: &str| format!("{line}\n{}{line}\n", "const line = 3;\n".repeat(20));
+    edit.diffs[0].old_text = Some(written("before"));
+    edit.diffs[0].new_text = written("after");
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(entries(&edit), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(lines(cx), px(11. * 18.));
+    let between = cx.debug_bounds("tool-diff-gap-1-0-0").expect("the row");
+    assert_eq!(between.size.height, px(18.));
+    let first = cx.debug_bounds("tool-diff-line-1-0").expect("a line");
+    assert_eq!(between.top() - first.top(), px(5. * 18.));
 }
 
 /// The widest line sets how far an edit's lines scroll sideways, whatever it's written in: a
@@ -692,6 +706,8 @@ fn an_edits_widest_line_is_scrolled_to_its_end(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_long_diff_line_scrolls_sideways(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
+    // It opens in one frame, with no more to come that would notice the scrollbar.
+    cx.update(|_, cx| cx.set_reduce_motion(true));
     cx.simulate_window_resize(cx.window_handle(), gpui::size(px(480.), px(800.)));
     let thread = view.read_with(cx, |view, _| view.thread.clone());
     let long_old = "o".repeat(220);
@@ -726,6 +742,8 @@ fn a_long_diff_line_scrolls_sideways(cx: &mut TestAppContext) {
         "lines {lines:?} should overflow scroller {scroller:?}"
     );
     assert!(scroller.right() <= px(480.));
+    // The scrollbar lies under the last line, not over it.
+    assert!(scroller.bottom() - lines.bottom() >= px(10.));
     let initial_left = lines.left();
     cx.simulate_mouse_move(scroller.center(), None, gpui::Modifiers::none());
     cx.simulate_event(gpui::ScrollEvent {

@@ -6,17 +6,21 @@ use std::collections::BTreeMap;
 
 use agentz_protocol::Request;
 use agentz_protocol::terminal::TerminalInput;
-use agentz_protocol::thread::Entry;
+use agentz_protocol::thread::{Entry, SetupCard, SetupKind};
+use agentz_protocol::workspace::{SetupStepState, WorkspaceSetup};
 use gpui::{EntityId, Modifiers, MouseButton, TestAppContext, VisualTestContext, point};
+use projects::{ThreadId, Unreadable, UnreadableFile, WorkspaceKind};
 
 use super::frame_cost_tests::{open_full, views};
 use super::full_place::tests::{bounds, click, key, open_file, open_five, view};
 use super::panel_tests::set_panel;
 use super::terminal_tests::list;
 use super::*;
-use crate::app_settings::ThemeMode;
+use crate::app_settings::{ReduceMotion, ThemeMode};
 use crate::server_client::MachineStatus;
+use crate::settings_page::Section;
 use crate::tabbed_panel::PanelState;
+use crate::user_account::apps_server::{self, AppsServer, app};
 
 /// All of the window's parts, with Changes beside the thread.
 struct Drawn {
@@ -31,7 +35,7 @@ impl Drawn {
         cx.update(|_, cx| {
             let store = AppSettingsStore::global(cx);
             store.update(cx, |store, cx| {
-                store.update(|settings| settings.reduce_motion = true, cx)
+                store.update(|settings| settings.reduce_motion = ReduceMotion::On, cx)
             });
         });
         cx.simulate_resize(gpui::size(px(2200.), px(1000.)));
@@ -112,6 +116,8 @@ const ALL: [&str; 6] = [
     "toolbar",
 ];
 
+type Change<'a> = &'a dyn Fn(&mut VisualTestContext);
+
 /// The cursor's blink and a letter typed draw the message box and nothing beside it; a scroll,
 /// a streamed chunk and a hover only what they're in.
 #[gpui::test]
@@ -171,7 +177,7 @@ fn every_change_is_drawn(cx: &mut TestAppContext) {
             AppSettingsStore::global(cx).update(cx, |store, cx| store.update(update, cx))
         })
     };
-    let for_all: [(&str, &dyn Fn(&mut VisualTestContext)); 6] = [
+    let for_all: [(&str, Change); 7] = [
         ("another theme", &|cx| {
             set(cx, |settings| {
                 settings.theme_mode = match settings.theme_mode {
@@ -198,6 +204,11 @@ fn every_change_is_drawn(cx: &mut TestAppContext) {
         }),
         ("the time passing", &|cx| {
             cx.executor().advance_clock(CLOCK_INTERVAL)
+        }),
+        ("the system's reduced motion", &|cx| {
+            set(cx, |settings| settings.reduce_motion = ReduceMotion::System);
+            cx.run_until_parked();
+            cx.simulate_system_reduce_motion(true);
         }),
     ];
     for (what, change) in for_all {
@@ -234,6 +245,233 @@ fn every_change_is_drawn(cx: &mut TestAppContext) {
     assert!(working.contains(&"conversation"));
 }
 
+fn card_of(thread: u64) -> &'static str {
+    format!("thread-card-{thread}").leak()
+}
+
+/// The threads whose cards are in view, from the top.
+fn cards(cx: &mut VisualTestContext) -> Vec<u64> {
+    let mut shown: Vec<_> = (100..180)
+        .filter_map(|thread| Some((f32::from(cx.debug_bounds(card_of(thread))?.top()), thread)))
+        .collect();
+    shown.sort_by(|(one, _), (other, _)| one.total_cmp(other));
+    shown.into_iter().map(|(_, thread)| thread).collect()
+}
+
+/// What the sidebar says of threads beside the open one is drawn as it changes: a snooze and the
+/// shelf it waits on, a pin, the notices over its foot, and a change its machine is away for.
+#[gpui::test]
+fn the_sidebars_sections_and_notices_are_drawn(cx: &mut TestAppContext) {
+    let (drawn, cx) = Drawn::open(cx);
+    let client = cx.update(|_, cx| Machines::local(cx));
+    let store = client.read_with(cx, |client, _| client.projects().clone());
+    // Few enough for the shelves to be in view.
+    store.update(cx, |store, cx| {
+        let mut snapshot = store.snapshot();
+        snapshot.threads.retain(|thread| thread.id.0 < 104);
+        store.set_snapshot(snapshot, cx);
+    });
+    cx.run_until_parked();
+    let listed = cards(cx);
+    let (snoozed, pinned) = (ThreadId(listed[1]), ThreadId(listed[2]));
+    let later = crate::clock::now() + Duration::from_secs(60 * 60);
+    let after_a_notice = |cx: &mut VisualTestContext| {
+        cx.executor().advance_clock(Duration::from_secs(6));
+    };
+    let changes: [(&str, &'static str, bool, Change); 7] = [
+        ("a snooze", "undo-notice", true, &|cx| {
+            store.update(cx, |store, cx| {
+                store.snooze_thread(snoozed, later, cx).expect("a snooze")
+            })
+        }),
+        ("the notice going", "undo-notice", false, &after_a_notice),
+        (
+            "a shelf opening",
+            format!("snoozed-row-{}", snoozed.0).leak(),
+            true,
+            &|cx| click("snoozed-shelf-toggle", cx),
+        ),
+        ("a pin", format!("pin-mark-{}", pinned.0).leak(), true, &|cx| {
+            store.update(cx, |store, cx| store.pin_thread(pinned, None, cx))
+        }),
+        (
+            "a wake",
+            card_of(snoozed.0),
+            true,
+            &|cx| store.update(cx, |store, cx| store.wake_thread(snoozed, cx)),
+        ),
+        ("a refused change", "refusal-notice", true, &|cx| {
+            client.update(cx, |client, cx| {
+                client.set_status_for_test(MachineStatus::Connecting, cx)
+            });
+            store.update(cx, |store, cx| store.archive_thread(pinned, cx))
+        }),
+        ("its notice going", "refusal-notice", false, &after_a_notice),
+    ];
+    for (what, shown, shows, change) in changes {
+        let drew = drawn.after(what, cx, change);
+        assert!(drew.contains(&"sidebar"), "{what}");
+        assert_eq!(cx.debug_bounds(shown).is_some(), shows, "{what}");
+    }
+}
+
+/// So are the cards of the thread itself: one an agent's setup call raised and what it was
+/// answered, and the steps that make its worktree.
+#[gpui::test]
+fn a_threads_cards_are_drawn(cx: &mut TestAppContext) {
+    let (drawn, cx) = Drawn::open(cx);
+    let agent_view = view(&drawn.shell, cx);
+    let thread = agent_view.read_with(cx, |view, _| view.thread_for_test());
+    let last = thread.read_with(cx, |thread, _| thread.entries().len() - 1);
+    let raised = SetupCard {
+        id: 1,
+        after_entry: last,
+        machine: "This Mac".into(),
+        because: "Install Codex".into(),
+        raised_at: crate::clock::now(),
+        kind: SetupKind::Confirm {
+            title: "Install Codex?".into(),
+            lines: vec!["Installs Codex 0.40 from the ACP Registry".into()],
+            can_always_allow: true,
+        },
+        outcome: None,
+    };
+    let answered = SetupCard {
+        outcome: Some("You allowed it".into()),
+        ..raised.clone()
+    };
+    let making = WorkspaceSetup::new(
+        WorkspaceKind::Worktree,
+        "main".into(),
+        "And the docs".into(),
+        false,
+    );
+    let mut made = making.clone();
+    made.steps[0].state = SetupStepState::Done;
+    made.steps[0].took = Some(Duration::from_secs(2));
+    let set = |cx: &mut VisualTestContext, cards: &SetupCard, setup: Option<&WorkspaceSetup>| {
+        thread.update(cx, |thread, cx| {
+            thread.update_state_for_test(
+                |state| {
+                    state.setup_cards = vec![cards.clone()];
+                    state.workspace_setup = setup.cloned();
+                },
+                cx,
+            )
+        })
+    };
+    let changes: [(&str, Option<&'static str>, Change); 4] = [
+        ("a card", Some("setup-card-1"), &|cx| set(cx, &raised, None)),
+        ("its answer", None, &|cx| set(cx, &answered, None)),
+        ("a worktree being made", Some("workspace-setup"), &|cx| {
+            set(cx, &answered, Some(&making))
+        }),
+        ("its first step done", Some("workspace-setup"), &|cx| {
+            set(cx, &answered, Some(&made))
+        }),
+    ];
+    for (what, shown, change) in changes {
+        let drew = drawn.after(what, cx, change);
+        assert!(drew.contains(&"conversation"), "{what}");
+        if let Some(shown) = shown {
+            assert!(cx.debug_bounds(shown).is_some(), "{what}");
+        }
+    }
+}
+
+/// The side panel shows the tab picked, by a click, its key or a menu, and what the menu closes
+/// goes.
+#[gpui::test]
+fn the_tab_picked_is_drawn(cx: &mut TestAppContext) {
+    const PAY_TAB: &str = "panel-tab-file-/tmp/demo/src/pay.ts";
+    let (drawn, cx) = Drawn::open(cx);
+    let changes: [(&str, &'static str, bool, Change); 7] = [
+        ("a file opening", "panel-tab-changes", true, &|cx| {
+            open_file(&drawn.shell, "/tmp/demo/src/pay.ts", cx)
+        }),
+        // Its button names its key, which is looked up in the frame before.
+        ("a line picked", "file-viewer-add-to-prompt", true, &|cx| {
+            click("file-line-2", cx)
+        }),
+        ("another", PAY_TAB, true, &|cx| {
+            open_file(&drawn.shell, "/tmp/demo/README.md", cx)
+        }),
+        ("a click on a tab", PAY_TAB, true, &|cx| {
+            click("panel-tab-changes", cx)
+        }),
+        ("a tab's key", PAY_TAB, true, &|cx| {
+            cx.simulate_keystrokes(crate::platform_keys("cmd-}", "ctrl-pagedown"))
+        }),
+        ("a tab's menu", "MENU_ITEM-Close Others", true, &|cx| {
+            let tab = bounds(PAY_TAB, cx).center();
+            cx.simulate_mouse_down(tab, MouseButton::Right, Modifiers::none());
+            cx.simulate_mouse_up(tab, MouseButton::Right, Modifiers::none());
+        }),
+        ("Close Others", "panel-tab-changes", false, &|cx| {
+            click("MENU_ITEM-Close Others", cx)
+        }),
+    ];
+    for (what, shown, shows, change) in changes {
+        drawn.after(what, cx, change);
+        assert_eq!(cx.debug_bounds(shown).is_some(), shows, "{what}");
+    }
+}
+
+/// A sheet over the window is a part too: the apps connected to the account are listed as its
+/// server names them, and the title bar has who signed in.
+#[gpui::test]
+fn a_sheet_and_the_title_bar_show_the_account(cx: &mut TestAppContext) {
+    let (drawn, cx) = Drawn::open(cx);
+    let (server, account) = cx.update(|_, cx| {
+        apps_server::start(
+            AppsServer {
+                offers: true,
+                machines: 1,
+                ..Default::default()
+            },
+            cx,
+        )
+    });
+    // The app has it before its window.
+    cx.update(|window, _| window.refresh());
+    drawn.shell.update_in(cx, |shell, window, cx| {
+        shell.open_settings(&OpenSettings, window, cx);
+        let (page, _) = shell.settings_page.as_ref().expect("Settings");
+        page.update(cx, |page, cx| {
+            page.show_section(Section::Account, window, cx)
+        });
+    });
+    let signed_in = drawn.after("signing in", cx, |cx| {
+        account.update(cx, |account, cx| {
+            account.sign_in_for_test("alex", cx);
+            account.refresh_sessions(cx);
+        })
+    });
+    assert!(signed_in.contains(&"title bar"));
+    assert!(cx.debug_bounds("connected-apps-empty").is_some());
+    server.lock().expect("the server").apps = vec![app("a", "Claude Code", "localhost")];
+    drawn.after("an app connecting", cx, |cx| {
+        account.update(cx, |account, cx| account.refresh_connected_apps(cx))
+    });
+    assert!(cx.debug_bounds("connected-app-0").is_some());
+
+    // The notice of a file that couldn't be read comes and goes over it.
+    cx.update(|_, cx| crate::ui_prompt::init(cx));
+    drawn.after("a notice", cx, |cx| {
+        drawn.shell.update_in(cx, |shell, window, cx| {
+            let unread = UnreadableFile {
+                file: "/data/settings.json".into(),
+                kept_as: None,
+                what: Unreadable::Parts(vec!["accent_color".into()]),
+            };
+            shell.tell_of_unreadable_files(None, vec![unread], window, cx)
+        })
+    });
+    assert!(cx.debug_bounds("prompt").is_some());
+    drawn.after("its answer", cx, |cx| cx.simulate_keystrokes("enter"));
+    assert!(cx.debug_bounds("prompt").is_none());
+}
+
 /// A menu over a part stays while the part is drawn from what it was, its rows still answer
 /// the pointer, and it goes as it's used; a card held from the list is drawn as it moves.
 #[gpui::test]
@@ -247,14 +485,8 @@ fn menus_and_drags_over_a_still_part_work(cx: &mut TestAppContext) {
             cx.run_until_parked();
         }
     };
-    let cards = |cx: &mut VisualTestContext| {
-        (100..180)
-            .map(|id| -> &'static str { format!("thread-card-{id}").leak() })
-            .filter(|card| cx.debug_bounds(card).is_some())
-            .collect::<Vec<_>>()
-    };
     let archived = cards(cx)[1];
-    let card = bounds(archived, cx).center();
+    let card = bounds(card_of(archived), cx).center();
     drawn.after("a menu opening", cx, |cx| {
         cx.simulate_mouse_down(card, MouseButton::Right, Modifiers::none());
         cx.simulate_mouse_up(card, MouseButton::Right, Modifiers::none());
@@ -275,7 +507,7 @@ fn menus_and_drags_over_a_still_part_work(cx: &mut TestAppContext) {
     assert!(sent.iter().any(asked), "the row did what it says");
 
     let held = cards(cx)[1];
-    let card = bounds(held, cx).center();
+    let card = bounds(card_of(held), cx).center();
     let conversation = bounds("agent-conversation", cx).center();
     cx.simulate_mouse_down(card, MouseButton::Left, Modifiers::none());
     for to in [card + point(px(0.), px(6.)), card + point(px(0.), px(120.))] {

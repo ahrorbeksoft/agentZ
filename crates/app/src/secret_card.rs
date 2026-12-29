@@ -11,8 +11,10 @@
 //! (`secret_answer_error`).
 //!
 //! [`SecretCard`] is a standalone component: it answers through the [`SendSecretAnswer`] it's
-//! given, [`SecretCard::for_thread`] the thread's own server's. [`outcome`] is the answered
-//! row's line under the tool call (topic 5 B).
+//! given, [`SecretCard::for_thread`] the thread's own server's. A secret that goes into a
+//! setting (`design/agent-control-everything`, topic 16 A) is asked for in the same card, whose
+//! footer names the setting. [`outcome`] is the answered row's line under the tool call
+//! (topic 5 B).
 
 mod outcome;
 
@@ -30,7 +32,7 @@ use text_input::{TextInput, TextInputEvent};
 use ui::{Tooltip, prelude::*};
 
 use crate::controls::{
-    ActionButton, ActionStyle, CONTROL_TEXT_SIZE, field_label, link_host, text_field,
+    ActionButton, ActionStyle, CONTROL_TEXT_SIZE, error_line, field_label, link_host, text_field,
 };
 use crate::elicitation_card::display_url_segments;
 use crate::form_fields::{FocusNextField, FocusPreviousField};
@@ -43,9 +45,6 @@ pub use outcome::render_secret_outcome;
 const KEY_CONTEXT: &str = "SecretCard";
 /// t3code's placeholder for a single value.
 const DEFAULT_PLACEHOLDER: &str = "Paste the secret";
-/// The footer's shield, as t3code's privacy line has.
-const SHIELD_ICON: &str = "icons/shield_check.svg";
-
 pub fn init(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("enter", menu::Confirm, Some(KEY_CONTEXT))]);
     crate::form_fields::bind_keys(KEY_CONTEXT, cx);
@@ -506,14 +505,19 @@ impl Render for SecretCard {
                 this.child(
                     div()
                         .debug_selector(move || format!("secret-error-{id}"))
-                        .child(Label::new(error).size(LabelSize::Small).color(Color::Error)),
+                        .child(error_line(error)),
                 )
             });
-        // t3code's note on where the values go: a file only this thread's commands read.
-        let note = if several {
-            "Kept out of chat, in private files only this thread's commands can read, for 24 hours"
-        } else {
-            "Kept out of chat, in a private file only this thread's commands can read, for 24 hours"
+        // t3code's note on where the values go: a file only this thread's commands read, or
+        // the setting they're for.
+        let note: SharedString = match &self.request.setting {
+            Some(setting) => format!("Kept out of chat, in {}", setting.kept_in).into(),
+            None if several => "Kept out of chat, in private files only this thread's commands \
+                can read, for 24 hours"
+                .into(),
+            None => "Kept out of chat, in a private file only this thread's commands can read, \
+                for 24 hours"
+                .into(),
         };
         let footer = h_flex()
             .px(px(14.))
@@ -522,7 +526,8 @@ impl Render for SecretCard {
             .border_t_1()
             .border_color(border)
             .child(
-                Icon::from_path(SHIELD_ICON)
+                // As t3code's privacy line has.
+                Icon::new(IconName::ShieldCheck)
                     .size(IconSize::XSmall)
                     .color(Color::Muted),
             )

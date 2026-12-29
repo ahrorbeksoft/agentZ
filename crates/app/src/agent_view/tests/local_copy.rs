@@ -1,6 +1,8 @@
 //! A thread kept in the machine's local copy (`server_client/local_copy.rs`) is drawn at once
 //! as it opens, before the server answers, and resumes from the server's copy it matches.
 
+use std::sync::Arc;
+
 use agentz_protocol::ConnectionId;
 use agentz_protocol::thread::{ThreadState, ThreadUpdate, ThreadView};
 
@@ -26,8 +28,9 @@ fn open_kept(
     &mut VisualTestContext,
 ) {
     let copy = MachineCopy {
+        machine_id: Some("machine".into()),
         session: None,
-        threads: vec![ThreadCopy {
+        threads: vec![Arc::new(ThreadCopy {
             connection: ConnectionId::Thread(ThreadId(2)),
             copy: 30,
             revision: 4,
@@ -38,7 +41,7 @@ fn open_kept(
             first_loaded: 0,
             elided: Vec::new(),
             outline: Vec::new(),
-        }],
+        })],
     };
     let client = cx.update(|cx| {
         crate::init_for_test(cx);

@@ -1,5 +1,5 @@
-//! The grid laid out for painting: cells batched into text runs, backgrounds merged into
-//! rectangles, and block characters drawn as rectangles so they tile.
+//! The grid laid out for painting: cells batched into text runs, backgrounds one
+//! rectangle a row, and block characters drawn as rectangles so they tile.
 
 use agentz_protocol::terminal::{TerminalColor, TerminalFrame, TerminalRun, TerminalStyle};
 use collections::HashMap;
@@ -269,52 +269,6 @@ pub(super) fn merge_block_regions(regions: Vec<BackgroundRegion>) -> Vec<Backgro
     merged
 }
 
-/// Merges background spans into rectangles as Zed's `merge_background_regions` does, in one pass.
-/// A row's spans are whole already, since each cell extends the span before it, so all that's
-/// left to merge is spans of the same columns and color on consecutive rows; each rectangle
-/// keeps the place of its top span, so they're painted in the same order.
-pub(super) fn merge_background_rows(spans: Vec<BackgroundRegion>) -> Vec<BackgroundRegion> {
-    let mut merged: Vec<BackgroundRegion> = Vec::with_capacity(spans.len());
-    // The rectangles reaching the row above and this row, left to right.
-    let mut above: Vec<usize> = Vec::new();
-    let mut here: Vec<usize> = Vec::new();
-    let mut next_above = 0;
-    let mut line = None;
-    for span in spans {
-        if line != Some(span.start_line) {
-            above.clear();
-            if line.is_some_and(|line| line + 1 == span.start_line) {
-                std::mem::swap(&mut above, &mut here);
-            }
-            here.clear();
-            next_above = 0;
-            line = Some(span.start_line);
-        }
-        while above
-            .get(next_above)
-            .is_some_and(|index| merged[*index].start_col < span.start_col)
-        {
-            next_above += 1;
-        }
-        match above.get(next_above).copied() {
-            Some(index)
-                if merged[index].start_col == span.start_col
-                    && merged[index].end_col == span.end_col
-                    && merged[index].color == span.color =>
-            {
-                merged[index].end_line = span.end_line;
-                here.push(index);
-                next_above += 1;
-            }
-            _ => {
-                here.push(merged.len());
-                merged.push(span);
-            }
-        }
-    }
-    merged
-}
-
 /// One grid cell of a run: a character with the zero-width characters that combine with it.
 pub(super) struct LayoutCell<'a> {
     pub(super) column: u16,
@@ -342,16 +296,11 @@ pub(super) fn run_cells(run: &TerminalRun) -> impl Iterator<Item = LayoutCell<'_
     one.into_iter().chain(each.into_iter().flatten())
 }
 
-pub struct GridStyle {
-    pub font: Font,
-    pub minimum_contrast: f32,
-}
-
 /// Lays out screen rows `rows` of the frame, drawn from line 0, with `link` in its color.
 pub fn layout_grid(
     frame: &TerminalFrame,
     rows: std::ops::Range<u16>,
-    grid_style: &GridStyle,
+    font: &Font,
     theme: &Theme,
     link: Option<(&HoveredLink, Hsla)>,
 ) -> (
@@ -417,15 +366,7 @@ pub fn layout_grid(
                     &mut text_style
                 };
                 let run_style: &TextRun = slot.get_or_insert_with(|| {
-                    cell_style(
-                        decorative,
-                        style,
-                        fg,
-                        bg,
-                        theme,
-                        grid_style,
-                        &mut contrast_cache,
-                    )
+                    cell_style(decorative, style, fg, bg, theme, font, &mut contrast_cache)
                 });
                 // Zed's link style for the link under the mouse.
                 let linked =
@@ -480,16 +421,15 @@ pub fn layout_grid(
         batched_runs.push(batch);
     }
 
-    let mut rects = Vec::new();
-    for region in merge_background_rows(background_regions) {
-        for line in region.start_line..=region.end_line {
-            rects.push(LayoutRect {
-                point: LayoutPoint::new(line, region.start_col),
-                num_of_cells: (region.end_col - region.start_col + 1) as usize,
-                color: region.color,
-            });
-        }
-    }
+    // Zed merges equal spans of neighbouring rows here and then paints each row by itself.
+    let rects = background_regions
+        .into_iter()
+        .map(|region| LayoutRect {
+            point: LayoutPoint::new(region.start_line, region.start_col),
+            num_of_cells: (region.end_col - region.start_col + 1) as usize,
+            color: region.color,
+        })
+        .collect();
     let block_element_rects = merge_block_regions(block_element_regions)
         .into_iter()
         .map(|region| BlockElementLayoutRect {

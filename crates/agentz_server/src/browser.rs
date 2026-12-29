@@ -37,10 +37,10 @@ const PROGRAMS: &[&str] = &[
     "open",
 ];
 
-/// Whether agents' pages go to the clients: this server runs on a machine reached over SSH.
-/// Linux machines always are, since agentZ runs on Macs; a Mac is when SSH started the server,
-/// not when it inherited the `SSH_CONNECTION` agentZ gives Antigravity (a server started from
-/// one of its threads).
+/// Whether agents' pages go to the clients. On Linux they always do, the app on the same
+/// desktop included, which opens the page itself; on a Mac when SSH started the server, not
+/// when it inherited the `SSH_CONNECTION` agentZ gives Antigravity (a server started from one
+/// of its threads).
 pub fn hands_pages_to_clients() -> bool {
     cfg!(target_os = "linux")
         || std::env::var_os("SSH_CONNECTION")

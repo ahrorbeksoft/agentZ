@@ -220,6 +220,10 @@ impl Server {
                 server.usage_stats.cache = Some(Arc::new(cache));
                 server.usage_stats.prices = Some(Arc::new(prices));
                 server.usage_stats.set_prices.get_or_insert(set_prices);
+                // The set prices may be one, for the next client that connects.
+                server
+                    .unreadable_files
+                    .extend(projects::take_unreadable(&server.data_dir));
                 server.refresh_prices(false);
                 server.serve_usage_stats();
             },

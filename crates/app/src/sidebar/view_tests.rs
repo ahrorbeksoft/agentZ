@@ -120,6 +120,7 @@ pub(super) fn new_sidebar(
     let store = cx.update(|cx| {
         crate::init_for_test(cx);
         let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
+        client.update(cx, |client, cx| client.set_online_for_test(cx));
         let store = client.read(cx).projects().clone();
         crate::machines::init_for_test(vec![client], cx);
         crate::sidebar::init(cx);
@@ -186,7 +187,7 @@ fn the_search_and_a_rename_follow_the_cursor(cx: &mut TestAppContext) {
             machine: MachineId::Local,
             thread: ThreadId(1),
         };
-        sidebar.start_renaming(key, "Thread 1".into(), window, cx)
+        sidebar.start_renaming(key, window, cx)
     });
     cx.run_until_parked();
     let one_line = cx
@@ -459,6 +460,47 @@ fn working_threads_group_under_working_when_asked(cx: &mut TestAppContext) {
     assert!(shown("thread-card-2", cx));
 }
 
+/// What the browser tab's red number counts and a phone's banner names: every thread waiting on
+/// the user, one whose turn stopped at a block too, though the sidebar shows another project's.
+#[gpui::test]
+fn threads_waiting_on_the_user_count_whatever_the_sidebar_shows(cx: &mut TestAppContext) {
+    let (_sidebar, store, cx) = new_sidebar(cx);
+    let mut archived = thread(4, false, None);
+    archived.archived_at = Some(crate::clock::now());
+    let mut stopped = thread(2, false, None);
+    let snapshot = |stopped: &Thread| ProjectsSnapshot {
+        threads: vec![
+            thread(1, false, None),
+            stopped.clone(),
+            chat(3, 5),
+            archived.clone(),
+            thread(5, false, None),
+        ],
+        blocked_threads: vec![ThreadId(1), ThreadId(4)],
+        awaiting_input_threads: vec![ThreadId(3)],
+        ..ProjectsSnapshot::default()
+    };
+    show_snapshot(&store, snapshot(&stopped), cx);
+    stopped.completed_at = Some(crate::clock::now());
+    stopped.stopped_at_block = true;
+    show_snapshot(&store, snapshot(&stopped), cx);
+    let waiting = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let machines = Machines::global(cx).read(cx);
+            let mut waiting: Vec<u64> = machines
+                .waiting_threads(cx)
+                .map(|(_, _, thread)| thread.id.0)
+                .collect();
+            waiting.sort();
+            waiting
+        })
+    };
+    assert_eq!(waiting(cx), [1, 2, 3]);
+    cx.update(|_, cx| Machines::set_scope(Scope::Chats, cx));
+    cx.run_until_parked();
+    assert_eq!(waiting(cx), [1, 2, 3]);
+}
+
 /// Chats are cards among the threads, by when they were last active, archived and snoozed
 /// as threads are. Picking Chats shows only them; turned off, they're hidden everywhere and
 /// kept.
@@ -693,7 +735,7 @@ pub(super) fn hover_on(name: &'static str, cx: &mut VisualTestContext) {
     cx.simulate_mouse_move(target.center(), None, Modifiers::none());
 }
 
-fn snoozed(mut thread: Thread, until: SystemTime) -> Thread {
+pub(super) fn snoozed(mut thread: Thread, until: SystemTime) -> Thread {
     thread.snoozed_until = Some(until);
     thread.snoozed_at = Some(crate::clock::now());
     thread
@@ -715,8 +757,8 @@ fn a_cards_clock_snoozes_it_and_undo_brings_it_back(cx: &mut TestAppContext) {
     let before = crate::clock::now();
     hover_on("thread-card-1", cx);
     click_on("snooze-thread-1", cx);
+    click_on("snooze-after-60", cx);
     let after = crate::clock::now();
-    click_on("snooze-hour", cx);
     let requests = organizing_requests(cx);
     let [Request::SnoozeThread { thread_id, until }] = requests.as_slice() else {
         panic!("one snooze: {requests:?}");
@@ -743,7 +785,7 @@ fn a_cards_clock_snoozes_it_and_undo_brings_it_back(cx: &mut TestAppContext) {
 
     hover_on("thread-card-2", cx);
     click_on("snooze-thread-2", cx);
-    click_on("snooze-tomorrow", cx);
+    click_on("snooze-tomorrow-09:00", cx);
     settle(cx);
     assert!(cx.debug_bounds("thread-card-2").is_none());
     assert!(cx.debug_bounds("undo-notice").is_some());
@@ -751,6 +793,38 @@ fn a_cards_clock_snoozes_it_and_undo_brings_it_back(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(cx.debug_bounds("undo-notice").is_none());
     assert!(cx.debug_bounds("thread-card-2").is_none());
+}
+
+/// The menu lists the options in Settings and always Indefinitely, over Custom….
+#[gpui::test]
+fn the_snooze_menu_has_the_users_options_and_indefinitely(cx: &mut TestAppContext) {
+    use crate::app_settings::{AppSettingsStore, SnoozeOption};
+
+    let (_, store, cx) = new_sidebar(cx);
+    show(&store, vec![thread(1, false, None)], cx);
+    cx.update(|_, cx| {
+        AppSettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(
+                |settings| settings.snooze_options = vec![SnoozeOption::After { minutes: 90 }],
+                cx,
+            )
+        })
+    });
+    hover_on("thread-card-1", cx);
+    click_on("snooze-thread-1", cx);
+    assert!(cx.debug_bounds("snooze-after-60").is_none());
+    let option = bounds(cx, "snooze-after-90");
+    let indefinitely = bounds(cx, "snooze-indefinitely");
+    assert!(option.bottom() <= indefinitely.top());
+    assert!(indefinitely.bottom() <= bounds(cx, "snooze-custom").top());
+    click_on("snooze-indefinitely", cx);
+    assert_eq!(
+        organizing_requests(cx),
+        [Request::SnoozeThread {
+            thread_id: ThreadId(1),
+            until: projects::indefinitely(),
+        }]
+    );
 }
 
 /// t3code's undo for archiving and unpinning: the notice counts the latest run of one kind,
@@ -875,6 +949,7 @@ fn snoozed_threads_wait_on_their_shelf_until_woken(cx: &mut TestAppContext) {
             snoozed(thread(1, false, None), now + 3 * hour),
             snoozed(thread(2, false, None), now + hour),
             thread(3, false, None),
+            snoozed(thread(4, false, None), projects::indefinitely()),
         ],
         cx,
     );
@@ -893,6 +968,8 @@ fn snoozed_threads_wait_on_their_shelf_until_woken(cx: &mut TestAppContext) {
     click_on("snoozed-shelf-toggle", cx);
     let row = bounds(cx, "snoozed-row-2");
     assert!(row.top() < bounds(cx, "snoozed-row-1").top());
+    // With no time to come back at, last.
+    assert!(bounds(cx, "snoozed-row-1").top() < bounds(cx, "snoozed-row-4").top());
 
     cx.simulate_mouse_move(row.center(), None, Modifiers::none());
     click_on("wake-thread-2", cx);
@@ -900,40 +977,6 @@ fn snoozed_threads_wait_on_their_shelf_until_woken(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("thread-card-2").is_some());
     assert!(cx.debug_bounds("snoozed-row-2").is_none());
     assert!(cx.debug_bounds("woke-mark-2").is_none());
-}
-
-/// The shelves stay at the bottom in the first frame after one opens: its new rows were taken
-/// for cards, too tall to fit, so all the shelves were drawn right under the cards once.
-#[gpui::test]
-fn a_shelf_opens_at_the_bottom_at_once(cx: &mut TestAppContext) {
-    let (sidebar, store, cx) = new_sidebar(cx);
-    let later = crate::clock::now() + Duration::from_secs(60 * 60);
-    let mut threads: Vec<Thread> = (1..=5)
-        .map(|id| snoozed(thread(id, false, None), later))
-        .collect();
-    threads.push(thread(6, false, None));
-    show(&store, threads, cx);
-    let row_tops = |sidebar: &Sidebar| {
-        (0..sidebar.thread_list.item_count())
-            .map(|row| {
-                let bounds = sidebar.thread_list.bounds_for_item(row);
-                bounds.map(|bounds| f32::from(bounds.top()).round())
-            })
-            .collect::<Vec<_>>()
-    };
-    for _ in 0..2 {
-        // Drawn once, before what that frame asks for can correct it.
-        let first = cx.update(|window, cx| {
-            sidebar.update(cx, |sidebar, cx| {
-                sidebar.snoozed_expanded = !sidebar.snoozed_expanded;
-                cx.notify();
-            });
-            window.draw(cx).clear(cx);
-            row_tops(sidebar.read(cx))
-        });
-        cx.run_until_parked();
-        assert_eq!(first, sidebar.read_with(cx, |sidebar, _| row_tops(sidebar)));
-    }
 }
 
 /// A thread back from its snooze, on time or early because a turn finished, is on the
@@ -1119,12 +1162,11 @@ fn a_parents_card_counts_its_running_subagents(cx: &mut TestAppContext) {
     );
     let badge = bounds(cx, "subagents-badge-1");
     assert!(bounds(cx, "thread-card-1").contains(&badge.center()));
-    let count = cx.update(|_, cx| super::parts::subthread_counts(store.read(cx), ThreadId(1)));
-    assert_eq!(count, (3, 2));
-    assert_eq!(
-        super::parts::working_subagents_label(2),
-        "2 subagents working"
-    );
+    let tooltip = cx.update(|_, cx| {
+        let states = super::parts::subthread_states(store.read(cx), ThreadId(1));
+        super::parts::subthreads_tooltip(&states)
+    });
+    assert_eq!(tooltip.as_deref(), Some("3 subthreads: 2 working"));
 
     show(
         &store,

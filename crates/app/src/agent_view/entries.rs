@@ -7,7 +7,7 @@ use std::time::Duration;
 use agentz_protocol::terminal::TerminalKey;
 use agentz_protocol::thread::{Entry, FileDiff, TurnOutcome, trim_message_text, without_handoff};
 use collections::HashSet;
-use gpui::{App, Context};
+use gpui::{App, Context, WeakEntity};
 use markdown::{Markdown, MarkdownOptions};
 use ui::prelude::*;
 use util::ResultExt as _;
@@ -67,11 +67,13 @@ impl AgentView {
             self.forget_step_height(index);
             self.sync_entry(index, &entry, cx);
         }
+        let setup_message = self.sync_setup_message(cx);
         let live_markdowns: HashSet<MarkdownKey> = self
             .markdown_keys_by_entry
             .values()
             .flatten()
             .copied()
+            .chain(setup_message)
             .collect();
         self.markdowns.retain(|key, _| live_markdowns.contains(key));
         self.markdown_subscriptions
@@ -278,6 +280,10 @@ impl AgentView {
     pub(super) fn remeasure_entry(&self, entry: usize) {
         if let Some(&row) = self.entry_rows.get(entry) {
             self.list_state.remeasure_items(row..row + 1);
+        } else {
+            // A message whose workspace is still being made has no entry yet, and shows in
+            // the tail.
+            self.remeasure_tail();
         }
     }
 
@@ -486,7 +492,7 @@ impl AgentView {
         self.sync_markdown_as(key, text, false, cx);
     }
 
-    fn sync_markdown_as(
+    pub(super) fn sync_markdown_as(
         &mut self,
         key: MarkdownKey,
         text: &str,
@@ -558,4 +564,15 @@ impl AgentView {
             }
         }
     }
+}
+
+/// Measures and draws an entry's row again. The list is laying its rows out, so it's after that.
+pub(super) fn remeasure_after_layout(view: WeakEntity<AgentView>, entry: usize, cx: &mut App) {
+    cx.defer(move |cx| {
+        view.update(cx, |view, cx| {
+            view.remeasure_entry(entry);
+            cx.notify();
+        })
+        .log_err();
+    });
 }

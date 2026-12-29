@@ -1,14 +1,15 @@
-//! The activity log: what agents changed through the setup catalog, newest last, kept in
+//! The activity log: what agents changed through the setup catalog and what connected apps did,
+//! newest last, kept in
 //! `activity.jsonl` in the server's data directory (at most [`CAP`] entries, ordered writes
 //! like the other stores). Each entry says what changed and where in Settings it shows
 //! ([`SettingsPlace`]); raw arguments and credentials are never logged.
 
+use std::io::Write as _;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
 use agentz_protocol::setup::{Activity, SettingsPlace};
-use projects::OrderedWrites;
-use projects::ThreadId;
+use projects::{ConnectedAppId, OrderedWrites, ThreadId};
 use util::ResultExt as _;
 
 use super::Server;
@@ -28,14 +29,21 @@ pub(in crate::server) struct Activities {
 impl Activities {
     /// Reads `path`, dropping what's unreadable and everything over [`CAP`].
     pub(in crate::server) fn load(path: PathBuf) -> Self {
-        let mut entries: Vec<Activity> = std::fs::read_to_string(&path)
-            .ok()
-            .map(|text| {
-                text.lines()
-                    .filter_map(|line| serde_json::from_str(line).log_err())
-                    .collect()
-            })
-            .unwrap_or_default();
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    log::error!("reading {}: {error}", path.display());
+                }
+                Vec::new()
+            }
+        };
+        // Each line on its own, so one that's damaged doesn't take the rest with it.
+        let mut entries: Vec<Activity> = bytes
+            .split(|byte| *byte == b'\n')
+            .filter(|line| !line.is_empty())
+            .filter_map(|line| serde_json::from_slice(line).log_err())
+            .collect();
         if entries.len() > CAP {
             entries.drain(..entries.len() - CAP);
         }
@@ -61,7 +69,10 @@ impl Activities {
 
 /// What a logged change was, for [`Server::log_activity`].
 pub(in crate::server) struct Change {
-    pub thread_id: ThreadId,
+    /// The thread that made it, or that a connected app did it to.
+    pub thread_id: Option<ThreadId>,
+    /// The connected app that did it.
+    pub app: Option<ConnectedAppId>,
     pub tool: &'static str,
     pub summary: String,
     /// The user confirmed it in a card first.
@@ -71,11 +82,16 @@ pub(in crate::server) struct Change {
 }
 
 impl Server {
-    /// Logs a catalog change and queues its file write, answering its id.
+    /// Logs a change and queues its file write, answering its id.
     pub(in crate::server) fn log_activity(&mut self, change: Change) -> u64 {
         let (thread_title, agent) = self
             .projects
-            .thread(change.thread_id)
+            .threads()
+            .iter()
+            .find(|thread| Some(thread.id) == change.thread_id)
+            // An app's summary names the thread where it may: a new one's title is what the
+            // app typed, and a terminal's the command it runs.
+            .filter(|_| change.app.is_none())
             .map(|thread| {
                 (
                     thread.title.clone(),
@@ -83,6 +99,10 @@ impl Server {
                 )
             })
             .unwrap_or_default();
+        let app = change
+            .app
+            .and_then(|app| self.projects.connected_app(app))
+            .map(str::to_string);
         let id = self.activities.next_id;
         self.activities.next_id += 1;
         self.activities.entries.push(Activity {
@@ -91,6 +111,7 @@ impl Server {
             thread_id: change.thread_id,
             thread_title,
             agent,
+            app,
             tool: change.tool.to_string(),
             summary: change.summary,
             allowed: change.allowed,
@@ -122,10 +143,52 @@ impl Server {
                 Err(error) => log::warn!("an activity entry didn't serialize: {error}"),
             }
         }
-        self.runtime.spawn(async move {
+        // It waits for the disk, which the server's own threads shouldn't.
+        self.runtime.spawn_blocking(move || {
             write
-                .write(|| std::fs::write(&path, text).map_err(anyhow::Error::from))
+                .write(|| {
+                    projects::write_durably(&path, &path.with_extension("jsonl.tmp"), |file| {
+                        file.write_all(text.as_bytes())
+                    })
+                })
                 .log_err();
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One damaged line, not even text, loses that change and no other.
+    #[test]
+    fn a_damaged_line_leaves_the_rest() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let path = temp.path().join("activity.jsonl");
+        let line = |id| {
+            serde_json::to_vec(&Activity {
+                id,
+                at: SystemTime::UNIX_EPOCH,
+                thread_id: Some(ThreadId(1)),
+                app: None,
+                thread_title: String::new(),
+                agent: "mock".to_string(),
+                tool: "agentz_skill_create".to_string(),
+                summary: "Created a skill".to_string(),
+                allowed: false,
+                machine: "mac".to_string(),
+                place: None,
+            })
+            .expect("JSON")
+        };
+        std::fs::write(
+            &path,
+            [line(1), b"\xff\xfe{".to_vec(), line(3)].join(&b'\n'),
+        )
+        .expect("the log");
+        let activities = Activities::load(path);
+        let ids: Vec<u64> = activities.entries.iter().map(|entry| entry.id).collect();
+        assert_eq!(ids, [1, 3]);
+        assert_eq!(activities.next_id, 4);
     }
 }

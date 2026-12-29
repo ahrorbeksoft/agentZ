@@ -2,35 +2,39 @@
 
 use std::path::Path;
 
-use agentz_protocol::thread::{FileDiff, ToolCall};
+use agentz_protocol::thread::ToolCall;
 use gpui::{AnyElement, Context, Pixels, Window};
 use markdown::MarkdownElement;
 use ui::{ScrollAxes, prelude::*};
 
 use crate::tool_calls;
 
-use super::diff_lines::{DiffLines, render_diff_lines};
+use super::diff_lines::render_diff_lines;
+use super::entries::remeasure_after_layout;
 use super::format::diff_stat;
 use super::rendered_markdown::prose_style;
 use super::work_groups::work_row_color;
-use super::{AgentView, with_scrollbar};
+use super::{AgentView, kept_scroll_handle, with_scrollbar};
 
 impl AgentView {
     /// One file's change in an edit: a header with its icon, its path, the lines it added and
     /// removed; then the diff, with the new file's line numbers in a gutter, as Zed's editor
-    /// shows a diff. Long lines scroll sideways. An edit of one file has no header: its row
-    /// says the same.
+    /// shows a diff, and a "…" for the lines left out between two changes. Long lines scroll
+    /// sideways. An edit of one file has no header: its row says the same.
     pub(super) fn render_file_diff(
         &self,
-        diff: &FileDiff,
+        tool_call: &ToolCall,
         (entry, part): (usize, usize),
         with_header: bool,
         folder: Option<&Path>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Option<AnyElement> {
+        let diff = tool_call.diffs.get(part)?;
+        let shown = self.shown_diff(&tool_call.id, part, diff);
+        let scroll_key = format!("tool-diff-{entry}-{part}");
+        let scroll_handle = kept_scroll_handle(&scroll_key, window, cx);
         let border = Self::tool_card_border_color(cx);
-        let lines = DiffLines::kept(format!("tool-diff-lines-{entry}-{part}"), diff, window, cx);
         let icon = match tool_calls::file_icon(&diff.path, cx) {
             Some(icon_path) => Icon::from_path(icon_path),
             None => Icon::new(IconName::File),
@@ -64,7 +68,7 @@ impl AgentView {
             .child(
                 div()
                     .flex_none()
-                    .child(diff_stat(lines.added, lines.removed)),
+                    .child(diff_stat(shown.lines.added, shown.lines.removed)),
             );
         let line_height = rems_from_px(if self.is_phone() { 19_f32 } else { 18_f32 });
         let row_height = line_height.to_pixels(window.rem_size());
@@ -75,22 +79,35 @@ impl AgentView {
             .w_full()
             .overflow_x_scroll()
             .restrict_scroll_to_axis()
-            .py_1()
+            .pt_1()
+            // The scrollbar lies under the last line, not over it.
+            .pb(if shown.scrolls.get() { px(10.) } else { px(4.) })
             .font_buffer(cx)
             .text_size(rems_from_px(12_f32))
             .line_height(line_height)
-            .child(render_diff_lines(&lines, (entry, part), row_height, cx));
-        v_flex()
-            .when(with_header, |this| this.child(header))
-            .child(with_scrollbar(
-                scroller,
-                div().w_full(),
-                format!("tool-diff-{entry}-{part}"),
-                ScrollAxes::Horizontal,
-                window,
-                cx,
-            ))
-            .into_any_element()
+            .child(render_diff_lines(&shown, (entry, part), row_height, cx));
+        let view = cx.entity().downgrade();
+        Some(
+            v_flex()
+                // Whether the lines fit is known once their block has its width, which is after
+                // its room under them was given, and nothing else may draw it again.
+                .on_children_prepainted(move |_, _, cx| {
+                    let scrolls = scroll_handle.max_offset().x > px(0.);
+                    if shown.scrolls.replace(scrolls) != scrolls {
+                        let _ = (&view, entry, &cx);
+                    }
+                })
+                .when(with_header, |this| this.child(header))
+                .child(with_scrollbar(
+                    scroller,
+                    div().w_full(),
+                    scroll_key,
+                    ScrollAxes::Horizontal,
+                    window,
+                    cx,
+                ))
+                .into_any_element(),
+        )
     }
 
     /// A plan the agent asks to approve, as a card with "Plan" at its top and the plan drawn

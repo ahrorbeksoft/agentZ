@@ -911,6 +911,24 @@ fn favorite_keys_pick_and_cycle_across_agents(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("alt-tab");
     cx.run_until_parked();
     assert_eq!(codex_switches(cx), 2);
+    // Off macOS the desktop keeps Alt-Tab, so there's a key it leaves, and that one shows.
+    let shown = if cfg!(target_os = "macos") {
+        "alt-tab"
+    } else {
+        "alt-m"
+    };
+    cx.simulate_keystrokes(shown);
+    cx.run_until_parked();
+    assert_eq!(codex_switches(cx), 3);
+    let binding = cx
+        .update(|window, _| {
+            window.highest_precedence_binding_for_action_in(&CycleFavoriteModels, &focus)
+        })
+        .expect("it has a key");
+    assert_eq!(
+        binding.keystrokes()[0].unparse(cx.update(|_, cx| cx.platform_info().os)),
+        shown
+    );
 }
 
 /// A favorite of an agent with several accounts keeps its account; one carried without an

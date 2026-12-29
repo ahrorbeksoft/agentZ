@@ -1,9 +1,9 @@
 //! The sheets over the dimmed window, as Zed's settings window laid out inside this one
 //! (`design/planned-ui`, topic 1): Settings, and Usage and Stats, each a sheet of its own
 //! (`design/usage-stats`, topic 2 B). One shows at a time, and a click on the dimmed app
-//! closes it. Each grows with the window, centered under the title bar: 85% of it, at most
-//! 1280 × 860 and at least the 980 × 620 they had before (`design/composer-subthreads` topic
-//! 12 A, which the user took in place of 12 B's almost-the-whole-window: "they're so big").
+//! closes it. Each grows with the window, centered under the title bar: 85% of it, between
+//! [`SHEET_MIN`] and [`SHEET_MAX`] (`design/composer-subthreads` topic 12 A, which the user
+//! took in place of 12 B's almost-the-whole-window: "they're so big").
 
 use gpui::{
     AnyElement, BoxShadow, Context, Decorations, Entity, Focusable as _, MouseButton, Size, Window,
@@ -77,7 +77,7 @@ impl UsageSheet {
 impl Shell {
     /// Closes the sheets over the thread, which gets the focus.
     pub(super) fn leave_sheets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.settings_page = None;
+        self.drop_settings(cx);
         self.usage_sheet = None;
         self.sheet_previous_focus = None;
         self.focus_main(window, cx);
@@ -214,11 +214,7 @@ impl Shell {
     /// Closes whatever sheet is open for another, which keeps the focus to give back.
     /// Returns whether one was open.
     pub(super) fn replace_sheet(&mut self, cx: &mut Context<Self>) -> bool {
-        let had_settings = self.settings_page.take().is_some();
-        if had_settings {
-            self.account_dialog = None;
-            self.drop_mcp_sign_in(cx);
-        }
+        let had_settings = self.drop_settings(cx);
         let had_sheet = self.usage_sheet.take().is_some();
         had_settings || had_sheet
     }

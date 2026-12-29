@@ -1,7 +1,7 @@
 //! Worktrees and pastures, made and removed by the server on its machine.
 //!
-//! - **Worktrees** are t3code's: `git worktree add -b <branch> <folder> <base>`, then
-//!   submodules, under `<data dir>/worktrees/<repo>/<branch>`.
+//! - **Worktrees** are t3code's: `git branch <branch> <base>`, `git worktree add <folder>
+//!   <branch>`, then submodules, under `<data dir>/worktrees/<repo>/<branch>`.
 //! - **Pastures** port cow's `create` (MIT, `references/cow/src/commands/create.rs`): a
 //!   copy-on-write clone of the whole folder under `<data dir>/pastures/<repo>/<branch>`, its
 //!   git fixed up and runtime files removed, undone if any step fails. cow's `sync`, `extract
@@ -12,6 +12,8 @@ use std::time::SystemTime;
 
 use anyhow::{Context as _, Result};
 use projects::{Workspace, WorkspaceKind};
+use serde::{Deserialize, Serialize};
+use util::ResultExt as _;
 
 use crate::git::{git, is_repository};
 
@@ -24,23 +26,28 @@ mod losses;
 mod pastures;
 pub(crate) mod project_skills;
 mod removal;
+mod setup_commands;
 mod sync;
 #[cfg(test)]
 mod tests;
 
 pub(crate) use branches::{
-    branch_for_title, current_branch, fetch_base, fetch_origin, origin_branch_has, origin_default,
-    rename_branch, temporary_branch,
+    branch_for_title, current_branch, fetch_base, fetch_origin, local_branches, origin_branch_has,
+    origin_default, rename_branch, temporary_branch,
 };
 use branches::{fetch_quietly, has_branch};
 pub(crate) use checkouts::{main_checkout, project_git, repository_and_base, repository_git};
 pub(crate) use commits::{has_commit, head_commit, pasture_unpushed_commits, unpushed_commits};
 pub(crate) use free_branch::free_branch;
 pub(crate) use losses::{Loss, losses};
+use pastures::{Switch, copy_project, create_pasture, finish_pasture, switch_copy};
 pub(crate) use pastures::{clean_build_output, is_build_output};
-use pastures::{copy_project, create_pasture, finish_pasture, switch_copy};
-pub(crate) use removal::{delete, delete_leftovers, is_leftover, may_be_away, remove, why_ask};
-use removal::{forget_deleted_worktree_of, forget_worktree};
+pub(crate) use removal::{
+    delete, delete_leftovers, is_leftover, is_whole_or_cleared, may_be_away, remove, why_ask,
+};
+use removal::{forget_deleted_worktree_of, forget_worktree, set_aside};
+use setup_commands::PostClone;
+pub(crate) use setup_commands::{CommandProgress, CommandsStopped, SetupCommands};
 pub(crate) use sync::{bring_back, sync};
 
 pub(crate) struct NewWorkspace {
@@ -56,6 +63,11 @@ pub(crate) struct NewWorkspace {
 
 /// Makes a worktree or pasture of the project on a new branch.
 pub(crate) async fn create(new: NewWorkspace) -> Result<Workspace> {
+    create_with(new, &SetupCommands::unwatched()).await
+}
+
+/// [`create`], telling how the project's setup commands go, which it can end.
+pub(crate) async fn create_with(new: NewWorkspace, commands: &SetupCommands) -> Result<Workspace> {
     let repo = &new.repo;
     anyhow::ensure!(
         is_repository(repo).await,
@@ -87,30 +99,10 @@ pub(crate) async fn create(new: NewWorkspace) -> Result<Workspace> {
         .with_context(|| format!("`{branch}` isn't a valid branch name"))?;
     // git's own failure would say less (t3code checks first, too).
     anyhow::ensure!(
-        git(
-            repo,
-            &[
-                "rev-parse",
-                "--verify",
-                "--quiet",
-                &format!("refs/heads/{branch}")
-            ],
-            &[]
-        )
-        .await
-        .is_err(),
+        !has_branch(repo, &branch).await,
         "the branch `{branch}` already exists; choose another name"
     );
-    let folder = folder_name(new.kind);
-    let repo_name = repo
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "project".into());
-    let path = new
-        .data_dir
-        .join(folder)
-        .join(repo_name)
-        .join(branch.replace('/', "-"));
+    let path = workspace_path(&new.data_dir, new.kind, repo, &branch);
     anyhow::ensure!(
         !path.exists(),
         "{} already exists; remove it or choose another branch name",
@@ -132,8 +124,8 @@ pub(crate) async fn create(new: NewWorkspace) -> Result<Workspace> {
     match new.kind {
         WorkspaceKind::Worktree => create_worktree(repo, &path, &branch, &base).await?,
         WorkspaceKind::Pasture => {
-            if let Err(error) = create_pasture(repo, &path, &branch, &base).await {
-                remove_folder(&path).await.ok();
+            if let Err(error) = create_pasture(repo, &path, &branch, &base, commands).await {
+                discard(&path).await;
                 return Err(error);
             }
         }
@@ -165,12 +157,50 @@ async fn qualify_branch(repo: &Path, base: &str) -> String {
     }
 }
 
+/// Makes the branch, then its worktree. In one step it couldn't be told whose branch is left
+/// when that fails: of two threads asking for one name at once, the one that lost would delete
+/// the other's.
 async fn create_worktree(repo: &Path, path: &Path, branch: &str, base: &str) -> Result<()> {
-    let path_arg = path.to_string_lossy();
     let base = &qualify_branch(repo, base).await;
     // Without `--no-track`, a branch from `origin/main` would push to origin's `main`.
-    checkout_workers::worktree_add(repo, &["--no-track", "-b", branch, &path_arg, base]).await?;
-    Ok(())
+    git(repo, &["branch", "--no-track", "--", branch, base], &[]).await?;
+    let added = add_worktree(repo, path, At::Branch(branch)).await;
+    if added.is_err() {
+        // Left behind, it would keep the same name from being tried again.
+        git(repo, &["branch", "-D", "--", branch], &[])
+            .await
+            .log_err();
+    }
+    added
+}
+
+/// What a worktree has checked out as it's made.
+enum At<'a> {
+    Branch(&'a str),
+    Commit(&'a str),
+}
+
+/// `git worktree add`. git runs the user's `post-checkout` hook once the files are there, and
+/// fails if that does (git-lfs's does without git-lfs): the worktree is kept then, as git keeps
+/// it. After any other failure git has deleted the folder.
+async fn add_worktree(repo: &Path, path: &Path, at: At<'_>) -> Result<()> {
+    let path_arg = path.to_string_lossy();
+    let args = match at {
+        At::Branch(branch) => vec![path_arg.as_ref(), branch],
+        At::Commit(commit) => vec!["--detach", path_arg.as_ref(), commit],
+    };
+    let Err(error) = checkout_workers::worktree_add(repo, &args).await else {
+        return Ok(());
+    };
+    if path.join(".git").exists() && head_commit(path).await.is_some() {
+        log::warn!(
+            "{} was made, but not all went well: {error:#}",
+            path.display()
+        );
+        return Ok(());
+    }
+    forget_worktree(repo, path).await;
+    Err(error)
 }
 
 /// `git worktree add` leaves submodules empty, and a pasture's switch may leave them behind.
@@ -186,51 +216,116 @@ pub(crate) fn has_submodules(folder: &Path) -> bool {
     folder.join(".gitmodules").exists()
 }
 
-/// Makes a workspace a cleanup removed again at its folder (t3code): a worktree on its branch,
-/// a pasture as a new copy of the project on it. A branch that's gone starts again from `head`,
-/// the commit it was at, if the project has it or can fetch it, or else from the workspace's base.
-pub(crate) async fn recreate(repo: &Path, workspace: &Workspace, head: Option<&str>) -> Result<()> {
+/// What a workspace had checked out when a cleanup removed it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub(crate) struct CheckedOut {
+    /// The commit it was at.
+    #[serde(default)]
+    pub head: Option<String>,
+    /// The branch it was on, which its agent may have switched to since the workspace was made.
+    #[serde(default)]
+    pub branch: Option<String>,
+    /// It was on no branch. Neither is known of one removed before these were noted.
+    #[serde(default)]
+    pub is_detached: bool,
+}
+
+impl CheckedOut {
+    /// What the folder has checked out.
+    pub(crate) async fn of(folder: &Path) -> Self {
+        let branch = current_branch(folder).await;
+        Self {
+            head: head_commit(folder).await,
+            is_detached: matches!(branch, Ok(None)),
+            branch: branch.ok().flatten(),
+        }
+    }
+}
+
+/// Makes a workspace a cleanup removed again at its folder (t3code), with what it had checked
+/// out: a worktree on its branch, a pasture as a new copy of the project on it. A branch that's
+/// gone starts again from the commit it was at, if the project has it or can fetch it, or else
+/// from the workspace's base. Returns the branch it's on now, `None` for a detached `HEAD`.
+/// `commands` hears how the project's setup commands go.
+pub(crate) async fn recreate(
+    repo: &Path,
+    workspace: &Workspace,
+    was: &CheckedOut,
+    commands: &SetupCommands,
+) -> Result<Option<String>> {
     let path = &workspace.path;
     anyhow::ensure!(!path.exists(), "{} already exists", path.display());
-    let branch = workspace
-        .branch
-        .as_deref()
-        .context("the workspace had no branch to check out")?;
+    let branch = match &was.branch {
+        Some(branch) => Some(branch.as_str()),
+        None if was.is_detached => None,
+        None => Some(
+            workspace
+                .branch
+                .as_deref()
+                .context("the workspace had no branch to check out")?,
+        ),
+    };
     let parent = path
         .parent()
         .context("the workspace folder has no parent")?;
     tokio::fs::create_dir_all(parent)
         .await
         .with_context(|| format!("creating {}", parent.display()))?;
-    let start = match head {
+    let start = match was.head.as_deref() {
         Some(head) if has_or_fetches(repo, head).await? => head.to_string(),
         _ => workspace.base.clone().unwrap_or_else(|| "HEAD".into()),
     };
     match workspace.kind {
-        WorkspaceKind::Worktree => {
-            // The removed worktree's entry, if its folder went some other way.
-            forget_worktree(repo, path).await;
-            forget_deleted_worktree_of(repo, branch).await?;
-            if has_branch(repo, branch).await {
-                let path_arg = path.to_string_lossy();
-                checkout_workers::worktree_add(repo, &[&path_arg, branch]).await?;
-            } else {
-                create_worktree(repo, path, branch, &start).await?;
-            }
-        }
+        WorkspaceKind::Worktree => recreate_worktree(repo, path, branch, &start, was).await,
         WorkspaceKind::Pasture => {
             let made = async {
+                let post_clone = PostClone::read(repo, commands).await?;
                 copy_project(repo, path).await?;
-                switch_copy(path, branch, &start, true).await?;
-                finish_pasture(repo, path).await
+                let switch = match branch {
+                    Some(branch) => Switch::Reset(branch),
+                    None => Switch::Detach,
+                };
+                switch_copy(path, switch, &start).await?;
+                finish_pasture(path, post_clone, commands).await
             };
             if let Err(error) = made.await {
-                remove_folder(path).await.ok();
+                discard(path).await;
                 return Err(error);
             }
+            Ok(branch.map(str::to_string))
         }
     }
-    Ok(())
+}
+
+async fn recreate_worktree(
+    repo: &Path,
+    path: &Path,
+    branch: Option<&str>,
+    start: &str,
+    was: &CheckedOut,
+) -> Result<Option<String>> {
+    // The removed worktree's entry, if its folder went some other way.
+    forget_worktree(repo, path).await;
+    if let Some(branch) = branch {
+        forget_deleted_worktree_of(repo, branch).await?;
+        if !has_branch(repo, branch).await {
+            create_worktree(repo, path, branch, start).await?;
+            return Ok(Some(branch.to_string()));
+        }
+        // git checks a branch out in one place only. Another checkout having it by now, its
+        // work is there from its commit, on no branch.
+        let is_taken = was.branch.is_some()
+            && was.head.is_some()
+            && checkouts::checked_out_branches(repo)
+                .await?
+                .contains(branch);
+        if !is_taken {
+            add_worktree(repo, path, At::Branch(branch)).await?;
+            return Ok(Some(branch.to_string()));
+        }
+    }
+    add_worktree(repo, path, At::Commit(start)).await?;
+    Ok(None)
 }
 
 /// Whether the project has the commit, fetching it if need be: a pasture's work pushed from there
@@ -258,6 +353,18 @@ async fn has_or_fetches(repo: &Path, commit: &str) -> Result<bool> {
     }
 }
 
+/// Where a new workspace of the repository goes: a folder of its branch's name.
+fn workspace_path(data_dir: &Path, kind: WorkspaceKind, repo: &Path, branch: &str) -> PathBuf {
+    let repo_name = repo
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "project".into());
+    data_dir
+        .join(folder_name(kind))
+        .join(repo_name)
+        .join(branch.replace('/', "-"))
+}
+
 /// The data folder's folder for the kind, which keeps one folder per repository.
 pub(crate) fn folder_name(kind: WorkspaceKind) -> &'static str {
     match kind {
@@ -270,6 +377,17 @@ async fn remove_folder(path: &Path) -> Result<()> {
     tokio::fs::remove_dir_all(path)
         .await
         .with_context(|| format!("removing {}", path.display()))
+}
+
+/// Deletes what was made of a workspace that couldn't be finished. Its name is free at once,
+/// for the next try; what can't be deleted now, as something still writes there, is with the
+/// hourly leftovers.
+async fn discard(path: &Path) {
+    if path.exists()
+        && let Some(aside) = set_aside(path).await.log_err()
+    {
+        remove_folder(&aside).await.log_err();
+    }
 }
 
 fn short_id() -> String {

@@ -15,7 +15,8 @@ fn activity(id: u64, at_secs: u64, summary: &str, place: Option<SettingsPlace>) 
     Activity {
         id,
         at: SystemTime::UNIX_EPOCH + Duration::from_secs(at_secs),
-        thread_id: ThreadId(4),
+        thread_id: Some(ThreadId(4)),
+        app: None,
         thread_title: "Set up the agents".into(),
         agent: "mock".into(),
         tool: "agentz_skill_create".into(),
@@ -51,14 +52,7 @@ fn the_activity_page_lists_changes_and_links_to_their_setting(cx: &mut TestAppCo
         registry.update(cx, |registry, cx| {
             registry.set_snapshot(
                 RegistrySnapshot {
-                    agents: vec![listing(
-                        "mock",
-                        "Mock",
-                        InstallState::Installed {
-                            version: "2.0.0".into(),
-                            update_available: false,
-                        },
-                    )],
+                    agents: vec![listing("mock", "Mock", InstallState::installed("2.0.0"))],
                     is_fetching: false,
                     fetch_error: None,
                 },

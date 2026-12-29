@@ -47,6 +47,7 @@ mod rows;
 mod search;
 mod sharing;
 mod skills;
+mod snooze_options;
 mod storage;
 mod terminal_shell;
 mod thread_titles;
@@ -178,6 +179,8 @@ pub enum SettingsPageEvent {
     ChooseIconFile(Entity<ProjectImagePicker>),
     /// Open the agentZ user account modal (Sign In / Create Account / Change Password).
     OpenUserAccount(crate::user_account_modal::UserAccountModalMode),
+    /// Connect an App….
+    ConnectApp,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -249,12 +252,14 @@ pub struct SettingsPage {
     instructions_input: Entity<TextInput>,
     /// Saves waiting out their debounce, the scope and text captured as typed.
     instructions_pending: Vec<instructions::PendingInstructions>,
+    /// Variables typed on an agent's Environment tab, waiting out the pause they save after.
+    pending_env: Option<agent_env::PendingEnv>,
     /// Which change scheduled the newest save, so an older keystroke's doesn't fire over it.
     instructions_rev: usize,
     /// While the editor's text is being set to the scope's own, so it saves nothing back.
     instructions_setting: bool,
     /// The open project copy's skills, as its Skills section lists them.
-    project_skills: Vec<agentz_protocol::skills::ProjectSkill>,
+    project_skills: agentz_protocol::skills::ProjectSkills,
     /// Which copy `project_skills` is for, `None` while they're being asked for.
     project_skills_for: Option<ProjectKey>,
     /// Storage shows Shared's cleanup rules rather than `agents_machine`.
@@ -266,6 +271,8 @@ pub struct SettingsPage {
     cleanup_try: dictation::CleanupTry,
     /// Dictation's Vocabulary, a row per term (`settings_page/dictation/vocabulary.rs`).
     vocabulary_rows: Vec<dictation::TermRow>,
+    /// Threads' snooze options, a row each (`settings_page/snooze_options.rs`).
+    snooze_rows: Vec<snooze_options::OptionRow>,
     agent_search: Entity<TextInput>,
     /// Zed's "Search settings…" atop the sections list.
     search_input: Entity<TextInput>,
@@ -287,6 +294,8 @@ pub struct SettingsPage {
     skill_error: Option<SharedString>,
     /// Add from Folder…, from picking the folder until the server has the skill.
     adding_skill: Option<Task<()>>,
+    /// The machines' skills whose Update is running, so a second click doesn't ask for it again.
+    updating_skills: HashSet<(MachineId, String)>,
     mcp_servers_page: mcp_servers::McpServersPage,
     /// Why deleting or switching an MCP server failed.
     mcp_server_error: Option<SharedString>,
@@ -390,6 +399,11 @@ impl SettingsPage {
             this.unwatch_network(this.sharing_page.watched, cx);
             // Keystrokes still inside their debounce are never lost with the page.
             this.flush_instructions(cx);
+            this.flush_env(cx);
+        }));
+        subscriptions.push(cx.on_app_quit(|this: &mut Self, cx| {
+            this.flush_env(cx);
+            std::future::ready(())
         }));
         // A language's download shows its progress on its row.
         if let Some(models) = crate::dictation::models::DictationModels::global(cx) {
@@ -452,15 +466,17 @@ impl SettingsPage {
             lists_shared: true,
             instructions_input,
             instructions_pending: Vec::new(),
+            pending_env: None,
             instructions_rev: 0,
             instructions_setting: false,
-            project_skills: Vec::new(),
+            project_skills: Default::default(),
             project_skills_for: None,
             storage_shared: false,
             dictation_key_capture: false,
             cleanup_instructions_input,
             cleanup_try: Default::default(),
             vocabulary_rows: Vec::new(),
+            snooze_rows: Vec::new(),
             agent_search,
             search_input,
             search: search::SearchState::default(),
@@ -474,6 +490,7 @@ impl SettingsPage {
             skills_page: skills::SkillsPage::List,
             skill_error: None,
             adding_skill: None,
+            updating_skills: Default::default(),
             mcp_servers_page: mcp_servers::McpServersPage::List,
             mcp_server_error: None,
             storage_page: storage::StoragePage::default(),
@@ -624,6 +641,9 @@ impl SettingsPage {
             self.open_permissions(window, cx);
         }
         self.dictation_key_capture = false;
+        if section == Section::Threads {
+            self.sort_snooze_rows();
+        }
         if section == Section::Dictation {
             self.probe_dictation(cx);
         }
@@ -894,6 +914,7 @@ impl SettingsPage {
 impl Render for SettingsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors().clone();
+        self.sync_snooze_rows(window, cx);
         self.update_search(window, cx);
         let (header, content) = if self.shows_no_results() {
             // No page shows, so the bar names none, as t3code's breadcrumb off a section.

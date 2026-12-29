@@ -8,11 +8,12 @@ use std::collections::BTreeSet;
 
 use agentz_protocol::agents::AgentId;
 use gpui::{AnyElement, Context, FontWeight, Hsla, relative};
-use ui::{ToggleButtonGroup, ToggleButtonGroupStyle, ToggleButtonSimple, prelude::*};
+use ui::{ToggleButtonSimple, prelude::*};
 
 use super::StatsView;
 use super::filters::{StatsBreakdown, StatsMetric};
 use super::format::{self, Names};
+use crate::controls::choice_switch;
 use crate::machines::MachineId;
 use crate::settings_page::{
     SETTINGS_CORNER_RADIUS, render_row_description, render_row_title, render_section_title,
@@ -23,6 +24,8 @@ use crate::usage_stats::{AccountKey, Figures, MergedStats, ModelKey, ProjectKey,
 /// A row of the breakdown, and what its dialog shows.
 #[derive(Clone)]
 pub(super) struct Line {
+    /// Tells it from every other row of its breakdown: names repeat ("Removed account").
+    pub key: String,
     pub name: SharedString,
     pub icon: Option<Icon>,
     /// What it is, beside its share in its dialog: a model's or account's agent, "Machine".
@@ -50,7 +53,7 @@ pub(super) fn lines(
     names: &Names,
     cx: &App,
 ) -> Vec<Line> {
-    let accent = cx.theme().colors().text_accent;
+    let accent = cx.theme().colors().border_focused;
     let plain = |name: SharedString, icon: Option<IconName>, kind: &str| Look {
         name,
         icon: icon.map(Icon::new),
@@ -91,7 +94,7 @@ pub(super) fn lines(
                 ),
             ),
             AccountKey::Removed { agent, .. } => of_agent(agent, Some("Removed account".into())),
-            AccountKey::ThreadTitles(agent) => of_agent(agent, Some("Thread titles".into())),
+            AccountKey::ThreadTitles(agent) => of_agent(agent, Some("Titles and dictation".into())),
             AccountKey::External(agent) => of_agent(agent, Some("Outside agentZ".into())),
         }),
         StatsBreakdown::Machine => split(&merged.machines, |row| {
@@ -107,7 +110,7 @@ pub(super) fn lines(
                 ProjectKey::Gone { .. } => ("Removed project".into(), IconName::Folder),
                 ProjectKey::Chats => ("Chats".into(), IconName::Chat),
                 ProjectKey::Workspaces => ("Workspaces".into(), IconName::Screen),
-                ProjectKey::ThreadTitles => ("Thread titles".into(), IconName::Hash),
+                ProjectKey::ThreadTitles => ("Titles and dictation".into(), IconName::Hash),
                 ProjectKey::NotInProject => ("Not in a project".into(), IconName::Folder),
             };
             plain(name, Some(icon), "Project")
@@ -122,12 +125,13 @@ pub(super) fn lines(
     }
 }
 
-fn split<K>(rows: &[Row<K>], look: impl Fn(&Row<K>) -> Look) -> Vec<Line> {
+fn split<K: std::fmt::Debug>(rows: &[Row<K>], look: impl Fn(&Row<K>) -> Look) -> Vec<Line> {
     rows.iter()
         .filter(|row| !row.figures.agentz.is_empty() || row.figures.agentz.tokens.total() > 0)
         .map(|row| {
             let look = look(row);
             Line {
+                key: format!("{:?}", row.key),
                 name: look.name,
                 icon: look.icon,
                 kind: look.kind,
@@ -165,21 +169,18 @@ pub(super) fn render_breakdown(
     merged: &MergedStats,
     metric: StatsMetric,
     empty: Option<String>,
+    // On a phone the name, Cost and Tokens fit; the dialog has the rest.
+    is_phone: bool,
     cx: &mut Context<StatsView>,
 ) -> AnyElement {
     let colors = cx.theme().colors().clone();
-    let switch = ToggleButtonGroup::single_row(
+    let switch = choice_switch(
         "stats-breakdown-switch",
         StatsBreakdown::ALL.map(|breakdown| {
             ToggleButtonSimple::new(breakdown.label(), move |_, _, cx| {
                 StatsView::update_filters(|filters| filters.breakdown = breakdown, cx)
             })
         }),
-    )
-    .style(ToggleButtonGroupStyle::Outlined)
-    .label_size(LabelSize::Small)
-    .auto_width()
-    .selected_index(
         StatsBreakdown::ALL
             .iter()
             .position(|each| *each == breakdown)
@@ -200,16 +201,29 @@ pub(super) fn render_breakdown(
             .weight(FontWeight::SEMIBOLD)
             .color(Color::Muted)
     };
+    // A phone's columns are as wide as their figures, for the names to have the rest.
+    let (cost_width, tokens_width) = if is_phone { (76., 60.) } else { (98., 88.) };
     let head = h_flex()
         .h(px(38.))
         .px(CARD_INSET)
         .border_b_1()
         .border_color(colors.border)
-        .child(div().w(px(32.)).flex_none().child(column("#")))
+        .when(!is_phone, |head| {
+            head.child(div().w(px(32.)).flex_none().child(column("#")))
+        })
         .child(div().flex_1().child(column(breakdown.label())))
-        .child(div().w(px(176.)).flex_none().child(column("Share")))
+        .when(!is_phone, |head| {
+            head.child(div().w(px(176.)).flex_none().child(column("Share")))
+        })
         .children(
-            [(98., "Cost"), (88., "Tokens"), (82., "Cache hit")].map(|(width, label)| {
+            [
+                (cost_width, "Cost"),
+                (tokens_width, "Tokens"),
+                (82., "Cache hit"),
+            ]
+            .into_iter()
+            .take(if is_phone { 2 } else { 3 })
+            .map(|(width, label)| {
                 div()
                     .w(px(width))
                     .flex_none()
@@ -240,13 +254,15 @@ pub(super) fn render_breakdown(
                     view.open_details(opened.clone(), window, cx)
                 }),
             )
-            .child(
-                div().w(px(32.)).flex_none().child(
-                    Label::new((index + 1).to_string())
-                        .size(LabelSize::Small)
-                        .color(Color::Muted),
-                ),
-            )
+            .when(!is_phone, |row| {
+                row.child(
+                    div().w(px(32.)).flex_none().child(
+                        Label::new((index + 1).to_string())
+                            .size(LabelSize::Small)
+                            .color(Color::Muted),
+                    ),
+                )
+            })
             .child(
                 h_flex()
                     .flex_1()
@@ -258,17 +274,25 @@ pub(super) fn render_breakdown(
                             .clone()
                             .map(|icon| icon.size(IconSize::Small).color(Color::Muted)),
                     )
-                    .child(div().min_w_0().child(crate::privacy::blur_if_email(
-                        format!("stats-row-{index}-{}", line.name),
-                        &line.name,
-                        render_row_title(line.name.clone()).truncate(),
-                        cx,
-                    )))
+                    .child(
+                        div()
+                            .debug_selector(move || format!("stats-row-{index}-name"))
+                            .min_w_0()
+                            .child(crate::privacy::blur_if_email(
+                                format!("stats-row-{index}-{}", line.name),
+                                &line.name,
+                                render_row_title(line.name.clone()).truncate(),
+                                cx,
+                            )),
+                    )
                     .when(
-                        matches!(
-                            breakdown,
-                            StatsBreakdown::Model | StatsBreakdown::Agent | StatsBreakdown::Machine
-                        ),
+                        !is_phone
+                            && matches!(
+                                breakdown,
+                                StatsBreakdown::Model
+                                    | StatsBreakdown::Agent
+                                    | StatsBreakdown::Machine
+                            ),
                         |name| {
                             name.child(
                                 div().flex_none().child(
@@ -279,68 +303,75 @@ pub(super) fn render_breakdown(
                         },
                     ),
             )
-            .child(
-                h_flex()
-                    .w(px(176.))
-                    .flex_none()
-                    .pr_4()
-                    .gap_2p5()
-                    .child(
-                        div()
-                            .flex_1()
-                            .h(px(6.))
-                            .rounded_full()
-                            // The meters' track, as the thread panel's.
-                            .bg(colors.element_background)
-                            .overflow_hidden()
-                            .when(value > 0., |track| {
-                                track.child(
-                                    div()
-                                        .h_full()
-                                        .w(relative(bar_width))
-                                        .rounded_full()
-                                        .bg(line.color),
-                                )
-                            }),
-                    )
-                    .child(
-                        div().w(px(38.)).flex_none().flex().justify_end().child(
-                            Label::new(if value > 0. {
-                                format::percent(share)
-                            } else {
-                                "—".to_string()
-                            })
-                            .size(LabelSize::Small)
-                            .color(Color::Muted),
+            .when(!is_phone, |row| {
+                row.child(
+                    h_flex()
+                        .w(px(176.))
+                        .flex_none()
+                        .pr_4()
+                        .gap_2p5()
+                        .child(
+                            div()
+                                .flex_1()
+                                .h(px(6.))
+                                .rounded_full()
+                                // The meters' track, as the thread panel's.
+                                .bg(colors.element_background)
+                                .overflow_hidden()
+                                .when(value > 0., |track| {
+                                    track.child(
+                                        div()
+                                            .h_full()
+                                            .w(relative(bar_width))
+                                            .rounded_full()
+                                            .bg(line.color),
+                                    )
+                                }),
+                        )
+                        .child(
+                            div().w(px(38.)).flex_none().flex().justify_end().child(
+                                Label::new(if value > 0. {
+                                    format::percent(share)
+                                } else {
+                                    "—".to_string()
+                                })
+                                .size(LabelSize::Small)
+                                .color(Color::Muted),
+                            ),
                         ),
-                    ),
-            )
+                )
+            })
             .child(if unpriced {
-                cell(98., "Unpriced".into(), Color::Warning, true)
+                cell(cost_width, "Unpriced".into(), Color::Warning, true)
             } else {
                 cell(
-                    98.,
+                    cost_width,
                     format::money(line.figures.cost_usd).into(),
                     Color::Default,
                     true,
                 )
             })
-            .child(cell(
-                88.,
-                format::tokens(line.figures.tokens.total()).into(),
-                Color::Muted,
-                false,
-            ))
-            .child(cell(
-                82.,
-                hit_rate.map_or("—".to_string(), format::percent).into(),
-                if hit_rate.is_some() {
-                    Color::Success
-                } else {
-                    Color::Muted
-                },
-                hit_rate.is_some(),
-            ))
+            .child(
+                cell(
+                    tokens_width,
+                    format::tokens(line.figures.tokens.total()).into(),
+                    Color::Muted,
+                    false,
+                )
+                .debug_selector(move || format!("stats-row-{index}-tokens")),
+            )
+            .when(!is_phone, |row| {
+                row.child(cell(
+                    82.,
+                    hit_rate.map_or("—".to_string(), format::percent).into(),
+                    if hit_rate.is_some() {
+                        Color::Success
+                    } else {
+                        Color::Muted
+                    },
+                    hit_rate.is_some(),
+                ))
+            })
     });
     v_flex()
         .debug_selector(|| "stats-breakdown".into())
@@ -355,13 +386,21 @@ pub(super) fn render_breakdown(
             h_flex()
                 .px(CARD_INSET)
                 .py(px(10.))
+                // The switch goes under the title where they don't fit side by side, and
+                // scrolls where even it is too wide.
+                .flex_wrap()
+                .gap_2()
                 .border_b_1()
                 .border_color(colors.border)
                 .child(render_section_title("Breakdown"))
                 .child(div().flex_1())
                 .child(
                     div()
+                        .id("stats-breakdown-switch-scroll")
                         .debug_selector(|| "stats-breakdown-switch".into())
+                        .min_w_0()
+                        .max_w_full()
+                        .overflow_x_scroll()
                         .child(switch),
                 ),
         )

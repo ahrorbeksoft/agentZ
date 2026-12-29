@@ -33,7 +33,7 @@ impl Identity {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 let pkcs8 = Ed25519KeyPair::generate_pkcs8(&ring::rand::SystemRandom::new())
                     .map_err(|_| anyhow!("making the server's key"))?;
-                create_private(&path, pkcs8.as_ref())?;
+                super::write_private(&path, pkcs8.as_ref())?;
                 pkcs8.as_ref().to_vec()
             }
             Err(error) => {
@@ -71,28 +71,7 @@ fn key_path(folder: &Path) -> PathBuf {
 
 /// The SHA-256 of a certificate, in hex, as apps pin it.
 fn fingerprint(certificate: &[u8]) -> String {
-    Sha256::digest(certificate)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
-}
-
-/// Makes a file only the user can read; it must not exist yet.
-fn create_private(path: &Path, bytes: &[u8]) -> Result<()> {
-    use std::io::Write as _;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .with_context(|| format!("creating {}", parent.display()))?;
-    }
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options
-        .open(path)
-        .with_context(|| format!("creating {}", path.display()))?;
-    file.write_all(bytes)
-        .with_context(|| format!("writing {}", path.display()))
+    agentz_protocol::attachments::content_hash(certificate)
 }
 
 /// An X.509 v3 certificate for the key, signed by itself, named "agentZ", valid from 2025 to

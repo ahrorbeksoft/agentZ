@@ -8,12 +8,13 @@ use std::ops::Range;
 use agentz_protocol::diff::FileChanges;
 use gpui::{
     AnyElement, Context, FontId, HighlightStyle, Hsla, MouseButton, Pixels, ScrollStrategy, Size,
-    StyledText, Window, combine_highlights, container_query, point, uniform_list,
+    StyledText, TouchPhase, Window, combine_highlights, container_query, point, uniform_list,
 };
 use ui::{WithScrollbar as _, prelude::*};
 
 use super::FileViewer;
 use super::text::{CharWidths, FileText, Rows, TAB};
+use crate::touch_pan::long_press_layer;
 
 /// The numbers' column, wider for a file of many lines.
 const GUTTER_WIDTH: Pixels = px(46.);
@@ -138,9 +139,10 @@ impl FileViewer {
 
     fn render_rows(&self, cx: &mut Context<Self>) -> AnyElement {
         let count = self.layout.as_ref().map_or(0, |layout| layout.rows.len());
-        let render = cx.processor(move |this, range: Range<usize>, _, cx| {
+        let render = cx.processor(move |this, range: Range<usize>, window, cx| {
+            let is_touch = crate::responsive::is_touch_layout(window);
             range
-                .filter_map(|index| this.render_row(index, cx))
+                .filter_map(|index| this.render_row(index, is_touch, cx))
                 .collect::<Vec<_>>()
         });
         uniform_list("file-viewer-lines", count, render)
@@ -150,7 +152,12 @@ impl FileViewer {
             .into_any_element()
     }
 
-    fn render_row(&self, index: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_row(
+        &self,
+        index: usize,
+        is_touch: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let layout = self.layout.as_ref()?;
         let row = layout.rows.get(index)?;
         let line = row.line as usize;
@@ -209,6 +216,29 @@ impl FileViewer {
                         this.start_selection(line, event.modifiers.shift, cx);
                     }),
                 )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.open_line_menu(line, event.position, false, window, cx);
+                    }),
+                )
+                .when(is_touch, |row| {
+                    let viewer = cx.weak_entity();
+                    row.child(long_press_layer(move |event, _, window, cx| {
+                        if event.phase != TouchPhase::Started || window.default_prevented() {
+                            return;
+                        }
+                        // Taken, it neither scrolls nor ends as a click.
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        viewer
+                            .update(cx, |this, cx| {
+                                this.open_line_menu(line, event.start_position, true, window, cx)
+                            })
+                            .ok();
+                    }))
+                })
                 .on_mouse_move(
                     cx.listener(move |this, event: &gpui::MouseMoveEvent, _, cx| {
                         if event.pressed_button == Some(MouseButton::Left) {

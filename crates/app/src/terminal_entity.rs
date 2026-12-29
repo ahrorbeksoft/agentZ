@@ -10,7 +10,10 @@ use agentz_protocol::terminal::{
 use agentz_protocol::{Request, Response};
 use anyhow::{Result, anyhow};
 use collections::{HashMap, HashSet};
-use gpui::{App, AppContext as _, ClipboardItem, Context, Entity, EntityId, SharedString, Task};
+#[cfg(not(target_family = "wasm"))]
+use gpui::ClipboardItem;
+use gpui::{App, AppContext as _, Context, Entity, EntityId, SharedString, Subscription, Task};
+use theme::GlobalTheme;
 
 use crate::server_client::ServerClient;
 use crate::terminal_element::terminal_palette;
@@ -50,7 +53,11 @@ pub struct Terminal {
     is_paused: bool,
     /// Kept to unsubscribe on drop, when there's no context to look it up.
     server: Option<agentz_client::Connection>,
+    /// The theme's colors as last sent, which the server answers a program's questions with.
+    palette: Option<Vec<[u8; 3]>>,
     _subscribe: Task<()>,
+    _restart: Task<()>,
+    _theme: Subscription,
 }
 
 impl Drop for Terminal {
@@ -83,7 +90,10 @@ impl Terminal {
                 hidden_views: HashSet::default(),
                 is_paused: false,
                 server: None,
+                palette: None,
                 _subscribe: Task::ready(()),
+                _restart: Task::ready(()),
+                _theme: cx.observe_global::<GlobalTheme>(Self::theme_changed),
             };
             let weak = cx.weak_entity();
             client.update(cx, |client, _| client.register_terminal(key, weak));
@@ -136,8 +146,7 @@ impl Terminal {
                     }
                     this.frame = Some(Rc::new(frame));
                     this.error = None;
-                    let palette = terminal_palette(cx);
-                    this.input(TerminalInput::Palette(palette), cx);
+                    this.send_palette(terminal_palette(cx), cx);
                     cx.notify();
                 }
                 Ok(response) => this.fail(format!("unexpected response: {response:?}"), cx),
@@ -145,6 +154,24 @@ impl Terminal {
             })
             .ok();
         });
+    }
+
+    fn send_palette(&mut self, palette: Vec<[u8; 3]>, cx: &mut Context<Self>) {
+        self.palette = Some(palette.clone());
+        self.input(TerminalInput::Palette(palette), cx);
+    }
+
+    /// A program that asks for the background later should hear the one it's drawn on now. The
+    /// theme is set anew on every change of a setting, mostly to the same colors.
+    fn theme_changed(&mut self, cx: &mut Context<Self>) {
+        // A subscription sends the palette with its answer.
+        if self.frame.is_none() || self.is_paused || self.queued_frames.is_some() {
+            return;
+        }
+        let palette = terminal_palette(cx);
+        if self.palette.as_ref() != Some(&palette) {
+            self.send_palette(palette, cx);
+        }
     }
 
     pub(crate) fn apply_frame(&mut self, frame: TerminalFrame, cx: &mut Context<Self>) {
@@ -340,6 +367,15 @@ impl Terminal {
             .client
             .read(cx)
             .request(Request::TerminalSelectionText(self.key.clone()));
+        // Safari takes a copy only as its key is handled, before the server's answer.
+        #[cfg(target_family = "wasm")]
+        gpui_web::write_text_when_ready(async move {
+            match response.await? {
+                Response::Message(text) => Ok(text),
+                response => Err(anyhow!("expected the selection's text, got {response:?}")),
+            }
+        });
+        #[cfg(not(target_family = "wasm"))]
         cx.spawn(async move |_, cx| match response.await {
             Ok(Response::Message(text)) if !text.is_empty() => {
                 cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(text)));
@@ -388,8 +424,23 @@ impl Terminal {
     /// Runs the terminal's program again, in place of the one that ran.
     pub fn restart(&mut self, cx: &mut Context<Self>) {
         self.size = None;
-        self.client
+        let response = self
+            .client
             .read(cx)
-            .send(Request::RestartTerminal(self.key.clone()), cx);
+            .request(Request::RestartTerminal(self.key.clone()));
+        self._restart = cx.spawn(async move |this, cx| {
+            let response = response.await;
+            this.update(cx, |this, cx| match response {
+                Ok(_) => {
+                    // The server doesn't stream a terminal that couldn't start to the client
+                    // that asked for it.
+                    if !this.is_paused && (this.error.is_some() || this.frame.is_none()) {
+                        this.subscribe(cx);
+                    }
+                }
+                Err(error) => this.fail(format!("{error:#}"), cx),
+            })
+            .ok();
+        });
     }
 }

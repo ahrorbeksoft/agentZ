@@ -1,18 +1,20 @@
 //! Tests of panels resized where room is short (`design/panels`, topics 3 to 5): an edge moves
 //! only its own panel and keeps only what shows, full screen can be left again, the window's
-//! own frame counts, and a tab bar keeps its selected tab whole.
+//! own frame counts, a tab bar keeps its selected tab whole, and groups above one another keep
+//! a height to work in.
 
 use gpui::{Decorations, Modifiers, MouseButton, TestAppContext, Tiling, VisualTestContext, point};
 use projects::{ProjectsSnapshot, ThreadId};
 
 use super::modal_tests::demo_project;
-use super::panel_tests::{drag, open_beside, open_shell, width};
+use super::panel_tests::{double_click, drag, open_beside, open_shell, width};
 use super::terminal_tests::{list, terminal};
 use super::*;
 use crate::ToggleDiff;
 use crate::app_settings::PanelWidths;
 use crate::panel_layouts::{DEFAULT_SIDEBAR_WIDTH, ThreadPanel};
 use crate::tabbed_panel::PanelTab;
+use crate::tabbed_panel::layout::Direction;
 
 fn resize(width: f32, cx: &mut VisualTestContext) {
     cx.simulate_resize(gpui::size(px(width), px(800.)));
@@ -290,7 +292,7 @@ fn a_tab_dropped_in_a_scrolled_bar_goes_where_it_was_aimed(cx: &mut TestAppConte
     });
     cx.run_until_parked();
     shell.update(cx, |shell, cx| {
-        shell.split_panel_tab(1, 3, crate::tabbed_panel::layout::Direction::Horizontal, cx)
+        shell.split_panel_tab(1, 3, Direction::Horizontal, cx)
     });
     cx.run_until_parked();
     shell.update(cx, |shell, cx| shell.select_panel_tab(1, 2, cx));
@@ -318,5 +320,57 @@ fn a_tab_dropped_in_a_scrolled_bar_goes_where_it_was_aimed(cx: &mut TestAppConte
             PanelTab::thread(key(7)),
             terminal(5, 1),
         ]
+    );
+}
+
+/// Groups above one another share the height evenly after a double-click on the divider they
+/// were dragged by, and each keeps enough for its composer, however far that's dragged.
+#[gpui::test]
+fn groups_above_one_another_keep_a_height(cx: &mut TestAppContext) {
+    let (shell, cx) = open_shell(cx);
+    open_beside(&shell, 5, cx);
+    cx.dispatch_action(ToggleDiff);
+    open_tab(&shell, 6, cx);
+    list(5, &[(1, None)], cx);
+    shell.update(cx, |shell, cx| shell.open_terminal(key(5), Some(1), cx));
+    cx.simulate_resize(gpui::size(px(1440.), px(1400.)));
+    for index in [2, 1] {
+        shell.update(cx, |shell, cx| {
+            shell.split_panel_tab(1, index, Direction::Vertical, cx)
+        });
+        cx.run_until_parked();
+    }
+    let heights = |cx: &mut VisualTestContext| {
+        ["panel-group-1", "panel-group-3", "panel-group-2"]
+            .map(|group| bounds(group, cx).size.height)
+    };
+    let drag_up = |by: f32, cx: &mut VisualTestContext| {
+        let from = bounds("panel-divider-0", cx).center();
+        let to = from - point(px(0.), px(by));
+        let none = Modifiers::none();
+        cx.simulate_mouse_down(from, MouseButton::Left, none);
+        cx.simulate_mouse_move(from - point(px(0.), px(4.)), MouseButton::Left, none);
+        cx.simulate_mouse_move(to, MouseButton::Left, none);
+        cx.simulate_mouse_move(to, MouseButton::Left, none);
+        cx.simulate_mouse_up(to, MouseButton::Left, none);
+        cx.run_until_parked();
+    };
+    drag_up(100., cx);
+    let [first, second, _] = heights(cx);
+    assert!(second - first > px(150.), "{first:?} over {second:?}");
+    double_click("panel-divider-0", cx);
+    let [first, second, _] = heights(cx);
+    assert!(
+        (second - first).abs() <= px(1.),
+        "{first:?} over {second:?}"
+    );
+
+    cx.simulate_resize(gpui::size(px(1440.), px(700.)));
+    cx.run_until_parked();
+    drag_up(300., cx);
+    let heights = heights(cx);
+    assert!(
+        heights.iter().all(|height| *height > px(190.)),
+        "{heights:?}"
     );
 }

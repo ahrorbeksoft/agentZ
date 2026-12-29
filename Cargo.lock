@@ -173,6 +173,7 @@ dependencies = [
  "image",
  "libc",
  "log",
+ "memchr",
  "projects",
  "regex",
  "registry",
@@ -208,9 +209,9 @@ dependencies = [
  "projects",
  "registry",
  "rustls",
+ "semver",
  "serde",
  "serde_json",
- "sha2 0.10.9",
  "socket2",
  "tempfile",
  "tokio",
@@ -232,6 +233,7 @@ dependencies = [
  "collections",
  "flate2",
  "gpui_shared_string",
+ "imara-diff",
  "libc",
  "log",
  "percent-encoding",
@@ -4046,6 +4048,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65b27460c2c92b037f3f94c538ed9a3342f3fdf923606781629ccb35f82d042a"
 
 [[package]]
+name = "imara-diff"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2f01d462f766df78ab820dd06f5eb700233c51f0f4c2e846520eaf4ba6aa5c5c"
+dependencies = [
+ "hashbrown 0.15.5",
+ "memchr",
+]
+
+[[package]]
 name = "imgref"
 version = "1.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4797,6 +4809,7 @@ dependencies = [
  "assets",
  "gpui",
  "js-sys",
+ "log",
  "mermaid_render",
  "mermaid_svg",
  "serde_json",
@@ -6606,8 +6619,10 @@ dependencies = [
  "log",
  "serde",
  "serde_json",
+ "serde_path_to_error",
  "tempfile",
  "util",
+ "uuid",
  "web-time",
 ]
 

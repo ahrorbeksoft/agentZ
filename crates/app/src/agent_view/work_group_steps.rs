@@ -8,12 +8,12 @@ use std::rc::Rc;
 use agentz_protocol::thread::Entry;
 use collections::HashMap;
 use gpui::{
-    AnyElement, App, Bounds, Context, ElementId, Pixels, ScrollHandle, WeakEntity, Window, canvas,
+    AnyElement, App, Bounds, Context, ElementId, Pixels, ScrollHandle, Window, canvas,
     fill, linear_color_stop, linear_gradient, point, size,
 };
 use ui::{ScrollAxes, Scrollbars, WithScrollbar as _, prelude::*};
-use util::ResultExt as _;
 
+use super::entries::remeasure_after_layout;
 use super::tool_call::tool_call_motion_key;
 use super::{AgentView, Row};
 use crate::fixed_rows::known_row;
@@ -137,7 +137,7 @@ impl AgentView {
                     // What's above it stays where it is; the run is drawn again with it.
                     move |height, cx| {
                         heights.borrow_mut().insert(index, height);
-                        remeasure_run(resized, start, cx);
+                        remeasure_after_layout(resized, start, cx);
                     },
                 )
                 .into_any_element()
@@ -158,7 +158,7 @@ impl AgentView {
                     return;
                 }
                 // A new row drawn at another height than it was taken for changes the spacer.
-                remeasure_run(view.clone(), start, cx);
+                remeasure_after_layout(view.clone(), start, cx);
             })
             .id(("work-group-steps", start))
             .debug_selector(move || format!("work-group-steps-{start}"))
@@ -265,17 +265,6 @@ impl AgentView {
             _ => false,
         }
     }
-}
-
-/// Draws the run's row again. The list is laying its rows out, so it's after that.
-fn remeasure_run(view: WeakEntity<AgentView>, start: usize, cx: &mut App) {
-    cx.defer(move |cx| {
-        view.update(cx, |view, cx| {
-            view.remeasure_entry(start);
-            cx.notify();
-        })
-        .log_err();
-    });
 }
 
 /// The `entries`' rows as last drawn closed, or a closed row's usual height for one not

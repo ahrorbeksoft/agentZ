@@ -88,6 +88,11 @@ pub fn remove(key: &str) -> Result<()> {
     DATA.with_borrow_mut(|data| data.remove(key))
 }
 
+/// The keys kept.
+pub fn keys() -> Result<Vec<String>> {
+    DATA.with_borrow(|data| data.keys())
+}
+
 /// Signing in without Remember me: nothing written from now on outlives the tab.
 pub fn keep_in_memory() -> Result<()> {
     DATA.with_borrow_mut(|data| data.keep_in_memory())
@@ -143,14 +148,9 @@ fn save_tokens(tokens: &BTreeMap<String, DeviceToken>) -> Result<()> {
     set(TOKENS_KEY, &serde_json::to_string(tokens)?)
 }
 
-/// All tokens kept by this browser, keyed by machine address.
-pub fn all_tokens() -> Result<BTreeMap<String, DeviceToken>> {
-    tokens()
-}
-
-/// Replaces all kept tokens (used by cloud vault sync).
-pub fn replace_tokens(next: &BTreeMap<String, DeviceToken>) -> Result<()> {
-    save_tokens(next)
+/// Drops every token, as the account whose machines they're for signs out.
+pub fn forget_all_tokens() -> Result<()> {
+    save_tokens(&BTreeMap::new())
 }
 
 /// The token the machine at `address` gave this browser.

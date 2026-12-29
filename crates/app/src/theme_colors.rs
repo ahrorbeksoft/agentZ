@@ -1,105 +1,75 @@
-//! The colors agentZ draws over a theme's own (`design/t3-colors`): t3code's quiet fills on Zed
-//! themes, the action color Send, switches, checkboxes and sliders are filled with, the
-//! composer's outline and highlight, the ring keyboard focus draws, and the colors of added,
-//! deleted and modified changes (t3code's #25251, "color where it means something").
+//! The surfaces and accents Settings › Appearance offers (`design/app-redesign` topic 2,
+//! `design/december-29` topics 4 and 5), and the colors agentZ draws over a theme's own: a main
+//! button's and a deleting one's fill, what switches, checkboxes and sliders are filled with, the
+//! edge of a control that's off, the composer's outline and highlight, the ring
+//! keyboard focus draws, and the colors of added, deleted and modified changes (t3code's #25251,
+//! "color where it means something").
 //!
-//! Zed themes are made for an editor, and their element colors step far from their surfaces (a
-//! selected row #43454a on #191a1c), so in agentZ's window they read as heavy blocks. t3code
-//! draws rows, your message and lines as its text at a few percent over whatever is under them,
-//! and every Zed theme gets the same here. t3code's own palettes (`assets/themes/t3code`) keep
-//! their colors, which were made that way.
+//! Every word has to read on what's behind it, in every surface with every accent
+//! (`contrast.rs`; `tests.rs` checks them all, so a surface that doesn't read can't be added).
 
-use std::collections::HashMap;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
-use gpui::{App, BoxShadow, Global, Hsla, Pixels, Rgba, point, px};
+use gpui::{App, BoxShadow, Global, Hsla, Pixels, point, px};
 use serde::{Deserialize, Serialize};
 use theme::{ActiveTheme as _, Appearance, Theme};
-use util::ResultExt as _;
 
-/// Default dark and light surfaces (`design/app-redesign` topic 2 B).
-pub const DEFAULT_CURATED_DARK_THEME: &str = "Neutral Dark";
-pub const DEFAULT_CURATED_LIGHT_THEME: &str = "Warm Paper";
+mod contrast;
+#[cfg(test)]
+mod tests;
 
-pub const CURATED_DARK_THEMES: &[&str] = &[
+use contrast::{MARKS, Toward, WORDS, contrast, mix, until_it_reads};
+
+/// The surfaces to pick from, in the order Settings shows them; the first of each is what the app
+/// starts with. Their colors are in `assets/themes/curated/agentz.json`.
+pub const DARK_SURFACES: &[&str] = &[
     "Neutral Dark",
     "Warm Studio",
     "Midnight Slate",
     "Pure Black",
+    "One Dark",
+    "JetBrains Dark",
+    "Ocean",
+    "Grove",
+    "Iris",
+    "Ember",
+    "JetBrains Islands",
+    "Claude Onyx",
+    "T3 Code",
+    "Claude Warm",
+];
+pub const LIGHT_SURFACES: &[&str] = &[
+    "Warm Paper",
+    "Clean Light",
+    "Ocean Light",
+    "Grove Light",
+    "Iris Light",
+    "One Light",
 ];
 
-pub const CURATED_LIGHT_THEMES: &[&str] = &["Warm Paper", "Clean Light"];
-
-/// Preview swatches for each curated surface card in Settings › Appearance.
-#[derive(Clone, Copy, Debug)]
-pub struct SurfaceSwatch {
-    pub name: &'static str,
-    pub appearance: Appearance,
-    pub sidebar: &'static str,
-    pub canvas: &'static str,
-    pub card: &'static str,
-    pub text: &'static str,
+pub fn surfaces(appearance: Appearance) -> &'static [&'static str] {
+    match appearance {
+        Appearance::Dark => DARK_SURFACES,
+        Appearance::Light => LIGHT_SURFACES,
+    }
 }
 
-pub const CURATED_SURFACES: &[SurfaceSwatch] = &[
-    SurfaceSwatch {
-        name: "Neutral Dark",
-        appearance: Appearance::Dark,
-        sidebar: "#131417",
-        canvas: "#191b1f",
-        card: "#232730",
-        text: "#f1f3f7",
-    },
-    SurfaceSwatch {
-        name: "Warm Studio",
-        appearance: Appearance::Dark,
-        sidebar: "#1c1b18",
-        canvas: "#24231f",
-        card: "#2f2d27",
-        text: "#f0eee8",
-    },
-    SurfaceSwatch {
-        name: "Midnight Slate",
-        appearance: Appearance::Dark,
-        sidebar: "#14161b",
-        canvas: "#1a1d24",
-        card: "#232834",
-        text: "#eef1f8",
-    },
-    SurfaceSwatch {
-        name: "Pure Black",
-        appearance: Appearance::Dark,
-        sidebar: "#000000",
-        canvas: "#0a0a0b",
-        card: "#151518",
-        text: "#f5f5f7",
-    },
-    SurfaceSwatch {
-        name: "Warm Paper",
-        appearance: Appearance::Light,
-        sidebar: "#f1efe9",
-        canvas: "#f9f8f5",
-        card: "#ffffff",
-        text: "#1c1b18",
-    },
-    SurfaceSwatch {
-        name: "Clean Light",
-        appearance: Appearance::Light,
-        sidebar: "#f4f5f7",
-        canvas: "#ffffff",
-        card: "#f8f9fb",
-        text: "#111827",
-    },
-];
-
-pub fn is_curated_theme(name: &str) -> bool {
-    CURATED_DARK_THEMES.contains(&name) || CURATED_LIGHT_THEMES.contains(&name)
+/// The surface `name` names, or the one the app starts with where it names none, as a theme
+/// settings kept from before they had only these.
+pub fn surface_or_default(name: &str, appearance: Appearance) -> &'static str {
+    let surfaces = surfaces(appearance);
+    surfaces
+        .iter()
+        .find(|surface| **surface == name)
+        .unwrap_or(&surfaces[0])
 }
 
-/// Independent accent color paired with any curated surface (`design/app-redesign` topic 2 B).
+/// The accent, picked apart from the surface (`design/app-redesign` topic 2 B).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AccentColor {
+    /// The one that comes with the surface.
+    Theme,
     #[default]
     Blue,
     Terracotta,
@@ -109,7 +79,8 @@ pub enum AccentColor {
 }
 
 impl AccentColor {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
+        Self::Theme,
         Self::Blue,
         Self::Terracotta,
         Self::Emerald,
@@ -119,6 +90,7 @@ impl AccentColor {
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::Theme => "Theme's own",
             Self::Blue => "Blue",
             Self::Terracotta => "Terracotta",
             Self::Emerald => "Emerald",
@@ -127,33 +99,71 @@ impl AccentColor {
         }
     }
 
-    /// Swatch dot color in Settings › Appearance.
-    pub fn swatch(self, appearance: Appearance) -> Hsla {
-        self.accent_hsla(appearance)
-    }
-
-    pub fn accent_hsla(self, appearance: Appearance) -> Hsla {
-        let hex = match (self, appearance) {
-            (Self::Blue, Appearance::Dark) => "#4f86f7",
-            (Self::Blue, Appearance::Light) => "#3b73f5",
-            (Self::Terracotta, Appearance::Dark) => "#d97757",
-            (Self::Terracotta, Appearance::Light) => "#c96442",
-            (Self::Emerald, Appearance::Dark) => "#4fb881",
-            (Self::Emerald, Appearance::Light) => "#1d8a55",
-            (Self::Violet, Appearance::Dark) => "#9b7cf6",
-            (Self::Violet, Appearance::Light) => "#7c5ce0",
-            (Self::Monochrome, Appearance::Dark) => "#e5e7eb",
-            (Self::Monochrome, Appearance::Light) => "#1c1b18",
+    /// This accent on `surface`, a theme as it's bundled: the one on the screen has the picked
+    /// accent in place of its own.
+    pub fn on(self, surface: &Theme) -> Hsla {
+        let (dark, light) = match self {
+            Self::Theme => return surface.colors().border_focused,
+            Self::Blue => (0x4f86f7, 0x3b73f5),
+            Self::Terracotta => (0xd97757, 0xc96442),
+            Self::Emerald => (0x4fb881, 0x1d8a55),
+            Self::Violet => (0x9b7cf6, 0x7c5ce0),
+            Self::Monochrome => (0xe5e7eb, 0x1c1b18),
         };
-        parse_hex(hex)
+        gpui::rgb(match surface.appearance {
+            Appearance::Dark => dark,
+            Appearance::Light => light,
+        })
+        .into()
     }
 }
 
-pub fn parse_hex(hex: &str) -> Hsla {
-    Rgba::try_from(hex)
-        .log_err()
-        .map(Hsla::from)
-        .unwrap_or_else(gpui::white)
+/// What words lie on: the sidebar, the thread, a menu or dialog, then a gray button (or your
+/// message on a light surface) in the thread and the open card. What isn't a word is on the
+/// first three.
+fn grounds(theme: &Theme) -> [Hsla; 5] {
+    let colors = theme.colors();
+    let [sidebar, thread, raised] = plain_grounds(theme);
+    [
+        sidebar,
+        thread,
+        raised,
+        thread.blend(colors.element_background),
+        sidebar.blend(colors.ghost_element_selected),
+    ]
+}
+
+fn plain_grounds(theme: &Theme) -> [Hsla; 3] {
+    let colors = theme.colors();
+    [
+        colors.panel_background,
+        colors.editor_background,
+        colors.elevated_surface_background,
+    ]
+}
+
+fn away_from_the_ground(theme: &Theme) -> Toward {
+    match theme.appearance {
+        Appearance::Dark => Toward::Lighter,
+        Appearance::Light => Toward::Darker,
+    }
+}
+
+/// `color` for words on `fill`, a see-through one that can lie anywhere: a gray tag.
+pub fn words_on(color: Hsla, fill: Hsla, cx: &App) -> Hsla {
+    let theme = cx.theme();
+    until_it_reads(
+        color,
+        grounds(theme).map(|ground| ground.blend(fill)),
+        WORDS,
+        away_from_the_ground(theme),
+    )
+}
+
+/// `color` for words that lie on a tint of it, `share` of it over the surface: a badge, the
+/// "Recommended" on an answer, a project's two letters.
+pub fn words_on_tint(color: Hsla, share: f32, cx: &App) -> Hsla {
+    words_on(color, color.opacity(share), cx)
 }
 
 /// The Usage and Stats sheets' cards' shadow (`design/usage-stats-2` topic 1 B); they're
@@ -176,115 +186,173 @@ pub fn soft_card_shadow(cx: &App) -> Vec<BoxShadow> {
     }
 }
 
-/// The text's share of a hovered row, your message and a line, as t3code's dark sidebar
-/// (`color-mix(… foreground 8%, transparent)`).
-const QUIET: f32 = 0.08;
-/// The text's share of a selected or pressed row, as t3code's active sidebar row.
-const QUIET_SELECTED: f32 = 0.11;
-
-/// The color of the one thing to press, and of its icon.
+/// A fill, what's drawn on it, and the fill as it's pointed at and pressed.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ActionColors {
     pub background: Hsla,
     pub hover: Hsla,
+    pub pressed: Hsla,
     pub foreground: Hsla,
 }
 
-/// What a t3code palette gives the colors agentZ draws over a theme's own.
-struct PaletteColors {
-    action: ActionColors,
-    composer_outline: Hsla,
-    composer_highlight: Option<Hsla>,
-}
-
-#[derive(Deserialize)]
-struct PaletteHex {
-    action: ActionHex,
-    composer_outline: String,
-    composer_highlight: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct ActionHex {
-    background: String,
-    hover: String,
-    foreground: String,
-}
-
-/// t3code's palettes' action colors (their `messageAction`) and composer frames
-/// (`ComposerSurface.tsx`), by theme name, written by `assets/themes/src/t3code.py` with the
-/// palettes.
-static T3CODE_PALETTES: LazyLock<HashMap<String, PaletteColors>> = LazyLock::new(|| {
-    let parse = |hex: &str| Rgba::try_from(hex).log_err().map(Hsla::from);
-    serde_json::from_str::<HashMap<String, PaletteHex>>(include_str!(
-        "theme_colors/t3code_colors.json"
-    ))
-    .log_err()
-    .unwrap_or_default()
-    .into_iter()
-    .filter_map(|(name, hex)| {
-        let colors = PaletteColors {
-            action: ActionColors {
-                background: parse(&hex.action.background)?,
-                hover: parse(&hex.action.hover)?,
-                foreground: parse(&hex.action.foreground)?,
-            },
-            composer_outline: parse(&hex.composer_outline)?,
-            composer_highlight: match &hex.composer_highlight {
-                Some(highlight) => Some(parse(highlight)?),
-                None => None,
-            },
+impl ActionColors {
+    /// `hover` and `pressed` move away from the words, so they only get easier to read.
+    fn new(background: Hsla, foreground: Hsla) -> Self {
+        let away = if foreground.l > 0.5 {
+            gpui::black()
+        } else {
+            gpui::white()
         };
-        Some((name, colors))
-    })
-    .collect()
-});
+        Self {
+            background,
+            hover: mix(away, background, 0.12),
+            pressed: mix(away, background, 0.2),
+            foreground,
+        }
+    }
 
-fn is_t3code_palette(theme: &Theme) -> bool {
-    T3CODE_PALETTES.contains_key(theme.name.as_ref())
+    /// The accent under words. A light surface has white ones, and the accent gets darker until
+    /// they read; a dark one has whichever of dark and white ones needs the smaller change.
+    fn main(theme: &Theme) -> Self {
+        let accent = picked_accent(theme);
+        let under_white = until_it_reads(accent, [gpui::white()], WORDS, Toward::Darker);
+        if theme.appearance == Appearance::Dark {
+            let under_dark = until_it_reads(accent, [dark_words()], WORDS, Toward::Lighter);
+            if under_dark.l - accent.l <= accent.l - under_white.l {
+                return Self::new(under_dark, dark_words());
+            }
+        }
+        Self::new(under_white, gpui::white())
+    }
+
+    /// The error color under white words on every surface, so it never looks like a main button
+    /// in a warm accent.
+    fn danger(theme: &Theme) -> Self {
+        let error = theme.status().error;
+        let background = if contrast(gpui::white(), error) >= WORDS {
+            error
+        } else {
+            // Some surfaces' red is a pale, very pure one, which glows once it's darker.
+            let calm = Hsla {
+                s: error.s.min(DANGER_SATURATION),
+                ..error
+            };
+            until_it_reads(calm, [gpui::white()], WORDS, Toward::Darker)
+        };
+        Self::new(background, gpui::white())
+    }
 }
 
-/// Send's colors: a t3code palette's action color, or a Zed theme's accent with white on it, as
-/// t3code's own, or black where white wouldn't read.
-pub fn action_colors(cx: &App) -> ActionColors {
-    let theme = cx.theme();
-    if let Some(palette) = T3CODE_PALETTES.get(theme.name.as_ref()) {
-        return palette.action;
-    }
-    let background = Hsla {
+/// How pure a deleting button's red may be, about what the first surfaces' are.
+const DANGER_SATURATION: f32 = 0.75;
+
+/// Words on a light fill of a dark surface.
+pub fn dark_words() -> Hsla {
+    gpui::rgb(0x16181d).into()
+}
+
+/// The accent as it's picked, for what fills or draws a line; `text_accent` is the one made for
+/// words.
+fn picked_accent(theme: &Theme) -> Hsla {
+    Hsla {
         a: 1.,
-        ..theme.colors().text_accent
+        ..theme.colors().border_focused
+    }
+}
+
+/// The edge of a control that's off, a box, a circle or a switch: the text at the smallest share
+/// that shows on the sidebar, the thread, menus and dialogs. Hairlines are for lines.
+fn control_edge(theme: &Theme) -> Hsla {
+    let text = theme.colors().text;
+    let grounds = plain_grounds(theme);
+    let shows = |share: f32| {
+        grounds
+            .iter()
+            .all(|ground| contrast(ground.blend(text.opacity(share)), *ground) >= MARKS)
     };
-    let foreground = readable_on(background);
-    ActionColors {
-        background,
-        hover: mix(foreground, background, 0.12),
-        foreground,
-    }
+    let percent = (30..100).find(|percent| shows(*percent as f32 / 100.));
+    text.opacity(percent.unwrap_or(100) as f32 / 100.)
 }
 
-/// The composer's fill. On a t3code palette it's the palette's surface, as t3code's composer
-/// has no fill of its own and shows the thread's color inside its outline; on other themes it's
-/// raised over the thread, as Zed's popovers are (`design/theme-colors`, topic 2).
-pub fn composer_background(cx: &App) -> Hsla {
-    let theme = cx.theme();
-    let colors = theme.colors();
-    if is_t3code_palette(theme) {
-        colors.surface_background
-    } else {
-        colors.elevated_surface_background
-    }
-}
-
-/// What a control that's on is filled with: a switch's track, a checked checkbox or radio
-/// button, a slider's fill. t3code fills them with its `--primary`, which on its palettes is
-/// the message action color (`index.css`), so it's Send's color here too.
-pub fn control_accent(cx: &App) -> ui::ControlAccent {
-    let action = action_colors(cx);
+/// What a control that's on is filled with, the accent as it's picked, what's drawn on that, and
+/// the edge of one that's off.
+fn control_colors(theme: &Theme) -> ui::ControlAccent {
+    let fill = picked_accent(theme);
     ui::ControlAccent {
-        fill: action.background,
-        mark: action.foreground,
-        thumb: cx.theme().colors().background,
+        fill,
+        mark: if contrast(gpui::white(), fill) >= MARKS {
+            gpui::white()
+        } else {
+            gpui::black()
+        },
+        thumb: theme.colors().background,
+        edge: control_edge(theme),
+    }
+}
+
+/// What agentZ works out from a theme once, as it's applied, for every button and box to read.
+#[derive(Clone, Copy)]
+struct ControlColors {
+    main: ActionColors,
+    danger: ActionColors,
+    control: ui::ControlAccent,
+}
+
+impl ControlColors {
+    fn of(theme: &Theme) -> Self {
+        Self {
+            main: ActionColors::main(theme),
+            danger: ActionColors::danger(theme),
+            control: control_colors(theme),
+        }
+    }
+
+    fn get(cx: &App) -> Self {
+        let theme = cx.theme();
+        match cx.try_global::<AppliedTheme>() {
+            Some(applied) if Arc::ptr_eq(&applied.theme, theme) => applied.controls,
+            _ => Self::of(theme),
+        }
+    }
+}
+
+/// The main button's (`design/december-29`, topic 2 A): solid, in the accent.
+pub fn main_fill(cx: &App) -> ActionColors {
+    ControlColors::get(cx).main
+}
+
+/// The button's that deletes something for good: solid red.
+pub fn danger_fill(cx: &App) -> ActionColors {
+    ControlColors::get(cx).danger
+}
+
+/// What switches, checkboxes, radio buttons and sliders are drawn with, as t3code fills them with
+/// its `--primary`.
+pub fn control_accent(cx: &App) -> ui::ControlAccent {
+    ControlColors::get(cx).control
+}
+
+/// The composer's fill: raised over the thread, as Zed's popovers are (`design/theme-colors`,
+/// topic 2).
+pub fn composer_background(cx: &App) -> Hsla {
+    cx.theme().colors().elevated_surface_background
+}
+
+/// The composer's outline, t3code's `--chat-composer-outline` (`ComposerSurface.tsx`): white at
+/// 5% on a dark theme, black at 8% on a light one.
+pub fn composer_outline(cx: &App) -> Hsla {
+    match cx.theme().appearance {
+        Appearance::Dark => gpui::white().opacity(0.05),
+        Appearance::Light => gpui::black().opacity(0.08),
+    }
+}
+
+/// The 1 px highlight along the composer's top inside edge on a dark theme, t3code's
+/// `--chat-composer-highlight` (white at 3%); a light theme has none.
+pub fn composer_highlight(cx: &App) -> Option<Hsla> {
+    match cx.theme().appearance {
+        Appearance::Dark => Some(gpui::white().opacity(0.03)),
+        Appearance::Light => None,
     }
 }
 
@@ -345,40 +413,6 @@ pub fn diff_count_color(count: usize, color: Hsla, cx: &App) -> Hsla {
     }
 }
 
-/// The faint fill that separates a dialog's footer: white at 5% on a dark theme, black at 8%
-/// on a light one. The composer's outline uses the same contrast, so the separation survives
-/// in both appearances.
-pub fn dialog_footer_fill(cx: &App) -> Hsla {
-    match cx.theme().appearance {
-        Appearance::Dark => gpui::white().opacity(0.05),
-        Appearance::Light => gpui::black().opacity(0.08),
-    }
-}
-
-/// The composer's outline, t3code's `--chat-composer-outline` (`ComposerSurface.tsx`), or a
-/// t3code palette's own.
-pub fn composer_outline(cx: &App) -> Hsla {
-    let theme = cx.theme();
-    if let Some(palette) = T3CODE_PALETTES.get(theme.name.as_ref()) {
-        return palette.composer_outline;
-    }
-    dialog_footer_fill(cx)
-}
-
-/// The 1 px highlight along the composer's top inside edge on a dark theme, t3code's
-/// `--chat-composer-highlight` (white at 3%, or a dark palette's input at 12%); a light theme
-/// has none.
-pub fn composer_highlight(cx: &App) -> Option<Hsla> {
-    let theme = cx.theme();
-    if let Some(palette) = T3CODE_PALETTES.get(theme.name.as_ref()) {
-        return palette.composer_highlight;
-    }
-    match theme.appearance {
-        Appearance::Dark => Some(gpui::white().opacity(0.03)),
-        Appearance::Light => None,
-    }
-}
-
 /// The composer's shadow: t3code's soft `--shadow-composer` (`0 1px 2px rgb(0 0 0 / 5%)`) on a
 /// light theme, and none on a dark one (`dark:shadow-none`).
 pub fn composer_shadow(cx: &App) -> Vec<BoxShadow> {
@@ -390,238 +424,60 @@ pub fn composer_shadow(cx: &App) -> Vec<BoxShadow> {
     }
 }
 
-#[derive(Default)]
-struct QuietTheme {
-    source: Option<Arc<Theme>>,
-    accent: Option<AccentColor>,
-    theme: Option<Arc<Theme>>,
-}
-
-impl Global for QuietTheme {}
-
-/// `theme` with t3code's quiet fills (for non-curated Zed themes) and the user's chosen
-/// accent applied on curated surfaces. Cached by `(source, accent)` so re-applying unchanged
-/// settings keeps pointer identity.
-pub fn apply_surface_and_accent(
-    theme: Arc<Theme>,
+/// The theme on the screen, what it was made from, and the colors worked out for it.
+struct AppliedTheme {
+    source: Arc<Theme>,
     accent: AccentColor,
-    cx: &mut App,
-) -> Arc<Theme> {
-    let curated = is_curated_theme(theme.name.as_ref());
-    if !curated && is_t3code_palette(&theme) {
-        return theme;
-    }
-    let state = cx.default_global::<QuietTheme>();
-    if let (Some(source), Some(saved_accent), Some(cached)) =
-        (&state.source, state.accent, &state.theme)
-        && Arc::ptr_eq(source, &theme)
-        && saved_accent == accent
+    theme: Arc<Theme>,
+    controls: ControlColors,
+}
+
+impl Global for AppliedTheme {}
+
+/// `surface` with the user's accent in it. The same two give the same theme again, so settings
+/// that change something else don't redraw the app.
+pub fn apply_accent(surface: Arc<Theme>, accent: AccentColor, cx: &mut App) -> Arc<Theme> {
+    if let Some(applied) = cx.try_global::<AppliedTheme>()
+        && Arc::ptr_eq(&applied.source, &surface)
+        && applied.accent == accent
     {
-        return cached.clone();
+        return applied.theme.clone();
     }
-    let next = if curated {
-        with_accent(&theme, accent)
-    } else {
-        quiet(&theme)
-    };
-    let next = Arc::new(next);
-    state.source = Some(theme);
-    state.accent = Some(accent);
-    state.theme = Some(next.clone());
-    next
+    let theme = Arc::new(with_accent(&surface, accent.on(&surface)));
+    cx.set_global(AppliedTheme {
+        source: surface,
+        accent,
+        theme: theme.clone(),
+        controls: ControlColors::of(&theme),
+    });
+    theme
 }
 
-/// Kept for tests that check quiet fills on legacy Zed themes.
-#[cfg(test)]
-pub fn quiet_fills(theme: Arc<Theme>, cx: &mut App) -> Arc<Theme> {
-    if is_curated_theme(theme.name.as_ref()) || is_t3code_palette(&theme) {
-        return theme;
-    }
-    apply_surface_and_accent(theme, AccentColor::Blue, cx)
-}
-
-/// Applies `accent` onto a curated theme's interactive tokens, tinted fills included, while
-/// leaving surfaces and readability contrast untouched.
-fn with_accent(theme: &Theme, accent: AccentColor) -> Theme {
-    let mut theme = theme.clone();
-    let color = accent.accent_hsla(theme.appearance);
+/// `surface` with `accent` where a theme has its own, tinted fills included. Words and links get
+/// a shade of it that reads; what's filled or outlined keeps the accent as it's picked.
+fn with_accent(surface: &Theme, accent: Hsla) -> Theme {
+    let mut theme = surface.clone();
+    let words = until_it_reads(
+        accent,
+        grounds(surface),
+        WORDS,
+        away_from_the_ground(surface),
+    );
     let colors = &mut theme.styles.colors;
-    colors.text_accent = color;
-    colors.icon_accent = color;
-    colors.border_focused = color;
-    colors.border_selected = color;
-    colors.panel_focused_border = color;
-    colors.pane_focused_border = color;
-    colors.link_text_hover = color;
-    colors.drop_target_background = color.opacity(0.16);
-    theme.styles.status.info_background = color.opacity(0.16);
-    theme.styles.status.info_border = color;
+    colors.text_accent = words;
+    colors.link_text_hover = words;
+    colors.icon_accent = accent;
+    colors.border_focused = accent;
+    colors.border_selected = accent;
+    colors.panel_focused_border = accent;
+    colors.pane_focused_border = accent;
+    colors.drop_target_background = accent.opacity(0.16);
+    theme.styles.status.info_background = accent.opacity(0.16);
+    theme.styles.status.info_border = accent;
     if let Some(player) = theme.styles.player.0.first_mut() {
-        player.cursor = color;
-        player.background = color;
-        player.selection = color.opacity(0.25);
+        player.cursor = accent;
+        player.background = accent;
+        player.selection = accent.opacity(0.25);
     }
     theme
-}
-
-/// Rows, elements (your message, filled buttons) and lines as the theme's text over whatever is
-/// under them, so they're as light on a sidebar, the thread or a menu.
-fn quiet(theme: &Theme) -> Theme {
-    let mut theme = theme.clone();
-    let text = theme.styles.colors.text;
-    let at = |share: f32| Hsla {
-        a: text.a * share,
-        ..text
-    };
-    let colors = &mut theme.styles.colors;
-    colors.ghost_element_hover = at(QUIET);
-    colors.ghost_element_active = at(QUIET_SELECTED);
-    colors.ghost_element_selected = at(QUIET_SELECTED);
-    colors.element_background = at(QUIET);
-    colors.element_hover = at(QUIET_SELECTED);
-    colors.element_active = at(QUIET_SELECTED);
-    colors.element_selected = at(QUIET_SELECTED);
-    colors.border = at(QUIET);
-    colors.border_variant = at(QUIET);
-    theme
-}
-
-/// White, if an icon in it reads on `background` (3:1, WCAG's contrast for graphics), else black.
-fn readable_on(background: Hsla) -> Hsla {
-    let luminance = relative_luminance(background.to_rgb());
-    if 1.05 / (luminance + 0.05) >= 3. {
-        gpui::white()
-    } else {
-        gpui::black()
-    }
-}
-
-fn relative_luminance(color: Rgba) -> f32 {
-    let linear = |channel: f32| {
-        if channel <= 0.04045 {
-            channel / 12.92
-        } else {
-            ((channel + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
-}
-
-/// `color` at `share` over `base`, solid.
-fn mix(color: Hsla, base: Hsla, share: f32) -> Hsla {
-    let (color, base) = (color.to_rgb(), base.to_rgb());
-    let channel = |color: f32, base: f32| color * share + base * (1. - share);
-    Rgba {
-        r: channel(color.r, base.r),
-        g: channel(color.g, base.g),
-        b: channel(color.b, base.b),
-        a: 1.,
-    }
-    .into()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_t3code_palette_has_its_colors() {
-        for family in ["T3 Code", "Ocean", "Grove", "Ember", "Iris", "T3 Chat"] {
-            for appearance in ["Dark", "Light"] {
-                let name = format!("{family} {appearance}");
-                let palette = T3CODE_PALETTES
-                    .get(&name)
-                    .unwrap_or_else(|| panic!("{name} has no colors"));
-                // Only t3code's dark composer has a highlight along its top.
-                assert_eq!(
-                    palette.composer_highlight.is_some(),
-                    appearance == "Dark",
-                    "{name}'s composer highlight"
-                );
-            }
-        }
-        assert_eq!(T3CODE_PALETTES.len(), 12);
-    }
-
-    fn use_theme(name: &str, cx: &mut App) {
-        let theme = theme::ThemeRegistry::global(cx)
-            .get(name)
-            .expect("a bundled theme");
-        theme::GlobalTheme::update_theme(cx, theme);
-    }
-
-    #[gpui::test]
-    fn controls_that_are_on_are_filled_with_the_action_color(cx: &mut gpui::TestAppContext) {
-        cx.update(|cx| {
-            crate::init_for_test(cx);
-            for name in ["T3 Code Dark", "Ocean Light", "One Dark"] {
-                use_theme(name, cx);
-                let action = action_colors(cx);
-                let accent = ui::control_accent(cx);
-                assert_eq!(accent.fill, action.background, "{name}");
-                assert_eq!(accent.mark, action.foreground, "{name}");
-            }
-        });
-    }
-
-    #[gpui::test]
-    fn a_count_of_zero_is_muted(cx: &mut gpui::TestAppContext) {
-        cx.update(|cx| {
-            crate::init_for_test(cx);
-            let added = diff_colors(cx).added;
-            assert_eq!(diff_count_color(3, added, cx), added);
-            assert_eq!(
-                diff_count_color(0, added, cx),
-                cx.theme().colors().text_muted
-            );
-        });
-    }
-
-    #[gpui::test]
-    fn curated_surfaces_and_accents_apply_cleanly(cx: &mut gpui::TestAppContext) {
-        cx.update(|cx| {
-            crate::init_for_test(cx);
-            let registry = theme::ThemeRegistry::global(cx);
-            for swatch in CURATED_SURFACES {
-                let base = registry
-                    .get(swatch.name)
-                    .unwrap_or_else(|_| panic!("{} isn't loaded", swatch.name));
-                assert_eq!(base.appearance, swatch.appearance);
-                for accent in AccentColor::ALL {
-                    let themed = apply_surface_and_accent(base.clone(), accent, cx);
-                    assert_eq!(
-                        themed.colors().text_accent,
-                        accent.accent_hsla(swatch.appearance),
-                        "{} with {:?}",
-                        swatch.name,
-                        accent
-                    );
-                }
-            }
-        });
-    }
-
-    #[gpui::test]
-    fn an_accents_tinted_fills_follow_it(cx: &mut gpui::TestAppContext) {
-        cx.update(|cx| {
-            crate::init_for_test(cx);
-            let base = theme::ThemeRegistry::global(cx)
-                .get("Neutral Dark")
-                .expect("a curated theme");
-            let original_info = base.styles.status.info;
-            let themed = apply_surface_and_accent(base, AccentColor::Terracotta, cx);
-            let accent = AccentColor::Terracotta.accent_hsla(theme::Appearance::Dark);
-            assert_eq!(themed.styles.status.info_background, accent.opacity(0.16));
-            assert_eq!(themed.styles.status.info_border, accent);
-            assert_eq!(themed.styles.status.info, original_info);
-        });
-    }
-
-    #[test]
-    fn the_action_icon_reads_on_its_color() {
-        let blue: Hsla = Rgba::try_from("#3474f0").expect("a color").into();
-        assert_eq!(readable_on(blue), gpui::white());
-        let light_blue: Hsla = Rgba::try_from("#74ade8").expect("a color").into();
-        assert_eq!(readable_on(light_blue), gpui::black());
-    }
 }

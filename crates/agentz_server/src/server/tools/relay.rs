@@ -144,7 +144,10 @@ pub(in crate::server) struct Relays {
     pending: HashMap<u64, (ClientId, oneshot::Sender<ToolResult>)>,
     /// Pages served here that asked another machine for an artifact
     /// ([`Event::RelayArtifact`]), waiting for its [`Request::ArtifactRelayed`].
-    artifact_pending: HashMap<u64, oneshot::Sender<Result<ArtifactReply, String>>>,
+    artifact_pending: HashMap<u64, (ClientId, oneshot::Sender<Result<ArtifactReply, String>>)>,
+    /// The commands other machines' calls run here, by the key each came with: dropped, they
+    /// stop ([`agentz_protocol::Request::StopRelayedCommand`]).
+    commands: HashMap<String, oneshot::Sender<()>>,
     next_id: u64,
     /// Told when the peers change.
     peer_waiters: Vec<oneshot::Sender<()>>,
@@ -252,9 +255,27 @@ impl Relays {
     pub(in crate::server) fn client_gone(&mut self, client: ClientId) {
         self.peers.retain(|(other, _)| *other != client);
         self.pending.retain(|_, (owner, _)| *owner != client);
-        for (_, answer) in self.artifact_pending.drain() {
-            answer.send(Err("agentZ went away.".to_string())).ok();
+        let asked: Vec<u64> = self
+            .artifact_pending
+            .iter()
+            .filter(|(_, (owner, _))| *owner == client)
+            .map(|(relay_id, _)| *relay_id)
+            .collect();
+        for relay_id in asked {
+            self.finish_artifact(relay_id, Err("agentZ went away.".to_string()));
         }
+    }
+
+    /// A command another machine's call runs here: resolves once that call is gone.
+    pub(super) fn start_command(&mut self, command: String) -> oneshot::Receiver<()> {
+        self.commands.retain(|_, running| !running.is_canceled());
+        let (running, stopped) = oneshot::channel();
+        self.commands.insert(command, running);
+        stopped
+    }
+
+    pub(in crate::server) fn stop_command(&mut self, command: &str) {
+        self.commands.remove(command);
     }
 
     /// The client that relays, when an app is connected.
@@ -287,10 +308,11 @@ impl Relays {
 
     pub(in crate::server) fn start_artifact_relay(
         &mut self,
+        client: ClientId,
         answer: oneshot::Sender<Result<ArtifactReply, String>>,
     ) -> u64 {
         self.next_id += 1;
-        self.artifact_pending.insert(self.next_id, answer);
+        self.artifact_pending.insert(self.next_id, (client, answer));
         self.next_id
     }
 
@@ -299,7 +321,7 @@ impl Relays {
         relay_id: u64,
         result: Result<ArtifactReply, String>,
     ) {
-        if let Some(answer) = self.artifact_pending.remove(&relay_id) {
+        if let Some((_, answer)) = self.artifact_pending.remove(&relay_id) {
             answer.send(result).ok();
         }
     }
@@ -330,8 +352,8 @@ pub(super) type StartedElsewhere =
 
 /// Where a relayed call runs.
 pub(super) struct Target {
-    client: ClientId,
-    machine: String,
+    pub(super) client: ClientId,
+    pub(super) machine: String,
     /// The project's checkout there; `None` for [`MACHINE_TOOLS`] on a machine without it.
     path: Option<PathBuf>,
     /// A chat's call, which needs no project there ([`RelayToolCall::from_chat`]).
@@ -375,14 +397,27 @@ impl Server {
             arguments.remove("project");
         }
         // The other machine has no calling thread to take the agent from.
-        if name == "agentz_thread_launch"
-            && !arguments.contains_key("agentId")
-            && let Some(agent_id) = caller
-                .thread_id
-                .and_then(|thread_id| self.projects.thread(thread_id))
-                .and_then(|thread| thread.agent_id.clone())
+        if let Some(agent_id) = caller
+            .thread_id
+            .and_then(|thread_id| self.projects.thread(thread_id))
+            .and_then(|thread| thread.agent_id.clone())
         {
-            arguments.insert("agentId".into(), json!(agent_id));
+            let launches: Vec<&mut Map<String, Value>> = match name {
+                "agentz_thread_launch" => vec![&mut arguments],
+                "create_threads" => arguments
+                    .get_mut("threads")
+                    .and_then(Value::as_array_mut)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_object_mut)
+                    .collect(),
+                _ => Vec::new(),
+            };
+            for launch in launches {
+                if launch.get("agentId").is_none_or(Value::is_null) {
+                    launch.insert("agentId".into(), json!(agent_id));
+                }
+            }
         }
         // The other machine's server can't tell which of its checkouts the caller works in.
         if name == "agentz_command_run"
@@ -393,6 +428,8 @@ impl Server {
         }
         Some(if name == "agentz_project_add" {
             Ok(self.add_project_elsewhere(caller, target, arguments))
+        } else if name == "agentz_command_run" {
+            Ok(self.command_run_elsewhere(target, arguments))
         } else if name == "agentz_artifact_read" {
             let folder = self.data_dir.join("artifacts").join("fetched");
             let machine = target.machine.clone();
@@ -772,6 +809,7 @@ impl Server {
             relayed: false,
             named_project: false,
             from_cli: false,
+            app: None,
         };
         Some(
             self.relay_target(caller, &runs_on.machine, true)
@@ -1017,6 +1055,9 @@ impl Server {
 
     /// The other machines, for `orchestrator_capabilities`.
     pub(super) fn add_machines(&self, caller: Caller, capabilities: &mut Value) {
+        if caller.app.is_some() {
+            return;
+        }
         let Some((_, peers)) = self.relays.latest() else {
             return;
         };
@@ -1101,4 +1142,22 @@ fn relayed_failure(value: &Value, machine: &str) -> Failure {
         .unwrap_or("orchestration_error");
     let message = value["message"].as_str().unwrap_or("The call failed.");
     failure(code, format!("On {machine}: {message}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A page waiting on the app for another machine's artifact doesn't mind who else leaves.
+    #[test]
+    fn a_client_gone_fails_only_what_it_was_asked() {
+        let mut relays = Relays::default();
+        let (app, bridge) = (1, 2);
+        let (answer, mut answered) = oneshot::channel();
+        relays.start_artifact_relay(app, answer);
+        relays.client_gone(bridge);
+        assert!(matches!(answered.try_recv(), Ok(None)));
+        relays.client_gone(app);
+        assert!(matches!(answered.try_recv(), Ok(Some(Err(_)))));
+    }
 }

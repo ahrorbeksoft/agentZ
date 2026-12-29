@@ -5,8 +5,8 @@ use agentz_protocol::terminal::{
 
 use super::colors::{is_app_chosen_exact_color, rgb_for_index};
 use super::grid_layout::{
-    BackgroundRegion, LayoutPoint, collect_block_element_regions, merge_background_rows,
-    merge_block_regions, run_cells, sextant_char_to_filled_bits,
+    BackgroundRegion, LayoutPoint, collect_block_element_regions, merge_block_regions, run_cells,
+    sextant_char_to_filled_bits,
 };
 use super::overlays::{character_at, match_rects, selection_rects};
 use super::*;
@@ -128,87 +128,6 @@ fn test_background_region_merge() {
         merge_block_regions(regions),
         vec![BackgroundRegion::with_extents(0, 0, 1, 1, color)]
     );
-}
-
-/// Zed's `merge_background_regions`, which compares each region with every other.
-fn zeds_merge(mut merged: Vec<BackgroundRegion>) -> Vec<BackgroundRegion> {
-    let can_merge = |one: &BackgroundRegion, other: &BackgroundRegion| {
-        if one.color != other.color {
-            return false;
-        }
-        if one.start_line == other.start_line && one.end_line == other.end_line {
-            return one.end_col + 1 == other.start_col || other.end_col + 1 == one.start_col;
-        }
-        one.start_col == other.start_col
-            && one.end_col == other.end_col
-            && (one.end_line + 1 == other.start_line || other.end_line + 1 == one.start_line)
-    };
-    let mut changed = true;
-    while changed {
-        changed = false;
-        let mut i = 0;
-        while i < merged.len() {
-            let mut j = i + 1;
-            while j < merged.len() {
-                if can_merge(&merged[i], &merged[j]) {
-                    let other = merged.remove(j);
-                    let region = &mut merged[i];
-                    region.start_line = region.start_line.min(other.start_line);
-                    region.start_col = region.start_col.min(other.start_col);
-                    region.end_line = region.end_line.max(other.end_line);
-                    region.end_col = region.end_col.max(other.end_col);
-                    changed = true;
-                } else {
-                    j += 1;
-                }
-            }
-            i += 1;
-        }
-    }
-    merged
-}
-
-/// The one-pass merge of background rows gives what Zed's merge gives, in the same order, for
-/// spans as the layout builds them: each cell extends the span before it on its row.
-#[test]
-fn background_rows_merge_as_zeds_merge_does() {
-    let colors = [gpui::red(), gpui::blue(), gpui::green()];
-    let mut seed = 7u32;
-    let mut random = move |range: u32| {
-        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
-        (seed >> 16) % range
-    };
-    for _ in 0..200 {
-        let mut spans: Vec<BackgroundRegion> = Vec::new();
-        let lines = 1 + random(8) as i32;
-        for line in 0..lines {
-            // Some rows have nothing on a background, which breaks the rows above from below.
-            if random(5) == 0 {
-                continue;
-            }
-            let mut column = 0;
-            while column < 24 {
-                let width = 1 + random(4) as i32;
-                let color = random(4);
-                if let Some(&color) = colors.get(color as usize) {
-                    for col in column..column + width {
-                        match spans.last_mut() {
-                            Some(last)
-                                if last.color == color
-                                    && last.start_line == line
-                                    && last.end_col + 1 == col =>
-                            {
-                                last.end_col = col;
-                            }
-                            _ => spans.push(BackgroundRegion::new(line, col, color)),
-                        }
-                    }
-                }
-                column += width;
-            }
-        }
-        assert_eq!(merge_background_rows(spans.clone()), zeds_merge(spans));
-    }
 }
 
 #[test]
@@ -444,10 +363,7 @@ fn layout_benchmark(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
         crate::init_for_test(cx);
         let theme = cx.theme().clone();
-        let grid_style = GridStyle {
-            font: gpui::font("Lilex"),
-            minimum_contrast: MINIMUM_CONTRAST,
-        };
+        let font = gpui::font("Lilex");
         let frame = busy_frame();
         let link = HoveredLink {
             url: "https://example.com".into(),
@@ -455,13 +371,7 @@ fn layout_benchmark(cx: &mut gpui::TestAppContext) {
             parts: vec![(3, 10..30), (4, 0..12)],
         };
         let link_color = gpui::blue();
-        let layout = layout_grid(
-            &frame,
-            0..60,
-            &grid_style,
-            &theme,
-            Some((&link, link_color)),
-        );
+        let layout = layout_grid(&frame, 0..60, &font, &theme, Some((&link, link_color)));
         if let Ok(path) = std::env::var("LAYOUT_DUMP") {
             std::fs::write(path, format!("{layout:#?}")).expect("dump");
         }
@@ -471,7 +381,7 @@ fn layout_benchmark(cx: &mut gpui::TestAppContext) {
             std::hint::black_box(layout_grid(
                 &frame,
                 0..60,
-                &grid_style,
+                &font,
                 &theme,
                 Some((&link, link_color)),
             ));

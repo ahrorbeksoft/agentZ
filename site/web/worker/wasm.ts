@@ -23,6 +23,15 @@ function accepts(acceptEncoding: string, encoding: string): boolean {
     );
 }
 
+/**
+ * Whether the assets have the file asked for. For a path they don't have they answer the page
+ * (`not_found_handling` in wrangler.jsonc), with 200.
+ */
+function found(stored: Response): stored is Response & { body: ReadableStream } {
+  const isPage = (stored.headers.get("content-type") ?? "").startsWith("text/html");
+  return stored.ok && stored.body !== null && !isPage;
+}
+
 export async function serveWasm(request: Request, assets: AssetFetcher): Promise<Response> {
   const url = new URL(request.url);
   if (!url.pathname.endsWith(".wasm") || (request.method !== "GET" && request.method !== "HEAD")) {
@@ -35,7 +44,7 @@ export async function serveWasm(request: Request, assets: AssetFetcher): Promise
   ]) {
     if (!accepts(acceptEncoding, encoding)) continue;
     const stored = await assets.fetch(new Request(new URL(url.pathname + suffix, url)));
-    if (!stored.ok || !stored.body) continue;
+    if (!found(stored)) continue;
     return new Response(request.method === "HEAD" ? null : stored.body, {
       headers: {
         "Content-Type": "application/wasm",
@@ -49,7 +58,7 @@ export async function serveWasm(request: Request, assets: AssetFetcher): Promise
   }
   // A client that takes neither gets the module unpacked here.
   const stored = await assets.fetch(new Request(new URL(url.pathname + ".gz", url)));
-  if (!stored.ok || !stored.body) {
+  if (!found(stored)) {
     return new Response("Not found.", { status: 404 });
   }
   return new Response(

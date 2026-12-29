@@ -1,5 +1,5 @@
 //! The sidebar as a drawer over the content where the window has no room for it beside:
-//! tablet portrait, or a narrow desktop window.
+//! a touch tablet held upright, or a narrow desktop window.
 
 use gpui::{AnyElement, App, MouseButton, Window};
 use ui::prelude::*;

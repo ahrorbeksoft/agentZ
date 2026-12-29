@@ -249,7 +249,7 @@ impl SettingsPage {
                     .px_2()
                     .border_b_1()
                     .border_color(colors.border)
-                    .child(self.render_search_box(cx)),
+                    .child(self.render_search_box(window, cx)),
             )
             .child(
                 // The scrollbar belongs to this non-scrolling wrapper, as in Zed, so it stays put
@@ -326,6 +326,8 @@ impl SettingsPage {
             .child(
                 // Text rather than a `Label`, whose own color a hover can't change.
                 div()
+                    // Without an id of its own, text doesn't take its group's hover color.
+                    .id("label")
                     .flex_1()
                     .min_w_0()
                     .overflow_x_hidden()

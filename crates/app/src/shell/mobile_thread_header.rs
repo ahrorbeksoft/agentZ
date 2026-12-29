@@ -1,30 +1,30 @@
 //! The phone's thread header (`design/mobile-view`, topics 3 B and 11 A, mock
 //! `conversation-A`): Back, the thread's title over its status and where it runs, and the ⋯
-//! opening the thread's sheet — then the slim attention banner when another thread waits.
+//! opening the thread's sheet — and the slim attention banner under it when another thread waits.
 
-use gpui::{AnyElement, App, Context, Hsla, px};
+use gpui::{AnyElement, App, Context, px};
+use projects::Thread;
 use ui::prelude::*;
 
+use super::mobile_header::chrome_icon_size;
 use super::{Shell, ThreadView};
-use crate::machines::ThreadKey;
+use crate::machines::{MachineId, ThreadKey};
 use crate::project_store::ThreadStatus;
 use crate::responsive::SafeAreaInsets;
 use crate::status_marks::render_status_icon;
 
 impl Shell {
-    /// The header over a pushed thread: 52 px bar, panel-coloured as every phone mock's
-    /// header, then the attention banner.
+    /// The header over a pushed thread, or over its changes with `shows_changes`: a 52 px bar,
+    /// panel-coloured as every phone mock's header, higher where larger text needs it.
     pub(super) fn render_mobile_thread_header(
         &self,
-        bg: Hsla,
-        attention_banner: Option<AnyElement>,
+        shows_changes: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = cx.theme().colors();
         let border = colors.border;
         let hover = colors.element_hover;
         let insets = SafeAreaInsets::current();
-        let has_diff = self.diff_panel.is_some();
         let key = self.active_thread;
         let thread = key.and_then(|key| self.thread(key, cx));
 
@@ -34,14 +34,19 @@ impl Shell {
             .as_ref()
             .map(|thread| thread.title.clone())
             .unwrap_or_else(|| "Thread".into());
-        let (heading, subline): (SharedString, SharedString) = if has_diff {
+        let (heading, subline): (SharedString, SharedString) = if shows_changes {
             ("Changes".into(), title.into())
         } else {
-            (title.into(), self.thread_subline(key, cx))
+            let subline = key.zip(thread.as_ref());
+            (
+                title.into(),
+                subline
+                    .map(|(key, thread)| self.thread_subline(key.machine, thread, cx))
+                    .unwrap_or_default(),
+            )
         };
         let status = key.and_then(|key| self.thread_status(key, cx));
 
-        // Back closes the changes while they're open instead of leaving the thread.
         let back = div()
             .id("mobile-back-button")
             .debug_selector(|| "mobile-back-button".into())
@@ -55,16 +60,10 @@ impl Shell {
             .cursor_pointer()
             .hover(move |style| style.bg(hover))
             .active(move |style| style.bg(hover))
-            .on_click(cx.listener(|this, _, window, cx| {
-                if this.diff_panel.is_some() {
-                    this.toggle_diff(&crate::ToggleDiff, window, cx);
-                } else {
-                    this.mobile_go_back(window, cx);
-                }
-            }))
+            .on_click(cx.listener(|this, _, window, cx| this.mobile_back(window, cx)))
             .child(
                 Icon::new(IconName::ChevronLeft)
-                    .size(IconSize::Medium)
+                    .size(chrome_icon_size())
                     .color(Color::Accent),
             );
 
@@ -76,7 +75,7 @@ impl Shell {
                 ThreadView::Agent(view) => Some(view.clone()),
                 ThreadView::Terminal(_) => None,
             })
-            .filter(|_| !has_diff)
+            .filter(|_| !shows_changes)
             .map(|view| {
                 div()
                     .id("mobile-thread-menu")
@@ -101,7 +100,7 @@ impl Shell {
                     }))
                     .child(
                         Icon::new(IconName::Ellipsis)
-                            .size(IconSize::Medium)
+                            .size(chrome_icon_size())
                             .color(Color::Muted),
                     )
             });
@@ -111,11 +110,11 @@ impl Shell {
             .debug_selector(|| "mobile-thread-header".into())
             .flex_none()
             .w_full()
-            .bg(bg)
+            .bg(colors.panel_background)
             .pt(insets.top)
             .child(
                 h_flex()
-                    .h(px(52.))
+                    .min_h(px(52.))
                     .px(px(8.))
                     .gap(px(4.))
                     .items_center()
@@ -131,7 +130,7 @@ impl Shell {
                                 div()
                                     .w_full()
                                     .truncate()
-                                    .text_size(px(16.))
+                                    .text_size(rems_from_px(16_f32))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .child(heading),
                             )
@@ -140,7 +139,7 @@ impl Shell {
                                     .w_full()
                                     .gap(px(4.))
                                     .items_center()
-                                    .text_size(px(11.))
+                                    .text_size(rems_from_px(11_f32))
                                     .text_color(colors.text_muted)
                                     .children(status.map(|status| render_status_icon(status)))
                                     .child(div().flex_1().min_w_0().truncate().child(subline)),
@@ -148,48 +147,45 @@ impl Shell {
                     )
                     .children(menu),
             )
-            .children(attention_banner)
             .into_any_element()
     }
 
-    /// "{agent name} · {project name} · {machine label}" — the agent's display name, the
-    /// project only for a thread in one.
-    fn thread_subline(&self, key: Option<ThreadKey>, cx: &App) -> SharedString {
-        let Some(key) = key else {
-            return SharedString::default();
-        };
+    /// "{agent name} · {project name} · {machine label}": the agent only once it's known, and
+    /// the project only for a thread in one.
+    pub(super) fn thread_subline(
+        &self,
+        machine: MachineId,
+        thread: &Thread,
+        cx: &App,
+    ) -> SharedString {
         let machines = self.machines.read(cx);
-        let agent = machines
-            .client(key.machine, cx)
-            .and_then(|client| {
-                let thread = self.thread(key, cx)?;
-                let agent_id = thread.agent_id?;
-                client
-                    .read(cx)
-                    .registry()
-                    .read(cx)
-                    .agent(&agentz_protocol::agents::AgentId::new(agent_id))
-                    .map(|agent| agent.name().clone())
-            })
-            .unwrap_or_else(|| "Agent".into());
-        let store = machines.projects(key.machine, cx);
-        let project_label = store.and_then(|store| {
-            let store = store.read(cx);
-            let thread = store.thread(key.thread)?;
-            let project = store.project(thread.project_id)?;
-            Some(
-                crate::machines::Machines::global(cx)
-                    .read(cx)
-                    .project_label(key.machine, project, cx),
-            )
-        });
-        let machine_label = machines.label(key.machine, cx);
-        let mut parts = vec![agent.to_string()];
-        if let Some(project) = project_label {
-            parts.push(project.to_string());
-        }
-        parts.push(machine_label.to_string());
+        let project = machines
+            .thread_project(machine, thread, cx)
+            .and_then(|project| {
+                let store = machines.projects(machine, cx)?;
+                let project = store.read(cx).project(project)?;
+                Some(machines.project_label(machine, project, cx))
+            });
+        let parts: Vec<SharedString> = [self.who_runs_in(machine, thread, cx), project]
+            .into_iter()
+            .flatten()
+            .chain([machines.label(machine, cx)])
+            .collect();
         parts.join(" · ").into()
+    }
+
+    /// The name of the thread's agent, or of the CLI running in its terminal, else "Terminal".
+    fn who_runs_in(&self, machine: MachineId, thread: &Thread, cx: &App) -> Option<SharedString> {
+        let client = self.machines.read(cx).client(machine, cx)?;
+        let client = client.read(cx);
+        if thread.terminal.is_some() {
+            let store = client.projects().read(cx);
+            let agent = store.terminal_agent(thread.id);
+            return Some(agent.map_or("Terminal".into(), |name| name.to_string().into()));
+        }
+        let agent_id = agentz_protocol::agents::AgentId::new(thread.agent_id.clone()?);
+        let registry = client.registry().read(cx);
+        Some(registry.agent(&agent_id)?.name().clone())
     }
 
     /// The thread's status, for the icon under its title.
@@ -215,7 +211,7 @@ impl Shell {
                 .id("mobile-attention-banner")
                 .debug_selector(|| "mobile-attention-banner".into())
                 .w_full()
-                .h(px(40.))
+                .min_h(px(40.))
                 .px(px(14.))
                 .gap(px(8.))
                 .items_center()
@@ -232,7 +228,7 @@ impl Shell {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(13.))
+                        .text_size(rems_from_px(13_f32))
                         .text_color(colors.text)
                         .child(text),
                 )
@@ -245,63 +241,41 @@ impl Shell {
         )
     }
 
-    /// Another thread (not the currently visible one) that needs approval or input, for the
+    /// Another thread than the open one that needs approval or input, for the
     /// slim banner under the mobile header (`design/mobile-view`, topic 11 A): "{agent name}
     /// on {machine label} needs approval" / "… needs input".
-    pub(super) fn other_waiting_thread(
-        &self,
-        cx: &App,
-    ) -> Option<(ThreadKey, ThreadStatus, SharedString)> {
+    fn other_waiting_thread(&self, cx: &App) -> Option<(ThreadKey, ThreadStatus, SharedString)> {
         let machines = self.machines.read(cx);
-        let mut best: Option<(ThreadKey, ThreadStatus, SharedString)> = None;
-        for (machine, thread) in machines.active_threads(cx) {
-            let key = ThreadKey {
-                machine,
-                thread: thread.id,
-            };
-            if self.mobile_showing_thread && self.active_thread == Some(key) {
-                continue;
-            }
-            let Some(status) = machines
-                .projects(machine, cx)
-                .and_then(|store| store.read(cx).thread_status(thread.id))
-            else {
-                continue;
-            };
-            if !matches!(
-                status,
-                ThreadStatus::PendingApproval | ThreadStatus::AwaitingInput
-            ) {
-                continue;
-            }
-            let verb = match status {
-                ThreadStatus::PendingApproval => "needs approval",
-                _ => "needs input",
-            };
-            let agent = thread
-                .agent_id
-                .as_deref()
-                .and_then(|agent_id| {
-                    machines.client(machine, cx).and_then(|client| {
-                        client
-                            .read(cx)
-                            .registry()
-                            .read(cx)
-                            .agent(&agentz_protocol::agents::AgentId::new(agent_id))
-                            .map(|agent| agent.name().to_string())
+        let shown = self.active_thread.filter(|_| self.mobile_showing_thread);
+        let (machine, status, thread) = machines
+            .waiting_threads(cx)
+            .filter(|(machine, _, thread)| {
+                shown
+                    != Some(ThreadKey {
+                        machine: *machine,
+                        thread: thread.id,
                     })
-                })
-                .unwrap_or_else(|| "Agent".into());
-            let machine_label = machines.label(machine, cx);
-            let text: SharedString = format!("{agent} on {machine_label} {verb}").into();
-            let is_more_urgent = status == ThreadStatus::PendingApproval;
-            if best.is_none() || is_more_urgent {
-                best = Some((key, status, text));
-                if is_more_urgent {
-                    break;
-                }
-            }
-        }
-        best
+            })
+            // An approval before a question, then as the list has them.
+            .min_by(|a, b| {
+                let is_question = |status| status != ThreadStatus::PendingApproval;
+                is_question(a.1)
+                    .cmp(&is_question(b.1))
+                    .then_with(|| machines.compare_in_list((a.0, a.2), (b.0, b.2), cx))
+            })?;
+        let verb = match status {
+            ThreadStatus::PendingApproval => "needs approval",
+            _ => "needs input",
+        };
+        let agent = self
+            .who_runs_in(machine, thread, cx)
+            .unwrap_or_else(|| "Agent".into());
+        let machine_label = machines.label(machine, cx);
+        let key = ThreadKey {
+            machine,
+            thread: thread.id,
+        };
+        let text = format!("{agent} on {machine_label} {verb}").into();
+        Some((key, status, text))
     }
 }

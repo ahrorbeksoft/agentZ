@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>agentZ: your coding agents, working as a team</title>
-<meta name="description" content="A native app for macOS and Linux that runs coding agents as a team: one agent splits the work into subthreads on Claude, Codex, Devin, Antigravity and more, on every account you have, while agentZ tracks every usage limit.">
+<meta name="description" content="A native app for macOS, Linux and Windows that runs coding agents as a team: one agent splits the work into subthreads on Claude, Codex, Devin, Antigravity and more, on every account you have, while agentZ tracks every usage limit.">
 <meta property="og:title" content="agentZ">
 <meta property="og:description" content="Your coding agents, working as a team.">
 <meta property="og:image" content="https://ahrorbeksoft.github.io/agentZ/screenshot-threads.png">
@@ -106,6 +106,8 @@
     overflow-wrap: anywhere;
   }
   .install code::before { content: "$ "; color: var(--faint); user-select: none; }
+  .install.powershell { margin-top: 12px; }
+  .install.powershell code::before { content: "> "; }
   .install button {
     flex: none;
     padding: 4px 10px;
@@ -296,7 +298,7 @@
       <code>curl -fsSL https://<wbr>ahrorbeksoft.github.io/<wbr>agentZ/<wbr>install.sh | sh</code>
       <button type="button">Copy</button>
     </div>
-    <p class="note"><span>macOS: installs agentZ.app</span> · <span>Linux desktop: installs the app in ~/.local</span></p>
+    <p class="note"><span>macOS: installs agentZ.app</span> · <span>Linux desktop: installs the app in ~/.local</span> · <span>Windows: <a href="#install">its command</a></span></p>
   </section>
 
   <ul class="agents" aria-label="Agents">
@@ -423,7 +425,7 @@
   <section class="section">
     <div class="section-title" style="margin-bottom: 40px"><h2>And the rest</h2></div>
     <div class="extras">
-      <div><h3>Only what needs you</h3><p>Working threads fold into their own shelf. One that asks moves up and waits in the Waiting list, with a sound.</p></div>
+      <div><h3>Only what needs you</h3><p>Working threads fold into their own shelf. One that asks moves up, with a sound.</p></div>
       <div><h3>Your machines</h3><p>Add a Mac or Linux box over SSH. Its agents keep working when the app quits or the connection drops.</p></div>
       <div><h3>Continue in another agent</h3><p>Hand a thread to another agent or account, with the conversation so far.</p></div>
       <div><h3>Worktrees and pastures</h3><p>Every thread in its own git worktree or instant copy of the project, with diffs by turn.</p></div>
@@ -437,12 +439,16 @@
 
   <section class="cta" id="install">
     <h2>Install agentZ</h2>
-    <p class="body">Free and open source, native on macOS and Linux. One command installs it, and runs again to update.</p>
+    <p class="body">Free and open source, native on macOS, Linux and Windows. One command installs it, and runs again to update.</p>
     <div class="install">
       <code>curl -fsSL https://<wbr>ahrorbeksoft.github.io/<wbr>agentZ/<wbr>install.sh | sh</code>
       <button type="button">Copy</button>
     </div>
-    <p class="note"><span>macOS: installs agentZ.app</span> · <span>Linux desktop: installs the app in ~/.local</span></p>
+    <div class="install powershell">
+      <code>irm https://<wbr>ahrorbeksoft.github.io/<wbr>agentZ/<wbr>install.ps1 | iex</code>
+      <button type="button">Copy</button>
+    </div>
+    <p class="note"><span>macOS: installs agentZ.app</span> · <span>Linux desktop: installs the app in ~/.local</span> · <span>Windows: in PowerShell, the second command</span></p>
   </section>
 </main>
 

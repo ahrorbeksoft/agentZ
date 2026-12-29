@@ -382,6 +382,7 @@ fn pay_as_you_go(config: &BillingConfig) -> Result<ExtraUsage> {
     Ok(ExtraUsage {
         label: "Pay as you go".into(),
         summary,
+        note: None,
     })
 }
 
@@ -435,6 +436,7 @@ mod tests {
                 extra_usage: Some(ExtraUsage {
                     label: "Pay as you go".into(),
                     summary: "Off".into(),
+                    note: None,
                 }),
                 ..AccountStatus::default()
             }

@@ -14,6 +14,7 @@ use util::ResultExt as _;
 
 use crate::download::AssetKind;
 use crate::index::current_platform_key;
+use crate::install_record::{self, Launch, LaunchFiles};
 use crate::node_runtime::{Node, NodeRuntime};
 use crate::{
     NPX_DIR_NAME, RegistryAgent, RegistryBinaryAgent, RegistryNpxAgent, RegistryTargetConfig,
@@ -43,11 +44,11 @@ pub(super) fn sanitize_path_component(input: &str) -> String {
     }
 }
 
-fn binary_agent_dir(registry_dir: &Path, id: &AgentId) -> PathBuf {
+pub(super) fn binary_agent_dir(registry_dir: &Path, id: &AgentId) -> PathBuf {
     registry_dir.join(sanitize_path_component(&id.0))
 }
 
-fn npx_agent_dir(registry_dir: &Path, id: &AgentId) -> PathBuf {
+pub(super) fn npx_agent_dir(registry_dir: &Path, id: &AgentId) -> PathBuf {
     registry_dir
         .join(NPX_DIR_NAME)
         .join(sanitize_path_component(&id.0))
@@ -119,12 +120,31 @@ pub(super) async fn install_agent(
     http_client: &dyn HttpClient,
     node_runtime: &NodeRuntime,
 ) -> Result<()> {
-    match agent {
+    let npx_dir = npx_agent_dir(registry_dir, agent.id());
+    let binary_dir = binary_agent_dir(registry_dir, agent.id());
+    let (agent_dir, other_dir, version) = match agent {
         RegistryAgent::Binary(agent) => {
-            install_binary_agent(agent, registry_dir, http_client).await
+            install_binary_agent(agent, registry_dir, http_client).await?;
+            let version = sanitize_path_component(&agent.metadata.version);
+            (binary_dir, npx_dir, Some(version))
         }
-        RegistryAgent::Npx(agent) => install_npx_agent(agent, registry_dir, node_runtime).await,
+        RegistryAgent::Npx(agent) => {
+            install_npx_agent(agent, registry_dir, node_runtime).await?;
+            let version = installed_npx_version(&npx_dir);
+            (npx_dir, binary_dir, version)
+        }
+    };
+    if let Some(version) = version {
+        install_record::write(agent, version, &agent_dir).log_err();
     }
+    // The registry can move an agent between npm and a binary, and what was installed the
+    // other way would still read as the version installed.
+    if other_dir.is_dir() {
+        std::fs::remove_dir_all(&other_dir)
+            .with_context(|| format!("removing {}", other_dir.display()))
+            .log_err();
+    }
+    Ok(())
 }
 
 async fn install_binary_agent(
@@ -135,7 +155,8 @@ async fn install_binary_agent(
     let target = current_target(agent)?;
     let agent_dir = binary_agent_dir(registry_dir, &agent.metadata.id);
     let version_dir = agent_dir.join(sanitize_path_component(&agent.metadata.version));
-    if version_dir.is_dir() {
+    let command_path = binary_command_path(&version_dir, &target.cmd)?;
+    if command_path.is_file() {
         return Ok(());
     }
     std::fs::create_dir_all(&agent_dir)
@@ -165,18 +186,22 @@ async fn install_binary_agent(
         }
     }
 
-    let command_path = binary_command_path(&version_dir, &target.cmd)?;
-    anyhow::ensure!(
-        command_path.is_file(),
-        "missing command {} after extraction",
-        command_path.display()
-    );
+    if !command_path.is_file() {
+        // Left there, it would read as the version installed, which no update replaces.
+        std::fs::remove_dir_all(&version_dir)
+            .with_context(|| format!("removing {}", version_dir.display()))
+            .log_err();
+        bail!(
+            "missing command {} after extraction",
+            command_path.display()
+        );
+    }
 
     remove_other_versions(&agent_dir, &version_dir).log_err();
     Ok(())
 }
 
-fn current_target(agent: &RegistryBinaryAgent) -> Result<&RegistryTargetConfig> {
+pub(super) fn current_target(agent: &RegistryBinaryAgent) -> Result<&RegistryTargetConfig> {
     let platform_key = current_platform_key().context("unsupported platform")?;
     agent.targets.get(platform_key).with_context(|| {
         let mut available: Vec<_> = agent.targets.keys().map(String::as_str).collect();
@@ -226,7 +251,34 @@ async fn install_npx_agent(
         std::fs::write(&manifest_path, "{\"private\": true}\n")
             .with_context(|| format!("writing {}", manifest_path.display()))?;
     }
-    install_npm_package(&node, &install_dir, &agent.package).await
+    install_npm_package(&node, &install_dir, &agent.package).await?;
+    let (package_name, _) = bounded_npm_package_spec(&agent.package);
+    keep_only_dependency(&manifest_path, package_name)
+}
+
+/// Drops the package an agent had before it moved to `package_name`, so the manifest names the
+/// one installed. npm deletes the other's files with its next install.
+fn keep_only_dependency(manifest_path: &Path, package_name: &str) -> Result<()> {
+    let manifest = std::fs::read(manifest_path)
+        .with_context(|| format!("reading {}", manifest_path.display()))?;
+    let mut manifest: serde_json::Value = serde_json::from_slice(&manifest)
+        .with_context(|| format!("parsing {}", manifest_path.display()))?;
+    let Some(dependencies) = manifest
+        .get_mut("dependencies")
+        .and_then(|dependencies| dependencies.as_object_mut())
+    else {
+        return Ok(());
+    };
+    if dependencies.len() < 2 || !dependencies.contains_key(package_name) {
+        return Ok(());
+    }
+    dependencies.retain(|name, _| name == package_name);
+    let directory = manifest_path.parent().context("a manifest in no folder")?;
+    let mut file = tempfile::NamedTempFile::new_in(directory)?;
+    std::io::Write::write_all(&mut file, &serde_json::to_vec_pretty(&manifest)?)?;
+    file.persist(manifest_path)
+        .with_context(|| format!("writing {}", manifest_path.display()))?;
+    Ok(())
 }
 
 /// Installs the registry's exact version, and the bounded range only when npm refuses that.
@@ -273,41 +325,40 @@ pub(super) async fn agent_command(
     registry_dir: &Path,
     node_runtime: &NodeRuntime,
 ) -> Result<AgentCommand> {
-    match agent {
-        RegistryAgent::Binary(agent) => {
-            let target = current_target(agent)?;
-            let version_dir = binary_agent_dir(registry_dir, &agent.metadata.id)
+    let launch = Launch::of_installed(agent, installed_version, registry_dir)?;
+    match launch.files {
+        LaunchFiles::Binary { cmd } => {
+            let version_dir = binary_agent_dir(registry_dir, agent.id())
                 .join(sanitize_path_component(installed_version));
             Ok(AgentCommand {
-                path: binary_command_path(&version_dir, &target.cmd)?,
-                args: target.args.clone(),
-                env: target.env.clone(),
+                path: binary_command_path(&version_dir, &cmd)?,
+                args: launch.args,
+                env: launch.env,
                 env_remove: Vec::new(),
             })
         }
-        RegistryAgent::Npx(agent) => {
+        LaunchFiles::Npx { package_name } => {
             // npm creates `.cmd` and `.ps1` shims on Windows, but the package's own `bin`
             // entry names the JavaScript file they forward to; running that with node.exe is
             // what decision 12 A requires.
-            let (package_name, _) = bounded_npm_package_spec(&agent.package);
-            let package_dir = npx_agent_dir(registry_dir, &agent.metadata.id)
+            let package_dir = npx_agent_dir(registry_dir, agent.id())
                 .join("node_modules")
                 .join(package_name);
             let executable = read_package_executable(&package_dir)?;
             let node = node_runtime.node().await?;
             let mut env = node.env();
-            env.extend(agent.env.clone());
+            env.extend(launch.env);
             // Like npx, run the bin as what it is: some packages ship a native binary there.
             if !runs_with_node(&executable) {
                 return Ok(AgentCommand {
                     path: executable,
-                    args: agent.args.clone(),
+                    args: launch.args,
                     env,
                     env_remove: Vec::new(),
                 });
             }
             let mut args = vec![executable.to_string_lossy().into_owned()];
-            args.extend(agent.args.iter().cloned());
+            args.extend(launch.args);
             Ok(AgentCommand {
                 path: node.node_path(),
                 args,

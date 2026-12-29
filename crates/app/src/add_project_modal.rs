@@ -1,8 +1,9 @@
 //! Adding a project when there are other machines (t3code's add-project palette): pick the
 //! machine, then type the folder's path there with its folders suggested as you go. This Mac's
-//! folders come from the system's folder picker instead.
+//! folders come from the system's folder picker instead, or are typed here too where there's
+//! no picker (a Linux desktop without a portal for one).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use agentz_protocol::{CAPABILITY_BROWSE_DIRECTORIES, DirectoryEntry};
@@ -13,8 +14,10 @@ use gpui::{
 use text_input::{TextInput, TextInputEvent};
 use ui::{ListItem, ListItemSpacing, Tooltip, WithScrollbar as _, prelude::*};
 
+use crate::controls::{NO_MATCHES, error_line};
 use crate::dialog_layout::{
-    DialogFrame, dialog_surface, in_sheet, sheet_header, sheet_header_action, sheet_search_field,
+    DialogFrame, PICKER_WIDTH, dialog_surface, in_sheet, sheet_header, sheet_header_action,
+    sheet_search_field,
 };
 use crate::machines::{MachineId, Machines, ProjectKey};
 use crate::quick_loading::loading_line;
@@ -56,6 +59,48 @@ enum PathRow {
     Folder(DirectoryEntry),
 }
 
+/// The folders a machine suggested for a path as it was typed, or why it couldn't.
+#[derive(Default)]
+struct Listing {
+    /// `None` before the first answer.
+    text: Option<String>,
+    folders: Vec<DirectoryEntry>,
+    error: Option<SharedString>,
+}
+
+impl Listing {
+    /// The folders for what's typed now, when the listing answers it: it was made for that
+    /// path, or for a shorter start of the same folder's name, whose folders are narrowed as
+    /// the server would. `None` when the machine has to list again.
+    fn answers(&self, typed: &str) -> Option<Vec<DirectoryEntry>> {
+        let (listed_parent, listed_start) = split_path(self.text.as_deref()?);
+        let (parent, start) = split_path(typed);
+        let start = start.to_lowercase();
+        if self.error.is_some()
+            || parent != listed_parent
+            || !start.starts_with(&listed_start.to_lowercase())
+        {
+            return None;
+        }
+        Some(
+            self.folders
+                .iter()
+                .filter(|folder| folder.name.to_lowercase().starts_with(&start))
+                .cloned()
+                .collect(),
+        )
+    }
+}
+
+/// The folder a typed path lists and the start of the name typed after it, as
+/// `Request::BrowseDirectories` splits it.
+fn split_path(typed: &str) -> (&str, &str) {
+    match typed.trim() {
+        "" | "~" => ("~", ""),
+        typed => typed.rsplit_once('/').unwrap_or(("", typed)),
+    }
+}
+
 pub enum AddProjectModalEvent {
     ProjectAdded(ProjectKey),
     /// This Mac was picked; its folders come from the system's picker.
@@ -70,8 +115,11 @@ pub struct AddProjectModal {
     picks_machine: bool,
     machine_rows: Vec<MachineId>,
     path_rows: Vec<PathRow>,
-    /// Folders the machine suggested for the typed path, or why it couldn't.
-    folders: Result<Vec<DirectoryEntry>, SharedString>,
+    /// What the machine last listed. While the next answer is on its way, its rows stay, but
+    /// Tab waits for the answer.
+    listing: Listing,
+    /// Tab was pressed before the machine listed the typed path: it completes once it has.
+    completes_when_listed: bool,
     selected_index: usize,
     scroll_handle: ScrollHandle,
     adding: bool,
@@ -108,7 +156,8 @@ impl AddProjectModal {
             picks_machine: machine.is_none(),
             machine_rows: Vec::new(),
             path_rows: Vec::new(),
-            folders: Ok(Vec::new()),
+            listing: Listing::default(),
+            completes_when_listed: false,
             selected_index: 0,
             scroll_handle: ScrollHandle::new(),
             adding: false,
@@ -123,6 +172,36 @@ impl AddProjectModal {
         this
     }
 
+    /// Says why a folder picked outside the dialog wasn't added, with its path to try again,
+    /// or why it couldn't be picked at all.
+    pub fn with_error(
+        self,
+        path: Option<&Path>,
+        error: SharedString,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        if let Some(path) = path {
+            let path = path.to_string_lossy().into_owned();
+            self.input.update(cx, |input, cx| input.set_text(path, cx));
+        }
+        // A change of the field clears the error, and the ones made here are still to be heard.
+        let this = cx.weak_entity();
+        cx.defer(move |cx| {
+            this.update(cx, |this, cx| {
+                this.error = Some(error);
+                cx.notify();
+            })
+            .ok();
+        });
+        self
+    }
+
+    /// The error shown and the path typed.
+    #[cfg(test)]
+    pub fn error_for_test(&self, cx: &App) -> (Option<SharedString>, String) {
+        (self.error.clone(), self.input.read(cx).text().to_string())
+    }
+
     fn client(&self, machine: MachineId, cx: &App) -> Option<Entity<ServerClient>> {
         self.machines.read(cx).client(machine, cx)
     }
@@ -131,7 +210,8 @@ impl AddProjectModal {
         self.step = step;
         self.selected_index = 0;
         self.error = None;
-        self.folders = Ok(Vec::new());
+        self.listing = Listing::default();
+        self.completes_when_listed = false;
         self.scroll_handle.set_offset(gpui::point(px(0.), px(0.)));
         let (placeholder, text) = match step {
             Step::Machine => ("Search machines…", ""),
@@ -155,6 +235,7 @@ impl AddProjectModal {
         }
         self.selected_index = 0;
         self.error = None;
+        self.completes_when_listed = false;
         if let Step::Path(machine) = self.step {
             self.browse(machine, cx);
         }
@@ -166,31 +247,61 @@ impl AddProjectModal {
             return;
         };
         if !client.read(cx).is_online() {
-            self.folders = Err(format!("{} is offline", client.read(cx).label()).into());
+            self.listing = Listing {
+                error: Some(format!("{} is offline", client.read(cx).label()).into()),
+                ..Default::default()
+            };
             return;
         }
         if !client
             .read(cx)
             .has_capability(CAPABILITY_BROWSE_DIRECTORIES)
         {
-            self.folders = Err("This machine's agentz-server can't suggest folders".into());
+            self.listing = Listing {
+                error: Some("This machine's agentz-server can't suggest folders".into()),
+                ..Default::default()
+            };
             return;
         }
         let partial_path = self.input.read(cx).text().to_string();
         self._browse = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(BROWSE_DEBOUNCE).await;
-            let listing =
-                client.update(cx, |client, cx| client.browse_directories(partial_path, cx));
-            let folders = listing
-                .await
-                .map(|listing| listing.entries)
-                .map_err(|error| SharedString::from(format!("{error:#}")));
-            this.update(cx, |this, cx| {
-                this.folders = folders;
-                this.update_rows(cx);
-            })
-            .ok();
+            let listing = client.update(cx, |client, cx| {
+                client.browse_directories(partial_path.clone(), cx)
+            });
+            let listing = match listing.await {
+                Ok(listing) => Listing {
+                    text: Some(partial_path),
+                    folders: listing.entries,
+                    error: None,
+                },
+                Err(error) => Listing {
+                    text: Some(partial_path),
+                    folders: Vec::new(),
+                    error: Some(format!("{error:#}").into()),
+                },
+            };
+            this.update(cx, |this, cx| this.set_listing(listing, cx))
+                .ok();
         });
+    }
+
+    /// The machine's answer for what's typed now: typing on drops the request before it.
+    fn set_listing(&mut self, listing: Listing, cx: &mut Context<Self>) {
+        self.listing = listing;
+        self.update_rows(cx);
+        if std::mem::take(&mut self.completes_when_listed)
+            && let Some(folder) = self.first_folder()
+        {
+            self.enter_folder(&folder, cx);
+        }
+    }
+
+    fn first_folder(&self) -> Option<DirectoryEntry> {
+        self.path_rows.iter().find_map(|row| match row {
+            PathRow::Folder(folder) => Some(folder.clone()),
+            PathRow::Add(_) => None,
+        })
     }
 
     fn update_rows(&mut self, cx: &mut Context<Self>) {
@@ -208,11 +319,14 @@ impl AddProjectModal {
                     .collect();
             }
             Step::Path(_) => {
+                let folders = self
+                    .listing
+                    .answers(&query)
+                    .unwrap_or_else(|| self.listing.folders.clone());
                 let add = (!query.is_empty()).then(|| PathRow::Add(query));
-                let folders = self.folders.as_ref().map(Vec::as_slice).unwrap_or(&[]);
                 self.path_rows = add
                     .into_iter()
-                    .chain(folders.iter().cloned().map(PathRow::Folder))
+                    .chain(folders.into_iter().map(PathRow::Folder))
                     .collect();
             }
         }
@@ -265,25 +379,28 @@ impl AddProjectModal {
         }
     }
 
-    /// Goes into the selected folder, or the first one when the typed path is selected.
+    /// Goes into the selected folder, or the first one when the typed path is selected: once
+    /// the machine has listed that path, if it hasn't yet.
     fn complete_folder(&mut self, _: &CompleteFolder, _: &mut Window, cx: &mut Context<Self>) {
-        let folder = self
-            .path_rows
-            .get(self.selected_index)
-            .and_then(|row| match row {
-                PathRow::Folder(folder) => Some(folder),
-                PathRow::Add(_) => None,
-            })
-            .or_else(|| {
-                self.path_rows.iter().find_map(|row| match row {
-                    PathRow::Folder(folder) => Some(folder),
-                    PathRow::Add(_) => None,
-                })
-            })
-            .cloned();
-        if let Some(folder) = folder {
-            self.enter_folder(&folder, cx);
+        if !matches!(self.step, Step::Path(_)) {
+            return;
         }
+        if let Some(PathRow::Folder(folder)) = self.path_rows.get(self.selected_index).cloned() {
+            self.enter_folder(&folder, cx);
+        } else if self.is_listed(cx) {
+            if let Some(folder) = self.first_folder() {
+                self.enter_folder(&folder, cx);
+            }
+        } else {
+            self.completes_when_listed = true;
+        }
+    }
+
+    /// Whether the rows are the typed path's, not those of the one before it.
+    fn is_listed(&self, cx: &App) -> bool {
+        self.listing
+            .answers(self.input.read(cx).text().trim())
+            .is_some()
     }
 
     fn cancel(&mut self, _: &menu::Cancel, _: &mut Window, cx: &mut Context<Self>) {
@@ -317,10 +434,11 @@ impl AddProjectModal {
         }
     }
 
-    /// Replaces the typed path's last part with the folder, keeping a leading `~` as typed.
+    /// Replaces the last part of the path the folder was listed for with the folder, keeping a
+    /// leading `~` as typed.
     fn enter_folder(&mut self, folder: &DirectoryEntry, cx: &mut Context<Self>) {
-        let text = self.input.read(cx).text().to_string();
-        let path = completed_path(&text, folder);
+        let listed = self.listing.text.as_deref().unwrap_or_default();
+        let path = completed_path(listed, folder);
         self.input.update(cx, |input, cx| input.set_text(path, cx));
     }
 
@@ -391,7 +509,7 @@ impl AddProjectModal {
             .when(sheet, |item| item.height(px(44.)))
             .disabled(is_disabled)
             .start_slot(
-                Icon::new(Machines::global(cx).read(cx).machine_icon(machine, cx))
+                Icon::new(Machines::global(cx).read(cx).machine_mark(machine, cx))
                     .size(IconSize::Small)
                     .color(Color::Muted),
             )
@@ -460,6 +578,15 @@ impl AddProjectModal {
             .into_any_element()
     }
 
+    /// What the keys do on the selected row.
+    fn foot_text(&self) -> &'static str {
+        match self.path_rows.get(self.selected_index) {
+            _ if self.adding => "Adding…",
+            Some(PathRow::Folder(_)) => "Tab or Enter opens the folder",
+            _ => "Tab completes a folder \u{b7} Enter adds the project",
+        }
+    }
+
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let divider = cx.theme().colors().border;
         let title: AnyElement = match self.step {
@@ -481,7 +608,7 @@ impl AddProjectModal {
                     )
                 })
                 .child(
-                    Icon::new(Machines::global(cx).read(cx).machine_icon(machine, cx))
+                    Icon::new(Machines::global(cx).read(cx).machine_mark(machine, cx))
                         .size(IconSize::Small)
                         .color(Color::Muted),
                 )
@@ -544,23 +671,23 @@ impl Render for AddProjectModal {
                 .map(|(index, row)| self.render_path_row(index, machine, row, sheet, cx))
                 .collect(),
         };
-        let note: Option<SharedString> = match (&self.step, &self.folders) {
-            (Step::Machine, _) => rows.is_empty().then(|| "No matching machines".into()),
-            (Step::Path(_), Err(error)) => Some(error.clone()),
-            (Step::Path(_), Ok(folders)) => (folders.is_empty()
+        let note: Option<SharedString> = match (&self.step, &self.listing.error) {
+            (Step::Machine, _) => rows.is_empty().then(|| NO_MATCHES.into()),
+            (Step::Path(_), Some(error)) => Some(error.clone()),
+            (Step::Path(_), None) => (self.first_folder().is_none()
+                && self.is_listed(cx)
                 && !self.input.read(cx).text().is_empty())
-            .then(|| "No matching folders".into()),
+            .then(|| NO_MATCHES.into()),
         };
-        let error = self.error.clone().map(|error| {
-            div()
-                .px_3()
-                .pb_2()
-                .child(Label::new(error).size(LabelSize::Small).color(Color::Error))
-        });
+        let error = self
+            .error
+            .clone()
+            .map(|error| div().px_3().pb_2().child(error_line(error)));
 
-        let rows_list = div()
+        let rows_list = v_flex()
             .id("add-project-rows-scroll")
-            .when(sheet, |wrapper| wrapper.flex_1().min_h_0())
+            .min_h_0()
+            .when(sheet, |wrapper| wrapper.flex_1())
             .child(
                 v_flex()
                     .id("add-project-rows")
@@ -568,7 +695,7 @@ impl Render for AddProjectModal {
                         if sheet {
                             list.size_full()
                         } else {
-                            list.max_h(rems(26.))
+                            list.min_h_0().max_h(rems(26.))
                         }
                     })
                     .overflow_y_scroll()
@@ -590,16 +717,10 @@ impl Render for AddProjectModal {
             )
             .vertical_scrollbar_for(&self.scroll_handle, window, cx);
 
-        dialog_surface(DialogFrame::Picker, rems(36.), window, cx)
+        dialog_surface(DialogFrame::Picker, PICKER_WIDTH, window, cx)
             .key_context(KEY_CONTEXT)
             .debug_selector(|| "add-project-modal".into())
-            .map(|root| {
-                if sheet {
-                    root.flex_1().min_h_0()
-                } else {
-                    root.max_h(rems(34.))
-                }
-            })
+            .when(sheet, |root| root.flex_1().min_h_0())
             .on_action(cx.listener(Self::select_next))
             .on_action(cx.listener(Self::select_previous))
             .on_action(cx.listener(Self::confirm))
@@ -620,13 +741,9 @@ impl Render for AddProjectModal {
                                     .border_t_1()
                                     .border_color(divider)
                                     .child(
-                                        Label::new(if self.adding {
-                                            "Adding…"
-                                        } else {
-                                            "Tab completes a folder \u{b7} Enter adds the selected path"
-                                        })
-                                        .size(LabelSize::Small)
-                                        .color(Color::Muted),
+                                        Label::new(self.foot_text())
+                                            .size(LabelSize::Small)
+                                            .color(Color::Muted),
                                     ),
                             )
                         });
@@ -635,9 +752,7 @@ impl Render for AddProjectModal {
                     sheet_header_action(
                         "Add",
                         self.adding,
-                        cx.listener(|this, _, window, cx| {
-                            this.confirm(&menu::Confirm, window, cx)
-                        }),
+                        cx.listener(|this, _, window, cx| this.confirm(&menu::Confirm, window, cx)),
                     )
                 });
                 let machine_line = match self.step {
@@ -658,11 +773,9 @@ impl Render for AddProjectModal {
                                 )
                             })
                             .child(
-                                Icon::new(
-                                    Machines::global(cx).read(cx).machine_icon(machine, cx),
-                                )
-                                .size(IconSize::Small)
-                                .color(Color::Muted),
+                                Icon::new(Machines::global(cx).read(cx).machine_mark(machine, cx))
+                                    .size(IconSize::Small)
+                                    .color(Color::Muted),
                             )
                             .child(
                                 Label::new(format!(
@@ -698,23 +811,16 @@ impl Render for AddProjectModal {
                 .children(error)
                 // The keyboard-hint footer is for keys a touch screen doesn't have
                 // (`design/mobile-view`, topic 16 B); "Adding…" still shows.
-                .when(
-                    matches!(self.step, Step::Path(_)) && self.adding,
-                    |modal| {
-                        modal.child(
-                            div().px_4().pb_4().child(
-                                loading_line("Adding…"),
-                            ),
-                        )
-                    },
-                )
+                .when(matches!(self.step, Step::Path(_)) && self.adding, |modal| {
+                    modal.child(div().px_4().pb_4().child(loading_line("Adding…")))
+                })
             })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{AddProjectModal, completed_path, restarted_path};
+    use super::{AddProjectModal, CompleteFolder, Listing, completed_path, restarted_path};
     use agentz_protocol::DirectoryEntry;
     use gpui::TestAppContext;
     use std::path::PathBuf;
@@ -761,6 +867,103 @@ mod tests {
             cx.simulate_input("~/code");
             assert_eq!(text(cx), "~/code");
         }
+    }
+
+    fn listing(text: &str, parent: &str, names: &[&str]) -> Listing {
+        Listing {
+            text: Some(text.into()),
+            folders: names
+                .iter()
+                .map(|name| DirectoryEntry {
+                    name: name.to_string(),
+                    path: PathBuf::from(parent).join(name),
+                })
+                .collect(),
+            error: None,
+        }
+    }
+
+    /// Typing on in a folder's name narrows what's listed; another folder's listing says
+    /// nothing about the path.
+    #[test]
+    fn a_listing_answers_the_same_folder_s_longer_names() {
+        let home = listing(
+            "~/",
+            "/home/me",
+            &["Applications", "agentZ", "projects", ".ssh"],
+        );
+        let names = |typed: &str| -> Option<Vec<String>> {
+            let folders = home.answers(typed)?;
+            Some(folders.into_iter().map(|folder| folder.name).collect())
+        };
+        assert_eq!(names("~/ag"), Some(vec!["agentZ".to_string()]));
+        assert_eq!(names("~/."), Some(vec![".ssh".to_string()]));
+        assert_eq!(names("~").map(|names| names.len()), Some(4));
+        assert_eq!(names("~/projects/"), None);
+        assert_eq!(names("/"), None);
+        let narrower = listing("~/pro", "/home/me", &["projects"]);
+        assert!(narrower.answers("~/p").is_none());
+        assert!(Listing::default().answers("~/").is_none());
+    }
+
+    /// Tab right after typing completes with the typed path's folders, as a shell does: from
+    /// what's listed when that answers it, else once the machine has listed the path.
+    #[gpui::test]
+    fn tab_waits_for_the_typed_path_s_folders(cx: &mut TestAppContext) {
+        let remote = MachineId::Remote(7);
+        cx.update(|cx| {
+            crate::init_for_test(cx);
+            let clients = [(MachineId::Local, "This Mac"), (remote, "devbox")]
+                .into_iter()
+                .map(|(machine, label)| ServerClient::new_for_test(machine, label.into(), cx))
+                .collect();
+            crate::machines::init_for_test(clients, cx);
+        });
+        let (modal, cx) =
+            cx.add_window_view(|window, cx| AddProjectModal::new(Some(remote), window, cx));
+        let answer = |cx: &mut gpui::VisualTestContext, listing: Listing| {
+            modal.update(cx, |modal, cx| modal.set_listing(listing, cx));
+            cx.run_until_parked();
+        };
+        let text = |cx: &mut gpui::VisualTestContext| {
+            modal.read_with(cx, |modal, cx| modal.input.read(cx).text().to_string())
+        };
+        answer(
+            cx,
+            listing("~/", "/home/me", &["Applications", "agentZ", "projects"]),
+        );
+        // The machine is offline to the test, so typing would put that in the listing's place.
+        let type_text = |cx: &mut gpui::VisualTestContext, typed: &'static str| {
+            modal.update(cx, |modal, cx| {
+                let listing = std::mem::take(&mut modal.listing);
+                modal
+                    .input
+                    .update(cx, |input, cx| input.set_text(typed, cx));
+                let modal = cx.entity();
+                cx.defer(move |cx| {
+                    modal.update(cx, |modal, cx| {
+                        modal.listing = listing;
+                        modal.update_rows(cx);
+                    })
+                });
+            });
+            cx.run_until_parked();
+        };
+        type_text(cx, "~/pro");
+        cx.dispatch_action(CompleteFolder);
+        cx.run_until_parked();
+        assert_eq!(text(cx), "~/projects/");
+
+        answer(cx, listing("~/projects", "/home/me", &["projects"]));
+        type_text(cx, "~/projects/");
+        cx.dispatch_action(CompleteFolder);
+        cx.run_until_parked();
+        assert_eq!(text(cx), "~/projects/", "projects isn't in itself");
+        answer(
+            cx,
+            listing("~/projects/", "/home/me/projects", &["agentZ", "api"]),
+        );
+        assert_eq!(text(cx), "~/projects/agentZ/");
     }
 
     #[test]

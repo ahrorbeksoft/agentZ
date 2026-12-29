@@ -19,10 +19,7 @@ fn page_with_an_agent(
                         agents: vec![listing(
                             "claude",
                             "Claude Agent",
-                            InstallState::Installed {
-                                version: "2.0.0".into(),
-                                update_available: false,
-                            },
+                            InstallState::installed("2.0.0"),
                         )],
                         is_fetching: false,
                         fetch_error: None,

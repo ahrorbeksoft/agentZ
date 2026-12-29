@@ -45,12 +45,7 @@ impl AgentThread {
         }
         match message.kind {
             MessageKind::Connected(Ok((command, connected))) => {
-                self.command = Some(command.clone());
-                // The tool credential is the server's own: never in what clients see or the
-                // transcript saves.
-                let mut shown = command;
-                shown.env.remove(agentz_protocol::TOOL_TOKEN_VARIABLE);
-                self.view.state.command = Some(shown);
+                self.command = Some(command);
                 // `agy acp` steers on v1: it carries the turn on under the next prompt.
                 self.steers_with_prompts = !connected.wire.is_v2()
                     && antigravity_steers_with_prompt(connected.agent_info.as_ref());
@@ -93,6 +88,12 @@ impl AgentThread {
                     self.authenticate(method_id, None);
                     return;
                 }
+                // No session is opened for it, which could find it still logged in.
+                if std::mem::take(&mut self.logout_once_connected) && self.supports_logout() {
+                    self.view.state.status = ConnectionStatus::AuthRequired;
+                    self.logout();
+                    return;
+                }
                 if std::mem::take(&mut self.waits_for_login) {
                     self.view.state.status = ConnectionStatus::AuthRequired;
                     self.fail_queued_prompts(FailedMessage::NeedsLogin);
@@ -104,6 +105,7 @@ impl AgentThread {
             }
             MessageKind::Connected(Err(error)) => {
                 log::error!("failed to start agent: {error:#}");
+                self.logout_once_connected = false;
                 self.cancel_pending_rewind("the agent failed to start");
                 self.fail(format!("{error:#}"));
             }
@@ -259,6 +261,7 @@ impl AgentThread {
                     self.view.state.logged_in = Some(false);
                     self.checked_logged_in = Some(false);
                     self.emit(AgentThreadEvent::LoggedOut);
+                    self.emit(AgentThreadEvent::LogoutDone);
                     if self.opens_session {
                         self.view.state.status = ConnectionStatus::AuthRequired;
                     } else {

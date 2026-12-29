@@ -43,25 +43,11 @@ pub(crate) struct ExitMachines {
 }
 
 impl ExitMachines {
-    pub(crate) fn load(folder: &Path) -> Result<Self> {
+    pub(crate) fn load(folder: &Path) -> Self {
         let path = folder.join("exit-machines.json");
-        let stored = match std::fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .with_context(|| format!("parsing {}", path.display()))?,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Stored::default(),
-            Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
-        };
-        Ok(Self {
-            path,
-            stored,
-            saved_at: 0,
-        })
-    }
-
-    pub(crate) fn empty(folder: &Path) -> Self {
         Self {
-            path: folder.join("exit-machines.json"),
-            stored: Stored::default(),
+            stored: projects::load_state(&path).state,
+            path,
             saved_at: 0,
         }
     }
@@ -216,7 +202,7 @@ mod tests {
     #[test]
     fn a_grant_works_until_replaced_or_revoked() {
         let folder = tempfile::tempdir().expect("a folder");
-        let mut machines = ExitMachines::load(folder.path()).expect("loads");
+        let mut machines = ExitMachines::load(folder.path());
         let (user, password) = machines.grant("proton-id", "proton", NOW).expect("granted");
         assert_eq!(
             machines.authenticate(&user, &password).as_deref(),
@@ -225,7 +211,7 @@ mod tests {
         assert_eq!(machines.authenticate(&user, "wrong"), None);
 
         // Kept across a restart, with the password's hash alone.
-        let reloaded = ExitMachines::load(folder.path()).expect("loads");
+        let reloaded = ExitMachines::load(folder.path());
         assert!(reloaded.authenticate(&user, &password).is_some());
         let file =
             std::fs::read_to_string(folder.path().join("exit-machines.json")).expect("saved");

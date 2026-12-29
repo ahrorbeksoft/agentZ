@@ -16,17 +16,36 @@ use wasm_bindgen::{JsCast as _, JsValue};
 use crate::MermaidTheme;
 
 #[wasm_bindgen(inline_js = r#"
+// How long to wait before each further try, in milliseconds.
+const RETRIES = [1000, 3000];
 let loading = null;
+let failedImports = 0;
+
+async function load(urls) {
+  for (let tries = 0; ; tries++) {
+    try {
+      // Browsers may keep a failed import for as long as the page lives, by its URL.
+      const url = failedImports === 0 ? urls.js : `${urls.js}?retry=${failedImports}`;
+      const module = await import(url).catch((error) => {
+        failedImports += 1;
+        throw error;
+      });
+      await module.default({ module_or_path: fetch(urls.wasm) });
+      return module;
+    } catch (error) {
+      if (tries === RETRIES.length) throw error;
+      await new Promise((resolve) => setTimeout(resolve, RETRIES[tries]));
+    }
+  }
+}
+
 export function load_mermaid() {
   if (loading === null) {
     const urls = globalThis.agentzMermaid;
     loading = urls
-      ? import(urls.js).then(async (module) => {
-          await module.default({ module_or_path: fetch(urls.wasm) });
-          return module;
-        })
+      ? load(urls)
       : Promise.reject(new Error("this page names no Mermaid module"));
-    // A failed download is tried again with the next diagram.
+    // Once every try failed, the next diagram starts over.
     loading.catch(() => {
       loading = null;
     });
@@ -48,7 +67,9 @@ pub async fn render_in_browser(
     let module = wasm_bindgen_futures::JsFuture::from(load_mermaid())
         .await
         .map_err(js_error)
-        .context("loading the Mermaid module")?;
+        .context("loading the Mermaid module")
+        // The diagram shows as its code, which says nothing of why.
+        .inspect_err(|error| log::warn!("{error:#}"))?;
     let render = js_sys::Reflect::get(&module, &JsValue::from_str("render"))
         .map_err(js_error)?
         .dyn_into::<js_sys::Function>()

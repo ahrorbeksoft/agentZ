@@ -13,6 +13,8 @@ use ui::{Checkbox, ToggleState, Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use crate::controls::fold_arrow;
+use crate::theme_colors::words_on_tint;
+use crate::thread_entity::Delivery;
 use crate::times::format_moment;
 
 use super::AgentView;
@@ -47,19 +49,32 @@ pub(super) struct ReplacedMessages {
 }
 
 impl AgentView {
-    /// Whether the message at `index` offers Edit from Here: one of the user's own, between
-    /// turns, where Fork is offered (not in a subthread or subchat).
+    /// Whether the message at `index` offers Edit from Here: one of the user's own, or one of
+    /// theirs an agent rewrote, between turns, where Fork is offered (not in a subthread or
+    /// subchat), or one that didn't get through.
     pub(super) fn can_edit_message(&self, index: usize, cx: &App) -> bool {
         let thread = self.thread.read(cx);
+        if thread.pending_at(index).is_some() {
+            return !self.is_archived && thread.delivery(index) == Some(Delivery::NotSent);
+        }
         self.can_fork(cx)
             && !self.is_archived
             && self.takes_messages(cx)
             && self.client.read(cx).is_online()
             && !thread.is_working()
-            && thread.pending_at(index).is_none()
-            && matches!(thread.entries().get(index), Some(Entry::UserMessage(_)))
-            && thread.prompt_sender(index).is_none()
-            && !thread.is_task_notice(index)
+            && thread.is_users_to_edit(index)
+    }
+
+    /// What the pencil of the message at `index` is called, where it offers one: a message that
+    /// didn't get through goes back in the composer, with nothing after it to give way.
+    pub(super) fn edit_label(&self, index: usize, cx: &App) -> Option<&'static str> {
+        self.can_edit_message(index, cx).then(|| {
+            if self.thread.read(cx).pending_at(index).is_some() {
+                "Edit"
+            } else {
+                "Edit from Here"
+            }
+        })
     }
 
     /// Puts the message at `index` in the composer to edit, keeping what was typed for a
@@ -71,6 +86,10 @@ impl AgentView {
         cx: &mut Context<Self>,
     ) {
         if !self.can_edit_message(index, cx) {
+            return;
+        }
+        if let Some(unsent) = self.thread.read(cx).pending_at(index) {
+            self.take_back_unsent(unsent, window, cx);
             return;
         }
         let Some(Entry::UserMessage(text)) = self.thread.read(cx).entries().get(index).cloned()
@@ -112,6 +131,30 @@ impl AgentView {
         cx.notify();
     }
 
+    /// Gives the composer back a message that didn't get through, before what's typed there:
+    /// it leaves the conversation, where it would otherwise wait to be sent for good.
+    pub(super) fn take_back_unsent(
+        &mut self,
+        id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let taken = self
+            .thread
+            .update(cx, |thread, cx| thread.take_back_unsent(id, cx));
+        let Some(mut prompt) = taken else {
+            return;
+        };
+        let draft = self.composer_prompt(cx);
+        if !draft.is_empty() {
+            prompt.push(PromptPart::Text("\n\n".into()));
+            prompt.extend(draft);
+        }
+        self.restore_prompt(&prompt, cx);
+        window.focus(&self.composer.focus_handle(cx), cx);
+        cx.notify();
+    }
+
     /// Leaves the edit, giving the composer back what was typed before. Whether there was one.
     pub(super) fn cancel_edit(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(editing) = self.editing.take() else {
@@ -122,9 +165,14 @@ impl AgentView {
         true
     }
 
-    /// Ends an edit whose message is gone, as when another client's edit replaced it.
+    /// Ends an edit whose message is gone, as when another client's edit replaced it. Its own
+    /// sending replaces it too, before the answer, which ends the edit.
     pub(super) fn drop_stale_edit(&mut self, cx: &App) {
-        let entry = self.editing.as_ref().map(|editing| editing.entry);
+        let entry = self
+            .editing
+            .as_ref()
+            .filter(|editing| editing.sending.is_none())
+            .map(|editing| editing.entry);
         if entry.is_some_and(|entry| {
             !matches!(
                 self.thread.read(cx).entries().get(entry),
@@ -165,6 +213,7 @@ impl AgentView {
                         if let Some(editing) = this.editing.as_mut() {
                             editing.sending = None;
                         }
+                        this.drop_stale_edit(cx);
                         this.continue_error =
                             Some(format!("Couldn't edit the message: {error:#}").into());
                     }
@@ -277,7 +326,9 @@ impl AgentView {
             "· replaces {}",
             messages_label(replaced_message_count(&entries[editing.entry..]))
         );
-        let accent = cx.theme().colors().text_accent;
+        const TINT: f32 = 0.12;
+        let accent = cx.theme().colors().border_focused;
+        let words = Color::Custom(words_on_tint(accent, TINT, cx));
         let chip = h_flex()
             .debug_selector(|| "edit-chip".into())
             .w_full()
@@ -290,16 +341,16 @@ impl AgentView {
                     .px_2()
                     .gap_1p5()
                     .rounded_md()
-                    .bg(accent.opacity(0.12))
+                    .bg(accent.opacity(TINT))
                     .child(
                         Icon::new(IconName::Pencil)
                             .size(IconSize::XSmall)
-                            .color(Color::Accent),
+                            .color(words),
                     )
                     .child(
                         Label::new(label)
                             .size(LabelSize::Small)
-                            .color(Color::Accent)
+                            .color(words)
                             .single_line(),
                     ),
             )
@@ -412,7 +463,11 @@ impl AgentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let mark = *self.thread.read(cx).edit_mark(index)?;
+        let mark = *self
+            .thread
+            .read(cx)
+            .edit_mark(index)
+            .filter(|mark| mark.has_divider())?;
         let replaced = self.replaced_messages.get(&mark.made_at);
         let border = cx.theme().colors().border;
         let line = || div().flex_1().min_w_4().h_px().bg(border);

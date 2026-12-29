@@ -163,8 +163,10 @@ fn hints_and_emptiness() {
     assert!(Vocabulary::new(&[]).hints.is_empty());
 }
 
+/// Each spelling is compared with those it shares a word with, not with all the others, which
+/// for 200 pairs would be 40,000 times over.
 #[test]
-fn builds_300_lines_quickly() {
+fn building_300_lines_compares_few_of_them() {
     let mut entries: Vec<DictationTerm> = (0..100)
         .map(|index| word(&format!("term{index}")))
         .collect();
@@ -174,11 +176,12 @@ fn builds_300_lines_quickly() {
             &format!("Word{index} Tail{index}"),
         )
     }));
-    let started = std::time::Instant::now();
+    let before = COMPARISONS.with(std::cell::Cell::get);
     let vocabulary = Vocabulary::new(&entries);
+    let compared = COMPARISONS.with(std::cell::Cell::get) - before;
     assert!(vocabulary.rejected.is_empty());
     assert_eq!(validate(&entries).terms.len(), 100);
-    assert!(started.elapsed() < std::time::Duration::from_millis(100));
+    assert!(compared < 10 * entries.len(), "{compared} comparisons");
 }
 
 #[test]

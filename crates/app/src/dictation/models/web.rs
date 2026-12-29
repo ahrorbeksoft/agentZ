@@ -1,7 +1,7 @@
 //! The web app's packs: kept in the browser's Cache Storage and recognized in the dictation
 //! worker (`crate::dictation::web`), which downloads, checks and unzips them itself.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -22,7 +22,11 @@ thread_local! {
     static LAST_LANGUAGE: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
-pub(super) struct Browser;
+#[derive(Default)]
+pub(super) struct Browser {
+    /// Whether the worker is heard already, which goes on for as long as the app runs.
+    listening: Cell<bool>,
+}
 
 /// The packs' files among the worker's kept `names`.
 fn installed(names: &[String]) -> HashSet<&'static str> {
@@ -35,7 +39,6 @@ fn installed(names: &[String]) -> HashSet<&'static str> {
 
 impl Backend for Browser {
     fn look(&self, cx: &mut Context<DictationModels>) {
-        let mut events = worker::listen();
         // Read from the page, so the worker starts only to download or dictate.
         cx.spawn(async move |this, cx| {
             let names = worker::kept_files().await;
@@ -43,11 +46,15 @@ impl Backend for Browser {
                 .log_err();
         })
         .detach();
-        // Hears the worker for as long as the app runs: every download's progress and end.
+        if self.listening.replace(true) {
+            return;
+        }
+        // Hears the worker for as long as the app runs: every download's progress and end, and
+        // what broke it.
+        let mut events = worker::listen();
         cx.spawn(async move |this, cx| {
             while let Some(event) = events.next().await {
                 let updated = this.update(cx, |models, cx| match event {
-                    WorkerEvent::Files { names } => models.found(installed(&names), cx),
                     WorkerEvent::Progress { name, done, .. } => {
                         if let Some(file) = model_file(&name) {
                             models.progressed(file, done, cx);
@@ -63,8 +70,15 @@ impl Backend for Browser {
                             models.downloaded(file, Err(anyhow::anyhow!(message)), cx);
                         }
                     }
-                    WorkerEvent::Started | WorkerEvent::Told { .. } | WorkerEvent::Error { .. } => {
-                    }
+                    WorkerEvent::Error { request, message } => match request.as_str() {
+                        "load" => models.worker_failed(false, &message, cx),
+                        "push" | "stop" => models.worker_failed(true, &message, cx),
+                        _ => {}
+                    },
+                    WorkerEvent::Told {
+                        told: Told::Failed { .. },
+                    } => models.recognizer_failed(),
+                    WorkerEvent::Started | WorkerEvent::Told { .. } => {}
                 });
                 if updated.is_err() {
                     return;
@@ -154,8 +168,15 @@ impl Recognizer for WorkerRecognizer {
                 if listening.load(Ordering::Acquire) {
                     return;
                 }
-                let WorkerEvent::Told { told } = event else {
-                    continue;
+                let told = match event {
+                    WorkerEvent::Told { told } => told,
+                    // No words come any more. Failing keeps what was said, for Retry.
+                    WorkerEvent::Error { request, message }
+                        if matches!(request.as_str(), "load" | "push" | "stop") =>
+                    {
+                        Told::Failed { message }
+                    }
+                    _ => continue,
                 };
                 let update = match told {
                     Told::Text {

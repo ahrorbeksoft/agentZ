@@ -133,10 +133,7 @@ impl ExitRoutes {
         inputs: mpsc::UnboundedSender<Input>,
     ) -> Self {
         let path = data_dir.join("network").join("exit-routes.json");
-        let stored = load(&path).unwrap_or_else(|error| {
-            log::error!("{error:#}");
-            Stored::default()
-        });
+        let stored: Stored = projects::load_state(&path).state;
         Self {
             inner: Arc::new(Inner {
                 path,
@@ -211,7 +208,7 @@ impl ExitRoutes {
         let port = self.listen()?;
         let mut state = self.inner.state.lock();
         if state.stored.secret.is_empty() {
-            state.stored.secret = new_secret()?;
+            state.stored.secret = crate::network::random_text(32)?;
             save(&self.inner.path, &state.stored)?;
             let secret = state.stored.secret.clone();
             // The accounts' user names come from the secret.
@@ -357,20 +354,7 @@ fn username(agent_id: &AgentId, account: AccountId, secret: &str) -> (String, St
         .collect();
     let user = format!("{agent}-{}", account.0);
     let digest = Sha256::digest(format!("{secret}\0{}\0{}", agent_id.0, account.0).as_bytes());
-    let password = digest[..16]
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    (user, password)
-}
-
-fn new_secret() -> Result<String> {
-    use ring::rand::SecureRandom as _;
-    let mut bytes = [0u8; 32];
-    ring::rand::SystemRandom::new()
-        .fill(&mut bytes)
-        .map_err(|_| anyhow::anyhow!("reading random bytes"))?;
-    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+    (user, crate::network::hex(&digest[..16]))
 }
 
 /// The port kept, waiting a little for a server that's exiting to let it go, else any.
@@ -387,16 +371,6 @@ fn bind_port(port: Option<u16>) -> Result<std::net::TcpListener> {
         }
     }
     std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).context("listening on 127.0.0.1")
-}
-
-fn load(path: &Path) -> Result<Stored> {
-    match std::fs::read(path) {
-        Ok(bytes) => {
-            serde_json::from_slice(&bytes).with_context(|| format!("parsing {}", path.display()))
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Stored::default()),
-        Err(error) => Err(error).with_context(|| format!("reading {}", path.display())),
-    }
 }
 
 fn save(path: &Path, stored: &Stored) -> Result<()> {

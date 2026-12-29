@@ -6,9 +6,7 @@ use gpui::Context;
 #[cfg(target_family = "wasm")]
 use gpui::Task;
 
-use super::{
-    StoredAccountSession, SyncStatus, UserAccountStore, VaultPayload, decrypt_remote_vault,
-};
+use super::UserAccountStore;
 
 /// Once the server has ended the session: with Delete local data, everything agentZ keeps in
 /// this browser goes and the page reloads. A tab that kept the account in memory reloads
@@ -56,7 +54,7 @@ pub(super) fn watch_storage(cx: &mut Context<UserAccountStore>) -> Option<Task<(
     }
 
     let window = web_sys::window()?;
-    let session_key = crate::storage::storage_key(&super::session_path());
+    let session_key = crate::storage::key(&super::session_path());
     let (sender, mut heard) = futures::channel::mpsc::unbounded::<Heard>();
     let on_storage =
         Closure::<dyn FnMut(web_sys::StorageEvent)>::new(move |event: web_sys::StorageEvent| {
@@ -132,40 +130,5 @@ impl UserAccountStore {
         self.session
             .as_ref()
             .is_some_and(|session| !session.remembered)
-    }
-
-    /// [`Self::sync_now`] for a session that only reads: the cloud's vault, applied as it is.
-    pub(super) fn pull_only(
-        &mut self,
-        session: StoredAccountSession,
-        vault_key: [u8; 32],
-        cx: &mut Context<Self>,
-    ) {
-        self.status = SyncStatus::Syncing;
-        cx.notify();
-        let api = self.api.clone();
-        cx.spawn(async move |this, cx| {
-            let outcome: anyhow::Result<(u64, i64, Option<VaultPayload>)> = async {
-                let remote = api.get_vault(&session.session_token).await?;
-                let vault = if remote.revision > session.last_revision
-                    || this.read_with(cx, |this, _| this.last_remote_vault.is_none())?
-                {
-                    decrypt_remote_vault(&vault_key, &remote).await?
-                } else {
-                    None
-                };
-                Ok((
-                    remote.revision,
-                    remote.updated_at.unwrap_or_else(super::unix_now),
-                    vault,
-                ))
-            }
-            .await;
-            this.update(cx, |this, cx| {
-                this.finish_sync(&session.session_token, outcome, None, cx);
-            })
-            .ok();
-        })
-        .detach();
     }
 }

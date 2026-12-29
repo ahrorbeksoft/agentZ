@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use projects::{ProjectId, ProjectsSnapshot, ProjectsUpdate};
+use projects::{ProjectId, ProjectsSnapshot, ProjectsUpdate, TaskChanges};
 use serde::{Deserialize, Serialize};
 
 use crate::accounts::{AccountId, AgentAccounts};
@@ -17,7 +17,7 @@ use crate::instructions::Instructions;
 use crate::mcp_servers::McpServer;
 use crate::message_search::MessageMatch;
 use crate::models::ModelPreferences;
-use crate::skills::{FoundSkill, ProjectSkill, Skill};
+use crate::skills::{FoundSkill, ProjectSkills, Skill};
 use crate::storage::Storage;
 use crate::terminal::{TerminalFrame, TerminalKey, TerminalMatches};
 use crate::thread::{EntryPage, ThreadUpdate, ThreadWindow, ToolCall};
@@ -149,6 +149,11 @@ pub enum Response {
     Tools(serde_json::Value),
     ToolResult(ToolResult),
     ThreadDiff(ThreadDiff),
+    ThreadChanges {
+        changes: TaskChanges,
+        /// As [`ThreadDiff::base_ref`].
+        base_ref: Option<String>,
+    },
     /// `None` for a file the thread's checkpoints don't cover.
     FileChanges(Option<FileChanges>),
     /// Answers [`Request::ListBranches`].
@@ -211,7 +216,8 @@ pub enum Response {
     },
     /// What a finished action did, to show the user.
     Message(String),
-    /// The files [`Request::ChangesSinceMessage`] found changed, relative to the thread's folder.
+    /// The files [`Request::ChangesSinceMessage`] found changed, or those that keep
+    /// [`Request::UndoRevert`] from going on, relative to the thread's folder.
     ChangedFiles(Vec<String>),
     /// What an edit replaced ([`Request::ReplacedEntries`]).
     Entries(Vec<crate::thread::Entry>),
@@ -237,7 +243,7 @@ pub enum Response {
     /// The skills and commands [`Request::FindSkills`] found in the agents' folders.
     FoundSkills(Vec<FoundSkill>),
     /// The skills [`Request::ProjectSkills`] found in the project's checkout.
-    ProjectSkills(Vec<ProjectSkill>),
+    ProjectSkills(ProjectSkills),
     /// The skills [`RepoRequest::List`] found in the repository.
     RepoSkills(crate::skills::RepoSkills),
     /// The files of the skill [`Request::ReadSkill`] named.
@@ -334,6 +340,10 @@ pub struct SessionSnapshot {
     /// (`always-allowed-tools.json`, [`crate::setup::ASKING_TOOLS`]).
     #[serde(default)]
     pub always_allowed_tools: Vec<String>,
+    /// The server's files that couldn't be read whole as it started, until a client says the
+    /// user has seen them ([`Request::UnreadableFilesSeen`]).
+    #[serde(default)]
+    pub unreadable_files: Vec<projects::UnreadableFile>,
 }
 
 fn default_true() -> bool {
@@ -407,12 +417,17 @@ pub enum Event {
     Network(crate::network::NetworkStatus),
     /// A tool call for one of the client's other machines, from [`Request::SetPeers`].
     RelayToolCall(RelayToolCall),
+    /// The call that runs a command on `machine` (a relayed `agentz_command_run`) is gone, so
+    /// the client tells that machine to stop it ([`Request::StopRelayedCommand`]).
+    StopRelayedCommand {
+        machine: String,
+        command: String,
+    },
     /// A catalog tool needs what only the app can do: [`crate::setup::AppCall`]. The app
     /// answers with [`Request::AppCallResult`].
     AppCall {
         call_id: u64,
         call: crate::setup::AppCall,
-        from: crate::setup::ToolOrigin,
     },
     /// The activity log gained an entry ([`Request::Activity`]); a page showing it refreshes.
     ActivityChanged,

@@ -3,10 +3,13 @@
 
 use std::ops::Range;
 use std::path::PathBuf;
+#[cfg(not(target_family = "wasm"))]
 use std::sync::Arc;
 
 use gpui::{App, HighlightStyle};
+#[cfg(not(target_family = "wasm"))]
 use theme::SyntaxTheme;
+#[cfg(not(target_family = "wasm"))]
 use ui::ActiveTheme as _;
 
 use super::text::FileText;

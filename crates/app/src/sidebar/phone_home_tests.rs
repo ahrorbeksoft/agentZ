@@ -179,3 +179,68 @@ fn desktop_width_has_no_phone_home(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("phone-section-recent").is_none());
     assert!(cx.debug_bounds("sidebar-search").is_some());
 }
+
+/// Return with nothing typed opened the first thread. With something typed it opens the
+/// result and ends the search, as a tap on one does.
+#[gpui::test]
+fn return_and_a_tap_in_the_phones_search(cx: &mut TestAppContext) {
+    let (sidebar, store, cx) = new_sidebar(cx);
+    show_snapshot(
+        &store,
+        ProjectsSnapshot {
+            threads: vec![thread(1, false, None), thread(2, false, None)],
+            ..Default::default()
+        },
+        cx,
+    );
+    phone(cx);
+    let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    cx.update(|_, cx| {
+        let opened = opened.clone();
+        cx.subscribe(&sidebar, move |_, event: &super::SidebarEvent, _| {
+            if let super::SidebarEvent::OpenThread(key) = event {
+                opened.borrow_mut().push(key.thread.0);
+            }
+        })
+        .detach();
+    });
+    let search = sidebar.read_with(cx, |sidebar, _| sidebar.search.clone());
+    let focus = search.read_with(cx, |search, cx| gpui::Focusable::focus_handle(search, cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+    cx.simulate_keystrokes("enter");
+    assert!(opened.borrow().is_empty());
+
+    for id in [1, 2] {
+        cx.update(|window, cx| window.focus(&focus, cx));
+        cx.simulate_input(&format!("Thread {id}"));
+        if id == 1 {
+            cx.simulate_keystrokes("enter");
+        } else {
+            let row = bounds(cx, "phone-row-local-2");
+            cx.simulate_click(row.center(), Modifiers::none());
+        }
+        cx.run_until_parked();
+        assert_eq!(opened.borrow().last(), Some(&id));
+        search.read_with(cx, |search, _| assert_eq!(search.text(), ""));
+    }
+}
+
+/// A pinned thread leads the ones at rest, however long ago it was active, and shows its pin.
+#[gpui::test]
+fn a_pinned_thread_leads_recent(cx: &mut TestAppContext) {
+    let (_, store, cx) = new_sidebar(cx);
+    let mut latest = thread(1, false, None);
+    latest.last_activity_at = Some(crate::clock::now());
+    show_snapshot(
+        &store,
+        ProjectsSnapshot {
+            threads: vec![latest, pinned(thread(2, false, None), "a")],
+            ..Default::default()
+        },
+        cx,
+    );
+    phone(cx);
+    assert!(bounds(cx, "phone-row-local-2").top() < bounds(cx, "phone-row-local-1").top());
+    bounds(cx, "phone-pin-2");
+    assert!(cx.debug_bounds("phone-pin-1").is_none());
+}

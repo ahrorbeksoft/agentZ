@@ -13,7 +13,11 @@ function assets(files) {
       const path = new URL(request.url).pathname;
       asked.push(path);
       const body = files[path];
-      return body ? new Response(body) : new Response("missing", { status: 404 });
+      if (body) return new Response(body);
+      // What Cloudflare answers for a path the assets don't have (`not_found_handling`).
+      return new Response("<!doctype html>", {
+        headers: { "Content-Type": "text/html; charset=utf-8" },
+      });
     },
   };
 }
@@ -60,6 +64,7 @@ test("a missing brotli file falls back to gzip, and a missing module is a 404", 
 
   const missing = await serveWasm(get("br, gzip"), assets({}));
   assert.equal(missing.status, 404);
+  assert.equal((await serveWasm(get(null), assets({}))).status, 404);
 });
 
 test("other files under /wasm/ are served as they are", async () => {

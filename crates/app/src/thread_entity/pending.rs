@@ -13,15 +13,17 @@
 //! connection dropped before the answer goes once. Its delivery shows only where it's needed
 //! (the user's word of December 16, 2026): "Sending…" once a second has passed without the
 //! server's answer, "Not read yet" while the server holds it but the agent hasn't taken it in,
-//! and "Not sent · Retry" when it didn't get through.
+//! and "Not sent · Retry" when it didn't get through. Until the server has it, it's kept on
+//! this device (`unsent.rs`).
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use agentz_protocol::thread::{Entry, QueuedMessage};
 use agentz_protocol::{ConnectionId, PromptPart, Request, Response};
 use gpui::{Context, Task};
 
 use super::AgentThread;
+use super::unsent::UnsentMessage;
 
 /// How long a message goes without the server's answer before it says "Sending…".
 pub const SENDING_AFTER: Duration = Duration::from_secs(1);
@@ -48,6 +50,9 @@ pub struct PendingMessage {
     pub text: String,
     /// Sent to the queue rather than the conversation.
     pub queued: bool,
+    pub(super) sent_at: SystemTime,
+    /// Kept from before the thread was opened: the server may have it after all.
+    restored: bool,
     state: PendingState,
     /// A second has passed without the server's answer.
     slow: bool,
@@ -72,6 +77,8 @@ pub(super) struct PendingSteer {
 #[derive(Default)]
 pub(super) struct Local {
     pub(super) messages: Vec<PendingMessage>,
+    /// Those of them kept on this device, as last written.
+    pub(super) saved_unsent: Vec<UnsentMessage>,
     pub(super) steers: Vec<PendingSteer>,
     /// The entries the server sent: those after them are this app's messages.
     pub(super) server_entries: usize,
@@ -82,6 +89,39 @@ pub(super) struct Local {
 }
 
 impl PendingMessage {
+    /// One kept from before the thread was opened.
+    pub(super) fn restored(message: UnsentMessage) -> Self {
+        let UnsentMessage {
+            id,
+            prompt,
+            text,
+            queued,
+            sent_at,
+        } = message;
+        Self {
+            id,
+            prompt,
+            text,
+            queued,
+            sent_at,
+            restored: true,
+            state: PendingState::Failed,
+            slow: false,
+            _request: Task::ready(()),
+        }
+    }
+
+    /// To keep on this device while the server doesn't have it.
+    pub(super) fn unsent(&self) -> Option<UnsentMessage> {
+        (self.state != PendingState::Delivered).then(|| UnsentMessage {
+            id: self.id,
+            prompt: self.prompt.clone(),
+            text: self.text.clone(),
+            queued: self.queued,
+            sent_at: self.sent_at,
+        })
+    }
+
     /// Its delivery, as the message shows it.
     pub fn delivery(&self) -> Option<Delivery> {
         match self.state {
@@ -124,10 +164,13 @@ impl AgentThread {
             prompt,
             text,
             queued,
+            sent_at: crate::clock::now(),
+            restored: false,
             state: PendingState::Sending,
             slow: false,
             _request: Task::ready(()),
         });
+        self.save_unsent(cx);
         let index = self.local.messages.len() - 1;
         self.request_pending(index, cx);
         self.place_local();
@@ -156,8 +199,13 @@ impl AgentThread {
         };
         let id = message.id;
         let prompt = message.prompt.clone();
+        let queued = message.queued;
         let message_id = Some(id);
-        let request = if message.queued {
+        if let ConnectionId::Thread(thread_id) = connection {
+            let store = self.client.read(cx).projects().clone();
+            store.update(cx, |store, cx| store.sending_message(thread_id, cx));
+        }
+        let request = if queued {
             Request::QueueMessage {
                 connection,
                 prompt,
@@ -426,7 +474,8 @@ impl AgentThread {
     }
 
     /// Drops the messages the thread shows now, and marks as not sent those the server took
-    /// but lost (its agent stopped before taking it in).
+    /// but lost (its agent stopped before taking it in). One whose answer never came, which the
+    /// server holds after all, waits to be read rather than to be sent again.
     fn drop_landed(&mut self) {
         let state = &self.view.state;
         // Until the thread's window is in, what it shows isn't the server's yet.
@@ -452,22 +501,30 @@ impl AgentThread {
                 .iter()
                 .any(|mark| mark.id == id && mark.entry.is_none())
         };
-        let mut lost = Vec::new();
-        self.local.messages.retain(|message| {
+        let mut settled = Vec::new();
+        let mut messages = std::mem::take(&mut self.local.messages);
+        messages.retain(|message| {
             if !live {
                 return true;
             }
-            if shown(message.id) {
+            if shown(message.id) || (message.restored && self.shows_since(message)) {
                 return false;
             }
-            if message.state == PendingState::Delivered && !held(message.id) {
-                lost.push(message.id);
+            match (message.state, held(message.id)) {
+                (PendingState::Delivered, false) => {
+                    settled.push((message.id, PendingState::Failed));
+                }
+                (PendingState::Failed, true) => {
+                    settled.push((message.id, PendingState::Delivered));
+                }
+                _ => {}
             }
             true
         });
-        for id in lost {
+        self.local.messages = messages;
+        for (id, state) in settled {
             if let Some(message) = self.pending_mut(id) {
-                message.state = PendingState::Failed;
+                message.state = state;
             }
         }
     }
@@ -476,6 +533,7 @@ impl AgentThread {
     pub(super) fn settle_local(&mut self, cx: &mut Context<Self>) {
         self.strip_local();
         self.place_local();
+        self.save_unsent(cx);
         cx.notify();
     }
 
@@ -483,48 +541,18 @@ impl AgentThread {
     /// writes them.
     fn markdown_of(&self, prompt: &[PromptPart], cx: &gpui::App) -> String {
         let projects = self.client.read(cx).projects().read(cx);
-        let text: String = prompt
-            .iter()
-            .map(|part| match part {
-                PromptPart::Text(text) => text.clone(),
-                PromptPart::Path(path) => {
-                    let name = path
-                        .file_name()
-                        .map(|name| name.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| path.display().to_string());
-                    format!("[@{name}]({})", file_uri(path))
-                }
-                PromptPart::Thread(thread_id) => {
-                    let title = projects
-                        .thread(*thread_id)
-                        .map(|thread| thread.title.clone())
-                        .unwrap_or_default();
-                    format!("[@{title}](agentz://thread/{})", thread_id.0)
-                }
-                PromptPart::Image(id) => id.markdown_link(),
-                PromptPart::Conversation { uri, title, .. } => format!("[@{title}]({uri})"),
-                PromptPart::Secret { name, path } => {
-                    format!("[@{name}]({})", agentz_protocol::secret_uri(name, path))
-                }
-            })
-            .collect();
-        agentz_protocol::thread::trim_message_text(&text).to_string()
+        agentz_protocol::prompt_markdown(
+            prompt,
+            |thread_id| {
+                projects
+                    .thread(thread_id)
+                    .map(|thread| thread.title.clone())
+                    .unwrap_or_default()
+            },
+            // The machine's folders aren't this app's to look at.
+            |_| false,
+        )
     }
-}
-
-/// As the server writes a mention's path (`agent_thread`'s `file_uri`): percent-encoded.
-#[cfg(not(target_family = "wasm"))]
-fn file_uri(path: &std::path::Path) -> String {
-    url::Url::from_file_path(path)
-        .map_or_else(|()| format!("file://{}", path.display()), String::from)
-}
-
-/// A browser has no file paths of its own; the machine's path is parsed as a URL, which
-/// percent-encodes it the same way but for a `#` or `?` in it.
-#[cfg(target_family = "wasm")]
-fn file_uri(path: &std::path::Path) -> String {
-    let uri = format!("file://{}", path.display());
-    url::Url::parse(&uri).map_or(uri, String::from)
 }
 
 /// An id for a message, unique among every client's: random.

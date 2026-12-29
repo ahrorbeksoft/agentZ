@@ -70,20 +70,12 @@ impl Server {
             self.mcp_proxy.drop_route(token, name);
             return Err((404, "That MCP server isn't given to this session anymore."));
         }
-        match session_id {
-            // A claimed session id must be one this route owns — a stale or foreign one
-            // (or any, when the route never got one) is answered as expired.
-            Some(session_id) if !route.upstream_sessions.contains(session_id) => {
-                return Err((404, "That MCP session has expired."));
-            }
-            _ => {}
-        }
         let takes_sign_in = self
             .mcp_servers
             .iter()
             .find(|server| server.name == name)
             .is_some_and(mcp_auth::can_sign_in);
-        Ok(Routed {
+        let routed = Routed {
             thread_id,
             url: route.url.clone(),
             headers: route.headers.clone(),
@@ -91,7 +83,15 @@ impl Server {
             takes_sign_in,
             http_client: self.http_client.clone(),
             streams: route.streams.subscribe(),
-        })
+        };
+        // A claimed session id must be one this route owns — a stale or foreign one (or any,
+        // when the route never got one) is answered as expired.
+        if let Some(session_id) = session_id
+            && !self.mcp_proxy.uses(token, name, session_id)
+        {
+            return Err((404, "That MCP session has expired."));
+        }
+        Ok(routed)
     }
 
     /// The upstream issued `session_id` to this route on a good answer: the route owns

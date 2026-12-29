@@ -1,13 +1,19 @@
 //! A draft's new worktree or pasture, made as its first message is sent (t3code's thread
 //! setup). The message waits while the steps run, shown in the thread; then the agent starts
-//! there and gets it. A failed step waits for Retry or Use Local. Once the thread has a title,
-//! the workspace's temporary branch is renamed after it.
+//! there and gets it. The project's own setup commands (its `.cow.json`'s, run in a pasture once
+//! it's copied) are steps too, told as they go. A failed step waits for Retry or Use Local, and
+//! so does one the user stopped: a setup command is ended, which undoes the copy it ran in, but
+//! git and the copy itself aren't cut short, and nothing starts after them. Once the thread has
+//! a title, the workspace's temporary branch is renamed after it.
 //!
 //! A workspace a cleanup removed (workspace_cleanup.rs) is made again the same way with its
 //! thread's next message, at its folder and on its branch, and the agent goes on in its
 //! session there. Until then the thread shows its conversation without an agent.
+//!
+//! The waiting messages are saved (`workspace_setup/saved.rs`), so they outlive the server too.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Instant;
 
 use agent_thread::AgentThread;
@@ -15,30 +21,77 @@ use agentz_protocol::accounts::AccountId;
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::thread::ThreadAgent;
 use agentz_protocol::workspace::{SetupStepKind, SetupStepState, WorkspaceSetup, remote_branch};
-use agentz_protocol::{ConnectionId, PromptPart, Response};
+use agentz_protocol::{ConnectionId, PromptPart, Response, prompt_markdown};
 use anyhow::{Context as _, Result, anyhow};
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
-use projects::{PlannedWorkspace, ThreadId, Workspace};
+use projects::{PlannedWorkspace, ThreadCreator, ThreadId, Workspace};
+use serde::{Deserialize, Serialize};
+use tokio::sync::watch;
 use util::ResultExt as _;
 
-use super::Server;
+use super::{Input, Server};
 use crate::continuations;
-use crate::workspaces::{self, NewWorkspace};
+use crate::workspaces::{
+    self, CheckedOut, CommandProgress, CommandsStopped, NewWorkspace, SetupCommands,
+};
+
+mod saved;
+
+pub(super) use saved::SavedSetups;
 
 /// A first message waiting for its thread's workspace.
+#[derive(Clone, Serialize, Deserialize)]
 pub(super) struct SetupRun {
     /// The folder the draft is in, which the workspace is made from.
     folder: PathBuf,
     plan: PlannedWorkspace,
     prompt: Vec<PromptPart>,
+    /// The agent that wrote the message, when not the user.
+    from: Option<ThreadCreator>,
     setup: WorkspaceSetup,
     /// The repository to make it in and what its branch starts from, once known.
     resolved: Option<(PathBuf, String)>,
     made: Option<Workspace>,
+    #[serde(skip, default = "Instant::now")]
     step_started: Instant,
-    /// A removed workspace to make again, with the commit it was at.
-    remake: Option<(Workspace, Option<String>)>,
+    /// A removed workspace to make again, with what it had checked out.
+    remake: Option<(Workspace, CheckedOut)>,
+    /// A server stopped in the middle of the checkout, or may have after the user stopped it,
+    /// which may have left part of it.
+    #[serde(default)]
+    checkout_interrupted: bool,
+    /// Something is being done for it, and goes on with it once that ended.
+    #[serde(skip)]
+    is_busy: bool,
+    /// Ends the setup command the running step is at. It's also that step's identity: after Use
+    /// Local another setup can wait for the same thread while an earlier one's step still runs.
+    #[serde(skip)]
+    stop: Option<Arc<watch::Sender<bool>>>,
+    /// Stop came while a setup command ran, whose copy goes with it, so Retry starts over.
+    #[serde(skip)]
+    ends_command: bool,
+}
+
+impl SetupRun {
+    fn is_run_by(&self, stop: &Arc<watch::Sender<bool>>) -> bool {
+        self.stop
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(current, stop))
+    }
+
+    /// The steps before this one are done, as they run in order, whatever Stop and Retry had
+    /// them show meanwhile.
+    fn done_before(&mut self, index: usize) {
+        for step in self.setup.steps.iter_mut().take(index) {
+            if step.state != SetupStepState::Done {
+                step.took =
+                    (step.state == SetupStepState::Running).then(|| self.step_started.elapsed());
+                step.state = SetupStepState::Done;
+            }
+        }
+        self.step_started = Instant::now();
+    }
 }
 
 impl Server {
@@ -79,34 +132,42 @@ impl Server {
         prompt: Vec<PromptPart>,
         message_id: Option<u64>,
     ) -> Result<()> {
+        self.refuse_during_hand_off()?;
         let folder = self
             .projects
             .thread_folder(thread_id)
             .context("no such thread")?;
-        let message = prompt_text(&prompt);
         let mut setup = WorkspaceSetup::new(
             plan.kind,
             plan.base.clone().unwrap_or_default(),
-            message.clone(),
+            self.shown_message(&prompt),
             workspaces::has_submodules(&folder),
         );
         setup.message_id = message_id;
+        // Named after what was typed, not after the links in it.
+        let title = prompt_text(&prompt);
         self.workspace_setups.insert(
             thread_id,
             SetupRun {
                 folder,
                 plan,
                 prompt,
+                from: None,
                 setup,
                 resolved: None,
                 made: None,
                 step_started: Instant::now(),
                 remake: None,
+                checkout_interrupted: false,
+                is_busy: false,
+                stop: None,
+                ends_command: false,
             },
         );
-        if !message.is_empty() {
+        self.save_workspace_setups();
+        if !title.is_empty() {
             self.projects
-                .rename_thread(thread_id, super::thread_title_from_prompt(&message));
+                .rename_thread(thread_id, super::thread_title_from_prompt(&title));
         }
         self.projects.set_draft(thread_id, false);
         self.draft_due.remove(&thread_id);
@@ -177,10 +238,12 @@ impl Server {
         thread_id: ThreadId,
         prompt: Vec<PromptPart>,
         message_id: Option<u64>,
+        from: Option<ThreadCreator>,
     ) -> Result<Option<Vec<PromptPart>>> {
         if !self.workspace_is_gone(thread_id) {
             return Ok(Some(prompt));
         }
+        self.refuse_during_hand_off()?;
         let workspace = self
             .projects
             .thread_workspace(thread_id)
@@ -215,14 +278,19 @@ impl Server {
             })
             .map(|project| project.path.clone())
             .context("the workspace's project is gone")?;
+        let was = self.cleanups.removed_at(&workspace.path);
+        let on = match (&was.branch, &was.head) {
+            (Some(branch), _) => branch.clone(),
+            (None, Some(head)) if was.is_detached => head.chars().take(10).collect(),
+            _ => branch,
+        };
         let mut setup = WorkspaceSetup::remake(
             workspace.kind,
-            branch,
-            prompt_text(&prompt),
+            on,
+            self.shown_message(&prompt),
             workspaces::has_submodules(&repo),
         );
         setup.message_id = message_id;
-        let head = self.cleanups.removed_head(&workspace.path);
         self.workspace_setups.insert(
             thread_id,
             SetupRun {
@@ -233,32 +301,75 @@ impl Server {
                     branch: workspace.branch.clone(),
                 },
                 prompt,
+                from,
                 setup,
                 resolved: Some((repo, workspace.base.clone().unwrap_or_default())),
                 made: None,
                 step_started: Instant::now(),
-                remake: Some((workspace, head)),
+                remake: Some((workspace, was)),
+                checkout_interrupted: false,
+                is_busy: false,
+                stop: None,
+                ends_command: false,
             },
         );
+        self.save_workspace_setups();
         self.projects.set_thread_working(thread_id, true);
         self.advance_workspace_setup(thread_id);
         Ok(None)
     }
 
+    /// The user's Stop while the workspace is made: the message waits for Retry or Use Local.
+    /// Whether there was anything to stop.
+    pub(super) fn stop_workspace_setup(&mut self, thread_id: ThreadId) -> bool {
+        let Some(run) = self
+            .workspace_setups
+            .get_mut(&thread_id)
+            .filter(|run| !run.setup.is_failed())
+        else {
+            return false;
+        };
+        // A server that ends before the step does can't tell any more that it ran.
+        run.checkout_interrupted |= run.setup.is_copying();
+        run.ends_command |= run.setup.runs_command();
+        run.setup.stop();
+        if let Some(stop) = &run.stop {
+            stop.send_replace(true);
+        }
+        self.workspace_setup_stopped(thread_id);
+        true
+    }
+
     /// [`agentz_protocol::Request::RetryWorkspaceSetup`]: from the step that failed.
     pub(super) fn retry_workspace_setup(&mut self, thread_id: ThreadId) -> Result<Response> {
+        self.refuse_during_hand_off()?;
         let run = self
             .workspace_setups
             .get_mut(&thread_id)
             .context("the thread's workspace isn't being made")?;
         anyhow::ensure!(run.setup.is_failed(), "the workspace is still being made");
-        run.setup.error = None;
-        for step in &mut run.setup.steps {
-            if step.state == SetupStepState::Failed {
-                step.state = SetupStepState::Waiting;
-            }
+        run.setup.retry();
+        // Still being copied, it goes on as if it was never stopped.
+        if !run.ends_command
+            && let Some(stop) = &run.stop
+        {
+            stop.send_replace(false);
         }
+        // The step it was stopped in still runs, and goes on with the rest once it ends:
+        // started again beside itself, it would make a second workspace.
+        if run.is_busy
+            && run.resolved.is_some()
+            && let Some(step) = run
+                .setup
+                .steps
+                .iter_mut()
+                .find(|step| step.state != SetupStepState::Done)
+        {
+            step.state = SetupStepState::Running;
+        }
+        self.save_workspace_setups();
         self.projects.set_thread_working(thread_id, true);
+        self.show_workspace_setup(thread_id);
         self.advance_workspace_setup(thread_id);
         Ok(Response::Ok)
     }
@@ -266,6 +377,7 @@ impl Server {
     /// [`agentz_protocol::Request::UseLocal`]: the message goes to the agent where the draft
     /// was.
     pub(super) fn use_local(&mut self, thread_id: ThreadId) -> Result<Response> {
+        self.refuse_during_hand_off()?;
         let run = self
             .workspace_setups
             .get(&thread_id)
@@ -285,27 +397,112 @@ impl Server {
         if !self.threads.contains_key(&thread_id) {
             self.projects.forget_thread_session(thread_id);
         }
+        if let Err(error) = self.send_setup_message(thread_id, &run) {
+            self.projects
+                .set_planned_workspace(thread_id, Some(run.plan.clone()));
+            self.put_back_workspace_setup(thread_id, run, &error);
+            return Err(error);
+        }
+        self.keep_unused_workspace(run);
+        Ok(Response::Ok)
+    }
+
+    /// Sends the message to the thread's agent, now that the thread is where it works.
+    fn send_setup_message(&mut self, thread_id: ThreadId, run: &SetupRun) -> Result<()> {
         let connection = ConnectionId::Thread(thread_id);
-        self.update_thread(connection, |thread| thread.set_workspace_setup(None))?;
-        self.prompt(connection, run.prompt, None, run.setup.message_id)
+        self.prompt_from(
+            connection,
+            run.prompt.clone(),
+            None,
+            run.setup.message_id,
+            run.from,
+        )?;
+        self.save_workspace_setups();
+        // Its workspace went meanwhile, and is made again with the message.
+        if self.workspace_setups.contains_key(&thread_id) {
+            return Ok(());
+        }
+        // What it mentions is still being read, and it's an entry only after: until then
+        // it would show nowhere. After Use Local without the step that failed, and what it
+        // offered.
+        let setup = self.has_waiting_prompt(thread_id).then(|| {
+            let mut setup = run.setup.clone();
+            if setup.is_failed() {
+                setup.error = None;
+                setup.steps.clear();
+            }
+            setup
+        });
+        self.update_thread(connection, |thread| thread.set_workspace_setup(setup))
+            .log_err();
+        Ok(())
+    }
+
+    /// Keeps a message the agent couldn't be sent, for Retry.
+    fn put_back_workspace_setup(
+        &mut self,
+        thread_id: ThreadId,
+        mut run: SetupRun,
+        error: &anyhow::Error,
+    ) {
+        log::warn!(
+            "couldn't send thread {}'s first message: {error:#}",
+            thread_id.0
+        );
+        run.setup.error = Some(format!("{error:#}"));
+        self.workspace_setups.insert(thread_id, run);
+        self.projects.wake_thread(thread_id);
+        self.workspace_setup_stopped(thread_id);
+    }
+
+    fn workspace_setup_stopped(&mut self, thread_id: ThreadId) {
+        self.save_workspace_setups();
+        self.projects.set_thread_working(thread_id, false);
+        self.show_workspace_setup(thread_id);
+    }
+
+    /// Goes on with the setups a handoff held, as it failed.
+    #[cfg(unix)]
+    pub(super) fn resume_workspace_setups(&mut self) {
+        let threads: Vec<ThreadId> = self.workspace_setups.keys().copied().collect();
+        for thread_id in threads {
+            self.show_workspace_setup(thread_id);
+            self.advance_workspace_setup(thread_id);
+        }
     }
 
     /// Runs the next step, or starts the agent in the workspace once they're all done.
     fn advance_workspace_setup(&mut self, thread_id: ThreadId) {
+        // What starts now would end with this server, or be done by the next one as well.
+        if self.handing_off || self.stopping {
+            return;
+        }
         let data_dir = self.data_dir.clone();
         let in_workspaces = self
             .projects
             .thread(thread_id)
             .is_some_and(|thread| thread.in_workspaces());
+        // After a restart, a folder there again takes other threads.
+        let is_shared = self
+            .workspace_setups
+            .get(&thread_id)
+            .and_then(|run| run.remake.as_ref())
+            .is_some_and(|(workspace, _)| {
+                self.projects
+                    .threads_in_folder(&workspace.path)
+                    .iter()
+                    .any(|other| *other != thread_id)
+            });
         let Some(run) = self.workspace_setups.get_mut(&thread_id) else {
             return;
         };
-        if run.setup.is_failed() {
+        if run.setup.is_failed() || run.is_busy {
             return;
         }
         let Some((repo, base)) = run.resolved.clone() else {
             let folder = run.folder.clone();
             let base = run.plan.base.clone();
+            run.is_busy = true;
             self.spawn_then(
                 async move {
                     let (main_checkout, base) =
@@ -315,16 +512,25 @@ impl Server {
                     anyhow::Ok((repo, base))
                 },
                 move |server, resolved| {
-                    let Some(run) = server.workspace_setups.get_mut(&thread_id) else {
+                    let Some(run) = server
+                        .workspace_setups
+                        .get_mut(&thread_id)
+                        .filter(|run| run.resolved.is_none())
+                    else {
                         return;
                     };
+                    run.is_busy = false;
                     match resolved {
                         Ok((repo, base)) => {
                             run.setup.base = base.clone();
                             run.resolved = Some((repo, base));
+                            if run.setup.is_failed() {
+                                server.save_workspace_setups();
+                                server.show_workspace_setup(thread_id);
+                            }
                             server.advance_workspace_setup(thread_id);
                         }
-                        Err(error) => server.workspace_setup_failed(thread_id, 0, error),
+                        Err(error) => server.workspace_setup_failed(thread_id, error),
                     }
                 },
             );
@@ -340,8 +546,29 @@ impl Server {
         };
         let step = &mut run.setup.steps[index];
         step.state = SetupStepState::Running;
-        let kind = step.kind;
+        let kind = step.kind.clone();
         run.step_started = Instant::now();
+        run.is_busy = true;
+        let (stop, stopped) = watch::channel(false);
+        let stop = Arc::new(stop);
+        run.stop = Some(stop.clone());
+        let was_interrupted = run.checkout_interrupted;
+        let commands = {
+            let inputs = self.inputs.clone();
+            let stop = stop.clone();
+            SetupCommands::new(
+                move |progress| {
+                    let stop = stop.clone();
+                    inputs
+                        .unbounded_send(Input::Run(Box::new(move |server| {
+                            server.workspace_setup_command_moved(thread_id, &stop, progress)
+                        })))
+                        .ok();
+                },
+                stopped,
+            )
+        };
+        let made_in = repo.clone();
         let work: BoxFuture<'static, Result<Option<Workspace>>> = match kind {
             SetupStepKind::Fetch => {
                 let folder = run.folder.clone();
@@ -354,9 +581,30 @@ impl Server {
             }
             SetupStepKind::CheckOut if run.remake.is_some() => {
                 let remake = run.remake.clone();
+                let interrupted = run.checkout_interrupted;
+                // Its commands may not have run, but another thread may have worked there since.
+                let has_commands = !is_shared
+                    && run
+                        .setup
+                        .steps
+                        .iter()
+                        .any(|step| matches!(step.kind, SetupStepKind::Command(_)));
                 async move {
-                    let (workspace, head) = remake.context("nothing to make again")?;
-                    workspaces::recreate(&repo, &workspace, head.as_deref()).await?;
+                    let (mut workspace, was) = remake.context("nothing to make again")?;
+                    let is_whole = interrupted
+                        && workspaces::is_whole_or_cleared(&repo, &workspace, &was, has_commands)
+                            .await?;
+                    let branch = if is_whole {
+                        CheckedOut::of(&workspace.path).await.branch
+                    } else {
+                        workspaces::recreate(&repo, &workspace, &was, &commands).await?
+                    };
+                    // On no branch, it keeps the one it was made with.
+                    if let Some(branch) = branch {
+                        workspace.branch = Some(branch);
+                    }
+                    // It's there again, also for a project whose thread is gone by now.
+                    workspace.removed = false;
                     Ok(Some(workspace))
                 }
                 .boxed()
@@ -370,8 +618,10 @@ impl Server {
                     branch: run.plan.branch.clone(),
                     submodules: false,
                 };
-                async move { workspaces::create(new).await.map(Some) }.boxed()
+                async move { workspaces::create_with(new, &commands).await.map(Some) }.boxed()
             }
+            // Run as the pasture is copied, whose end they come before.
+            SetupStepKind::Command(_) => async { Ok(None) }.boxed(),
             SetupStepKind::Submodules => {
                 let path = run.made.as_ref().map(|workspace| workspace.path.clone());
                 async move {
@@ -386,10 +636,74 @@ impl Server {
                 .boxed()
             }
         };
+        self.save_workspace_setups();
         self.show_workspace_setup(thread_id);
         self.spawn_then(work, move |server, result| {
-            server.workspace_setup_step_ended(thread_id, index, result)
+            // After Use Local or a deleted thread nothing waits for it any more.
+            let Some(run) = server
+                .workspace_setups
+                .get_mut(&thread_id)
+                .filter(|run| run.is_run_by(&stop))
+            else {
+                if let Ok(Some(workspace)) = result {
+                    server.adopt_repository_workspace(&made_in, workspace);
+                }
+                return;
+            };
+            // It ended here, so what it left is known, whatever Stop noted.
+            run.checkout_interrupted = was_interrupted;
+            run.stop = None;
+            run.ends_command = false;
+            server.workspace_setup_step_ended(thread_id, index, result);
         });
+    }
+
+    /// Shows the project's setup commands as they're read and as each starts.
+    fn workspace_setup_command_moved(
+        &mut self,
+        thread_id: ThreadId,
+        stop: &Arc<watch::Sender<bool>>,
+        progress: CommandProgress,
+    ) {
+        if self.projects.thread(thread_id).is_none() {
+            return;
+        }
+        let Some(run) = self
+            .workspace_setups
+            .get_mut(&thread_id)
+            .filter(|run| run.is_run_by(stop))
+        else {
+            return;
+        };
+        match progress {
+            CommandProgress::Listed(commands) => {
+                if !run.setup.set_commands(commands) {
+                    return;
+                }
+            }
+            // Stopped as it started, it's ended.
+            CommandProgress::Started(_) if run.setup.is_failed() => {
+                run.ends_command = true;
+                return;
+            }
+            CommandProgress::Started(index) => {
+                let step = run
+                    .setup
+                    .steps
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, step)| matches!(step.kind, SetupStepKind::Command(_)))
+                    .nth(index)
+                    .map(|(step, _)| step);
+                if let Some(step) = step {
+                    run.done_before(step);
+                    run.setup.steps[step].state = SetupStepState::Running;
+                }
+            }
+        }
+        // At once: a command cut short by a crash is known by it.
+        self.save_workspace_setups();
+        self.show_workspace_setup(thread_id);
     }
 
     fn workspace_setup_step_ended(
@@ -405,24 +719,40 @@ impl Server {
                     run.made = Some(workspace);
                 }
                 self.keep_unused_workspace(run);
+                self.save_workspace_setups();
             }
             return;
         }
         let Some(run) = self.workspace_setups.get_mut(&thread_id) else {
             return;
         };
+        run.is_busy = false;
         match result {
             Ok(made) => {
-                if let Some(step) = run.setup.steps.get_mut(index) {
-                    step.state = SetupStepState::Done;
-                    step.took = Some(run.step_started.elapsed());
-                }
+                // The setup commands ran with the copy.
+                let commands = run.setup.steps[index + 1..]
+                    .iter()
+                    .take_while(|step| matches!(step.kind, SetupStepKind::Command(_)))
+                    .count();
+                run.done_before(index + 1 + commands);
                 if made.is_some() {
                     run.made = made;
                 }
+                let is_stopped = run.setup.is_failed();
+                // At once, so a finished checkout isn't made twice.
+                self.save_workspace_setups();
+                if is_stopped {
+                    self.show_workspace_setup(thread_id);
+                }
                 self.advance_workspace_setup(thread_id);
             }
-            Err(error) => self.workspace_setup_failed(thread_id, index, error),
+            // Retry came as the command was being ended, and starts over now.
+            Err(error) if error.is::<CommandsStopped>() && !run.setup.is_failed() => {
+                run.setup.undo_copy();
+                self.save_workspace_setups();
+                self.advance_workspace_setup(thread_id);
+            }
+            Err(error) => self.workspace_setup_failed(thread_id, error),
         }
     }
 
@@ -436,10 +766,11 @@ impl Server {
         });
         if !is_running && let Some(run) = self.workspace_setups.remove(&thread_id) {
             self.keep_unused_workspace(run);
+            self.save_workspace_setups();
         }
     }
 
-    /// A workspace made for a thread that's gone is kept as one of the project's, where it can
+    /// A workspace made for a thread that's gone, or that works elsewhere, is kept as one of the project's, where it can
     /// be removed.
     fn keep_unused_workspace(&mut self, run: SetupRun) {
         if let Some(workspace) = run.made {
@@ -448,7 +779,8 @@ impl Server {
         }
     }
 
-    fn workspace_setup_failed(&mut self, thread_id: ThreadId, index: usize, error: anyhow::Error) {
+    /// The running step failed, or before any runs, the first.
+    fn workspace_setup_failed(&mut self, thread_id: ThreadId, error: anyhow::Error) {
         let Some(run) = self.workspace_setups.get_mut(&thread_id) else {
             return;
         };
@@ -457,12 +789,29 @@ impl Server {
             thread_id.0,
             run.setup.kind.label().to_lowercase()
         );
+        // Retry runs the step again, and says so if it fails then. What was made of a copy went
+        // with the failure.
+        if run.setup.is_failed() {
+            if run.made.is_none() {
+                run.setup.undo_copy();
+            }
+            self.save_workspace_setups();
+            self.show_workspace_setup(thread_id);
+            return;
+        }
+        let index = run
+            .setup
+            .steps
+            .iter()
+            .position(|step| step.state == SetupStepState::Running)
+            .unwrap_or_default();
         if let Some(step) = run.setup.steps.get_mut(index) {
             step.state = SetupStepState::Failed;
         }
         run.setup.error = Some(format!("{error:#}"));
-        self.projects.set_thread_working(thread_id, false);
-        self.show_workspace_setup(thread_id);
+        // The message didn't go, which needs the user, even with the thread left snoozed over it.
+        self.projects.wake_thread(thread_id);
+        self.workspace_setup_stopped(thread_id);
     }
 
     /// Moves the thread into its new workspace, and sends its message to an agent started
@@ -471,31 +820,32 @@ impl Server {
         let Some(run) = self.workspace_setups.remove(&thread_id) else {
             return;
         };
-        if let Some((workspace, _)) = run.remake {
+        if let Some((workspace, _)) = &run.remake {
             self.forget_removed_workspace(&workspace.path);
+            if let Some(branch) = run.made.as_ref().and_then(|made| made.branch.clone())
+                && workspace.branch.as_ref() != Some(&branch)
+            {
+                self.projects.set_workspace_branch(&workspace.path, branch);
+                // A branch of the agent's own isn't named after the title.
+                self.branches_to_name.remove(&thread_id);
+            }
             // The agent starts there now, and goes on in its session.
             self.stop_agent(thread_id);
-            self.prompt(
-                ConnectionId::Thread(thread_id),
-                run.prompt,
-                None,
-                run.setup.message_id,
-            )
-            .log_err();
+            if let Err(error) = self.send_setup_message(thread_id, &run) {
+                self.put_back_workspace_setup(thread_id, run, &error);
+            }
             return;
         }
-        let (Some((repo, _)), Some(workspace)) = (run.resolved, run.made) else {
-            log::error!(
-                "thread {}'s workspace setup ended without a workspace",
-                thread_id.0
-            );
-            return;
+        let (Some((repo, _)), Some(workspace)) = (run.resolved.clone(), run.made.clone()) else {
+            let error = anyhow!("the setup ended without a workspace");
+            return self.put_back_workspace_setup(thread_id, run, &error);
         };
         let Some(thread) = self.projects.thread(thread_id) else {
-            return;
+            return self.save_workspace_setups();
         };
         let project_id = thread.project_id;
         let in_workspaces = thread.in_workspaces();
+        let draft_workspace = thread.workspace.clone();
         let path = if in_workspaces {
             self.adopt_repository_workspace(&repo, workspace)
         } else {
@@ -504,7 +854,8 @@ impl Server {
         self.projects
             .set_thread_workspace(thread_id, Some(path.clone()));
         if in_workspaces {
-            self.projects.set_started_in(thread_id, Some(run.folder));
+            self.projects
+                .set_started_in(thread_id, Some(run.folder.clone()));
         }
         self.projects.set_planned_workspace(thread_id, None);
         if run.plan.branch.is_none() {
@@ -516,13 +867,19 @@ impl Server {
         self.mcp_proxy.remove_thread(thread_id);
         // Its session was opened in the old folder, and never had a message.
         self.projects.forget_thread_session(thread_id);
-        self.prompt(
-            ConnectionId::Thread(thread_id),
-            run.prompt,
-            None,
-            run.setup.message_id,
-        )
-        .log_err();
+        if let Err(error) = self.send_setup_message(thread_id, &run) {
+            // Back where the draft was, for Use Local; Retry moves it here again.
+            self.projects
+                .set_thread_workspace(thread_id, draft_workspace);
+            if in_workspaces {
+                self.projects.set_started_in(thread_id, None);
+            }
+            self.projects
+                .set_planned_workspace(thread_id, Some(run.plan.clone()));
+            self.branches_to_name.remove(&thread_id);
+            self.stop_agent(thread_id);
+            self.put_back_workspace_setup(thread_id, run, &error);
+        }
     }
 
     /// Puts the setup in the thread's state, which its clients get.
@@ -596,13 +953,45 @@ impl Server {
         );
     }
 
+    /// A message as its thread shows it, before its agent has it.
+    fn shown_message(&self, prompt: &[PromptPart]) -> String {
+        prompt_markdown(
+            prompt,
+            |thread_id| {
+                self.projects
+                    .thread(thread_id)
+                    .map(|thread| thread.title.clone())
+                    .unwrap_or_default()
+            },
+            |path| path.is_dir(),
+        )
+    }
+
+    /// The new server has read the setups already, and wouldn't know what starts now.
+    fn refuse_during_hand_off(&self) -> Result<()> {
+        anyhow::ensure!(
+            !self.handing_off,
+            "agentZ is updating its server; try again in a moment"
+        );
+        Ok(())
+    }
+
     /// A message sent while the first one waits for the workspace.
     pub(super) fn refuse_during_setup(&self, thread_id: ThreadId) -> Result<()> {
         match self.workspace_setups.get(&thread_id) {
-            Some(run) if run.setup.is_failed() => Err(anyhow!(
-                "the thread's {} couldn't be made; retry, or use the local checkout",
-                run.setup.kind.label().to_lowercase()
-            )),
+            Some(run) if run.setup.is_failed() => {
+                let kind = run.setup.kind.label().to_lowercase();
+                let what = if run.setup.is_stopped() {
+                    format!("you stopped making the thread's {kind}")
+                } else {
+                    format!("the thread's {kind} couldn't be made")
+                };
+                Err(if run.remake.is_some() {
+                    anyhow!("{what}; retry first")
+                } else {
+                    anyhow!("{what}; retry, or use the local checkout")
+                })
+            }
             Some(run) => Err(anyhow!(
                 "the thread's {} is still being made; queue the message",
                 run.setup.kind.label().to_lowercase()
@@ -612,7 +1001,7 @@ impl Server {
     }
 }
 
-/// A message's text, shown as the user's while it waits.
+/// A message's text alone, which names the thread.
 fn prompt_text(prompt: &[PromptPart]) -> String {
     prompt
         .iter()

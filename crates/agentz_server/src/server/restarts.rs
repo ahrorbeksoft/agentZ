@@ -15,7 +15,7 @@ use agent_thread::AgentThread;
 use agentz_protocol::thread::{BackgroundTaskKind, ConnectionStatus, Entry};
 use agentz_protocol::{ConnectionId, Event};
 use anyhow::{Context as _, Result};
-use projects::{Saver, ThreadCreator, ThreadId, read_state};
+use projects::{Saver, ThreadCreator, ThreadId, load_state};
 use serde::{Deserialize, Serialize};
 use util::ResultExt as _;
 
@@ -49,8 +49,8 @@ pub(crate) fn load_setting(data_dir: &Path) -> Result<bool> {
 }
 
 /// What the server before this one left unfinished.
-pub(crate) fn load(data_dir: &Path) -> Result<SavedWork> {
-    Ok(read_state::<SavedWork>(&work_path(data_dir))?.unwrap_or_default())
+pub(crate) fn load(data_dir: &Path) -> SavedWork {
+    load_state(&work_path(data_dir)).state
 }
 
 /// A thread's work that a restart of the server would cut short, as the server last saw it.
@@ -278,7 +278,7 @@ impl Server {
     }
 
     /// The message that continues the work, unless it shouldn't go on by itself: the thread
-    /// is archived or snoozed, the user (or the task's parent) stopped it, it waits on the
+    /// is archived or snoozed (and not left so by a message), the user (or the task's parent) stopped it, it waits on the
     /// user, or restarts keep cutting it short.
     fn continuation(&self, work: &UnfinishedWork, now: SystemTime) -> Option<String> {
         let thread_id = work.thread_id;
@@ -293,7 +293,10 @@ impl Server {
         if thread.archived_at.is_some() {
             return skip("it's archived");
         }
-        if self.projects.is_thread_snoozed(thread_id, now) {
+        // One left snoozed over a message works on that message meanwhile.
+        if self.projects.is_thread_snoozed(thread_id, now)
+            && !self.projects.is_snooze_kept(thread_id, now)
+        {
             return skip("it's snoozed");
         }
         if work.stop_requested {
@@ -323,6 +326,9 @@ impl Server {
     /// session. From now on this server keeps the state files.
     pub(crate) fn continue_after_restart(&mut self) {
         self.finish_keeping_shells();
+        self.take_over_workspace_setups();
+        #[cfg(unix)]
+        self.tell_of_unanswered_cards();
         self.restarts.active = true;
         let Some(pending) = self.restarts.pending.take() else {
             return;
@@ -412,7 +418,9 @@ impl Server {
             {
                 continue;
             }
-            let working = self.projects.is_thread_working(thread_id);
+            // While its workspace is made no turn runs: its message is kept to be sent then.
+            let working =
+                self.projects.is_thread_working(thread_id) && !self.has_workspace_setup(thread_id);
             let previous = self.restarts.work.get(&thread_id);
             let continuing = !working
                 && previous.is_some_and(|work| work.continuing)

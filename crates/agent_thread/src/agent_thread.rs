@@ -79,11 +79,11 @@ use agent_client_protocol::v1::schema as acp;
 use agent_client_protocol::v1::{ConnectionTo, Responder};
 pub use agentz_protocol::thread::{
     AgentUpdate, AuthStatus, BackgroundTask, BackgroundTaskKind, Compaction, ConnectionStatus,
-    ContextUsage, DiffLineKind, Elicitation, Entry, FailedMessage, FailedTurn, FileDiff,
-    HandoffMark, HandoffSource, ImageSize, KeyedPlan, LoginIdentity, LostHistory, MadeSkill,
-    ModeSwitch, PendingHandoff, PermissionOption, PermissionRequest, PlanContent, PlanItem,
-    QueuedMessage, ReplacedPart, SessionDefaults, SessionNotice, SessionRestore, ThreadAgent,
-    ThreadState, ThreadView, ToolAnswer, ToolCall, TurnOutcome, TurnTime,
+    ContextUsage, Elicitation, Entry, FailedMessage, FailedTurn, FileDiff, HandoffMark,
+    HandoffSource, ImageSize, KeyedPlan, LoginIdentity, LostHistory, MadeSkill, ModeSwitch,
+    PendingHandoff, PermissionOption, PermissionRequest, PlanContent, PlanItem, QueuedMessage,
+    ReplacedPart, SessionDefaults, SessionNotice, SessionRestore, ThreadAgent, ThreadState,
+    ThreadView, ToolAnswer, ToolCall, TurnOutcome, TurnTime,
 };
 use anyhow::Result;
 use futures::channel::{mpsc, oneshot};
@@ -167,6 +167,9 @@ pub enum AgentThreadEvent {
     LoggedIn(SharedString),
     /// The agent is logged out: agentZ logged it out, or it asked for a login.
     LoggedOut,
+    /// Follows [`Self::LoggedOut`] when agentZ logged it out: the account's login is gone, for
+    /// its other agents too.
+    LogoutDone,
     /// The account the agent says it's logged in to (ACP's `auth/status`).
     AccountReported(AuthStatus),
     /// The connection paused after [`AgentThread::pause`], with everything the agent sent
@@ -474,8 +477,9 @@ fn next_generation() -> u64 {
 pub struct AgentThread {
     /// What clients see.
     view: ThreadView,
-    /// The command the agent runs, kept for [`Self::reload`]: `view.state.command` shows a
-    /// copy without the agentZ tool credential, which never leaves the server.
+    /// The command the agent runs, for [`Self::reload`] and its terminal logins. Never in
+    /// `view`, which clients and the transcript get: its environment holds agentZ's tool
+    /// credential, the account's key and whatever secrets the user gave the agent.
     command: Option<AgentCommand>,
     /// Answers to the permission requests in `view`, by tool call.
     permission_responders: Vec<(acp::ToolCallId, Responder<acp::RequestPermissionResponse>)>,
@@ -584,6 +588,8 @@ pub struct AgentThread {
     terminal_login: Option<(acp::AuthMethodId, acp::AuthMethodId)>,
     /// The login to start once the restarted agent is up ([`Self::restart_with`]).
     authenticate_once_connected: Option<acp::AuthMethodId>,
+    /// The logout asked for while the agent was starting ([`Self::logout`]).
+    logout_once_connected: bool,
     /// The restarted agent waits for the user to log in instead of opening a session
     /// ([`Self::started_login_unasked`]).
     waits_for_login: bool,
@@ -647,6 +653,8 @@ pub struct AgentThread {
     /// Counts changes to what [`Self::transcript`] gives, so the server saves it only when it
     /// changed.
     conversation_revision: u64,
+    /// The [`Self::conversation_revision`] the user's last message made.
+    user_message_revision: u64,
     /// The agent works without a prompt, as it reports on ACP v2 (`state_update`): going on
     /// once background work it started ended, or past its prompt's answer. It ends at `idle`.
     working_on_its_own: bool,
@@ -718,6 +726,8 @@ pub struct AgentThread {
     synthesizes_yolo: bool,
     /// The user chose agentZ's YOLO ([`Self::synthesizes_yolo`]).
     synthetic_yolo: bool,
+    /// Whether a choice made now is this thread's alone ([`Self::choosing_for_this_thread`]).
+    chooses_for_this_thread: bool,
     /// What the agent still asks for in a mode that approves everything is allowed without the
     /// user ([`Self::set_approves_in_bypass`]).
     approves_in_bypass: bool,
@@ -851,6 +861,9 @@ pub struct AgentSnapshot {
     pending_title: Option<String>,
     mcp_servers: Vec<acp::McpServer>,
     defaults: SessionDefaults,
+    /// [`AgentThread::command`].
+    #[serde(default)]
+    command: Option<AgentCommand>,
     /// [`AgentThread::choices`].
     #[serde(default)]
     choices: Option<SessionDefaults>,
@@ -1020,6 +1033,7 @@ impl AgentThread {
             key_method: None,
             terminal_login: None,
             authenticate_once_connected: None,
+            logout_once_connected: false,
             waits_for_login: false,
             defaults: SessionDefaults::default(),
             listed_options: Vec::new(),
@@ -1048,6 +1062,7 @@ impl AgentThread {
             opening_session: false,
             interrupted_session: None,
             conversation_revision: 0,
+            user_message_revision: 0,
             working_on_its_own: false,
             own_work_ending: false,
             quiet_since: None,
@@ -1073,6 +1088,7 @@ impl AgentThread {
             steers_with_prompts: false,
             synthesizes_yolo: false,
             synthetic_yolo: false,
+            chooses_for_this_thread: false,
             approves_in_bypass: false,
             confirmed_mode: None,
             shown_requests: HashSet::new(),

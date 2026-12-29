@@ -1435,8 +1435,13 @@ pub struct Window {
     /// The entities notified since the last draw, without the views marked dirty for being
     /// around them: a cached view that read one of them is drawn again.
     notified_entities: FxHashSet<EntityId>,
+    /// The key contexts asked for in this draw, by the view that asked, which it was given as
+    /// they were in the last one.
+    contexts_asked_for: RefCell<Vec<(EntityId, FocusId, Option<Vec<KeyContext>>)>>,
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) view_renders: FxHashMap<EntityId, usize>,
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) checked_generation: u64,
     focus_listeners: SingleSubscriberSet<AnyWindowFocusListener>,
     pub(crate) focus_lost_listeners: SingleSubscriberSet<AnyObserver>,
     focus_lost_path: SmallVec<[FocusId; 8]>,
@@ -2655,8 +2660,11 @@ impl Window {
             tooltip_bounds: None,
             dirty_views: FxHashSet::default(),
             notified_entities: FxHashSet::default(),
+            contexts_asked_for: RefCell::default(),
             #[cfg(any(test, feature = "test-support"))]
             view_renders: FxHashMap::default(),
+            #[cfg(any(test, feature = "test-support"))]
+            checked_generation: 0,
             focus_listeners: SingleSubscriberSet::new(),
             focus_lost_listeners: SingleSubscriberSet::new(),
             focus_lost_path: SmallVec::new(),
@@ -4360,6 +4368,7 @@ impl Window {
         if self.focus != focus_before_listeners {
             self.refresh();
         }
+        self.contexts_asked_for.take();
         self.needs_present.set(true);
 
         #[cfg(feature = "profiler")]
@@ -4499,7 +4508,13 @@ impl Window {
         let scale_factor = self.scale_factor();
         #[cfg(feature = "profiler")]
         let request_layout_start = Instant::now();
-        let mut root_element = self.root.as_ref().unwrap().clone().into_any_element();
+        let root = self.root.as_ref().unwrap().clone();
+        let mut root_element = if std::env::var_os("GPUI_CACHE_ROOT").is_some() {
+            root.cached(crate::StyleRefinement::default().size_full())
+                .into_any_element()
+        } else {
+            root.into_any_element()
+        };
         let root_layout_id = root_element.request_layout(self, cx);
         #[cfg(feature = "profiler")]
         let prepaint_start = Instant::now();
@@ -4856,6 +4871,29 @@ impl Window {
     /// ones rendered: too late for the refresh that asks for, so they're drawn again.
     pub(crate) fn moved_focus_while_drawing(&self) -> bool {
         self.focus_generation != self.focus_generation_before_draw
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn check_cached_views(&mut self, cx: &mut App) {
+        // An animation draws the next frame by itself.
+        let pending = self.next_frame_callbacks.borrow().len();
+        let shown = self.painted_frame();
+        let renders = self.view_renders.clone();
+        self.refreshing = true;
+        self.draw(cx).clear(cx);
+        self.view_renders = renders;
+        self.checked_generation = self.rendered_frame.generation;
+        let fresh = self.painted_frame();
+        let old: Vec<_> = shown.iter().filter(|item| !fresh.contains(item)).take(8).collect();
+        let missing: Vec<_> = fresh.iter().filter(|item| !shown.contains(item)).take(8).collect();
+        if !old.is_empty() || !missing.is_empty() {
+            eprintln!(
+                "STALE{} in {:?}: {}",
+                if pending > 0 { "+" } else { "" },
+                std::thread::current().name().unwrap_or_default(),
+                format!("was {old:?} now {missing:?}").replace('\n', " "),
+            );
+        }
     }
 
     /// How many times a view was rendered in this window, rather than drawn from its cache.
@@ -7961,8 +7999,33 @@ impl Window {
         &self,
         focus_handle: &FocusHandle,
     ) -> Option<Vec<KeyContext>> {
+        let contexts = self.context_stack_in_rendered_frame(focus_handle.id);
+        if !self.invalidator.not_drawing()
+            && let Some(view) = self.rendered_entity_stack.last()
+        {
+            let asked = (*view, focus_handle.id, contexts.clone());
+            let mut asked_for = self.contexts_asked_for.borrow_mut();
+            if !asked_for.contains(&asked) {
+                asked_for.push(asked);
+            }
+        }
+        contexts
+    }
+
+    /// A key shown beside what it does is looked up in the contexts of the last frame, so it's
+    /// missing as they're first drawn. The next frame has it, and a cached view nothing else
+    /// changes in would stay without.
+    fn redraw_where_contexts_changed(&mut self, cx: &mut App) {
+        for (view, focus, contexts) in self.contexts_asked_for.take() {
+            if self.context_stack_in_rendered_frame(focus) != contexts {
+                cx.notify(view);
+            }
+        }
+    }
+
+    fn context_stack_in_rendered_frame(&self, focus: FocusId) -> Option<Vec<KeyContext>> {
         let dispatch_tree = &self.rendered_frame.dispatch_tree;
-        let node_id = dispatch_tree.focusable_node_id(focus_handle.id)?;
+        let node_id = dispatch_tree.focusable_node_id(focus)?;
         let context_stack: Vec<_> = dispatch_tree
             .dispatch_path(node_id)
             .into_iter()

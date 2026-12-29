@@ -2,17 +2,24 @@
 //! on any machine the app reaches. herdr has no such call: its agents type into a pane and
 //! read it back, which for a quick command on another machine took a terminal, a send, a wait
 //! and a read. The command runs without a terminal and ends with the call: once its time is up,
-//! it's stopped along with what it started.
+//! or the call is gone (the agent cancelled it, or the user stopped the turn), it's stopped
+//! along with what it started. A call for another machine that's gone tells that machine so
+//! through the app ([`Event::StopRelayedCommand`]).
 
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
+use agentz_protocol::{Event, RELAYED_COMMAND, ServerMessage};
+use futures::channel::oneshot;
+use futures::future::{self, BoxFuture, Either};
 use futures::{FutureExt as _, StreamExt as _};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
+use super::relay::Target;
 use super::{Arguments, Caller, Failure, MAX_WAIT, Outcome, Server, Step, failure, invalid};
+use crate::server::Input;
 
 const MAX_COMMAND_CHARS: usize = 8_000;
 const MAX_FOLDER_CHARS: usize = 4_096;
@@ -46,6 +53,7 @@ impl Server {
                 }
                 folder
             }
+            None if caller.app.is_some() => self.app_folder(caller, arguments)?.0,
             None => caller
                 .thread_id
                 .and_then(|thread_id| self.projects.thread_folder(thread_id))
@@ -77,26 +85,88 @@ impl Server {
         #[cfg(unix)]
         process.process_group(0);
         let shell_environment_ready = self.shell_environment_ready.clone();
-        Ok(Step::Background(
-            async move {
-                shell_environment_ready.await;
-                run(process, folder, timeout).await
+        let (running, gone) = oneshot::channel::<()>();
+        let stopped = arguments
+            .string(RELAYED_COMMAND, 64)?
+            .filter(|_| caller.relayed)
+            .map(|command| self.relays.start_command(command.to_string()));
+        let mut call_gone = async move {
+            match stopped {
+                Some(stopped) => {
+                    future::select(gone, stopped).await;
+                }
+                None => {
+                    gone.await.ok();
+                }
+            }
+        }
+        .boxed();
+        Ok(Step::EndsWithCall {
+            running,
+            work: async move {
+                tokio::select! {
+                    () = &mut call_gone => return Err(call_is_gone()),
+                    _ = shell_environment_ready => {}
+                }
+                run(process, folder, timeout, call_gone).await
             }
             .boxed(),
-        ))
+        })
     }
+
+    /// Runs the command on another machine, which is told to stop it if the call goes first.
+    pub(super) fn command_run_elsewhere(
+        &mut self,
+        target: Target,
+        mut arguments: Map<String, Value>,
+    ) -> Step {
+        let command = uuid::Uuid::new_v4().simple().to_string();
+        arguments.insert(RELAYED_COMMAND.into(), json!(command));
+        let app = target.client;
+        let stop = Event::StopRelayedCommand {
+            machine: target.machine.clone(),
+            command,
+        };
+        let relayed = self.relay(target, "agentz_command_run", Value::Object(arguments));
+        let (running, gone) = oneshot::channel::<()>();
+        let inputs = self.inputs.clone();
+        Step::EndsWithCall {
+            running,
+            work: async move {
+                match future::select(relayed, gone).await {
+                    Either::Left((result, _)) => result,
+                    Either::Right(_) => {
+                        inputs
+                            .unbounded_send(Input::Run(Box::new(move |server: &mut Server| {
+                                server.send(app, ServerMessage::Event(stop));
+                            })))
+                            .ok();
+                        Err(call_is_gone())
+                    }
+                }
+            }
+            .boxed(),
+        }
+    }
+}
+
+/// The answer of a call nobody waits for any more.
+fn call_is_gone() -> Failure {
+    failure("operation_failed", "The call ended before the command did.")
 }
 
 enum Happened {
     Read(Option<std::io::Result<Vec<u8>>>),
     Exited(std::io::Result<std::process::ExitStatus>),
     TimeUp,
+    CallGone,
 }
 
 async fn run(
     mut process: tokio::process::Command,
     folder: PathBuf,
     timeout: Duration,
+    mut call_gone: BoxFuture<'static, ()>,
 ) -> Result<Value, Failure> {
     let could_not_run = |error: std::io::Error| {
         failure(
@@ -154,12 +224,14 @@ async fn run(
     let mut reading = true;
     let mut status = None;
     let mut timed_out = false;
+    let mut stopped = false;
     let mut ends_at = tokio::time::Instant::now() + timeout;
     while status.is_none() || reading {
         let happened = tokio::select! {
             read = output_reader.next(), if reading => Happened::Read(read),
             exited = child.wait(), if status.is_none() => Happened::Exited(exited),
             () = tokio::time::sleep_until(ends_at) => Happened::TimeUp,
+            () = &mut call_gone, if status.is_none() && !stopped => Happened::CallGone,
         };
         match happened {
             Happened::Read(Some(Ok(bytes))) if !bytes.is_empty() => output.push(&bytes),
@@ -177,22 +249,19 @@ async fn run(
                 })?);
                 ends_at = tokio::time::Instant::now() + OUTPUT_AFTER_EXIT;
             }
-            // What it left running holds the output open.
-            Happened::TimeUp if status.is_some() => break,
-            Happened::TimeUp if !timed_out => {
-                timed_out = true;
+            // What it left running holds the output open, or it outlived being stopped.
+            Happened::TimeUp if status.is_some() || stopped => break,
+            Happened::TimeUp | Happened::CallGone => {
+                stopped = true;
+                timed_out = matches!(happened, Happened::TimeUp);
                 if let Some(group) = group {
                     #[cfg(unix)]
-                    // SAFETY: only sends a signal, to the group the command leads.
-                    unsafe {
-                        libc::kill(-(group as libc::pid_t), libc::SIGKILL)
-                    };
+                    crate::command_tree::signal_group(group, libc::SIGKILL);
                     #[cfg(windows)]
-                    stop_process_tree(group, job.as_ref()).await;
+                    crate::command_tree::kill(group, job.as_ref()).await;
                 }
                 ends_at = tokio::time::Instant::now() + STOP_WAIT;
             }
-            Happened::TimeUp => break,
         }
     }
     let (text, truncated) = output.text();
@@ -208,35 +277,6 @@ async fn run(
         "outputTruncated": truncated,
         "folder": folder,
     }))
-}
-
-/// Stops a command and what it started through its job object; taskkill is only the
-/// fallback when the process couldn't be assigned to one as it spawned.
-#[cfg(windows)]
-async fn stop_process_tree(pid: u32, job: Option<&util::process::JobObject>) {
-    if let Some(job) = job {
-        match job.terminate() {
-            Ok(()) => return,
-            Err(error) => {
-                log::warn!("failed to stop the command's job (pid {pid}): {error:#}")
-            }
-        }
-    }
-    match child_process::output(
-        tokio::process::Command::new("taskkill")
-            .arg("/PID")
-            .arg(pid.to_string())
-            .args(["/T", "/F"]),
-    )
-    .await
-    {
-        Ok(output) if output.status.success() => {}
-        Ok(output) => log::warn!(
-            "failed to stop the command (pid {pid}): {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ),
-        Err(error) => log::warn!("failed to stop the command (pid {pid}): {error}"),
-    }
 }
 
 /// The exit code, or the signal that ended the command.

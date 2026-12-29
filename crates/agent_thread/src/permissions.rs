@@ -3,7 +3,7 @@
 
 use agent_client_protocol::v1::Responder;
 use agent_client_protocol::v1::schema as acp;
-use agentz_protocol::thread::{Elicitation, Entry, ToolAnswer, form_answer};
+use agentz_protocol::thread::{Elicitation, Entry, SessionNotice, ToolAnswer, form_answer};
 
 use crate::modes::{ANTIGRAVITY_QUESTION_PREFIX, CLAUDES_BYPASS_MODE, yolo_approval};
 use crate::tool_calls::tool_name;
@@ -104,8 +104,6 @@ impl AgentThread {
     fn lacks_removal_check(&self) -> bool {
         self.confirmed_mode.as_deref() == Some(CLAUDES_BYPASS_MODE)
             && !self
-                .view
-                .state
                 .command
                 .as_ref()
                 .is_some_and(|command| command.env.contains_key(REMOVAL_CHECK_VARIABLE))
@@ -219,6 +217,24 @@ impl AgentThread {
             .state
             .elicitations
             .retain(|elicitation| !(elicitation.id == id && elicitation.opened));
+    }
+
+    /// Shows a notice over the composer until it's dismissed, and returns its id.
+    pub fn add_notice(
+        &mut self,
+        severity: acp::NoticeSeverity,
+        title: String,
+        description: Option<String>,
+    ) -> u64 {
+        let id = self.next_notice_id;
+        self.next_notice_id += 1;
+        self.view.state.notices.push(SessionNotice {
+            id,
+            severity,
+            title,
+            description,
+        });
+        id
     }
 
     pub fn dismiss_notice(&mut self, id: u64) {

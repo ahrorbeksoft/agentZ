@@ -3,10 +3,13 @@
 //! each live with its own composer, and the thread itself while the panel is full screen), and
 //! what ⌘D, a subthread opened as a tab and a group's buttons do. `side_panel.rs` has the state
 //! it's in, and `terminals.rs` the terminals' tabs.
-//! `render.rs` draws it, `tab_drag.rs` moves a dragged tab along its bar or to another group,
+//! `render.rs` draws it, `menus.rs` has a tab's menu, the + and the list of tabs, `keys.rs` what
+//! its keys do, `tab_drag.rs` moves a dragged tab along its bar or to another group,
 //! and `file_tabs.rs` keeps the files' viewers.
 
 mod file_tabs;
+mod keys;
+mod menus;
 mod render;
 mod tab_drag;
 
@@ -16,12 +19,14 @@ use ui::prelude::*;
 use super::{Shell, ThreadView};
 use crate::ToggleDiff;
 use crate::agent_view::AgentView;
-use crate::followed_tab::FollowedTab;
+use crate::followed_tab::{Follow, FollowedTab};
 use crate::machines::ThreadKey;
 use crate::panel_layouts::{PanelLayouts, ThreadPanel};
+use crate::tab_line::LineFit;
 use crate::tabbed_panel::layout::Direction;
 use crate::tabbed_panel::{PanelState, PanelTab, PanelTabs};
 
+pub use keys::{KEY_CONTEXT, init as init_keys};
 pub(super) use render::{DraggedPanelEdge, PanelPlacement};
 pub(super) use tab_drag::{DraggedPanelTab, PanelTabDrag};
 
@@ -30,6 +35,8 @@ pub(super) use tab_drag::{DraggedPanelTab, PanelTabDrag};
 pub(super) struct PanelBar {
     pub(super) scroll: ScrollHandle,
     selected: FollowedTab<(ThreadKey, PanelTab)>,
+    follow: Follow,
+    fit: LineFit,
 }
 
 /// What a dragged panel leaves of the thread.
@@ -276,6 +283,9 @@ impl Shell {
                 .view
                 .set_diff_open(shows_changes == Some(*key), cx);
             open_thread.view.set_own_tab(own_tab == Some(*key), cx);
+            if let ThreadView::Terminal(view) = &open_thread.view {
+                view.update(cx, |view, cx| view.set_panel_tab(false, cx));
+            }
             if let ThreadView::Agent(view) = &open_thread.view {
                 let shown = open
                     .filter(|(host, _)| host == key)
@@ -325,6 +335,7 @@ impl Shell {
                 .entry(*id)
                 .or_insert_with(|| cx.focus_handle());
             let bar = self.panel_bars.entry(*id).or_default();
+            bar.follow = Follow::Not;
             // A dragged tab slides over the bar as it is.
             if self.panel_tab_drag.is_none()
                 && let Some((host, tabs)) = &panel
@@ -336,7 +347,8 @@ impl Shell {
                     .iter()
                     .position(|index| Some(*index) == selected)
                     .unwrap_or_default();
-                bar.selected
+                bar.follow = bar
+                    .selected
                     .follow(&bar.scroll, (*host, tab.clone()), place);
             }
         }
@@ -361,7 +373,10 @@ impl Shell {
         for (key, open_thread) in &self.panel_views {
             if let ThreadView::Terminal(view) = &open_thread.view {
                 let hidden = !shown.contains(&PanelTab::thread(*key));
-                view.update(cx, |view, cx| view.set_hidden(hidden, cx));
+                view.update(cx, |view, cx| {
+                    view.set_hidden(hidden, cx);
+                    view.set_panel_tab(true, cx);
+                });
             }
         }
         // The last frame drew what had the focus in the group its tab has left.
@@ -374,12 +389,17 @@ impl Shell {
             })
             .map(|(_, next)| next);
         let had_focus = self.focus_panel_tab.is_none() && left == Some(None);
-        if let Some(tab) = self.focus_panel_tab.take().or(left.flatten()) {
+        // A modal has the keys, and Go To opened as a file goes would lose them to the thread
+        // behind it: what's to have them waits until it closes.
+        let has_modal = self.shown_modal().is_some();
+        if !has_modal && let Some(tab) = self.focus_panel_tab.take().or(left.flatten()) {
             self.focus_tab(&tab, window, cx);
+            // Something new is known to be in its group, for the outline, only once drawn.
+            cx.defer_in(window, |_, _, cx| cx.notify());
         }
         // Focus was in what closed, went with its view, or is on something no longer drawn at
         // all, where no key would reach the shell.
-        let is_refocusing = std::mem::take(&mut self.refocus_after_panel_close);
+        let is_refocusing = !has_modal && std::mem::take(&mut self.refocus_after_panel_close);
         if had_focus
             || is_refocusing
                 && (window.focused(cx).is_none()
@@ -498,7 +518,17 @@ impl Shell {
         self.update_panel(|tabs| tabs.close_tab(group, index), cx);
     }
 
-    /// A group's Close: its tabs, and the group with them unless the thread's own is there.
+    /// A tab's Close Others: the thread's own stays too.
+    pub(super) fn close_other_panel_tabs(
+        &mut self,
+        group: u64,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) {
+        self.update_panel(|tabs| tabs.close_others(group, index), cx);
+    }
+
+    /// A group's Close, and Close All in a tab's menu: its tabs, and the group with them unless the thread's own is there.
     pub(super) fn close_panel_group(&mut self, group: u64, cx: &mut Context<Self>) {
         self.update_panel(|tabs| tabs.close_group(group), cx);
     }

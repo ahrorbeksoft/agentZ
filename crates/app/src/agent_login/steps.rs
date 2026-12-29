@@ -14,7 +14,9 @@ use super::{
     AgentLogin, KEY_CONTEXT, LOGIN_TERMINAL_HEIGHT, LoginLayout, LoginStep, LoginWait,
     login_elicitation,
 };
-use crate::controls::{ActionButton, ActionStyle, code_boxes, field_label, link_host, text_field};
+use crate::controls::{
+    ActionButton, ActionStyle, code_boxes, error_line, field_label, link_host, text_field,
+};
 use crate::dialog_layout::{dialog_input, in_sheet};
 use crate::quick_loading::loading_line;
 use crate::status_marks::render_failed_icon;
@@ -212,11 +214,7 @@ impl AgentLogin {
                         .child(copy_link)
                         .child(open),
                 )
-                .children(
-                    self.forward_error
-                        .clone()
-                        .map(|error| Label::new(error).size(LabelSize::Small).color(Color::Error)),
-                )
+                .children(self.forward_error.clone().map(error_line))
                 .children(
                     self.render_paste_address(window, cx)
                         .map(|field| div().mt_1().child(field)),
@@ -263,10 +261,7 @@ impl AgentLogin {
     ) -> AnyElement {
         let agent_name = self.thread.read(cx).agent_name().clone();
         let has_error = self.input_error.is_some();
-        let error = self
-            .input_error
-            .clone()
-            .map(|error| Label::new(error).size(LabelSize::Small).color(Color::Error));
+        let error = self.input_error.clone().map(error_line);
         match login_input(method) {
             LoginInput::ApiKey => {
                 let is_masked = self.api_key.read(cx).is_masked();
@@ -532,11 +527,11 @@ impl AgentLogin {
                         .color(Color::Muted),
                 ),
             )
-            .children(self.forward_error.clone().map(|error| {
-                div()
-                    .max_w(px(380.))
-                    .child(Label::new(error).size(LabelSize::Small).color(Color::Error))
-            }))
+            .children(
+                self.forward_error
+                    .clone()
+                    .map(|error| div().max_w(px(380.)).child(error_line(error))),
+            )
             .when(copy_link.is_some() || open.is_some(), |panel| {
                 panel.child(
                     h_flex()

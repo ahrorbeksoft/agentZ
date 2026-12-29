@@ -9,13 +9,12 @@ use std::rc::Rc;
 
 use gpui::{AnyElement, App, FontWeight, KeyBinding, Window, actions};
 use serde::{Deserialize, Serialize};
-use ui::{
-    ContextMenu, DropdownMenu, DropdownStyle, ToggleButtonGroup, ToggleButtonGroupStyle,
-    ToggleButtonSimple, Tooltip, prelude::*,
-};
+use ui::{ContextMenu, DropdownMenu, DropdownStyle, ToggleButtonSimple, Tooltip, prelude::*};
 
 use crate::app_settings::AppSettingsStore;
+use crate::controls::choice_switch;
 use crate::machines::{MachineId, Machines};
+use crate::responsive::is_phone;
 use crate::server_client::MachineStatus;
 use crate::settings_page::{
     SETTINGS_CORNER_RADIUS, render_crumb_separator, render_first_crumb, render_header_bar,
@@ -55,6 +54,11 @@ impl<T: Ord> Default for Filter<T> {
 impl<T: Ord + Clone> Filter<T> {
     pub(crate) fn shows(&self, item: &T) -> bool {
         !self.hidden.contains(item)
+    }
+
+    /// What's left out.
+    pub(crate) fn hidden(&self) -> impl Iterator<Item = &T> {
+        self.hidden.iter()
     }
 
     pub(crate) fn set_shown(&mut self, item: &T, shown: bool) {
@@ -131,10 +135,10 @@ pub(crate) struct MenuItem<T> {
     pub(crate) state: Option<(SharedString, Color)>,
 }
 
-/// Every machine, This Mac first, with the state `state` gives it.
-pub(crate) fn machine_items(
+/// Every machine, This Mac first, with its state in `states`.
+fn machine_items(
+    states: &HashMap<MachineId, (SharedString, Color)>,
     cx: &App,
-    state: impl Fn(MachineId, &App) -> Option<(SharedString, Color)>,
 ) -> Vec<MenuItem<MachineId>> {
     let machines = Machines::global(cx).read(cx);
     machines
@@ -145,15 +149,12 @@ pub(crate) fn machine_items(
             MenuItem {
                 item: machine,
                 name: client.read(cx).label().clone(),
-                icon: Some(Icon::new(machines.machine_icon(machine, cx)).color(Color::Muted)),
-                state: state(machine, cx),
+                icon: Some(Icon::new(machines.machine_mark(machine, cx)).color(Color::Muted)),
+                state: states.get(&machine).cloned(),
             }
         })
         .collect()
 }
-
-/// Rows a breadcrumb menu adds after its items, as it's rebuilt.
-pub(crate) type MenuRows = Rc<dyn Fn(ContextMenu, &mut App) -> ContextMenu>;
 
 /// Where a menu of ticks sits, which sets how its trigger looks.
 #[derive(Clone, Copy, PartialEq)]
@@ -166,8 +167,7 @@ pub(crate) enum MenuPlace {
 
 /// A breadcrumb menu of ticks (t3code's `UsageEnvironmentFilter` and `UsageProviderFilter`):
 /// All, a line, then each item, staying open as they're ticked. `filter` reads what's kept
-/// now, as the menu is rebuilt after each tick, and `on_change` keeps a new one. `more` adds
-/// rows after the items (Stats' External switches).
+/// now, as the menu is rebuilt after each tick, and `on_change` keeps a new one.
 pub(crate) fn render_filter_menu<T: Ord + Clone + 'static>(
     id: &'static str,
     place: MenuPlace,
@@ -176,7 +176,6 @@ pub(crate) fn render_filter_menu<T: Ord + Clone + 'static>(
     items: Vec<MenuItem<T>>,
     filter: Rc<dyn Fn(&App) -> Filter<T>>,
     on_change: Rc<dyn Fn(Filter<T>, &mut App)>,
-    more: Option<MenuRows>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
@@ -221,10 +220,7 @@ pub(crate) fn render_filter_menu<T: Ord + Clone + 'static>(
                 },
             );
         }
-        match &more {
-            Some(more) => more(menu, cx),
-            None => menu,
-        }
+        menu
     });
     let (trigger, style) = match place {
         MenuPlace::Crumb => (
@@ -291,19 +287,14 @@ pub(crate) fn render_usage_stats_tabs(
 ) -> AnyElement {
     div()
         .debug_selector(|| "usage-sheet-tabs".into())
-        .child(
-            ToggleButtonGroup::single_row(
-                "usage-sheet-tabs",
-                [
-                    ToggleButtonSimple::new("Limits", on_limits),
-                    ToggleButtonSimple::new("Activity & Cost", on_stats),
-                ],
-            )
-            .style(ToggleButtonGroupStyle::Outlined)
-            .label_size(LabelSize::Small)
-            .auto_width()
-            .selected_index(usize::from(is_stats)),
-        )
+        .child(choice_switch(
+            "usage-sheet-tabs",
+            [
+                ToggleButtonSimple::new("Limits", on_limits),
+                ToggleButtonSimple::new("Activity & Cost", on_stats),
+            ],
+            usize::from(is_stats),
+        ))
         .into_any_element()
 }
 
@@ -323,10 +314,9 @@ pub(crate) fn render_sheet_header(
         MenuPlace::Crumb,
         "All machines",
         "machines",
-        machine_items(cx, move |machine, _| states.get(&machine).cloned()),
+        machine_items(&states, cx),
         Rc::new(machine_filter),
         Rc::new(set_machine_filter),
-        None,
         window,
         cx,
     );
@@ -339,13 +329,19 @@ pub(crate) fn render_sheet_header(
                 .on_click(on_close),
         )
         .into_any_element();
-    render_header_bar(
-        "usage",
+    // A phone has no room for the sheet's name beside the switch, whose tabs say it.
+    let breadcrumb = if is_phone(window) {
+        vec![machines]
+    } else {
         vec![
             render_first_crumb("Usage"),
             render_crumb_separator(),
             machines,
-        ],
+        ]
+    };
+    render_header_bar(
+        "usage",
+        breadcrumb,
         vec![render_usage_stats_tabs(is_stats, on_limits, on_stats)],
         close,
         cx,

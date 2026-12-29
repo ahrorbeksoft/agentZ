@@ -4,8 +4,9 @@
 //! terminal's title.
 //!
 //! Ported from herdr (https://github.com/herdrdev/herdr), licensed under the Apache License,
-//! Version 2.0 (see `LICENSE-APACHE`). Changed: only the agents with bundled manifests, no
-//! Windows, no hook integrations, and one tracker per terminal instead of a task per pane.
+//! Version 2.0 (see `LICENSE-APACHE`). Changed: only the agents with bundled manifests,
+//! Windows' processes read as a tree (`windows_processes`), no hook integrations, and one
+//! tracker per terminal instead of a task per pane.
 
 mod manifest;
 pub(crate) mod process;
