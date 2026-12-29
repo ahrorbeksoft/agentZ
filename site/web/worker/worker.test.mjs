@@ -4,6 +4,7 @@ import worker from "./index.ts";
 import { api, b64Bytes, makeEnv } from "./test_support.mjs";
 // Cloud Relay's tests, run with these.
 import "./relay.test.mjs";
+import "./relay_reach.test.mjs";
 
 test("non-API paths pass through to static assets", async () => {
   const env = makeEnv();
