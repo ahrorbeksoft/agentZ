@@ -4,17 +4,17 @@
 //! forwarded here; and where SSH doesn't get there (a machine reached over the network or
 //! the relay), the app listens on the port itself and carries what comes back over its
 //! connection ([`crate::loopback_callback`]). Where that can't be done either (the port is
-//! taken here, or this is the web app), the address the browser ends on is pasted back, which
-//! [`PageCallback::needs_pasting`] says.
+//! taken here, or this is the web app), the address the browser ends on is pasted back
+//! ([`PageCallback::address`]), which [`PageCallback::needs_pasting`] says.
 
 #[cfg(not(target_family = "wasm"))]
 use agentz_client::ssh::HeldForward;
 use agentz_protocol::Response;
 use anyhow::Result;
 use futures::future::BoxFuture;
-#[cfg(not(target_family = "wasm"))]
-use gpui::Task;
-use gpui::{App, Context, Entity, SharedString};
+use gpui::{App, AppContext as _, Context, Entity, SharedString, Subscription, Task};
+use text_input::{TextInput, TextInputEvent};
+use util::ResultExt as _;
 
 use crate::agent_login::loopback_ports;
 use crate::server_client::ServerClient;
@@ -25,7 +25,6 @@ type SendAddress = Box<dyn Fn(String, &App) -> BoxFuture<'static, Result<Respons
 pub(crate) struct PageCallback {
     #[cfg_attr(target_family = "wasm", allow(dead_code))]
     client: Entity<ServerClient>,
-    #[cfg_attr(target_family = "wasm", allow(dead_code))]
     send: SendAddress,
     /// What the browser reads once the server took what it brought.
     #[cfg_attr(target_family = "wasm", allow(dead_code))]
@@ -34,6 +33,12 @@ pub(crate) struct PageCallback {
     opened: Option<SharedString>,
     /// The page whose ports couldn't be forwarded, and why.
     failed: Option<(SharedString, SharedString)>,
+    /// The address the browser ended on, pasted back, and what was wrong with it.
+    address: Entity<TextInput>,
+    address_error: Option<SharedString>,
+    /// The address is on its way to the server.
+    submitting: Option<Task<()>>,
+    _typing: Subscription,
     /// Held until the login is over.
     #[cfg(not(target_family = "wasm"))]
     forwards: Vec<HeldForward>,
@@ -46,17 +51,30 @@ pub(crate) struct PageCallback {
 }
 
 impl PageCallback {
+    /// `example` is what the address to paste looks like.
     pub(crate) fn new(
         client: Entity<ServerClient>,
+        example: &'static str,
         success: &'static str,
         send: impl Fn(String, &App) -> BoxFuture<'static, Result<Response>> + 'static,
+        cx: &mut Context<Self>,
     ) -> Self {
+        let address = cx.new(|cx| TextInput::new(example, cx));
+        let typing = cx.subscribe(&address, |this, _, event: &TextInputEvent, cx| {
+            if matches!(event, TextInputEvent::Changed) {
+                this.address_changed(cx)
+            }
+        });
         Self {
             client,
             send: Box::new(send),
             success,
             opened: None,
             failed: None,
+            address,
+            address_error: None,
+            submitting: None,
+            _typing: typing,
             #[cfg(not(target_family = "wasm"))]
             forwards: Vec::new(),
             #[cfg(not(target_family = "wasm"))]
@@ -112,6 +130,67 @@ impl PageCallback {
                             .is_some_and(|(failed, _)| failed == page)
                 }
             }
+        }
+    }
+
+    /// The field the address is pasted in.
+    pub(crate) fn address(&self) -> &Entity<TextInput> {
+        &self.address
+    }
+
+    /// What's wrong with the address pasted, or what the server said to it.
+    pub(crate) fn address_error(&self) -> Option<&SharedString> {
+        self.address_error.as_ref()
+    }
+
+    pub(crate) fn is_submitting(&self) -> bool {
+        self.submitting.is_some()
+    }
+
+    /// A full pasted address goes on its own.
+    fn address_changed(&mut self, cx: &mut Context<Self>) {
+        self.address_error = None;
+        let is_full = url::Url::parse(self.address.read(cx).text().trim())
+            .is_ok_and(|address| address.query().is_some());
+        if is_full {
+            self.submit_address(cx);
+        }
+        cx.notify();
+    }
+
+    /// Sends the pasted address to the server, which checks that it's the one the page comes
+    /// back to; the login then goes on as if the browser had reached it.
+    pub(crate) fn submit_address(&mut self, cx: &mut Context<Self>) {
+        if self.is_submitting() {
+            return;
+        }
+        let address = self.address.read(cx).text().trim().to_string();
+        if url::Url::parse(&address).is_err() {
+            self.address_error = Some("That isn't an address. Paste the whole address.".into());
+            cx.notify();
+            return;
+        }
+        self.address_error = None;
+        let answer = (self.send)(address, cx);
+        self.submitting = Some(cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            this.update(cx, |this, cx| {
+                this.submitting = None;
+                if let Err(error) = answer {
+                    this.address_error = Some(format!("{error:#}").into());
+                }
+                cx.notify();
+            })
+            .log_err();
+        }));
+        cx.notify();
+    }
+
+    fn clear_address(&mut self, cx: &mut Context<Self>) {
+        self.address_error = None;
+        if !self.address.read(cx).text().is_empty() {
+            self.address
+                .update(cx, |address, cx| address.set_text(String::new(), cx));
         }
     }
 
@@ -231,6 +310,7 @@ impl PageCallback {
 
     /// The page is done with: the next is opened anew.
     pub(crate) fn forget_page(&mut self, cx: &mut Context<Self>) {
+        self.clear_address(cx);
         if self.opened.take().is_some() {
             cx.notify();
         }

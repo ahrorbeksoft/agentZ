@@ -57,8 +57,50 @@ fn the_address_is_asked_for_only_where_nothing_takes_it_back(cx: &mut TestAppCon
         let shown = cx.debug_bounds("mcp-sign-in-callback").is_some();
         assert_eq!(shown, pastes, "{transport:?} {port}");
         let has_keys = dialog.update_in(cx, |dialog, window, cx| {
-            dialog.callback.focus_handle(cx).is_focused(window)
+            let address = dialog.page_callback.read(cx).address().clone();
+            address.focus_handle(cx).is_focused(window)
         });
         assert_eq!(has_keys, pastes, "{transport:?} {port}");
     }
+}
+
+/// A sign-in that can't start says so alone, with Retry, where it told to approve in a browser
+/// no page had opened in; closed while the server still starts one, it's cancelled there too,
+/// where it waited for a browser until it expired.
+#[gpui::test]
+fn a_sign_in_that_fails_is_tried_again_and_one_starting_is_cancelled(cx: &mut TestAppContext) {
+    let client = cx.update(|cx| {
+        crate::init_for_test(cx);
+        ServerClient::new_for_test(MachineId::Local, "Studio".into(), cx)
+    });
+    let sent =
+        |cx: &mut gpui::VisualTestContext| client.read_with(cx, |client, _| client.sent_for_test());
+    let start = Request::McpSignIn(McpSignInRequest::Start {
+        server: "linear".into(),
+        client_secret: Some("secret".into()),
+    });
+    let (dialog, cx) = cx.add_window_view(|window, cx| {
+        let secret = Some("secret".into());
+        let dialog = McpSignInDialog::new(client.clone(), "linear".into(), secret, cx);
+        window.focus(&dialog.focus_handle, cx);
+        dialog
+    });
+    cx.run_until_parked();
+    // The test's client isn't connected, so its request fails.
+    assert!(cx.debug_bounds("mcp-sign-in-failed").is_some());
+    assert!(cx.debug_bounds("mcp-sign-in-open").is_none());
+    assert_eq!(sent(cx), [start.clone()]);
+
+    client.update(cx, |client, _| client.hold_unanswered_for_test());
+    let retry = cx.debug_bounds("mcp-sign-in-retry").expect("Retry");
+    cx.simulate_click(retry.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(sent(cx), [start.clone(), start.clone()]);
+    assert!(cx.debug_bounds("mcp-sign-in-failed").is_none());
+
+    dialog.update(cx, |dialog, cx| dialog.dismiss(cx));
+    let cancel = Request::McpSignIn(McpSignInRequest::Cancel {
+        server: "linear".into(),
+    });
+    assert_eq!(sent(cx), [start.clone(), start, cancel]);
 }

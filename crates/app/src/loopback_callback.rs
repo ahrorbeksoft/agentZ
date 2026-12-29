@@ -21,6 +21,8 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 /// How long the listener stays once its login is over, as a forward does: the browser may
 /// still be on its way back.
 const LINGER: Duration = Duration::from_secs(30);
+/// How often a listener that stays looks whether anyone still takes what comes back.
+const LINGER_CHECK: Duration = Duration::from_millis(250);
 /// How long a browser has to send its request.
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long the server has to replay a callback.
@@ -91,9 +93,12 @@ impl CallbackHit {
     }
 }
 
-/// The callback listening on this computer. Dropping it closes it [`LINGER`] later.
+/// The callback listening on this computer. Dropping it closes it [`LINGER`] later, or at once
+/// when its hits aren't taken any more: it could only say that the login is over, and the same
+/// login started again needs the port (Codex's is always 1455).
 pub(crate) struct CallbackListener {
     close: Option<oneshot::Sender<()>>,
+    hits: mpsc::UnboundedSender<CallbackHit>,
     runtime: tokio::runtime::Handle,
 }
 
@@ -102,8 +107,12 @@ impl Drop for CallbackListener {
         let Some(close) = self.close.take() else {
             return;
         };
+        let hits = self.hits.clone();
         self.runtime.spawn(async move {
-            tokio::time::sleep(LINGER).await;
+            let over = tokio::time::Instant::now() + LINGER;
+            while !hits.is_closed() && tokio::time::Instant::now() < over {
+                tokio::time::sleep(LINGER_CHECK).await;
+            }
             drop(close);
         });
     }
@@ -167,6 +176,7 @@ pub(crate) fn listen(
     Ok((
         CallbackListener {
             close: Some(close),
+            hits: hits_sender,
             runtime,
         },
         hits,
@@ -286,6 +296,33 @@ pub(crate) fn send_hits<T: 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A login closed while its page is open leaves its port to the next one, as Codex's is
+    /// always the same; one that's over in a view that's still there keeps it a while, for a
+    /// browser on its way back.
+    #[test]
+    fn a_closed_login_frees_its_port() {
+        let port = {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+            listener.local_addr().expect("its address").port()
+        };
+        let callback = Callback {
+            host: "127.0.0.1".into(),
+            port,
+            path: "/callback".into(),
+        };
+        let is_free = || std::net::TcpListener::bind(("127.0.0.1", port)).is_ok();
+        let (listener, hits) = listen(&callback, "Logged in.").expect("the port is free");
+        drop(listener);
+        std::thread::sleep(LINGER_CHECK * 3);
+        assert!(!is_free(), "its view still takes what comes back");
+        drop(hits);
+        let freed = (0..20).any(|_| {
+            std::thread::sleep(LINGER_CHECK);
+            is_free()
+        });
+        assert!(freed, "nothing takes what comes back");
+    }
 
     #[test]
     fn listens_only_for_a_pages_loopback_return_address() {

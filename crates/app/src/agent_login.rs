@@ -8,7 +8,6 @@
 
 mod layouts;
 mod login_dialog;
-mod paste_back;
 mod steps;
 
 pub(crate) use layouts::{method_button_label, method_description};
@@ -136,6 +135,10 @@ pub struct AgentLogin {
     /// was picked: until either changes, that failure is an earlier login's.
     chosen_started: bool,
     failure_when_chosen: Option<SharedString>,
+    /// Why the picked method's login never started: the machine didn't take the request. Until
+    /// another is picked or one starts.
+    not_started: Option<SharedString>,
+    _starting: Task<()>,
     api_key: Entity<TextInput>,
     base_url: Entity<TextInput>,
     headers: Vec<HeaderRow>,
@@ -145,12 +148,6 @@ pub struct AgentLogin {
     /// The login's page opened here, and the browser's way back from it, until the login is
     /// over.
     page_callback: Entity<PageCallback>,
-    /// The address the browser ended on, pasted back where nothing here reaches the agent's
-    /// `localhost` ([`paste_back`]).
-    address: Entity<TextInput>,
-    address_error: Option<SharedString>,
-    submitting_address: bool,
-    _submitting_address: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -181,12 +178,12 @@ impl AgentLogin {
     ) -> Self {
         let api_key = cx.new(|cx| TextInput::new("sk-…", cx).masked());
         let base_url = cx.new(|cx| TextInput::new("https://", cx));
-        let address = cx.new(|cx| TextInput::new("http://localhost:…/callback?code=…", cx));
         let page_callback = cx.new(|cx| {
             let client = thread.read(cx).client().clone();
             let thread = thread.clone();
             PageCallback::new(
                 client,
+                "http://localhost:…/callback?code=…",
                 "Logged in. You can close this tab and go back to agentZ.",
                 move |address, cx| {
                     let thread = thread.read(cx);
@@ -202,6 +199,7 @@ impl AgentLogin {
                             address,
                         })
                 },
+                cx,
             )
         });
         let subscriptions = vec![
@@ -214,6 +212,7 @@ impl AgentLogin {
                 }
                 if thread.read(cx).is_authenticating() && this.chosen.is_some() {
                     this.chosen_started = true;
+                    this.not_started = None;
                 }
                 let thread = thread.read(cx);
                 let is_authenticating = thread.is_authenticating();
@@ -242,9 +241,6 @@ impl AgentLogin {
                     this.page_callback
                         .update(cx, |callback, cx| callback.forget_page(cx));
                 }
-                if page_done {
-                    this.clear_address(cx);
-                }
                 cx.notify();
             }),
             cx.subscribe(&api_key, |this, _, _: &TextInputEvent, cx| {
@@ -252,11 +248,6 @@ impl AgentLogin {
             }),
             cx.subscribe(&base_url, |this, _, _: &TextInputEvent, cx| {
                 this.input_changed(cx)
-            }),
-            cx.subscribe(&address, |this, _, event: &TextInputEvent, cx| {
-                if matches!(event, TextInputEvent::Changed) {
-                    this.address_changed(cx)
-                }
             }),
         ];
         let mut this = Self {
@@ -276,16 +267,14 @@ impl AgentLogin {
             was_authenticating: false,
             chosen_started: false,
             failure_when_chosen: None,
+            not_started: None,
+            _starting: Task::ready(()),
             api_key,
             base_url,
             headers: Vec::new(),
             input_error: None,
             description: None,
             page_callback,
-            address,
-            address_error: None,
-            submitting_address: false,
-            _submitting_address: Task::ready(()),
             _subscriptions: subscriptions,
         };
         this.sync_description(cx);
@@ -398,6 +387,7 @@ impl AgentLogin {
         self.failure_when_chosen = self.failure(cx);
         self.chosen = Some(method.clone());
         self.chosen_started = false;
+        self.forget_start();
         if logs_in_through_terminal(&method) {
             self.stop_entering(cx);
             self.start_terminal_login(method.id().clone(), window, cx);
@@ -407,8 +397,8 @@ impl AgentLogin {
             LoginInput::Nothing => {
                 self.stop_entering(cx);
                 let method_id = method.id().clone();
-                self.thread
-                    .update(cx, |thread, cx| thread.authenticate(method_id, None, cx));
+                let answer = self.thread.read(cx).authenticate(method_id, None, cx);
+                self.follow_start(answer, cx);
             }
             LoginInput::ApiKey => {
                 self.stop_entering(cx);
@@ -465,11 +455,51 @@ impl AgentLogin {
             }
             LoginInput::Nothing => return,
         };
-        let method_id = method.id().clone();
-        self.thread.update(cx, |thread, cx| {
-            thread.authenticate(method_id, Some(meta), cx)
+        let answer = self
+            .thread
+            .read(cx)
+            .authenticate(method.id().clone(), Some(meta), cx);
+        self.entering = None;
+        self.input_error = None;
+        self._starting = cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            this.update(cx, |this, cx| match answer {
+                Ok(()) => this.stop_entering(cx),
+                // What was typed is there again, to be put right or sent once more.
+                Err(error) => {
+                    this.entering = Some(method);
+                    this.input_error = Some(format!("{error:#}").into());
+                    cx.notify();
+                }
+            })
+            .ok();
         });
-        self.stop_entering(cx);
+        cx.notify();
+    }
+
+    /// Says why, with Retry, when the machine doesn't take the login.
+    fn follow_start(
+        &mut self,
+        answer: futures::future::BoxFuture<'static, anyhow::Result<()>>,
+        cx: &mut Context<Self>,
+    ) {
+        self._starting = cx.spawn(async move |this, cx| {
+            let Err(error) = answer.await else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                this.not_started = Some(format!("{error:#}").into());
+                this.login_terminal = None;
+                cx.notify();
+            })
+            .ok();
+        });
+    }
+
+    /// Whatever the last login's request still answers isn't about this one.
+    fn forget_start(&mut self) {
+        self.not_started = None;
+        self._starting = Task::ready(());
     }
 
     /// Forgets what was typed: keys and headers are secrets.
@@ -511,12 +541,11 @@ impl AgentLogin {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let answer = self.thread.read(cx).terminal_login(method_id.clone(), cx);
+        self.follow_start(answer, cx);
         let Some(connection) = self.thread.read(cx).connection() else {
             return;
         };
-        self.thread.update(cx, |thread, cx| {
-            thread.terminal_login(method_id.clone(), cx)
-        });
         let view = match self.login_terminal.take() {
             Some((_, view)) => {
                 // The server started the login over in a new terminal.
@@ -601,6 +630,9 @@ impl AgentLogin {
     /// Why the picked method didn't log in, once it's tried.
     fn chosen_failure(&self, cx: &App) -> Option<SharedString> {
         self.chosen.as_ref()?;
+        if let Some(error) = &self.not_started {
+            return Some(error.clone());
+        }
         let failure = self.failure(cx)?;
         (self.chosen_started || self.failure_when_chosen.as_ref() != Some(&failure))
             .then_some(failure)
@@ -622,6 +654,7 @@ impl AgentLogin {
             self.cancel_login(cx);
         }
         self.stop_entering(cx);
+        self.forget_start();
         self.chosen = None;
         self.login_terminal = None;
         cx.notify();

@@ -3,13 +3,12 @@
 
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::thread::recommended_choice;
-use gpui::{AnyElement, App, ClickEvent, Context, Focusable as _, Role, SharedString, Window, div};
+use gpui::{AnyElement, App, ClickEvent, Context, Role, SharedString, Window, div};
 use ui::{Checkbox, ChoiceCard, ToggleState, prelude::*};
 
 use super::ElicitationCard;
 use super::form::{
-    ChoiceOption, Field, FormState, multi_select_options, property_description, property_title,
-    single_select_options,
+    ChoiceOption, Field, FormState, property_description, property_options, property_title,
 };
 use crate::controls::{CONTROL_TEXT_SIZE, field_label, pressable, text_field};
 
@@ -102,12 +101,7 @@ impl ElicitationCard {
                                 .px_1()
                                 .mx(px(-4.))
                                 .rounded_sm(),
-                            move |_, cx| {
-                                card.update(cx, |this, cx| {
-                                    this.step = this.step.saturating_sub(1);
-                                    cx.notify();
-                                })
-                            },
+                            move |_, cx| card.update(cx, |this, cx| this.previous_question(cx)),
                             cx,
                         )
                         .child(
@@ -171,17 +165,11 @@ impl ElicitationCard {
     ) -> Option<AnyElement> {
         let id = self.elicitation.id;
         let property = schema.properties.get(name)?;
-        let Some(Field::Text(input)) = form.fields.get(name) else {
-            return None;
-        };
+        let (input, is_open) = self.other_field(form, name, cx)?;
         let error = form.errors.get(name);
-        let is_open = self.opened_others.contains(name)
-            || !input.read(cx).text().is_empty()
-            || error.is_some();
         let title = property_title(name, property);
         if !is_open {
             let name = name.to_string();
-            let input = input.clone();
             let card = cx.entity();
             let selector = format!("elicitation-other-{id}-{name}");
             return Some(
@@ -196,11 +184,7 @@ impl ElicitationCard {
                                 .mx(px(-4.))
                                 .rounded_sm(),
                             move |window, cx| {
-                                card.update(cx, |this, cx| {
-                                    this.opened_others.insert(name.clone());
-                                    cx.notify();
-                                });
-                                window.focus(&input.focus_handle(cx), cx);
+                                card.update(cx, |this, cx| this.open_other(&name, window, cx))
                             },
                             cx,
                         )
@@ -341,10 +325,7 @@ impl ElicitationCard {
             }
             Field::Text(input) => text_field(input, error.is_some(), window, cx).into_any_element(),
             Field::SingleSelect(selected) => {
-                let options = match property {
-                    acp::ElicitationPropertySchema::String(schema) => single_select_options(schema),
-                    _ => Vec::new(),
-                };
+                let options = property_options(property);
                 v_flex()
                     .id(SharedString::from(format!(
                         "elicitation-select-{id}-{name}"
@@ -362,29 +343,14 @@ impl ElicitationCard {
                             option,
                             is_selected,
                             error.is_some(),
-                            cx.listener(move |this, _, _, cx| {
-                                if let Some(form) = &mut this.form {
-                                    form.set(&field_name, Field::SingleSelect(Some(value.clone())));
-                                }
-                                let is_question =
-                                    this.questions.as_ref().is_some_and(|questions| {
-                                        questions.iter().any(|(field, _)| field == &field_name)
-                                    });
-                                if is_question && !this.is_last_step() {
-                                    this.step += 1;
-                                }
-                                cx.notify();
-                            }),
+                            cx.listener(move |this, _, _, cx| this.choose(&field_name, &value, cx)),
                             cx,
                         )
                     }))
                     .into_any_element()
             }
             Field::MultiSelect(selected) => {
-                let options = match property {
-                    acp::ElicitationPropertySchema::Array(schema) => multi_select_options(schema),
-                    _ => Vec::new(),
-                };
+                let options = property_options(property);
                 v_flex()
                     .id(SharedString::from(format!("elicitation-multi-{id}-{name}")))
                     .role(Role::Group)
@@ -400,12 +366,7 @@ impl ElicitationCard {
                             option,
                             is_selected,
                             error.is_some(),
-                            cx.listener(move |this, _, _, cx| {
-                                if let Some(form) = &mut this.form {
-                                    form.toggle(&field_name, &value);
-                                    cx.notify();
-                                }
-                            }),
+                            cx.listener(move |this, _, _, cx| this.toggle(&field_name, &value, cx)),
                             cx,
                         )
                     }))
@@ -427,7 +388,6 @@ fn choice(
     cx: &App,
 ) -> impl IntoElement {
     let (label, is_recommended) = recommended_choice(&option.label);
-    let accent = cx.theme().colors().text_accent;
     let card = card(
         SharedString::from(id.clone()),
         SharedString::from(label.to_string()),
@@ -436,21 +396,23 @@ fn choice(
     .when_some(option.description.clone(), |this, description| {
         this.description(description)
     })
-    .when(is_recommended, |this| {
-        this.tag(
-            div()
-                .flex_none()
-                .px(px(6.))
-                .rounded(px(4.))
-                .bg(accent.opacity(0.15))
-                .text_size(rems_from_px(11_f32))
-                .text_color(accent)
-                .child("Recommended"),
-        )
-    })
+    .when(is_recommended, |this| this.tag(render_recommended(cx)))
     .invalid(is_invalid)
     .on_click(on_click);
     div().debug_selector(move || id).child(card)
+}
+
+/// The tag on the answer an agent recommends, in the accent on a tint of it.
+pub(super) fn render_recommended(cx: &App) -> impl IntoElement + use<> {
+    let accent = cx.theme().colors().text_accent;
+    div()
+        .flex_none()
+        .px(px(6.))
+        .rounded(px(4.))
+        .bg(accent.opacity(0.15))
+        .text_size(rems_from_px(11_f32))
+        .text_color(accent)
+        .child("Recommended")
 }
 
 /// The red star after a required field's label.

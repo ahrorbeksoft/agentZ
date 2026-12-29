@@ -15,7 +15,6 @@ use gpui::{
     AnyElement, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable,
     KeyBinding, MouseButton, SharedString, Subscription, Task, Window, div,
 };
-use text_input::{TextInput, TextInputEvent};
 use ui::prelude::*;
 use util::ResultExt as _;
 
@@ -27,10 +26,12 @@ use crate::dialog_layout::{
 use crate::page_callback::PageCallback;
 use crate::quick_loading::loading_line;
 use crate::server_client::ServerClient;
+use crate::status_marks::render_failed_icon;
 
 const KEY_CONTEXT: &str = "McpSignInDialog";
 /// The mock's (`web-app-B`).
 const DIALOG_WIDTH: Pixels = px(470.);
+const DIDNT_FINISH: &str = "The sign-in didn't finish.";
 /// No attempt outlives the server's own expiry, so the dialog doesn't watch longer.
 const WATCH: Duration = Duration::from_secs(11 * 60);
 
@@ -41,25 +42,28 @@ pub fn init(cx: &mut App) {
     ]);
 }
 
+/// Where the dialog's attempt at signing in stands.
+enum Attempt {
+    /// `Start` hasn't been answered yet.
+    Starting,
+    /// Its page waits for the user in their browser.
+    Waiting(SharedString),
+    /// The server needs a client registered with it by hand: its Configure's fields take one
+    /// (topic 7).
+    ClientNeeded,
+    /// Why it's over, without secrets: the server's own words are sanitized already.
+    Failed(SharedString),
+}
+
 /// The dialog over the thread or Settings, as `web-app-B`: the page to open, then the
 /// address to paste back where nothing else takes the browser back.
 pub(crate) struct McpSignInDialog {
     client: Entity<ServerClient>,
     server: String,
-    /// Where the browser lands, pasted back.
-    callback: Entity<TextInput>,
-    /// The page `Start` answered, for "Open Sign-In Page".
-    page: Option<SharedString>,
-    /// The attempt went out: a `SignedIn` that arrived before it — a stale copy — is
-    /// no finish, only one the attempt made is.
-    attempt_began: bool,
-    /// `Complete` is in flight.
-    submitting: bool,
-    /// The server needs a client registered with it by hand: its Configure's fields
-    /// take one (topic 7).
-    client_needed: bool,
-    /// What went wrong, without secrets: the server's own words are sanitized already.
-    error: Option<SharedString>,
+    /// The secret Configure's field collected, when the issuer wants a client the user
+    /// registered themselves: kept only here, for Retry.
+    client_secret: Option<String>,
+    attempt: Attempt,
     /// The page opened here, and the browser's way back from it.
     page_callback: Entity<PageCallback>,
     /// The paste field was given the keys as it appeared.
@@ -68,68 +72,23 @@ pub(crate) struct McpSignInDialog {
     focus_handle: FocusHandle,
     _start: Task<()>,
     _watch: Task<()>,
-    _subscriptions: Vec<Subscription>,
+    _subscriptions: [Subscription; 2],
 }
 
 impl McpSignInDialog {
-    /// The dialog for `server`'s sign-in on `client`'s machine, asking once. `client_secret`
-    /// is the secret Configure's field collected when the issuer wants a client the user
-    /// registered themselves — it's never kept.
+    /// The dialog for `server`'s sign-in on `client`'s machine, asking once.
     pub(crate) fn new(
         client: Entity<ServerClient>,
         server: String,
         client_secret: Option<String>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let callback = cx.new(|cx| TextInput::new("http://127.0.0.1:…/callback?code=…", cx));
-        let request = client
-            .read(cx)
-            .request(Request::McpSignIn(McpSignInRequest::Start {
-                server: server.clone(),
-                client_secret,
-            }));
-        let start = cx.spawn(async move |this, cx| {
-            let answer = request.await;
-            this.update(cx, |this, cx| {
-                match answer {
-                    Ok(agentz_protocol::Response::McpSignInStarted { authorization_url }) => {
-                        this.attempt_began = true;
-                        let page = SharedString::from(authorization_url);
-                        this.page = Some(page.clone());
-                        // A browser blocks a page the web app opens by itself: its button does.
-                        if cfg!(not(target_family = "wasm")) {
-                            this.open_page(page, cx);
-                        }
-                    }
-                    // ClientNeeded: the status's note says why.
-                    Ok(_) => {
-                        this.client_needed = true;
-                    }
-                    Err(error) => {
-                        this.error = Some(format!("{error:#}").into());
-                    }
-                }
-                cx.notify();
-            })
-            .log_err();
-        });
-        // The server ends an attempt that never finishes; the dialog doesn't wait past it.
-        let watch = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(WATCH).await;
-            this.update(cx, |this, cx| {
-                if !this.finished && this.error.is_none() && !this.client_needed {
-                    this.error = Some("The sign-in didn't finish. Cancel and try again.".into());
-                    cx.notify();
-                }
-            })
-            .log_err();
-        });
-        let observer = cx.observe(&client, |this, _, cx| this.status_changed(cx));
-        let page_callback = cx.new(|_| {
+        let page_callback = cx.new(|cx| {
             let sender = client.clone();
             let server = server.clone();
             PageCallback::new(
                 client.clone(),
+                "http://127.0.0.1:…/callback?code=…",
                 "Signed in. You can close this tab and go back to agentZ.",
                 move |callback_url, cx| {
                     sender
@@ -139,30 +98,83 @@ impl McpSignInDialog {
                             callback_url,
                         }))
                 },
+                cx,
             )
         });
-        let page_observer = cx.observe(&page_callback, |_, _, cx| cx.notify());
-        let editor = cx.subscribe(&callback, |this, _, _: &TextInputEvent, cx| {
-            // A full pasted address finishes the sign-in on its own.
-            this.submit_ready_paste(cx);
-        });
-        Self {
+        let subscriptions = [
+            cx.observe(&client, |this, _, cx| this.status_changed(cx)),
+            cx.observe(&page_callback, |_, _, cx| cx.notify()),
+        ];
+        let mut this = Self {
             client,
             server,
-            callback,
-            page: None,
-            attempt_began: false,
-            submitting: false,
-            client_needed: false,
-            error: None,
+            client_secret,
+            attempt: Attempt::Starting,
             page_callback,
             focused_field: false,
             finished: false,
             focus_handle: cx.focus_handle(),
-            _start: start,
-            _watch: watch,
-            _subscriptions: vec![observer, editor, page_observer],
-        }
+            _start: Task::ready(()),
+            _watch: Task::ready(()),
+            _subscriptions: subscriptions,
+        };
+        this.start(cx);
+        this
+    }
+
+    /// Asks the server for a page to sign in on, and opens it. Again after one that failed.
+    fn start(&mut self, cx: &mut Context<Self>) {
+        self.attempt = Attempt::Starting;
+        self.focused_field = false;
+        self.page_callback
+            .update(cx, |callback, cx| callback.close(cx));
+        let request = self
+            .client
+            .read(cx)
+            .request(Request::McpSignIn(McpSignInRequest::Start {
+                server: self.server.clone(),
+                client_secret: self.client_secret.clone(),
+            }));
+        self._start = cx.spawn(async move |this, cx| {
+            let answer = request.await;
+            this.update(cx, |this, cx| {
+                match answer {
+                    Ok(agentz_protocol::Response::McpSignInStarted { authorization_url }) => {
+                        let page = SharedString::from(authorization_url);
+                        this.attempt = Attempt::Waiting(page.clone());
+                        // A browser blocks a page the web app opens by itself: its button does.
+                        if cfg!(not(target_family = "wasm")) {
+                            this.open_page(page, cx);
+                        }
+                    }
+                    // ClientNeeded: the status's note says why.
+                    Ok(_) => this.attempt = Attempt::ClientNeeded,
+                    Err(error) => this.failed(format!("{error:#}"), cx),
+                }
+                cx.notify();
+            })
+            .log_err();
+        });
+        // The server ends an attempt that never finishes; the dialog doesn't wait past it.
+        self._watch = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(WATCH).await;
+            this.update(cx, |this, cx| {
+                if !this.finished && matches!(this.attempt, Attempt::Starting | Attempt::Waiting(_))
+                {
+                    this.failed(DIDNT_FINISH, cx);
+                }
+            })
+            .log_err();
+        });
+        cx.notify();
+    }
+
+    /// The attempt is over: nothing takes its page's address any more.
+    fn failed(&mut self, error: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.attempt = Attempt::Failed(error.into());
+        self.page_callback
+            .update(cx, |callback, cx| callback.close(cx));
+        cx.notify();
     }
 
     /// The server's status for this dialog's server.
@@ -175,35 +187,27 @@ impl McpSignInDialog {
             .and_then(|server| server.sign_in.clone())
     }
 
-    /// Follows the server's sign-in: the attempt's `SignedIn` closes the dialog;
-    /// `ClientNeeded` and a failure say what to do.
+    /// Follows the server's sign-in while its page waits: signed in, the dialog closes, and an
+    /// attempt that failed or ran out says so. Before that what the server says is older.
     fn status_changed(&mut self, cx: &mut Context<Self>) {
-        if self.finished {
+        if self.finished || !matches!(self.attempt, Attempt::Waiting(_)) {
             return;
         }
         let Some(status) = self.status(cx) else {
             return;
         };
-        match &status.state {
-            McpSignInState::Authenticating => self.attempt_began = true,
-            McpSignInState::SignedIn if self.attempt_began => {
+        match status.state {
+            McpSignInState::SignedIn => {
                 self.finished = true;
                 cx.emit(DismissEvent);
-                return;
             }
-            McpSignInState::ClientNeeded => {
-                self.client_needed = true;
-            }
-            McpSignInState::Error(error) if self.attempt_began => {
-                self.error = Some(error.clone().into());
-            }
+            McpSignInState::Error(error) => self.failed(error, cx),
             // The attempt's expiry landed: it never completed.
-            McpSignInState::NeedsSignIn if self.attempt_began && !self.submitting => {
-                self.error = Some("The sign-in didn't finish. Cancel and try again.".into());
+            McpSignInState::NeedsSignIn if !self.page_callback.read(cx).is_submitting() => {
+                self.failed(DIDNT_FINISH, cx)
             }
-            _ => {}
+            _ => cx.notify(),
         }
-        cx.notify();
     }
 
     fn open_page(&mut self, page: SharedString, cx: &mut Context<Self>) {
@@ -213,69 +217,31 @@ impl McpSignInDialog {
 
     /// Whether the address the browser lands on is asked for: nothing else takes it back.
     fn pastes_address(&self, cx: &App) -> bool {
-        self.page
-            .as_ref()
-            .is_some_and(|page| self.page_callback.read(cx).needs_pasting(page, cx))
-    }
-
-    /// The field's whole text, when it parses as an address: a pasted callback.
-    fn submit_ready_paste(&mut self, cx: &mut Context<Self>) {
-        let text = self.callback.read(cx).text().trim().to_string();
-        if text.is_empty() || self.submitting || self.finished {
-            return;
-        }
-        if url::Url::parse(&text)
-            .ok()
-            .is_some_and(|url| url.query().is_some())
-        {
-            self.submit(cx);
+        match &self.attempt {
+            Attempt::Waiting(page) => self.page_callback.read(cx).needs_pasting(page, cx),
+            _ => false,
         }
     }
 
-    /// Sends the pasted address to the attempt (`Complete`); the server checks it's the
-    /// callback it registered.
-    fn submit(&mut self, cx: &mut Context<Self>) {
-        if self.submitting || self.finished || !self.pastes_address(cx) {
-            return;
+    /// Enter: sends what's pasted, or tries again what failed.
+    fn confirm(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.attempt, Attempt::Failed(_)) {
+            self.start(cx);
+        } else if self.pastes_address(cx) {
+            self.page_callback
+                .update(cx, |callback, cx| callback.submit_address(cx));
         }
-        let text = self.callback.read(cx).text().trim().to_string();
-        if url::Url::parse(&text).is_err() {
-            self.error = Some("That isn't an address. Paste the whole address.".into());
-            cx.notify();
-            return;
-        }
-        self.submitting = true;
-        self.error = None;
-        let request =
-            self.client
-                .read(cx)
-                .request(Request::McpSignIn(McpSignInRequest::Complete {
-                    server: self.server.clone(),
-                    callback_url: text,
-                }));
-        cx.spawn(async move |this, cx| {
-            let answer = request.await;
-            this.update(cx, |this, cx| {
-                this.submitting = false;
-                if let Err(error) = answer {
-                    this.error = Some(format!("{error:#}").into());
-                }
-                cx.notify();
-            })
-            .log_err();
-        })
-        .detach();
-        cx.notify();
     }
 
     /// The dialog going away without `dismiss` (the shell's modal layer dropping it):
-    /// an attempt still waiting for its browser step ends with it.
+    /// an attempt still waiting for its browser step ends with it, as does one the server is
+    /// still starting, which would wait there until it expires.
     pub(crate) fn will_dismiss(&mut self, cx: &mut Context<Self>) {
-        if !self.finished
-            && self
+        let is_under_way = matches!(self.attempt, Attempt::Starting)
+            || self
                 .status(cx)
-                .is_some_and(|status| status.state == McpSignInState::Authenticating)
-        {
+                .is_some_and(|status| status.state == McpSignInState::Authenticating);
+        if !self.finished && is_under_way {
             self.client.read(cx).send(
                 Request::McpSignIn(McpSignInRequest::Cancel {
                     server: self.server.clone(),
@@ -294,37 +260,43 @@ impl McpSignInDialog {
     }
 
     fn body(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        if self.client_needed {
-            return v_flex()
-                .gap_2p5()
-                .child(
-                    Label::new(format!(
-                        "{} needs a client you register with it. Add its client ID (and \
-                         secret) to the server.",
-                        self.server
-                    ))
-                    .size(LabelSize::Small)
-                    .color(Color::Muted),
-                )
-                .into_any_element();
-        }
-        if self.page.is_none() && self.error.is_none() {
-            return div()
-                .py_4()
-                .child(loading_line("Asking for a sign-in page…").label_size(LabelSize::Default))
-                .into_any_element();
-        }
-        let error =
+        let error_line =
             |error: SharedString| Label::new(error).size(LabelSize::Small).color(Color::Error);
-        let page_error = self.page_callback.read(cx).error().cloned().map(error);
-        let failed = self.error.is_some();
-        let open = self.page.clone().map(|page| {
-            div().debug_selector(|| "mcp-sign-in-open".into()).child(
-                ActionButton::new("mcp-sign-in-open", "Open Sign-In Page")
-                    .end_icon(Icon::new(IconName::ArrowUpRight))
-                    .on_click(cx.listener(move |this, _, _, cx| this.open_page(page.clone(), cx))),
-            )
-        });
+        let page = match &self.attempt {
+            Attempt::Starting => {
+                return div()
+                    .py_4()
+                    .child(
+                        loading_line("Asking for a sign-in page…").label_size(LabelSize::Default),
+                    )
+                    .into_any_element();
+            }
+            Attempt::ClientNeeded => {
+                return Label::new(format!(
+                    "{} needs a client you register with it. Add its client ID (and secret) to \
+                     the server.",
+                    self.server
+                ))
+                .size(LabelSize::Small)
+                .color(Color::Muted)
+                .into_any_element();
+            }
+            Attempt::Failed(error) => {
+                return h_flex()
+                    .debug_selector(|| "mcp-sign-in-failed".into())
+                    .py_1()
+                    .gap_2()
+                    .items_start()
+                    .child(render_failed_icon())
+                    .child(div().min_w_0().child(error_line(error.clone())))
+                    .into_any_element();
+            }
+            Attempt::Waiting(page) => page.clone(),
+        };
+        let callback = self.page_callback.read(cx);
+        let page_error = callback.error().cloned();
+        let address_error = callback.address_error().cloned();
+        let address = callback.address().clone();
         let field = self.pastes_address(cx).then(|| {
             v_flex()
                 .gap_1p5()
@@ -339,8 +311,9 @@ impl McpSignInDialog {
                 .child(
                     div()
                         .debug_selector(|| "mcp-sign-in-callback".into())
-                        .child(dialog_input(&self.callback, failed, window, cx)),
+                        .child(dialog_input(&address, address_error.is_some(), window, cx)),
                 )
+                .children(address_error.map(error_line))
         });
         v_flex()
             .gap_3()
@@ -349,13 +322,18 @@ impl McpSignInDialog {
                     .size(LabelSize::Small)
                     .color(Color::Muted),
             )
-            .children(open)
-            .children(page_error)
+            .child(
+                div().debug_selector(|| "mcp-sign-in-open".into()).child(
+                    ActionButton::new("mcp-sign-in-open", "Open Sign-In Page")
+                        .end_icon(Icon::new(IconName::ArrowUpRight))
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.open_page(page.clone(), cx)),
+                        ),
+                ),
+            )
+            .children(page_error.map(error_line))
             .children(field)
-            .children(self.error.clone().map(error))
-            .when(!failed && self.page.is_some(), |body| {
-                body.child(loading_line("Waiting for you to finish…"))
-            })
+            .child(loading_line("Waiting for you to finish…"))
             .into_any_element()
     }
 }
@@ -366,7 +344,11 @@ impl Focusable for McpSignInDialog {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         // The field is the dialog's focus while it's asked for, as the mock focuses it.
         if self.pastes_address(cx) {
-            self.callback.read(cx).focus_handle(cx)
+            self.page_callback
+                .read(cx)
+                .address()
+                .read(cx)
+                .focus_handle(cx)
         } else {
             self.focus_handle.clone()
         }
@@ -379,16 +361,38 @@ impl Render for McpSignInDialog {
         if !self.focused_field && self.pastes_address(cx) {
             self.focused_field = true;
             if self.focus_handle.is_focused(window) {
-                window.focus(&self.callback.focus_handle(cx), cx);
+                window.focus(&self.focus_handle(cx), cx);
             }
         }
         let body = self.body(window, cx);
+        let mut buttons = vec![footer_button(
+            "mcp-sign-in-cancel",
+            "Cancel",
+            FooterRole::Cancel,
+            false,
+            cx.listener(|this, _, _, cx| this.dismiss(cx)),
+            window,
+        )];
+        if matches!(self.attempt, Attempt::Failed(_)) {
+            buttons.push(footer_button(
+                "mcp-sign-in-retry",
+                "Retry",
+                FooterRole::Primary,
+                false,
+                cx.listener(|this, _, window, cx| {
+                    // The button goes with what failed.
+                    window.focus(&this.focus_handle, cx);
+                    this.start(cx)
+                }),
+                window,
+            ));
+        }
         dialog_surface(DialogFrame::Card, DIALOG_WIDTH, window, cx)
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus_handle)
             .debug_selector(|| "mcp-sign-in-dialog".into())
             .on_action(cx.listener(|this, _: &menu::Cancel, _, cx| this.dismiss(cx)))
-            .on_action(cx.listener(|this, _: &menu::Confirm, _, cx| this.submit(cx)))
+            .on_action(cx.listener(|this, _: &menu::Confirm, _, cx| this.confirm(cx)))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .text_ui(cx)
             .child(
@@ -401,19 +405,7 @@ impl Render for McpSignInDialog {
                     ))
                     .child(body),
             )
-            .child(dialog_footer(
-                None,
-                vec![footer_button(
-                    "mcp-sign-in-cancel",
-                    "Cancel",
-                    FooterRole::Cancel,
-                    false,
-                    cx.listener(|this, _, _, cx| this.dismiss(cx)),
-                    window,
-                )],
-                window,
-                cx,
-            ))
+            .child(dialog_footer(None, buttons, window, cx))
     }
 }
 

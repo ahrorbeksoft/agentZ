@@ -227,6 +227,64 @@ impl ElicitationCard {
         }
     }
 
+    /// The pick of one of a field's choices. A pick of one of the agent's own questions goes on
+    /// to the next.
+    fn choose(&mut self, name: &str, value: &str, cx: &mut Context<Self>) {
+        if let Some(form) = &mut self.form {
+            form.set(name, Field::SingleSelect(Some(value.to_string())));
+        }
+        let is_question = self
+            .questions
+            .as_ref()
+            .is_some_and(|questions| questions.iter().any(|(field, _)| field == name));
+        if is_question && !self.is_last_step() {
+            self.step += 1;
+        }
+        cx.notify();
+    }
+
+    /// One of the choices of a field that takes several, on or off.
+    fn toggle(&mut self, name: &str, value: &str, cx: &mut Context<Self>) {
+        if let Some(form) = &mut self.form {
+            form.toggle(name, value);
+            cx.notify();
+        }
+    }
+
+    /// Back, to the question before.
+    fn previous_question(&mut self, cx: &mut Context<Self>) {
+        self.step = self.step.saturating_sub(1);
+        cx.notify();
+    }
+
+    /// The field for an answer of the user's own, and whether it shows: once it's opened from
+    /// "Other…", or has something in it, or something wrong with it.
+    fn other_field<'a>(
+        &self,
+        form: &'a FormState,
+        name: &str,
+        cx: &App,
+    ) -> Option<(&'a Entity<TextInput>, bool)> {
+        let Some(Field::Text(input)) = form.fields.get(name) else {
+            return None;
+        };
+        let is_open = self.opened_others.contains(name)
+            || !input.read(cx).text().is_empty()
+            || form.errors.contains_key(name);
+        Some((input, is_open))
+    }
+
+    /// "Other…": its field shows, with the keys.
+    fn open_other(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.opened_others.insert(name.to_string());
+        if let Some(form) = &self.form
+            && let Some((input, _)) = self.other_field(form, name, cx)
+        {
+            window.focus(&input.focus_handle(cx), cx);
+        }
+        cx.notify();
+    }
+
     /// Whether the question shown is the last, or the form isn't asked a question at a time.
     fn is_last_step(&self) -> bool {
         self.questions
@@ -351,11 +409,7 @@ impl ElicitationCard {
                     h_flex()
                         .debug_selector(move || format!("elicitation-host-{id}"))
                         .gap_2()
-                        .child(
-                            Icon::new(IconName::Lock)
-                                .size(IconSize::Small)
-                                .color(Color::Success),
-                        )
+                        .child(render_page_security(PageSecurity::of(url), id))
                         .child(Label::new(host).size(LabelSize::Large)),
                 )
                 .when_some(decoded_host, |this, decoded_host| {
@@ -643,6 +697,52 @@ impl Render for ElicitationCard {
             .child(self.render_footer(window, cx))
             .into_any_element()
     }
+}
+
+/// How the page of a URL to open is reached.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PageSecurity {
+    /// Over https.
+    Encrypted,
+    /// On the machine itself, where nothing is between.
+    Local,
+    /// Over plain http.
+    Open,
+}
+
+impl PageSecurity {
+    fn of(url: &str) -> Self {
+        let Ok(url) = url::Url::parse(url) else {
+            return Self::Open;
+        };
+        let is_local = match url.host() {
+            Some(url::Host::Domain(domain)) => domain == "localhost",
+            Some(url::Host::Ipv4(address)) => address.is_loopback(),
+            Some(url::Host::Ipv6(address)) => address.is_loopback(),
+            None => false,
+        };
+        match url.scheme() {
+            "https" => Self::Encrypted,
+            _ if is_local => Self::Local,
+            _ => Self::Open,
+        }
+    }
+}
+
+/// Before the host of the page an elicitation asks to open: a lock only when it's encrypted.
+fn render_page_security(security: PageSecurity, id: u64) -> AnyElement {
+    let (icon, color) = match security {
+        PageSecurity::Encrypted => (IconName::Lock, Color::Success),
+        PageSecurity::Local => (IconName::ToolWeb, Color::Muted),
+        PageSecurity::Open => (IconName::Warning, Color::Warning),
+    };
+    div()
+        .id(("elicitation-page-security", id))
+        .child(Icon::new(icon).size(IconSize::Small).color(color))
+        .when(security == PageSecurity::Open, |mark| {
+            mark.tooltip(Tooltip::text("Not encrypted"))
+        })
+        .into_any_element()
 }
 
 /// The URL's host, and how it reads decoded when it's an internationalized address, which can

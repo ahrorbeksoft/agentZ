@@ -176,28 +176,12 @@ impl AgentLogin {
         let wait = self.login_wait(cx);
         let url = wait.url.clone()?;
         let host = link_host(&url);
-        let must_open = wait.must_open;
-        let wait = std::rc::Rc::new(wait);
         let copy_link = CopyButton::new("login-terminal-copy-link", url)
             .icon_size(IconSize::XSmall)
             .tooltip_label("Copy Link");
-        let open_label = match (&host, must_open) {
-            (_, false) => "Open Again".to_string(),
-            (Some(host), true) => format!("Open {host}"),
-            (None, true) => "Open Page".to_string(),
-        };
-        let open = ActionButton::new("login-terminal-open", open_label)
-            .style(if must_open {
-                ActionStyle::Primary
-            } else {
-                ActionStyle::Outline
-            })
-            .end_icon(Icon::new(IconName::ArrowUpRight).size(IconSize::XSmall))
-            .on_click(cx.listener(move |this, _, _, cx| this.open(&wait, cx)));
-        let message = match &host {
-            Some(host) => format!("{agent_name} needs you to log in at {host}."),
-            None => format!("{agent_name} needs you to log in in your browser."),
-        };
+        let is_main = wait.must_open;
+        let open = open_page_button("login-terminal-open", &Rc::new(wait), is_main, cx);
+        let message = needs_login_line(&agent_name, host.as_deref());
         Some(
             v_flex()
                 .gap_1()
@@ -224,6 +208,48 @@ impl AgentLogin {
                 .children(
                     self.render_paste_address(window, cx)
                         .map(|field| div().mt_1().child(field)),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// The field under the page's buttons, where the address the browser ended on is pasted back
+    /// when nothing on this computer reaches the agent's `localhost` ([`PageCallback`]): the
+    /// page doesn't load there, and the server replays its address where the login waits.
+    fn render_paste_address(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let callback = self.page_callback.read(cx);
+        let page = self.thread.read(cx).login_page()?;
+        if !callback.needs_pasting(page, cx) {
+            return None;
+        }
+        let error = callback.address_error().cloned();
+        let field = self.login_field(callback.address(), error.is_some(), window, cx);
+        Some(
+            v_flex()
+                .key_context(KEY_CONTEXT)
+                .on_action(cx.listener(|this, _: &menu::Confirm, _, cx| {
+                    this.page_callback
+                        .update(cx, |callback, cx| callback.submit_address(cx))
+                }))
+                .w_full()
+                .max_w(px(380.))
+                .gap_1p5()
+                .text_left()
+                .child(
+                    Label::new(
+                        "If the page doesn't load after you log in, copy its address and paste \
+                         it here",
+                    )
+                    .size(LabelSize::Small)
+                    .color(Color::Muted),
+                )
+                .child(
+                    div()
+                        .debug_selector(|| "login-paste-address".into())
+                        .child(field),
+                )
+                .children(
+                    error.map(|error| Label::new(error).size(LabelSize::Small).color(Color::Error)),
                 )
                 .into_any_element(),
         )
@@ -402,13 +428,6 @@ impl AgentLogin {
         let wait = self.login_wait(cx);
         let host = wait.url.as_deref().and_then(link_host);
         let wait = Rc::new(wait);
-        let open_button = |label: String, style: ActionStyle, cx: &mut Context<Self>| {
-            let wait = wait.clone();
-            ActionButton::new("login-open", label)
-                .style(style)
-                .end_icon(Icon::new(IconName::ArrowUpRight).size(IconSize::XSmall))
-                .on_click(cx.listener(move |this, _, _, cx| this.open(&wait, cx)))
-        };
         let panel = v_flex().py_2().items_center().gap_3().text_center();
 
         if let Some(code) = wait.code.clone() {
@@ -438,13 +457,8 @@ impl AgentLogin {
                         .mt_1p5()
                         .gap_2()
                         .child(copy_code)
-                        .when_some(host, |row, host| {
-                            row.child(open_button(
-                                format!("Open {host}"),
-                                ActionStyle::Primary,
-                                cx,
-                            ))
-                        }),
+                        // The code goes there, opened already or not.
+                        .children(host.map(|_| open_page_button("login-open", &wait, true, cx))),
                 )
                 .child(
                     div()
@@ -467,10 +481,7 @@ impl AgentLogin {
                     (Some(elicitation), _) if !elicitation.request.message.trim().is_empty() => {
                         elicitation.request.message.clone().into()
                     }
-                    (_, Some(host)) => {
-                        format!("{agent_name} needs you to log in at {host}.").into()
-                    }
-                    _ => format!("{agent_name} needs you to log in in your browser.").into(),
+                    (_, host) => needs_login_line(&agent_name, host.as_deref()).into(),
                 },
             )
         } else {
@@ -494,18 +505,10 @@ impl AgentLogin {
                 .icon_size(IconSize::XSmall)
                 .tooltip_label("Copy Link")
         });
-        let open = wait.url.as_ref().map(|_| {
-            if must_open {
-                open_button(
-                    host.as_ref()
-                        .map_or("Open Page".to_string(), |host| format!("Open {host}")),
-                    ActionStyle::Primary,
-                    cx,
-                )
-            } else {
-                open_button("Open the Page Again".to_string(), ActionStyle::Outline, cx)
-            }
-        });
+        let open = wait
+            .url
+            .is_some()
+            .then(|| open_page_button("login-open", &wait, must_open, cx));
         panel
             .child(Label::new(title).size(LabelSize::Custom(rems_from_px(16_f32))))
             .child(
@@ -540,6 +543,34 @@ impl AgentLogin {
                     .child(loading_line("Waiting for you to finish…")),
             )
             .into_any_element()
+    }
+}
+
+/// The button that opens the login's page: while that's the main thing to do, it says where.
+fn open_page_button(
+    id: &'static str,
+    wait: &Rc<LoginWait>,
+    is_main: bool,
+    cx: &mut Context<AgentLogin>,
+) -> ActionButton {
+    let host = wait.url.as_deref().and_then(link_host);
+    let (label, style) = match host {
+        _ if !is_main => ("Open Again".to_string(), ActionStyle::Outline),
+        Some(host) => (format!("Open {host}"), ActionStyle::Primary),
+        None => ("Open Page".to_string(), ActionStyle::Primary),
+    };
+    let wait = wait.clone();
+    ActionButton::new(id, label)
+        .style(style)
+        .end_icon(Icon::new(IconName::ArrowUpRight).size(IconSize::XSmall))
+        .on_click(cx.listener(move |this, _, _, cx| this.open(&wait, cx)))
+}
+
+/// Where the agent's page is, for a login that waits for the user to open it.
+fn needs_login_line(agent_name: &str, host: Option<&str>) -> String {
+    match host {
+        Some(host) => format!("{agent_name} needs you to log in at {host}."),
+        None => format!("{agent_name} needs you to log in in your browser."),
     }
 }
 

@@ -117,16 +117,16 @@ fn only_machines_nothing_forwards_to_take_the_address(cx: &mut gpui::TestAppCont
             })
         };
         login.update(cx, |login, cx| {
-            login.address.update(cx, |input, cx| {
+            let address = login.page_callback.read(cx).address().clone();
+            address.update(cx, |input, cx| {
                 input.set_text("http://localhost:54321/", cx)
             })
         });
         cx.run_until_parked();
         assert_eq!(sent(cx), []);
         login.update(cx, |login, cx| {
-            login
-                .address
-                .update(cx, |input, cx| input.set_text(address, cx))
+            let field = login.page_callback.read(cx).address().clone();
+            field.update(cx, |input, cx| input.set_text(address, cx))
         });
         cx.run_until_parked();
         assert_eq!(
@@ -138,7 +138,9 @@ fn only_machines_nothing_forwards_to_take_the_address(cx: &mut gpui::TestAppCont
         );
         // The test client isn't connected: its error shows as the server's would.
         assert!(
-            login.read_with(cx, |login, _| login.address_error.is_some()),
+            login.read_with(cx, |login, cx| {
+                login.page_callback.read(cx).address_error().is_some()
+            }),
             "the failed request's error shows"
         );
     }
@@ -406,4 +408,63 @@ fn check_again_says_what_it_found(cx: &mut gpui::TestAppContext) {
     cx.executor().advance_clock(CHECK_RESULT_SHOWS_FOR);
     cx.run_until_parked();
     assert!(check(cx).is_none());
+}
+
+/// A login the machine didn't take never starts: the step says why, with Retry, in place of
+/// saying for good that it's logging in. A key it didn't take is there again to be put right.
+#[gpui::test]
+fn a_login_that_never_starts_says_why(cx: &mut gpui::TestAppContext) {
+    use crate::machines::MachineId;
+    use crate::server_client::ServerClient;
+
+    let client = cx.update(|cx| {
+        crate::init_for_test(cx);
+        let client = ServerClient::new_for_test(MachineId::Local, "Studio".into(), cx);
+        crate::machines::init_for_test(vec![client.clone()], cx);
+        client
+    });
+    let browser = acp::AuthMethod::Agent(acp::AuthMethodAgent::new("browser", "Log in"));
+    let key = acp::AuthMethod::Agent(
+        serde_json::from_value(serde_json::json!({
+            "id": "key", "name": "API key", "_meta": {"api-key": {"provider": "mock"}}
+        }))
+        .expect("a method that takes a key"),
+    );
+    assert_eq!(login_input(&key), LoginInput::ApiKey);
+    let (login, cx) = cx.add_window_view(|_, cx| {
+        let thread = AgentThread::shared(&client, projects::ThreadId(1), cx);
+        thread.update(cx, |thread, cx| {
+            let methods = vec![browser.clone(), key.clone()];
+            thread.update_state_for_test(
+                move |state| {
+                    state.auth_methods = methods;
+                    state.status = ConnectionStatus::AuthRequired;
+                },
+                cx,
+            )
+        });
+        AgentLogin::new(thread, LoginLayout::Card, None, cx)
+    });
+    // The test's client isn't connected, so its requests fail.
+    login.update_in(cx, |login, window, cx| login.choose(browser, window, cx));
+    cx.run_until_parked();
+    assert!(login.read_with(cx, |login, cx| login.step(cx)) == LoginStep::Failed);
+    assert!(cx.debug_bounds("login-try-again").is_some());
+    login.update(cx, |login, cx| login.back(cx));
+    assert!(login.read_with(cx, |login, cx| login.step(cx)) == LoginStep::Choosing);
+
+    login.update_in(cx, |login, window, cx| {
+        login.choose(key, window, cx);
+        login
+            .api_key
+            .update(cx, |input, cx| input.set_text("sk-mistyped", cx));
+        login.submit(cx);
+        assert!(login.step(cx) == LoginStep::InProgress);
+    });
+    cx.run_until_parked();
+    login.read_with(cx, |login, cx| {
+        assert!(login.step(cx) == LoginStep::Entering { can_submit: true });
+        assert_eq!(login.api_key.read(cx).text(), "sk-mistyped");
+        assert!(login.input_error.is_some());
+    });
 }

@@ -1870,7 +1870,9 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
     `Complete` over its connection). The dialog then says "Approve access in your browser."
     and waits, closing by itself. It asks for the address the browser lands on (`Complete`,
     checked the same way) only where nothing takes it back: in the web app, which can't
-    listen, and where the port is taken on the user's computer. The grant goes in
+    listen, and where the port is taken on the user's computer. A sign-in that couldn't start,
+    failed or ran out says so alone, with Retry, which asks for a page anew; closed before the
+    server has answered with one, it's cancelled there too. The grant goes in
     `mcp-sign-ins.json` (0600), keyed by server and URL, so saving a new URL signs it out; a
     server with an `Authorization` header never signs in. `LogOut` revokes where the issuer
     offers it.
@@ -4357,7 +4359,10 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
 - **Logins that take something** (`agentz_protocol::thread::login_input`, `agent_login/steps.rs`):
   a method's `_meta` asks for an API key (`api-key`, Codex's) or an LLM gateway (`gateway`,
   Claude Agent's and Codex's; `initialize` sets `auth._meta.gateway`). The form's answer goes
-  back in `authenticate`'s `_meta` under the same key. Keys are masked (`TextInput::set_masked`).
+  back in `authenticate`'s `_meta` under the same key. Keys are masked (`TextInput::set_masked`),
+  and forgotten once the server took them. A login the machine didn't take (it's offline, or
+  updating its server) says why, with Retry; a key's or a gateway's step comes back with what
+  was typed (`AgentLogin::not_started`).
 - **Browser and device logins**: an agent may ask the client to open a page (a URL
   elicitation, Codex's device login), or print a link and a one-time code
   (`agentz_protocol::thread::login_code`). The login panel shows the code in boxes, Copy Code
@@ -4387,7 +4392,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   red over the paste field. A page the machine serves itself isn't opened without its port.
 - **Browser logins started from another computer** (`server/login_pages.rs`,
   `ConnectedClient::remote`, `ClientHello::over_ssh`, `login_callback`,
-  `Request::CompleteLoginPage`, `agent_login/paste_back.rs`): on any machine, a login a
+  `Request::CompleteLoginPage`): on any machine, a login a
   client on another computer started hands its page to the clients as on an SSH machine,
   since the browser that would open is where the user isn't (the user's laptop logging in
   to Claude Agent on their Mac over the network). The server knows a client came over the
@@ -4403,10 +4408,12 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   brings back as `CompleteLoginPage` over its connection, whatever its route, and answers
   the browser with a small page: "Logged in. You can close this tab and go back to
   agentZ.", or the server's error. Other paths get a 404. The listener closes 30 seconds
-  after the login ends or fails, as a forward does. Where the app can't listen (the web
+  after the login ends or fails, as a forward does, or at once when its card or dialog goes,
+  which leaves the port to the same login started again. Where the app can't listen (the web
   app, or the port is taken on the user's computer), the browser lands on nothing and the
   page doesn't load: the login step shows MCP sign-in's paste field under Copy Link and
-  Open ("If the page doesn't load after you log in, copy its address and paste it here"),
+  Open ("If the page doesn't load after you log in, copy its address and paste it here"; the
+  field and what's wrong with it are `PageCallback`'s for both),
   until a listener is up, and a full address goes as `CompleteLoginPage`. The server checks the
   connection is logging in and the address is its page's own loopback `redirect_uri` (scheme,
   host, port and path; a login card's paste-back makes the same checks), then replays it with
