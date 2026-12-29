@@ -666,22 +666,43 @@ impl Server {
     /// Whether a terminal still running is in the folder: one whose shell was last seen there,
     /// or one of a thread that works there.
     pub(super) fn has_terminal_in(&self, folder: &Path) -> bool {
-        self.terminals.running.iter().any(|(key, running)| {
-            let in_folder = running
-                .folder
-                .as_ref()
-                .is_some_and(|seen| seen.starts_with(folder))
-                || key.thread_id().is_some_and(|thread_id| {
-                    self.projects
-                        .thread_folder(thread_id)
-                        .is_some_and(|thread_folder| thread_folder.starts_with(folder))
-                });
-            in_folder && running.terminal.exit().is_none()
+        self.terminals_in(folder).next().is_some()
+    }
+
+    /// Whether a command runs in a terminal in the folder, rather than only a shell waiting
+    /// for one.
+    pub(super) fn has_command_in(&self, folder: &Path) -> bool {
+        self.terminals_in(folder).any(|running| {
+            agent_detection::foreground_program(running.terminal.foreground_process_group_id())
+                .is_some()
         })
+    }
+
+    /// The terminals still running whose shell, or whose thread, is in the folder.
+    fn terminals_in(&self, folder: &Path) -> impl Iterator<Item = &RunningTerminal> {
+        self.terminals
+            .running
+            .iter()
+            .filter_map(move |(key, running)| {
+                let in_folder = running
+                    .folder
+                    .as_ref()
+                    .is_some_and(|seen| seen.starts_with(folder))
+                    || key.thread_id().is_some_and(|thread_id| {
+                        self.projects
+                            .thread_folder(thread_id)
+                            .is_some_and(|thread_folder| thread_folder.starts_with(folder))
+                    });
+                (in_folder && running.terminal.exit().is_none()).then_some(running)
+            })
     }
 
     /// Closes the terminals of threads that are gone.
     pub(super) fn close_orphaned_terminals(&mut self) {
+        // What's queued is still taken: the queue ends with its last job.
+        self.terminals
+            .checkpoint_queues
+            .retain(|thread_id, _| self.projects.thread(*thread_id).is_some());
         let orphaned: Vec<TerminalKey> = self
             .terminals
             .running

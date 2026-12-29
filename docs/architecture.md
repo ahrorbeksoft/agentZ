@@ -1967,8 +1967,9 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   trash.
   A pasture's row with build output (`target`, `.build`, `DerivedData` and `.turbo` at its
   top, measured in the same walk as its size: `CheckoutStorage::build_bytes`) also shows a
-  broom on hover, beside the trash, "Clean Build Output (2.8 GB)", unless its thread works;
-  it deletes only those folders (`Request::CleanBuildOutput` with its path, cow's `clean
+  broom on hover, beside the trash, "Clean Build Output (2.8 GB)", unless its thread works
+  (refused while a command runs in a terminal there, `Server::has_command_in`, as a dev server
+  uses the output); it deletes only those folders (`Request::CleanBuildOutput` with its path, cow's `clean
   <pasture>`; `settings_page/storage/build_output.rs`, `server/build_output.rs`,
   `workspaces::clean_build_output`, which deletes real folders only, never a link's target).
   Node.js has Delete (off while a running agent uses it) and the cache and log have Clear
@@ -1998,7 +1999,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   "Deletes target, .build, DerivedData and .turbo in every pasture, keeping the pastures. 6.1
   GB now." with Clean Now (`Request::CleanBuildOutput(None)`, answered with the bytes freed),
   after which it reads "Freed 6.1 GB." while the page is open; a pasture whose thread is
-  working is skipped, as is one being removed. A change shows at once and goes to the server
+  working is skipped, as is one where a command runs in a terminal and one being removed. A change shows at once and goes to the server
   (`Request::SetCleanupRules`), which keeps the rules in `workspace-cleanup.json` and runs
   them as they change, every hour (first 5 minutes after it starts), when a thread is archived
   with Right away or deleted with the deleted rule, and with Clean Up Now (`Request::CleanUpNow`,

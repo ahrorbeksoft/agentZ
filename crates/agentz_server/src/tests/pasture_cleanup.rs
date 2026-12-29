@@ -418,7 +418,7 @@ async fn a_pasture_on_a_drive_that_isnt_connected_is_kept() {
 
 /// Clean build output deletes `target`, `.build`, `DerivedData` and `.turbo` at a pasture's
 /// top, nothing else and not what a link points at, and skips a pasture whose thread works,
-/// refusing to clean that one by name. The idle rule cleans a pasture whose threads have been
+/// refusing to clean that one by name, or where a command runs in a terminal. The idle rule cleans a pasture whose threads have been
 /// idle that long, and leaves a recent one.
 #[tokio::test(flavor = "multi_thread")]
 async fn build_output_is_cleaned() {
@@ -483,6 +483,31 @@ async fn build_output_is_cleaned() {
     client
         .wait_until(|client| !client.thread(working_connection).is_working())
         .await;
+    // A dev server in the thread's own terminal uses it as much; its shell alone doesn't.
+    let terminal = TerminalKey::Drawer(working);
+    client.subscribe_terminal(terminal.clone()).await;
+    client
+        .type_into(&terminal, "echo serv''ing; sleep 300; echo end''ed\n")
+        .await;
+    client.wait_for_screen(&terminal, "serving").await;
+    let deadline = Instant::now() + TIMEOUT;
+    let refused = loop {
+        assert!(Instant::now() < deadline, "the running command isn't seen");
+        match client
+            .request(Request::CleanBuildOutput(Some(working_path.clone())))
+            .await
+        {
+            // `sleep` is in front a moment after the words.
+            Ok(_) => write(&working_path.join("target/debug/app"), 300_000),
+            Err(refused) => break refused,
+        }
+    };
+    assert_eq!(refused.message, "a command runs in a terminal there");
+    client.type_into(&terminal, "\x03").await;
+    client.type_into(&terminal, "echo ba''ck\n").await;
+    client.wait_for_screen(&terminal, "back").await;
+    write(&working_path.join("target/debug/app"), 300_000);
+    write(&working_path.join("DerivedData/index"), 100_000);
     let Response::BuildOutputCleaned(freed) = client
         .ok(Request::CleanBuildOutput(Some(working_path.clone())))
         .await
