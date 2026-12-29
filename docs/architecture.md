@@ -646,11 +646,13 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 | `server/launcher.json`, `server/.service-stopping` | server | The boot service's running launcher, and a stop asked of it (Keep running) |
 | `network/settings.json`, `network/identity.key`, `network/devices.json` | server | Network access: its switches, port and served port, the server's TLS key, and paired devices with their tokens' hashes (Settings › Sharing) |
 | `network/exit-machines.json`, `network/exit-routes.json` | server | The Agent HTTPS exit's machines with their credentials' hashes (Settings › Sharing), and the exits this machine's accounts go through, with their credentials and the loopback route's port (Agent HTTPS exit) |
-| `settings.json` | app | Theme, saved machines (with their machine ids and the addresses they paired at), the agents whose External usage Stats reads, sidebar and terminal preferences, the global favorite models, Shared settings (each agent's model choices among them) and what each machine takes from them |
+| `settings.json` | app | Theme, saved machines (with their machine ids and the addresses they paired at), the agents whose External usage Stats reads, sidebar and terminal preferences, the global favorite models, Shared settings (each agent's model choices among them) and what each machine takes from them, and what the account's sync last had of all this (`account`) |
 | `shared-skills/<name>/` | app | Shared's skills (Settings › Skills on Shared), given to each machine that uses shared settings |
 | `shared-skills/<name>/` | server | A browser's Shared skills, on the first machine it paired with |
 | `viewed.json` | app | Completions this client has displayed |
-| `machine-tokens.json` | app | Device tokens machines issued this app (over SSH, by pairing or as the same Tailscale user), with their certificates' fingerprints, by machine id |
+| `machine-tokens.json` | app | Device tokens machines issued this app (over SSH, by pairing or as the same Tailscale user), with their certificates' fingerprints, by machine id. One that isn't tokens any more is kept as `machine-tokens.json.unreadable` |
+| `account-session.json` | app | Who's signed in to an agentZ account, with the session's token and the vault's key |
+| `machines/<machine>-copy.json`, `machines/viewed-<machine>.json` | app | A saved machine's local copy and the completions displayed of its threads, deleted with the machine |
 | `logs/input-latency.txt`, `logs/hangs.jsonl` | app | The last input-latency report, and the hangs the hang monitor saw (Developer diagnostics) |
 | `remote-servers/<tag>/agentz-server-<rust target>` | app | Servers for other kinds of machine that a published app downloaded from its release |
 | `updates/<version>/`, `updates/updated-to` | app | The app's update while it downloads and unpacks (removed once installed), and the version it installed, which that version's first launch reads to say so |
@@ -1519,7 +1521,10 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   doesn't set its own takes, kept in the app's settings (`AppSettings::shared`), its skills' files
   in `shared-skills/` in the app's data directory (`shared_settings/skill_files.rs`; in a browser,
   in `shared-skills/` in the first paired machine's data directory, through `Request::BrowserFiles`,
-  and a skill's folder is picked with the browser's folder picker). A fresh client never pushes
+  and a skill's folder is picked with the browser's folder picker). The account syncs the list
+  without the files: a skill whose files aren't here is read from a connected machine that was
+  given that revision (`Machines::shared_skill_files`, `Request::ReadSkill`) and kept, and until
+  one can give it, a machine keeps the earlier copy it has. A fresh client never pushes
   defaults on connect: the first machine whose session arrives seeds Shared, and any other machine
   with a different value keeps it as its own. Thread titles open on Shared, the others on a
   machine; with only this Mac, the picker goes, and Skills and MCP Servers offer Shared only while
@@ -3561,8 +3566,11 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   whose server answers at once, and in a browser to IndexedDB (`agentZ-machine-copies`)
   only while what the browser writes outlives the tab (`web_storage::is_remembered`: signed
   in with Remember me, or not signed in, where the browser keeps its pairings as before).
-  Delete local data deletes the database; a machine whose connection closed for good drops
-  its copy.
+  Delete local data deletes the database. A machine removed from the settings takes its copy,
+  which of its threads were seen and the token that lets this device in with it
+  (`machines/removed.rs`), also at the next start, for a save that was on its way; switched
+  off, it keeps them. The copy names the machine by its server's id, and one of another
+  machine, whose number is used again, isn't drawn.
 - **Steer** (`server/queue_requests.rs`, `AgentThread::steer_message`, `claude_steering.rs`,
   picked in `design/thread/`): a queued message has Steer beside Send Now (`SteerQueuedMessage`), and
   Enter in the focused, empty composer steers the next one. An agent on ACP v2
@@ -7026,7 +7034,9 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
   a PBKDF2-SHA-256 hash of the client-derived `auth_key` (never the raw password or vault key),
   device sessions (Bearer tokens + `HttpOnly` SameSite=Lax cookies), and an opaque AES-256-GCM
   vault row with optimistic concurrency (`expected_revision`, returning `409 Conflict` with the
-  latest ciphertext when another device pushed first). A sign-in without Remember me
+  latest ciphertext when another device pushed first). An error the database throws is answered
+  as JSON like any other, and the app says an answer that isn't the service's own, or none, in
+  a sentence, the details in its log. A sign-in without Remember me
   (`remember: false`, the web's default) gets no cookie and a short session
   (`0004_session_lifetime.sql`: 2 hours unused, 12 hours at most, where a remembered one slides
   for 30 days). `GET /api/auth/sessions` lists the account's sessions (name, kind, signed in,
@@ -7104,23 +7114,47 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
   a 32-byte master key via PBKDF2-HMAC-SHA256 (`ring` on native, Web Crypto `SubtleCrypto` on
   wasm32) and splits it with SHA-256 domain separation into `auth_key` and `vault_key`. Encrypts
   machines/routes/cert-pins/the desktop app's device tokens, appearance & app preferences, default agent behavior,
-  and shared skills/instructions/MCP metadata before upload. Desktop filters out its own
-  `machine_id` locally while preserving its remote profile in the vault for browsers and other
-  devices. First sign-in prompts Merge / Use Cloud / Keep Local only when local state differs from
-  the cloud vault; explicit web sign-out clears synced browser machines/tokens; `401` expiry clears
-  the dead session and cross-tab `storage` events keep browser tabs in sync. The vault carries
-  only the desktop app's tokens (`desktop_tokens`, for this network and Tailscale), never a
-  relay's: a browser keeps none of them (`apply_vault_tokens` on the web only drops relay
-  tokens kept from before) and reaches the account's machines over Cloud Relay with its
-  access (above), or where it paired itself. Every kept token carries when the machine issued
-  it (`issued_at`), and wherever tokens meet (a push, a merge, a pull) the newest for a
-  machine wins (`vault::newest_tokens`), so a device holding a revoked one never pushes it
-  back over the vault's new one. A machine's route settings (its order, the route held, the
-  routes switched off) changed on this device since the vault it last had keep this device's
-  in a merge (`vault::keep_route_edits`; with no vault had yet, this device's win), and a sync
-  that ends after the settings changed here brings the vault in under those changes and pushes
-  them next (`store/finish.rs`): before, a route switched on in a browser was undone by the
-  merge that followed another device's push, and took a second click.
+  and shared skills/instructions/MCP metadata before upload.
+  *One sync* (`store/sync.rs`) does it all: two seconds after a synced setting changes here,
+  each minute, on Sync Now and on signing in, one at a time. It gets the vault (the minute's
+  look names the revision it holds, `GET /api/sync/vault?known=<revision>`, and an unchanged
+  vault is answered without its contents), merges, writes only when the merge says something
+  the account doesn't, trying once more when another device was first, and brings the result
+  into the settings under any change made while it ran, which goes up next. The minute's look
+  shows only what it finds, so an app left open draws and writes nothing.
+  *The merge* (`vault/merge.rs`) is three-way: what this device last had from the account (the
+  base), what it has now (`vault::capture_vault`), and what the account has. What only one side
+  changed is taken from it, a preference, a machine's field or address, a shared skill or MCP
+  server at a time: a machine missing on one side and in the base was removed there, and its
+  device token goes with it. What both changed is taken from the later (each section's
+  `updated_at`, and the time of the edit here). The base is what the settings looked like after
+  the last sync, and is kept in `settings.json` itself (`AppSettings::account`, `AccountSync`),
+  so that the two always match: a change made offline, or right before quitting, is still one
+  after a restart, and a browser's tabs can't pair one's settings with another's base. With no
+  base, the first sync or settings that couldn't be read, machines of both sides stay and a
+  setting at its default yields to one that was set; where both are, a desktop app keeps its
+  own and a browser takes the account's.
+  A vault an app of 0.8.3 or before wrote (`VAULT_VERSION` 1) has everything stamped as changed
+  at every sync, so a desktop app keeps its own settings over it.
+  *Machines' numbers* are each device's own (`MachineProfile::id`), and This Mac is another
+  computer on each: applying the vault keeps the numbers a device has, and what the settings
+  key by number (Shared's `machines`, the project grouping's exceptions, the machines Usage
+  leaves out) is in the vault by the id each machine's server reports. Desktop filters out its
+  own `machine_id` locally and keeps its own profile apart (`AccountSync::this_machine`), for
+  browsers and other devices; Cloud Relay's route is an edit to it like any other.
+  First sign-in prompts Merge / Use Cloud / Keep Local only when local state differs from
+  the cloud vault. The question is kept with the session (`asks_first_sync`), so putting it off
+  changes neither side, after a restart too, and it's asked again there and in a browser's
+  other tabs; each answer is only another base to merge from (`start_syncing`). Explicit web
+  sign-out clears synced browser machines/tokens; `401` expiry clears
+  the dead session and cross-tab `storage` events keep browser tabs in sync.
+  *Tokens* (`vault/tokens.rs`): the vault carries
+  only the desktop app's (`desktop_tokens`, for this network and Tailscale), never a
+  relay's: a browser keeps none of them and reaches the account's machines over Cloud Relay
+  with its access (above), or where it paired itself. Every kept token carries when the machine
+  issued it (`issued_at`), and wherever tokens meet (a push, a merge, a pull) the newest for a
+  machine wins (`merge::newest_tokens`), so a device holding a revoked one never pushes it
+  back over the vault's new one.
   **Read-only sessions**: a browser signed in without Remember me may be anyone's, so it only
   reads the account (`UserAccountStore::is_read_only`, `StoredAccountSession::remembered`):
   it takes the cloud's setup without the first sign-in choice, never pushes (settings
@@ -7128,9 +7162,10 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
   Worker refuses such a session's vault writes, links and relay removals with 403
   (`sessions.remembered`); it may still read the vault and ask for relay access.
 - **Account UI** (`crates/app/src/user_account_modal.rs`, `crates/app/src/settings_page/user_account.rs`,
-  `crates/app/src/shell/title_bar.rs`, `crates/app/src/shell.rs`): Sign In / Create Account /
-  Change Password modal matching `PairModal`, Welcome screen Sign In row, title bar avatar menu
-  with sync status and quick actions, and Settings › Account with profile, per-category sync
+  `crates/app/src/shell/account_menu.rs`, `crates/app/src/shell.rs`): Sign In / Create Account /
+  Change Password modal matching `PairModal`, Welcome screen Sign In row, an avatar menu
+  with sync status and quick actions in the title bar and the phone's header (the account's
+  picture is `controls::avatar` everywhere, with a dot for the sync there), and Settings › Account with profile, per-category sync
   switches, and Signed-in Devices: each session's name, kind, when it signed in and was last
   seen, or This device, with End on the others.
 - **Public computers** (the user's decision of December 16, 2026; `crates/app/src/browser_data.rs`,

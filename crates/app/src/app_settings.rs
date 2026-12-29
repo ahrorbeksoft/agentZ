@@ -373,6 +373,8 @@ pub struct AppSettings {
     /// The order every machine's routes are tried in, unless a machine has its own
     /// (`design/connections`, topic 4 B).
     pub route_order: Vec<RouteKind>,
+    /// What the agentZ account's sync knows of these settings (`user_account`).
+    pub(crate) account: crate::user_account::AccountSync,
 }
 
 impl Default for AppSettings {
@@ -419,6 +421,7 @@ impl Default for AppSettings {
             usage_filters: UsageFilters::default(),
             stats_filters: StatsFilters::default(),
             route_order: RouteKind::DEFAULT_ORDER.to_vec(),
+            account: Default::default(),
         }
     }
 }

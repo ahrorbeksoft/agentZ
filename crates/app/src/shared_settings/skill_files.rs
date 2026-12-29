@@ -75,6 +75,29 @@ pub fn delete(name: String, cx: &App) -> Task<Result<()>> {
     }
 }
 
+/// Deletes the files a skill of this name had before `skill`, written on another device,
+/// replaced it, so its own are fetched. Files written since are its own: a browser keeps
+/// Shared's skills in its machine's folder, which may be this one.
+#[cfg(not(target_family = "wasm"))]
+pub fn delete_earlier(skill: &SharedSkill, cx: &App) -> Task<Result<()>> {
+    /// Two devices' clocks may differ by this much.
+    const CLOCK_DIFFERENCE: std::time::Duration = std::time::Duration::from_secs(60);
+
+    let root = root(cx);
+    let skill = skill.clone();
+    cx.background_spawn(async move {
+        let file = super::skill_folder(&root, &skill.name).join(super::SKILL_FILE_NAME);
+        let Ok(written) = std::fs::metadata(&file).and_then(|metadata| metadata.modified()) else {
+            return Ok(());
+        };
+        let replaced = std::time::UNIX_EPOCH + std::time::Duration::from_millis(skill.revision);
+        if written + CLOCK_DIFFERENCE < replaced {
+            super::delete_skill(&root, &skill.name)?;
+        }
+        Ok(())
+    })
+}
+
 #[cfg(not(target_family = "wasm"))]
 fn root(cx: &App) -> std::path::PathBuf {
     crate::app_settings::AppSettingsStore::global(cx)
