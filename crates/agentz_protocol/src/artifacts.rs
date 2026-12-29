@@ -445,11 +445,11 @@ impl DesignDefaults {
                 "Pictures at desktop and phone size: give each variant a phonePicture too."
             }
         };
-        let live_page = "a live page is one responsive page, which the user resizes to see a \
+        let live_page = "live page is one responsive page, which the user resizes to see a \
                          phone's layout, so it has no phone version";
         let variants_as = match self.variants_as {
             VariantsAs::Pictures => format!("Pictures for the variants. {sizes}"),
-            VariantsAs::LivePages => format!("Live pages for the variants: {live_page}."),
+            VariantsAs::LivePages => format!("Live pages for the variants: a {live_page}."),
             VariantsAs::Both => {
                 format!("A picture and a live page for each variant. {sizes} A {live_page}.")
             }
@@ -653,10 +653,6 @@ fn encode(text: &str) -> String {
 pub struct PageTheme {
     pub dark: bool,
     pub variables: Vec<(String, String)>,
-    /// The picture behind the app's window, for agentZ's own pages to show behind them too:
-    /// its copy's file name in the data directory's `backgrounds`.
-    #[serde(default)]
-    pub picture: Option<String>,
     /// Chats are on in the app's settings, so the artifacts page lists them as a place.
     #[serde(default = "default_true")]
     pub chats: bool,
@@ -667,7 +663,6 @@ impl Default for PageTheme {
         Self {
             dark: false,
             variables: Vec::new(),
-            picture: None,
             chats: true,
         }
     }

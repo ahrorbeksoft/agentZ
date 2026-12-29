@@ -18,7 +18,6 @@ const ICONS = {
   'chev-down': '<path d="m6 9 6 6 6-6"/>',
   'chev-left': '<path d="m15 18-6-6 6-6"/>',
   'chev-right': '<path d="m9 18 6-6-6-6"/>',
-  x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
   search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
   external: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
   wifi: '<path d="M12 20h.01"/><path d="M8.5 16.43a5 5 0 0 1 7 0"/><path d="M5 12.86a10 10 0 0 1 5.17-2.69"/><path d="M19 12.86a10 10 0 0 0-2.007-1.523"/><path d="M2 8.82a15 15 0 0 1 4.177-2.643"/><path d="M22 8.82a15 15 0 0 0-11.288-3.764"/><path d="m2 2 20 20"/>',
@@ -68,17 +67,17 @@ function agentIcon(svg, size = 14) {
   return h('span', { class: 'agent', style: { width: size + 'px', height: size + 'px', background: 'currentColor', maskImage: url, webkitMaskImage: url, maskSize: 'contain', webkitMaskSize: 'contain', maskRepeat: 'no-repeat', webkitMaskRepeat: 'no-repeat', maskPosition: 'center', webkitMaskPosition: 'center', display: 'inline-block', flex: 'none' } });
 }
 
+// How long ago, as the app says it (`times.rs`): whole minutes, hours, days, then weeks.
 function ago(ms) {
   if (!ms) return '';
-  const seconds = Math.max(1, Math.round((Date.now() - ms) / 1000));
-  if (seconds < 60) return 'just now';
-  const minutes = Math.round(seconds / 60);
+  const minutes = Math.floor((Date.now() - ms) / 60000);
+  if (minutes < 1) return 'just now';
   if (minutes < 60) return minutes + 'm ago';
-  const hours = Math.round(minutes / 60);
+  const hours = Math.floor(minutes / 60);
   if (hours < 24) return hours + 'h ago';
-  const days = Math.round(hours / 24);
-  if (days < 30) return days + 'd ago';
-  return new Date(ms).toLocaleDateString();
+  const days = Math.floor(hours / 24);
+  if (days < 7) return days + 'd ago';
+  return Math.floor(days / 7) + 'w ago';
 }
 
 function query(params) {
@@ -147,7 +146,6 @@ function applyTheme(theme) {
   const root = document.documentElement;
   root.style.colorScheme = theme.dark ? 'dark' : 'light';
   for (const [name, value] of theme.variables || []) root.style.setProperty(name, value);
-  root.style.setProperty('--picture', theme.picture ? `url("${theme.picture}")` : 'none');
 }
 
 // Publishes, picks, deletions, other machines and theme changes, as the server tells them,

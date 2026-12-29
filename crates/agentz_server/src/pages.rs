@@ -10,20 +10,20 @@
 //! own, since the old server holds the port until it has handed over.
 //!
 //! Another machine's artifacts come through the app: a request naming one is passed to the
-//! server actor ([`PageAsk`]), which relays it as [`Event::RelayArtifact`]. Pages hear of
+//! server actor ([`PageAsk`]), which relays it as [`agentz_protocol::Event::RelayArtifact`]. Pages hear of
 //! publishes, picks, deletions and theme changes over `/events` (SSE). The pages themselves
 //! are in `pages/`.
 
 #[cfg(unix)]
 use std::os::fd::OwnedFd;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, RwLock};
 
+use agentz_protocol::PeerMachine;
 use agentz_protocol::artifacts::{
     ArtifactId, ArtifactKind, ArtifactListing, ArtifactReply, ArtifactRequest, PageTheme,
     TopicPicks,
 };
-use agentz_protocol::{Event, PeerMachine};
 use anyhow::{Context as _, Result};
 use futures::channel::{mpsc, oneshot};
 use serde::Serialize;
@@ -75,9 +75,6 @@ pub(crate) struct Pages {
     pub token: String,
     theme: Arc<RwLock<PageTheme>>,
     events: tokio::sync::broadcast::Sender<PageEvent>,
-    /// Where the app keeps its copies of the picture behind its window, in the data
-    /// directory it shares with this server.
-    backgrounds: PathBuf,
     /// The listening socket, kept to hand over to the next server.
     #[cfg(unix)]
     listener: Arc<OwnedFd>,
@@ -218,7 +215,6 @@ pub(crate) fn start(
         token: config.token,
         theme: Arc::new(RwLock::new(artifacts::load_theme(data_dir))),
         events,
-        backgrounds: data_dir.join("backgrounds"),
         #[cfg(unix)]
         listener: kept,
         handed_off: Arc::new(tokio::sync::Notify::new()),
@@ -352,9 +348,6 @@ async fn serve(
         let project = query.get("p").filter(|project| !project.is_empty());
         return html_reply(&mut writing, home(&pages, project.as_deref())).await;
     }
-    if segments.len() == 2 && segments[0] == "background" {
-        return background(&mut writing, &pages, &segments[1]).await;
-    }
     if at(&["api", "artifacts"]) {
         return json_reply(&mut writing, &everything(&inputs).await).await;
     }
@@ -464,12 +457,8 @@ async fn serve(
             .filter(|machine| !machine.is_empty())
             .map(str::to_string);
         let thread = body["thread"].as_u64().unwrap_or_default();
-        let event = Event::ShowThread {
-            machine,
-            thread_id: projects::ThreadId(thread),
-        };
         let tell = Input::Run(Box::new(move |server: &mut crate::server::Server| {
-            server.tell_clients(event);
+            server.show_thread(machine, projects::ThreadId(thread));
         }));
         inputs.unbounded_send(tell).ok();
         return json_reply(&mut writing, &json!({})).await;
@@ -681,7 +670,7 @@ struct MachineArtifacts {
 
 /// Every machine's artifacts, this one's first.
 async fn everything(inputs: &mpsc::UnboundedSender<Input>) -> Vec<MachineArtifacts> {
-    let (_, peers) = machines(inputs).await;
+    let peers = machines(inputs).await;
     let lists = futures::future::join_all(
         std::iter::once(None)
             .chain(
@@ -730,7 +719,7 @@ async fn search(inputs: &mpsc::UnboundedSender<Input>, text: &str) -> Vec<Found>
     if text.trim().is_empty() {
         return Vec::new();
     }
-    let (_, peers) = machines(inputs).await;
+    let peers = machines(inputs).await;
     let machines = std::iter::once(None).chain(
         peers
             .into_iter()
@@ -760,14 +749,14 @@ async fn search(inputs: &mpsc::UnboundedSender<Input>, text: &str) -> Vec<Found>
     found.into_iter().flatten().collect()
 }
 
-/// The other machines the app says it reaches, and what it calls this one.
-async fn machines(inputs: &mpsc::UnboundedSender<Input>) -> (Option<String>, Vec<PeerMachine>) {
+/// The other machines the app says it reaches.
+async fn machines(inputs: &mpsc::UnboundedSender<Input>) -> Vec<PeerMachine> {
     let (answer, receive) = oneshot::channel();
     let ask = Input::Run(Box::new(move |server: &mut crate::server::Server| {
         server.answer_machines(answer);
     }));
     if inputs.unbounded_send(ask).is_err() {
-        return (None, Vec::new());
+        return Vec::new();
     }
     receive.await.unwrap_or_default()
 }
@@ -931,60 +920,6 @@ fn esc(text: &str) -> String {
         .replace('"', "&quot;")
 }
 
-/// The picture behind the app's window, which only the theme names, so no other file of the
-/// data directory is served.
-async fn background(writing: &mut Writing, pages: &Pages, name: &str) -> Result<()> {
-    let theme = pages.theme();
-    let Some(picture) = theme.picture.as_deref().filter(|picture| *picture == name) else {
-        return text_reply(writing, "404 Not Found", "no such picture").await;
-    };
-    let Some(path) = picture_file(&pages.backgrounds, picture) else {
-        return text_reply(writing, "404 Not Found", "no such picture").await;
-    };
-    match tokio::fs::read(&path).await {
-        // Each picture's copy has a name of its own, so it never changes.
-        Ok(bytes) => {
-            let headers = [("cache-control", "private, max-age=86400".to_string())];
-            let content_type = shown_as(picture).unwrap_or("application/octet-stream");
-            reply(writing, "200 OK", content_type, bytes, &headers).await
-        }
-        Err(error) => {
-            log::debug!("couldn't read {}: {error}", path.display());
-            text_reply(writing, "404 Not Found", "no such picture").await
-        }
-    }
-}
-
-/// The picture's copy in `backgrounds`, for a name that's only a file's.
-fn picture_file(backgrounds: &Path, name: &str) -> Option<PathBuf> {
-    let plain = !name.is_empty()
-        && !name.starts_with('.')
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
-    plain.then(|| backgrounds.join(name))
-}
-
-/// Where agentZ's own pages load the picture behind the window from. It carries the token, so
-/// it's never given to what an agent made.
-fn picture_link(pages: &Pages, theme: &PageTheme) -> Option<String> {
-    let picture = theme.picture.as_deref()?;
-    picture_file(&pages.backgrounds, picture)?;
-    Some(format!("/background/{picture}?t={}", pages.token))
-}
-
-/// The picture behind the window as the `--picture` the pages' background draws.
-fn picture_style(pages: &Pages, theme: &PageTheme) -> String {
-    picture_link(pages, theme)
-        // Only what can't end the rule it's in reaches the page's style.
-        .filter(|link| {
-            link.chars()
-                .all(|c| c.is_ascii_alphanumeric() || "-_./?=".contains(c))
-        })
-        .map(|link| format!(":root{{--picture:url(\"{link}\");}}"))
-        .unwrap_or_default()
-}
-
 /// The theme as a `:root` rule, before the first paint as t3code does it.
 fn vars_style(theme: &PageTheme) -> String {
     let mut css = String::from(":root{color-scheme:");
@@ -1016,10 +951,7 @@ fn own_page(template: &str, pages: &Pages, data: Value) -> String {
     let theme = pages.theme();
     template
         .replace("__SHARED_CSS__", SHARED_CSS)
-        .replace(
-            "__VARS__",
-            &(vars_style(&theme) + &picture_style(pages, &theme)),
-        )
+        .replace("__VARS__", &vars_style(&theme))
         .replace("__SHARED_JS__", SHARED_JS)
         .replace("__DATA__", &format!("const DATA = {data};"))
 }
@@ -1065,9 +997,8 @@ fn message_page(pages: &Pages, failure: &Failure) -> String {
         Failure::Passing(_) => "<meta http-equiv=\"refresh\" content=\"10\">",
     };
     format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\">{again}<title>agentZ</title><style>{SHARED_CSS}{}{}</style></head><body><div class=\"message\">{}</div></body></html>",
+        "<!doctype html><html><head><meta charset=\"utf-8\">{again}<title>agentZ</title><style>{SHARED_CSS}{}</style></head><body><div class=\"message\">{}</div></body></html>",
         vars_style(&theme),
-        picture_style(pages, &theme),
         esc(failure.message())
     )
 }

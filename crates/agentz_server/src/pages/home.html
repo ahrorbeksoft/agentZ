@@ -13,8 +13,6 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 .search:focus-within { border-color: var(--accent); }
 .search input { flex: 1; min-width: 0; border: none; background: none; outline: none; color: var(--text); font-size: 13px; padding: 0; }
 .search input::placeholder { color: var(--placeholder); }
-.search button { border: none; background: none; color: var(--muted); cursor: pointer; display: grid; place-items: center; padding: 2px; border-radius: 4px; }
-.search button:hover { color: var(--text); background: var(--hover); }
 
 .layout { flex: 1; min-height: 0; display: flex; }
 .side { width: 230px; flex: none; background: var(--panel); border-right: 1px solid var(--border); padding: 10px 8px; display: flex; flex-direction: column; gap: 1px; overflow-y: auto; }
@@ -41,16 +39,16 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 .cards { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
 .card { border: 1px solid var(--border); border-radius: 10px; background: var(--panel); overflow: hidden; min-width: 0; color: inherit; text-decoration: none; display: block; }
 .card:hover { border-color: var(--accent); }
-.thumb { position: relative; aspect-ratio: 16 / 9; overflow: hidden; background: #111214; border-bottom: 1px solid var(--border); }
+.thumb { position: relative; aspect-ratio: 16 / 9; overflow: hidden; background: var(--background); border-bottom: 1px solid var(--border); }
 .thumb .state { position: absolute; left: 8px; top: 8px; }
-.thumb .state .tag { background: var(--solid-background); }
+.thumb .state .tag { background: var(--background); }
 /* No track grows with its picture: a tall one would push the row under it out of the card. */
 .mosaic { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); gap: 2px; }
 .mosaic.one { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
 .mosaic.two { grid-template-rows: minmax(0, 1fr); }
 .mosaic img { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; }
-.blank { position: absolute; inset: 0; display: grid; place-items: center; color: var(--placeholder); background: var(--solid-background); }
-.doc { position: absolute; inset: 0; background: var(--solid-background); padding: 12px 14px; display: flex; flex-direction: column; gap: 5px; overflow: hidden; }
+.blank { position: absolute; inset: 0; display: grid; place-items: center; color: var(--placeholder); background: var(--background); }
+.doc { position: absolute; inset: 0; background: var(--background); padding: 12px 14px; display: flex; flex-direction: column; gap: 5px; overflow: hidden; }
 .doc b { font-size: 13px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: none; }
 .doc p { margin: 0 0 3px; font-size: 10px; line-height: 1.45; color: var(--muted); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; flex: none; }
 .doc i { height: 5px; border-radius: 3px; background: var(--hover); display: block; flex: none; }
@@ -63,7 +61,7 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 .mach { display: inline-flex; align-items: center; gap: 4px; color: var(--placeholder); flex: none; white-space: nowrap; }
 .result { display: flex; gap: 12px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); margin-bottom: 8px; font-size: 13px; color: inherit; text-decoration: none; }
 .result:hover { border-color: var(--accent); }
-.result .pic { width: 96px; height: 54px; border-radius: 4px; position: relative; overflow: hidden; border: 1px solid var(--border); flex: none; background: #111214; }
+.result .pic { width: 96px; height: 54px; border-radius: 4px; position: relative; overflow: hidden; border: 1px solid var(--border); flex: none; background: var(--background); }
 .result .pic .doc { padding: 4px 6px; gap: 2px; }
 .result .pic .doc b { font-size: 7px; }
 .result .pic .doc p { font-size: 5px; -webkit-line-clamp: 3; }

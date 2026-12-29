@@ -354,7 +354,6 @@ list, most of them unused (`unused_workspace_dependencies` is allowed).
 | `projects` | `ProjectStore` (`store.rs`, its methods for threads in `store/`): projects, threads (`thread.rs`, and subthread tasks, `task.rs`), workspaces, scope, order, pins; `saving.rs` writes state files; `order_key.rs` is t3code's fractional order keys; `state.json`. |
 | `registry` | `AgentRegistryStore`: the ACP Registry (`index.rs`), installs (binary archives, or npm) and launch commands (`install.rs`); `node_runtime.rs` finds or downloads Node.js. |
 | `paths` | Data locations (`AGENTZ_DATA_DIR` overrides). |
-| `window_pictures` | Copying a picture for behind the window into `backgrounds/`: turned, scaled down and once more softened (HEIC through `sips`). The app copies the desktop's; the server, a browser's. |
 | `text_input` | The text field: one line that scrolls sideways to keep the cursor in view, or several that wrap and grow from a resting height (`min_lines`) to a limit, then scroll (`multi_line` with line breaks, as the composer's; `wrapping` without, as a form's text field's). The composer's chips, and the copy that takes them along (`CopiedChip`). Its text and undo (the latest 200 edits, within 16 MB of text) are in `content.rs`, layout and painting in `element.rs` (the text is shaped once a frame, its measured lines kept for the layout, and only the lines in view are painted), keys and the mouse in `actions.rs`, the input method in `input_handler.rs`, and the edit menu in `edit_menu.rs`: every input asks for the software keyboard when it's tapped (`Window::request_virtual_keyboard`, a no-op off touch web), and a right-click or a long press opens the one menu every input shares (Cut, Copy, Paste, Paste as Plain Text where the owner pastes, Select All). A long press first selects the word under the finger, and on a touch screen the input keeps focus while the menu is up, the rows finger-sized without key hints. |
 | `search_folding` | Matching typed text ignoring case and accents (t3code's `foldSearchText`), for the app's searches and the server's search of threads' messages alike: `fold_search_text`, `fuzzy_match`, and `folded_range`, where a match in the folded text is in the text as written. |
 | `theme_json` | The bundled JSON themes in `assets/themes`. |
@@ -1500,7 +1499,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   obscuring email addresses behind a click-to-toggle blur of made-up letters, never the email's
   own, and masking tooltips as `a•••••b@domain` — combining repositories, Keep running,
   Experimental), Appearance (Zed's theme modes, the
-  text size, a picture behind the window, and Zed's Reduce motion), Notifications (sounds and
+  text size, and Zed's Reduce motion), Notifications (sounds and
   system notifications, see Attention states), Permissions (macOS only, below). Threads:
   Threads (order, sending, thinking, the Working group, auto-archive, the composer's usage
   window, and Chats), Subthreads (Agents use their own subagents and
@@ -2069,30 +2068,6 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   its prompt), which adds it to the pane's list, and opens the pane
   (`x-apple.systempreferences:…?Privacy_ScreenCapture` or `Privacy_Accessibility`), as
   t3code does. The page reads them again when the window comes back to the front.
-- **A picture behind the window** (`window_background.rs`, `design/appearance`; as Warp's and
-  iTerm2's background images, neither Zed nor t3code has one): Settings › Appearance › Window
-  picks Solid or Picture, the picture (Choose…), Soften picture and how much shows through (a
-  slider from none to 30%, `MAX_SHOWS_THROUGH`, since more makes text hard to read; 12% at
-  first). Choose… copies the picture into `backgrounds/`, turned as its camera
-  says, scaled down to 3840 pixels and once more small and blurred for Soften picture (GPUI
-  can't blur as it draws); HEIC, which `image` can't read, goes through macOS's `sips`. The
-  window stays opaque: the shell draws the picture under everything, then the editor's color at
-  the user's opacity as the one cover over it, and applies a see-through copy of the theme
-  (`window_background::apply`, from `apply_theme`) whose surface colors are each the least
-  opaque color that shows as it over the editor's. So a card in the editor's color adds
-  nothing however deeply it's nested, and the sidebar, a selected row or a code block keep
-  their shades; menus and popovers, over the content rather than the background, are their own
-  color at the user's opacity. Covers that hide text under them (the sidebar's hover buttons)
-  paint over `solid_backdrop`, the editor's color made solid again. A color the app mixes from
-  the theme's, as the thread's activity bar (plan, queue) does, goes through
-  `see_through_color` to show through as the theme's own surfaces do; so the plan's current
-  item is cut short with an ellipsis before "N left" rather than faded under a cover as Zed's.
-  The artifacts pages in the browser show the picture the same way (see Artifacts' theme).
-  Copying is `window_pictures`'s, which the server uses too: the web app has no files, so
-  its Choose… picks a picture with the browser's file picker and sends it to the first
-  paired machine (`Request::BrowserFiles`, `server/browser_file_requests.rs`), which keeps it
-  in its `backgrounds/` as `web-<time>` (the desktop app leaves those be) and gives the
-  copies back to draw (`window_background/browser.rs`).
 
 ### Phone layout
 
@@ -3138,9 +3113,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   setting (a persona for the main thread) is hidden, in the composer and in Settings' defaults
   (`model_picker::is_hidden_option`), on the user's word: its adapter offers Claude Code's own
   web-fetch agent there, which Claude Code refuses.
-  The view switch's waiting count is drawn in the solid editor color
-  (`window_background::solid_editor_background`), as a background picture's see-through
-  theme makes it clear.
+  The view switch's waiting count is drawn in the editor's color.
   Send is a matched 30 px high-contrast ↑ circle (foreground fill with background arrow when
   ready, dimmed at 10% when empty or unavailable) with a subtle 5% grow under the pointer
   inside its fixed 30 px box so the footer never shifts (`send_button.rs`,
@@ -5147,11 +5120,7 @@ Claude Code's artifacts, kept on each machine, as picked in `design/artifacts/` 
   variables (`--background`, `--text`, `--accent`, `--selected`, `--success`, …), sent to
   every machine's server as the theme changes and as the server connects
   (`Request::SetPageTheme`, `Machines::sync_page_theme`; once a connection until it changes,
-  since the server writes it to disk) and given to pages as they load and live. With a picture behind the window, agentZ's own pages show it too (the
-  server serves the copy the theme names at `/background/<name>`, with the token, so never to
-  what an agent made) under the window's see-through colors; text on a fill, covers over
-  thumbnails (`--solid-background`) and menus (`--elevated`) take the solid theme's
-  (`window_background::solid_theme`).
+  since the server writes it to disk) and given to pages as they load and live.
 - **In the thread** (`AgentView::render_published_artifact`, `tool_calls::published_artifact`):
   the newest publish of each artifact is a card (its kind's icon, title, "Document · v2 ·
   published 2m ago" or "Design · 5 variants · v1 · published 2m ago", Open, and a menu with

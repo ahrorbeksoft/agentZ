@@ -14,7 +14,9 @@ use agentz_protocol::{
 use anyhow::Context as _;
 use base64::Engine as _;
 use futures::channel::oneshot;
-use projects::{MONOGRAM_COLORS, Project, ProjectIcon, ProjectId, monogram, monogram_text};
+use projects::{
+    MONOGRAM_COLORS, Project, ProjectIcon, ProjectId, ThreadId, monogram, monogram_text,
+};
 use util::ResultExt as _;
 
 use crate::artifacts::{design_text, submit_summary};
@@ -402,19 +404,14 @@ impl Server {
     }
 
     /// A page's link to its thread was clicked: the clients show it.
-    pub(crate) fn tell_clients(&self, event: Event) {
-        if let Event::ShowThread { .. } = event {
-            self.broadcast(event);
-        }
+    pub(crate) fn show_thread(&self, machine: Option<String>, thread_id: ThreadId) {
+        self.broadcast(Event::ShowThread { machine, thread_id });
     }
 
-    /// The other machines the app says it reaches, and what it calls this one, for the
-    /// artifacts page.
-    pub(crate) fn answer_machines(
-        &self,
-        answer: oneshot::Sender<(Option<String>, Vec<PeerMachine>)>,
-    ) {
-        answer.send(self.relays.machines()).ok();
+    /// The other machines the app says it reaches, for the artifacts page.
+    pub(crate) fn answer_machines(&self, answer: oneshot::Sender<Vec<PeerMachine>>) {
+        let (_, machines) = self.relays.machines();
+        answer.send(machines).ok();
     }
 
     /// The app's answer to an [`Event::RelayArtifact`].

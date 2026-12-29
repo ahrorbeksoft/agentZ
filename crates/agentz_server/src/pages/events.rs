@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::sync::broadcast::error::RecvError;
 
-use super::{Pages, Reading, Writing, picture_link};
+use super::{Pages, Reading, Writing};
 
 /// Something an open page should hear of.
 #[derive(Clone, Debug)]
@@ -44,7 +44,6 @@ impl PageEvent {
                     "type": "theme",
                     "dark": theme.dark,
                     "variables": theme.variables,
-                    "picture": picture_link(pages, &theme),
                     "chats": theme.chats,
                 })
             }
