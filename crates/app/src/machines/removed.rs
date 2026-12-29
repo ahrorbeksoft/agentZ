@@ -11,6 +11,7 @@ use util::ResultExt as _;
 use super::{MachineId, Machines};
 use crate::app_settings::{AppSettingsStore, MachineProfile};
 use crate::server_client::local_copy;
+use crate::thread_entity::unsent;
 
 impl Machines {
     /// As the app starts: what was left by machines removed before, or written again by a
@@ -46,7 +47,9 @@ impl Machines {
             return;
         }
         for profile in &removed {
-            local_copy::delete(MachineId::Remote(profile.id), cx).detach();
+            let machine = MachineId::Remote(profile.id);
+            local_copy::delete(machine, cx).detach();
+            unsent::forget_machine(machine);
         }
         self.forget_tokens(&removed, cx);
     }

@@ -238,15 +238,13 @@ async fn write(machine: MachineId, copy: MachineCopy, cx: &mut AsyncApp) -> Resu
     indexed_db::write(&machine.slug(), json).await
 }
 
-/// Deletes what's kept of a machine: its copy, which of its threads were seen, and the messages
-/// that never got through to it.
+/// Deletes what's kept of a machine: its copy, and which of its threads were seen.
 pub(crate) fn delete(machine: MachineId, cx: &App) -> Task<()> {
     #[cfg(all(not(target_family = "wasm"), not(test)))]
     {
         cx.background_spawn(async move {
             crate::storage::remove(&path(machine)).log_err();
             forget_viewed(machine);
-            delete_files(&unsent::folder(), |other| other == machine).log_err();
         })
     }
     // The tests' copies are in memory.
@@ -262,7 +260,6 @@ pub(crate) fn delete(machine: MachineId, cx: &App) -> Task<()> {
     {
         cx.spawn(async move |_| {
             forget_viewed(machine);
-            delete_files(&unsent::folder(), |other| other == machine).log_err();
             // Signed in without Remember me, the browser goes back to the machines it had
             // before, whose copies it still keeps.
             if keeps_on_disk(machine) {
@@ -277,15 +274,12 @@ pub(crate) fn delete_others(kept: BTreeSet<MachineId>, cx: &App) -> Task<()> {
     #[cfg(not(target_family = "wasm"))]
     {
         cx.background_spawn(async move {
-            for folder in [paths::data_dir().join("machines"), unsent::folder()] {
-                delete_files_of_others(&folder, &kept).log_err();
-            }
+            delete_files_of_others(&paths::data_dir().join("machines"), &kept).log_err();
         })
     }
     #[cfg(target_family = "wasm")]
     {
         cx.spawn(async move |_| {
-            delete_files_of_others(&unsent::folder(), &kept).log_err();
             for slug in indexed_db::keys().await.log_err().unwrap_or_default() {
                 if let Some(machine) = MachineId::from_slug(&slug)
                     && !kept.contains(&machine)
@@ -305,27 +299,19 @@ fn forget_viewed(machine: MachineId) {
     }
 }
 
-/// The folder's files of saved machines that aren't among `kept`.
+/// The folder's `remote-<id>-copy.json` and `viewed-remote-<id>.json` of machines that aren't
+/// among `kept`.
+#[cfg(not(target_family = "wasm"))]
 fn delete_files_of_others(folder: &std::path::Path, kept: &BTreeSet<MachineId>) -> Result<()> {
-    delete_files(folder, |machine| {
-        machine != MachineId::Local && !kept.contains(&machine)
-    })
-}
-
-/// Deletes the folder's files of the machines that `goes` names, each called
-/// `<machine>-copy.json`, `viewed-<machine>.json` or, a message's, `<machine>-<thread>.json`.
-fn delete_files(folder: &std::path::Path, goes: impl Fn(MachineId) -> bool) -> Result<()> {
     for path in crate::storage::files_in(folder)? {
-        let machine = path
-            .file_name()
-            .and_then(|name| name.to_str()?.strip_suffix(".json"))
-            .and_then(|name| {
-                MachineId::from_slug(match name.strip_prefix("viewed-") {
-                    Some(machine) => machine,
-                    None => name.rsplit_once('-')?.0,
-                })
-            });
-        if machine.is_some_and(&goes) {
+        let machine = path.file_name().and_then(|name| {
+            let name = name.to_str()?.strip_suffix(".json")?;
+            MachineId::from_slug(
+                name.strip_suffix("-copy")
+                    .or_else(|| name.strip_prefix("viewed-"))?,
+            )
+        });
+        if machine.is_some_and(|machine| !kept.contains(&machine)) {
             crate::storage::remove(&path)?;
         }
     }
@@ -678,11 +664,8 @@ mod tests {
         let files = [
             "remote-7001-copy.json",
             "viewed-remote-7001.json",
-            "remote-7001-12.json",
             "remote-7002-copy.json",
             "viewed-remote-7002.json",
-            "remote-7002-12.json",
-            "local-12.json",
             "something-else.json",
         ];
         for file in files {
@@ -690,7 +673,7 @@ mod tests {
         }
         delete_files_of_others(folder.path(), &BTreeSet::from([kept])).expect("deleted");
         let left = files.map(|file| folder.path().join(file).exists());
-        assert_eq!(left, [false, false, false, true, true, true, true, true]);
+        assert_eq!(left, [false, false, true, true, true]);
 
         let copy = MachineCopy {
             machine_id: Some("id-removed".into()),

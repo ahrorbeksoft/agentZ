@@ -396,7 +396,7 @@ impl ServerClient {
                 network: Default::default(),
                 prefetched: Default::default(),
                 local_copy: Default::default(),
-                unsent_messages_folder: (!cfg!(test)).then(crate::thread_entity::unsent::folder),
+                unsent_messages_folder: crate::thread_entity::unsent::folder(),
                 routes: Default::default(),
                 #[cfg(test)]
                 sent_for_test: Default::default(),

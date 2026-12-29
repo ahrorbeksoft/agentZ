@@ -290,9 +290,13 @@ async fn settings_that_couldnt_be_read_come_back_from_the_account(
         change(mac, |settings| settings.machines.push(machine(9, added)));
         expected.push(added.into());
         expected.sort();
+        // What it last had from the account, beside them, is as unreadable.
         let mut saved = settings_file(mac);
         saved["theme_mode"] = "from-the-future".into();
         saved["machines"][1] = "a later build's".into();
+        let base = &mut saved["account"]["base"];
+        base["preferences"]["theme_mode"] = "from-the-future".into();
+        base["machines"]["profiles"][1] = "a later build's".into();
         account.lock().unreachable = starts_again;
         mac_store = restart_with(&account, mac_store, &saved.to_string(), mac);
         // Something fills in for what's missing, as a machine's own settings do.

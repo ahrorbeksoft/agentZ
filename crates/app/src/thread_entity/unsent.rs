@@ -4,17 +4,19 @@
 //! would. They come back with the thread as "Not sent · Retry", unless the server did take
 //! them: one it shows, or the same words sent since.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use agentz_protocol::thread::Entry;
 use agentz_protocol::{ConnectionId, PromptPart};
+use anyhow::Result;
 use gpui::{App, Context};
 use serde::{Deserialize, Serialize};
 use util::ResultExt as _;
 
 use super::AgentThread;
 use super::pending::PendingMessage;
+use crate::machines::MachineId;
 use crate::server_client::ServerClient;
 
 /// How far the machine's clock may be behind this one's when their times are compared.
@@ -40,10 +42,9 @@ struct Saved {
     messages: Vec<UnsentMessage>,
 }
 
-/// Where they're kept. A removed machine's are deleted with its copy
-/// (`server_client/local_copy.rs`).
-pub(crate) fn folder() -> PathBuf {
-    paths::data_dir().join("unsent-messages")
+/// Where they're kept. `None` in a test, whose messages aren't the user's.
+pub(crate) fn folder() -> Option<PathBuf> {
+    (!cfg!(test)).then(|| paths::data_dir().join("unsent-messages"))
 }
 
 /// Where the thread's are kept. `None` for a test that keeps none.
@@ -60,6 +61,26 @@ pub(crate) fn forget(client: &ServerClient, connection: ConnectionId) {
     if let Some(path) = path(client, connection) {
         crate::storage::remove(&path).log_err();
     }
+}
+
+/// The user removed the machine: what wasn't sent to it goes too, and only then. Settings that
+/// couldn't be read whole may have lost a machine, or its id, without anyone removing it, and
+/// nothing else has these messages.
+pub(crate) fn forget_machine(machine: MachineId) {
+    if let Some(folder) = folder() {
+        forget_machine_in(&folder, machine).log_err();
+    }
+}
+
+fn forget_machine_in(folder: &Path, machine: MachineId) -> Result<()> {
+    let prefix = format!("{}-", machine.slug());
+    for path in crate::storage::files_in(folder)? {
+        let name = path.file_name().and_then(|name| name.to_str());
+        if name.is_some_and(|name| name.starts_with(&prefix)) {
+            crate::storage::remove(&path)?;
+        }
+    }
+    Ok(())
 }
 
 /// Written at once, on the UI thread: it's a few hundred bytes, and quitting right after
@@ -164,5 +185,29 @@ impl AgentThread {
                         .sent_time(index)
                         .is_some_and(|sent_at| sent_at >= earliest)
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A removed machine's go, one set aside too, and no other's: neither one whose number
+    /// starts the same, nor this computer's.
+    #[test]
+    fn a_removed_machines_go() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let files = [
+            "remote-7-12.json",
+            "remote-7-13.json.unreadable",
+            "remote-70-12.json",
+            "local-7.json",
+        ];
+        for file in files {
+            std::fs::write(folder.path().join(file), "{}").expect("a file");
+        }
+        forget_machine_in(folder.path(), MachineId::Remote(7)).expect("deleted");
+        let left = files.map(|file| folder.path().join(file).exists());
+        assert_eq!(left, [false, false, true, true]);
     }
 }

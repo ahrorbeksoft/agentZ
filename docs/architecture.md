@@ -657,7 +657,7 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 | `shared-skills/<name>/` | app | Shared's skills (Settings › Skills on Shared), given to each machine that uses shared settings |
 | `shared-skills/<name>/` | server | A browser's Shared skills, on the first machine it paired with |
 | `viewed.json` | app | Completions this client has displayed |
-| `unsent-messages/<machine>-<thread id>.json` | app | A thread's messages that didn't get through yet (in a browser, in the page's storage), deleted with the machine |
+| `unsent-messages/<machine>-<thread id>.json` | app | A thread's messages that didn't get through yet (in a browser, in the page's storage), deleted as the user removes the machine |
 | `<name>.unreadable` | both | A file that couldn't be read, as it was before it was written over |
 | `machine-tokens.json` | app | Device tokens machines issued this app (over SSH, by pairing or as the same Tailscale user), with their certificates' fingerprints, by machine id |
 | `account-session.json` | app | Who's signed in to an agentZ account, with the session's token and the vault's key |
@@ -691,10 +691,11 @@ connects (`SessionSnapshot::unreadable_files`, until `UnreadableFilesSeen`). Whi
 server couldn't be read its sign-in is kept, a new account never gets the number of one whose
 folder is still there, an account whose Network exit couldn't be read has one that isn't
 reachable until it's chosen again, never Direct, and settings that weren't read whole don't go
-to the agentZ account over its own (`VaultPayload::as_base_of_unread`), nor is what's kept of a
-machine they lost deleted. The machines' tokens are read at each use, so a file that can't even
-be opened is an error there and stays where it is (`projects::try_load_state`). Files that hold
-a single switch just fall back. A transcript is set aside at once, and its thread says so in a
+to the agentZ account over its own (`VaultPayload::as_base_of_unread`). A machine they lost
+wasn't removed: that start deletes nothing kept of it, and no later one the messages that never
+got through to it. The machines' tokens are read at each use, so a file that can't even be
+opened is an error there and stays where it is (`projects::try_load_state`). Files that hold a
+single switch just fall back. A transcript is set aside at once, and its thread says so in a
 notice; an entry that can't be read keeps its place, since turns and times are kept by it. A
 `state.json` that can't be read stops the server from starting, since a store without some
 thread would take it for deleted and remove its files.
@@ -3711,9 +3712,9 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   in with Remember me, or not signed in, where the browser keeps its pairings as before).
   Delete local data deletes the database. A machine removed from the settings takes its copy,
   which of its threads were seen, the messages that never got through to it and the token that
-  lets this device in with it (`machines/removed.rs`), also at the next start, for a save that
-  was on its way; switched off, it keeps them. The copy names the machine by its server's id,
-  and one of another machine, whose number is used again, isn't drawn.
+  lets this device in with it (`machines/removed.rs`), the first two also at the next start,
+  for a save that was on its way; switched off, it keeps them. The copy names the machine by
+  its server's id, and one of another machine, whose number is used again, isn't drawn.
 - **Steer** (`server/queue_requests.rs`, `AgentThread::steer_message`, `claude_steering.rs`,
   picked in `design/thread/`): a queued message has Steer beside Send Now (`SteerQueuedMessage`), and
   Enter in the focused, empty composer steers the next one. An agent on ACP v2
