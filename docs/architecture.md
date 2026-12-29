@@ -2383,7 +2383,8 @@ touch device), the shell shows its own chrome and the thread view its compact la
   thread list; a pushed thread gets a 52 px header: Back, the title over its status, agent,
   project and, with several, machine, or "Subthread of …", the changes, and the ⋯. The slim
   attention banner (`render_mobile_attention_banner`) shows under it while another thread waits:
-  that thread's title, what it needs and how many more wait, a tap opening it. It gives way to a
+  that thread's title, what it needs and how many more wait, a tap opening it, and from one that
+  waits too the next, so tapping on goes through them all. It gives way to a
   layer, to typing and to a low page. Everything else the desktop's header does is in the
   thread's sheet.
 - **Thread view** (`agent_view/phone.rs` — the size and style helpers — `phone_composer.rs`,

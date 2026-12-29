@@ -3565,6 +3565,10 @@ impl Interactivity {
                 if !hitbox.should_handle_scroll(window) {
                     return;
                 }
+                // A mouse wheel turns only one way, so it scrolls what goes only the other way
+                // too. A finger goes where it means to.
+                let keeps_axis =
+                    restrict_scroll_to_axis || event.source == crate::ScrollSource::Touch;
                 if phase == DispatchPhase::Capture {
                     if let Some(axis) = window.unlatched_scroll_axis() {
                         let offset = clamp(*scroll_offset.borrow());
@@ -3574,7 +3578,7 @@ impl Interactivity {
                             offset,
                             scroll_max,
                             overflow,
-                            restrict_scroll_to_axis,
+                            keeps_axis,
                         ) {
                             window.offer_scroll(&scroll_offset, reach);
                         }
@@ -3599,18 +3603,14 @@ impl Interactivity {
 
                     let mut delta_x = match overflow.x {
                         Overflow::Scroll if !delta.x.is_zero() => delta.x,
-                        Overflow::Scroll
-                            if !restrict_scroll_to_axis && overflow.y != Overflow::Scroll =>
-                        {
+                        Overflow::Scroll if !keeps_axis && overflow.y != Overflow::Scroll => {
                             delta.y
                         }
                         _ => Pixels::ZERO,
                     };
                     let mut delta_y = match overflow.y {
                         Overflow::Scroll if !delta.y.is_zero() => delta.y,
-                        Overflow::Scroll
-                            if !restrict_scroll_to_axis && overflow.x != Overflow::Scroll =>
-                        {
+                        Overflow::Scroll if !keeps_axis && overflow.x != Overflow::Scroll => {
                             delta.x
                         }
                         _ => Pixels::ZERO,
@@ -7090,6 +7090,20 @@ mod tests {
 
         // Where nothing scrolls up and down, the code block turns the scroll sideways.
         scroll(point(px(25.), px(120.)), -10., cx);
+        assert_eq!(offsets(), (px(-140.), px(0.), px(-10.)));
+
+        // A wheel turns only that way, but a finger that moves up and down means to.
+        let finger = ScrollEvent {
+            position: point(px(25.), px(120.)),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-10.))),
+            touch_phase: TouchPhase::Started,
+            source: crate::ScrollSource::Touch,
+            ..Default::default()
+        };
+        cx.update_window(window, |_, window, cx| {
+            window.dispatch_event(finger.to_platform_input(), cx);
+        })
+        .unwrap();
         assert_eq!(offsets(), (px(-140.), px(0.), px(-10.)));
     }
 

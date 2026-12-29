@@ -208,6 +208,26 @@ fn descriptive_options_stack_full_width(cx: &mut TestAppContext) {
     }
 }
 
+/// With its machine offline the request stays, and the page says why no answer goes.
+#[gpui::test]
+fn an_offline_request_says_so(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    phone_size(cx);
+    pending_approval(&view, plain_options(), cx);
+    assert!(cx.debug_bounds("offline-bar").is_none());
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    client.update(cx, |client, cx| {
+        client.set_status_for_test(
+            crate::server_client::MachineStatus::Reconnecting("connection refused".into()),
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    let dock = cx.debug_bounds("phone-dock").expect("the request");
+    let bar = cx.debug_bounds("offline-bar").expect("why it can't go");
+    assert!(dock.bottom() <= bar.top());
+}
+
 /// Claude Agent's two questions, one single-select and one multi-select, as
 /// `tests/elicitations.rs` writes them.
 fn questions_elicitation(tool_call_id: &str) -> agentz_protocol::thread::Elicitation {

@@ -157,6 +157,46 @@ fn the_attention_banner_waits_under_the_header(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("mobile-attention-banner").is_none());
 }
 
+/// The banner of one that waits leads to the next, so going on through them reaches each.
+#[gpui::test]
+fn the_attention_banner_goes_through_all_that_wait(cx: &mut TestAppContext) {
+    let key = init_shell(cx, true);
+    cx.update(|cx| {
+        let store = Machines::local(cx).read(cx).projects().clone();
+        store.update(cx, |store, cx| {
+            let mut snapshot = store.snapshot();
+            for id in [12, 13] {
+                snapshot.threads.push(
+                    serde_json::from_value(serde_json::json!({
+                        "id": id, "project_id": 1, "title": "One more"
+                    }))
+                    .expect("test thread"),
+                );
+                snapshot.blocked_threads.push(ThreadId(id));
+            }
+            store.set_snapshot(snapshot, cx);
+        });
+    });
+    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
+    cx.simulate_window_resize(cx.window_handle(), size(px(390.), px(660.)));
+    cx.run_until_parked();
+    shell.update_in(cx, |shell, window, cx| shell.open_thread(key, window, cx));
+    cx.run_until_parked();
+    let mut opened = Vec::new();
+    for _ in 0..4 {
+        let banner = cx
+            .debug_bounds("mobile-attention-banner")
+            .expect("others wait");
+        cx.simulate_click(banner.center(), Modifiers::none());
+        cx.run_until_parked();
+        opened.extend(shell.read_with(cx, |shell, _| shell.active_thread.map(|key| key.thread.0)));
+    }
+    assert_eq!(opened[0], opened[3], "round again: {opened:?}");
+    opened.truncate(3);
+    opened.sort_unstable();
+    assert_eq!(opened, [11, 12, 13]);
+}
+
 /// A terminal is headed by the CLI running in it, or as a terminal, never as an agent.
 #[gpui::test]
 fn a_terminals_header_names_what_runs_in_it(cx: &mut TestAppContext) {

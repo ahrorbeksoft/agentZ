@@ -103,6 +103,10 @@ impl AgentView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        // A phone held sideways has a margin for it, where it's too thin for a finger.
+        if self.is_phone() {
+            return None;
+        }
         let turns = self.user_turns(cx);
         let count = turns.len();
         if count < TURN_RAIL_MIN_TURNS {

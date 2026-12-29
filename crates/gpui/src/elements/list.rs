@@ -2200,7 +2200,7 @@ mod test {
             let state = ListState::new(10, alignment, px(2000.));
             let renders = Rc::new(Cell::new(0));
             let (_, cx) = cx.add_window_view({
-                let (state, renders) = (state.clone(), renders.clone());
+                let (state, renders) = (state, renders.clone());
                 |_, _| TestView(state, renders)
             });
             cx.simulate_resize(size(px(100.), px(100.)));
