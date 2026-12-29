@@ -2,7 +2,8 @@
 // Provisions a single-level `<short>.1lc.uz` CNAME backed by a remotely managed Cloudflare
 // Tunnel pointing to `http://127.0.0.1:<port>` on the host running `agentz-server`
 // (relay_cloudflare.ts). Regular HTTP/WebSocket traffic flows directly from clients to
-// Cloudflare Edge -> `cloudflared` -> `agentz-server`; this Worker is never in the data path.
+// Cloudflare Edge -> `cloudflared` -> `agentz-server`; this Worker is never in the way of it.
+// Only connected apps' calls pass through it (apps_mcp.ts), read by nobody and kept nowhere.
 //
 // Two kinds of caller (relay_access.ts): a signed-in device (its session), which links a
 // machine and asks for short-lived access credentials to the account's machines, and a linked
@@ -214,12 +215,25 @@ async function ensureTunnel(
   };
 }
 
+/**
+ * Notes what the machine takes of connected apps, as it says it with each ensure and
+ * heartbeat: its version of `/app/call`, 0 with its switch off, nothing from an older server.
+ */
+async function noteApps(env: Env, machineId: string, body: unknown): Promise<void> {
+  const said = (body as { apps?: unknown } | null)?.apps;
+  const apps = typeof said === "number" && Number.isInteger(said) && said >= 0 ? said : null;
+  await env.DB.prepare("UPDATE relay_tunnels SET apps = ?1 WHERE machine_id = ?2 AND apps IS NOT ?1")
+    .bind(apps, machineId)
+    .run();
+}
+
 /** Notes a heartbeat, and moves the tunnel to the port the machine listens on now. */
 async function heartbeat(env: Env, existing: RelayTunnelRow, request: Request): Promise<Response | null> {
   if (!existing.tunnel_id) {
     return errorResponse(410, "Tunnel was reclaimed while offline.", { reclaimed: true });
   }
   const body = await readJson<{ port?: unknown; name?: unknown }>(request);
+  await noteApps(env, existing.machine_id, body);
   const port = body?.port !== undefined ? validatePort(body.port) : existing.origin_port;
   if (body?.port !== undefined && !port) {
     return errorResponse(400, "Invalid local port.");
@@ -369,6 +383,7 @@ export async function handleRelayApi(
 
     const tunnel = await ensureTunnel(env, cfg, session.user_id, machineId, name, port, existing);
     if (tunnel instanceof Response) return tunnel;
+    await noteApps(env, machineId, body);
     // Each link replaces the machine's credential: only the server that linked holds it.
     const machineToken = await newMachineToken();
     await env.DB.prepare("UPDATE relay_tunnels SET machine_token_hash = ? WHERE machine_id = ?")
@@ -447,6 +462,7 @@ export async function handleMachineRelayApi(
       existing
     );
     if (tunnel instanceof Response) return tunnel;
+    await noteApps(env, machine.machine_id, body);
     return jsonResponse({ ...tunnel, ...keys });
   }
 

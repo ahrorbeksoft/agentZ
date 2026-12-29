@@ -55,10 +55,13 @@ export function connectedAppsOn(env: Env): boolean {
   return Boolean(env.CONNECTED_APPS?.trim());
 }
 
-/** A request's body, or null when it's larger than `limit`. */
-export async function bodyWithin(request: Request, limit: number): Promise<string | null> {
-  if (!request.body) return "";
-  const reader = request.body.getReader();
+/** The body of a request or an answer, or null when it's larger than `limit`. */
+export async function bodyWithin(
+  message: { body: ReadableStream<Uint8Array> | null },
+  limit: number
+): Promise<string | null> {
+  if (!message.body) return "";
+  const reader = message.body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
   for (;;) {

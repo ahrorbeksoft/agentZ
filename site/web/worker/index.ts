@@ -3,6 +3,7 @@
 // against Cloudflare D1. All synced settings, machines, and device tokens arrive as opaque
 // AES-256-GCM ciphertext; this Worker never sees plaintext passwords or vault contents.
 
+import { handleMcp } from "./apps_mcp.ts";
 import { deleteExpiredApps, endUsersApps, handleAppsApi, wellKnown } from "./apps_oauth.ts";
 import {
   deleteAllUserRelayTunnels,
@@ -926,6 +927,9 @@ export default {
     const url = new URL(request.url);
     if (url.pathname.startsWith("/api/")) {
       return handleApi(request, env);
+    }
+    if (url.pathname === "/mcp") {
+      return handleMcp(request, env);
     }
     if (url.pathname.startsWith("/.well-known/")) {
       return wellKnown(request, env);
