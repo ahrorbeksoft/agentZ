@@ -178,6 +178,39 @@ fn escape_in_the_composer_closes_find_first(cx: &mut TestAppContext) {
     assert!(composer_is_focused(&view, cx));
 }
 
+/// The words of an ended command's line are kept while find is open, and read again once the
+/// call changes.
+#[gpui::test]
+fn find_follows_a_call_that_changes(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let show = |command: &str, cx: &mut VisualTestContext| {
+        let entries = vec![
+            Entry::UserMessage("Go on".into()),
+            work(command, acp::ToolKind::Execute, None),
+            Entry::AgentMessage("Done.".into()),
+        ];
+        thread.update(cx, |thread, cx| thread.set_entries_for_test(entries, cx));
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+    };
+    show("npm test checkout", cx);
+    focus_composer(&view, cx);
+    cx.simulate_keystrokes(crate::platform_keys("cmd-f", "ctrl-f"));
+    cx.simulate_input("checkout");
+    cx.run_until_parked();
+    assert_eq!(find_state(&view, cx).map(|(count, _)| count), Some(1));
+    let kept = view.read_with(cx, |view, _| {
+        view.find
+            .as_ref()
+            .map(|find| find.call_lines.borrow().len())
+    });
+    assert_eq!(kept, Some(1));
+
+    show("npm test cart", cx);
+    assert_eq!(find_state(&view, cx).map(|(count, _)| count), Some(0));
+}
+
 /// t3code's: going to a match far up scrolls it into view, opening the turn's work group
 /// it's folded in, and one in the plan section opens it.
 #[gpui::test]
@@ -321,4 +354,183 @@ fn find_lands_on_the_message_go_to_chose(cx: &mut TestAppContext) {
     cx.executor().advance_clock(RESCAN_DELAY);
     cx.run_until_parked();
     assert_eq!(find_state(&view, cx), Some((5, Some(2))));
+}
+
+/// A match in the folded part of a message another agent sent opens the message, which scrolls
+/// to it inside its own box.
+#[gpui::test]
+fn find_opens_a_folded_message_at_its_match(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    cx.simulate_resize(gpui::size(px(1200.), px(800.)));
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let task = (0..80)
+        .map(|index| match index {
+            70 => "Mind the coupon.".to_string(),
+            _ => format!("Step {index} of the task."),
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![
+                Entry::UserMessage(task),
+                Entry::AgentMessage("The coupon is kept.".into()),
+            ],
+            cx,
+        );
+        thread.update_state_for_test(
+            |state| state.prompts_from_agents = vec![(0, projects::ThreadCreator::Command)],
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("folded-message-0").is_some());
+    assert!(cx.debug_bounds("folded-message-body-0").is_none());
+
+    focus_composer(&view, cx);
+    cx.simulate_keystrokes(crate::platform_keys("cmd-f", "ctrl-f"));
+    cx.simulate_input("coupon");
+    cx.run_until_parked();
+    assert_eq!(find_state(&view, cx), Some((2, Some(0))));
+    assert_eq!(active_target(&view, cx), Some(FindTarget::Markdown((0, 0))));
+    let body = cx
+        .debug_bounds("folded-message-body-0")
+        .expect("the message is open");
+    let conversation = cx
+        .debug_bounds("agent-conversation")
+        .expect("the conversation");
+    let scroll = view.read_with(cx, |view, _| {
+        view.found_message_scrolls
+            .get(&0)
+            .map(|scroll| (scroll.offset().y, scroll.max_offset().y))
+    });
+    let (offset, max_offset) = scroll.expect("the message scrolls by itself");
+    // The match is seven eighths down the text.
+    assert!(max_offset > px(500.), "{max_offset:?}");
+    assert!(-offset > max_offset * 0.7, "{offset:?} of {max_offset:?}");
+    assert!(body.bottom() > conversation.top() + MATCH_TOP_OFFSET);
+}
+
+/// Opening find at the end of a conversation keeps its last lines in view over the composer,
+/// and then the conversation stays put as the agent writes. Further up, nothing moves.
+#[gpui::test]
+fn find_opens_without_hiding_the_last_lines(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    cx.simulate_resize(gpui::size(px(1200.), px(700.)));
+    view.update(cx, |view, cx| view.fill_for_test(60, cx));
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |view, _| view.list_state.is_following_tail()));
+
+    focus_composer(&view, cx);
+    let find = crate::platform_keys("cmd-f", "ctrl-f");
+    cx.simulate_keystrokes(find);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("thread-find").is_some());
+    let conversation = cx
+        .debug_bounds("agent-conversation")
+        .expect("the conversation");
+    let last = cx
+        .debug_bounds("conversation-row-60")
+        .expect("the last message");
+    assert!(
+        last.bottom() <= conversation.bottom() + px(1.),
+        "{last:?} under {conversation:?}"
+    );
+    assert!(cx.debug_bounds("scroll-to-end").is_none());
+
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.push_entry_for_test(Entry::AgentMessage("More.".into()), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.debug_bounds("conversation-row-60"), Some(last));
+
+    cx.simulate_keystrokes("escape");
+    view.update(cx, |view, cx| view.scroll_to_for_test(20, cx));
+    cx.run_until_parked();
+    let top = view.read_with(cx, |view, _| view.scroll_top_for_test());
+    cx.simulate_keystrokes(find);
+    cx.run_until_parked();
+    assert_eq!(
+        view.read_with(cx, |view, _| view.scroll_top_for_test()),
+        top
+    );
+}
+
+/// How long one pass of find takes over a thread of 3,000 finished commands and reads, which
+/// each letter of the query waits for. Prints it; run it by itself in a release build with
+/// `--ignored --nocapture`.
+#[gpui::test]
+#[ignore = "a measurement"]
+fn measures_a_pass_over_a_long_thread(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let mut entries = Vec::new();
+    for turn in 0..100 {
+        entries.push(Entry::UserMessage(format!(
+            "Fix part {turn} of the checkout"
+        )));
+        for call in 0..30 {
+            let (kind, title, input) = if call % 2 == 0 {
+                (
+                    acp::ToolKind::Execute,
+                    format!("cargo test part_{turn}_{call}"),
+                    serde_json::json!({
+                        "command": format!("cargo test part_{turn}_{call} -- --nocapture"),
+                        "description": format!("Run the tests of part {turn}"),
+                    }),
+                )
+            } else {
+                (
+                    acp::ToolKind::Read,
+                    format!("Read src/part_{turn}/file_{call}.rs"),
+                    serde_json::json!({
+                        "file_path": format!("/tmp/demo/src/part_{turn}/file_{call}.rs"),
+                        "limit": 200,
+                    }),
+                )
+            };
+            entries.push(Entry::ToolCall(ToolCall {
+                raw_input: Some(format!("```json\n{input:#}\n```")),
+                ..ToolCall::new(
+                    acp::ToolCallId::new(format!("call-{turn}-{call}")),
+                    title,
+                    kind,
+                    acp::ToolCallStatus::Completed,
+                )
+            }));
+        }
+        entries.push(Entry::AgentMessage(format!(
+            "Part {turn} of the **checkout** is fixed. See `src/part_{turn}`."
+        )));
+    }
+    thread.update(cx, |thread, cx| thread.set_entries_for_test(entries, cx));
+    cx.run_until_parked();
+    focus_composer(&view, cx);
+    cx.simulate_keystrokes(crate::platform_keys("cmd-f", "ctrl-f"));
+    for query in ["checkout", "nothing has this"] {
+        view.update(cx, |view, cx| {
+            if let Some(find) = &view.find {
+                find.input.update(cx, |input, cx| input.set_text(query, cx));
+            }
+        });
+        cx.run_until_parked();
+        let mut passes: Vec<Duration> = (0..20)
+            .map(|_| {
+                view.update(cx, |view, cx| {
+                    let started = web_time::Instant::now();
+                    view.search_thread(cx);
+                    started.elapsed()
+                })
+            })
+            .collect();
+        cx.run_until_parked();
+        passes.sort();
+        let found = find_state(&view, cx);
+        println!(
+            "{query:?}: median {:?}, slowest {:?}, found {found:?}",
+            passes[passes.len() / 2],
+            passes[passes.len() - 1],
+        );
+    }
 }

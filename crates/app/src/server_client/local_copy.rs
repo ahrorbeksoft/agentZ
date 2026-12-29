@@ -25,9 +25,7 @@ use std::time::Duration;
 use agentz_protocol::thread::{ElidedBody, ThreadView, TurnOutline};
 use agentz_protocol::{ConnectionId, ProjectsRevision, SessionSnapshot};
 use anyhow::{Context as _, Result};
-#[cfg(not(target_family = "wasm"))]
-use gpui::AppContext as _;
-use gpui::{App, AsyncApp, Context, Task, WeakEntity};
+use gpui::{App, AppContext as _, AsyncApp, Context, Task, WeakEntity};
 use serde::{Deserialize, Serialize};
 use util::ResultExt as _;
 
@@ -191,10 +189,10 @@ fn path(machine: MachineId) -> std::path::PathBuf {
 }
 
 #[cfg(not(target_family = "wasm"))]
-async fn read(machine: MachineId, cx: &mut AsyncApp) -> Result<Option<String>> {
+async fn read(machine: MachineId, cx: &mut AsyncApp) -> Result<Option<MachineCopy>> {
     cx.background_spawn(async move {
         crate::storage::read(&path(machine))?
-            .map(String::from_utf8)
+            .map(|json| serde_json::from_slice(&json))
             .transpose()
             .context("reading a machine's copy")
     })
@@ -202,8 +200,14 @@ async fn read(machine: MachineId, cx: &mut AsyncApp) -> Result<Option<String>> {
 }
 
 #[cfg(target_family = "wasm")]
-async fn read(machine: MachineId, _: &mut AsyncApp) -> Result<Option<String>> {
-    indexed_db::read(&machine.slug()).await
+async fn read(machine: MachineId, cx: &mut AsyncApp) -> Result<Option<MachineCopy>> {
+    let Some(json) = indexed_db::read(&machine.slug()).await? else {
+        return Ok(None);
+    };
+    cx.background_spawn(
+        async move { serde_json::from_str(&json).context("reading a machine's copy") },
+    )
+    .await
 }
 
 #[cfg(all(not(target_family = "wasm"), not(test)))]
@@ -330,17 +334,7 @@ impl ServerClient {
         if !keeps_on_disk(machine) {
             return;
         }
-        let copy = match read(machine, cx).await {
-            Ok(Some(json)) => serde_json::from_str::<MachineCopy>(&json)
-                .context("reading a machine's copy")
-                .log_err(),
-            Ok(None) => None,
-            Err(error) => {
-                log::error!("{error:#}");
-                None
-            }
-        };
-        let Some(copy) = copy else {
+        let Some(copy) = read(machine, cx).await.log_err().flatten() else {
             return;
         };
         if !copy.is_of(machine_id.as_deref()) {
@@ -469,6 +463,21 @@ impl ServerClient {
                 }
             }
         }));
+    }
+
+    /// Writes what waits to be written at once, as a page goes to the background: a phone may
+    /// end it there, and its next start draws from the copy.
+    #[cfg_attr(not(any(test, target_family = "wasm")), allow(dead_code))]
+    pub(crate) fn write_local_copy_now(&mut self, cx: &mut Context<Self>) {
+        if self.local_copy.save.take().is_none() || !keeps_on_disk(self.machine) {
+            return;
+        }
+        self.take_in_threads(cx);
+        self.take_in_session(cx);
+        let machine = self.machine;
+        let copy = self.local_copy.copy.clone();
+        cx.spawn(async move |_, cx| write(machine, copy, cx).await.log_err())
+            .detach();
     }
 
     /// Takes the open threads that changed into the copy, as they are now. Kept in memory for
@@ -757,6 +766,18 @@ mod tests {
         cx.executor().advance_clock(SAVE_AFTER * 2);
         cx.run_until_parked();
         assert_eq!(written().len(), 5, "as they end");
+
+        // A page going to the background doesn't wait, and has nothing to write twice.
+        client.update(cx, |client, cx| {
+            client.local_copy_changed(cx);
+            client.write_local_copy_now(cx);
+            client.write_local_copy_now(cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(written().len(), 6, "written at once");
+        cx.executor().advance_clock(SAVE_AFTER * 2);
+        cx.run_until_parked();
+        assert_eq!(written().len(), 6, "and not again");
     }
 
     /// A session resumed has only the threads that changed. It's kept once the app's copy

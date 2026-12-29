@@ -7,12 +7,12 @@ use agentz_protocol::title_generation::{
     TitleGeneration, TitleProvider, TitleProviderInfo, effort_label,
 };
 use gpui::{AnyElement, App, Context, Window};
-use ui::{ContextMenu, ContextMenuEntry, DropdownMenu, IconPosition, Switch, prelude::*};
+use ui::{Switch, prelude::*};
 
+use super::cli_rows::{ChooseCli, CliRows, render_cli_rows};
 use super::header::PageHeader;
 use super::rows::{render_row_with_note, render_section_with_note};
 use super::{SettingsPage, sharing};
-use crate::settings_page::rows::SettingsSelect as _;
 use crate::shared_settings::SharedSection;
 
 impl SettingsPage {
@@ -22,18 +22,7 @@ impl SettingsPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> PageHeader {
-        PageHeader::new("Thread titles").actions(self.machines.read(cx).has_remotes().then(|| {
-            self.render_scope_picker(
-                "titles-machine",
-                self.titles_view(cx),
-                |this, scope, cx| {
-                    this.titles_scope = scope;
-                    cx.notify();
-                },
-                window,
-                cx,
-            )
-        }))
+        self.behavior_header("Thread titles", "titles-machine", window, cx)
     }
 
     /// Shared's way of titling threads, or a machine's: on one machine, with "Use shared
@@ -45,7 +34,7 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let store = self.app_settings.clone();
-        let machine = match self.titles_view(cx) {
+        let machine = match self.behavior_view(cx) {
             sharing::MachineScope::Shared => {
                 let settings = self
                     .shared_settings(cx)
@@ -53,7 +42,7 @@ impl SettingsPage {
                     .clone()
                     .unwrap_or_default();
                 let providers = self.shared_title_providers(cx);
-                let choose: ChooseTitles = Rc::new(move |settings, cx| {
+                let choose: ChooseCli = Rc::new(move |settings, cx| {
                     store.update(cx, |store, cx| {
                         store.update(|app| app.shared.title_generation = Some(settings), cx)
                     })
@@ -74,10 +63,10 @@ impl SettingsPage {
         let Some(client) = self.machines.read(cx).client(machine, cx) else {
             return Vec::new();
         };
-        let has_remotes = self.machines.read(cx).has_remotes();
+        let has_multiple = self.has_multiple_machines(cx);
         let follows = !self.sets_own(machine, SharedSection::ThreadTitles, cx);
         let mut rows = Vec::new();
-        if has_remotes {
+        if has_multiple {
             let shared = self
                 .shared_settings(cx)
                 .title_generation
@@ -91,10 +80,10 @@ impl SettingsPage {
                 cx,
             ));
         }
-        if !has_remotes || !follows {
+        if !has_multiple || !follows {
             let state = client.read(cx).title_generation().clone();
             let writes_shared = follows;
-            let choose: ChooseTitles = Rc::new(move |settings, cx| {
+            let choose: ChooseCli = Rc::new(move |settings, cx| {
                 client.update(cx, |client, cx| {
                     client.choose_title_generation(settings.clone(), cx)
                 });
@@ -175,10 +164,7 @@ impl SettingsPage {
         self.render_set_on(
             row.id(),
             entries,
-            |this, machine, cx| {
-                this.titles_scope = sharing::MachineScope::Machine(machine);
-                cx.notify();
-            },
+            |this, machine, cx| this.show_scope(sharing::MachineScope::Machine(machine), cx),
             cx,
         )
     }
@@ -190,7 +176,7 @@ impl SettingsPage {
         &self,
         settings: &TitleGeneration,
         providers: &[TitleProviderInfo],
-        choose: ChooseTitles,
+        choose: ChooseCli,
         on_shared: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -226,166 +212,31 @@ impl SettingsPage {
             return rows;
         }
 
-        let info = providers
-            .iter()
-            .find(|info| info.provider == settings.provider);
-        let provider_description: SharedString = match info {
-            None if providers.is_empty() => "Looking for the CLIs installed…".into(),
-            Some(info) if !info.installed => format!(
-                "{} isn't installed on {}, so threads keep their first message as their title.",
-                settings.provider.program().unwrap_or("Its CLI"),
-                if on_shared {
-                    "any machine"
+        rows.extend(render_cli_rows(
+            &settings,
+            providers,
+            choose,
+            CliRows {
+                ids: ["title-provider", "title-model", "title-effort"],
+                descriptions: [
+                    "The CLI that writes the titles.",
+                    "The model the CLI writes titles with.",
+                    "How much the model thinks before it writes a title.",
+                ],
+                missing: if on_shared {
+                    "any machine, so threads keep their first message as their title"
                 } else {
-                    "this machine"
-                }
-            )
-            .into(),
-            _ => "The CLI that writes the titles.".into(),
-        };
-        let menu = ContextMenu::build(window, cx, {
-            let settings = settings.clone();
-            let providers = providers.to_vec();
-            let choose = choose.clone();
-            move |mut menu, _, _| {
-                for provider in TitleProvider::ALL {
-                    let installed = providers
-                        .iter()
-                        .any(|info| info.provider == provider && info.installed);
-                    let label = if installed || providers.is_empty() {
-                        provider.label().to_string()
-                    } else {
-                        format!("{} (not installed)", provider.label())
-                    };
-                    let chosen = TitleGeneration {
-                        enabled: true,
-                        provider: provider.clone(),
-                        model: None,
-                        effort: None,
-                    };
-                    let choose = choose.clone();
-                    menu = menu.item(
-                        ContextMenuEntry::new(label)
-                            .toggleable(IconPosition::End, settings.provider == provider)
-                            .handler(move |_, cx| choose(chosen.clone(), cx)),
-                    );
-                }
-                menu
-            }
-        });
-        rows.push(render_row_with_note(
-            "Provider",
-            self.titles_set_on(TitleRow::Provider, &settings, on_shared, cx),
-            provider_description,
-            div()
-                .debug_selector(|| "title-provider".into())
-                .child(
-                    DropdownMenu::new("title-provider", settings.provider.label(), menu)
-                        .settings_select(),
-                )
-                .into_any_element(),
+                    "this machine, so threads keep their first message as their title"
+                },
+                notes: [TitleRow::Provider, TitleRow::Model, TitleRow::Effort]
+                    .map(|row| self.titles_set_on(row, &settings, on_shared, cx)),
+            },
+            window,
             cx,
         ));
-
-        let models = info.map(|info| info.models.clone()).unwrap_or_default();
-        let model = models.iter().find(|model| model.id == settings.model());
-        let model_label: SharedString = model
-            .map(|model| model.name.clone())
-            .unwrap_or_else(|| settings.model().to_string())
-            .into();
-        let menu = ContextMenu::build(window, cx, {
-            let settings = settings.clone();
-            let models = models.clone();
-            let choose = choose.clone();
-            move |mut menu, _, _| {
-                for model in &models {
-                    let effort = settings
-                        .effort()
-                        .filter(|effort| model.efforts.iter().any(|offered| offered == effort))
-                        .filter(|effort| Some(*effort) != settings.provider.default_effort())
-                        .map(str::to_string);
-                    let chosen = TitleGeneration {
-                        model: (model.id != settings.provider.default_model())
-                            .then(|| model.id.clone()),
-                        effort,
-                        ..settings.clone()
-                    };
-                    let choose = choose.clone();
-                    menu = menu.toggleable_entry(
-                        model.name.clone(),
-                        model.id == settings.model(),
-                        IconPosition::End,
-                        None,
-                        move |_, cx| choose(chosen.clone(), cx),
-                    );
-                }
-                menu
-            }
-        });
-        rows.push(render_row_with_note(
-            "Model",
-            self.titles_set_on(TitleRow::Model, &settings, on_shared, cx),
-            "The model the CLI writes titles with.",
-            div()
-                .debug_selector(|| "title-model".into())
-                .child(
-                    DropdownMenu::new("title-model", model_label, menu)
-                        .settings_select()
-                        .disabled(models.is_empty()),
-                )
-                .into_any_element(),
-            cx,
-        ));
-
-        let efforts = model.map(|model| model.efforts.clone()).unwrap_or_default();
-        if !efforts.is_empty() {
-            let current = settings
-                .effort()
-                .filter(|effort| efforts.iter().any(|offered| offered == effort))
-                .unwrap_or(&efforts[0])
-                .to_string();
-            let menu = ContextMenu::build(window, cx, {
-                let settings = settings.clone();
-                let current = current.clone();
-                move |mut menu, _, _| {
-                    for effort in &efforts {
-                        let chosen = TitleGeneration {
-                            effort: (Some(effort.as_str()) != settings.provider.default_effort())
-                                .then(|| effort.clone()),
-                            ..settings.clone()
-                        };
-                        let choose = choose.clone();
-                        menu = menu.toggleable_entry(
-                            effort_label(effort),
-                            *effort == current,
-                            IconPosition::End,
-                            None,
-                            move |_, cx| choose(chosen.clone(), cx),
-                        );
-                    }
-                    menu
-                }
-            });
-            rows.push(render_row_with_note(
-                "Reasoning effort",
-                self.titles_set_on(TitleRow::Effort, &settings, on_shared, cx),
-                "How much the model thinks before it writes a title.",
-                div()
-                    .debug_selector(|| "title-effort".into())
-                    .child(
-                        DropdownMenu::new("title-effort", effort_label(&current), menu)
-                            .settings_select(),
-                    )
-                    .into_any_element(),
-                cx,
-            ));
-        }
         rows
     }
 }
-
-/// What a thread titles row changes.
-type ChooseTitles = Rc<dyn Fn(TitleGeneration, &mut App)>;
 
 /// A Thread titles row, for its "Set on" note.
 #[derive(Clone, Copy, PartialEq)]

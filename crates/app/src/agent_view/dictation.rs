@@ -485,6 +485,8 @@ impl AgentView {
             DictationPhase::Error { code, message } => {
                 let action = match code.action() {
                     ErrorAction::Retry if !can_retry => ErrorAction::RecordAgain,
+                    // The mic itself records again; this hears what it had.
+                    ErrorAction::RecordAgain if can_retry => ErrorAction::Retry,
                     action => action,
                 };
                 let actions = match action {

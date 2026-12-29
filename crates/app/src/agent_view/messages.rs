@@ -1,15 +1,12 @@
 //! The rows of messages: the user's and the agent's, folded task messages, compactions and
 //! mode switches, and copying a message or restoring it into the composer.
 
-use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::PromptPart;
 use agentz_protocol::artifacts::ArtifactKind;
 use agentz_protocol::attachments::AttachmentId;
-use agentz_protocol::thread::{Compaction, Entry, ModeSwitch, without_handoff};
-use gpui::{
-    AnyElement, App, Bounds, ClipboardItem, Context, FollowMode, Hsla, Window, canvas, size,
-};
-use markdown::{MarkdownFont, MarkdownStyle};
+use agentz_protocol::thread::{Entry, ModeSwitch, without_handoff};
+use gpui::{AnyElement, App, ClipboardItem, Context, Hsla, Window};
+use markdown::MarkdownStyle;
 use projects::{ThreadCreator, ThreadId};
 use text_input::{ChipPreview, CopiedChip};
 use ui::{CopyButton, Tooltip, prelude::*};
@@ -28,9 +25,15 @@ use crate::animated_height::animated_height;
 use crate::times::format_moment;
 
 use super::AgentView;
+use super::divider_line::{bare_divider_line, divider_words};
 use super::rendered_markdown::{chat_style, reply_style};
-use super::tool_call::tool_output_style;
 use super::work_groups::is_work;
+
+/// The part of the column a message of the user's own takes at most, and on a phone, with the
+/// space at each side in it.
+const BUBBLE_SHARE: f32 = 0.8;
+const PHONE_BUBBLE_SHARE: f32 = 0.84;
+const PHONE_BUBBLE_PADDING: Pixels = px(13.);
 
 impl AgentView {
     /// Whether the message is a subthread's first, the task its parent sent.
@@ -167,6 +170,9 @@ impl AgentView {
                             .pb_3()
                             .max_h(px(384.))
                             .overflow_y_scroll()
+                            .when_some(self.found_message_scrolls.get(&index), |body, scroll| {
+                                body.track_scroll(scroll)
+                            })
                             .child(text),
                     )
                 }),
@@ -183,8 +189,8 @@ impl AgentView {
             .map(|bubble| {
                 if self.is_phone() {
                     bubble
-                        .max_w(relative(0.84))
-                        .px(px(13.))
+                        .max_w(relative(PHONE_BUBBLE_SHARE))
+                        .px(PHONE_BUBBLE_PADDING)
                         .py(px(9.))
                         .rounded_tl(px(16.))
                         .rounded_tr(px(16.))
@@ -193,7 +199,7 @@ impl AgentView {
                         .text_size(self.message_text_size())
                 } else {
                     bubble
-                        .max_w(relative(0.8))
+                        .max_w(relative(BUBBLE_SHARE))
                         .px_3()
                         .py_2()
                         .rounded_xl()
@@ -201,6 +207,31 @@ impl AgentView {
                 }
             })
             .child(text)
+    }
+
+    /// The bubble of a message of the user's own, cut if it's long.
+    pub(super) fn own_bubble(
+        &self,
+        index: usize,
+        text: Div,
+        style: MarkdownStyle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let (share, padding) = self.bubble_sizes(window);
+        let text = self.render_own_message(index, text, style, share, padding * 2., window, cx);
+        self.user_bubble(index, div().child(text), cx)
+    }
+
+    /// The part of the column [`Self::user_bubble`] takes at most, and the space at each side
+    /// in it.
+    fn bubble_sizes(&self, window: &Window) -> (f32, Pixels) {
+        if self.is_phone() {
+            (PHONE_BUBBLE_SHARE, PHONE_BUBBLE_PADDING)
+        } else {
+            // `px_3`.
+            (BUBBLE_SHARE, rems(0.75).to_pixels(window.rem_size()))
+        }
     }
 
     pub(super) fn render_entry(
@@ -226,11 +257,17 @@ impl AgentView {
                     .sent_time(index)
                     .map(|time| format_moment(time, crate::clock::now()));
                 let group = SharedString::from(format!("user-message-{index}"));
-                let text = div().children(self.markdown((index, 0), style, cx));
+                let text =
+                    div().children(self.markdown((index, 0), style.clone(), cx).map(|text| {
+                        match self.found_message_scrolls.get(&index) {
+                            Some(scroll) => text.scroll_handle(scroll.clone()),
+                            None => text,
+                        }
+                    }));
                 let bubble = match sender {
                     Some(sender) => self.render_folded_bubble(index, sender, text, cx),
                     None => self
-                        .user_bubble(index, text, cx)
+                        .own_bubble(index, text, style, window, cx)
                         .children(self.message_long_press(index, cx))
                         .into_any_element(),
                 };
@@ -401,192 +438,13 @@ impl AgentView {
         }
     }
 
-    /// Zed's compaction entry, where its first update came: a divider around a button, which
-    /// opens what the agent kept, or why it failed, in place.
-    fn render_compaction(
-        &self,
-        index: usize,
-        compaction: &Compaction,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let is_compacting = compaction.status == acp::CompactionStatus::InProgress;
-        let has_details = !compaction.summary.is_empty() || compaction.error.is_some();
-        let is_expanded = self.expanded_compactions.contains(&index);
-        // t3code's words for the compaction the agent starts by itself while idle.
-        let label = match compaction.status {
-            acp::CompactionStatus::InProgress if compaction.idle => {
-                "Compacting before the cache expires…"
-            }
-            acp::CompactionStatus::Completed if compaction.idle => {
-                "Auto-compacted before cache expiry"
-            }
-            acp::CompactionStatus::InProgress => "Compacting Context…",
-            acp::CompactionStatus::Completed => "Context Compacted",
-            acp::CompactionStatus::Failed => "Compaction Failed",
-            acp::CompactionStatus::Cancelled => "Compaction Canceled",
-            _ => "Context Compaction",
-        };
-        let header = h_flex()
-            .gap_1()
-            .w_full()
-            .child(ui::Divider::horizontal())
-            .child(
-                div().flex_none().child(
-                    Button::new(("context-compaction", index), label)
-                        .label_size(LabelSize::Small)
-                        .loading(is_compacting)
-                        .disabled(!has_details)
-                        .start_icon(
-                            Icon::new(IconName::Compact)
-                                .size(IconSize::XSmall)
-                                .color(Color::Muted),
-                        )
-                        .when(has_details, |this| {
-                            this.end_icon(fold_arrow(is_expanded)).on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    this.toggle_compaction(index, cx);
-                                },
-                            ))
-                        }),
-                ),
-            )
-            .child(ui::Divider::horizontal());
-        let border = Self::tool_card_border_color(cx);
-        let reveal = (is_expanded && self.revealed_compaction.get() == Some(index)).then(|| {
-            let revealed = self.revealed_compaction.clone();
-            let view_height = self.conversation_height;
-            let list_state = self.list_state.clone();
-            let followed_tail = self.revealed_compaction_followed_tail.clone();
-            let is_last_row = self.entry_row(index) + 1 == self.rows.len() - 1;
-            let markdowns = [(index, 1), (index, 2)]
-                .into_iter()
-                .filter_map(|key| self.markdowns.get(&key).cloned())
-                .collect::<Vec<_>>();
-            canvas(
-                move |bounds, window, cx| {
-                    // The row's height isn't final until its markdown is parsing no longer.
-                    let parsed = markdowns.iter().all(|markdown| {
-                        let markdown = markdown.read(cx);
-                        !markdown.options().defer_parsing && !markdown.is_parsing()
-                    });
-                    if !parsed {
-                        return;
-                    }
-                    if revealed.take().is_some() {
-                        let height = bounds.size.height.min(view_height);
-                        window.request_autoscroll(Bounds::new(
-                            bounds.origin,
-                            size(bounds.size.width, height),
-                        ));
-                        if bounds.size.height <= view_height && is_last_row && followed_tail.get() {
-                            window.defer(cx, move |_, _| {
-                                list_state.set_follow_mode(FollowMode::Tail);
-                            });
-                        }
-                    }
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .size_full()
-        });
-        div()
-            .debug_selector(move || format!("compaction-{index}"))
-            .relative()
-            .px_5()
-            .w_full()
-            .children(reveal)
-            .child(
-                v_flex()
-                    .pt_1p5()
-                    .mb_1p5()
-                    .gap_1p5()
-                    .border_1()
-                    .border_color(gpui::transparent_black())
-                    .rounded_sm()
-                    .child(header)
-                    .when(is_expanded && has_details, |this| {
-                        let mut error_style =
-                            MarkdownStyle::themed(MarkdownFont::Agent, window, cx);
-                        error_style.base_text_style.color = Color::Error.color(cx);
-                        this.border_color(border)
-                            .bg(cx.theme().colors().editor_background.opacity(0.2))
-                            .when(!compaction.summary.is_empty(), |this| {
-                                this.child(
-                                    v_flex()
-                                        .id(("compaction-summary", index))
-                                        .p_2()
-                                        .gap_2()
-                                        .text_ui(cx)
-                                        .children(self.markdown(
-                                            (index, 1),
-                                            tool_output_style(false, window, cx),
-                                            cx,
-                                        )),
-                                )
-                            })
-                            .when(compaction.error.is_some(), |this| {
-                                this.child(
-                                    div()
-                                        .id(("compaction-error", index))
-                                        .p_2()
-                                        .children(self.markdown((index, 2), error_style, cx)),
-                                )
-                            })
-                            .child(
-                                h_flex()
-                                    .debug_selector(move || {
-                                        format!("compaction-summary-collapse-{index}")
-                                    })
-                                    .border_t_1()
-                                    .border_color(border)
-                                    .child(
-                                        IconButton::new(
-                                            ("compaction-summary-collapse", index),
-                                            IconName::ChevronUp,
-                                        )
-                                        .full_width()
-                                        .tooltip(Tooltip::text("Collapse Summary"))
-                                        .on_click(
-                                            cx.listener(move |this, _, _, cx| {
-                                                this.toggle_compaction(index, cx);
-                                            }),
-                                        ),
-                                    ),
-                            )
-                    }),
-            )
-            .into_any_element()
-    }
-
-    fn toggle_message(&mut self, index: usize, cx: &mut Context<Self>) {
+    pub(super) fn toggle_message(&mut self, index: usize, cx: &mut Context<Self>) {
         self.hold_scroll_for_toggle();
         let closing = self.expanded_messages.remove(&index);
         if !closing {
             self.expanded_messages.insert(index);
         }
         self.note_toggle(message_motion_key(index), closing, Some(index), cx);
-        self.remeasure_entry(index);
-        cx.notify();
-    }
-
-    fn toggle_compaction(&mut self, index: usize, cx: &mut Context<Self>) {
-        let followed_tail = self.list_state.is_following_tail();
-        self.hold_scroll_for_toggle();
-        if !self.expanded_compactions.remove(&index) {
-            self.expanded_compactions.insert(index);
-            self.revealed_compaction.set(Some(index));
-            self.revealed_compaction_followed_tail.set(followed_tail);
-            for key in [(index, 1), (index, 2)] {
-                if let Some(markdown) = self.markdowns.get(&key) {
-                    markdown.update(cx, |markdown, cx| markdown.ensure_parsed(cx));
-                }
-            }
-        } else if self.revealed_compaction.get() == Some(index) {
-            self.revealed_compaction.set(None);
-            self.revealed_compaction_followed_tail.set(false);
-        }
         self.remeasure_entry(index);
         cx.notify();
     }
@@ -630,31 +488,42 @@ impl AgentView {
 
     /// Puts a message in the composer, its mentions as chips.
     pub(super) fn restore_prompt(&mut self, prompt: &[PromptPart], cx: &mut Context<Self>) {
+        self.restore_parts(prompt, cx);
+    }
+
+    /// [`Self::restore_prompt`], with where each part starts in the composer.
+    pub(super) fn restore_parts(
+        &mut self,
+        prompt: &[PromptPart],
+        cx: &mut Context<Self>,
+    ) -> Vec<usize> {
         self.composer
             .update(cx, |composer, cx| composer.set_text("", cx));
         self.mentions.clear();
         self.uploads.clear();
         self.marked_chips.clear();
         let mut after_chip = false;
+        let mut starts = Vec::with_capacity(prompt.len());
         for part in prompt {
+            let start = self.composer.read(cx).text().len();
             if let PromptPart::Text(text) = part {
                 // A chip brings the space after it, which the text after it starts with.
-                let text = if after_chip {
-                    text.strip_prefix(' ').unwrap_or(text)
-                } else {
-                    text
-                };
+                let brought = after_chip.then(|| text.strip_prefix(' ')).flatten();
+                starts.push(start - usize::from(brought.is_some()));
+                let text = brought.unwrap_or(text);
                 self.composer
                     .update(cx, |composer, cx| composer.insert(text, cx));
                 after_chip = false;
                 continue;
             }
+            starts.push(start);
             let Some((label, icon, preview, mention)) = self.mention_chip(part, cx) else {
                 continue;
             };
             self.insert_mention(None, &label, icon, preview, mention, cx);
             after_chip = true;
         }
+        starts
     }
 
     /// A prompt part's chip, its label, icon and preview, and what it mentions. Text isn't one.
@@ -771,33 +640,20 @@ impl AgentView {
 /// The line under an approved plan's row marking the change of mode it made: "Plan →
 /// Default".
 pub(super) fn render_mode_switch(index: usize, switch: &ModeSwitch, cx: &App) -> AnyElement {
-    let colors = cx.theme().colors();
-    let rule = || div().flex_1().h_px().bg(colors.border);
-    h_flex()
+    let words = divider_words(
+        IconName::ArrowRightLeft,
+        format!("{} → {}", switch.from, switch.to),
+    );
+    // It's inside its tool call's row, which has the column's own space at its sides.
+    bare_divider_line(words, cx)
         .debug_selector(move || format!("tool-call-mode-switch-{index}"))
         .h(px(26.))
         .my_1()
-        .gap(px(10.))
-        .text_size(rems_from_px(12_f32))
-        .text_color(colors.text_placeholder)
-        .child(rule())
-        .child(
-            h_flex()
-                .flex_none()
-                .gap(px(5.))
-                .child(
-                    Icon::new(IconName::ArrowRightLeft)
-                        .size(IconSize::XSmall)
-                        .color(Color::Custom(colors.text_placeholder)),
-                )
-                .child(format!("{} → {}", switch.from, switch.to)),
-        )
-        .child(rule())
         .into_any_element()
 }
 
 /// Names a folded message opening or closing ([`AgentView::note_toggle`]).
-fn message_motion_key(index: usize) -> SharedString {
+pub(super) fn message_motion_key(index: usize) -> SharedString {
     format!("message-{index}").into()
 }
 

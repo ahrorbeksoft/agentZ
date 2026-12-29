@@ -114,6 +114,29 @@ fn a_key_names_itself_and_goes_once(cx: &mut TestAppContext) {
     assert_eq!(text(|dialog| dialog.value.clone(), &mut opened), "");
 }
 
+/// Tab goes from the value over its Show button to its name, and Shift-Tab back, so a name
+/// typed after it never joins the secret.
+#[gpui::test]
+fn tab_goes_between_the_value_and_its_name(cx: &mut TestAppContext) {
+    let mut opened = open(&[], Ok(PathBuf::from(FILE)), cx);
+    opened.cx.update(|window, cx| {
+        let dialog = opened.dialog.clone().into();
+        window.replace_root(cx, |_, _| crate::form_fields::ScopeForTest(dialog));
+    });
+    opened.cx.run_until_parked();
+    opened.cx.simulate_input("hunter2");
+    opened.cx.simulate_keystrokes("tab");
+    opened.cx.simulate_input("lost");
+    opened.cx.simulate_keystrokes("tab");
+    opened.cx.simulate_input("NAME");
+    assert_eq!(text(|dialog| dialog.value.clone(), &mut opened), "hunter2");
+    assert_eq!(text(|dialog| dialog.name.clone(), &mut opened), "NAME");
+    opened.cx.simulate_keystrokes("shift-tab shift-tab");
+    opened.cx.simulate_input("!");
+    assert_eq!(text(|dialog| dialog.value.clone(), &mut opened), "hunter2!");
+    assert_eq!(text(|dialog| dialog.name.clone(), &mut opened), "NAME");
+}
+
 /// A name the user typed stays as the value changes; one already in the message, or one
 /// that isn't a variable's name, says so and can't be added.
 #[gpui::test]

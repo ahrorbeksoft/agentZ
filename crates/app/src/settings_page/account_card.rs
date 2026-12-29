@@ -25,6 +25,7 @@ use super::accounts_tab::{account_details, logged_in_title};
 use super::agent_panel::AccountState;
 use super::rows::{on_page, render_row};
 use super::{ACCOUNT_RENAME_KEY_CONTEXT, AVATAR_SIZE, MENU_AVATAR_SIZE, SettingsPage};
+use crate::agent_login::{PARTS_GAP, login_line};
 use crate::controls::{
     ACCOUNT_COLORS, ActionButton, ActionStyle, account_badge, account_color, avatar, color_hex,
 };
@@ -32,6 +33,22 @@ use crate::machines::MachineId;
 use crate::settings_page::rows::SettingsSelect as _;
 use crate::times::format_ago;
 use crate::usage_limits::{render_extra_usage, render_limit_resets};
+
+/// Where a card's rows start: 16 px in, past its avatar (`AVATAR_SIZE`, 32) and 12 more.
+pub(super) const CARD_INDENT: Pixels = px(60.);
+
+/// A row of the card's settings: what it is, and its control.
+pub(super) fn card_row(title: AnyElement, control: AnyElement) -> AnyElement {
+    h_flex()
+        .pl(CARD_INDENT)
+        .pr_4()
+        .py(px(4.))
+        .gap_6()
+        .justify_between()
+        .child(div().flex_1().min_w_0().child(title))
+        .child(div().flex_none().child(control))
+        .into_any_element()
+}
 
 impl SettingsPage {
     /// An account as today's Account card shows the agent's login: its avatar in its color,
@@ -66,7 +83,12 @@ impl SettingsPage {
             .auth_status()
             .filter(|status| status.is_logged_in())
             .cloned();
-        let auth_error = connection.auth_error().cloned();
+        // Once a way to log in is picked, its step says how it goes, and why it failed.
+        let login_step = session.login.read(cx).step_line(cx);
+        let auth_error = connection
+            .auth_error()
+            .filter(|_| login_step.is_none())
+            .cloned();
         let failure = match connection.status() {
             ConnectionStatus::Failed(error) => Some(error.clone()),
             _ => None,
@@ -129,8 +151,9 @@ impl SettingsPage {
             && read.is_none()
             && login_method.is_none();
         if let Some(id) = account.filter(|_| is_new) {
-            let subtitle = match (failure.clone(), auth_error) {
-                (Some(error), _) | (None, Some(error)) => (error, Color::Error),
+            let subtitle = match (failure.clone().or(auth_error), login_step) {
+                (Some(error), _) => (error, Color::Error),
+                (None, Some(step)) => (step, Color::Muted),
                 (None, None) if state == AccountState::Connecting => {
                     (format!("Starting {agent_name}…").into(), Color::Muted)
                 }
@@ -230,6 +253,7 @@ impl SettingsPage {
             )),
             AccountState::LoggedOut => match auth_error {
                 Some(error) => Some((error, Color::Error)),
+                None if login_step.is_some() => login_step.map(|step| (step, Color::Muted)),
                 None => name
                     .is_some()
                     .then(|| ("Not logged in".into(), Color::Warning)),
@@ -419,15 +443,9 @@ impl SettingsPage {
         });
         let enabled_row = account.map(|id| self.render_enabled(id, paused, cx));
         // Continuing at the reset needs the reset, from the account's limits.
-        let at_limit = support.reads_usage.then(|| {
-            self.render_at_limit(
-                account,
-                choices.at_limit,
-                "When a limit is reached".to_string(),
-                window,
-                cx,
-            )
-        });
+        let at_limit = support
+            .reads_usage
+            .then(|| self.render_at_limit(account, choices.at_limit, window, cx));
 
         card.child(
             h_flex()
@@ -469,7 +487,7 @@ impl SettingsPage {
                 // Under the name, past the avatar.
                 card.child(
                     v_flex()
-                        .pl(px(16.) + AVATAR_SIZE + px(12.))
+                        .pl(CARD_INDENT)
                         .pr_4()
                         .pb(px(14.))
                         .gap_3()
@@ -515,7 +533,7 @@ impl SettingsPage {
     }
 
     /// A new account's "Copy settings from": the other accounts, the default one first, then
-    /// Nothing. In Add Account's dialog, it's under the login methods, in the dialog's margins.
+    /// Nothing. In Add Account's dialog, it's under the ways to log in.
     pub(super) fn render_copy_settings(
         &self,
         account: AccountId,
@@ -587,21 +605,12 @@ impl SettingsPage {
                 }),
             )
         });
-        let what = if support.copies_settings_files {
-            format!(
-                "Its defaults, environment variables and {agent_name}'s own settings, but not \
-                 its login."
-            )
+        // Short, since it stands beside the menu in a narrow dialog.
+        let description = if support.copies_settings_files {
+            format!("Its defaults, variables and {agent_name}'s own settings, not its login.")
         } else {
             "Its defaults and environment variables.".to_string()
         };
-        let mut description = what;
-        if accounts.shared.is_some() {
-            description.push_str(
-                " Where it uses shared settings, this account does too, as it does with Nothing.",
-            );
-        }
-        description.push_str(" Defaults this account doesn't offer are dropped.");
         let control = div()
             .debug_selector(move || format!("copy-settings-{account}"))
             .child(
@@ -621,22 +630,18 @@ impl SettingsPage {
                 .child(render_row("Copy settings from", description, control, cx))
                 .into_any_element(),
             CardPlace::Dialog => h_flex()
-                .mt_2()
-                .pt_2p5()
+                .id("copy-settings-row")
+                .pt(PARTS_GAP)
                 .gap_4()
                 .border_t_1()
                 .border_color(border)
+                .tooltip(Tooltip::text(description))
                 .child(
                     v_flex()
                         .flex_1()
                         .min_w_0()
-                        .gap_px()
-                        .child(Label::new("Copy settings from").size(LabelSize::Small))
-                        .child(
-                            Label::new(description)
-                                .size(LabelSize::XSmall)
-                                .color(Color::Muted),
-                        ),
+                        .child(Label::new("Copy settings from"))
+                        .child(login_line("Its settings, but not its login")),
                 )
                 .child(div().flex_none().child(control))
                 .into_any_element(),
@@ -840,14 +845,10 @@ fn build_account_menu(
     }
     if let Some((machine, folder)) = menu.folder.clone() {
         context_menu = context_menu.item(
-            ContextMenuEntry::new(match cx.platform_info().os {
-                gpui::OperatingSystem::Mac => "Show in Finder",
-                gpui::OperatingSystem::Windows => "Show in File Explorer",
-                _ => "Show in File Manager",
-            })
-            .icon(IconName::Folder)
-            .icon_color(Color::Muted)
-            .handler(move |_, cx| crate::machine_files::reveal(machine, &folder, cx)),
+            ContextMenuEntry::new(crate::machine_files::reveal_label(cx))
+                .icon(IconName::Folder)
+                .icon_color(Color::Muted)
+                .handler(move |_, cx| crate::machine_files::reveal(machine, &folder, cx)),
         );
     }
     if menu.can_log_out || account.is_some() {

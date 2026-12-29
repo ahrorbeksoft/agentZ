@@ -9,9 +9,9 @@ use agentz_protocol::diff::DiffScope;
 use agentz_protocol::{Request, Response};
 use base64::Engine as _;
 use gpui::{Modifiers, TestAppContext, VisualTestContext, point, size};
-use projects::ThreadId;
 
 use super::full_place::tests::open_five;
+use super::panel_tests::support::{key, open_tab, thread_has_focus};
 use super::panel_tests::{open, open_beside, open_shell, set_panel};
 use super::terminal_tests::{list, terminal};
 use super::*;
@@ -20,20 +20,8 @@ use crate::{ToggleDiff, ToggleSidePanel};
 
 const PAY: &str = "/tmp/demo/src/pay.ts";
 
-fn key(thread: u64) -> ThreadKey {
-    ThreadKey {
-        machine: MachineId::Local,
-        thread: ThreadId(thread),
-    }
-}
-
 fn file(path: &str) -> PanelTab {
     PanelTab::file(MachineId::Local, std::path::Path::new(path))
-}
-
-fn open_tab(shell: &Entity<Shell>, tab: PanelTab, cx: &mut VisualTestContext) {
-    shell.update_in(cx, |shell, window, cx| shell.open_in_panel(tab, window, cx));
-    cx.run_until_parked();
 }
 
 /// Every file reads as 200 lines.
@@ -70,17 +58,6 @@ fn close_tab(selector: &'static str, cx: &mut VisualTestContext) {
     cx.simulate_click(close, Modifiers::none());
     cx.run_until_parked();
     assert!(cx.debug_bounds(selector).is_none(), "{selector} closed");
-}
-
-fn thread_has_focus(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> bool {
-    shell.update_in(cx, |shell, window, cx| {
-        let view = &shell
-            .open_threads
-            .get(&shell.active_thread.expect("a thread"))
-            .expect("its view")
-            .view;
-        view.focus_handle(cx).is_focused(window)
-    })
 }
 
 /// A file stays at its line while the panel is hidden, and while another thread is open.

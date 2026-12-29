@@ -8,9 +8,9 @@ use super::SettingsPage;
 use super::defaults::reset_app_setting;
 use super::rows::{render_row, render_row_with_reset};
 use crate::app_settings::{PanelWidths, ThreadPanelStyle};
-use crate::controls::ActionButton;
 use crate::panel_layouts::PanelLayouts;
 use crate::settings_page::rows::SettingsSelect as _;
+use crate::settings_page::rows::row_button;
 
 impl SettingsPage {
     pub(super) fn render_thread_panel_style_row(
@@ -39,8 +39,7 @@ impl SettingsPage {
         });
         render_row_with_reset(
             "Thread panel",
-            "Docked at the thread's right, or a card over the conversation's top right. The \
-             header's details button shows and hides it either way.",
+            "Fixed at the right of the thread, or a card over it. The button in the thread's header shows and hides it.",
             div()
                 .debug_selector(|| "thread-panel-style".to_string())
                 .child(
@@ -79,8 +78,7 @@ impl SettingsPage {
         });
         render_row_with_reset(
             "Panel widths",
-            "Whose widths the thread panel and Changes keep when you drag their edges: each \
-             thread its own, or one each for every thread. Both are kept on this device.",
+            "Each thread keeps its own widths, or all threads share one. Kept on this device.",
             div()
                 .debug_selector(|| "panel-widths".to_string())
                 .child(DropdownMenu::new("panel-widths", current.label(), menu).settings_select())
@@ -94,12 +92,11 @@ impl SettingsPage {
     pub(super) fn render_reset_layout_row(&self, cx: &mut Context<Self>) -> AnyElement {
         render_row(
             "Reset layout",
-            "Puts the sidebar, the thread panel and the side panel back to their default sizes, \
-             for every thread.",
+            "Puts all panels back to their normal sizes, in every thread.",
             div()
                 .debug_selector(|| "reset-layout".to_string())
                 .child(
-                    ActionButton::new("reset-layout", "Reset Layout")
+                    row_button("reset-layout", "Reset Layout")
                         .on_click(|_, _, cx| PanelLayouts::reset_sizes(cx)),
                 )
                 .into_any_element(),

@@ -254,6 +254,10 @@ fn pasting_a_copied_message_brings_its_images_along(cx: &mut TestAppContext) {
     ];
 
     // An agent that takes no images gets the text.
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_status_for_test(ConnectionStatus::Ready, cx)
+    });
     view.update(cx, |view, cx| view.paste_into_composer(&copied, false, cx));
     assert_eq!(chips(cx), 0);
     assert_eq!(
@@ -532,6 +536,108 @@ fn copying_from_the_composer_keeps_its_images(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("secondary-v");
     cx.run_until_parked();
     assert_eq!(prompt(cx), written);
+}
+
+/// A screenshot pasted while the agent starts, which hasn't said whether it takes images, is
+/// an image; for one that then takes none, it goes to its machine as a file.
+#[gpui::test]
+fn a_pasted_screenshot_is_never_dropped(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    client.update(cx, |client, _| {
+        client.answer_for_test(|request| match request {
+            Request::AddAttachment { .. } => Some(Response::Attachment(image_id())),
+            Request::UploadFile { name, .. } => {
+                Some(Response::UploadedFile(format!("/tmp/{name}").into()))
+            }
+            _ => None,
+        })
+    });
+    let screenshot = gpui::ClipboardItem::new_image(&gpui::Image::from_bytes(
+        gpui::ImageFormat::Png,
+        b"not really a png".to_vec(),
+    ));
+    let paste = |cx: &mut VisualTestContext| {
+        view.update(cx, |view, cx| {
+            view.composer
+                .update(cx, |composer, cx| composer.set_text("", cx));
+            view.paste_into_composer(&screenshot, false, cx)
+        });
+        cx.run_until_parked();
+        view.read_with(cx, |view, cx| view.composer_prompt(cx))
+    };
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let set_status = |status: ConnectionStatus, cx: &mut VisualTestContext| {
+        thread.update(cx, |thread, cx| thread.set_status_for_test(status, cx))
+    };
+
+    set_status(ConnectionStatus::Connecting, cx);
+    assert_eq!(
+        paste(cx),
+        [PromptPart::Image(image_id()), PromptPart::Text(" ".into())]
+    );
+    set_status(ConnectionStatus::Ready, cx);
+    assert_eq!(
+        paste(cx),
+        [
+            PromptPart::Path("/tmp/pasted-image.png".into()),
+            PromptPart::Text(" ".into())
+        ]
+    );
+}
+
+/// An image file is read off the main thread, its chip there at once, in the order dropped;
+/// one too large is refused by its size, before any of it is read.
+#[gpui::test]
+fn dropped_images_are_read_in_the_background(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let png = {
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD
+            .decode(TINY_PNG)
+            .expect("a PNG")
+    };
+    let shot = folder.path().join("shot.png");
+    std::fs::write(&shot, png).expect("written");
+    let huge = folder.path().join("huge.png");
+    // Takes no room on disk.
+    std::fs::File::create(&huge)
+        .and_then(|file| file.set_len(5 * 1024 * 1024 * 1024))
+        .expect("a sparse file");
+
+    let (view, cx) = open(2, false, cx);
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    serve_images(&client, cx);
+    accept_images(&view, cx);
+    view.update(cx, |view, cx| {
+        view.mention_path(shot, cx);
+        view.mention_path("/tmp/demo/README.md".into(), cx);
+        assert_eq!(view.composer.read(cx).plain_text(), "@Image @README.md ");
+        assert_eq!(view.uploads.len(), 1);
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |view, cx| {
+        assert_eq!(
+            view.composer_prompt(cx),
+            [
+                PromptPart::Image(image_id()),
+                PromptPart::Text(" ".into()),
+                PromptPart::Path("/tmp/demo/README.md".into()),
+                PromptPart::Text(" ".into()),
+            ]
+        );
+        let chip = &view.composer.read(cx).chips()[0];
+        assert!(matches!(chip.preview, text_input::ChipPreview::Image(_)));
+    });
+
+    view.update(cx, |view, cx| view.mention_path(huge, cx));
+    view.read_with(cx, |view, cx| {
+        assert_eq!(view.composer.read(cx).chips().len(), 2);
+        assert_eq!(
+            view.attachment_error.as_deref(),
+            Some("The image is larger than 32 MB.")
+        );
+    });
 }
 
 /// Add Image takes a picture agents don't as a file, as Files does, rather than nothing. A

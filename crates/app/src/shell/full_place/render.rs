@@ -11,8 +11,8 @@ use super::super::panel_sizes::MIN_CONVERSATION_BESIDE_PANEL;
 use super::super::{Shell, ThreadView};
 use super::{KEY_CONTEXT, Shown};
 use crate::agent_view::header::{
-    MAX_THREAD_CRUMB_WIDTH, MIN_THREAD_CRUMB_WIDTH, fits_project_name, render_crumb_slash,
-    render_home_crumb, render_thread_crumb,
+    MAX_THREAD_CRUMB_WIDTH, MIN_HEADER_TITLE_WIDTH, MIN_THREAD_CRUMB_WIDTH, fits_project_name,
+    render_crumb_slash, render_home_crumb, render_thread_crumb,
 };
 use crate::agent_view::{TOOLBAR_HEIGHT, render_resize_edge};
 use crate::back_line::render_back_line;
@@ -373,7 +373,7 @@ impl Shell {
                 h_flex()
                     .debug_selector(|| "full-place-name".into())
                     .flex_1()
-                    .min_w(px(48.))
+                    .min_w(MIN_HEADER_TITLE_WIDTH)
                     .px_1()
                     .gap_1p5()
                     .child(icon)

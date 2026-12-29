@@ -4,6 +4,7 @@
 use std::borrow::Cow;
 use std::time::Duration;
 
+use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::terminal::TerminalKey;
 use agentz_protocol::thread::{Entry, FileDiff, TurnOutcome, trim_message_text, without_handoff};
 use collections::HashSet;
@@ -13,6 +14,7 @@ use ui::prelude::*;
 use util::ResultExt as _;
 
 use crate::attachment_image::{MessagePiece, message_pieces};
+use crate::elicitation_card::asks_own_questions;
 use crate::terminal_element::TerminalMode;
 use crate::terminal_entity::Terminal;
 use crate::terminal_view::TerminalView;
@@ -20,12 +22,21 @@ use crate::tool_calls::{Block, ToolCallKind};
 
 use super::rendered_markdown::{as_code_block, as_streaming_code_block};
 use super::tool_call::is_plan;
-use super::{AgentView, MarkdownKey, PendingMarkdownAppend, RAW_INPUT_PART, timeline};
+use super::{AgentView, MarkdownKey, PendingMarkdownAppend, timeline};
 
 /// The most lines of a command's terminal a tool call shows.
 const TOOL_TERMINAL_MAX_LINES: usize = 16;
 /// How long streaming chunks collect before markdown copies and reparses their growing text.
 pub(super) const MARKDOWN_APPEND_DELAY: Duration = Duration::from_millis(80);
+
+/// Who wrote a conversation's text, which decides how it's read: what the user typed keeps its
+/// punctuation, and only an agent writes formulas.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum WrittenBy {
+    User,
+    Agent,
+    Tool,
+}
 
 impl AgentView {
     /// Keeps a markdown entity per message so streamed text is appended instead of reparsed.
@@ -42,6 +53,12 @@ impl AgentView {
                 .retain(|index, _| *index < entry_count);
             self.markdown_keys_by_entry
                 .retain(|index, _| *index < entry_count);
+            // A message that takes a removed one's place starts as any does.
+            self.expanded_messages.retain(|index| *index < entry_count);
+            self.expanded_compactions
+                .retain(|index| *index < entry_count);
+            self.found_message_scrolls
+                .retain(|index, _| *index < entry_count);
             let live_calls: HashSet<_> = self
                 .thread
                 .read(cx)
@@ -54,6 +71,9 @@ impl AgentView {
                 .collect();
             self.tool_diff_stats.retain(|id, _| live_calls.contains(id));
             self.keep_described_calls(&live_calls);
+        }
+        if self.synced_revisions != revisions {
+            self.forget_referring_calls();
         }
         let mut changed = Vec::new();
         for (index, revision) in revisions.iter().enumerate() {
@@ -83,7 +103,7 @@ impl AgentView {
         self.synced_revisions = revisions;
         self.drop_stale_edit(cx);
         if !changed.is_empty() {
-            self.forget_described_call(None);
+            self.forget_referring_calls();
             self.sync_live_lines(cx);
         }
         self.lay_out_rows(&changed, cx);
@@ -196,7 +216,7 @@ impl AgentView {
             .iter()
             .map(|card| card.entry)
             .collect();
-        // A call a sign-in or secret card waits on keeps its own row, as an answered
+        // A call a sign-in, secret or question card waits on keeps its own row, as an answered
         // question's does.
         let waiting_calls: HashSet<&str> = thread
             .state
@@ -210,6 +230,16 @@ impl AgentView {
                     .iter()
                     .filter(|request| request.is_pending())
                     .filter_map(|request| request.tool_call_id.as_ref().map(|id| id.0.as_ref())),
+            )
+            // The agent's own questions: their call has no row of its words while the card asks,
+            // the running turn's live line included.
+            .chain(
+                thread
+                    .state
+                    .elicitations
+                    .iter()
+                    .filter(|elicitation| asks_own_questions(elicitation))
+                    .filter_map(|elicitation| elicitation.tool_call_id().map(|id| id.0.as_ref())),
             )
             .collect();
         let entries = thread.entries();
@@ -255,6 +285,20 @@ impl AgentView {
                     .secret_requests()
                     .iter()
                     .any(|request| request.is_pending())
+                // So does a form or a page to open, and a change to allow: the agent waits for
+                // the user.
+                && !thread.state.elicitations.iter().any(|elicitation| {
+                    !elicitation.opened
+                        && matches!(
+                            elicitation.request.scope(),
+                            acp::ElicitationScope::Session(_)
+                        )
+                })
+                && !thread
+                    .state
+                    .setup_cards
+                    .iter()
+                    .any(|card| card.outcome.is_none())
         } else {
             self.subthreads_at_work(cx).is_some()
         }
@@ -307,6 +351,12 @@ impl AgentView {
                     self.sync_markdown($key, $text, cx);
                 }};
             }
+            macro_rules! sync_written {
+                ($key:expr, $text:expr) => {{
+                    keys.push($key);
+                    self.sync_markdown_as($key, $text, WrittenBy::Agent, cx);
+                }};
+            }
             self.delegated_subthreads.remove(&index);
             match entry {
                 // An agent may replay a continued thread's first message with what it brought.
@@ -316,22 +366,23 @@ impl AgentView {
                     self.sync_markdown_as(
                         (index, 0),
                         trim_message_text(without_handoff(text)),
-                        true,
+                        WrittenBy::User,
                         cx,
                     );
                 }
                 Entry::AgentMessage(text) => {
+                    self.note_named_files(text, cx);
                     for (part, piece) in message_pieces(text).into_iter().enumerate() {
                         if let MessagePiece::Text(text) = piece {
-                            sync_markdown!((index, part), text);
+                            sync_written!((index, part), text);
                         }
                     }
                 }
                 Entry::AgentThought(text) => {
-                    sync_markdown!((index, 0), text);
+                    sync_written!((index, 0), text);
                 }
                 Entry::ToolCall(tool_call) => {
-                    self.forget_described_call(Some(&tool_call.id));
+                    self.forget_described_call(&tool_call.id);
                     // A diff whose text a window left out has its counts with it.
                     let elided_lines = self
                         .thread
@@ -375,10 +426,8 @@ impl AgentView {
                     let is_markdown =
                         is_plan(tool_call) || matches!(kind, ToolCallKind::Subagent(_));
                     // A command's output as printed, without each agent's wrapping.
-                    let is_command = matches!(
-                        tool_call.kind,
-                        agent_client_protocol::v1::schema::ToolKind::Execute
-                    ) && !is_markdown
+                    let is_command = matches!(tool_call.kind, acp::ToolKind::Execute)
+                        && !is_markdown
                         && !crate::tool_calls::is_mcp_command(tool_call)
                         && crate::tool_calls::commands::read_lines(tool_call).is_none();
                     let described = self.described_call(tool_call, cx);
@@ -396,7 +445,7 @@ impl AgentView {
                         }
                         let cleaned;
                         let text = if is_command {
-                            cleaned = crate::tool_calls::commands::output(text);
+                            cleaned = crate::tool_calls::commands::shown_output(text);
                             &cleaned
                         } else {
                             text
@@ -408,12 +457,13 @@ impl AgentView {
                         } else {
                             as_code_block(text)
                         };
-                        sync_markdown!((index, part + 1), &text);
+                        if is_plan(tool_call) {
+                            sync_written!((index, part + 1), &text);
+                        } else {
+                            sync_markdown!((index, part + 1), &text);
+                        }
                     }
                     self.sync_described_markdown(index, tool_call, cx);
-                    if let Some(raw_input) = &tool_call.raw_input {
-                        sync_markdown!((index, RAW_INPUT_PART), raw_input);
-                    }
                     for terminal_id in &tool_call.terminals {
                         if !self.tool_terminals.contains_key(terminal_id) {
                             let terminal = Terminal::shared(
@@ -442,7 +492,7 @@ impl AgentView {
                     }
                 }
                 Entry::Compaction(compaction) => {
-                    sync_markdown!((index, 1), &compaction.summary);
+                    sync_written!((index, 1), &compaction.summary);
                     if let Some(error) = &compaction.error {
                         sync_markdown!((index, 2), error);
                     }
@@ -489,21 +539,22 @@ impl AgentView {
     }
 
     pub(super) fn sync_markdown(&mut self, key: MarkdownKey, text: &str, cx: &mut Context<Self>) {
-        self.sync_markdown_as(key, text, false, cx);
+        self.sync_markdown_as(key, text, WrittenBy::Tool, cx);
     }
 
     pub(super) fn sync_markdown_as(
         &mut self,
         key: MarkdownKey,
         text: &str,
-        as_typed: bool,
+        written_by: WrittenBy,
         cx: &mut Context<Self>,
     ) {
-        if self
-            .markdowns
-            .get(&key)
-            .is_some_and(|markdown| markdown.read(cx).options().plain_punctuation != as_typed)
-        {
+        let plain_punctuation = written_by == WrittenBy::User;
+        let formulas = written_by == WrittenBy::Agent;
+        if self.markdowns.get(&key).is_some_and(|markdown| {
+            let options = markdown.read(cx).options();
+            options.plain_punctuation != plain_punctuation || options.formulas != formulas
+        }) {
             self.markdowns.remove(&key);
             self.markdown_subscriptions.remove(&key);
             self.pending_markdown_appends.remove(&key);
@@ -534,7 +585,8 @@ impl AgentView {
                         None,
                         None,
                         MarkdownOptions {
-                            plain_punctuation: as_typed,
+                            plain_punctuation,
+                            formulas,
                             render_mermaid_diagrams: true,
                             // Folded turns, collapsed tool output and rows outside the
                             // virtual list don't lay this out, so they don't parse.

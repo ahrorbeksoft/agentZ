@@ -7,7 +7,8 @@
 //! are the header's, which both tabs share.
 //!
 //! `filters.rs` has the toolbar's state, `external.rs` its switch for work outside agentZ,
-//! `body.rs` the page under the header, with `figures.rs`, `chart.rs` and `breakdown.rs` its
+//! `nothing_yet.rs` what stands in the page's place before there's been any usage, `body.rs`
+//! the page under the header, with `figures.rs`, `chart.rs` and `breakdown.rs` its
 //! parts, `details.rs` the dialog, and `format.rs` how figures are written.
 
 mod body;
@@ -18,6 +19,7 @@ mod external;
 mod figures;
 mod filters;
 mod format;
+mod nothing_yet;
 #[cfg(test)]
 mod tests;
 
@@ -32,6 +34,7 @@ use ui::{ToggleButtonSimple, Tooltip, prelude::*};
 use crate::agent_icons::agent_logo_or;
 use crate::app_settings::AppSettingsStore;
 use crate::controls::choice_switch;
+use crate::form_fields::{FocusNextField, FocusPreviousField};
 use crate::machines::{MachineId, Machines};
 use crate::quick_loading::ask_again_button;
 use crate::settings_page::{SETTINGS_CORNER_RADIUS, counts_as_installed, render_row_description};
@@ -50,10 +53,15 @@ pub enum StatsViewEvent {
     Close,
     /// Switch to the Limits tab (`UsageView`) in the same sheet.
     OpenUsage,
+    /// Close the sheet and start a thread.
+    NewThread,
 }
 
 pub struct StatsView {
     focus_handle: FocusHandle,
+    /// The buttons of the message shown before there's been any usage: New Thread, then
+    /// Include Work Outside agentZ.
+    button_focus: [FocusHandle; 2],
     body: StatsBody,
     _subscriptions: Vec<Subscription>,
 }
@@ -73,20 +81,24 @@ impl StatsView {
         let subscriptions = vec![
             cx.observe(&Machines::global(cx), |view, _, cx| {
                 view.body.machines_changed(&Self::filters(cx), cx);
+                view.ask_longest_range(cx);
                 cx.notify()
             }),
             cx.observe(&AppSettingsStore::global(cx), |view, _, cx| {
                 view.body.forget_merged();
                 view.body.sync(&Self::filters(cx), cx);
+                view.ask_longest_range(cx);
                 cx.notify()
             }),
             cx.observe(&body.store, |view, _, cx| {
                 view.body.forget_merged();
+                view.ask_longest_range(cx);
                 cx.notify()
             }),
         ];
         Self {
             focus_handle: cx.focus_handle(),
+            button_focus: [cx.focus_handle(), cx.focus_handle()],
             body,
             _subscriptions: subscriptions,
         }
@@ -241,7 +253,21 @@ impl Render for StatsView {
         let header = self.render_header(window, cx);
         let toolbar = self.render_toolbar(&filters, window, cx);
         let merged = self.body.merged(&filters, cx);
-        let body = self.body.render(&filters, &merged, toolbar, window, cx);
+        let body = if self.body.has_nothing_yet(&filters, cx) {
+            self.render_nothing_yet(&filters, toolbar, cx)
+        } else {
+            // The message went as usage came in, and with it what had the keys.
+            if self
+                .button_focus
+                .iter()
+                .any(|button| button.is_focused(window))
+            {
+                cx.defer_in(window, |this, window, cx| {
+                    window.focus(&this.focus_handle, cx)
+                });
+            }
+            self.body.render(&filters, &merged, toolbar, window, cx)
+        };
         let details = self
             .body
             .details
@@ -252,6 +278,12 @@ impl Render for StatsView {
             .key_context(sheet_header::KEY_CONTEXT)
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|_, _: &CloseSheet, _, cx| cx.emit(StatsViewEvent::Close)))
+            .on_action(cx.listener(|this, _: &FocusNextField, window, cx| {
+                this.focus_button(true, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &FocusPreviousField, window, cx| {
+                this.focus_button(false, window, cx)
+            }))
             .size_full()
             // A narrow window is all the sheet's, as Settings fills it.
             .when(!crate::responsive::is_phone(window), |sheet| {

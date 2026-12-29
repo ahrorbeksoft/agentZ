@@ -75,9 +75,15 @@ impl AgentView {
     }
 
     /// Exits Plan mode in one click (`design/model-picker-5`, topic 4 A), returning to the
-    /// last non-Plan mode, the account's default mode, or the best non-Plan mode offered.
+    /// mode the thread left for it, the account's default mode, or else an offered mode that
+    /// asks.
     pub(super) fn exit_plan_mode(&mut self, cx: &mut Context<Self>) {
         let default_mode_id = self.default_non_plan_mode(cx);
+        // This view may have been made since the thread entered Plan: the server knows then.
+        let mode_before_plan = self.last_non_plan_mode.clone().or_else(|| {
+            let thread = self.store.read(cx).thread(self.thread_id)?;
+            thread.mode_before_plan.clone()
+        });
         let thread = self.thread.read(cx);
         if let Some(option) = thread.config_options().iter().find(|option| {
             option.category == Some(acp::SessionConfigOptionCategory::Mode)
@@ -90,7 +96,7 @@ impl AgentView {
                 .collect();
             if let Some(target_id) = pick_non_plan_mode(
                 &choices,
-                self.last_non_plan_mode.as_deref(),
+                mode_before_plan.as_deref(),
                 default_mode_id.as_deref(),
             ) {
                 let config_id = option.id.clone();
@@ -111,7 +117,7 @@ impl AgentView {
                 .collect();
             if let Some(target_id) = pick_non_plan_mode(
                 &choices,
-                self.last_non_plan_mode.as_deref(),
+                mode_before_plan.as_deref(),
                 default_mode_id.as_deref(),
             ) {
                 self.thread.update(cx, |thread, cx| {
@@ -399,7 +405,8 @@ impl AgentView {
             .border_color(border)
             .cursor_pointer()
             .hover(move |style| style.bg(hover_bg))
-            .tooltip(Tooltip::text("Plan mode — click to exit (⇧Tab)"))
+            // Without a key: Shift-Tab goes on to the agent's next mode, not back as a click.
+            .tooltip(Tooltip::text("Exit Plan Mode"))
             .child(
                 Icon::new(IconName::ListTodo)
                     .size(IconSize::XSmall)
@@ -458,29 +465,37 @@ fn pick_non_plan_mode(
     if let Some(id) = default_mode.and_then(offered) {
         return Some(id);
     }
-    for preferred in ["yolo", "bypass", "default", "code", "auto"] {
-        if let Some((id, _)) = choices.iter().find(|(id, name)| {
-            !is_plan_mode(id, name) && id.to_ascii_lowercase().contains(preferred)
-        }) {
-            return Some(id.clone());
-        }
-    }
-    choices
+    // Nobody chose these, so none that stops asking.
+    let asking = || {
+        choices
+            .iter()
+            .filter(|(id, name)| !is_plan_mode(id, name) && !approves_everything(id))
+            .map(|(id, _)| id)
+    };
+    ["default", "code", "auto"]
         .iter()
-        .find(|(id, name)| !is_plan_mode(id, name))
-        .map(|(id, _)| id.clone())
+        .find_map(|preferred| asking().find(|id| id.to_ascii_lowercase().contains(preferred)))
+        .or_else(|| asking().next())
+        .cloned()
+}
+
+/// Whether the mode runs everything without asking, by how agents name theirs: agentZ's and
+/// others' YOLO, Claude Agent's `bypassPermissions`, Codex's full access.
+fn approves_everything(id: &str) -> bool {
+    let id = id.to_ascii_lowercase();
+    ["yolo", "bypass", "full-access"]
+        .iter()
+        .any(|name| id.contains(name))
 }
 
 /// The who-answers chip's model label: a bolt while Fast mode is on (the user's pick over
 /// its name), the model, then "· High" and any other of the model's settings that are on,
 /// which show nowhere else once they're in its menu. A Devin pairing splits to its lead
-/// with "+ sidekick" as a muted rest (`fusion` styles it, 6 B).
+/// with "+ sidekick" in the rest (6 B). The chip mutes the rest, never the name.
 pub(super) struct ModelChipLabel {
     pub(super) model_name: SharedString,
     pub(super) fast: bool,
     pub(super) rest: Option<SharedString>,
-    /// The model is a Devin fusion pairing: the chip mutes `rest` but not `model_name`.
-    pub(super) fusion: bool,
 }
 
 pub(super) fn model_chip_label(
@@ -511,7 +526,6 @@ pub(super) fn model_chip_label(
         model_name: current_choice_name(model).unwrap_or_default(),
         fast: switched_on.iter().any(|option| is_fast_mode(option)),
         rest,
-        fusion: false,
     };
     if grammar == agentz_protocol::models::ModelGrammar::Devin
         && let acp::SessionConfigKind::Select(select) = &model.kind
@@ -533,7 +547,6 @@ pub(super) fn model_chip_label(
                         )
                         .into(),
                     );
-                    label.fusion = true;
                 }
             }
             agentz_protocol::models::devin::DevinModel::Plain { .. } => {

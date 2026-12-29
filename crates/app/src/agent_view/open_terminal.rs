@@ -56,8 +56,6 @@ impl AgentView {
     /// Says by the composer why the terminal asked for didn't open.
     pub(crate) fn terminal_failed(&mut self, reason: &str, cx: &mut Context<Self>) {
         let error: SharedString = format!("Couldn't start a terminal: {reason}").into();
-        // Dismissed before, it's news again: the user asked again.
-        self.dismissed_errors.remove(&error);
         self.continue_error = Some(error);
         cx.notify();
     }

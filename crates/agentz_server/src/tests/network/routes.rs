@@ -1,7 +1,7 @@
 //! A route says which machine's server it reaches before the app sends its token (round topic
 //! 1 A), so a token never goes to another machine that took the address.
 
-use agentz_client::network::{Credential, connect_route, probe};
+use agentz_client::network::{Credential, probe};
 
 use super::*;
 
@@ -14,19 +14,7 @@ async fn routes_say_whose_server_they_reach_before_the_token() {
     let port = listen(&server, &mut client, THIS_NETWORK).await;
     let fingerprint = status(&mut client).await.fingerprint;
     let address = format!("127.0.0.1:{port}");
-    let grant = match network(
-        &mut client,
-        NetworkRequest::IssueDeviceToken {
-            name: "MacBook Pro".into(),
-            current: None,
-        },
-    )
-    .await
-    {
-        NetworkResponse::Granted(grant) => grant,
-        response => panic!("unexpected response: {response:?}"),
-    };
-    let token = grant.token.expect("a token");
+    let token = issue_token(&mut client).await;
 
     // Found on the network, it says who it is and which certificate it has, with no token.
     let (identity, found_fingerprint) = probe(&address, None).await.expect("it answers");
@@ -54,16 +42,7 @@ async fn connect_with(
     machine_id: &str,
     fingerprint: &str,
     token: &str,
-) -> anyhow::Result<agentz_client::network::NetworkConnection> {
-    connect_route(
-        &tokio::runtime::Handle::current(),
-        address,
-        machine_id,
-        fingerprint,
-        Credential::Token(token.to_string()),
-        ClientKind::App,
-        "0.0.0-test".into(),
-        Vec::new(),
-    )
-    .await
+) -> anyhow::Result<NetworkConnection> {
+    let token = Credential::Token(token.to_string());
+    connect_by_route(address, machine_id, fingerprint, token, Vec::new()).await
 }

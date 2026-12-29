@@ -17,10 +17,10 @@ use agentz_protocol::thread::ConnectionStatus;
 use gpui::{AnyElement, App, Context, Entity, Window};
 use ui::{Switch, Tooltip, prelude::*};
 
-use super::rows::{framed_rows, render_empty_row, render_loading_row};
+use super::rows::{framed_rows, render_empty_row, render_loading_row, render_section_title};
 use super::{
     AccountView, AgentPanel, ContentRow, SettingsPage, account_entry, render_row, render_section,
-    skills, with_offers,
+    with_offers,
 };
 use crate::app_settings::AppSettingsStore;
 use crate::controls::search_field;
@@ -347,11 +347,7 @@ pub(super) fn models_own_note(
         .filter(|&account| client.own_model_preferences(agent_id, account).is_some())
         .map(|account| account_entry(accounts, account).name.to_string())
         .collect();
-    match names.len() {
-        0 => None,
-        1 => Some(format!("{} sets its own.", skills::join_with_and(names))),
-        _ => Some(format!("{} set their own.", skills::join_with_and(names))),
-    }
+    crate::names::sets_its_own(&names)
 }
 
 impl AgentPanel {
@@ -526,20 +522,17 @@ impl SettingsPage {
         let starred = target.starred(cx);
         let counts = list_counts(models, preferences, favorite_count(models, &starred));
         let heading = h_flex()
-            .min_h(px(24.))
+            .min_h(rems(1.25))
             .justify_between()
             .gap_3()
             .child(
-                h_flex()
-                    .gap_2()
-                    .child(Label::new(TITLE).size(LabelSize::Small).color(Color::Muted))
-                    .child(
-                        div().debug_selector(|| "models-counts".into()).child(
-                            Label::new(counts)
-                                .size(LabelSize::XSmall)
-                                .color(Color::Placeholder),
-                        ),
+                h_flex().gap_2().child(render_section_title(TITLE)).child(
+                    div().debug_selector(|| "models-counts".into()).child(
+                        Label::new(counts)
+                            .size(LabelSize::XSmall)
+                            .color(Color::Placeholder),
                     ),
+                ),
             )
             .children(hide_deprecated);
         let filter = has_filter.then(|| {

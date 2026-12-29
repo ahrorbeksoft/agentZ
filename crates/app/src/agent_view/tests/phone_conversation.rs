@@ -1,7 +1,6 @@
 //! Tests of the conversation at a phone's size (`design/mobile-view`, topics 6 and 7, mock
 //! conversation-A): the 14 px margins the negative-margin wrapper gives every row, the
-//! 36 px work rows, the touch chevron that shows without a hover, and folding exactly as the
-//! desktop folds.
+//! 36 px work rows, and folding exactly as the desktop folds.
 
 use super::*;
 
@@ -80,7 +79,13 @@ fn a_phone_folds_work_exactly_as_the_desktop(cx: &mut TestAppContext) {
         thread.set_working_for_test(true, cx);
     });
     cx.run_until_parked();
-    let rows = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.rows.clone());
+    // Laid out again at the size the window has now, which a resize alone doesn't do.
+    let rows = |cx: &mut VisualTestContext| {
+        view.update(cx, |view, cx| {
+            view.lay_out_rows(&[], cx);
+            view.rows.clone()
+        })
+    };
 
     // While the turn runs, the live run is not folded — same rows at both sizes.
     phone_size(cx);
@@ -105,32 +110,6 @@ fn a_phone_folds_work_exactly_as_the_desktop(cx: &mut TestAppContext) {
     let desktop_finished = rows(cx);
     assert_eq!(phone_finished, desktop_finished);
     assert_ne!(phone_running, phone_finished, "finishing folds the run");
-}
-
-#[gpui::test]
-fn the_touch_chevron_shows_without_hover(cx: &mut TestAppContext) {
-    let (view, cx) = open(2, false, cx);
-    let thread = view.read_with(cx, |view, _| view.thread.clone());
-    thread.update(cx, |thread, cx| {
-        thread.set_entries_for_test(
-            vec![
-                Entry::UserMessage("Run the tests".into()),
-                tool_call(acp::ToolCallStatus::Completed),
-            ],
-            cx,
-        );
-        thread.set_status_for_test(ConnectionStatus::Ready, cx);
-    });
-    cx.run_until_parked();
-    open_work(&view, cx);
-    phone_size(cx);
-    assert!(
-        cx.debug_bounds("tool-call-chevron-1").is_some(),
-        "the chevron has bounds at rest on touch"
-    );
-
-    // (The desktop's chevron is `visible_on_hover`: invisible elements still record
-    // their bounds, so there is nothing to assert on that side through them.)
 }
 
 /// The phone's narrower card scrolls its long diff lines sideways too (topic 7).

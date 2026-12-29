@@ -1,6 +1,6 @@
 //! What signing out and a session's end do to the browser's data on the web
-//! (`browser_data.rs`), and how a tab hears of other tabs' sign-ins and deletes. The desktop app
-//! keeps its data as it is. A browser signed in without Remember me only reads the account.
+//! (`browser_data.rs`), and how a tab hears of other tabs' sign-ins, deletes and settings. The
+//! desktop app keeps its data as it is. A browser signed in without Remember me only reads the account.
 
 use gpui::Context;
 #[cfg(target_family = "wasm")]
@@ -38,8 +38,10 @@ pub(super) fn session_ended(cx: &mut Context<UserAccountStore>) {
 #[cfg(not(target_family = "wasm"))]
 pub(super) fn session_ended(_cx: &mut Context<UserAccountStore>) {}
 
-/// Follows other tabs: a sign-in or sign-out there (the session's key changing), and Delete
-/// local data there, which this tab does too.
+/// Follows other tabs: a sign-in or sign-out there (the session's key changing), Delete local
+/// data there, which this tab does too, and the settings changed there. They're handled in the
+/// order they came: a sign-out clears the account's machines after its session, and a tab
+/// still signed in would take that for the user removing them.
 #[cfg(target_family = "wasm")]
 pub(super) fn watch_storage(cx: &mut Context<UserAccountStore>) -> Option<Task<()>> {
     use futures::StreamExt as _;
@@ -50,11 +52,13 @@ pub(super) fn watch_storage(cx: &mut Context<UserAccountStore>) -> Option<Task<(
 
     enum Heard {
         Session,
+        Settings,
         Deleting,
     }
 
     let window = web_sys::window()?;
     let session_key = crate::storage::key(&super::session_path());
+    let settings_key = crate::storage::key(&paths::settings_file());
     let (sender, mut heard) = futures::channel::mpsc::unbounded::<Heard>();
     let on_storage =
         Closure::<dyn FnMut(web_sys::StorageEvent)>::new(move |event: web_sys::StorageEvent| {
@@ -65,6 +69,8 @@ pub(super) fn watch_storage(cx: &mut Context<UserAccountStore>) -> Option<Task<(
                 }
             } else if key.is_none() || key.as_deref() == Some(session_key.as_str()) {
                 sender.unbounded_send(Heard::Session).ok();
+            } else if key.as_deref() == Some(settings_key.as_str()) {
+                sender.unbounded_send(Heard::Settings).ok();
             }
         });
     if let Err(error) =
@@ -88,6 +94,14 @@ pub(super) fn watch_storage(cx: &mut Context<UserAccountStore>) -> Option<Task<(
                         .update(cx, |this, cx| {
                             this.apply_external_session(super::load_session(), cx);
                         })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+                Heard::Settings => {
+                    if this
+                        .update(cx, |this, cx| this.follow_settings(cx))
                         .is_err()
                     {
                         break;
@@ -123,6 +137,18 @@ pub(crate) fn sign_out_confirmation(
 }
 
 impl UserAccountStore {
+    /// Takes over the settings another tab saved. That tab tells the account of them, so this
+    /// one doesn't at once; its next sync finds whatever that tab didn't get to.
+    #[cfg(any(target_family = "wasm", test))]
+    fn follow_settings(&mut self, cx: &mut Context<Self>) {
+        let Some(settings) = super::AppSettingsStore::try_global(cx) else {
+            return;
+        };
+        settings.update(cx, |settings, cx| settings.follow_other_tabs(cx));
+        // What the settings' observer compares with, once this update is over.
+        self.last_captured = Some(self.capture(settings.read(cx).settings(), cx));
+    }
+
     /// Signed in without Remember me, on a browser that may be anyone's: it takes the cloud's
     /// setup but never changes it (settings, machine removals), nor turns on Cloud Relay by
     /// itself. The account's Worker refuses such a session's changes too.
@@ -130,5 +156,53 @@ impl UserAccountStore {
         self.session
             .as_ref()
             .is_some_and(|session| !session.remembered)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+
+    use gpui::{AppContext as _, TestAppContext};
+    use http_client::FakeHttpClient;
+
+    use super::super::{AccountApi, AppSettingsStore, UserAccountStore};
+    use crate::app_settings::AppSettings;
+
+    /// A machine that's gone from the settings another tab saved is that tab's to tell the
+    /// account of, so this one doesn't sync for it. For a change made here it does.
+    #[gpui::test]
+    fn another_tabs_settings_arent_told_to_the_account(cx: &mut TestAppContext) {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let path = folder.path().join("settings.json");
+        let settings = cx.update(|cx| {
+            crate::init_for_test(cx);
+            AppSettingsStore::global(cx)
+        });
+        let add_machine = |settings: &mut AppSettings| {
+            settings.add_machine("devbox1".into(), "root@devbox1".into());
+        };
+        settings.update(cx, |store, cx| {
+            store.share_for_test(path.clone());
+            store.update(add_machine, cx);
+        });
+        let account = cx.new(|cx| {
+            let api = AccountApi::with_base_url(
+                FakeHttpClient::with_404_response(),
+                "https://agent.1lc.uz",
+            );
+            let mut account = UserAccountStore::new(api, false, cx);
+            account.sign_in_for_test("alice", cx);
+            account
+        });
+        let other_tab = serde_json::to_vec(&AppSettings::default()).expect("the settings");
+        std::fs::write(&path, other_tab).expect("writes the settings");
+        account.update(cx, |account, cx| account.follow_settings(cx));
+        cx.run_until_parked();
+        assert!(settings.read_with(cx, |store, _| store.settings().machines.is_empty()));
+        assert!(account.read_with(cx, |account, _| account.pending_push.is_none()));
+
+        settings.update(cx, |store, cx| store.update(add_machine, cx));
+        cx.run_until_parked();
+        assert!(account.read_with(cx, |account, _| account.pending_push.is_some()));
     }
 }

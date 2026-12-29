@@ -96,6 +96,11 @@ impl AddSecretDialog {
         dialog
     }
 
+    /// Whether something typed in it would be lost with it.
+    pub(crate) fn holds_draft(&self, cx: &App) -> bool {
+        !self.value.read(cx).text().is_empty() || !self.name.read(cx).text().is_empty()
+    }
+
     fn new_value_input(cx: &mut Context<Self>) -> Entity<TextInput> {
         cx.new(|cx| TextInput::new(VALUE_PLACEHOLDER, cx).masked().tab_stop())
     }
@@ -283,8 +288,8 @@ impl Render for AddSecretDialog {
                         }
                         None => div().child(
                             Label::new(
-                                "Kept out of chat, in a private file this agent's commands can \
-                                 read for 24 hours.",
+                                "Kept out of chat, in a private file only this thread's commands \
+                                 can read, for 24 hours.",
                             )
                             .size(LabelSize::Small)
                             .color(Color::Muted),

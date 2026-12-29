@@ -12,6 +12,7 @@ use gpui::{AnyElement, FontWeight, canvas};
 use ui::{Chip, HighlightedLabel, Tooltip, prelude::*};
 
 use crate::agent_icons::agent_logo_or;
+use crate::agent_view::PickFavorite;
 use crate::agent_view::subthreads::working_tooltip;
 use crate::app_settings::AppSettingsStore;
 use crate::controls::{AgentIcon, account_color};
@@ -53,11 +54,14 @@ pub(super) fn secondary_size() -> LabelSize {
     LabelSize::Custom(sized(11.))
 }
 
-/// ⌘1–⌘9 as plain muted text (topic 5 B).
-fn key_hint(label: SharedString) -> impl IntoElement {
-    div()
-        .flex_none()
-        .child(Label::new(label).size(secondary_size()).color(Color::Muted))
+/// The key of the favorite at `index`, ⌘1–⌘9 on a Mac, as plain muted text (topic 5 B).
+fn favorite_key(index: usize, focus: &FocusHandle, cx: &App) -> impl IntoElement + use<> {
+    div().flex_none().child(
+        ui::KeyBinding::for_action_in(&PickFavorite(index), focus, cx)
+            .style(ui::KeyBindingStyle::Label)
+            .size(sized(11.))
+            .color(Color::Muted),
+    )
 }
 
 /// The one check that marks every chosen thing: model, Effort level and flyout choice.
@@ -216,7 +220,11 @@ impl ModelPicker {
                         Color::Muted
                     }),
                 )
-                .tooltip(Tooltip::text("Favorites (⌘1–⌘9)"))
+                .tooltip(Tooltip::for_action_title_in(
+                    "Favorites",
+                    &PickFavorite(0),
+                    &self.search.focus_handle(cx),
+                ))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.select_tab(PickerTab::Favorites, window, cx)
                 }));
@@ -492,7 +500,7 @@ impl ModelPicker {
             })
             .child(self.star_button(target_index, model.clone(), true, false, cx))
             .when(index < 9, |row| {
-                row.child(key_hint(format!("⌘{}", index + 1).into()))
+                row.child(favorite_key(index, &self.search.focus_handle(cx), cx))
             })
             .tooltip(Tooltip::text(format!(
                 "{} · {}",

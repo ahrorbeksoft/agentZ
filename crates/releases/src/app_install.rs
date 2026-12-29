@@ -363,7 +363,7 @@ pub async fn remove_previous(app: &Path) -> Result<()> {
     };
     #[cfg(windows)]
     {
-        // The app before runs from it until it has quit, which Restart to Update has it do
+        // The app before runs from it until it has quit, which Update has it do
         // as this one starts.
         const ATTEMPTS: u32 = 40;
         for attempt in 1..=ATTEMPTS {

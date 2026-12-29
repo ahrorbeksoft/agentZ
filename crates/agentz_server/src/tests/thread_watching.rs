@@ -74,7 +74,13 @@ async fn a_kept_thread_stops_its_agent_and_catches_up_when_shown_again() {
     client.events.clear();
     client.ok(Request::WatchThread(connection)).await;
     client
-        .wait_until(|client| client.thread(connection).status() == &ConnectionStatus::Ready)
+        .wait_until(|client| {
+            // The copy says Ready from before: the server has to say so again.
+            let is_told = client.events.iter().any(
+                |event| matches!(event, Event::Thread { connection: updated, .. } if *updated == connection),
+            );
+            is_told && client.thread(connection).status() == &ConnectionStatus::Ready
+        })
         .await;
     assert_eq!(client.thread(connection).entries, entries);
     for event in &client.events {

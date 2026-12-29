@@ -53,6 +53,8 @@ impl AgentView {
                 .child(
                     div()
                         .debug_selector(move || format!("{name}-retry-{index}"))
+                        // The button's own padding is the gap after the dot.
+                        .ml_neg_1()
                         .child(
                             Button::new((name, index), "Retry")
                                 .style(ButtonStyle::Transparent)

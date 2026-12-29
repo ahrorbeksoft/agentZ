@@ -12,7 +12,10 @@ use gpui::{
     AbsoluteLength, AnyElement, App, Context, FontWeight, ImageCacheError, ImageSource, ObjectFit,
     Pixels, Point, RenderImage, WeakEntity, Window, point,
 };
-use markdown::{MarkdownElement, MarkdownFont, MarkdownImage, MarkdownStyle};
+use markdown::{
+    CodeBlockRenderer, CopyButtonVisibility, MarkdownElement, MarkdownFont, MarkdownImage,
+    MarkdownStyle, WrapButtonVisibility,
+};
 use text_input::FittedImage;
 use ui::prelude::*;
 
@@ -53,6 +56,7 @@ impl AgentView {
         // file's as its own.
         let mut style = style;
         let folder = self.store.read(cx).thread_folder(self.thread_id);
+        let folder_of_files = folder.clone();
         style.link_chip = Some(Rc::new(move |url, text, cx| {
             image_chip(url)
                 .or_else(|| crate::message_secret::secret_chip(url))
@@ -79,8 +83,21 @@ impl AgentView {
         let machine = self.client.read(cx).machine();
         let thread_id = self.thread_id;
         let markdown = markdown.clone();
+        let is_file = self.named_files.link(folder_of_files);
         Some(
             MarkdownElement::new(markdown.clone(), style)
+                // A finger can't hover for a code block's Copy, and a long press copies the
+                // whole message.
+                .when(self.is_touch(), |element| {
+                    element.code_block_renderer(CodeBlockRenderer::Default {
+                        copy_button_visibility: CopyButtonVisibility::AlwaysVisible,
+                        wrap_button_visibility: WrapButtonVisibility::Hidden,
+                        border: false,
+                    })
+                })
+                .on_code_span_link(move |span, _| {
+                    (!is_tool_answer && is_file(span)).then(|| span.to_string().into())
+                })
                 .image_resolver(move |dest_url, _| {
                     Some(match classify_markdown_image(dest_url)? {
                         // A page a tool read is its text: its pictures would each be a request
@@ -97,6 +114,7 @@ impl AgentView {
                             machine,
                             thread_id,
                             path,
+                            entry: key.0,
                         }
                         .original(),
                     })
@@ -324,8 +342,6 @@ pub(super) fn as_streaming_code_block(text: &str) -> Cow<'_, str> {
     Cow::Owned(format!("{fence}\n{text}"))
 }
 
-/// Whether the text is a single fenced code block: its first line opens one, and the first line
-/// to close it is its last.
 /// The longest run of backticks in `text`. A long thread's tool outputs add up to megabytes,
 /// all fenced as its view opens, so this jumps from backtick to backtick rather than looking
 /// at every character.
@@ -343,6 +359,8 @@ fn longest_backtick_run(text: &str) -> usize {
     longest
 }
 
+/// Whether the text is a single fenced code block: its first line opens one, and the first line
+/// to close it is its last.
 fn is_code_block(text: &str) -> bool {
     let text = text.trim();
     // Most output doesn't open a fence: it's answered without going through its lines.
@@ -417,5 +435,7 @@ pub(super) fn prose_style(window: &Window, cx: &App) -> MarkdownStyle {
     let mut style = MarkdownStyle::themed(MarkdownFont::Agent, window, cx);
     style.base_text_style.font_size = rems_from_px(13_f32).into();
     style.base_text_style.line_height = rems_from_px(20_f32).into();
+    style.strong.font_weight = Some(FontWeight::SEMIBOLD);
+    style.heading.text.font_weight = Some(FontWeight::SEMIBOLD);
     style
 }

@@ -12,6 +12,8 @@ This file is for any agent continuing the work. Read it before changing anything
 - **Zed** (`references/zed`, a read-only clone, gitignored) is the source for the `ui`
   components, themes, and the agent thread UI (`crates/agent_ui` there). Agent behavior should
   match Zed's: read Zed's code first and copy its behavior and wording.
+  Settings' descriptions are the exception: they have one plain voice of their own (the rule
+  is over `render_row_description` in `settings_page/rows.rs`).
 - **GPUI** (`references/gpui`, a read-only clone of `zed-industries/gpui`, gitignored,
   Apache-2.0) is where GPUI lives now: it moved out of Zed into its own repository, and Zed
   depends on it by git revision (`gpui = { git = …, rev = … }` in Zed's `Cargo.toml`), so
@@ -425,9 +427,10 @@ From Zed's guidelines, which this code follows:
   example the open thread is deleted), `window.dispatch_action` starts at the window's root, above
   `Shell`'s `on_action` handlers, and New Thread and similar actions do nothing. Move focus back to
   the shell whenever a focused view is removed.
-- **Lines are `border`, never `border_variant`.** Some themes make `border_variant` darker
-  than the panel (One Dark Pro Night Flat: #181a1f on #1f2227), so rules and dividers drawn
-  in it show as dark grooves where Zed's visible dividers, in `border`, are light.
+- **Lines are `border`, never `border_variant`.** A theme can make `border_variant` darker
+  than the panel (One Dark Pro Night Flat, once among agentZ's, had #181a1f on #1f2227), so
+  rules and dividers drawn in it show as dark grooves where Zed's visible dividers, in
+  `border`, are light. agentZ's own twenty themes don't, but a line has one color.
 - **The built-in fallback theme is also called "One Dark".** Compare themes with `Arc::ptr_eq`,
   not by name.
 - **Some npm agents ship a native binary as their `bin`** (Factory Droid). `registry::runs_with_node`

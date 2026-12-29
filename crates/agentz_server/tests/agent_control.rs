@@ -40,15 +40,16 @@ fn mock_agent() -> Option<AgentCommand> {
     })
 }
 
-/// Sends the prompt and waits for the agent's answer, which the mock agent prefixes with
-/// `MCP: `, and decodes the tool result in it.
-async fn mcp_call(
+/// Sends the prompt and waits for the agent's answer, which the mock agent starts with `prefix`,
+/// and returns the rest of it.
+async fn answer_to(
     connection: &Connection,
     events: &mut mpsc::UnboundedReceiver<Event>,
     thread: ConnectionId,
     view: &mut ThreadView,
     text: &str,
-) -> Value {
+    prefix: &str,
+) -> String {
     let response = connection
         .request(Request::Prompt {
             connection: thread,
@@ -58,13 +59,13 @@ async fn mcp_call(
         .await
         .expect("prompt");
     assert_eq!(response, Response::Ok);
-    let answered = tokio::time::timeout(TIMEOUT, async {
+    tokio::time::timeout(TIMEOUT, async {
         loop {
             let entries = view.entries();
             if !view.is_working()
                 && let [.., Entry::UserMessage(prompt), Entry::AgentMessage(answer)] = entries
                 && prompt == text
-                && let Some(result) = answer.strip_prefix("MCP: ")
+                && let Some(result) = answer.strip_prefix(prefix)
             {
                 return result.to_string();
             }
@@ -79,8 +80,50 @@ async fn mcp_call(
         }
     })
     .await
-    .expect("timed out waiting for the agent's answer");
-    serde_json::from_str(&answered).unwrap_or_else(|_| panic!("not a tool result: {answered}"))
+    .unwrap_or_else(|_| {
+        panic!("timed out; entries: {:?}", view.entries());
+    })
+}
+
+/// The tool result in the answer to a prompt of the mock's that calls one of agentZ's.
+async fn mcp_call(
+    connection: &Connection,
+    events: &mut mpsc::UnboundedReceiver<Event>,
+    thread: ConnectionId,
+    view: &mut ThreadView,
+    text: &str,
+) -> Value {
+    tool_result(&mcp_text(connection, events, thread, view, text).await)
+}
+
+/// Like `mcp_call`, but the answer stays a string — a relayed server's tool answers
+/// aren't agentZ's JSON.
+async fn mcp_text(
+    connection: &Connection,
+    events: &mut mpsc::UnboundedReceiver<Event>,
+    thread: ConnectionId,
+    view: &mut ThreadView,
+    text: &str,
+) -> String {
+    answer_to(connection, events, thread, view, text, "MCP: ").await
+}
+
+/// The tool result in the answer to the mock's `cli` prompt, which runs the agentZ CLI its
+/// environment names.
+async fn cli_call(
+    connection: &Connection,
+    events: &mut mpsc::UnboundedReceiver<Event>,
+    thread: ConnectionId,
+    view: &mut ThreadView,
+    text: &str,
+) -> Value {
+    let answered = answer_to(connection, events, thread, view, text, "CLI: ").await;
+    assert!(!answered.contains("AGENTZ_TOOL_TOKEN"), "{answered}");
+    tool_result(&answered)
+}
+
+fn tool_result(answered: &str) -> Value {
+    serde_json::from_str(answered).unwrap_or_else(|_| panic!("not a tool result: {answered}"))
 }
 
 /// A running server with the mock agent and the bridge it gets, a client subscribed to a
@@ -99,65 +142,18 @@ struct Running {
 
 async fn set_up() -> Option<Running> {
     let command = mock_agent()?;
-    let data_dir = tempfile::tempdir().expect("temp dir");
-    let project_dir = tempfile::tempdir().expect("temp dir");
-    let socket = data_dir.path().join("server.sock");
-    // agentZ runs agents only on accounts it keeps.
-    std::fs::create_dir_all(data_dir.path().join("agents")).expect("agents dir");
-    std::fs::write(
-        data_dir.path().join("agents/accounts.json"),
-        json!({"mock": {"accounts": [{"id": 1}], "last_id": 1}}).to_string(),
-    )
-    .expect("the mock's account");
-    let runtime = tokio::runtime::Handle::current();
-    let server = agentz_server::start(
-        runtime.clone(),
-        ServerConfig {
-            data_dir: data_dir.path().to_path_buf(),
-            version: "0.0.0-test".into(),
-            http_client: Arc::new(http_client::BlockedHttpClient),
-            releases_url: "http://127.0.0.1:9".into(),
-            machine_app: agentz_server::self_update::MachineApp::none(),
-            shell_environment_ready: futures::future::ready(()).boxed().shared(),
-            custom_agents: BTreeMap::from_iter([(
-                AgentId::new("mock"),
-                CustomAgent {
-                    name: "Mock".into(),
-                    command,
-                    info: None,
-                    accounts: Some(AgentDescription {
-                        home_variables: BTreeMap::from([("MOCK_HOME".into(), String::new())]),
-                        ..AgentDescription::default()
-                    }),
-                },
-            )]),
-            agent_control: Some(AgentControl {
-                executable: PathBuf::from(BRIDGE),
-                socket: socket.clone(),
-            }),
-            hands_pages_to_clients: false,
-            terminal_shell: Some("/bin/sh".into()),
-            agent_cli_home: None,
-            title_generation_path: None,
-            keep_awake: Vec::new(),
-            restarts_to_update: false,
-            listener: None,
-            handed_over: None,
-        },
-    )
-    .expect("server starts");
-    let listener = tokio::net::UnixListener::bind(&socket).expect("listen");
-    let accepting = server.clone();
-    tokio::spawn(async move {
-        while let Ok((stream, _)) = listener.accept().await {
-            accepting.serve(stream);
-        }
-    });
+    let (config, socket, data_dir, project_dir) =
+        config(command, Arc::new(http_client::BlockedHttpClient));
+    let server = serve(config, &socket);
 
-    let (connection, mut client_events) =
-        agentz_client::connect_local(&runtime, &socket, ClientKind::App, "0.0.0-test".into())
-            .await
-            .expect("connect");
+    let (connection, mut client_events) = agentz_client::connect_local(
+        &tokio::runtime::Handle::current(),
+        &socket,
+        ClientKind::App,
+        "0.0.0-test".into(),
+    )
+    .await
+    .expect("connect");
     // Taking the events is what delivers the answers.
     let (event_sender, events) = mpsc::unbounded();
     tokio::spawn(async move {
@@ -568,50 +564,6 @@ async fn the_catalog_runs_through_the_bridge_and_the_cli() {
         .expect("the server stops");
 }
 
-/// Sends the mock's `cli` prompt, which runs the agentZ CLI its environment names, and decodes
-/// the `CLI: ` answer.
-async fn cli_call(
-    connection: &Connection,
-    events: &mut mpsc::UnboundedReceiver<Event>,
-    thread: ConnectionId,
-    view: &mut ThreadView,
-    text: &str,
-) -> Value {
-    let response = connection
-        .request(Request::Prompt {
-            connection: thread,
-            prompt: agentz_protocol::PromptPart::text(text),
-            message_id: None,
-        })
-        .await
-        .expect("prompt");
-    assert_eq!(response, Response::Ok);
-    let answered = tokio::time::timeout(TIMEOUT, async {
-        loop {
-            let entries = view.entries();
-            if !view.is_working()
-                && let [.., Entry::UserMessage(prompt), Entry::AgentMessage(answer)] = entries
-                && prompt == text
-                && let Some(result) = answer.strip_prefix("CLI: ")
-            {
-                return result.to_string();
-            }
-            match events.next().await {
-                Some(Event::Thread {
-                    connection: updated,
-                    update,
-                }) if updated == thread => view.apply(update),
-                Some(_) => {}
-                None => panic!("the server closed the connection"),
-            }
-        }
-    })
-    .await
-    .expect("timed out waiting for the agent's answer");
-    assert!(!answered.contains("AGENTZ_TOOL_TOKEN"), "{answered}");
-    serde_json::from_str(&answered).unwrap_or_else(|_| panic!("not a tool result: {answered}"))
-}
-
 #[path = "../src/tests/mcp_auth/fake.rs"]
 #[allow(dead_code)]
 mod fake;
@@ -685,55 +637,27 @@ async fn wait_for_sign_in(
     .expect("the sign-in state");
 }
 
-/// Like `mcp_call`, but the answer stays a string — a relayed server's tool answers
-/// aren't agentZ's JSON.
-async fn mcp_text(
-    connection: &Connection,
-    events: &mut mpsc::UnboundedReceiver<Event>,
-    thread: ConnectionId,
-    view: &mut ThreadView,
-    text: &str,
-) -> String {
-    let response = connection
-        .request(Request::Prompt {
-            connection: thread,
-            prompt: agentz_protocol::PromptPart::text(text),
-            message_id: None,
-        })
-        .await
-        .expect("prompt");
-    assert_eq!(response, Response::Ok);
-    tokio::time::timeout(TIMEOUT, async {
-        loop {
-            let entries = view.entries();
-            if !view.is_working()
-                && let [.., Entry::UserMessage(prompt), Entry::AgentMessage(answer)] = entries
-                && prompt == text
-                && let Some(result) = answer.strip_prefix("MCP: ")
-            {
-                return result.to_string();
-            }
-            match events.next().await {
-                Some(Event::Thread {
-                    connection: updated,
-                    update,
-                }) if updated == thread => view.apply(update),
-                Some(_) => {}
-                None => panic!("the server closed the connection"),
-            }
+/// Starts the server and serves those that connect on its socket.
+fn serve(config: ServerConfig, socket: &std::path::Path) -> agentz_server::ServerHandle {
+    let server =
+        agentz_server::start(tokio::runtime::Handle::current(), config).expect("server starts");
+    let listener = tokio::net::UnixListener::bind(socket).expect("listen");
+    let accepting = server.clone();
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            accepting.serve(stream);
         }
-    })
-    .await
-    .unwrap_or_else(|_| {
-        panic!("timed out; entries: {:?}", view.entries());
-    })
+    });
+    server
 }
 
-/// A server config with a real HTTP client and the relay's executable — the fake and
-/// the pages relay are loopback traffic like the tests'. The temp dirs come back so the
+/// A server's config with the mock agent and the bridge it gets, its account and its temp dirs.
+/// The relay's tests give it a real HTTP client — the fake and the pages relay are loopback
+/// traffic like the tests'. The temp dirs come back so the
 /// caller's drops keep the server alive to its end.
-fn relay_config(
+fn config(
     command: AgentCommand,
+    http_client: Arc<dyn http_client::HttpClient>,
 ) -> (ServerConfig, PathBuf, tempfile::TempDir, tempfile::TempDir) {
     let data_dir = tempfile::tempdir().expect("temp dir");
     let project_dir = tempfile::tempdir().expect("temp dir");
@@ -747,7 +671,7 @@ fn relay_config(
     let config = ServerConfig {
         data_dir: data_dir.path().to_path_buf(),
         version: "0.0.0-test".into(),
-        http_client: Arc::new(reqwest_client::ReqwestClient::new()),
+        http_client,
         releases_url: "http://127.0.0.1:9".into(),
         machine_app: agentz_server::self_update::MachineApp::none(),
         shell_environment_ready: futures::future::ready(()).boxed().shared(),
@@ -896,16 +820,9 @@ async fn mcp_remote_servers_relay_the_machine_sign_in_over_http() {
         return;
     };
     command.env.insert("MOCK_MCP_HTTP".into(), "1".into());
-    let (config, socket, _data_dir, project_dir) = relay_config(command);
-    let server =
-        agentz_server::start(tokio::runtime::Handle::current(), config).expect("server starts");
-    let listener = tokio::net::UnixListener::bind(&socket).expect("listen");
-    let accepting = server.clone();
-    tokio::spawn(async move {
-        while let Ok((stream, _)) = listener.accept().await {
-            accepting.serve(stream);
-        }
-    });
+    let (config, socket, _data_dir, project_dir) =
+        config(command, Arc::new(reqwest_client::ReqwestClient::new()));
+    let server = serve(config, &socket);
     let fake = FakeOAuth::start(Registration::Dcr)
         .await
         .expect("the fake OAuth server");
@@ -950,16 +867,9 @@ async fn mcp_remote_servers_reach_the_relay_over_stdio() {
     let Some(command) = mock_agent() else {
         return;
     };
-    let (config, socket, _data_dir, project_dir) = relay_config(command);
-    let server =
-        agentz_server::start(tokio::runtime::Handle::current(), config).expect("server starts");
-    let listener = tokio::net::UnixListener::bind(&socket).expect("listen");
-    let accepting = server.clone();
-    tokio::spawn(async move {
-        while let Ok((stream, _)) = listener.accept().await {
-            accepting.serve(stream);
-        }
-    });
+    let (config, socket, _data_dir, project_dir) =
+        config(command, Arc::new(reqwest_client::ReqwestClient::new()));
+    let server = serve(config, &socket);
     let fake = FakeOAuth::start(Registration::Dcr)
         .await
         .expect("the fake OAuth server");
@@ -998,16 +908,9 @@ async fn mcp_remote_servers_reach_the_relay_over_stdio() {
 #[tokio::test(flavor = "multi_thread")]
 async fn mcp_stdio_decodes_split_sse_on_a_stream_that_stays_open() {
     let command = mock_agent().expect("python3 (the mock agent) on PATH");
-    let (config, socket, _data_dir, project_dir) = relay_config(command);
-    let server =
-        agentz_server::start(tokio::runtime::Handle::current(), config).expect("server starts");
-    let listener = tokio::net::UnixListener::bind(&socket).expect("listen");
-    let accepting = server.clone();
-    tokio::spawn(async move {
-        while let Ok((stream, _)) = listener.accept().await {
-            accepting.serve(stream);
-        }
-    });
+    let (config, socket, _data_dir, project_dir) =
+        config(command, Arc::new(reqwest_client::ReqwestClient::new()));
+    let server = serve(config, &socket);
     let fake = FakeOAuth::start(Registration::Dcr)
         .await
         .expect("the fake OAuth server");

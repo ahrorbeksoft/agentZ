@@ -9,6 +9,7 @@ use agentz_protocol::setup::{Activity, SettingsPlace};
 use projects::ThreadId;
 
 use super::*;
+use crate::server_client::ServerClientEvent;
 use crate::settings_page::activity::activity_details;
 
 fn activity(id: u64, at_secs: u64, summary: &str, place: Option<SettingsPlace>) -> Activity {
@@ -98,9 +99,157 @@ fn the_activity_page_lists_changes_and_links_to_their_setting(cx: &mut TestAppCo
     cx.run_until_parked();
     assert_eq!(shown_section(&page, cx), Section::Skills);
     assert!(
-        !page.read_with(cx, |page, _| page.lists_shared),
+        !page.read_with(cx, |page, _| page.shows_shared),
         "the machine's own skills, where the change was made"
     );
+}
+
+/// A machine whose log is `log`, answered as its server does: only what's after `since`.
+fn client_with_log(
+    machine: MachineId,
+    label: &'static str,
+    log: Rc<RefCell<Vec<Activity>>>,
+    cx: &mut gpui::App,
+) -> Entity<ServerClient> {
+    let client = ServerClient::new_for_test(machine, label.into(), cx);
+    client.update(cx, |client, _| {
+        client.answer_for_test(move |request| match request {
+            Request::Activity { since } => Some(Response::Activity(
+                log.borrow()
+                    .iter()
+                    .filter(|activity| since.is_none_or(|since| activity.id > since))
+                    .cloned()
+                    .collect(),
+            )),
+            _ => None,
+        })
+    });
+    client
+}
+
+fn open_activity(cx: &mut TestAppContext) -> (Entity<SettingsPage>, &mut gpui::VisualTestContext) {
+    let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
+    page.update_in(cx, |page, window, cx| {
+        page.select(Section::Activity, window, cx)
+    });
+    cx.run_until_parked();
+    (page, cx)
+}
+
+/// Only the changes in view are drawn of a long log, and the search still finds them all by
+/// their card's title.
+#[gpui::test]
+fn a_long_log_draws_only_the_changes_in_view(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        crate::init_for_test(cx);
+        let log = (1..=300).map(|id| activity(id, id * 10, "Renamed the thread", None));
+        let log = Rc::new(RefCell::new(log.collect()));
+        let client = client_with_log(MachineId::Local, "This Mac", log, cx);
+        client.update(cx, |client, cx| client.set_online_for_test(cx));
+        crate::machines::init_for_test(vec![client], cx);
+    });
+    let (page, cx) = open_activity(cx);
+    cx.simulate_resize(gpui::size(px(1000.), px(700.)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("activity-local-300").is_some());
+    assert!(cx.debug_bounds("activity-local-1").is_none());
+
+    let always_allow = "always-allow-agentz_workspace_remove";
+    page.update_in(cx, |page, window, cx| {
+        page.search_input
+            .update(cx, |input, cx| input.set_text("agents did", cx));
+        page.update_search(window, cx);
+        page.select(Section::Activity, window, cx);
+    });
+    cx.run_until_parked();
+    page.update(cx, |page, cx| {
+        page.content_list.scroll_to(ListOffset {
+            item_ix: 300,
+            offset_in_item: px(0.),
+        });
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("activity-local-1").is_some());
+    assert!(cx.debug_bounds(always_allow).is_none());
+}
+
+/// A change is read by itself, with those read before it kept; over another connection, whose
+/// server may count its changes from 1 again, the log is read whole in place of the old one.
+#[gpui::test]
+fn only_what_is_new_is_read_until_the_machine_reconnects(cx: &mut TestAppContext) {
+    let log = Rc::new(RefCell::new(vec![
+        activity(1, 100, "Created the skill", None),
+        activity(2, 200, "Renamed the thread", None),
+    ]));
+    let client = cx.update(|cx| {
+        crate::init_for_test(cx);
+        let client = client_with_log(MachineId::Local, "This Mac", log.clone(), cx);
+        client.update(cx, |client, cx| client.set_online_for_test(cx));
+        crate::machines::init_for_test(vec![client.clone()], cx);
+        client
+    });
+    let (page, cx) = open_activity(cx);
+    let asked = |cx: &mut gpui::VisualTestContext| -> Vec<Option<u64>> {
+        client.read_with(cx, |client, _| {
+            client
+                .sent_for_test()
+                .into_iter()
+                .filter_map(|request| match request {
+                    Request::Activity { since } => Some(since),
+                    _ => None,
+                })
+                .collect()
+        })
+    };
+
+    log.borrow_mut()
+        .push(activity(3, 300, "Archived the thread", None));
+    client.update(cx, |_, cx| cx.emit(ServerClientEvent::ActivityChanged));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("activity-local-3").is_some());
+    assert!(cx.debug_bounds("activity-local-1").is_some());
+    // The machines tell of every change of theirs, which reads nothing again.
+    client.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert_eq!(asked(cx), [None, Some(2)]);
+
+    *log.borrow_mut() = vec![activity(1, 400, "Deleted the skill", None)];
+    page.update(cx, |page, _| {
+        let log = page.activity.logs.get_mut(&MachineId::Local);
+        log.expect("the machine is followed").connection = Some(u64::MAX);
+    });
+    client.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert_eq!(asked(cx), [None, Some(2), None]);
+    assert!(cx.debug_bounds("activity-local-1").is_some());
+    assert!(cx.debug_bounds("activity-local-3").is_none());
+}
+
+/// A machine that isn't connected is named, and its changes show as it connects, without
+/// waiting for one that's slow to answer.
+#[gpui::test]
+fn a_machine_that_connects_later_shows_its_changes(cx: &mut TestAppContext) {
+    let devbox = cx.update(|cx| {
+        crate::init_for_test(cx);
+        let local = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
+        local.update(cx, |local, cx| {
+            local.hold_unanswered_for_test();
+            local.set_online_for_test(cx);
+        });
+        let log = Rc::new(RefCell::new(vec![activity(1, 100, "Made a skill", None)]));
+        let devbox = client_with_log(MachineId::Remote(1), "Devbox 1", log, cx);
+        crate::machines::init_for_test(vec![local, devbox.clone()], cx);
+        devbox
+    });
+    let (_page, cx) = open_activity(cx);
+    assert!(cx.debug_bounds("activity-not-connected").is_some());
+    assert!(cx.debug_bounds("activity-remote-1-1").is_none());
+
+    devbox.update(cx, |devbox, cx| devbox.set_online_for_test(cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("activity-remote-1-1").is_some());
+    assert!(cx.debug_bounds("activity-not-connected").is_none());
 }
 
 /// Always Allow's switch for a tool that asks sets it on the machine, and shows it on.

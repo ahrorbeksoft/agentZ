@@ -1096,12 +1096,8 @@ impl WgpuRenderer {
     pub fn draw(&mut self, scene: &Scene) -> bool {
         #[cfg(target_family = "wasm")]
         if self.device_lost() {
-            if matches!(self.state, RendererState::Ready { .. }) {
-                log::error!(
-                    "Browser graphics context was lost; rendering has stopped. Reload the page to recover."
-                );
-                self.unconfigure_surface();
-            }
+            // The window hears of the loss too, and gives this renderer another context
+            // (`recover_with`).
             return false;
         }
 
@@ -2185,6 +2181,41 @@ impl WgpuRenderer {
     /// Calling this method clears the flag.
     pub fn needs_redraw(&mut self) -> bool {
         std::mem::take(&mut self.needs_redraw)
+    }
+
+    /// Moves to a new context after the browser took the last one away, as phones do to a page
+    /// in the background. What was drawn into the atlas is gone with the old device, so the
+    /// next frame has to be drawn whole.
+    #[cfg(target_family = "wasm")]
+    pub fn recover_with(
+        &mut self,
+        context: &WgpuContext,
+        surface: wgpu::Surface<'static>,
+    ) -> anyhow::Result<()> {
+        let config = WgpuSurfaceConfig {
+            size: gpui::Size {
+                width: gpui::DevicePixels(self.surface_config.width as i32),
+                height: gpui::DevicePixels(self.surface_config.height as i32),
+            },
+            transparent: self.surface_config.alpha_mode != self.opaque_alpha_mode,
+            preferred_present_mode: Some(self.surface_config.present_mode),
+        };
+        self.state = RendererState::Released;
+        self.atlas.handle_device_lost(context);
+        let is_bgr = self.is_bgr;
+        let glyph_blending = self.glyph_blending;
+        *self = Self::new_internal(
+            None,
+            context,
+            surface,
+            config,
+            false,
+            None,
+            self.atlas.clone(),
+        )?;
+        self.set_subpixel_layout(is_bgr);
+        self.set_glyph_blending(glyph_blending);
+        Ok(())
     }
 
     /// Recovers from a lost GPU device by recreating the renderer with a new context.

@@ -11,23 +11,15 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow};
 use cpal::traits::{DeviceTrait as _, HostTrait as _, StreamTrait as _};
-use cpal::{SampleFormat, SizedSample};
+use cpal::{ErrorKind, SampleFormat, SizedSample};
 use futures::channel::mpsc::UnboundedSender;
 
-use super::{ErrorCode, InputDeviceInfo, Inventory, PermissionStatus, SourceEvent};
+use super::{Command, ErrorCode, InputDeviceInfo, Inventory, PermissionStatus, SourceEvent};
 
 /// The rate the recognizer takes.
 const TARGET_RATE: f64 = 16_000.;
 /// How often what was heard goes to the session, as the helper sends it.
 const BATCH: Duration = Duration::from_millis(100);
-
-/// What the microphone's thread is told.
-enum Command {
-    /// Off once what it heard is sent.
-    Stop,
-    /// Off at once.
-    Cancel,
-}
 
 /// A recording's thread. Dropping it cancels the recording.
 pub struct MicrophoneInput {
@@ -35,16 +27,8 @@ pub struct MicrophoneInput {
 }
 
 impl MicrophoneInput {
-    pub fn stop(&mut self) {
-        self.send(Command::Stop);
-    }
-
-    pub fn cancel(&mut self) {
-        self.send(Command::Cancel);
-    }
-
     /// Only the first command counts: the thread ends with it.
-    fn send(&mut self, command: Command) {
+    pub(super) fn send(&mut self, command: Command) {
         if let Some(commands) = self.commands.take() {
             // The thread has ended already, which its events told.
             commands.send(command).ok();
@@ -169,21 +153,30 @@ fn input_device(microphone: Option<&str>) -> Result<cpal::Device> {
 /// Sends what the callback heard since the last batch, with its loudness.
 fn send_heard(heard: &Receiver<Captured>, events: &UnboundedSender<SourceEvent>) -> Result<()> {
     let mut samples = Vec::new();
-    loop {
+    let ended = loop {
         match heard.try_recv() {
             Ok(Captured::Audio(audio)) => samples.extend(audio),
-            Ok(Captured::Failed(message)) => anyhow::bail!(message),
-            Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
+            // What came before it still counts.
+            Ok(Captured::Failed(message)) => break Err(anyhow!(message)),
+            Err(TryRecvError::Empty | TryRecvError::Disconnected) => break Ok(()),
         }
+    };
+    if !samples.is_empty() {
+        events
+            .unbounded_send(SourceEvent::Level(level(&samples)))
+            .ok();
+        events.unbounded_send(SourceEvent::Audio(samples)).ok();
     }
-    if samples.is_empty() {
-        return Ok(());
-    }
-    events
-        .unbounded_send(SourceEvent::Level(level(&samples)))
-        .ok();
-    events.unbounded_send(SourceEvent::Audio(samples)).ok();
-    Ok(())
+    ended
+}
+
+/// Whether cpal's stream records on after telling of this. A machine busy with builds drops a
+/// buffer now and then, which costs a few milliseconds of sound, not the dictation.
+fn stream_goes_on(kind: ErrorKind) -> bool {
+    matches!(
+        kind,
+        ErrorKind::Xrun | ErrorKind::DeviceChanged | ErrorKind::RealtimeDenied
+    )
 }
 
 /// The web recorder's loudness: the square root of the RMS, scaled so speech fills the bars.
@@ -202,6 +195,11 @@ fn open_stream(
     captured: Sender<Captured>,
 ) -> Result<cpal::Stream> {
     let format = config.sample_format();
+    // Refused here, it says so; read as silence, it would say no speech was heard.
+    anyhow::ensure!(
+        !format.is_dsd(),
+        "The microphone records in {format}, which can't be read."
+    );
     let channels = usize::from(config.channels().max(1));
     let mut resampler = Resampler::new(f64::from(config.sample_rate()));
     let failed = captured.clone();
@@ -219,6 +217,10 @@ fn open_stream(
                 captured.send(Captured::Audio(resampler.push(&mono))).ok();
             },
             move |error| {
+                if stream_goes_on(error.kind()) {
+                    log::debug!("the microphone goes on after: {error}");
+                    return;
+                }
                 failed.send(Captured::Failed(error.to_string())).ok();
             },
             None,
@@ -252,10 +254,12 @@ fn mix_to_mono(
     match format {
         SampleFormat::I8 => mix::<i8>(data, channels, mono),
         SampleFormat::I16 => mix::<i16>(data, channels, mono),
+        SampleFormat::I24 => mix::<cpal::I24>(data, channels, mono),
         SampleFormat::I32 => mix::<i32>(data, channels, mono),
         SampleFormat::I64 => mix::<i64>(data, channels, mono),
         SampleFormat::U8 => mix::<u8>(data, channels, mono),
         SampleFormat::U16 => mix::<u16>(data, channels, mono),
+        SampleFormat::U24 => mix::<cpal::U24>(data, channels, mono),
         SampleFormat::U32 => mix::<u32>(data, channels, mono),
         SampleFormat::U64 => mix::<u64>(data, channels, mono),
         SampleFormat::F32 => mix::<f32>(data, channels, mono),
@@ -300,5 +304,28 @@ impl Resampler {
         self.position -= input.len() as f64;
         self.previous = last;
         output
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A dropped buffer doesn't end a dictation; a microphone that's gone does, with what was
+    /// heard before it.
+    #[test]
+    fn a_glitch_goes_on_and_a_lost_microphone_keeps_what_it_heard() {
+        assert!(stream_goes_on(ErrorKind::Xrun));
+        assert!(!stream_goes_on(ErrorKind::DeviceNotAvailable));
+
+        let (captured, heard) = mpsc::channel();
+        captured.send(Captured::Audio(vec![0.5])).expect("open");
+        captured
+            .send(Captured::Failed("unplugged".into()))
+            .expect("open");
+        let (events, mut sent) = futures::channel::mpsc::unbounded();
+        assert!(send_heard(&heard, &events).is_err());
+        assert!(matches!(sent.try_recv(), Ok(SourceEvent::Level(_))));
+        assert!(matches!(sent.try_recv(), Ok(SourceEvent::Audio(samples)) if samples == [0.5]));
     }
 }

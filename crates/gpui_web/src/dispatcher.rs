@@ -406,20 +406,20 @@ fn idle_callback_supported(window: &web_sys::Window) -> bool {
 }
 
 fn schedule_runnable(window: &web_sys::Window, runnable: RunnableVariant, priority: Priority) {
+    if priority == Priority::RealtimeAudio {
+        let callback = Closure::once_into_js(move || {
+            runnable.run();
+        });
+        window.queue_microtask(callback.unchecked_ref());
+        return;
+    }
+    let Err(runnable) = crate::main_queue::push(runnable, priority) else {
+        return;
+    };
     let callback = Closure::once_into_js(move || {
         runnable.run();
     });
-    let callback: &js_sys::Function = callback.unchecked_ref();
-
-    match priority {
-        Priority::RealtimeAudio => {
-            window.queue_microtask(callback);
-        }
-        _ => {
-            // TODO-Wasm: this ought to enqueue so we can dequeue with proper priority
-            window
-                .set_timeout_with_callback_and_timeout_and_arguments_0(callback, 0)
-                .ok();
-        }
-    }
+    window
+        .set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(), 0)
+        .ok();
 }

@@ -450,6 +450,12 @@ fn merge_sharing(
             &remote.mcp_servers_given,
             local_is_newer,
         ),
+        mcp_conflicts: merge_map(
+            &base.mcp_conflicts,
+            &local.mcp_conflicts,
+            &remote.mcp_conflicts,
+            local_is_newer,
+        ),
         skill_conflicts: merge_map(
             &base.skill_conflicts,
             &local.skill_conflicts,

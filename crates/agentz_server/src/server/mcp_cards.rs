@@ -350,6 +350,14 @@ impl Server {
             .is_some_and(|follow_ups| follow_ups.iter().any(|follow_up| follow_up.mcp_notice))
     }
 
+    /// Whether the thread holds a sign-in card (tests).
+    #[cfg(test)]
+    pub(crate) fn has_mcp_sign_in_card(&self, thread_id: ThreadId) -> bool {
+        self.threads
+            .get(&thread_id)
+            .is_some_and(|thread| !thread.state.mcp_sign_in_cards.is_empty())
+    }
+
     /// The cards a thread's transcript brought back meet the grants the machine has
     /// (`agent_threads` calls this once the file is in): a sign-in that finished while
     /// the thread was away settles its card — and delivers the message its wait was

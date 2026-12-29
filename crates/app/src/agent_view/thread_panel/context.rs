@@ -162,7 +162,7 @@ impl AgentView {
                 .full_width(true)
                 .trigger_with_tooltip(
                     ButtonLike::new("inspector-context-button")
-                        .style(ButtonStyle::Subtle)
+                        .row(rows::row_hover(cx))
                         .height(METER_ROW_HEIGHT.into())
                         .full_width(),
                     tooltip,

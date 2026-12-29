@@ -92,7 +92,7 @@ impl AgentView {
                     tool_call
                         .text
                         .iter()
-                        .map(|text| commands::output(text))
+                        .map(|text| commands::shown_output(text))
                         .filter(|text| !text.is_empty()),
                 ),
                 Some(Joined::ShellWrite) => later.typed.extend(commands::typed_input(tool_call)),

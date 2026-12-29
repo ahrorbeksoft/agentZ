@@ -20,12 +20,12 @@ impl AgentView {
             self.save_unsent_text_now(cx);
             self.hovered_image = None;
             self.hovered_file = None;
+            // Nothing on screen could stop it (t3code stops as its thread is left too).
+            self.reading_aloud = None;
             self.turn_rail_hover = Default::default();
+            self.clear_panel_hover(cx);
             if let Some(inspector) = &self.inspector {
-                inspector.update(cx, |inspector, cx| {
-                    inspector.clear_hover_card(cx);
-                    inspector.set_shown(false, cx);
-                });
+                inspector.update(cx, |inspector, cx| inspector.set_shown(false, cx));
             }
         }
         self.thread

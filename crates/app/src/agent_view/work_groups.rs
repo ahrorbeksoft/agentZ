@@ -553,9 +553,11 @@ impl AgentView {
             .hover(|style| style.bg(colors.ghost_element_hover))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.hold_scroll_for_toggle();
-                if !this.toggled_thoughts.remove(&index) {
+                let closing = this.toggled_thoughts.remove(&index);
+                if !closing {
                     this.toggled_thoughts.insert(index);
                 }
+                this.note_toggle(thought_motion_key(index), closing, Some(index), cx);
                 this.remeasure_entry(index);
                 cx.notify();
             }))
@@ -577,8 +579,10 @@ impl AgentView {
             .child(self.render_row_arrow(format!("thinking-arrow-{index}"), is_open, row_group));
         let style = MarkdownStyle::themed(MarkdownFont::Agent, window, cx).with_muted_text(cx);
         // Opened, the whole thought under the row, its left border under its icon, its text
-        // where a tool call's output starts.
-        let thoughts = is_open.then(|| {
+        // where a tool call's output starts. Closing, it stays while it shrinks away.
+        let motion_key = thought_motion_key(index);
+        let shows_thoughts = is_open || self.is_closing(&motion_key);
+        let thoughts = shows_thoughts.then(|| {
             div()
                 .id(("thinking-content", index))
                 .debug_selector(|| format!("thinking-content-{index}"))
@@ -592,7 +596,11 @@ impl AgentView {
         v_flex()
             .mx_5()
             .child(row)
-            .children(thoughts)
+            .child(animated_height(
+                ("thinking-motion", index),
+                self.content_motion(&motion_key, is_open),
+                v_flex().children(thoughts),
+            ))
             .into_any_element()
     }
 }
@@ -769,6 +777,10 @@ pub(super) fn live_thought_line(markdown: &str) -> String {
     }
 }
 
+/// Whether an entry is the agent's work between messages, which t3code groups: tool calls and
+/// thoughts. The plan's marker draws nothing, so it doesn't split a run. A subagent's row stands
+/// on its own, so several at once show side by side, and so does a tool call that changed the
+/// agent's mode, with the line marking the change under it.
 pub(super) fn is_work(entry: &Entry) -> bool {
     match entry {
         Entry::ToolCall(tool_call) => {
@@ -784,13 +796,18 @@ pub(super) fn is_work(entry: &Entry) -> bool {
     }
 }
 
-/// The icon of what a run of work mostly did, as t3code's `toolGroupSummaryIconName`: a run
-/// of thoughts gets the brain, one of mixed tools the hammer.
 /// Names a run of work opening or closing ([`AgentView::note_toggle`]).
 fn group_motion_key(start: usize) -> SharedString {
     format!("work-group-{start}").into()
 }
 
+/// Names a thought opening or closing ([`AgentView::note_toggle`]).
+pub(super) fn thought_motion_key(index: usize) -> SharedString {
+    format!("thought-{index}").into()
+}
+
+/// The icon of what a run of work mostly did, as t3code's `toolGroupSummaryIconName`: a run
+/// of thoughts gets the brain, one of mixed tools the hammer.
 fn group_icon(steps: &[Entry]) -> IconName {
     let mut actions = steps.iter().filter_map(|entry| match entry {
         Entry::ToolCall(tool_call) => Some(WorkAction::of(tool_call)),

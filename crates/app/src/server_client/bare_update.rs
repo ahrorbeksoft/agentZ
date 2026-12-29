@@ -16,6 +16,8 @@ use futures::future::BoxFuture;
 
 use agentz_client::network::Credential;
 
+use crate::machines::LOCAL_MACHINE_IN_SENTENCE;
+
 use super::connection::with_token;
 use super::routes::ConnectionPlan;
 use super::{ServerUpdate, Transport, VERSION};
@@ -74,7 +76,7 @@ async fn connect_network(plan: ConnectionPlan) -> Result<BareConnection> {
             }
         } else {
             let (Some(fingerprint), Some(token)) = (plan.fingerprint(route), token.clone()) else {
-                last_error = anyhow!("this Mac isn't paired with it");
+                last_error = anyhow!("{LOCAL_MACHINE_IN_SENTENCE} isn't paired with it");
                 continue;
             };
             agentz_client::network::connect_bare_route(

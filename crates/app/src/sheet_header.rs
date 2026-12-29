@@ -33,6 +33,8 @@ actions!(
 
 pub fn init(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("escape", CloseSheet, Some(KEY_CONTEXT))]);
+    // To the buttons of a page with nothing to show yet.
+    crate::form_fields::bind_keys(KEY_CONTEXT, cx);
 }
 
 /// What a breadcrumb menu leaves out, so anything new (a machine added later) shows: t3code's
@@ -291,7 +293,7 @@ pub(crate) fn render_usage_stats_tabs(
             "usage-sheet-tabs",
             [
                 ToggleButtonSimple::new("Limits", on_limits),
-                ToggleButtonSimple::new("Activity & Cost", on_stats),
+                ToggleButtonSimple::new("Activity & cost", on_stats),
             ],
             usize::from(is_stats),
         ))
@@ -391,20 +393,5 @@ pub(crate) fn machine_state(machine: MachineId, cx: &App) -> Option<(SharedStrin
         Reach::Connecting => Some(("Connecting…".into(), Color::Muted)),
         Reach::Unreachable => Some(("Can't be reached".into(), Color::Warning)),
         Reach::Online => None,
-    }
-}
-
-/// "proton", "This Mac and proton", "This Mac, devbox1 and proton".
-pub(crate) fn join_names(names: &[SharedString]) -> String {
-    match names {
-        [] => String::new(),
-        [one] => one.to_string(),
-        [rest @ .., last] => format!(
-            "{} and {last}",
-            rest.iter()
-                .map(SharedString::as_ref)
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
     }
 }

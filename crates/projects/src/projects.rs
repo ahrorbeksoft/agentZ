@@ -37,8 +37,9 @@ pub use thread::{
 };
 pub use turn_failure::TurnFailure;
 pub use unreadable::{
-    LoadedState, ParsedState, Unreadable, UnreadableFile, load_state, parse_state, read_file,
-    salvage, set_aside, take_unreadable, tell_unreadable, try_load_state, unreadable_path,
+    LoadedState, ParsedState, Unreadable, UnreadableFile, load_state, load_state_lines,
+    parse_state, read_file, salvage, set_aside, take_unreadable, tell_unreadable, try_load_state,
+    unreadable_path,
 };
 
 use std::collections::BTreeMap;
@@ -197,6 +198,11 @@ pub struct Workspace {
 pub struct ForkPoint {
     pub thread: ThreadId,
     pub entries: usize,
+    /// How many of those entries are messages, as its handoff counts them: a client holds only
+    /// a long conversation's newest entries, so it can't count them itself. 0 in a fork from
+    /// before this was kept.
+    #[serde(default)]
+    pub messages: usize,
 }
 
 /// What a subchat opened beside ([`Thread::subchat`]): its parent, and how many of the

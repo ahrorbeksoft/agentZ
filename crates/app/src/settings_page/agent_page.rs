@@ -3,10 +3,9 @@
 //! module.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::rc::Rc;
 
 use agentz_protocol::accounts::{AccountChoice, AccountId};
-use agentz_protocol::agents::{AgentId, AgentListing, AgentSessions, InstallState};
+use agentz_protocol::agents::{AgentId, AgentListing, AgentSessions};
 use gpui::{AnyElement, App, Context, Entity, Focusable, Window};
 use text_input::{TextInput, TextInputEvent};
 use ui::{ContextMenu, DropdownMenu, PopoverMenu, ScrollableHandle as _, Tooltip, prelude::*};
@@ -20,7 +19,7 @@ use super::agent_panel::{
     AccountSession, AccountState, AccountView, AgentPanel, AgentTab, SessionList, env_follows,
     offers_shared,
 };
-use super::agents_list::{installed_version, render_agent_text_links};
+use super::agents_list::{installed_version, render_agent_text_links, update_button};
 use super::rows::{ContentRow, on_page};
 use super::{
     AgentsPage, MENU_AVATAR_SIZE, SESSIONS_INITIAL_COUNT, SettingsPage, SettingsPageEvent,
@@ -29,7 +28,7 @@ use super::{
 use crate::agent_icons::agent_logo_or;
 use crate::agent_login::{AgentLogin, LoginLayout};
 use crate::confirm_dialog::ConfirmRequest;
-use crate::controls::{ActionButton, failed_badge, icon_tile, status_badge};
+use crate::controls::{failed_badge, icon_tile, status_badge};
 use crate::elicitation_card::sync_elicitation_cards;
 use crate::server_client::ServerClient;
 use crate::settings_page::rows::SettingsSelect as _;
@@ -123,10 +122,7 @@ impl SettingsPage {
             .map_or((None, false), |(version, update_available)| {
                 (Some(version), update_available)
             });
-        let update_error = listing.and_then(|agent| match &agent.install_state {
-            InstallState::Installed { update_error, .. } => update_error.clone(),
-            _ => None,
-        });
+        let install_state = listing.map(|agent| agent.install_state.clone());
         let description = listing
             .map(|agent| agent.description().clone())
             .filter(|description| !description.trim().is_empty());
@@ -237,18 +233,10 @@ impl SettingsPage {
                             .children(details),
                     ),
             )
-            .when(update_available, |row| {
-                let install = self.install_listener(&id, cx);
-                row.child(match update_error {
-                    Some(error) => div()
-                        .id("agent-update-error")
-                        .tooltip(Tooltip::text(error))
-                        .child(ActionButton::new("agent-update", "Retry").on_click(install))
-                        .into_any_element(),
-                    None => ActionButton::new("agent-update", "Update")
-                        .on_click(install)
-                        .into_any_element(),
-                })
+            .when_some(install_state.filter(|_| update_available), |row, state| {
+                row.child(
+                    update_button("agent-update", &state).on_click(self.install_listener(&id, cx)),
+                )
             })
             .child(menu)
             .into_any_element()
@@ -407,6 +395,7 @@ impl SettingsPage {
                     div().debug_selector(|| "account-picker".into()).child(
                         DropdownMenu::new_with_element("account-picker", label, menu)
                             .settings_select()
+                            .attach(gpui::Anchor::BottomLeft)
                             .trigger_size(ButtonSize::Compact),
                     ),
                 )
@@ -446,7 +435,7 @@ impl SettingsPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.agents_page = page;
+        self.leave_agents_page(page, cx);
         if let AgentsPage::Registry = self.agents_page {
             self.agent_search
                 .update(cx, |search, cx| search.set_text(String::new(), cx));
@@ -762,12 +751,8 @@ impl SettingsPage {
             icon: IconName::Trash,
             title: format!("{verb} {name}?").into(),
             message: format!("Threads that use it can't continue until it's {again} again.").into(),
-            detail: None,
             confirm_label: verb.into(),
-            check: None,
-            cancel_label: "Cancel".into(),
-            is_destructive: false,
-            on_confirm: Rc::new(move |window, cx| {
+            ..ConfirmRequest::question(move |window, cx| {
                 registry.update(cx, |registry, cx| {
                     if is_custom {
                         registry.remove_custom_agent(&id, cx)
@@ -781,7 +766,7 @@ impl SettingsPage {
                     }
                 })
                 .log_err();
-            }),
+            })
         }));
     }
 }

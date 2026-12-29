@@ -15,7 +15,7 @@ use util::ResultExt as _;
 use super::super::rows::CardRow;
 use super::super::{SettingsPage, SettingsPageEvent};
 use super::{
-    StorageRow, THREAD_INDENT, THREAD_ROW, checkout_buttons, format_size, render_storage_row,
+    CheckoutWork, StorageRow, THREAD_INDENT, THREAD_ROW, format_size, render_storage_row,
     trash_button,
 };
 use crate::confirm_dialog::ConfirmRequest;
@@ -24,13 +24,18 @@ use crate::machines::MachineId;
 use crate::project_info::{render_project_icon, workspace_icon};
 use crate::project_store::{ProjectStore, ThreadStatus};
 use crate::server_client::ServerClient;
+use crate::settings_page::rows::row_button;
 use crate::show_more::show_more_parts;
+use crate::sidebar::threads_deleted_with;
 use crate::times::{format_ago, format_relative_time};
 
 /// An open project's biggest threads shown at first, and how many more Show more adds, as the
 /// Threads tab pages an agent's sessions.
 const THREADS_INITIAL_COUNT: usize = 5;
 const THREADS_PAGE_COUNT: usize = 25;
+
+/// How far why a checkout couldn't be deleted is set in, under its row's name.
+const CHECKOUT_FAILURE_INDENT: Pixels = px(36.);
 
 /// A thread or chat's row.
 pub(super) struct ThreadRow {
@@ -56,6 +61,7 @@ impl SettingsPage {
         machine: MachineId,
         thread: &ThreadRow,
         is_indented: bool,
+        is_touch: bool,
         cx: &Context<Self>,
     ) -> AnyElement {
         let id = thread.id;
@@ -69,6 +75,7 @@ impl SettingsPage {
         let end = (!thread.is_working).then(|| {
             trash_button(
                 format!("storage-delete-thread-{}", id.0),
+                is_touch,
                 cx.listener(move |this, _, _, cx| this.confirm_delete_thread(machine, id, cx)),
             )
         });
@@ -102,6 +109,7 @@ impl SettingsPage {
         machine: MachineId,
         project: ProjectThreads,
         store: &ProjectStore,
+        is_touch: bool,
         cx: &Context<Self>,
     ) -> Vec<CardRow> {
         let key = (machine, project.project_id);
@@ -174,8 +182,8 @@ impl SettingsPage {
             .copied()
             .unwrap_or(THREADS_INITIAL_COUNT);
         rows.extend(project.threads.into_iter().take(shown).map(|thread| {
-            CardRow::lazy(THREAD_ROW, cx, move |this, cx| {
-                this.render_thread_row(machine, &thread, true, cx)
+            CardRow::lazy(Some(THREAD_ROW), cx, move |this, cx| {
+                this.render_thread_row(machine, &thread, true, is_touch, cx)
             })
         }));
         let hidden = count.saturating_sub(shown);
@@ -220,6 +228,7 @@ impl SettingsPage {
         checkout: &CheckoutStorage,
         threads: &[ThreadId],
         store: &ProjectStore,
+        is_touch: bool,
         cx: &Context<Self>,
     ) -> AnyElement {
         let project = checkout
@@ -266,13 +275,21 @@ impl SettingsPage {
             })
             .unwrap_or_default()
             .into();
+        let key = (client.read(cx).machine(), checkout.path.clone());
+        let (doing, failure) = match self.storage_page.checkout_work.get(&key) {
+            Some(CheckoutWork::Deleting) => (Some("Deleting…"), None),
+            Some(CheckoutWork::Cleaning) => (Some("Cleaning…"), None),
+            Some(CheckoutWork::Failed(failure)) => (None, Some(failure.clone())),
+            None => (None, None),
+        };
         let mut buttons = Vec::new();
         if checkout.kind == WorkspaceKind::Pasture && !is_working && checkout.build_bytes > 0 {
             buttons.push(self.render_clean_pasture_button(
                 client,
-                checkout.path.clone(),
+                key,
                 name.clone(),
                 checkout.build_bytes,
+                is_touch,
                 cx,
             ));
         }
@@ -282,12 +299,35 @@ impl SettingsPage {
             let name = name.clone();
             buttons.push(trash_button(
                 format!("storage-delete-checkout-{name}"),
+                is_touch,
                 cx.listener(move |this, _, _, cx| {
                     this.confirm_delete_checkout(&client, &checkout, &name, cx)
                 }),
             ));
         }
-        let end = Some(checkout_buttons(buttons));
+        let end = match doing {
+            Some(doing) => {
+                let selector = format!("storage-doing-checkout-{name}");
+                div()
+                    .debug_selector(move || selector)
+                    .child(Label::new(doing).size(LabelSize::Small).color(Color::Muted))
+                    .into_any_element()
+            }
+            None => h_flex().gap_0p5().children(buttons).into_any_element(),
+        };
+        let failure = failure.map(|failure| {
+            let selector = format!("storage-failed-checkout-{name}");
+            div()
+                .debug_selector(move || selector)
+                .pl(CHECKOUT_FAILURE_INDENT)
+                .pr_3()
+                .pb_2()
+                .child(
+                    Label::new(failure)
+                        .size(LabelSize::Small)
+                        .color(Color::Error),
+                )
+        });
         let row = render_storage_row(
             StorageRow {
                 selector: format!("storage-checkout-{name}"),
@@ -300,7 +340,7 @@ impl SettingsPage {
                 tag,
                 bytes: checkout.bytes,
                 when: None,
-                end,
+                end: Some(end),
                 is_indented: false,
             },
             cx,
@@ -312,6 +352,7 @@ impl SettingsPage {
                 checkout.path.to_string_lossy().into_owned(),
             ))
             .child(row)
+            .children(failure)
             .into_any_element()
     }
 
@@ -326,10 +367,7 @@ impl SettingsPage {
         let major = version_major(version).to_string();
         let name = format!("Node.js {major}");
         let client = client.clone();
-        let button = Button::new("storage-delete-node", "Delete")
-            .style(ButtonStyle::Outlined)
-            .size(ButtonSize::Compact)
-            .label_size(LabelSize::Small)
+        let button = row_button("storage-delete-node", "Delete")
             .disabled(in_use)
             .when(in_use, |button| {
                 button.tooltip(Tooltip::text(
@@ -403,10 +441,7 @@ impl SettingsPage {
             StorageCache::Node => unreachable!("Node.js has a row of its own"),
         };
         let client = client.clone();
-        let button = Button::new(format!("{selector}-clear"), "Clear")
-            .style(ButtonStyle::Outlined)
-            .size(ButtonSize::Compact)
-            .label_size(LabelSize::Small)
+        let button = row_button(format!("{selector}-clear"), "Clear")
             .disabled(bytes == 0)
             .on_click(cx.listener(move |this, _, _, cx| {
                 let size = format_size(bytes);
@@ -522,19 +557,36 @@ impl SettingsPage {
             })
             .unwrap_or_default();
         let size = format_size(bytes);
+        let store_state = store.read(cx);
+        let below = threads_deleted_with(store_state, &[thread_id])
+            .map(|below| format!(", {below}"))
+            .unwrap_or_default();
         let message = if thread.is_chat() {
-            format!("It takes {size}: its conversation, images and folder. This can't be undone.")
-        } else if let Some(kind) = store.read(cx).workspace_removed_on_delete(thread_id, cx) {
             format!(
-                "It takes {size}: its conversation, images and subthreads. Its {} goes too, \
-                 unless it has changes or another thread uses it. This can't be undone.",
-                kind.label().to_lowercase()
+                "It takes {size}: its conversation, images{below} and folder. This can't be \
+                 undone."
             )
         } else {
-            format!(
-                "It takes {size}: its conversation, images and subthreads. Its worktree or \
-                 pasture stays. This can't be undone."
-            )
+            // What becomes of its checkout, only when it has one.
+            let checkout = match store_state.workspace_removed_on_delete(thread_id, cx) {
+                Some(kind) => format!(
+                    " Its {} goes too, unless it has changes or another thread uses it.",
+                    kind.label().to_lowercase()
+                ),
+                None => store_state
+                    .thread_and_subthreads(thread_id)
+                    .into_iter()
+                    .find_map(|id| store_state.thread_workspace(id))
+                    .map(|workspace| {
+                        format!(" Its {} stays.", workspace.kind.label().to_lowercase())
+                    })
+                    .unwrap_or_default(),
+            };
+            let what = match below.is_empty() {
+                true => "its conversation and images".to_string(),
+                false => format!("its conversation, images{below}"),
+            };
+            format!("It takes {size}: {what}.{checkout} This can't be undone.")
         };
         let request = ConfirmRequest::delete_storage(
             format!("Delete “{}”?", thread.title),
@@ -575,25 +627,23 @@ impl SettingsPage {
         let path = checkout.path.clone();
         let name = name.clone();
         let request = ConfirmRequest::delete_storage(title, message, move |_, cx| {
+            let machine = client.read(cx).machine();
             let store = client.read(cx).projects().clone();
             let removal = store.read(cx).remove_workspace(path.clone(), false, cx);
+            let checkout = (machine, path.clone());
             let name = name.clone();
+            let failure = async move {
+                let failure = match removal.await {
+                    Ok(WorkspaceRemoval::NeedsConfirmation(reason)) => reason,
+                    Ok(_) => return None,
+                    Err(error) => format!("{error:#}"),
+                };
+                Some(SharedString::from(format!(
+                    "Couldn't delete {name}: {failure}"
+                )))
+            };
             page.update(cx, |page, cx| {
-                page.storage_page.error = None;
-                cx.spawn(async move |this, cx| {
-                    let failure = match removal.await {
-                        Ok(WorkspaceRemoval::NeedsConfirmation(reason)) => reason,
-                        Ok(_) => return,
-                        Err(error) => format!("{error:#}"),
-                    };
-                    this.update(cx, |this, cx| {
-                        this.storage_page.error =
-                            Some(format!("Couldn't delete {name}: {failure}").into());
-                        cx.notify();
-                    })
-                    .log_err();
-                })
-                .detach();
+                page.track_checkout_work(checkout, CheckoutWork::Deleting, failure, cx)
             })
             .log_err();
         });

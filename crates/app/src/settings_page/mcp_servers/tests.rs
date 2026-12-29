@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use agentz_protocol::Response;
-use agentz_protocol::agents::{AgentSettings, InstallState, RegistrySnapshot};
+use agentz_protocol::agents::{InstallState, RegistrySnapshot};
 use agentz_protocol::mcp_servers::McpTransport;
 use gpui::{Focusable, TestAppContext};
 
@@ -59,11 +59,11 @@ fn names_the_agents_that_dont_get_a_server() {
         name: name.into(),
     };
     let agents = [agent("mock", "Mock"), agent("claude-acp", "Claude Agent")];
-    assert!(not_given_notes(&agents).is_empty());
+    assert_eq!(not_given_note(&agents), None);
     let agents = [agent("mock", "Mock"), agent("cline", "Cline")];
     assert_eq!(
-        not_given_notes(&agents),
-        ["Not given to Cline, which ignores the MCP servers agentZ gives agents."]
+        not_given_note(&agents).as_deref(),
+        Some("Not given to Cline, which ignores the MCP servers agentZ gives agents.")
     );
 }
 
@@ -86,7 +86,7 @@ fn servers_are_added_configured_switched_and_deleted(cx: &mut TestAppContext) {
             )
         });
         let requests = requests.clone();
-        client.update(cx, |client, cx| {
+        client.update(cx, |client, _| {
             client.answer_for_test(move |request| {
                 requests.borrow_mut().push(request.clone());
                 match request {
@@ -96,17 +96,6 @@ fn servers_are_added_configured_switched_and_deleted(cx: &mut TestAppContext) {
                     _ => None,
                 }
             });
-            client.set_agent_settings_for_test(
-                [(
-                    AgentId::new("mock"),
-                    AgentSettings {
-                        mcp_capabilities: Some(Default::default()),
-                        ..AgentSettings::default()
-                    },
-                )]
-                .into(),
-                cx,
-            );
         });
         crate::machines::init_for_test(vec![client.clone()], cx);
         client
@@ -126,7 +115,10 @@ fn servers_are_added_configured_switched_and_deleted(cx: &mut TestAppContext) {
     let sent = |request: &Request| requests.borrow().contains(request);
     let form = |cx: &mut gpui::VisualTestContext| {
         page.read_with(cx, |page, cx| match &page.mcp_servers_page {
-            McpServersPage::Form(form) => Some((form.server(cx), form.error.clone())),
+            McpServersPage::Form(form) => Some((
+                form.server(cx),
+                form.mistake.as_ref().map(|mistake| mistake.message.clone()),
+            )),
             McpServersPage::List => None,
         })
     };
@@ -190,7 +182,7 @@ fn servers_are_added_configured_switched_and_deleted(cx: &mut TestAppContext) {
 
     // Configure opens it as it is, and a name another server has is refused.
     click("mcp-server-configure-1", cx);
-    assert_eq!(form(cx).map(|(server, _)| server), Some(linear()));
+    assert_eq!(form(cx).map(|(server, _)| server), Some(Ok(linear())));
     page.update(cx, |page, cx| {
         if let McpServersPage::Form(form) = &page.mcp_servers_page {
             form.name
@@ -228,8 +220,34 @@ fn servers_are_added_configured_switched_and_deleted(cx: &mut TestAppContext) {
         name: "github".into(),
         enabled: false,
     }));
-    click("mcp-server-delete-1", cx);
+    click_and_confirm(&page, "mcp-server-delete-1", cx);
     assert!(sent(&Request::DeleteMcpServer("linear".into())));
+}
+
+/// Clicks what asks first, which does nothing yet, and agrees.
+fn click_and_confirm(
+    page: &Entity<SettingsPage>,
+    selector: &'static str,
+    cx: &mut gpui::VisualTestContext,
+) {
+    let asked: Rc<RefCell<Option<ConfirmRequest>>> = Rc::default();
+    let subscription = cx.update(|_, cx| {
+        let asked = asked.clone();
+        cx.subscribe(page, move |_, event: &SettingsPageEvent, _| {
+            if let SettingsPageEvent::Confirm(request) = event {
+                *asked.borrow_mut() = Some(request.clone());
+            }
+        })
+    });
+    let bounds = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is shown"));
+    cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    drop(subscription);
+    let request = asked.borrow_mut().take().expect("it asks first");
+    cx.update(|window, cx| (request.on_confirm)(window, cx));
+    cx.run_until_parked();
 }
 
 #[gpui::test]
@@ -307,18 +325,7 @@ fn servers_are_kept_off_accounts_from_their_menu(cx: &mut TestAppContext) {
                 requests.borrow_mut().push(request.clone());
                 Some(Response::Ok)
             });
-            // Mock takes local servers only, and has two accounts; Claude has one.
-            client.set_agent_settings_for_test(
-                [(
-                    mock.clone(),
-                    AgentSettings {
-                        mcp_capabilities: Some(Default::default()),
-                        ..AgentSettings::default()
-                    },
-                )]
-                .into(),
-                cx,
-            );
+            // Mock has two accounts; Claude has one.
             let account = super::super::tests::account;
             client.set_accounts_for_test(
                 [
@@ -469,7 +476,7 @@ fn shared_servers_are_kept_by_the_app_and_marked_on_a_machine(cx: &mut TestAppCo
         client.set_mcp_servers_for_test(vec![McpServer::agentz(), github()], cx)
     });
     page.update(cx, |page, cx| {
-        page.show_lists(MachineScope::Machine(DEVBOX), cx)
+        page.show_scope(MachineScope::Machine(DEVBOX), cx)
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("use-shared-mcp-servers").is_some());
@@ -477,9 +484,9 @@ fn shared_servers_are_kept_by_the_app_and_marked_on_a_machine(cx: &mut TestAppCo
     assert!(cx.debug_bounds("mcp-server-configure-1").is_none());
     assert!(cx.debug_bounds("mcp-server-delete-1").is_none());
 
-    page.update(cx, |page, cx| page.show_lists(MachineScope::Shared, cx));
+    page.update(cx, |page, cx| page.show_scope(MachineScope::Shared, cx));
     cx.run_until_parked();
-    click("mcp-server-delete-0", cx);
+    click_and_confirm(&page, "mcp-server-delete-0", cx);
     assert!(shared(cx).mcp_servers.is_empty());
     assert!(
         devbox

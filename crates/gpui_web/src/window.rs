@@ -69,6 +69,8 @@ pub(crate) struct WebWindowInner {
     pub(crate) pressed_button: Cell<Option<MouseButton>>,
     pub(crate) last_physical_size: Cell<(u32, u32)>,
     pub(crate) notify_scale: Cell<bool>,
+    /// The canvas's size. The window's is less while a software keyboard covers its bottom.
+    canvas_size: Cell<Size<Pixels>>,
     pub(crate) is_composing: Cell<bool>,
     /// Set while the hidden input is refocused to show or hide the keyboard.
     /// That is a keyboard-visibility hint, not a real activity change;
@@ -76,11 +78,6 @@ pub(crate) struct WebWindowInner {
     /// synchronously from inside an input dispatch, and a `RefCell`
     /// double-borrow panic on wasm never unwinds, wedging the app.
     pub(crate) suppress_focus_status_events: Cell<bool>,
-    /// The visual viewport height when the current pointer gesture began.
-    /// A mid-gesture change means the software keyboard opened or closed and
-    /// reflowed the layout, so the release position no longer refers to what
-    /// the user aimed at.
-    pub(crate) gesture_start_visual_viewport_height: Cell<f64>,
     /// A touch that may still resolve into a tap: its pointer id and starting
     /// position, cleared once it travels beyond touch slop. Virtual keyboard
     /// and IME focus may only change when a touch release completes a tap;
@@ -96,6 +93,11 @@ pub(crate) struct WebWindowInner {
     pub(crate) wheel_last_step_ms: Cell<f64>,
     /// A wheel's notch scrolls at once instead of gliding.
     pub(crate) reduce_motion: Rc<Cell<bool>>,
+    /// The platform's, renewed when the browser takes the graphics away (`graphics_recovery`).
+    pub(crate) wgpu_context: Rc<RefCell<Option<WgpuContext>>>,
+    /// Between a graphics loss and its recovery nothing is drawn.
+    pub(crate) graphics_are_lost: Cell<bool>,
+    pub(crate) recovering_graphics: Cell<bool>,
 }
 
 pub struct WebWindow {
@@ -153,6 +155,7 @@ impl WebWindow {
         _handle: AnyWindowHandle,
         _params: WindowParams,
         context: &WgpuContext,
+        wgpu_context: Rc<RefCell<Option<WgpuContext>>>,
         canvas: web_sys::HtmlCanvasElement,
         surface: wgpu::Surface<'static>,
         browser_window: web_sys::Window,
@@ -233,11 +236,14 @@ impl WebWindow {
             pressed_button: Cell::new(None),
             last_physical_size: Cell::new((0, 0)),
             notify_scale: Cell::new(false),
+            canvas_size: Cell::new(Size::default()),
             is_composing: Cell::new(false),
             suppress_focus_status_events: Cell::new(false),
-            gesture_start_visual_viewport_height: Cell::new(0.0),
             touch_tap_candidate: Cell::new(None),
             reduce_motion,
+            wgpu_context,
+            graphics_are_lost: Cell::new(false),
+            recovering_graphics: Cell::new(false),
             mql_handle: RefCell::new(None),
             pending_physical_size: Cell::new(None),
             raf_id: Cell::new(None),
@@ -374,19 +380,17 @@ impl WebWindow {
                 .pending_physical_size
                 .set(Some((clamped_width, clamped_height)));
 
-            {
-                let mut s = inner.state.borrow_mut();
-                s.bounds.size = Size {
-                    width: px(logical_width),
-                    height: px(logical_height),
-                };
-                s.scale_factor = dpr_f32;
-            }
-
-            let new_size = Size {
+            inner.canvas_size.set(Size {
                 width: px(logical_width),
                 height: px(logical_height),
-            };
+            });
+            inner.sample_viewport();
+            let new_size = inner.window_size();
+            {
+                let mut s = inner.state.borrow_mut();
+                s.bounds.size = new_size;
+                s.scale_factor = dpr_f32;
+            }
 
             inner.with_callback(
                 |callbacks| &mut callbacks.resize,
@@ -427,7 +431,39 @@ impl WebWindowInner {
         }
     }
 
+    /// The canvas's size without what a software keyboard covers.
+    fn window_size(&self) -> Size<Pixels> {
+        let mut size = self.canvas_size.get();
+        size.height = (size.height - self.viewport.borrow().covered_height).max(px(0.));
+        size
+    }
+
+    /// Ends the window above a software keyboard, as the systems' own apps do, so everything
+    /// laid out in it (the message being typed, a dialog, a menu) stays in view. The canvas
+    /// keeps its height: making it shorter would clear it for a frame. What a finger may be
+    /// tapping stays under it: the window waits for it to lift or move
+    /// (`touch_tap_candidate`).
+    pub(crate) fn fit_window(&self) {
+        let size = self.window_size();
+        let scale_factor = {
+            let mut state = self.state.borrow_mut();
+            if state.bounds.size == size || self.canvas_size.get() == Size::default() {
+                return;
+            }
+            state.bounds.size = size;
+            state.scale_factor
+        };
+        self.with_callback(
+            |callbacks| &mut callbacks.resize,
+            |callback| callback(size, scale_factor),
+        );
+    }
+
     pub(crate) fn notify_viewport_changed(&self) {
+        self.sample_viewport();
+        if self.touch_tap_candidate.get().is_none() {
+            self.fit_window();
+        }
         self.with_callback(
             |callbacks| &mut callbacks.visual_viewport_changed,
             |callback| callback(),
@@ -470,6 +506,10 @@ impl WebWindowInner {
             // (e.g. views invalidated during draw) schedule the next request
             // instead of being swallowed.
             this.raf_id.set(None);
+            if this.graphics_are_lost.get() {
+                // Recovering draws the whole window, whatever was asked for meanwhile.
+                return;
+            }
             this.step_wheel_animation();
             this.with_callback(
                 |callbacks| &mut callbacks.request_frame,
@@ -679,12 +719,32 @@ fn document_visibility(browser_window: &web_sys::Window) -> WindowVisibility {
     }
 }
 
+/// A phone shows one app at a time, so a page that shows there is the one in use, focused or
+/// not: it isn't after it comes back from the background, until the first tap, and an
+/// inactive window draws at half the frame rate. A tablet may have another app beside it.
 fn document_is_active(browser_window: &web_sys::Window) -> bool {
     document_visibility(browser_window).is_visible()
-        && browser_window
-            .document()
-            .and_then(|document| document.has_focus().ok())
-            .unwrap_or(true)
+        && (is_phone_screen(browser_window)
+            || browser_window
+                .document()
+                .and_then(|document| document.has_focus().ok())
+                .unwrap_or(true))
+}
+
+fn is_phone_screen(browser_window: &web_sys::Window) -> bool {
+    const NARROWEST_TABLET: i32 = 600;
+    let is_touch = browser_window
+        .match_media("(pointer: coarse)")
+        .ok()
+        .flatten()
+        .is_some_and(|query| query.matches());
+    is_touch
+        && browser_window.screen().is_ok_and(|screen| {
+            matches!(
+                (screen.width(), screen.height()),
+                (Ok(width), Ok(height)) if width.min(height) < NARROWEST_TABLET
+            )
+        })
 }
 
 struct MqlHandle {
@@ -1016,6 +1076,10 @@ impl PlatformWindow for WebWindow {
     }
 
     fn draw(&self, scene: &Scene) {
+        if self.inner.graphics_are_lost.get() {
+            // The size asked for meanwhile is taken in by the first frame after recovering.
+            return;
+        }
         if let Some((width, height)) = self.inner.pending_physical_size.take() {
             if self.inner.canvas.width() != width || self.inner.canvas.height() != height {
                 self.inner.canvas.set_width(width);

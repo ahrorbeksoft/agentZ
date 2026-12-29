@@ -315,7 +315,7 @@ impl SettingsPlace {
             Self::Notifications => "Notifications",
             Self::Threads => "Threads",
             Self::Subthreads => "Subthreads",
-            Self::ThreadTitles => "Thread Titles",
+            Self::ThreadTitles => "Thread titles",
             Self::Artifacts => "Artifacts",
             Self::Agents => "Agents",
             Self::Agent(agent_id) => return format!("Settings › Agents › {agent_id}"),

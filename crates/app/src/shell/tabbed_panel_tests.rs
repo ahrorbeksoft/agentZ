@@ -5,26 +5,12 @@
 use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point};
 use projects::ThreadId;
 
+use super::panel_tests::support::{click, hold_from, key, let_go, open_tab};
 use super::panel_tests::{open, open_beside, open_shell, set_panel};
 use super::terminal_tests::{list, terminal};
 use super::*;
 use crate::ToggleDiff;
 use crate::tabbed_panel::{PanelState, PanelTab};
-
-fn key(thread: u64) -> ThreadKey {
-    ThreadKey {
-        machine: MachineId::Local,
-        thread: ThreadId(thread),
-    }
-}
-
-fn click(selector: &'static str, cx: &mut VisualTestContext) {
-    let bounds = cx
-        .debug_bounds(selector)
-        .unwrap_or_else(|| panic!("{selector} is shown"));
-    cx.simulate_click(bounds.center(), Modifiers::none());
-    cx.run_until_parked();
-}
 
 /// Opens the tab's right-click menu and picks an entry of it.
 pub(super) fn choose_in_tab_menu(
@@ -43,11 +29,6 @@ pub(super) fn choose_in_tab_menu(
     click(entry, cx);
 }
 
-fn open_tab(shell: &Entity<Shell>, tab: PanelTab, cx: &mut VisualTestContext) {
-    shell.update_in(cx, |shell, window, cx| shell.open_in_panel(tab, window, cx));
-    cx.run_until_parked();
-}
-
 /// Holds the element and moves it to `to`, as a drag does.
 fn drag_to(
     from: gpui::Point<Pixels>,
@@ -55,14 +36,9 @@ fn drag_to(
     release: bool,
     cx: &mut VisualTestContext,
 ) {
-    let none = Modifiers::none();
-    cx.simulate_mouse_down(from, MouseButton::Left, none);
-    cx.simulate_mouse_move(from + point(px(0.), px(4.)), MouseButton::Left, none);
-    for _ in 0..2 {
-        cx.simulate_mouse_move(to, MouseButton::Left, none);
-    }
+    hold_from(from, to, cx);
     if release {
-        cx.simulate_mouse_up(to, MouseButton::Left, none);
+        let_go(to, cx);
     }
     cx.run_until_parked();
 }

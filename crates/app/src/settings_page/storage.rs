@@ -1,8 +1,8 @@
 //! Settings › Storage (design/storage): what agentZ keeps on a machine and the room it takes, as
 //! the machine's server keeps it measured. The total and a bar of each kind lead; a group for
 //! each kind follows, biggest first: chats, threads by project, worktrees and pastures, agents,
-//! and Node.js and logs. A row that can go shows a trash button on hover, which asks first and
-//! deletes for good; a working thread's data and a checkout with changes are listed with why
+//! and Node.js and logs. A row that can go shows a trash button on hover (always on a touch
+//! screen), which asks first and deletes for good; a working thread's data and a checkout with changes are listed with why
 //! they stay. A pasture's row also shows a broom, which deletes its build output.
 
 mod build_output;
@@ -10,22 +10,26 @@ mod cleanup;
 mod groups;
 
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use agentz_protocol::storage::{Storage, StorageCache};
 use gpui::{AnyElement, App, Context, Hsla, Window};
 use projects::ProjectId;
 use ui::{Tooltip, prelude::*};
+use util::ResultExt as _;
 
 use super::header::PageHeader;
 use super::rows::{CardRow, ContentRow, divided_rows};
 use super::sharing::MachineScope;
 use super::skills::render_error;
-use super::{Section, SettingsPage};
+use super::{Section, SettingsPage, render_section_title};
 use crate::agent_icons::agent_logo_or;
 use crate::controls::ACCOUNT_COLORS;
 use crate::machines::MachineId;
 use crate::quick_loading::loading_line;
+use crate::responsive::is_touch_layout;
+use crate::sizes::format_size;
 use groups::{listed_threads, threads_by_folder};
 
 const ROW_GROUP: &str = "storage-row";
@@ -33,6 +37,9 @@ const ROW_GROUP: &str = "storage-row";
 const SIZE_WIDTH: Pixels = px(64.);
 const WHEN_WIDTH: Pixels = px(34.);
 const SLOT_WIDTH: Pixels = px(22.);
+/// What follows a row's size: when it was last used and its trash, or its buttons, or what's
+/// being done to it. As wide on every row, or the sizes wouldn't line up down the page.
+const TAIL_WIDTH: Pixels = px(66.);
 /// The rows there can be hundreds of, which are of one height each: every text in them is one
 /// line.
 const THREAD_ROW: &str = "storage-thread";
@@ -47,7 +54,7 @@ pub(super) struct StoragePage {
     open_projects: HashSet<(MachineId, ProjectId)>,
     /// How many of an open project's threads show.
     threads_shown: HashMap<(MachineId, ProjectId), usize>,
-    /// Why the last Delete, Clear or Clean Up Now failed.
+    /// Why the last Clear or Clean Up Now failed.
     pub(super) error: Option<SharedString>,
     /// The last cleanup run's results are unfolded.
     report_open: bool,
@@ -57,8 +64,21 @@ pub(super) struct StoragePage {
     cleaning_build_output: HashSet<MachineId>,
     /// What each machine's last Clean build output freed.
     build_output_freed: HashMap<MachineId, u64>,
+    /// The worktrees and pastures being deleted or cleaned, and those that couldn't be.
+    checkout_work: HashMap<CheckoutKey, CheckoutWork>,
     /// The machine whose server was told the page shows it, so it measures.
     pub(super) watched: Option<MachineId>,
+}
+
+/// A worktree or pasture, by its machine and folder.
+type CheckoutKey = (MachineId, PathBuf);
+
+/// What was last asked for a worktree or pasture from its row, until it's done.
+enum CheckoutWork {
+    Deleting,
+    Cleaning,
+    /// Why it couldn't be deleted or cleaned.
+    Failed(SharedString),
 }
 
 /// The kinds the bar and the groups show, in their order.
@@ -134,6 +154,10 @@ impl SettingsPage {
         if shown == self.storage_page.watched {
             return;
         }
+        // Why a delete failed is for whoever saw it fail, not for the next visit.
+        self.storage_page
+            .checkout_work
+            .retain(|_, work| !matches!(work, CheckoutWork::Failed(_)));
         let previous = std::mem::replace(&mut self.storage_page.watched, shown);
         self.unwatch_storage(previous, cx);
         if let Some(client) = shown.and_then(|machine| self.machines.read(cx).client(machine, cx)) {
@@ -148,10 +172,46 @@ impl SettingsPage {
         }
     }
 
+    /// Shows on a worktree's or pasture's row that `work` is being done to it, until `failure`
+    /// resolves to why it couldn't be, if it couldn't. A machine that disconnects fails it too.
+    fn track_checkout_work(
+        &mut self,
+        checkout: CheckoutKey,
+        work: CheckoutWork,
+        failure: impl Future<Output = Option<SharedString>> + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.storage_page.error = None;
+        self.storage_page
+            .checkout_work
+            .insert(checkout.clone(), work);
+        cx.spawn(async move |this, cx| {
+            let failure = failure.await;
+            this.update(cx, |this, cx| {
+                let work = &mut this.storage_page.checkout_work;
+                match failure {
+                    Some(failure) => work.insert(checkout, CheckoutWork::Failed(failure)),
+                    None => work.remove(&checkout),
+                };
+                cx.notify();
+            })
+            .log_err();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn has_failure(&self, machine: MachineId, checkout: &Path) -> bool {
+        self.storage_page
+            .checkout_work
+            .get(&(machine, checkout.to_path_buf()))
+            .is_some_and(|work| matches!(work, CheckoutWork::Failed(_)))
+    }
+
     /// The page's header, with the machine it shows or Shared, whose cleanup rules machines
     /// take.
     pub(super) fn storage_header(&self, window: &mut Window, cx: &mut Context<Self>) -> PageHeader {
-        PageHeader::new("Storage").actions(self.machines.read(cx).has_remotes().then(|| {
+        PageHeader::new("Storage").actions(self.has_multiple_machines(cx).then(|| {
             self.render_scope_picker(
                 "storage-machine",
                 self.storage_view(cx),
@@ -171,6 +231,7 @@ impl SettingsPage {
         if self.storage_view(cx) == MachineScope::Shared {
             return vec![ContentRow::section(self.render_shared_cleanup(window, cx))];
         }
+        let is_touch = is_touch_layout(window);
         let machine = self.agents_machine;
         let client = self.agents_client(cx);
         let label = self.machines.read(cx).label(machine, cx);
@@ -238,14 +299,16 @@ impl SettingsPage {
         let chat_rows = chats
             .into_iter()
             .map(|chat| {
-                CardRow::lazy(THREAD_ROW, cx, move |this, cx| {
-                    this.render_thread_row(machine, &chat, false, cx)
+                CardRow::lazy(Some(THREAD_ROW), cx, move |this, cx| {
+                    this.render_thread_row(machine, &chat, false, is_touch, cx)
                 })
             })
             .collect();
         let thread_rows = project_threads
             .into_iter()
-            .flat_map(|project| self.render_project_threads(machine, project, store.read(cx), cx))
+            .flat_map(|project| {
+                self.render_project_threads(machine, project, store.read(cx), is_touch, cx)
+            })
             .collect();
         let threads_by_folder = Rc::new(threads_by_folder(&checkouts, store.read(cx)));
         let checkout_rows = checkouts
@@ -253,10 +316,13 @@ impl SettingsPage {
             .map(|checkout| {
                 let (client, store) = (client.clone(), store.clone());
                 let threads_by_folder = threads_by_folder.clone();
-                CardRow::lazy(CHECKOUT_ROW, cx, move |this, cx| {
+                // Why one couldn't be deleted goes under its row, over as many lines as it takes.
+                let kind = (!self.has_failure(machine, &checkout.path)).then_some(CHECKOUT_ROW);
+                CardRow::lazy(kind, cx, move |this, cx| {
                     let threads = threads_by_folder.get(&checkout.path);
                     let threads = threads.map_or(&[][..], Vec::as_slice);
-                    this.render_checkout_row(&client, &checkout, threads, store.read(cx), cx)
+                    let store = store.read(cx);
+                    this.render_checkout_row(&client, &checkout, threads, store, is_touch, cx)
                 })
             })
             .collect();
@@ -313,31 +379,9 @@ impl SettingsPage {
                 .find(|(listed, _)| *listed == kind)
                 .map_or(0, |(_, bytes)| *bytes);
             page.push(ContentRow::section(render_group_label(kind, total)));
-            page.extend(divided_rows(rows, rems(0.5), cx));
+            page.extend(divided_rows(rows, rems(0.625), cx));
         }
         page
-    }
-}
-
-/// As `du -h` rounds: whole numbers from 10 up, a decimal under.
-pub(crate) fn format_size(bytes: u64) -> String {
-    const KB: f64 = 1024.;
-    const MB: f64 = KB * 1024.;
-    const GB: f64 = MB * 1024.;
-    let bytes_f = bytes as f64;
-    let (value, unit) = if bytes_f < KB {
-        return format!("{bytes} B");
-    } else if bytes_f < MB {
-        (bytes_f / KB, "KB")
-    } else if bytes_f < GB {
-        (bytes_f / MB, "MB")
-    } else {
-        (bytes_f / GB, "GB")
-    };
-    if value < 10. {
-        format!("{value:.1} {unit}")
-    } else {
-        format!("{value:.0} {unit}")
     }
 }
 
@@ -423,20 +467,17 @@ fn render_summary(
         .into_any_element()
 }
 
-/// A group's label with its total beside it.
+/// A group's title with its total beside it, as Settings' other sections.
 fn render_group_label(kind: Kind, total: u64) -> AnyElement {
     h_flex()
         .debug_selector(move || format!("storage-group-{}", kind.name()))
+        .min_h(rems(1.25))
         .gap_2()
-        .child(
-            Label::new(kind.name())
-                .size(LabelSize::Small)
-                .color(Color::Muted),
-        )
+        .child(render_section_title(kind.name()))
         .child(
             Label::new(format_size(total))
                 .size(LabelSize::Small)
-                .color(Color::Placeholder),
+                .color(Color::Muted),
         )
         .into_any_element()
 }
@@ -456,6 +497,7 @@ fn render_storage_row(row: StorageRow, cx: &App) -> AnyElement {
         end,
         is_indented,
     } = row;
+    let size_selector = format!("{selector}-size");
     // GPUI repaints for a hover only on an element with an id, which keeps its hover state.
     h_flex()
         .id(SharedString::from(selector.clone()))
@@ -481,33 +523,52 @@ fn render_storage_row(row: StorageRow, cx: &App) -> AnyElement {
                 .child(Label::new(name).truncate())
                 .children(detail.map(|detail| {
                     Label::new(detail)
-                        .size(LabelSize::XSmall)
-                        .color(Color::Placeholder)
+                        .size(LabelSize::Small)
+                        .color(Color::Muted)
                         .truncate()
                 })),
         )
         .children(tag.map(|(text, color)| render_tag(text, color, cx)))
         .child(
-            div().w(SIZE_WIDTH).flex_none().flex().justify_end().child(
-                Label::new(format_size(bytes))
-                    .size(LabelSize::Small)
-                    .color(Color::Muted),
-            ),
-        )
-        .children(when.map(|when| {
-            div().w(WHEN_WIDTH).flex_none().flex().justify_end().child(
-                Label::new(when)
-                    .size(LabelSize::XSmall)
-                    .color(Color::Placeholder),
-            )
-        }))
-        .child(
             div()
-                .min_w(SLOT_WIDTH)
+                .debug_selector(move || size_selector)
+                .w(SIZE_WIDTH)
                 .flex_none()
                 .flex()
-                .justify_center()
-                .children(end),
+                .justify_end()
+                .child(
+                    Label::new(format_size(bytes))
+                        .size(LabelSize::Small)
+                        .color(Color::Muted),
+                ),
+        )
+        .child(
+            h_flex()
+                .w(TAIL_WIDTH)
+                .flex_none()
+                .justify_between()
+                .map(|tail| match when {
+                    Some(when) => tail
+                        .child(
+                            div()
+                                .w(WHEN_WIDTH)
+                                .flex_none()
+                                .flex()
+                                .justify_end()
+                                .child(Label::new(when).size(LabelSize::Small).color(Color::Muted)),
+                        )
+                        .child(
+                            div()
+                                .w(SLOT_WIDTH)
+                                .flex_none()
+                                .flex()
+                                .justify_center()
+                                .children(end),
+                        ),
+                    None => tail
+                        .justify_end()
+                        .children(end.map(|end| div().flex_none().child(end))),
+                }),
         )
         .into_any_element()
 }
@@ -523,20 +584,10 @@ fn render_tag(text: &'static str, color: Color, cx: &App) -> Div {
         .child(Label::new(text).size(LabelSize::XSmall).color(color))
 }
 
-/// The end of a worktree's or pasture's row: room for a pasture's broom beside the trash, so
-/// sizes line up down the group.
-fn checkout_buttons(buttons: Vec<AnyElement>) -> AnyElement {
-    h_flex()
-        .w(SLOT_WIDTH * 2. + px(2.))
-        .gap_0p5()
-        .justify_end()
-        .children(buttons)
-        .into_any_element()
-}
-
-/// The trash button a row shows on hover.
+/// The trash button a row shows on hover, or always where a touch screen has no hover to give.
 fn trash_button(
     selector: String,
+    is_touch: bool,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     div()
@@ -544,7 +595,7 @@ fn trash_button(
             let selector = selector.clone();
             move || selector
         })
-        .visible_on_hover(ROW_GROUP)
+        .when(!is_touch, |button| button.visible_on_hover(ROW_GROUP))
         .child(
             IconButton::new(SharedString::from(selector), IconName::Trash)
                 .icon_size(IconSize::Small)

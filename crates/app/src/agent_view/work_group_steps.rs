@@ -15,6 +15,7 @@ use ui::{ScrollAxes, Scrollbars, WithScrollbar as _, prelude::*};
 
 use super::entries::remeasure_after_layout;
 use super::tool_call::tool_call_motion_key;
+use super::work_groups::thought_motion_key;
 use super::{AgentView, Row};
 use crate::fixed_rows::known_row;
 
@@ -261,7 +262,12 @@ impl AgentView {
                         .permission_request(&tool_call.id)
                         .is_some()
             }
-            Entry::AgentThought(_) => self.toggled_thoughts.contains(&index),
+            Entry::AgentThought(_) => {
+                self.toggled_thoughts.contains(&index)
+                    || self
+                        .moving_contents
+                        .contains_key(&thought_motion_key(index))
+            }
             _ => false,
         }
     }

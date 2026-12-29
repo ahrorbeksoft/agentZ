@@ -5,6 +5,8 @@
 use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point};
 use projects::ThreadId;
 
+use super::full_place::tests::resize;
+use super::panel_tests::support::{bounds, click};
 use super::panel_tests::{drag, open, open_beside, open_shell, width};
 use super::tabbed_panel_tests::choose_in_tab_menu;
 use super::*;
@@ -12,22 +14,6 @@ use crate::app_settings::ThreadPanelStyle;
 use crate::panel_layouts::DEFAULT_SIDEBAR_WIDTH;
 use crate::tabbed_panel::PanelTab;
 use crate::{ToggleDiff, ToggleSidePanel};
-
-fn resize(width: f32, cx: &mut VisualTestContext) {
-    cx.simulate_resize(gpui::size(px(width), px(900.)));
-    cx.run_until_parked();
-}
-
-fn bounds(selector: &'static str, cx: &mut VisualTestContext) -> gpui::Bounds<Pixels> {
-    cx.debug_bounds(selector)
-        .unwrap_or_else(|| panic!("{selector} is shown"))
-}
-
-fn click(selector: &'static str, cx: &mut VisualTestContext) {
-    let center = bounds(selector, cx).center();
-    cx.simulate_click(center, Modifiers::none());
-    cx.run_until_parked();
-}
 
 /// The side panel's icon, which opens it at the thread's changes and closes it.
 fn toggle_panel(cx: &mut VisualTestContext) {
