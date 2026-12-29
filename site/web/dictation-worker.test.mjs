@@ -31,7 +31,7 @@ async function until(done) {
   }
 }
 
-function load({ init = async () => {} } = {}) {
+function load({ init = async () => {}, putting = 0 } = {}) {
   const source = readFileSync(new URL("./dictation-worker.js", import.meta.url), "utf8")
     .replace(IMPORT, "")
     .replace("import.meta.url", '"https://agent.example/dictation-worker.js"');
@@ -49,7 +49,11 @@ function load({ init = async () => {} } = {}) {
     caches: {
       open: async () => ({
         match: async (key) => kept.get(key)?.clone(),
-        put: async (key, response) => kept.set(key, response),
+        put: async (key, response) => {
+          worker.putting = true;
+          await pause(putting);
+          kept.set(key, response);
+        },
         delete: async (key) => kept.delete(key),
       }),
     },
@@ -116,6 +120,17 @@ test("a language removed as it downloads isn't kept, and picked again it downloa
   await until(() => worker.of("installed").length > 0);
   assert.deepEqual(worker.of("installed"), [{ type: "installed", name: "uz.gz" }]);
   assert.ok(worker.kept.has("/dictation-models/uz"));
+});
+
+test("a language removed while its file is stored isn't kept", async () => {
+  const worker = load({ putting: 30 });
+  worker.send({ type: "install", file: pack("uz") });
+  worker.downloads[0].finish();
+  await until(() => worker.putting);
+  worker.send({ type: "remove", names: ["uz"] });
+  await pause(100);
+  assert.equal(worker.kept.size, 0);
+  assert.deepEqual(worker.of("installed"), []);
 });
 
 test("a recognizer that didn't load is asked for again by the next dictation", async () => {

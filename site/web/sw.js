@@ -54,7 +54,8 @@ self.addEventListener("install", (event) => {
       const update = self.registration.active !== null;
       for (const path of PRECACHE) {
         if ((!update && isModule(path)) || (await cache.match(path))) continue;
-        // The other files' names carry their hash, so a copy the browser has is this build's.
+        // The app's files carry their hash in their names, so a copy the browser has is this
+        // build's; it asks again itself for one that doesn't, a snippet.
         const response = await fetch(path === PAGE ? new Request(path, { cache: "no-cache" }) : path);
         if (!response.ok || (path !== PAGE && isHtml(response))) {
           throw new Error(`${path}: ${response.status}`);

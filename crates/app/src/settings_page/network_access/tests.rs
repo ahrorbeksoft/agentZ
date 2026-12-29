@@ -147,12 +147,13 @@ fn sharing_pairs_a_device_and_revokes(cx: &mut TestAppContext) {
             .any(|request| matches!(request, NetworkRequest::CreatePairing { .. }))
     );
 
-    client.update(cx, |client, cx| {
-        client.set_network_for_test(status(true, Some(7400)), cx)
-    });
+    // Without Tailscale Serve, Pair a Device shows the local code and address, on Cloud Relay
+    // too, which takes no codes.
+    let mut with_relay = status(true, Some(7400));
+    with_relay.relay.hostname = Some("t-0123456789ab.1lc.uz".into());
+    client.update(cx, |client, cx| client.set_network_for_test(with_relay, cx));
     cx.run_until_parked();
 
-    // Without Tailscale Serve, Pair a Device shows the local code and address.
     click("sharing-pair", cx);
     assert!(requests.borrow().contains(&NetworkRequest::CreatePairing {
         browsers: false,

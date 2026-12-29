@@ -416,7 +416,7 @@ async fn confirm_stopping_turns(
     );
     let Ok(answer) = window.update(cx, |_, window, cx| {
         window.prompt(
-            PromptLevel::Warning,
+            PromptLevel::Info,
             "Stop the running turns and update?",
             Some(&detail),
             &["Update", "Cancel"],
@@ -437,7 +437,7 @@ async fn confirm_restarting(
     let (title, message) = restart_update_message(std::slice::from_ref(stops));
     let Ok(answer) = window.update(cx, |_, window, cx| {
         window.prompt(
-            PromptLevel::Warning,
+            PromptLevel::Info,
             &title,
             Some(&message),
             &["Restart and Update", "Cancel"],

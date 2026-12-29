@@ -124,6 +124,9 @@ pub(super) async fn download_remote_server(
 ) -> Result<PathBuf> {
     let release_directory = directory.join(tag);
     let path = release_directory.join(format!("agentz-server-{}", platform.rust_target()));
+    if path.is_file() {
+        return Ok(path);
+    }
     // One at a time: after an update every machine connects, and wants the same one.
     static DOWNLOADING: futures::lock::Mutex<()> = futures::lock::Mutex::new(());
     let _downloading = DOWNLOADING.lock().await;

@@ -7,7 +7,6 @@ use agentz_protocol::agents::{AgentId, AgentListing, InstallState};
 use gpui::{AnyElement, App, ClickEvent, Context, Window, uniform_list};
 use ui::{
     ContextMenu, ContextMenuEntry, DropdownMenu, IconPosition, PopoverMenu, ScrollableHandle as _,
-    TintColor, ToggleButtonGroup, ToggleButtonGroupSize, ToggleButtonGroupStyle,
     ToggleButtonSimple, Tooltip, WithScrollbar as _, prelude::*,
 };
 use util::ResultExt as _;
@@ -17,6 +16,7 @@ use super::rows::{ContentRow, render_loading_row, render_section};
 use super::search::searchable;
 use super::{AgentsPage, CONTENT_WIDTH, RegistryFilter, SettingsPage};
 use crate::agent_icons::agent_logo_or;
+use crate::controls::{choice_switch, search_field};
 use crate::machines::MachineId;
 use crate::settings_page::rows::SettingsSelect as _;
 use search_folding::{SearchText as _, fold_search_text};
@@ -139,7 +139,7 @@ impl SettingsPage {
             .enumerate()
             .map(|(index, agent)| {
                 let row = self.render_installed_agent(agent, index == 0, index + 1 == count, cx);
-                searchable(agent.name(), "", row, cx)
+                searchable(&[agent.name()], row, cx)
             })
             .collect();
         if rows.is_empty() {
@@ -301,23 +301,8 @@ impl SettingsPage {
         matches.sort_by_cached_key(|(_, agent)| agent.name().to_lowercase());
         let matches: Vec<usize> = matches.into_iter().map(|(index, _)| index).collect();
 
-        let search = h_flex()
-            .flex_1()
-            .min_w_0()
-            .h(px(32.))
-            .px_3()
-            .gap_2()
-            .rounded_md()
-            .border_1()
-            .border_color(colors.border)
-            .bg(colors.editor_background)
-            .child(
-                Icon::new(IconName::MagnifyingGlass)
-                    .size(IconSize::Small)
-                    .color(Color::Muted),
-            )
-            .child(div().flex_1().min_w_0().child(self.agent_search.clone()));
-        let filter_buttons = ToggleButtonGroup::single_row(
+        let search = search_field(&self.agent_search, window, cx).flex_1();
+        let filter_buttons = choice_switch(
             "registry-filter",
             [
                 ToggleButtonSimple::new(
@@ -337,16 +322,12 @@ impl SettingsPage {
                     }),
                 ),
             ],
-        )
-        .style(ToggleButtonGroupStyle::Outlined)
-        .size(ToggleButtonGroupSize::Custom(rems_from_px(32_f32)))
-        .label_size(LabelSize::Default)
-        .auto_width()
-        .selected_index(match filter {
-            RegistryFilter::All => 0,
-            RegistryFilter::Installed => 1,
-            RegistryFilter::NotInstalled => 2,
-        });
+            match filter {
+                RegistryFilter::All => 0,
+                RegistryFilter::Installed => 1,
+                RegistryFilter::NotInstalled => 2,
+            },
+        );
 
         let column = || div().w_full().max_w(CONTENT_WIDTH).px_8();
         let list = if matches.is_empty() {
@@ -448,7 +429,7 @@ impl SettingsPage {
         match &agent.install_state {
             InstallState::NotInstalled => actions.push(
                 Button::new(element_id("install"), "Install")
-                    .style(ButtonStyle::Tinted(TintColor::Accent))
+                    .style(ButtonStyle::Filled)
                     .start_icon(
                         Icon::new(IconName::Download)
                             .size(IconSize::Small)
@@ -707,7 +688,7 @@ pub(super) fn update_button(id: impl Into<ElementId>, state: &InstallState) -> B
             update_error: Some(error),
             ..
         } => retry_button(id, error.clone()),
-        _ => Button::new(id, "Update").style(ButtonStyle::Tinted(TintColor::Accent)),
+        _ => Button::new(id, "Update").style(ButtonStyle::Filled),
     }
 }
 

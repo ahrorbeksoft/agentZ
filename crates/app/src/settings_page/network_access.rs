@@ -190,9 +190,9 @@ impl SettingsPage {
     ) -> AnyElement {
         let machine = self.agents_machine;
         let listening = status.port.is_some();
-        // Use the browser-reachable Tailscale HTTPS or Cloud Relay hostname whenever active
-        // so the agent.1lc.uz link and QR code work in both apps and browsers.
-        let browsers = status.tailscale.serve_url.is_some() || status.relay.hostname.is_some();
+        // At `tailscale serve`'s address, the agent.1lc.uz link and QR code work in both apps
+        // and browsers. Cloud Relay takes no codes, only the account's own devices.
+        let browsers = status.tailscale.serve_url.is_some();
         let pair_button = Button::new("sharing-pair", "Pair a Device…")
             .style(ButtonStyle::Subtle)
             .label_size(LabelSize::Small)

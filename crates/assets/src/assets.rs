@@ -27,8 +27,7 @@ util::fs_embed! {
 // The web app's module is downloaded on every first visit, so it embeds only what its first
 // frame needs. `tooling/build-web.sh` serves the rest beside the page: the font faces
 // `DEFERRED_FONTS` names, loaded once the app runs (`app`'s `web_fonts.rs`), and the sounds,
-// played from their URLs (`web_media.rs`). The themes the app never applies (it offers only
-// the curated ones, falling back to One) are left out.
+// played from their URLs (`web_media.rs`).
 #[cfg(target_family = "wasm")]
 util::fs_embed! {
     pub struct Assets,
@@ -39,7 +38,6 @@ util::fs_embed! {
         "icons/**/*",
         "images/**/*",
         "themes/curated/*",
-        "themes/one/*",
         "prompts/**/*",
         "*.md",
     ],

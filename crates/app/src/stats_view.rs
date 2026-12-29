@@ -27,10 +27,11 @@ use std::rc::Rc;
 use agentz_protocol::agents::AgentId;
 use chrono::Local;
 use gpui::{AnyElement, App, Context, EventEmitter, FocusHandle, Focusable, Subscription, Window};
-use ui::{ToggleButtonGroup, ToggleButtonGroupStyle, ToggleButtonSimple, Tooltip, prelude::*};
+use ui::{ToggleButtonSimple, Tooltip, prelude::*};
 
 use crate::agent_icons::agent_logo_or;
 use crate::app_settings::AppSettingsStore;
+use crate::controls::choice_switch;
 use crate::machines::{MachineId, Machines};
 use crate::quick_loading::ask_again_button;
 use crate::settings_page::{SETTINGS_CORNER_RADIUS, counts_as_installed, render_row_description};
@@ -205,13 +206,9 @@ impl StatsView {
             .gap_3()
             .items_center()
             .child(
-                div().debug_selector(|| "stats-range".into()).child(
-                    ToggleButtonGroup::single_row("stats-range", ranges)
-                        .style(ToggleButtonGroupStyle::Outlined)
-                        .label_size(LabelSize::Small)
-                        .auto_width()
-                        .selected_index(range_index),
-                ),
+                div()
+                    .debug_selector(|| "stats-range".into())
+                    .child(choice_switch("stats-range", ranges, range_index)),
             )
             .child(span)
             .child(div().flex_1())
@@ -222,13 +219,9 @@ impl StatsView {
                 cx,
             ))
             .child(
-                div().debug_selector(|| "stats-metric".into()).child(
-                    ToggleButtonGroup::single_row("stats-metric", metrics)
-                        .style(ToggleButtonGroupStyle::Outlined)
-                        .label_size(LabelSize::Small)
-                        .auto_width()
-                        .selected_index(metric_index),
-                ),
+                div()
+                    .debug_selector(|| "stats-metric".into())
+                    .child(choice_switch("stats-metric", metrics, metric_index)),
             )
             .child(refresh)
             .into_any_element()

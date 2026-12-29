@@ -152,6 +152,7 @@ impl Network {
             if self.settings().https_exit {
                 self.apply_exit(false).await;
             }
+            let _applying = self.inner.applying.lock().await;
             self.sync_announcement();
         }
     }

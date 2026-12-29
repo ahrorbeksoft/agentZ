@@ -148,8 +148,6 @@ pub async fn connect(
     })
 }
 
-/// Opens a WebSocket to the machine at `address` and says `hello`, which lets the browser in
-/// as a device: its id, and its new token after pairing.
 /// The socket closed before it opened: nothing answers at the address, as far as a page is told.
 #[derive(Debug)]
 struct NotOpened(String);
@@ -162,6 +160,8 @@ impl std::fmt::Display for NotOpened {
 
 impl std::error::Error for NotOpened {}
 
+/// Opens a WebSocket to the machine at `address` and says `hello`, which lets the browser in
+/// as a device: its id, and its new token after pairing.
 async fn open_as_device(
     address: &str,
     hello: NetworkHello,

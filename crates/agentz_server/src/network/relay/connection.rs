@@ -59,6 +59,8 @@ impl TunnelConnection {
     }
 
     fn note(&mut self, answer: Option<bool>) -> Option<TunnelChange> {
+        // One that answered before and doesn't now has hung.
+        let answer = answer.or(self.answered.then_some(false));
         self.answered |= answer.is_some();
         match answer {
             Some(true) if !self.connected => {
@@ -91,5 +93,26 @@ impl TunnelConnection {
             }
             Some(true) | None => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_that_stops_answering_is_lost_and_one_that_never_did_is_not() {
+        let mut hung = TunnelConnection::new(None);
+        assert!(matches!(
+            hung.note(Some(true)),
+            Some(TunnelChange::Connected)
+        ));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        assert!(matches!(hung.note(None), Some(TunnelChange::Lost)));
+
+        let mut silent = TunnelConnection::new(None);
+        std::thread::sleep(UNANSWERED_CONNECTS);
+        assert!(matches!(silent.note(None), Some(TunnelChange::Connected)));
+        assert!(silent.note(None).is_none());
     }
 }

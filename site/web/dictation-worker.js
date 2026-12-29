@@ -76,6 +76,10 @@ async function install(file, signal) {
     modelKey(file.installed),
     new Response(unzipped, { headers: { "Content-Type": "application/octet-stream" } }),
   );
+  // Removed while it was being stored, and not picked again since.
+  if (signal.aborted && !installs.has(file.installed)) {
+    await cache.delete(modelKey(file.installed));
+  }
 }
 
 // Loads what a dictation needs that the recognizer doesn't have yet.

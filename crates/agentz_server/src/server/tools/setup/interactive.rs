@@ -163,8 +163,7 @@ impl Server {
         if self.network.status().port.is_none() {
             return Err(failure(
                 "not_available",
-                "Network access is off here. The user turns on This network, Tailscale or \
-                 Browsers in Settings › Sharing first.",
+                "This machine isn't listening for devices yet; Settings › Sharing says why.",
             ));
         }
         let what = if browsers { "a browser" } else { "a device" };

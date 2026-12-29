@@ -992,10 +992,10 @@
       // visit, before the service worker runs, keeps it in the build's cache here; after that the
       // service worker answers from that cache, so it's stored once.
       async function moduleResponse() {
-        const response = await window.agentzModule;
+        const response = await window.agentzModule.catch((error) => error);
         if (!response.ok) {
           if (reloadOnce()) return new Promise(() => {});
-          throw new Error(`__AGENTZ_WASM__: ${response.status}`);
+          throw new Error(`__AGENTZ_WASM__: ${response.status ?? response}`);
         }
         if (!window.agentzModuleFromWorker && "caches" in window) {
           const forCache = response.clone();

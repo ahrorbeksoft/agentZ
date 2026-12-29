@@ -164,7 +164,7 @@ pub(super) struct Browser {
     thread: Option<JoinHandle<()>>,
 }
 
-/// What the callbacks share, on the browsing thread alone.
+/// The network interfaces each instance is on.
 #[derive(Default)]
 struct Interfaces(HashMap<String, BTreeSet<u32>>);
 
@@ -188,6 +188,7 @@ impl Interfaces {
     }
 }
 
+/// What the callbacks share, on the browsing thread alone.
 struct BrowseState {
     connection: ServiceRef,
     on_change: Box<dyn Fn(Vec<FoundServer>) + Send>,
