@@ -585,11 +585,9 @@ impl ServerClient {
         requests
     }
 
-    /// Whether the wait before the next attempt is cut short, for tests.
+    /// Whether and why the wait before the next attempt is cut short, for tests.
     #[cfg(test)]
-    pub(crate) fn retry_requests_for_test(
-        &mut self,
-    ) -> futures::channel::oneshot::Receiver<impl std::fmt::Debug + use<>> {
+    pub(crate) fn retry_requests_for_test(&mut self) -> futures::channel::oneshot::Receiver<Retry> {
         let (retry_now, requests) = futures::channel::oneshot::channel();
         self.retry_now = Some(retry_now);
         requests

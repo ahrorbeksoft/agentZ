@@ -393,19 +393,14 @@ mod tests {
             ..profile()
         };
         let away = MachineStatus::Reconnecting("no route answered".into());
-        let waiting = |client: &mut ServerClient| {
-            let (retry_now, retries) = futures::channel::oneshot::channel();
-            client.retry_now = Some(retry_now);
-            retries
-        };
         client.update(cx, |client, cx| {
             client.set_route_settings(&profile, &RouteKind::DEFAULT_ORDER, cx);
             client.set_status_for_test(away, cx);
-            let mut retries = waiting(client);
+            let mut retries = client.retry_requests_for_test();
             client.set_found_routes(vec![here.clone()], cx);
             assert_eq!(retries.try_recv(), Ok(Some(Retry::Found)), "tried now");
 
-            let mut retries = waiting(client);
+            let mut retries = client.retry_requests_for_test();
             client.set_found_routes(Vec::new(), cx);
             assert_eq!(retries.try_recv(), Ok(None), "nothing to try");
 
