@@ -137,7 +137,7 @@ impl Server {
                 self.artifacts
                     .set_picks(&id, version, topic as usize, picks)
                     .map_err(error)?;
-                self.artifacts_changed(Some(id));
+                self.artifact_changed(id);
                 Ok(ArtifactReply::Saved)
             }
             ArtifactRequest::Submit {
@@ -305,7 +305,7 @@ impl Server {
             self.artifacts
                 .submit(id, version, false)
                 .map_err(|error| format!("{error:#}"))?;
-            self.artifacts_changed(Some(id.clone()));
+            self.artifact_changed(id.clone());
             return Ok(());
         };
         if version != artifact.latest() {
@@ -354,13 +354,13 @@ impl Server {
         self.artifacts
             .submit(id, version, true)
             .map_err(|error| format!("{error:#}"))?;
-        self.artifacts_changed(Some(id.clone()));
+        self.artifact_changed(id.clone());
         Ok(())
     }
 
-    /// The pages server hears of a change, and session subscribers get the new snapshot.
-    pub(super) fn artifacts_changed(&self, artifact: Option<ArtifactId>) {
-        if let (Some(pages), Some(id)) = (&self.pages, artifact) {
+    /// Open pages hear of a change, a comment too, which isn't in the list clients are sent.
+    pub(super) fn artifact_changed(&self, id: ArtifactId) {
+        if let Some(pages) = &self.pages {
             pages.broadcast(PageEvent::Artifact { machine: None, id });
         }
     }

@@ -9,8 +9,11 @@ use super::{key, write};
 
 /// The folder's server file: the port and token pages are served with, kept across restarts
 /// and handed-off servers so open pages and links keep working.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(crate) struct PagesConfig {
+    #[serde(default)]
     pub port: u16,
+    #[serde(default = "key")]
     pub token: String,
 }
 
@@ -36,38 +39,6 @@ impl PagesConfig {
     pub fn save(&self, data_dir: &Path) -> Result<()> {
         let bytes = serde_json::to_vec(self).context("encoding the pages server file")?;
         write(&data_dir.join("artifacts"), "server.json", &bytes)
-    }
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-struct PagesConfigFile {
-    #[serde(default)]
-    port: u16,
-    #[serde(default)]
-    token: String,
-}
-
-impl serde::Serialize for PagesConfig {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        PagesConfigFile {
-            port: self.port,
-            token: self.token.clone(),
-        }
-        .serialize(serializer)
-    }
-}
-
-impl<'de> serde::Deserialize<'de> for PagesConfig {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let file = PagesConfigFile::deserialize(deserializer)?;
-        Ok(Self {
-            port: file.port,
-            token: if file.token.is_empty() {
-                key()
-            } else {
-                file.token
-            },
-        })
     }
 }
 

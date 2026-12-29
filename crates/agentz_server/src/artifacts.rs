@@ -16,6 +16,7 @@ use agentz_protocol::artifacts::{
     DesignPicks, DesignSettings, MAX_ARTIFACT_SIZE, TopicPicks,
 };
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
+use futures::channel::oneshot;
 use projects::{ProjectId, ThreadId};
 use util::ResultExt as _;
 
@@ -60,6 +61,41 @@ pub(crate) enum Content {
         design: Design,
         files: Vec<(String, Vec<u8>)>,
     },
+}
+
+/// A version that's listed while its files are being written.
+pub(crate) struct Publishing {
+    pub id: ArtifactId,
+    pub version: u32,
+    before: Option<Artifact>,
+    written: oneshot::Receiver<Result<()>>,
+}
+
+/// A publish whose writes [`ArtifactStore::published`] is to hear of.
+pub(crate) struct Unwritten {
+    id: ArtifactId,
+    version: u32,
+    /// The artifact before it; `None` when it's the first version.
+    before: Option<Artifact>,
+}
+
+impl Publishing {
+    /// The publish, and how its writes went once they're done.
+    pub fn split(self) -> (Unwritten, impl Future<Output = Result<()>> + Send) {
+        let Self {
+            id,
+            version,
+            before,
+            written,
+        } = self;
+        let written = async move { written.await.context("the artifacts writer stopped")? };
+        let unwritten = Unwritten {
+            id,
+            version,
+            before,
+        };
+        (unwritten, written)
+    }
 }
 
 impl Content {
@@ -140,7 +176,7 @@ impl ArtifactStore {
         self.writes.flush();
     }
 
-    /// Stops writing, dropping what's pending: another server owns the files now.
+    /// Stops writing, once what's queued is on the disk, for another server to own the files.
     #[cfg(unix)]
     pub fn stop_writing(&mut self) {
         self.writes.stop_writing();
@@ -171,8 +207,9 @@ impl ArtifactStore {
             .ok_or_else(|| anyhow!("no such artifact"))
     }
 
-    /// Adds a version, or starts the artifact. Returns it with its new version's number.
-    pub fn publish(&mut self, publish: Publish) -> Result<(ArtifactId, u32)> {
+    /// Adds a version, or starts the artifact, and writes it. It shows and reads at once, and
+    /// is there to stay once [`Self::published`] heard that it's written.
+    pub fn publish(&mut self, publish: Publish) -> Result<Publishing> {
         let title = publish.title.trim();
         ensure!(!title.is_empty(), "a title is required");
         ensure!(
@@ -240,6 +277,7 @@ impl ArtifactStore {
                 bytes: bytes.len() as u64,
             });
         }
+        let before = position.map(|position| self.artifacts[position].clone());
         let position = match position {
             Some(position) => position,
             None => {
@@ -266,19 +304,15 @@ impl ArtifactStore {
             Some((design, _)) => preview_of_design(design),
             None => preview_of_document(&source, title),
         };
-        // The files go first, so a version is never listed without them. The writer keeps
-        // that order; the metadata queued below lands only after them.
-        self.writes.write(
+        // The metadata goes last, so a version is never listed without its files.
+        let mut written = vec![(
             folder.join("pages"),
             page_name(version, kind),
             source.into_bytes(),
-        )?;
+        )];
         for (entry, (_, bytes)) in entries.iter().zip(files) {
-            self.writes.write(
-                folder.join("files").join(version.to_string()),
-                entry.name.clone(),
-                bytes,
-            )?;
+            let folder = folder.join("files").join(version.to_string());
+            written.push((folder, entry.name.clone(), bytes));
         }
         let artifact = &mut self.artifacts[position];
         artifact.title = title.to_string();
@@ -295,18 +329,70 @@ impl ArtifactStore {
             artifact.design = Some(design_state(design, picks));
         }
         let id = artifact.id.clone();
+        let meta = serde_json::to_vec_pretty(artifact).context("encoding an artifact")?;
         if let Some((_, picks)) = &design {
-            self.save_picks(&id, version, picks)?;
+            let picks = serde_json::to_vec_pretty(picks).context("encoding picks")?;
+            written.push((folder.join("picks"), format!("{version}.json"), picks));
         }
-        self.save_at(position)?;
+        written.push((folder, "meta.json".into(), meta));
+        let written = self.writes.publish(written);
         self.sort();
         self.revision += 1;
+        Ok(Publishing {
+            id,
+            version,
+            before,
+            written,
+        })
+    }
+
+    /// Takes in how writing a publish went: one that couldn't be written, as on a full disk,
+    /// is taken back, or it would be listed for good with nothing to open.
+    pub fn published(&mut self, unwritten: Unwritten, written: Result<()>) -> Result<()> {
+        let Unwritten {
+            id,
+            version,
+            before,
+        } = unwritten;
+        if written.is_ok() {
+            return written;
+        }
+        // One published after it has its number, and is left.
+        if let Some(position) = self
+            .position(&id)
+            .ok()
+            .filter(|position| self.artifacts[*position].latest() == version)
+        {
+            // What there is of it goes: it holds room on a disk that may have none.
+            let folder = match before {
+                Some(before) => {
+                    self.artifacts[position] = before;
+                    self.files_folder(&id, version)
+                }
+                None => {
+                    self.artifacts.remove(position);
+                    self.folder.join(&id.0)
+                }
+            };
+            self.writes.remove_dir_all(folder).log_err();
+            self.sort();
+            self.revision += 1;
+        }
+        written
+    }
+
+    /// Publishes and hears how it went, as tests' writes are done at once.
+    #[cfg(test)]
+    pub fn publish_now(&mut self, publish: Publish) -> Result<(ArtifactId, u32)> {
+        let publishing = self.publish(publish)?;
+        let (unwritten, written) = publishing.split();
+        let (id, version) = (unwritten.id.clone(), unwritten.version);
+        self.published(unwritten, futures::executor::block_on(written))?;
         Ok((id, version))
     }
 
     /// A version's source: a document's Markdown, or a design's JSON.
     pub fn read_source(&self, id: &ArtifactId, version: u32) -> Result<String> {
-        self.writes.flush();
         let artifact = self.get(id).ok_or_else(|| anyhow!("no such artifact"))?;
         artifact
             .version(version)
@@ -316,9 +402,11 @@ impl ArtifactStore {
             .join(&id.0)
             .join("pages")
             .join(page_name(version, artifact.kind));
-        let source = std::fs::read_to_string(&path)
+        let source = self
+            .writes
+            .read(&path)
             .with_context(|| format!("reading {}", path.display()))?;
-        Ok(source)
+        String::from_utf8(source).with_context(|| format!("reading {}", path.display()))
     }
 
     pub fn read_design(&self, id: &ArtifactId, version: u32) -> Result<Design> {
@@ -334,13 +422,13 @@ impl ArtifactStore {
 
     /// A design version's picks; none yet is empty.
     pub fn read_picks(&self, id: &ArtifactId, version: u32) -> DesignPicks {
-        self.writes.flush();
         let path = self
             .folder
             .join(&id.0)
             .join("picks")
             .join(format!("{version}.json"));
-        std::fs::read(&path)
+        self.writes
+            .read(&path)
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).log_err())
             .unwrap_or_default()
@@ -394,9 +482,14 @@ impl ArtifactStore {
         }
         all.topics[topic] = picks;
         self.save_picks(id, version, &all)?;
-        self.artifacts[position].design = Some(design_state(&design, &all));
-        self.save_at(position)?;
-        self.revision += 1;
+        // The list says what's picked and nothing of a comment, which is saved at each pause
+        // in typing: every client is sent the whole list again only when it changed.
+        let state = Some(design_state(&design, &all));
+        if self.artifacts[position].design != state {
+            self.artifacts[position].design = state;
+            self.save_at(position)?;
+            self.revision += 1;
+        }
         Ok(())
     }
 
@@ -420,9 +513,10 @@ impl ArtifactStore {
 
     /// A file of a version: a download, or a design's picture or page.
     pub fn read_file(&self, id: &ArtifactId, version: u32, name: &str) -> Result<Vec<u8>> {
-        self.writes.flush();
         let path = self.file_path(id, version, name)?;
-        std::fs::read(&path).with_context(|| format!("reading {}", path.display()))
+        self.writes
+            .read(&path)
+            .with_context(|| format!("reading {}", path.display()))
     }
 
     /// A small copy of a version's picture, made once ([`Thumbnail::read`]).

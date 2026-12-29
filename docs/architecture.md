@@ -5018,6 +5018,8 @@ Claude Code's artifacts, kept on each machine, as picked in `design/artifacts/` 
   words alone, it has no today's, and the defaults' variant count, today's, sizes and pictures
   don't apply to it (`deviations` skips it).
   `artifactId` adds a version. 16 MiB a file at most, Claude Code's limit, 128 MiB a design.
+  Pages show it at once, and the agent is answered once it's on the disk; one that can't be
+  written, as on a full disk, is taken back and its call fails (`ArtifactStore::published`).
   The design tool's description ends with the design defaults (`DesignDefaults::instructions`:
   how many variants, today's, the pictures' sizes, pictures or pages), the project's or Settings › Artifacts'
   (`DesignSettings::for_project`, `Request::SetDesignDefaults`), so its tool list is made per

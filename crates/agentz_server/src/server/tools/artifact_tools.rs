@@ -519,7 +519,8 @@ impl Server {
     }
 }
 
-/// Publishes once the files are read off the server's task.
+/// Publishes once the files are read off the server's task, and answers once they're on the
+/// disk, where the agent and other threads read them by path. Pages show it at once.
 fn publish_then(
     thread_id: ThreadId,
     update: Option<ArtifactId>,
@@ -540,7 +541,7 @@ fn publish_then(
                     .agent_id
                     .clone()
                     .map(agentz_protocol::agents::AgentId::new);
-                let (id, version) = server
+                let publishing = server
                     .artifacts
                     .publish(Publish {
                         id: update,
@@ -551,8 +552,27 @@ fn publish_then(
                         agent_id,
                     })
                     .map_err(|error| invalid(format!("{error:#}")))?;
-                server.artifacts_changed(Some(id.clone()));
-                Ok(Step::Done(server.published_json(&id, version)))
+                let (id, version) = (publishing.id.clone(), publishing.version);
+                server.artifact_changed(id.clone());
+                let (unwritten, written) = publishing.split();
+                Ok(Step::Then(
+                    async move {
+                        let written = written.await;
+                        Box::new(move |server: &mut Server| {
+                            if let Err(error) = server.artifacts.published(unwritten, written) {
+                                server.artifact_changed(id);
+                                return Err(failure(
+                                    "operation_failed",
+                                    format!(
+                                        "It couldn't be saved, so it isn't published: {error:#}"
+                                    ),
+                                ));
+                            }
+                            Ok(Step::Done(server.published_json(&id, version)))
+                        }) as Continuation
+                    }
+                    .boxed(),
+                ))
             }) as Continuation
         }
         .boxed(),

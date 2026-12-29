@@ -36,7 +36,7 @@ fn a_file_name_has_no_path_and_no_line_breaks() {
             b"X".to_vec(),
         )],
     };
-    let error = store.publish(publish).expect_err("refused");
+    let error = store.publish_now(publish).expect_err("refused");
     assert!(
         format!("{error:#}").contains("control characters"),
         "{error:#}"
@@ -87,7 +87,7 @@ fn publishing_keeps_every_version() {
     let temp = tempfile::tempdir().expect("tempdir");
     let mut store = ArtifactStore::load_for_test(temp.path());
     let (id, version) = store
-        .publish(document("Notes", "# Notes\n\nThe first lines.\n\n## More"))
+        .publish_now(document("Notes", "# Notes\n\nThe first lines.\n\n## More"))
         .expect("publish");
     assert_eq!(version, 1);
     assert_eq!(
@@ -95,7 +95,7 @@ fn publishing_keeps_every_version() {
         "The first lines."
     );
     let (again, version) = store
-        .publish(Publish {
+        .publish_now(Publish {
             id: Some(id.clone()),
             ..document("Notes", "two")
         })
@@ -120,7 +120,7 @@ fn files_come_back_and_names_are_safe() {
     let temp = tempfile::tempdir().expect("tempdir");
     let mut store = ArtifactStore::load_for_test(temp.path());
     let (id, _) = store
-        .publish(Publish {
+        .publish_now(Publish {
             content: Content::Document {
                 source: "r".to_string(),
                 files: vec![("../report.csv".to_string(), b"a,b".to_vec())],
@@ -136,7 +136,9 @@ fn files_come_back_and_names_are_safe() {
 fn deleting_removes_the_folder() {
     let temp = tempfile::tempdir().expect("tempdir");
     let mut store = ArtifactStore::load_for_test(temp.path());
-    let (id, _) = store.publish(document("Notes", "one")).expect("publish");
+    let (id, _) = store
+        .publish_now(document("Notes", "one"))
+        .expect("publish");
     store.delete(&id).expect("delete");
     assert!(store.get(&id).is_none());
     assert!(!temp.path().join("artifacts").join(&id.0).exists());
@@ -147,13 +149,13 @@ fn search_finds_words_inside() {
     let temp = tempfile::tempdir().expect("tempdir");
     let mut store = ArtifactStore::load_for_test(temp.path());
     let (notes, _) = store
-        .publish(document(
+        .publish_now(document(
             "Notes",
             "# Notes\n\nShow the **yearly** price first.",
         ))
         .expect("publish");
     let (plans, _) = store
-        .publish(design(
+        .publish_now(design(
             None,
             &[("Compare table", "Monthly and Yearly", b"b")],
         ))
@@ -162,4 +164,91 @@ fn search_finds_words_inside() {
     assert!(found.contains(&(notes, "Show the yearly price first.".to_string())));
     assert!(found.contains(&(plans, "A. Compare table: Monthly and Yearly".to_string())));
     assert!(store.search("nothing like it").is_empty());
+}
+
+/// Everything the pages and the agent's answer read right after a publish waited for all its
+/// files to be synced to the disk, the server's one task with it.
+#[test]
+fn a_publish_reads_back_before_its_on_the_disk() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (writes, write_what_is_queued) = ArtifactWrites::held();
+    let mut store = ArtifactStore::load_with_writes(temp.path(), writes);
+    let id = store
+        .publish(design(None, &[("Table", "Rows", b"old")]))
+        .expect("publish")
+        .id;
+    let picks = TopicPicks {
+        pick: Some("Table".into()),
+        ..TopicPicks::default()
+    };
+    store.set_picks(&id, 1, 0, picks).expect("picked");
+    let version = store
+        .publish(design(Some(id.clone()), &[("Table", "Rows", b"new")]))
+        .expect("publish again")
+        .version;
+    assert!(!temp.path().join("artifacts").join(&id.0).exists());
+    assert_eq!(store.read_picks(&id, version).carried_from, Some(1));
+    let read_file = |store: &ArtifactStore, version| store.read_file(&id, version, "Table.png");
+    assert_eq!(read_file(&store, 1).expect("v1's"), b"old");
+    assert_eq!(read_file(&store, 2).expect("v2's"), b"new");
+
+    drop(store);
+    write_what_is_queued();
+    let store = ArtifactStore::load_for_test(temp.path());
+    assert_eq!(store.read_picks(&id, version).carried_from, Some(1));
+    assert_eq!(read_file(&store, 2).expect("v2's"), b"new");
+}
+
+/// A page that can't be written, as on a full disk, leaves no version listed that opens to
+/// nothing, whether it's the artifact's first or a later one, and the next takes its number.
+#[test]
+fn a_version_that_isnt_written_is_taken_back() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let mut store = ArtifactStore::load_for_test(temp.path());
+    let (id, _) = store
+        .publish_now(document("Notes", "one"))
+        .expect("publish");
+    let folder = temp.path().join("artifacts").join(&id.0);
+    let before = store.get(&id).cloned();
+    // A folder in its place is a file that can't be written.
+    let in_the_way = folder.join("pages").join("2.md");
+    std::fs::create_dir(&in_the_way).expect("a folder");
+    let again = |title: &str| Publish {
+        id: Some(id.clone()),
+        ..document(title, "two")
+    };
+    assert!(store.publish_now(again("Renamed")).is_err());
+    assert_eq!(store.get(&id).cloned(), before);
+    let reloaded = ArtifactStore::load_for_test(temp.path());
+    assert_eq!(reloaded.get(&id).cloned(), before);
+
+    std::fs::remove_dir(&in_the_way).expect("removed");
+    let (_, version) = store.publish_now(again("Renamed")).expect("publish");
+    assert_eq!(version, 2);
+    assert_eq!(store.read_source(&id, 2).expect("its page"), "two");
+
+    std::fs::remove_dir_all(temp.path().join("artifacts")).expect("removed");
+    std::fs::write(temp.path().join("artifacts"), "no folder").expect("a file");
+    let revision = store.revision();
+    assert!(store.publish_now(document("New", "text")).is_err());
+    assert_eq!(store.artifacts().len(), 1);
+    assert!(store.revision() > revision, "clients hear it's gone");
+}
+
+/// What the writer has queued as another server takes over is on the disk for it to read.
+#[test]
+fn whats_queued_is_written_before_the_writer_stops() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let mut writes = ArtifactWrites::start();
+    for number in 0..20 {
+        writes
+            .write(
+                temp.path().join("picks"),
+                format!("{number}.json"),
+                b"{}".to_vec(),
+            )
+            .expect("queued");
+    }
+    writes.stop_writing();
+    assert!((0..20).all(|number| temp.path().join(format!("picks/{number}.json")).exists()));
 }
