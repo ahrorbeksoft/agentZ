@@ -6,10 +6,10 @@ use agentz_protocol::network::NetworkStatus;
 use gpui::{AnyElement, Context, Entity};
 use ui::{Switch, prelude::*};
 
-use super::network_switch;
+use super::{SharingPart, network_switch};
 use crate::server_client::ServerClient;
 use crate::settings_page::SettingsPage;
-use crate::settings_page::rows::render_row;
+use crate::settings_page::rows::render_row_with_status;
 use crate::user_account::UserAccountStore;
 
 impl SettingsPage {
@@ -29,6 +29,7 @@ impl SettingsPage {
                 &cx.entity().downgrade(),
                 client,
                 status.settings,
+                SharingPart::ConnectedApps,
                 "sharing-connected-apps",
                 is_on,
                 |settings, on| settings.connected_apps = on,
@@ -39,9 +40,14 @@ impl SettingsPage {
                 .child(Switch::new("sharing-connected-apps", is_on.into()).disabled(true))
                 .into_any_element()
         };
-        Some(render_row(
+        let error = self
+            .sharing_page
+            .error_in(SharingPart::ConnectedApps)
+            .map(|error| (error, Color::Error));
+        Some(render_row_with_status(
             "Connected apps",
             "Apps you connected to your account may use this machine.",
+            error,
             control,
             cx,
         ))

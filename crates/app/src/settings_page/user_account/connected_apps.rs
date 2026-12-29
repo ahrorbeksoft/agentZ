@@ -183,7 +183,7 @@ fn render_app(
                 .debug_selector(move || format!("remove-connected-app-{index}"))
                 .child(
                     ActionButton::new(("remove-connected-app", index), "Remove")
-                        .label_color(cx.theme().status().error)
+                        .label_color(Color::Error)
                         .on_click(move |_, _, cx| {
                             store.update(cx, |store, cx| {
                                 store.remove_connected_app(app.id.clone(), cx)

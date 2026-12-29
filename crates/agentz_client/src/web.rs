@@ -363,7 +363,7 @@ fn not_reached(address: &str) -> String {
          turned this network away"
             .into()
     } else {
-        format!("{address} wasn't reached. Is agentZ running there, with Tailscale connected?")
+        format!("reaching {address}")
     }
 }
 

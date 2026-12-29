@@ -150,20 +150,6 @@
       }
 
       @media (max-width: 639px) {
-        .sk-sidebar {
-          display: none !important;
-        }
-        .sk-settings-backdrop {
-          padding: 0;
-        }
-        .sk-settings-sheet {
-          border-radius: 0;
-          border: none;
-          height: 100%;
-        }
-        .sk-settings-nav {
-          display: none;
-        }
         /* A phone's page: its header (52px, under the notch) over the list or the thread. */
         #loader .sk-titlebar {
           height: calc(52px + var(--sat));
@@ -1025,15 +1011,6 @@
         }
       };
       document.querySelector("#try-again").addEventListener("click", () => location.reload());
-      // A script that doesn't load says so only here, on its way down.
-      window.addEventListener(
-        "error",
-        (event) => {
-          if (event.target instanceof HTMLScriptElement) window.agentzFailed(true);
-        },
-        true,
-      );
-
       // Before the app's JS is there to tell how much has come (`showProgress`).
       if (!window.agentzModuleFromWorker) {
         setTimeout(() => {
