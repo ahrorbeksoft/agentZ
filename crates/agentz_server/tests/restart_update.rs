@@ -16,15 +16,21 @@ use std::process::Command;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
-use agentz_client::Connection;
 use agentz_protocol::agents::AgentId;
-use agentz_protocol::thread::{Entry, ThreadView};
+use agentz_protocol::thread::Entry;
 use agentz_protocol::{
-    CAPABILITY_HAND_OFF, ClientKind, ConnectionId, Event, PromptPart, Request, Response,
-    ServerWelcome,
+    CAPABILITY_HAND_OFF, ClientKind, ConnectionId, PromptPart, Request, Response, ServerWelcome,
 };
 use agentz_server::restart_update::NO_HAND_OFF_VARIABLE;
 use futures::StreamExt as _;
+
+#[path = "support/client.rs"]
+mod client;
+use client::{connect_app, wait_for_thread};
+
+#[path = "support/processes.rs"]
+mod processes;
+use processes::{is_running, release_asset, server_copy, servers_running_from, when_not_busy};
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -53,12 +59,6 @@ fn socket(data_dir: &Path) -> PathBuf {
     #[cfg(not(windows))]
     data_dir.join("server.sock")
 }
-
-const SERVER_FILE_NAME: &str = if cfg!(windows) {
-    "agentz-server.exe"
-} else {
-    "agentz-server"
-};
 
 /// `program` on the data directory, as a server that can't hand off.
 fn command(program: &Path, data_dir: &Path, arguments: &[&str]) -> Command {
@@ -94,23 +94,6 @@ fn run_with_releases(
     .expect("runs")
 }
 
-/// Runs a binary a test just wrote: on Linux, a child another test's thread forks while the
-/// file is open for writing keeps it busy until it execs.
-fn when_not_busy<T>(mut run: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        match run() {
-            Err(error)
-                if error.kind() == std::io::ErrorKind::ExecutableFileBusy
-                    && Instant::now() < deadline =>
-            {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            result => return result,
-        }
-    }
-}
-
 fn output_text(output: &std::process::Output) -> String {
     format!(
         "{}{}",
@@ -126,63 +109,12 @@ fn pid(data_dir: &Path) -> String {
         .to_string()
 }
 
-#[cfg(unix)]
-fn is_running(pid: &str) -> bool {
-    Command::new("kill")
-        .args(["-0", pid])
-        .stderr(Stdio::null())
-        .status()
-        .expect("kill")
-        .success()
-}
-
-#[cfg(windows)]
-fn is_running(pid: &str) -> bool {
-    let output = Command::new("tasklist")
-        .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
-        .output()
-        .expect("tasklist");
-    String::from_utf8_lossy(&output.stdout).contains(&format!("\"{pid}\""))
-}
-
 fn wait_for_exit(pid: &str) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while is_running(pid) {
         assert!(Instant::now() < deadline, "pid {pid} didn't exit");
         std::thread::sleep(Duration::from_millis(20));
     }
-}
-
-/// The servers running from the binaries in `bin_dir`.
-fn servers_running_from(bin_dir: &Path) -> Vec<String> {
-    #[cfg(unix)]
-    let output = Command::new("ps")
-        .args(["-axo", "pid=,command="])
-        .output()
-        .expect("ps");
-    #[cfg(windows)]
-    let output = Command::new("powershell.exe")
-        .args([
-            "-NoProfile",
-            "-Command",
-            "Get-CimInstance Win32_Process -Filter \"Name='agentz-server.exe'\" | \
-             ForEach-Object { \"$($_.ProcessId) $($_.CommandLine)\" }",
-        ])
-        .output()
-        .expect("powershell");
-    let folder = bin_dir
-        .file_name()
-        .expect("a folder name")
-        .to_string_lossy()
-        .into_owned();
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .filter(|line| {
-            let line = line.trim_end();
-            line.contains(&folder) && (line.ends_with(" run") || line.ends_with(" run --restarted"))
-        })
-        .map(|line| line.trim().to_string())
-        .collect()
 }
 
 /// What the server on the data directory says of itself.
@@ -200,20 +132,6 @@ fn welcome(data_dir: &Path) -> ServerWelcome {
                 .welcome()
                 .clone()
         })
-}
-
-/// A copy of the server in a folder of its own, and its bytes.
-fn server_copy() -> (tempfile::TempDir, PathBuf, Vec<u8>) {
-    let bin_dir = tempfile::tempdir().expect("temp dir");
-    let installed = bin_dir.path().join(SERVER_FILE_NAME);
-    std::fs::copy(env!("CARGO_BIN_EXE_agentz-server"), &installed).expect("copies the server");
-    let binary = std::fs::read(&installed).expect("reads the server");
-    (bin_dir, installed, binary)
-}
-
-fn release_asset() -> String {
-    let platform = agentz_client::ssh::RemotePlatform::current().expect("a published platform");
-    releases::server_asset_name(platform.rust_target())
 }
 
 fn log_text(data_dir: &Path) -> String {
@@ -243,7 +161,8 @@ impl Drop for StopsServer<'_> {
 fn updates_by_restarting_into_the_new_binary() {
     let data_dir = data_dir();
     let _stops = StopsServer(data_dir.path());
-    let (bin_dir, installed, binary) = server_copy();
+    let (bin_dir, installed) = server_copy();
+    let binary = std::fs::read(&installed).expect("reads the server");
     let digest = releases::test_support::sha256_hex(&binary);
     let release = releases::test_support::FakeRelease::serve(
         "99.0.0",
@@ -313,7 +232,8 @@ fn updates_by_restarting_into_the_new_binary() {
 fn a_new_binary_that_doesnt_start_is_replaced_by_the_one_before() {
     let data_dir = data_dir();
     let _stops = StopsServer(data_dir.path());
-    let (bin_dir, installed, binary) = server_copy();
+    let (bin_dir, installed) = server_copy();
+    let binary = std::fs::read(&installed).expect("reads the server");
     // A program that starts and exits 1: a script on Unix, and on Windows, which runs only
     // `.exe`s, `where.exe`, which without arguments does.
     #[cfg(unix)]
@@ -412,46 +332,6 @@ fn the_launcher_follows_a_restart() {
         std::thread::sleep(Duration::from_millis(50));
     };
     assert!(exit.success());
-}
-
-async fn connect_app(
-    socket: &Path,
-) -> anyhow::Result<(Connection, futures::channel::mpsc::UnboundedReceiver<Event>)> {
-    let (connection, mut client_events) = agentz_client::connect_local(
-        &tokio::runtime::Handle::current(),
-        socket,
-        ClientKind::App,
-        "0.0.0-test".into(),
-    )
-    .await?;
-    let (sender, events) = futures::channel::mpsc::unbounded();
-    tokio::spawn(async move {
-        while let Some(event) = client_events.next().await {
-            sender.unbounded_send(event).ok();
-        }
-    });
-    Ok((connection, events))
-}
-
-async fn wait_for_thread(
-    events: &mut futures::channel::mpsc::UnboundedReceiver<Event>,
-    thread: ConnectionId,
-    view: &mut ThreadView,
-    done: impl Fn(&ThreadView) -> bool,
-) {
-    tokio::time::timeout(TIMEOUT, async {
-        while !done(view) {
-            match events.next().await {
-                Some(Event::Thread { connection, update }) if connection == thread => {
-                    view.apply(update)
-                }
-                Some(_) => {}
-                None => panic!("the server closed the connection"),
-            }
-        }
-    })
-    .await
-    .unwrap_or_else(|_| panic!("timed out; the thread shows {:?}", view.entries()));
 }
 
 /// Update Server on a server that can't hand off, in the middle of a turn: it first says

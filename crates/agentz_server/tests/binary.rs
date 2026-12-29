@@ -22,9 +22,9 @@ use agentz_protocol::{ClientHello, ClientKind, PROTOCOL_VERSION, ServerWelcome};
 
 #[path = "support/processes.rs"]
 mod processes;
-#[cfg(unix)]
-use processes::is_running;
 use processes::listening;
+#[cfg(unix)]
+use processes::{is_running, release_asset, server_copy, when_not_busy};
 
 fn server(data_dir: &Path, argument: &str) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_agentz-server"));
@@ -280,15 +280,6 @@ fn a_failed_update_keeps_the_old_server() {
     wait_for_exit(&old_pid);
 }
 
-/// A copy of the server in a folder of its own.
-#[cfg(unix)]
-fn server_copy() -> (tempfile::TempDir, std::path::PathBuf) {
-    let bin_dir = tempfile::tempdir().expect("temp dir");
-    let installed = bin_dir.path().join("agentz-server");
-    std::fs::copy(env!("CARGO_BIN_EXE_agentz-server"), &installed).expect("copies the server");
-    (bin_dir, installed)
-}
-
 /// The copy, and gzipped as a release publishes it.
 #[cfg(unix)]
 fn compressed_server_copy() -> (tempfile::TempDir, std::path::PathBuf, Vec<u8>) {
@@ -300,12 +291,6 @@ fn compressed_server_copy() -> (tempfile::TempDir, std::path::PathBuf, Vec<u8>) 
         .expect("gzip");
     assert!(compressed.status.success());
     (bin_dir, installed, compressed.stdout)
-}
-
-#[cfg(unix)]
-fn release_asset() -> String {
-    let platform = agentz_client::ssh::RemotePlatform::current().expect("a published platform");
-    releases::server_asset_name(platform.rust_target())
 }
 
 #[cfg(unix)]
@@ -325,25 +310,6 @@ fn run_installed(
             .output()
     })
     .expect("runs")
-}
-
-/// Runs a binary a test just wrote. On Linux a child another test's thread forks while the
-/// file is still open for writing keeps that descriptor until it execs, and running the file
-/// meanwhile fails with "Text file busy".
-#[cfg(unix)]
-fn when_not_busy<T>(mut run: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        match run() {
-            Err(error)
-                if error.kind() == std::io::ErrorKind::ExecutableFileBusy
-                    && Instant::now() < deadline =>
-            {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            result => return result,
-        }
-    }
 }
 
 /// `update --latest <version>` has the server download that release's server from a fake
