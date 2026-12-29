@@ -51,12 +51,7 @@ fn signed_in(server: &str) -> serde_json::Value {
 /// What a card holds of the server's address: sha256 hex of it exactly — a query-only
 /// change is still a change — while the raw URL never leaves the server.
 pub(super) fn url_fingerprint(url: &str) -> String {
-    Sha256::digest(url.as_bytes())
-        .iter()
-        .fold(String::with_capacity(64), |mut hex, byte| {
-            hex.push_str(&format!("{byte:02x}"));
-            hex
-        })
+    crate::network::hex(&Sha256::digest(url.as_bytes()))
 }
 
 /// Whether `name` still names a sign-in with `fingerprint`'s address: `Some` whether

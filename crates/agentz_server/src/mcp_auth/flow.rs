@@ -70,7 +70,7 @@ impl std::fmt::Debug for PkceChallenge {
 /// The verifier is 43 base64url characters derived from 32 random bytes.
 /// The challenge is `BASE64URL(SHA256(verifier))`.
 pub fn generate_pkce_challenge() -> Result<PkceChallenge> {
-    let verifier = random_text(32)?;
+    let verifier = crate::network::random_text(32)?;
     let digest = Sha256::digest(verifier.as_bytes());
     let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(digest);
     Ok(PkceChallenge {
@@ -81,21 +81,7 @@ pub fn generate_pkce_challenge() -> Result<PkceChallenge> {
 
 /// The `state` parameter of the authorization URL, checked again on the callback.
 pub fn oauth_state() -> Result<String> {
-    use ring::rand::SecureRandom as _;
-    let mut bytes = [0u8; 32];
-    ring::rand::SystemRandom::new()
-        .fill(&mut bytes)
-        .map_err(|_| anyhow!("reading random bytes"))?;
-    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
-}
-
-fn random_text(count: usize) -> Result<String> {
-    use ring::rand::SecureRandom as _;
-    let mut bytes = vec![0u8; count];
-    ring::rand::SystemRandom::new()
-        .fill(&mut bytes)
-        .map_err(|_| anyhow!("reading random bytes"))?;
-    Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes))
+    crate::network::random_text(32)
 }
 
 /// Build the authorization URL for the OAuth Authorization Code + PKCE flow.
@@ -150,9 +136,41 @@ impl std::fmt::Debug for OAuthCallback {
     }
 }
 
+/// The authorization server's refusal of a sign-in (the user declined it, say), as the error
+/// a callback carrying one parses to. It ends the attempt only when `state` is that
+/// attempt's: any page on the computer can send the browser here.
+pub struct OAuthRefusal {
+    code: String,
+    pub state: Option<String>,
+}
+
+impl std::fmt::Display for OAuthRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // The code is reflected text: only a charset-checked token is ever shown
+        // (`error_description` is dropped, never echoed).
+        write!(
+            f,
+            "OAuth authorization failed: {}",
+            safe_error_code(&self.code)
+        )
+    }
+}
+
+impl std::fmt::Debug for OAuthRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OAuthRefusal")
+            .field("code", &safe_error_code(&self.code))
+            .field("state", &"[redacted]")
+            .finish()
+    }
+}
+
+impl std::error::Error for OAuthRefusal {}
+
 impl OAuthCallback {
     /// Parse the query string from a callback URL like
-    /// `http://127.0.0.1:<port>/callback?code=...&state=...`.
+    /// `http://127.0.0.1:<port>/callback?code=...&state=...`. One that carries an error is an
+    /// [`OAuthRefusal`].
     pub fn parse_query(query: &str) -> Result<Self> {
         let mut code: Option<String> = None;
         let mut state: Option<String> = None;
@@ -179,13 +197,8 @@ impl OAuthCallback {
             }
         }
 
-        if let Some(error_code) = error {
-            // The code is reflected text: only a charset-checked token is ever shown
-            // (`error_description` is dropped, never echoed).
-            bail!(
-                "OAuth authorization failed: {}",
-                safe_error_code(&error_code)
-            );
+        if let Some(code) = error {
+            return Err(OAuthRefusal { code, state }.into());
         }
 
         let code = code.ok_or_else(|| anyhow!("missing 'code' parameter in OAuth callback"))?;
@@ -310,11 +323,7 @@ async fn serve_callback(
         Ok(Ok(answer)) => answer,
         _ => CallbackAnswer {
             status: 400,
-            page: oauth_callback_page(
-                "Authorization Failed",
-                "Something went wrong. Please try again from agentZ.",
-                true,
-            ),
+            page: failure_page(),
         },
     };
     write_reply(&mut writing, answer.status, &answer.page).await

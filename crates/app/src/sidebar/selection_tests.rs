@@ -249,3 +249,40 @@ fn mark_unread_puts_a_finished_turn_back(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(status(cx), Some(ThreadStatus::Completed));
 }
+
+/// Only cards are selected: with ⌘ or ⇧, a shelf's row opens as without them, rather than
+/// selecting the open thread's card.
+#[gpui::test]
+fn a_shelfs_row_is_never_selected(cx: &mut TestAppContext) {
+    let (sidebar, store, cx) = new_sidebar(cx);
+    let mut archived = thread(2, false, None);
+    archived.archived_at = Some(SystemTime::UNIX_EPOCH);
+    show_snapshot(
+        &store,
+        ProjectsSnapshot {
+            threads: vec![thread(1, false, None), archived],
+            archived_expanded: true,
+            ..Default::default()
+        },
+        cx,
+    );
+    open(&sidebar, 1, cx);
+    let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    cx.update(|_, cx| {
+        let opened = opened.clone();
+        cx.subscribe(&sidebar, move |_, event, _| {
+            if let super::SidebarEvent::OpenThread(key) = event {
+                opened.borrow_mut().push(*key);
+            }
+        })
+        .detach();
+    });
+    let secondary = cx.update(|_, cx| Modifiers::secondary_key(cx));
+    for modifiers in [secondary, Modifiers::shift()] {
+        let row = bounds(cx, "archived-row-2");
+        cx.simulate_click(row.center(), modifiers);
+        cx.run_until_parked();
+        assert_eq!(selected(cx), Vec::<u64>::new());
+    }
+    assert_eq!(*opened.borrow(), [key(2), key(2)]);
+}

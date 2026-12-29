@@ -527,7 +527,6 @@ pub enum Request {
     /// ([`crate::setup::AppCall::Remote`]). Only the app may send it; it validates the
     /// schema and never relays on.
     RunApprovedTool {
-        from: crate::setup::ToolOrigin,
         name: String,
         arguments: serde_json::Value,
     },
@@ -836,7 +835,8 @@ pub enum Request {
     },
     /// The skills a project keeps in its checkout, each with the agents that load it
     /// (design/skills-sharing topic 3 B): [`Response::ProjectSkills`]. Asked on the project's
-    /// page and after the Skills switch changes, so the discovery is fresh.
+    /// page and after the Skills switch changes, so the discovery is fresh, and answered once
+    /// the links that asks for are made.
     ProjectSkills(ProjectId),
     /// Project settings' "Give every agent this project's skills": `on` links the project's
     /// skills into the folders the other installed agents read, in every checkout, and off
@@ -1007,6 +1007,11 @@ pub enum Request {
     RelayToolResult {
         relay_id: u64,
         result: ToolResult,
+    },
+    /// Stops a command another machine's call runs here, by the key the call gave it, since
+    /// that call is gone ([`Event::StopRelayedCommand`]).
+    StopRelayedCommand {
+        command: String,
     },
 
     /// One of the machine's artifacts, for the pages the app's own machine serves:

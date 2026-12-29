@@ -32,7 +32,7 @@ use crate::attachment_image::{
 use crate::quick_loading::{loading_ring, shown_once_slow};
 use crate::status_marks::render_failed_icon;
 
-pub(super) const MEDIA_KEY_CONTEXT: &str = "FileViewerMedia";
+pub(crate) const MEDIA_KEY_CONTEXT: &str = "FileViewerMedia";
 const STRIP_HEIGHT: Pixels = px(84.);
 const THUMBNAIL_SIZE: Size<Pixels> = Size {
     width: px(88.),

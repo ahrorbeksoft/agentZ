@@ -10,7 +10,6 @@ mod states;
 use std::time::{Duration, SystemTime};
 
 use agent_client_protocol::v1::schema as acp;
-use agentz_protocol::Request;
 use agentz_protocol::accounts::{AccountId, LimitWindow};
 use agentz_protocol::agents::AgentId;
 use gpui::{AnyElement, App, Context, FontWeight, Pixels};
@@ -25,7 +24,7 @@ use crate::times::{format_ago, format_relative_time};
 use crate::usage_limits::model_limits::{
     ModelLimits, ModelRef, model_limits, pool_index, pool_short_name, pools,
 };
-use crate::usage_limits::refresh::{UsageRefresh, read_marks};
+use crate::usage_limits::refresh::{ReadStart, UsageRefresh, read_marks, start_read};
 
 use super::super::AgentView;
 use states::UsageNote;
@@ -83,27 +82,37 @@ impl AgentView {
         ))
     }
 
-    /// Refresh or Retry, which reads the account's usage again; the heading's spinner turns
-    /// till it's in.
+    /// Retry, which reads the account's usage again.
     fn refresh_panel_usage(
         &mut self,
         agent_id: AgentId,
         account: Option<AccountId>,
         cx: &mut Context<Self>,
     ) {
+        let start = start_read(&self.client, agent_id.clone(), account, cx);
+        self.await_panel_usage(agent_id, account, start, cx);
+    }
+
+    /// A read Retry or the popover's Refresh asked for: the heading's spinner turns till it's
+    /// in.
+    fn await_panel_usage(
+        &mut self,
+        agent_id: AgentId,
+        account: Option<AccountId>,
+        start: ReadStart,
+        cx: &mut Context<Self>,
+    ) {
         self.panel_usage.refresh = Some(UsageRefresh::new(
             &self.client,
-            agent_id.clone(),
+            agent_id,
             account,
+            start,
             |this, cx| {
                 this.panel_usage.refresh = None;
                 cx.notify();
             },
             cx,
         ));
-        self.client
-            .read(cx)
-            .send(Request::RefreshUsage { agent_id, account }, cx);
         cx.notify();
     }
 

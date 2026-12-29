@@ -154,27 +154,19 @@ pub(super) fn launch_model(
     if let Some((value, _)) = choices.iter().find(|(id, name)| {
         id.eq_ignore_ascii_case(requested) || name.eq_ignore_ascii_case(requested)
     }) {
-        match (sidekick, devin::parse(value)) {
-            (None, _) => return Ok((config_id, value.clone())),
-            (Some(sidekick), DevinModel::Fusion { lead, .. }) => match &fusion {
-                Some(fusion) => {
-                    return pairing(
-                        fusion,
-                        lead,
-                        Some(sidekick),
-                        settings,
-                        &config_id,
-                        offered_by,
-                    );
-                }
-                None => {
-                    return Err(failure(
-                        "model_unavailable",
-                        format!("{offered_by} has no fusion pairings."),
-                    ));
-                }
-            },
-            (Some(_), _) => {}
+        match (&fusion, sidekick, devin::parse(value)) {
+            (_, None, _) => return Ok((config_id, value.clone())),
+            (Some(fusion), Some(sidekick), DevinModel::Fusion { lead, .. }) => {
+                return pairing(
+                    fusion,
+                    lead,
+                    Some(sidekick),
+                    settings,
+                    &config_id,
+                    offered_by,
+                );
+            }
+            _ => {}
         }
     }
 

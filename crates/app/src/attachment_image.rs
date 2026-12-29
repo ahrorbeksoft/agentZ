@@ -31,7 +31,7 @@ use crate::image_markup::MARKUP_TEXT_KEY_CONTEXT;
 use crate::machines::{MachineId, Machines};
 use crate::quick_loading::loading_ring;
 
-const VIEWER_KEY_CONTEXT: &str = "ImageViewer";
+pub(crate) const VIEWER_KEY_CONTEXT: &str = "ImageViewer";
 /// In the viewer's key context while a label or note is typed on the image, whose field takes
 /// the keys the viewer otherwise has.
 const TYPING_KEY_CONTEXT: &str = "typing";

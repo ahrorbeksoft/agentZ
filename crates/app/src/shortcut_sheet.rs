@@ -13,29 +13,75 @@ use text_input::{TextInput, TextInputEvent};
 use ui::{WithScrollbar as _, prelude::*};
 
 use crate::agent_view::{
-    self, AcceptSlashCommand, ClearMessageQueue, CycleFavoriteModels, CycleModeSelector,
-    DecreaseEffort, DismissThreadSearch, EditFirstQueuedMessage, FindInThread, IncreaseEffort,
-    PasteRaw, ScrollOutputToNextMessage, ScrollOutputToPreviousMessage, SelectNextThreadMatch,
-    SelectPreviousThreadMatch, SendNextQueuedMessage, ToggleCaseSensitive, ToggleModelSelector,
-    ToggleRegex, ToggleWholeWord,
+    self, AcceptSlashCommand, AllowAlways, AllowOnce, ClearMessageQueue, CycleFavoriteModels,
+    CycleModeSelector, DecreaseEffort, DismissThreadSearch, EditFirstQueuedMessage, FindInThread,
+    IncreaseEffort, OpenParentThread, PasteRaw, PickFavorite, RejectOnce,
+    ScrollOutputToNextMessage, ScrollOutputToPreviousMessage, SelectNextThreadMatch,
+    SelectPreviousThreadMatch, SendNextQueuedMessage, ToggleCaseSensitive, ToggleDictation,
+    ToggleModelSelector, ToggleRegex, ToggleWholeWord,
 };
 use crate::dialog_layout::{DialogFrame, dialog_surface};
+use crate::machines::Machines;
 use crate::terminal_thread_view::{self, CloseTerminal};
 use crate::terminal_view::{
     self, Clear, DismissFind, Find, ScrollLineDown, ScrollLineUp, ScrollPageDown, ScrollPageUp,
     ScrollToBottom, ScrollToTop, SelectNextMatch, SelectPreviousMatch,
 };
 use crate::{
-    BrowseFiles, GoTo, NewThread, OpenFolder, OpenInEditor, OpenSettings, Quit, ShowShortcuts,
-    ToggleCommandPalette, ToggleDiff, ToggleProjectSwitcher, ToggleSidePanel, ToggleSidebar,
-    ToggleTerminal, shell, sidebar, text_size,
+    AddProject, BrowseFiles, GoTo, NewChat, NewThread, OpenInEditor, OpenSettings, Quit,
+    ShowShortcuts, ToggleCommandPalette, ToggleDiff, ToggleProjectSwitcher, ToggleSidePanel,
+    ToggleSidebar, ToggleTerminal, attachment_image, diff_panel, file_viewer, shell, sidebar,
+    text_size,
 };
 use search_folding::{SearchText as _, fold_search_text};
 
 const KEY_CONTEXT: &str = "ShortcutSheet";
+/// About a row's height: how far ↑ and ↓ scroll.
+const ROW_HEIGHT: Rems = rems(1.75);
+
+/// The cards' keys and the favorites', named by how many the range covers: the composer's
+/// favorites take the first ones, and the cards have the rest.
+const THREAD_RANGES: [&str; 9] = [
+    "Thread 1–9",
+    "Thread 2–9",
+    "Thread 3–9",
+    "Thread 4–9",
+    "Thread 5–9",
+    "Thread 6–9",
+    "Thread 7–9",
+    "Thread 8–9",
+    "Thread 9",
+];
+const FAVORITE_RANGES: [&str; 9] = [
+    "Favorite Model 1",
+    "Favorite Models 1–2",
+    "Favorite Models 1–3",
+    "Favorite Models 1–4",
+    "Favorite Models 1–5",
+    "Favorite Models 1–6",
+    "Favorite Models 1–7",
+    "Favorite Models 1–8",
+    "Favorite Models 1–9",
+];
+
+gpui::actions!(
+    shortcut_sheet,
+    [
+        /// Scrolls the list of shortcuts up by its height.
+        ScrollSheetPageUp,
+        /// Scrolls the list of shortcuts down by its height.
+        ScrollSheetPageDown,
+    ]
+);
 
 pub fn init(cx: &mut App) {
-    cx.bind_keys([KeyBinding::new("escape", menu::Cancel, Some(KEY_CONTEXT))]);
+    cx.bind_keys([
+        KeyBinding::new("escape", menu::Cancel, Some(KEY_CONTEXT)),
+        KeyBinding::new("up", menu::SelectPrevious, Some(KEY_CONTEXT)),
+        KeyBinding::new("down", menu::SelectNext, Some(KEY_CONTEXT)),
+        KeyBinding::new("pageup", ScrollSheetPageUp, Some(KEY_CONTEXT)),
+        KeyBinding::new("pagedown", ScrollSheetPageDown, Some(KEY_CONTEXT)),
+    ]);
 }
 
 /// A row: what it does, and its keys.
@@ -68,9 +114,11 @@ impl Focusable for ShortcutSheet {
 }
 
 impl ShortcutSheet {
-    /// The sheet for what had focus, whose key contexts are `context_stack`.
+    /// The sheet for what had focus, whose key contexts are `context_stack`; `favorites` is how
+    /// many favorite models a composer focused there picks from.
     pub fn new(
         context_stack: Vec<KeyContext>,
+        favorites: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -82,7 +130,7 @@ impl ShortcutSheet {
         window.focus(&search.focus_handle(cx), cx);
         Self {
             search,
-            groups: shortcut_groups(&context_stack, cx),
+            groups: shortcut_groups(&context_stack, favorites, cx),
             scroll_handle: ScrollHandle::new(),
             _subscription: subscription,
         }
@@ -90,6 +138,20 @@ impl ShortcutSheet {
 
     fn cancel(&mut self, _: &menu::Cancel, _: &mut Window, cx: &mut Context<Self>) {
         cx.emit(DismissEvent);
+    }
+
+    /// Scrolls the list by `distance`, down where it's positive; no row is selected in it.
+    fn scroll_by(&mut self, distance: Pixels, cx: &mut Context<Self>) {
+        let offset = self.scroll_handle.offset();
+        let top = (offset.y - distance)
+            .max(-self.scroll_handle.max_offset().y)
+            .min(px(0.));
+        self.scroll_handle.set_offset(gpui::point(offset.x, top));
+        cx.notify();
+    }
+
+    fn page_height(&self) -> Pixels {
+        self.scroll_handle.bounds().size.height
     }
 
     /// herdr's filter: rows whose command or key holds the query, ignoring case, in the groups
@@ -114,10 +176,20 @@ impl ShortcutSheet {
     }
 }
 
-/// The groups that apply where `context_stack` is: what's focused first.
-fn shortcut_groups(context_stack: &[KeyContext], cx: &App) -> Vec<ShortcutGroup> {
+/// A group's title, and its rows: what each does, and its action, or a range's first and last.
+type Entries = (&'static str, Vec<(&'static str, Vec<Box<dyn Action>>)>);
+
+/// Every command the sheet names where `context_stack` is, whether or not a key there runs it.
+fn sheet_entries(context_stack: &[KeyContext], favorites: usize, cx: &App) -> Vec<Entries> {
     let has = |context: &str| context_stack.iter().any(|entry| entry.contains(context));
     let entry = |label: &'static str, action: &dyn Action| (label, vec![action.boxed_clone()]);
+    let range = |first: PickFavorite, last: PickFavorite| -> Vec<Box<dyn Action>> {
+        if first == last {
+            vec![Box::new(first)]
+        } else {
+            vec![Box::new(first), Box::new(last)]
+        }
+    };
     let mut groups = Vec::new();
     if has(terminal_view::KEY_CONTEXT) {
         let mut terminal = Vec::new();
@@ -149,29 +221,101 @@ fn shortcut_groups(context_stack: &[KeyContext], cx: &App) -> Vec<ShortcutGroup>
             ],
         ));
     }
-    if has(agent_view::KEY_CONTEXT) {
+    if has(attachment_image::VIEWER_KEY_CONTEXT) {
         groups.push((
-            "Thread",
+            "Image",
             vec![
-                entry("Send Message", &menu::Confirm),
-                entry("Stop Generation", &menu::Cancel),
-                entry("Complete Slash Command", &AcceptSlashCommand),
-                entry("Increase Effort", &IncreaseEffort),
-                entry("Decrease Effort", &DecreaseEffort),
-                entry("Change Model", &ToggleModelSelector),
-                entry("Cycle Favorite Models", &CycleFavoriteModels),
-                entry("Cycle Through Modes", &CycleModeSelector),
-                entry("Last Queued or Previous Prompt", &text_input::Up),
-                entry("Next Prompt", &text_input::Down),
-                entry("Paste as Plain Text", &PasteRaw),
-                entry("Send Next Queued Message", &SendNextQueuedMessage),
-                entry("Edit First Queued Message", &EditFirstQueuedMessage),
-                entry("Clear Queue", &ClearMessageQueue),
-                entry("Find in Thread", &FindInThread),
-                entry("Previous Message", &ScrollOutputToPreviousMessage),
-                entry("Next Message", &ScrollOutputToNextMessage),
+                entry("Previous Image", &attachment_image::PreviousImage),
+                entry("Next Image", &attachment_image::NextImage),
+                entry("Move Up", &attachment_image::PanUp),
+                entry("Move Down", &attachment_image::PanDown),
+                entry(
+                    "Zoom to 200% or the Whole Image",
+                    &attachment_image::ToggleZoom,
+                ),
+                entry("Zoom In", &attachment_image::ZoomIn),
+                entry("Zoom Out", &attachment_image::ZoomOut),
+                entry("Show the Whole Image", &attachment_image::ZoomToFit),
+                entry("Undo Mark", &attachment_image::UndoMark),
+                entry("Redo Mark", &attachment_image::RedoMark),
+                entry("Copy Image", &attachment_image::CopyImage),
+                entry("Close Image", &menu::Cancel),
             ],
         ));
+    }
+    if has(file_viewer::find::FIND_KEY_CONTEXT) {
+        groups.push((
+            "Find in File",
+            vec![
+                entry("Select Next Match", &file_viewer::find::FindNext),
+                entry("Select Previous Match", &file_viewer::find::FindPrevious),
+                entry("Close Search", &file_viewer::find::CloseFind),
+            ],
+        ));
+    }
+    if has(file_viewer::KEY_CONTEXT) {
+        let mut file = Vec::new();
+        if has(file_viewer::media::MEDIA_KEY_CONTEXT) {
+            file.extend([
+                entry("Previous Image", &attachment_image::PreviousImage),
+                entry("Next Image", &attachment_image::NextImage),
+            ]);
+        }
+        file.extend([
+            entry("Add to Prompt", &file_viewer::AddToPrompt),
+            entry("Copy Lines", &file_viewer::CopyLines),
+            entry("Select All Lines", &file_viewer::SelectAllLines),
+            entry("Find", &file_viewer::Find),
+            entry("Go to Line", &file_viewer::GoToLine),
+            entry("Show Source or Preview", &file_viewer::TogglePreview),
+        ]);
+        groups.push(("File", file));
+    }
+    if has(diff_panel::KEY_CONTEXT) {
+        groups.push((
+            "Changes",
+            vec![
+                entry("Mark Viewed and Go to Next", &diff_panel::MarkViewedAndNext),
+                entry("Next File", &diff_panel::ReviewNextFile),
+                entry("Previous File", &diff_panel::ReviewPreviousFile),
+                entry("Undo Revert", &diff_panel::UndoRevert),
+            ],
+        ));
+    }
+    if has(agent_view::KEY_CONTEXT) {
+        let mut thread = vec![
+            entry("Send Message", &menu::Confirm),
+            entry("Stop Generation", &menu::Cancel),
+            entry("Complete Slash Command", &AcceptSlashCommand),
+            entry("Increase Effort", &IncreaseEffort),
+            entry("Decrease Effort", &DecreaseEffort),
+            entry("Change Model", &ToggleModelSelector),
+            entry("Cycle Favorite Models", &CycleFavoriteModels),
+        ];
+        if let Some(last) = favorites.min(FAVORITE_RANGES.len()).checked_sub(1) {
+            thread.push((
+                FAVORITE_RANGES[last],
+                range(PickFavorite(0), PickFavorite(last)),
+            ));
+        }
+        thread.extend([
+            entry("Cycle Through Modes", &CycleModeSelector),
+            entry("Last Queued or Previous Prompt", &text_input::Up),
+            entry("Next Prompt", &text_input::Down),
+            entry("Paste as Plain Text", &PasteRaw),
+            entry("Send Next Queued Message", &SendNextQueuedMessage),
+            entry("Edit First Queued Message", &EditFirstQueuedMessage),
+            entry("Clear Queue", &ClearMessageQueue),
+            entry("Find in Thread", &FindInThread),
+            entry("Previous Message", &ScrollOutputToPreviousMessage),
+            entry("Next Message", &ScrollOutputToNextMessage),
+            entry("Allow Once", &AllowOnce),
+            entry("Allow Always", &AllowAlways),
+            entry("Reject", &RejectOnce),
+            entry("Start or Stop Dictation", &ToggleDictation),
+            entry("Open Parent Thread", &OpenParentThread),
+        ]);
+        groups.push(("Thread", thread));
     }
     if has(agent_view::FIND_KEY_CONTEXT) {
         groups.push((
@@ -198,9 +342,12 @@ fn shortcut_groups(context_stack: &[KeyContext], cx: &App) -> Vec<ShortcutGroup>
         ));
     }
     if has(shell::KEY_CONTEXT) {
-        let mut general = vec![
-            entry("New Thread…", &NewThread),
-            entry("Open Folder…", &OpenFolder),
+        let mut general = vec![entry("New Thread…", &NewThread)];
+        if Machines::chats_enabled(cx) {
+            general.push(entry("New Chat", &NewChat));
+        }
+        general.extend([
+            entry("Add Project…", &AddProject),
             entry("Switch Project…", &ToggleProjectSwitcher),
             entry("Toggle Sidebar", &ToggleSidebar),
             entry("Toggle Side Panel", &ToggleSidePanel),
@@ -210,18 +357,24 @@ fn shortcut_groups(context_stack: &[KeyContext], cx: &App) -> Vec<ShortcutGroup>
             entry("Toggle Terminal", &ToggleTerminal),
             entry("Browse Files", &BrowseFiles),
             entry("Open in Editor", &OpenInEditor),
-            (
-                "Thread 1–9",
-                vec![
-                    Box::new(sidebar::OpenCard(1)),
-                    Box::new(sidebar::OpenCard(9)),
-                ],
-            ),
+        ]);
+        // The composer keeps the numbers its favorites have.
+        let taken = if has(agent_view::KEY_CONTEXT) {
+            favorites
+        } else {
+            0
+        };
+        if let Some(label) = THREAD_RANGES.get(taken) {
+            let mut cards: Vec<Box<dyn Action>> = vec![Box::new(sidebar::OpenCard(taken + 1))];
+            if taken + 1 < THREAD_RANGES.len() {
+                cards.push(Box::new(sidebar::OpenCard(THREAD_RANGES.len())));
+            }
+            general.push((*label, cards));
+        }
+        general.extend([
             entry("Previous Thread", &sidebar::PreviousThread),
             entry("Next Thread", &sidebar::NextThread),
             entry("Undo Archive, Snooze or Unpin", &sidebar::UndoThreadAction),
-        ];
-        general.extend([
             entry("Command Palette", &ToggleCommandPalette),
             entry("Go To…", &GoTo),
             entry("Show Shortcuts", &ShowShortcuts),
@@ -235,6 +388,11 @@ fn shortcut_groups(context_stack: &[KeyContext], cx: &App) -> Vec<ShortcutGroup>
     }
 
     groups
+}
+
+/// The groups that apply where `context_stack` is: what's focused first.
+fn shortcut_groups(context_stack: &[KeyContext], favorites: usize, cx: &App) -> Vec<ShortcutGroup> {
+    sheet_entries(context_stack, favorites, cx)
         .into_iter()
         .map(|(title, entries)| ShortcutGroup {
             title,
@@ -243,7 +401,7 @@ fn shortcut_groups(context_stack: &[KeyContext], cx: &App) -> Vec<ShortcutGroup>
                 .filter_map(|(label, actions)| {
                     let bindings = actions
                         .iter()
-                        .map(|action| binding_in(action.as_ref(), context_stack, cx))
+                        .map(|action| binding_in(action.as_ref(), context_stack, favorites, cx))
                         .collect::<Option<Vec<_>>>()?;
                     let key_text = bindings
                         .iter()
@@ -275,8 +433,21 @@ fn shortcut_groups(context_stack: &[KeyContext], cx: &App) -> Vec<ShortcutGroup>
 }
 
 /// The binding that runs `action` from `context_stack`, as GPUI shows one for the focused
-/// element: the latest whose keys no other binding there takes first.
-fn binding_in(action: &dyn Action, context_stack: &[KeyContext], cx: &App) -> Option<KeyBinding> {
+/// element: the latest whose keys no other binding there takes first. The composer passes on
+/// the keys of favorites it doesn't have.
+fn binding_in(
+    action: &dyn Action,
+    context_stack: &[KeyContext],
+    favorites: usize,
+    cx: &App,
+) -> Option<KeyBinding> {
+    let passes_on = |binding: &KeyBinding| {
+        binding
+            .action()
+            .as_any()
+            .downcast_ref::<PickFavorite>()
+            .is_some_and(|favorite| favorite.0 >= favorites)
+    };
     let keymap = cx.key_bindings();
     let keymap = keymap.borrow();
     keymap
@@ -286,7 +457,8 @@ fn binding_in(action: &dyn Action, context_stack: &[KeyContext], cx: &App) -> Op
             keymap
                 .bindings_for_input(binding.keystrokes(), context_stack)
                 .0
-                .first()
+                .iter()
+                .find(|winner| !passes_on(winner))
                 .is_some_and(|winner| winner.action().partial_eq(binding.action()))
         })
         .cloned()
@@ -346,8 +518,19 @@ impl Render for ShortcutSheet {
         dialog_surface(DialogFrame::Picker, rems(30.), window, cx)
             .key_context(KEY_CONTEXT)
             .debug_selector(|| "shortcut-sheet".into())
-            .max_h(rems(34.))
             .on_action(cx.listener(Self::cancel))
+            .on_action(cx.listener(|this, _: &menu::SelectPrevious, window, cx| {
+                this.scroll_by(-ROW_HEIGHT.to_pixels(window.rem_size()), cx)
+            }))
+            .on_action(cx.listener(|this, _: &menu::SelectNext, window, cx| {
+                this.scroll_by(ROW_HEIGHT.to_pixels(window.rem_size()), cx)
+            }))
+            .on_action(cx.listener(|this, _: &ScrollSheetPageUp, _, cx| {
+                this.scroll_by(-this.page_height(), cx)
+            }))
+            .on_action(cx.listener(|this, _: &ScrollSheetPageDown, _, cx| {
+                this.scroll_by(this.page_height(), cx)
+            }))
             .child(
                 h_flex()
                     .flex_none()
@@ -365,12 +548,13 @@ impl Render for ShortcutSheet {
             )
             .child(
                 // The scrollbar sits on this non-scrolling wrapper so it stays put, as in Zed.
-                div()
+                v_flex()
                     .id("shortcut-sheet-scroll")
                     .min_h_0()
                     .child(
                         v_flex()
                             .id("shortcut-sheet-groups")
+                            .min_h_0()
                             .max_h(rems(28.))
                             .overflow_y_scroll()
                             .track_scroll(&self.scroll_handle)
@@ -453,7 +637,7 @@ mod tests {
         });
         let in_terminal = stack(&["Shell", "TerminalThread", "Terminal"]);
         let (sheet, cx) =
-            cx.add_window_view(|window, cx| ShortcutSheet::new(in_terminal, window, cx));
+            cx.add_window_view(|window, cx| ShortcutSheet::new(in_terminal, 0, window, cx));
         cx.run_until_parked();
         assert_eq!(titles(&sheet, cx), ["Terminal", "General"]);
         assert!(cx.debug_bounds("shortcut-Find").is_some());
@@ -502,7 +686,7 @@ mod tests {
             "TextInput multiline",
         ]);
         let (sheet, cx) =
-            cx.add_window_view(|window, cx| ShortcutSheet::new(in_thread, window, cx));
+            cx.add_window_view(|window, cx| ShortcutSheet::new(in_thread, 0, window, cx));
         assert_eq!(titles(&sheet, cx), ["Thread", "General"]);
         let all = labels(&sheet, cx);
         assert!(all.contains(&"Send Message"));
@@ -523,12 +707,141 @@ mod tests {
         // In the find bar, its own keys.
         let in_find = stack(&["Shell", "AgentThread", "AgentThreadFind", "TextInput"]);
         let find_titles: Vec<&str> = cx.update(|_, cx| {
-            shortcut_groups(&in_find, cx)
+            shortcut_groups(&in_find, 0, cx)
                 .iter()
                 .map(|group| group.title)
                 .collect()
         });
         assert_eq!(find_titles, ["Find in Thread", "General"]);
+    }
+
+    /// The composer's favorites have the first numbers, and the cards the rest; with no
+    /// favorite the composer passes them all on.
+    #[gpui::test]
+    fn the_cards_have_the_numbers_the_favorites_leave(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            crate::init_for_test(cx);
+            agent_view::init(cx);
+            sidebar::init(cx);
+        });
+        let in_composer = stack(&["Shell", "AgentThread", "AgentComposer"]);
+        let named = |favorites: usize, cx: &mut TestAppContext| -> Vec<(&'static str, usize)> {
+            cx.update(|cx| {
+                shortcut_groups(&in_composer, favorites, cx)
+                    .into_iter()
+                    .flat_map(|group| group.shortcuts)
+                    .filter(|shortcut| {
+                        shortcut.label.starts_with("Thread ")
+                            || shortcut.label.starts_with("Favorite")
+                    })
+                    .map(|shortcut| (shortcut.label, shortcut.bindings.len()))
+                    .collect()
+            })
+        };
+        assert_eq!(named(0, cx), [("Thread 1–9", 2)]);
+        assert_eq!(named(1, cx), [("Favorite Model 1", 1), ("Thread 2–9", 2)]);
+        assert_eq!(named(8, cx), [("Favorite Models 1–8", 2), ("Thread 9", 1)]);
+        assert_eq!(named(12, cx), [("Favorite Models 1–9", 2)]);
+    }
+
+    /// Commands with keys that the sheet leaves out on purpose.
+    const LEFT_OUT: &[&str] = &[
+        // Named by range, or keys that only mean something in what they're in.
+        "agent::PickFavorite",
+        "sidebar::OpenCard",
+        "shortcut_sheet::ScrollSheetPageUp",
+        "shortcut_sheet::ScrollSheetPageDown",
+        "form::FocusNextField",
+        "form::FocusPreviousField",
+        "sheet::CloseSheet",
+        // For looking into the app itself.
+        "dev::ToggleFpsOverlay",
+        "dev::ResetFrameOverlayStats",
+    ];
+
+    /// Whatever agentZ binds a key to is named somewhere in the sheet, or left out by name.
+    #[gpui::test]
+    fn every_command_with_a_key_is_listed(cx: &mut TestAppContext) {
+        let everywhere = stack(&[
+            "Shell",
+            "AgentThread",
+            "AgentThreadFind",
+            "AgentComposer",
+            "DiffPanel",
+            "FileViewer",
+            "FileViewerFind",
+            "FileViewerMedia",
+            "ImageViewer",
+            "SidebarSearch",
+            "TerminalThread",
+            "TerminalFind",
+            "Terminal",
+        ]);
+        cx.update(|cx| {
+            crate::init_for_test(cx);
+            init(cx);
+            agent_view::init(cx);
+            sidebar::init(cx);
+            let listed: Vec<&str> = sheet_entries(&everywhere, 9, cx)
+                .iter()
+                .flat_map(|(_, entries)| entries)
+                .flat_map(|(_, actions)| actions)
+                .map(|action| action.name())
+                .collect();
+            let keymap = cx.key_bindings();
+            let keymap = keymap.borrow();
+            let mut missing: Vec<&str> = keymap
+                .bindings()
+                .map(|binding| binding.action().name())
+                .filter(|name| {
+                    // Lists' and text fields' own, and what a terminal sends its program.
+                    let is_generic = ["menu::", "text_input::", "markdown::", "zed::"]
+                        .iter()
+                        .any(|namespace| name.starts_with(namespace))
+                        || ["terminal::SendText", "terminal::SendKeystroke"].contains(name);
+                    !is_generic && !listed.contains(name) && !LEFT_OUT.contains(name)
+                })
+                .collect();
+            missing.sort_unstable();
+            missing.dedup();
+            assert!(missing.is_empty(), "not in the sheet: {missing:?}");
+        });
+    }
+
+    /// In a window too short for it, the sheet ends above the window's bottom and its last row
+    /// still scrolls into view, with the keyboard too.
+    #[gpui::test]
+    fn a_short_window_reaches_the_last_shortcut_with_the_keyboard(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            crate::init_for_test(cx);
+            init(cx);
+        });
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            ShortcutSheet::new(stack(&["Shell", "Terminal"]), 0, window, cx)
+        });
+        cx.simulate_resize(gpui::size(px(1100.), px(480.)));
+        cx.run_until_parked();
+        let bounds = |selector: &'static str, cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            cx.debug_bounds(selector)
+                .unwrap_or_else(|| panic!("{selector} is drawn"))
+        };
+        let sheet = bounds("shortcut-sheet", cx);
+        let room = px(480.) - crate::dialog_layout::PICKER_TOP;
+        assert!(sheet.size.height < room, "{sheet:?}");
+        let last = "shortcut-Quit agentZ";
+        let at_the_top = bounds(last, cx).top();
+        cx.simulate_keystrokes("down");
+        let a_row_down = bounds(last, cx).top();
+        assert!(a_row_down < at_the_top);
+        for _ in 0..10 {
+            cx.simulate_keystrokes("pagedown");
+        }
+        let note = bounds("shortcut-sheet-note", cx);
+        assert!(note.bottom() <= sheet.bottom());
+        assert!(bounds(last, cx).bottom() <= note.top());
+        cx.simulate_keystrokes("pageup up");
+        assert!(bounds(last, cx).bottom() > note.top());
     }
 
     /// Cmd-W closes a terminal thread; a thread's own terminal has no such key.
@@ -540,13 +853,13 @@ mod tests {
         });
         let in_terminal_thread = stack(&["Shell", "TerminalThread", "Terminal"]);
         let (sheet, cx) =
-            cx.add_window_view(|window, cx| ShortcutSheet::new(in_terminal_thread, window, cx));
+            cx.add_window_view(|window, cx| ShortcutSheet::new(in_terminal_thread, 0, window, cx));
         cx.simulate_input(crate::platform_keys("cmd-w", "ctrl-shift-w"));
         assert_eq!(labels(&sheet, cx), ["Close Terminal"]);
 
         let in_thread_terminal = stack(&["Shell", "Terminal"]);
         let thread_terminal_labels: Vec<&str> = cx.update(|_, cx| {
-            shortcut_groups(&in_thread_terminal, cx)
+            shortcut_groups(&in_thread_terminal, 0, cx)
                 .iter()
                 .flat_map(|group| group.shortcuts.iter().map(|shortcut| shortcut.label))
                 .collect()

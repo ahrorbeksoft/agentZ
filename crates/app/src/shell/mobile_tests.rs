@@ -11,6 +11,7 @@ pub(super) fn init_shell_with_thread(cx: &mut TestAppContext) -> ThreadKey {
     cx.update(|cx| {
         crate::init_for_test(cx);
         let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
+        client.update(cx, |client, cx| client.set_online_for_test(cx));
         let projects = client.read(cx).projects().clone();
         projects.update(cx, |store, cx| {
             store.set_snapshot(
@@ -176,7 +177,7 @@ fn phone_lists_terminals_without_a_project(cx: &mut TestAppContext) {
         cx.run_until_parked();
     };
     show(Vec::new(), cx);
-    assert!(cx.debug_bounds("welcome-Open Folder…").is_some());
+    assert!(cx.debug_bounds("welcome-Add Project…").is_some());
 
     let shell = serde_json::from_value(serde_json::json!({
         "id": 11,
@@ -188,5 +189,5 @@ fn phone_lists_terminals_without_a_project(cx: &mut TestAppContext) {
     .expect("a terminal thread");
     show(vec![shell], cx);
     assert!(cx.debug_bounds("phone-row-local-11").is_some());
-    assert!(cx.debug_bounds("welcome-Open Folder…").is_none());
+    assert!(cx.debug_bounds("welcome-Add Project…").is_none());
 }

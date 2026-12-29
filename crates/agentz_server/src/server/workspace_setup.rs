@@ -19,7 +19,7 @@ use agentz_protocol::{ConnectionId, PromptPart, Response};
 use anyhow::{Context as _, Result, anyhow};
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
-use projects::{PlannedWorkspace, ThreadId, Workspace};
+use projects::{PlannedWorkspace, ThreadCreator, ThreadId, Workspace};
 use util::ResultExt as _;
 
 use super::Server;
@@ -32,6 +32,8 @@ pub(super) struct SetupRun {
     folder: PathBuf,
     plan: PlannedWorkspace,
     prompt: Vec<PromptPart>,
+    /// The agent that wrote the message, when not the user.
+    from: Option<ThreadCreator>,
     setup: WorkspaceSetup,
     /// The repository to make it in and what its branch starts from, once known.
     resolved: Option<(PathBuf, String)>,
@@ -97,6 +99,7 @@ impl Server {
                 folder,
                 plan,
                 prompt,
+                from: None,
                 setup,
                 resolved: None,
                 made: None,
@@ -177,6 +180,7 @@ impl Server {
         thread_id: ThreadId,
         prompt: Vec<PromptPart>,
         message_id: Option<u64>,
+        from: Option<ThreadCreator>,
     ) -> Result<Option<Vec<PromptPart>>> {
         if !self.workspace_is_gone(thread_id) {
             return Ok(Some(prompt));
@@ -233,6 +237,7 @@ impl Server {
                     branch: workspace.branch.clone(),
                 },
                 prompt,
+                from,
                 setup,
                 resolved: Some((repo, workspace.base.clone().unwrap_or_default())),
                 made: None,
@@ -475,11 +480,12 @@ impl Server {
             self.forget_removed_workspace(&workspace.path);
             // The agent starts there now, and goes on in its session.
             self.stop_agent(thread_id);
-            self.prompt(
+            self.prompt_from(
                 ConnectionId::Thread(thread_id),
                 run.prompt,
                 None,
                 run.setup.message_id,
+                run.from,
             )
             .log_err();
             return;

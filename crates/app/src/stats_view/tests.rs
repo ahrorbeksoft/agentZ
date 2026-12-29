@@ -1,6 +1,6 @@
 //! The Stats sheet's tests, on machines answering with stubbed figures: the tiles, the chart
 //! and its legend, Cost | Tokens, the breakdown switch, the dialog and Set price, "Include
-//! work outside agentZ", the chart's hover list, the partial line and the empty state.
+//! work outside agentZ", the chart's hover list, what the foot says is left out and the empty state.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -232,8 +232,8 @@ fn click(cx: &mut VisualTestContext, selector: &'static str) {
     cx.run_until_parked();
 }
 
-fn merged(sheet: &mut Sheet) -> crate::usage_stats::MergedStats {
-    sheet.view.read_with(sheet.cx, |view, cx| {
+fn merged(sheet: &mut Sheet) -> Rc<crate::usage_stats::MergedStats> {
+    sheet.view.update(sheet.cx, |view, cx| {
         view.body.merged(&StatsView::filters(cx), cx)
     })
 }
@@ -342,7 +342,7 @@ fn the_breakdown_switch_and_work_outside_agentz(cx: &mut TestAppContext) {
     );
     assert!(drawn(sheet.cx, "stats-row-2"));
     assert!(!drawn(sheet.cx, "stats-row-3"));
-    let total = merged(&mut sheet).total;
+    let total = &merged(&mut sheet).total;
     assert_eq!(format::lead(StatsMetric::Cost, &total.agentz), "$3.00");
     assert_eq!(total.agentz.sessions, 3);
     let kept = sheet.cx.update(|_, cx| StatsView::filters(cx));
@@ -426,6 +426,169 @@ fn a_row_opens_its_dialog_and_an_unpriced_model_sets_a_price(cx: &mut TestAppCon
     drop(requests);
     assert!(!drawn(cx, "stats-price-form"));
     assert!(drawn(cx, "stats-details"));
+
+    // The form took the field that had the focus with it; the dialog has it again.
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(!drawn(cx, "stats-details"));
+    assert!(!*closed.borrow());
+}
+
+/// A model priced as another opens its form saying so. A price typed takes that one's place,
+/// Enter saves it, and Remove Price takes it away.
+#[gpui::test]
+fn a_price_set_can_be_typed_over_and_removed(cx: &mut TestAppContext) {
+    let mut answer = mac_answer();
+    answer
+        .prices
+        .set
+        .insert("opus".into(), ModelPrice::SameAs("sonnet".into()));
+    let sheet = stats_sheet(cx, answer, false);
+    let (view, asked) = (sheet.view, sheet.asked);
+    let cx = sheet.cx;
+    let prices = || {
+        asked
+            .borrow()
+            .iter()
+            .filter_map(|request| match request {
+                Request::SetModelPrice { price, .. } => Some(price.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+
+    click(cx, "stats-row-0");
+    click(cx, "stats-set-price");
+    view.update(cx, |view, cx| {
+        let form = view
+            .body
+            .details
+            .as_ref()
+            .and_then(|details| details.price.as_ref())
+            .expect("the form");
+        let [input, output, _, _] = form.inputs.clone();
+        input.update(cx, |input, cx| input.set_text("3", cx));
+        output.update(cx, |output, cx| output.set_text("15", cx));
+    });
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(
+        prices(),
+        vec![Some(ModelPrice::PerMillion {
+            input: 3.,
+            output: 15.,
+            cache_read: None,
+            cache_write: None,
+        })]
+    );
+
+    click(cx, "stats-set-price");
+    click(cx, "stats-price-remove");
+    assert_eq!(prices().last(), Some(&None));
+    assert!(!drawn(cx, "stats-price-form"));
+
+    // Cancel gives the dialog the focus back too.
+    click(cx, "stats-set-price");
+    click(cx, "stats-price-cancel");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(!drawn(cx, "stats-details"));
+}
+
+/// Two rows called the same each open their own figures.
+#[gpui::test]
+fn a_row_named_as_another_opens_its_own_figures(cx: &mut TestAppContext) {
+    let mut answer = mac_answer();
+    answer.sessions.clear();
+    // Two accounts the machine has no more, both "Removed account".
+    answer.buckets = vec![
+        bucket(
+            "mock",
+            UsageAccount::Removed(AccountId(7)),
+            "opus",
+            1000,
+            5.,
+        ),
+        bucket("mock", UsageAccount::Removed(AccountId(8)), "opus", 500, 1.),
+    ];
+    let sheet = stats_sheet(cx, answer, false);
+    let (view, cx) = (sheet.view, sheet.cx);
+    cx.update(|_, cx| {
+        StatsView::update_filters(|filters| filters.breakdown = StatsBreakdown::Account, cx)
+    });
+    cx.run_until_parked();
+    click(cx, "stats-row-1");
+    view.update(cx, |view, cx| {
+        let filters = StatsView::filters(cx);
+        let merged = view.body.merged(&filters, cx);
+        let names = Names::new(&merged, cx);
+        let clicked = &view.body.details.as_ref().expect("the dialog").line;
+        let all = lines(StatsBreakdown::Account, &merged, &names, cx);
+        let same: Vec<_> = all.iter().filter(|line| line.key == clicked.key).collect();
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].name, all[1].name);
+        assert_eq!(same.len(), 1);
+        assert_eq!(same[0].figures.cost_usd, 1.);
+    });
+}
+
+/// With no answer from any machine shown, the table says why rather than "No usage".
+#[gpui::test]
+fn no_answer_is_not_no_usage(cx: &mut TestAppContext) {
+    let sheet = stats_sheet(cx, mac_answer(), false);
+    let (view, cx) = (sheet.view, sheet.cx);
+    let empty = |cx: &mut VisualTestContext| {
+        view.update(cx, |view, cx| {
+            let filters = StatsView::filters(cx);
+            let merged = view.body.merged(&filters, cx);
+            view.body.empty_text(&filters, &merged, cx)
+        })
+    };
+    assert_eq!(empty(cx), None);
+    let reach = cx.update(|_, cx| crate::sheet_header::machine_reach(PROTON, cx));
+    cx.update(|_, cx| {
+        let mut machines = crate::sheet_header::machine_filter(cx);
+        machines.set_shown(&MachineId::Local, false);
+        crate::sheet_header::set_machine_filter(machines, cx)
+    });
+    cx.run_until_parked();
+    let why = match reach {
+        crate::sheet_header::Reach::Connecting => {
+            "proton is still connecting, so its usage isn't counted yet."
+        }
+        _ => "proton can't be reached, so its usage isn't counted.",
+    };
+    assert_eq!(empty(cx).as_deref(), Some(why));
+}
+
+/// The bars stand on the zero line.
+#[gpui::test]
+fn the_bars_end_at_the_zero_line(cx: &mut TestAppContext) {
+    let sheet = stats_sheet(cx, mac_answer(), false);
+    let bar = sheet.cx.debug_bounds("stats-bar-1").expect("the bar");
+    let line = sheet.cx.debug_bounds("stats-line-0.00").expect("the line");
+    assert!(
+        (bar.bottom() - line.top()).abs() < px(1.),
+        "{bar:?} {line:?}"
+    );
+}
+
+/// On a phone the Breakdown's rows have room for a name, and its last column is in sight.
+#[gpui::test]
+fn the_breakdown_fits_a_phone(cx: &mut TestAppContext) {
+    let sheet = stats_sheet(cx, mac_answer(), false);
+    let cx = sheet.cx;
+    cx.simulate_resize(gpui::size(px(390.), px(2400.)));
+    cx.run_until_parked();
+    let card = cx.debug_bounds("stats-breakdown").expect("the table");
+    let name = cx.debug_bounds("stats-row-0-name").expect("the name");
+    let tokens = cx.debug_bounds("stats-row-0-tokens").expect("Tokens");
+    let switch = cx
+        .debug_bounds("stats-breakdown-switch")
+        .expect("the switch");
+    assert!(name.size.width > px(20.), "{name:?}");
+    assert!(tokens.right() <= card.right(), "{tokens:?} in {card:?}");
+    assert!(switch.right() <= card.right(), "{switch:?} in {card:?}");
 }
 
 /// "Include work outside agentZ" is one switch in the header: off, no machine is asked to

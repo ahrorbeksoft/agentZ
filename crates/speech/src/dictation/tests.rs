@@ -209,6 +209,20 @@ fn ready_packs_need_the_voice_detector_and_their_file() -> anyhow::Result<()> {
     Ok(())
 }
 
+#[test]
+fn rejected_files_are_deleted_to_be_downloaded_again() -> anyhow::Result<()> {
+    let folder = tempfile::tempdir()?;
+    let engine = Engine::new(ModelStore::new(folder.path().to_path_buf()));
+    let pack = crate::packs::pack("uz").context("the pack")?;
+    std::fs::write(folder.path().join("uz.tzf"), b"not a model")?;
+    // Empty, as a power cut can leave a file.
+    std::fs::write(folder.path().join("silero_vad.onnx"), b"")?;
+    assert!(engine.models(pack).is_err());
+    assert!(!engine.store().is_installed(&pack.file));
+    assert!(!engine.store().is_installed(&VAD));
+    Ok(())
+}
+
 /// A long dictation, as the app runs one: about real time, Auto-Detect on, with tinylid and
 /// tinypar. The words shown along the way must still be there at the end.
 #[test]

@@ -629,20 +629,7 @@ impl Render for ArtifactsList {
             .on_action(cx.listener(Self::select_previous))
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(Self::cancel))
-            .child(
-                h_flex()
-                    .px_3()
-                    .py_2()
-                    .gap_2()
-                    .border_b_1()
-                    .border_color(divider)
-                    .child(
-                        Icon::new(IconName::MagnifyingGlass)
-                            .size(IconSize::Small)
-                            .color(Color::Muted),
-                    )
-                    .child(self.search.clone()),
-            )
+            .child(crate::dialog_layout::picker_search_row(&self.search, cx))
             .child(
                 h_flex()
                     .px_2()

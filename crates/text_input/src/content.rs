@@ -52,6 +52,7 @@ impl TextInput {
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             last_edit_at: None,
+            last_edit_was_guess: false,
         }
     }
 
@@ -261,9 +262,10 @@ impl TextInput {
         self.selected_range.clone()
     }
 
-    /// Puts `text` in place of `range`, as an edit undo takes back, with the cursor after it,
-    /// as dictation does with each transcript. Returns where the text went: a chip the range
-    /// touched is replaced whole.
+    /// Puts `text` in place of `range`, as an edit undo takes back, as dictation does with each
+    /// transcript. The cursor goes after it if it was in the range or at its end; one elsewhere,
+    /// a selection or text being composed there stays with the text it's at. Returns where the
+    /// text went: a chip the range touched is replaced whole.
     pub fn replace_text(
         &mut self,
         range: Range<usize>,
@@ -271,14 +273,62 @@ impl TextInput {
         cx: &mut Context<Self>,
     ) -> Range<usize> {
         let range = range.start.min(self.content.len())..range.end.min(self.content.len());
-        self.marked_range = None;
         let range = self.replace_range(range, text, cx);
-        let cursor = range.start + text.len();
-        self.selected_range = cursor..cursor;
-        self.selection_reversed = false;
+        let text_end = range.start + text.len();
+        let moved = |offset: usize| offset - range.end + text_end;
+        self.marked_range = self.marked_range.take().and_then(|marked| {
+            if marked.start >= range.end {
+                Some(moved(marked.start)..moved(marked.end))
+            } else {
+                (marked.end <= range.start).then_some(marked)
+            }
+        });
+        let selected = self.selected_range.clone();
+        // At an empty range the cursor goes after the text, and before words already there it
+        // stays before them.
+        let start = if selected.start >= range.end {
+            Some(moved(selected.start))
+        } else {
+            (selected.start <= range.start).then_some(selected.start)
+        };
+        let end = if selected.is_empty() {
+            start
+        } else if selected.end <= range.start {
+            Some(selected.end)
+        } else {
+            (selected.end >= range.end).then(|| moved(selected.end))
+        };
+        match (start, end) {
+            (Some(start), Some(end)) if selected.is_empty() || selected != range => {
+                self.selected_range = start..end;
+            }
+            _ => {
+                self.selected_range = text_end..text_end;
+                self.selection_reversed = false;
+            }
+        }
         cx.emit(TextInputEvent::Changed);
         self.pause_blinking(cx);
-        range.start..cursor
+        range.start..text_end
+    }
+
+    /// As [`Self::replace_text`], for a guess that keeps changing, as dictation's words while
+    /// they're heard: with `continues`, it's one undo step with the guess it replaces, unless
+    /// something else was edited since.
+    pub fn replace_guess(
+        &mut self,
+        range: Range<usize>,
+        text: &str,
+        continues: bool,
+        cx: &mut Context<Self>,
+    ) -> Range<usize> {
+        // An edit joins the last one when that was just now, however long ago the guess came.
+        self.last_edit_at =
+            (continues && self.last_edit_was_guess).then(|| cx.background_executor().now());
+        let range = self.replace_text(range, text, cx);
+        self.last_edit_at = None;
+        self.last_edit_was_guess = true;
+        range
     }
 
     /// As [`Self::replace_text`], as an undo step of its own, whatever came just before or
@@ -530,6 +580,7 @@ impl TextInput {
         }
         self.redo_stack.clear();
         self.last_edit_at = now;
+        self.last_edit_was_guess = false;
     }
 
     fn restore(&mut self, snapshot: Snapshot, cx: &mut Context<Self>) {
@@ -542,6 +593,7 @@ impl TextInput {
         self.goal_x = None;
         self.autoscroll = true;
         self.last_edit_at = None;
+        self.last_edit_was_guess = false;
         cx.emit(TextInputEvent::Changed);
         self.pause_blinking(cx);
     }
@@ -561,7 +613,7 @@ impl TextInput {
     }
 
     /// The text of `range`, with each chip as what copying it gives.
-    fn text_for_copy(&self, range: Range<usize>) -> String {
+    pub(super) fn text_for_copy(&self, range: Range<usize>) -> String {
         self.copy_range(range).0
     }
 

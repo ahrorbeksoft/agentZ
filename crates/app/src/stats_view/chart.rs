@@ -61,22 +61,23 @@ fn nice_ceiling(peak: f64) -> f64 {
     nice_step * 3.
 }
 
-/// A gridline's figure. Under $10 it keeps its cents; zero renders as "0".
-/// A figure of the axis up to `ceiling`: with cents on all of them or on none.
-fn axis_label(metric: StatsMetric, value: f64, ceiling: f64) -> String {
+/// A gridline's figure, with cents when the gridlines aren't whole dollars apart, so all of them
+/// read alike; zero renders as "0".
+fn axis_label(metric: StatsMetric, value: f64, step: f64) -> String {
     if value <= 0. {
         return "0".to_string();
     }
     match metric {
-        StatsMetric::Cost if ceiling < 10. => format!("${value:.2}"),
+        StatsMetric::Cost if (step - step.round()).abs() > 1e-6 => format!("${value:.2}"),
         StatsMetric::Cost => format!("${value:.0}"),
         StatsMetric::Tokens => format::tokens(value.round() as u64),
     }
 }
 
 /// X-axis tick indexes: every 4 hours on 24 h (`00:00, 04:00, ..., 23:00`), or ~6 evenly spaced
-/// ticks across multi-day ranges.
-fn x_tick_indexes(count: usize, range: StatsRange) -> Vec<usize> {
+/// ticks across multi-day ranges. On a phone, where their labels would run into each other, half
+/// as many.
+fn x_tick_indexes(count: usize, range: StatsRange, is_phone: bool) -> Vec<usize> {
     if count == 0 {
         return Vec::new();
     }
@@ -84,12 +85,16 @@ fn x_tick_indexes(count: usize, range: StatsRange) -> Vec<usize> {
         return vec![0];
     }
     if range == StatsRange::Day && count == 24 {
-        return vec![0, 4, 8, 12, 16, 20, 23];
+        return if is_phone {
+            vec![0, 8, 16, 23]
+        } else {
+            vec![0, 4, 8, 12, 16, 20, 23]
+        };
     }
-    if count <= 7 {
+    if count <= 7 && !is_phone {
         return (0..count).collect();
     }
-    let steps = 5.min(count - 1);
+    let steps = if is_phone { 3 } else { 5 }.min(count - 1);
     let mut indexes: Vec<usize> = (0..=steps)
         .map(|i| (i * (count - 1) + steps / 2) / steps)
         .collect();
@@ -103,6 +108,7 @@ pub(super) fn render_chart(
     range: StatsRange,
     names: &Names,
     hovered: Option<usize>,
+    is_phone: bool,
     cx: &mut Context<StatsView>,
 ) -> AnyElement {
     let colors = cx.theme().colors().clone();
@@ -156,7 +162,7 @@ pub(super) fn render_chart(
                     .justify_end()
                     .child(
                         Label::new(if ceiling > 0. {
-                            axis_label(metric, ceiling * fraction as f64, ceiling)
+                            axis_label(metric, ceiling * fraction as f64, ceiling / 3.)
                         } else {
                             String::new()
                         })
@@ -221,7 +227,7 @@ pub(super) fn render_chart(
             .children(segments)
     });
 
-    let ticks = x_tick_indexes(count, range)
+    let ticks = x_tick_indexes(count, range, is_phone)
         .into_iter()
         .filter_map(|index| Some((index, merged.chart.get(index)?)))
         .map(|(index, bar)| {
@@ -402,17 +408,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn small_costs_keep_their_cents_on_the_axis() {
+    fn the_axis_has_cents_on_every_figure_or_on_none() {
+        let axis = |ceiling: f64| {
+            [1., 2., 3.].map(|line| {
+                let step = ceiling / 3.;
+                axis_label(StatsMetric::Cost, step * line, step)
+            })
+        };
+        assert_eq!(axis(15.), ["$5", "$10", "$15"]);
+        assert_eq!(axis(4.5), ["$1.50", "$3.00", "$4.50"]);
+        assert_eq!(axis(22.5), ["$7.50", "$15.00", "$22.50"]);
+        assert_eq!(axis(0.9), ["$0.30", "$0.60", "$0.90"]);
         assert_eq!(axis_label(StatsMetric::Cost, 0., 5.), "0");
-        assert_eq!(axis_label(StatsMetric::Cost, 2.48, 5.), "$2.48");
-        assert_eq!(axis_label(StatsMetric::Cost, 0.3, 5.), "$0.30");
-        assert_eq!(axis_label(StatsMetric::Cost, 42.6, 100.), "$43");
         assert_eq!(
-            axis_label(StatsMetric::Tokens, 98_400_000., 100_000_000.),
+            axis_label(StatsMetric::Tokens, 98_400_000., 98_400_000.),
             "98.4M"
         );
-        // Beside figures without cents, a small one has none either.
-        assert_eq!(axis_label(StatsMetric::Cost, 6.67, 20.), "$7");
     }
 
     #[test]
@@ -425,8 +436,12 @@ mod tests {
     #[test]
     fn hourly_chart_has_four_hour_ticks() {
         assert_eq!(
-            x_tick_indexes(24, StatsRange::Day),
+            x_tick_indexes(24, StatsRange::Day, false),
             vec![0, 4, 8, 12, 16, 20, 23]
+        );
+        assert_eq!(
+            x_tick_indexes(30, StatsRange::Month, true),
+            vec![0, 10, 19, 29]
         );
     }
 }

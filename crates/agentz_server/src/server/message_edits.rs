@@ -11,7 +11,7 @@ use agentz_protocol::thread::{
 };
 use agentz_protocol::{ConnectionId, PromptPart, Response};
 use anyhow::{Context as _, Result, anyhow};
-use projects::ThreadId;
+use projects::{ThreadCreator, ThreadId};
 use util::ResultExt as _;
 
 use crate::continuations;
@@ -22,7 +22,9 @@ use super::{ClientId, Server};
 
 impl Server {
     /// [`agentz_protocol::Request::EditMessage`]: with `put_files_back`, the files go back
-    /// first, and the edit is made once they have.
+    /// first, and the edit is made once they have. `from` is the agent that wrote the new
+    /// message, when not the user: it's marked as that agent's, like any message it sends.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn edit_message(
         &mut self,
         client: ClientId,
@@ -31,12 +33,13 @@ impl Server {
         entry: usize,
         prompt: Vec<PromptPart>,
         put_files_back: bool,
+        from: Option<ThreadCreator>,
     ) {
         if let Err(error) = self.check_edit(thread_id, entry) {
             return self.respond(client, id, Err(error));
         }
         if !put_files_back {
-            return self.start_edit_from(client, id, thread_id, entry, prompt);
+            return self.start_edit_from(client, id, thread_id, entry, prompt, from);
         }
         let checkpoints = match self.restorable_checkpoints(thread_id) {
             Ok(checkpoints) => checkpoints,
@@ -45,7 +48,7 @@ impl Server {
         self.spawn_then(
             async move { checkpoints.restore_message(entry).await },
             move |server, restored| match restored {
-                Ok(()) => server.start_edit_from(client, id, thread_id, entry, prompt),
+                Ok(()) => server.start_edit_from(client, id, thread_id, entry, prompt, from),
                 Err(error) => server.respond(client, id, Err(error)),
             },
         );
@@ -169,6 +172,7 @@ impl Server {
         thread_id: ThreadId,
         entry: usize,
         prompt: Vec<PromptPart>,
+        from: Option<ThreadCreator>,
     ) {
         if let Err(error) = self.check_edit(thread_id, entry) {
             return self.respond(client, id, Err(error));
@@ -193,12 +197,12 @@ impl Server {
                 };
             self.spawn_then(rewind, move |server, result| {
                 let answer =
-                    result.and_then(|()| server.finish_rewind_edit(thread_id, entry, prompt));
+                    result.and_then(|()| server.finish_rewind_edit(thread_id, entry, prompt, from));
                 server.respond(client, id, answer);
             });
             return;
         }
-        let result = self.replace_from(thread_id, entry, prompt);
+        let result = self.replace_from(thread_id, entry, prompt, from);
         self.respond(client, id, result);
     }
 
@@ -207,6 +211,7 @@ impl Server {
         thread_id: ThreadId,
         entry: usize,
         prompt: Vec<PromptPart>,
+        from: Option<ThreadCreator>,
     ) -> Result<Response> {
         let forked_from = self
             .projects
@@ -226,7 +231,7 @@ impl Server {
         }
         // Started again, the agent could load the session as it was before the rewind.
         self.agent_connections.forget(thread_id);
-        self.prompt(ConnectionId::Thread(thread_id), prompt, None, None)
+        self.prompt_from(ConnectionId::Thread(thread_id), prompt, None, None, from)
     }
 
     /// Cuts the conversation before the message at `entry`, opens a new session told what
@@ -236,6 +241,7 @@ impl Server {
         thread_id: ThreadId,
         entry: usize,
         prompt: Vec<PromptPart>,
+        from: Option<ThreadCreator>,
     ) -> Result<Response> {
         // The files went back meanwhile, but a turn may have started since.
         self.check_edit(thread_id, entry)?;
@@ -308,6 +314,6 @@ impl Server {
             });
         }
         // Starts the agent in a new session, which takes the handoff from its file.
-        self.prompt(connection, prompt, None, None)
+        self.prompt_from(connection, prompt, None, None, from)
     }
 }

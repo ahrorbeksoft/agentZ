@@ -70,9 +70,13 @@ pub(crate) struct ThreadTerminal {
 }
 
 impl ThreadTerminal {
-    /// What it's called: what runs in it.
+    /// What it's called: what runs in it, else "Terminal", with its number from the second on.
     pub fn name(&self) -> SharedString {
-        self.program.clone().unwrap_or_else(|| "Shell".into())
+        match (&self.program, self.number) {
+            (Some(program), _) => program.clone(),
+            (None, 0 | 1) => "Terminal".into(),
+            (None, number) => format!("Terminal {number}").into(),
+        }
     }
 
     pub fn is_running(&self) -> bool {

@@ -44,6 +44,23 @@ fn a_file_name_has_no_path_and_no_line_breaks() {
     assert!(file_name("tab\there.txt").is_err());
 }
 
+/// Two files under one name would be two downloads of the last one.
+#[test]
+fn a_version_has_no_two_files_of_one_name() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let mut store = ArtifactStore::load_for_test(temp.path());
+    let mut publish = document("Report", "See the files.");
+    publish.content = Content::Document {
+        source: "See the files.".into(),
+        files: vec![
+            ("results.csv".into(), b"one".to_vec()),
+            ("Results.csv".into(), b"two".to_vec()),
+        ],
+    };
+    assert!(store.publish(publish).is_err());
+    assert!(store.artifacts().is_empty());
+}
+
 fn variant(name: &str, description: &str) -> DesignVariant {
     DesignVariant {
         name: name.to_string(),

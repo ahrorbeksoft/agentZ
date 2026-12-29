@@ -300,11 +300,7 @@ impl Server {
         let text_file = text_path(&self.data_dir);
         let user_home = self.skills_user_home().to_path_buf();
         let mut warnings = Vec::new();
-        for agent_id in accounts::BUILT_IN_DESCRIPTIONS
-            .map(AgentId::new)
-            .into_iter()
-            .chain(self.custom_agents.keys().cloned())
-        {
+        for agent_id in self.described_agents() {
             let Some(description) = self.account_description(&agent_id) else {
                 continue;
             };

@@ -228,7 +228,11 @@ impl Server {
                 Delegated::Elsewhere(remote) => match self.place_under_limit(parent) {
                     Ok(place) => {
                         elsewhere.push((index, place, self.start_elsewhere(remote)));
-                        Slot::Elsewhere
+                        // Until its answer takes this place.
+                        Slot::Started(Err(failure(
+                            "orchestration_error",
+                            "The other machine didn't answer.",
+                        )))
                     }
                     Err(limit) => Slot::OverLimit(limit),
                 },
@@ -270,7 +274,7 @@ impl Server {
             .iter_mut()
             .filter_map(|slot| match slot {
                 Slot::Here { spec, .. } => Some(std::mem::take(&mut spec.placement)),
-                Slot::Started(_) | Slot::Elsewhere | Slot::OverLimit(_) => None,
+                Slot::Started(_) | Slot::OverLimit(_) => None,
             })
             .collect();
         self.with_folders(caller, placements, move |server, folders| {
@@ -280,10 +284,6 @@ impl Server {
                 .into_iter()
                 .map(|slot| match slot {
                     Slot::Started(started) => started,
-                    Slot::Elsewhere => Err(failure(
-                        "orchestration_error",
-                        "The other machine didn't answer.",
-                    )),
                     // The first says what runs, those that just started too, for all of them.
                     Slot::OverLimit(limit) => {
                         let refused = if told_what_runs {
@@ -513,8 +513,6 @@ pub(super) enum Delegated {
 /// A task of a delegation as it starts.
 enum Slot {
     Started(Result<ThreadId, Failure>),
-    /// Being started on another machine.
-    Elsewhere,
     /// Not started: the thread runs as many as this limit allows.
     OverLimit(u32),
     Here {

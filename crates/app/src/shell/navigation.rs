@@ -581,8 +581,14 @@ impl Shell {
             .iter()
             .any(|context| context.contains(terminal_view::KEY_CONTEXT));
         let can_show = !self.has_sheet() && !in_terminal;
+        // In the message box the first numbers pick the user's favorite models.
+        let taken = if can_show {
+            self.focused_composer_favorites(window, cx)
+        } else {
+            0
+        };
         self.sidebar.update(cx, |sidebar, cx| {
-            sidebar.modifiers_changed(event.modifiers, can_show, cx)
+            sidebar.modifiers_changed(event.modifiers, can_show, taken, cx)
         });
     }
 

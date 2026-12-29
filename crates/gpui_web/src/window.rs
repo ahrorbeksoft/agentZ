@@ -1,5 +1,7 @@
 use crate::display::WebDisplay;
-use crate::events::{ClickState, EventListenerHandle, WebEventListeners, is_mac_platform};
+use crate::events::{
+    ClickState, EventListenerHandle, WebEventListeners, is_mac_platform, platform_info,
+};
 use crate::ime_mirror::ImeMirror;
 use crate::input_state::TouchIds;
 use crate::platform::WebWindowLifecycle;
@@ -58,6 +60,7 @@ pub(crate) struct WebWindowInner {
     pub(crate) viewport: RefCell<WebViewport>,
     pub(crate) has_device_pixel_support: bool,
     pub(crate) is_mac: bool,
+    pub(crate) os: gpui::OperatingSystem,
     pub(crate) touch_input: bool,
     pub(crate) state: RefCell<WebWindowMutableState>,
     pub(crate) callbacks: RefCell<WebWindowCallbacks>,
@@ -91,6 +94,8 @@ pub(crate) struct WebWindowInner {
     pub(crate) wheel_animation: RefCell<crate::wheel::WheelAnimation>,
     pub(crate) wheel_target: Cell<(Point<Pixels>, Modifiers)>,
     pub(crate) wheel_last_step_ms: Cell<f64>,
+    /// A wheel's notch scrolls at once instead of gliding.
+    pub(crate) reduce_motion: Rc<Cell<bool>>,
 }
 
 pub struct WebWindow {
@@ -154,6 +159,7 @@ impl WebWindow {
         lifecycle: Rc<Cell<WebWindowLifecycle>>,
         active_window: Rc<RefCell<Option<AnyWindowHandle>>>,
         glyph_blending: gpui_wgpu::GlyphBlending,
+        reduce_motion: Rc<Cell<bool>>,
     ) -> anyhow::Result<Self> {
         let document = browser_window
             .document()
@@ -209,6 +215,7 @@ impl WebWindow {
         };
 
         let is_mac = is_mac_platform(&browser_window);
+        let os = platform_info(&browser_window).os;
 
         let inner = Rc::new(WebWindowInner {
             browser_window,
@@ -217,6 +224,7 @@ impl WebWindow {
             viewport: RefCell::new(viewport),
             has_device_pixel_support,
             is_mac,
+            os,
             touch_input,
             state: RefCell::new(mutable_state),
             callbacks: RefCell::new(WebWindowCallbacks::default()),
@@ -229,6 +237,7 @@ impl WebWindow {
             suppress_focus_status_events: Cell::new(false),
             gesture_start_visual_viewport_height: Cell::new(0.0),
             touch_tap_candidate: Cell::new(None),
+            reduce_motion,
             mql_handle: RefCell::new(None),
             pending_physical_size: Cell::new(None),
             raf_id: Cell::new(None),
@@ -861,7 +870,6 @@ impl PlatformWindow for WebWindow {
         }
         match change {
             TextInputStateChange::FocusGained => {
-                self.inner.ime_mirror.set_read_only(false);
                 if !self.inner.ime_mirror.is_focused() {
                     self.inner.focus_ime_mirror();
                 }

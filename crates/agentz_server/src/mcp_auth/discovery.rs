@@ -11,7 +11,7 @@ use std::time::Duration;
 use anyhow::{Context as _, Result, anyhow, bail};
 use futures::AsyncReadExt as _;
 use http_client::{AsyncBody, HttpClient, HttpRequestExt as _, RedirectPolicy, Request};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use url::Url;
 
 /// OAuth requests never take longer than this; a stalled sign-in server mustn't hold
@@ -104,7 +104,7 @@ pub(crate) fn validate_oauth_url(url: &Url) -> Result<()> {
 
 /// Parsed from the MCP server's WWW-Authenticate header or well-known endpoint
 /// per RFC 9728 (OAuth 2.0 Protected Resource Metadata).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct ProtectedResourceMetadata {
     pub resource: Url,
     pub authorization_servers: Vec<Url>,
@@ -113,7 +113,7 @@ pub struct ProtectedResourceMetadata {
 
 /// Parsed from the authorization server's .well-known endpoint
 /// per RFC 8414 (OAuth 2.0 Authorization Server Metadata).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct AuthServerMetadata {
     pub issuer: Url,
     pub authorization_endpoint: Url,
@@ -121,7 +121,6 @@ pub struct AuthServerMetadata {
     /// RFC 7009, for Log Out.
     pub revocation_endpoint: Option<Url>,
     pub registration_endpoint: Option<Url>,
-    pub scopes_supported: Option<Vec<String>>,
     pub grant_types_supported: Option<Vec<String>>,
     pub code_challenge_methods_supported: Option<Vec<String>>,
     pub client_id_metadata_document_supported: bool,
@@ -129,36 +128,11 @@ pub struct AuthServerMetadata {
 
 /// Everything discovered before the browser step starts. Client registration is
 /// resolved separately, once the real redirect URI is known.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct OAuthDiscovery {
     pub resource_metadata: ProtectedResourceMetadata,
     pub auth_server_metadata: AuthServerMetadata,
     pub scopes: Vec<String>,
-}
-
-/// Error codes defined by RFC 6750 Section 3.1 for Bearer token authentication.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BearerError {
-    /// The request is missing a required parameter, includes an unsupported
-    /// parameter or parameter value, or is otherwise malformed.
-    InvalidRequest,
-    /// The access token provided is expired, revoked, malformed, or invalid.
-    InvalidToken,
-    /// The request requires higher privileges than provided by the access token.
-    InsufficientScope,
-    /// An unrecognized error code (extension or future spec addition).
-    Other,
-}
-
-impl BearerError {
-    fn parse(value: &str) -> Self {
-        match value {
-            "invalid_request" => BearerError::InvalidRequest,
-            "invalid_token" => BearerError::InvalidToken,
-            "insufficient_scope" => BearerError::InsufficientScope,
-            _ => BearerError::Other,
-        }
-    }
 }
 
 /// Fields extracted from a `WWW-Authenticate: Bearer` header.
@@ -170,9 +144,6 @@ impl BearerError {
 pub struct WwwAuthenticate {
     pub resource_metadata: Option<Url>,
     pub scope: Option<Vec<String>>,
-    /// The parsed `error` parameter per RFC 6750 Section 3.1.
-    pub error: Option<BearerError>,
-    pub error_description: Option<String>,
 }
 
 /// Parse a `WWW-Authenticate` header value.
@@ -181,8 +152,6 @@ pub struct WwwAuthenticate {
 /// Per RFC 6750 and RFC 9728, the relevant parameters are:
 /// - `resource_metadata` — URL of the Protected Resource Metadata document
 /// - `scope` — space-separated list of required scopes
-/// - `error` — error code (e.g. "insufficient_scope")
-/// - `error_description` — human-readable error description
 pub fn parse_www_authenticate(header: &str) -> Result<WwwAuthenticate> {
     let header = header.trim();
 
@@ -193,12 +162,7 @@ pub fn parse_www_authenticate(header: &str) -> Result<WwwAuthenticate> {
     };
 
     if params_str.is_empty() {
-        return Ok(WwwAuthenticate {
-            resource_metadata: None,
-            scope: None,
-            error: None,
-            error_description: None,
-        });
+        return Ok(WwwAuthenticate::default());
     }
 
     let params = parse_auth_params(params_str);
@@ -213,14 +177,9 @@ pub fn parse_www_authenticate(header: &str) -> Result<WwwAuthenticate> {
         .get("scope")
         .map(|v| v.split_whitespace().map(String::from).collect());
 
-    let error = params.get("error").map(|v| BearerError::parse(v));
-    let error_description = params.get("error_description").cloned();
-
     Ok(WwwAuthenticate {
         resource_metadata,
         scope,
-        error,
-        error_description,
     })
 }
 
@@ -424,6 +383,7 @@ pub async fn fetch_protected_resource_metadata(
         None => protected_resource_metadata_urls(server_url),
     };
 
+    let mut last_error = anyhow!("there's no address to ask");
     for url in &candidate_urls {
         match fetch_json::<ProtectedResourceMetadataResponse>(http_client, url).await {
             Ok(response) => {
@@ -438,11 +398,11 @@ pub async fn fetch_protected_resource_metadata(
                     scopes_supported: response.scopes_supported,
                 });
             }
-            Err(_) => {}
+            Err(error) => last_error = error,
         }
     }
 
-    bail!("couldn't get the MCP server's OAuth metadata")
+    Err(last_error.context("couldn't get the MCP server's OAuth metadata"))
 }
 
 /// Fetch Authorization Server Metadata, trying RFC 8414 and OIDC Discovery
@@ -454,6 +414,7 @@ pub async fn fetch_auth_server_metadata(
     validate_oauth_url(issuer)?;
     let candidate_urls = auth_server_metadata_urls(issuer);
 
+    let mut last_error = anyhow!("there's no address to ask");
     for url in &candidate_urls {
         match fetch_json::<AuthServerMetadataResponse>(http_client, url).await {
             Ok(response) => {
@@ -487,18 +448,17 @@ pub async fn fetch_auth_server_metadata(
                     token_endpoint,
                     revocation_endpoint: response.revocation_endpoint,
                     registration_endpoint: response.registration_endpoint,
-                    scopes_supported: response.scopes_supported,
                     code_challenge_methods_supported: response.code_challenge_methods_supported,
                     client_id_metadata_document_supported: response
                         .client_id_metadata_document_supported
                         .unwrap_or(false),
                 });
             }
-            Err(_) => {}
+            Err(error) => last_error = error,
         }
     }
 
-    bail!("couldn't get the authorization server's OAuth metadata")
+    Err(last_error.context("couldn't get the authorization server's OAuth metadata"))
 }
 
 /// Run the full discovery flow: fetch resource metadata, then auth server
@@ -557,8 +517,8 @@ async fn fetch_json<T: serde::de::DeserializeOwned>(
         .timeout(OAUTH_REQUEST_TIMEOUT)
         .body(AsyncBody::default())?;
 
-    // Errors name nothing the URL or the network said — a metadata address comes from
-    // an untrusted header and a transport error embeds it verbatim.
+    // Errors name nothing the URL, the network or the document said — a metadata address
+    // comes from an untrusted header, and transport and JSON errors quote what they got.
     let mut response = http_client
         .send(request)
         .await
@@ -576,7 +536,7 @@ async fn fetch_json<T: serde::de::DeserializeOwned>(
         .read_to_string(&mut body)
         .await
         .map_err(|_| anyhow!("the metadata response couldn't be read"))?;
-    serde_json::from_str(&body).context("the metadata document isn't valid JSON")
+    serde_json::from_str(&body).map_err(|_| anyhow!("the metadata document isn't valid JSON"))
 }
 
 // -- Serde response types for discovery --------------------------------------
@@ -603,8 +563,6 @@ struct AuthServerMetadataResponse {
     revocation_endpoint: Option<Url>,
     #[serde(default)]
     registration_endpoint: Option<Url>,
-    #[serde(default)]
-    scopes_supported: Option<Vec<String>>,
     #[serde(default)]
     grant_types_supported: Option<Vec<String>>,
     #[serde(default)]

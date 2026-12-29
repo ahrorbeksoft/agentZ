@@ -7,7 +7,7 @@ use anyhow::{Context as _, Result, anyhow};
 use tokio::process::Command;
 
 /// Set by a git hook or an outer git command, they would point git at another repository.
-const INHERITED_GIT_VARIABLES: [&str; 6] = [
+pub(crate) const INHERITED_GIT_VARIABLES: [&str; 6] = [
     "GIT_DIR",
     "GIT_WORK_TREE",
     "GIT_INDEX_FILE",
