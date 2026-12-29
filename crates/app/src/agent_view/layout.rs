@@ -416,6 +416,8 @@ impl Render for AgentView {
         }
         self.refocus_after_drawer(window, cx);
         self.refocus_after_files(window, cx);
+        // The panel comes and goes with its button and with the room there is.
+        self.tell_explorer_if_shown(cx);
         self.sync_mention_query(cx);
         let menu_open = self.mention_query.is_some() || !self.matching_commands(cx).is_empty();
         self.composer

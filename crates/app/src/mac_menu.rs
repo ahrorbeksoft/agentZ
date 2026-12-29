@@ -17,8 +17,9 @@ actions!(
         Minimize,
         /// Zooms the window to the screen, or back.
         Zoom,
-        /// Fills the screen with the window, or puts it back.
-        ToggleFullScreen,
+        /// Fills the screen with the window, or puts it back. An action's name is the app's only
+        /// one: `ToggleFullScreen` is the side panel's.
+        ToggleWindowFullScreen,
     ]
 );
 
@@ -29,12 +30,14 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
     cx.on_action(|_: &Minimize, cx| with_active_window(Window::minimize_window, cx));
     cx.on_action(|_: &Zoom, cx| with_active_window(Window::zoom_window, cx));
-    cx.on_action(|_: &ToggleFullScreen, cx| with_active_window(Window::toggle_fullscreen, cx));
+    cx.on_action(|_: &ToggleWindowFullScreen, cx| {
+        with_active_window(Window::toggle_fullscreen, cx)
+    });
     cx.bind_keys([
         KeyBinding::new("cmd-h", Hide, None),
         KeyBinding::new("alt-cmd-h", HideOthers, None),
         KeyBinding::new("cmd-m", Minimize, None),
-        KeyBinding::new("ctrl-cmd-f", ToggleFullScreen, None),
+        KeyBinding::new("ctrl-cmd-f", ToggleWindowFullScreen, None),
     ]);
 }
 

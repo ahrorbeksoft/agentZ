@@ -19,7 +19,8 @@ impl DiffPanel {
             DiffScope::WorkingTree => "Working tree".into(),
             DiffScope::Branch => "Branch changes".into(),
             DiffScope::AgainstBase => self.base_label(cx),
-            DiffScope::LatestTurn | DiffScope::All => "Latest turn".into(),
+            DiffScope::LatestTurn => "Latest turn".into(),
+            DiffScope::All => "All turns".into(),
             DiffScope::Turn(turn) => format!("Turn {turn}").into(),
         }
     }
@@ -40,8 +41,8 @@ impl DiffPanel {
     }
 
     /// t3code's scope menu: what's different from the base branch, the folder's working tree and
-    /// branch changes, the latest turn, and any finished turn. The turns are left out until one
-    /// has finished.
+    /// branch changes, the latest turn, all of them, and any finished turn. The turns are left out
+    /// until one has finished.
     fn render_scope_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let panel = cx.entity().downgrade();
         let scope = self.scope;
@@ -67,8 +68,7 @@ impl DiffPanel {
                 Some(ContextMenu::build(window, cx, move |menu, _, _| {
                     let entry = |menu: ContextMenu, label: SharedString, target: DiffScope| {
                         let panel = panel.clone();
-                        let selected = scope == target
-                            || (target == DiffScope::LatestTurn && scope == DiffScope::All);
+                        let selected = scope == target;
                         menu.toggleable_entry(
                             label,
                             selected,
@@ -86,6 +86,7 @@ impl DiffPanel {
                         return menu;
                     }
                     let menu = entry(menu, "Latest turn".into(), DiffScope::LatestTurn);
+                    let menu = entry(menu, "All turns".into(), DiffScope::All);
                     let panel = panel.clone();
                     let finished_turns = finished_turns.clone();
                     menu.submenu("Turn", move |mut menu, _, _| {

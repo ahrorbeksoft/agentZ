@@ -56,6 +56,8 @@ pub enum TerminalThreadEvent {
     NewThreadInProject(ProjectId),
     /// Its name turned into a field, which has to show.
     Renaming,
+    /// The count of its changes was clicked, which is of all its turns.
+    OpenAllChanges,
 }
 
 impl EventEmitter<TerminalThreadEvent> for TerminalThreadView {}
@@ -253,11 +255,14 @@ impl TerminalThreadView {
             .when(!self.has_agent, |menu| {
                 menu.item(item("Restart", IconName::RotateCw).handler(act(Self::restart)))
             })
-            .item(
-                item("Changes", IconName::Diff)
-                    .action(Box::new(ToggleDiff))
-                    .handler(|window, cx| window.dispatch_action(Box::new(ToggleDiff), cx)),
-            )
+            // In another thread's tab it would open that thread's.
+            .when(!self.is_panel_tab, |menu| {
+                menu.item(
+                    item("Changes", IconName::Diff)
+                        .action(Box::new(ToggleDiff))
+                        .handler(|window, cx| window.dispatch_action(Box::new(ToggleDiff), cx)),
+                )
+            })
             .when_some(new_project, |menu, path| {
                 menu.item(
                     item("Add Project", IconName::Plus)
@@ -521,10 +526,16 @@ impl TerminalThreadView {
         )
     }
 
-    /// Beside its name, only what applies: how its shell ended, with Restart, and what its agent
-    /// CLIs changed.
+    /// Beside its name, only what applies: how its shell ended or that it couldn't
+    /// start, with Restart, and what its agent CLIs changed.
     fn render_tools(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let restart = (!self.has_agent && self.terminal.read(cx).has_exited()).then(|| {
+        let terminal = self.terminal.read(cx);
+        // While its machine is away it isn't known, and couldn't restart.
+        let could_not_start = terminal.frame().is_none()
+            && terminal.error().is_some()
+            && self.client.read(cx).is_online();
+        let has_ended = terminal.has_exited() || could_not_start;
+        let restart = (!self.has_agent && has_ended).then(|| {
             div()
                 .debug_selector(|| "restart-terminal".into())
                 .flex_none()
@@ -538,11 +549,19 @@ impl TerminalThreadView {
                 )
                 .into_any_element()
         });
+        let view = cx.weak_entity();
         self.render_exit(cx)
             .map(IntoElement::into_any_element)
             .into_iter()
             .chain(restart)
-            .chain(render_changes_button(self.changes, self.is_diff_open))
+            .chain(render_changes_button(
+                self.changes,
+                self.is_diff_open && !self.is_panel_tab,
+                move |_, cx| {
+                    view.update(cx, |_, cx| cx.emit(TerminalThreadEvent::OpenAllChanges))
+                        .ok();
+                },
+            ))
             .collect()
     }
 

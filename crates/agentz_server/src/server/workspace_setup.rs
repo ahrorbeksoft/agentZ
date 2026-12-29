@@ -330,10 +330,16 @@ impl Server {
             return Ok(());
         }
         // What it mentions is still being read, and it's an entry only after: until then
-        // it would show nowhere.
-        let setup = self
-            .has_waiting_prompt(thread_id)
-            .then(|| run.setup.clone());
+        // it would show nowhere. After Use Local without the step that failed, and what it
+        // offered.
+        let setup = self.has_waiting_prompt(thread_id).then(|| {
+            let mut setup = run.setup.clone();
+            if setup.is_failed() {
+                setup.error = None;
+                setup.steps.clear();
+            }
+            setup
+        });
         self.update_thread(connection, |thread| thread.set_workspace_setup(setup))
             .log_err();
         Ok(())

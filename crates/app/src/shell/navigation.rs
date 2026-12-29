@@ -5,6 +5,7 @@
 //! closing the sidebar over the thread.
 
 use agentz_protocol::agents::AgentId;
+use agentz_protocol::diff::DiffScope;
 use gpui::{App, Context, Focusable as _, ModifiersChangedEvent, Subscription, Window};
 use ui::prelude::*;
 use util::ResultExt as _;
@@ -438,6 +439,9 @@ impl Shell {
                             this.show_own_thread(cx)
                         }
                         TerminalThreadEvent::Renaming => {}
+                        TerminalThreadEvent::OpenAllChanges => {
+                            this.open_changes_at(key, DiffScope::All, window, cx)
+                        }
                     },
                 );
             return Some(OpenThread {
@@ -489,7 +493,7 @@ impl Shell {
                 AgentViewEvent::OpenTerminal(number) => this.open_terminal(key, *number, cx),
                 AgentViewEvent::TerminalClosed(number) => this.terminal_closed(key, *number, cx),
                 AgentViewEvent::OpenChangesAgainstBase => {
-                    this.open_diff_against_base(key, window, cx)
+                    this.open_changes_at(key, DiffScope::AgainstBase, window, cx)
                 }
                 AgentViewEvent::Confirm(request) => {
                     this.open_confirm_dialog(request.clone(), window, cx)

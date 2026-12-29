@@ -306,9 +306,12 @@ fn a_finished_turn_lists_the_files_again(cx: &mut TestAppContext) {
     finish_turn(&explorer, 1, &["api/", "src/", "README.md"], cx);
     assert_eq!(shown(cx), ["api", "src", "README.md"]);
 
-    explorer.update(cx, |explorer, _| explorer.set_shown(false));
+    explorer.update(cx, |explorer, cx| explorer.set_shown(false, cx));
     finish_turn(&explorer, 2, &["src/", "README.md"], cx);
     assert_eq!(shown(cx), ["api", "src", "README.md"]);
+    explorer.update(cx, |explorer, cx| explorer.set_shown(true, cx));
+    cx.run_until_parked();
+    assert_eq!(shown(cx), ["src", "README.md"]);
 }
 
 /// A file opened from the conversation that the agent has just written is found in the tree,

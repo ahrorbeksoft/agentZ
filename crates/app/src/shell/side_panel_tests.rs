@@ -1026,6 +1026,36 @@ fn a_terminal_threads_tab_has_its_tools(cx: &mut TestAppContext) {
     assert!(is_shown("terminal-thread-header", cx));
 }
 
+/// The count in a terminal thread's header is of all its turns, and that's what it opens, not
+/// the latest one.
+#[gpui::test]
+fn a_terminals_count_opens_what_it_counts(cx: &mut TestAppContext) {
+    let (shell, cx) = open_five(cx);
+    let client = cx.update(|_, cx| Machines::local(cx));
+    let store = client.read_with(cx, |client, _| client.projects().clone());
+    let changes = projects::TaskChanges {
+        files: 3,
+        additions: 12,
+        deletions: 3,
+    };
+    store.update(cx, |store, _| {
+        store.keep_changes(ThreadId(9), crate::agent_view::ChangeStat::of_task(changes))
+    });
+    add_threads(
+        [serde_json::json!({"id": 9, "project_id": 1, "title": "Build", "terminal": {}})],
+        cx,
+    );
+    open(&shell, 9, cx);
+    click("header-changes", cx);
+    let scope = shell.read_with(cx, |shell, cx| {
+        shell
+            .diff_panel
+            .as_ref()
+            .map(|panel| panel.read(cx).scope())
+    });
+    assert_eq!(scope, Some(agentz_protocol::diff::DiffScope::All));
+}
+
 /// A phone has no panel, whatever a wider window left it at: its key does nothing, and changes
 /// cover the thread. Wide again, the panel is as it was left.
 #[gpui::test]

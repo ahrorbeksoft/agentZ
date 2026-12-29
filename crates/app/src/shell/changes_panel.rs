@@ -102,17 +102,18 @@ impl Shell {
         self.diff_panel = panel;
     }
 
-    /// Shows the thread with its Changes tab open at its changes against the base branch, from
-    /// the details card.
-    pub(super) fn open_diff_against_base(
+    /// Shows the thread with its Changes tab open at `scope`: its changes against the base
+    /// branch from the details card, or all its turns' from the count in a terminal's header.
+    pub(super) fn open_changes_at(
         &mut self,
         thread: ThreadKey,
+        scope: DiffScope,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.show_changes_of(thread, window, cx);
         if let Some(panel) = &self.diff_panel {
-            panel.update(cx, |panel, cx| panel.set_scope(DiffScope::AgainstBase, cx));
+            panel.update(cx, |panel, cx| panel.set_scope(scope, cx));
         }
     }
 

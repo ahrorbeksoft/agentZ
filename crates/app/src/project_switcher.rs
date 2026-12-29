@@ -171,7 +171,10 @@ impl ProjectSwitcher {
         );
         // The sections come before how closely a name matches, so once a name holds what's
         // typed, those with only its letters go: Enter would open one under an earlier heading.
-        if found.iter().any(|(rank, ..)| rank.is_whole()) {
+        let holds_it = |(rank, entry, ..): &(MatchRank, Entry, SharedString, Vec<usize>)| {
+            rank.is_whole() && matches!(entry, Entry::Project(_))
+        };
+        if found.iter().any(holds_it) {
             found.retain(|(rank, ..)| !matches!(rank, MatchRank::Letters(_)));
         }
 
@@ -602,6 +605,8 @@ mod view_tests {
         };
         assert_eq!(found("api", cx), ["api", "my-api"]);
         assert_eq!(found("apln", cx), ["a-pipeline"]);
+        // "All projects" isn't one.
+        assert_eq!(found("al", cx), ["a-pipeline"]);
     }
 
     /// While chats are on, Chats comes second, under All projects, and picking it shows only

@@ -523,7 +523,12 @@ pub(crate) fn load_change_stat(
 /// A terminal's changes button in its header: what its agent CLIs changed, in lines, as t3code's
 /// header shows it. None while nothing is changed: the terminal's menu and the key open Changes
 /// then.
-pub(crate) fn render_changes_button(changes: ChangeStat, is_open: bool) -> Option<AnyElement> {
+/// `on_open` shows what it counts, the changes of all its turns.
+pub(crate) fn render_changes_button(
+    changes: ChangeStat,
+    is_open: bool,
+    on_open: impl Fn(&mut Window, &mut App) + 'static,
+) -> Option<AnyElement> {
     let tooltip: SharedString = match changes.files {
         0 => return None,
         _ if is_open => "Hide Changes".into(),
@@ -542,7 +547,13 @@ pub(crate) fn render_changes_button(changes: ChangeStat, is_open: bool) -> Optio
                     .child(diff_stat(changes.additions, changes.deletions)),
             )
             .tooltip(move |_, cx| Tooltip::for_action(tooltip.clone(), &ToggleDiff, cx))
-            .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleDiff), cx))
+            .on_click(move |_, window, cx| {
+                if is_open {
+                    window.dispatch_action(Box::new(ToggleDiff), cx)
+                } else {
+                    on_open(window, cx)
+                }
+            })
             .into_any_element(),
     )
 }

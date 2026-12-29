@@ -62,9 +62,19 @@ impl Shell {
             let group = tabs.focused();
             Some((group, tabs.next_tab(group, forward)?))
         });
-        if let Some((group, index)) = next {
-            self.select_panel_tab(group, index, cx);
+        match next {
+            Some((group, index)) if !self.is_only_tab(group, cx) => {
+                self.select_panel_tab(group, index, cx)
+            }
+            // On a Mac the key then goes to another thread, as outside the panel.
+            _ => cx.propagate(),
         }
+    }
+
+    fn is_only_tab(&self, group: u64, cx: &App) -> bool {
+        self.side_panel(cx)
+            .and_then(|(_, tabs)| tabs.group(group).map(|group| group.tabs.len() < 2))
+            .unwrap_or(true)
     }
 
     /// What the button at the end of the focused group's tabs does.

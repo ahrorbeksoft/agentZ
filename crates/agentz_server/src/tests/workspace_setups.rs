@@ -139,7 +139,9 @@ async fn messages_waiting_for_their_worktree_outlive_the_server() {
         ],
     )
     .await;
-    send(&mut client, failing, PromptPart::text("hello")).await;
+    let mut mentions = PromptPart::text("hello");
+    mentions.push(PromptPart::Path(folder.join("src")));
+    send(&mut client, failing, mentions).await;
     tokio::time::timeout(TIMEOUT, async {
         while !folder.join(".git/checking-out").exists() {
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -203,8 +205,15 @@ async fn messages_waiting_for_their_worktree_outlive_the_server() {
     assert!(worktree.join("src/login.rs").exists());
 
     client.ok(Request::UseLocal(failing)).await;
+    // While its folder is read the message shows, without the step that failed.
+    client
+        .wait_until(|client| !has_failed(client, failing))
+        .await;
+    if let Some(setup) = setup(&client, failing) {
+        assert!(setup.steps.is_empty());
+    }
     wait_until_answered(&mut client, failing).await;
-    assert_eq!(client.user_messages(failing), ["hello"]);
+    assert!(client.user_messages(failing)[0].starts_with("hello"));
 }
 
 /// The worktree is made, but the agent can't be sent the message: it waits as a failed setup,

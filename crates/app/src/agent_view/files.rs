@@ -137,10 +137,13 @@ impl AgentView {
 
     /// The explorer lists the folder again as the agent changes it only while it's shown, in the
     /// panel or beside a file.
-    fn tell_explorer_if_shown(&self, cx: &mut Context<Self>) {
-        let is_shown = self.file_explorer.is_shown || self.file_explorer.is_beside_file;
-        if let Some(explorer) = &self.file_explorer.explorer {
-            explorer.update(cx, |explorer, _| explorer.set_shown(is_shown));
+    pub(super) fn tell_explorer_if_shown(&self, cx: &mut Context<Self>) {
+        let is_in_panel = self.file_explorer.is_shown && self.shows_inspector();
+        let is_shown = !self.is_kept && (is_in_panel || self.file_explorer.is_beside_file);
+        if let Some(explorer) = &self.file_explorer.explorer
+            && explorer.read(cx).is_shown() != is_shown
+        {
+            explorer.update(cx, |explorer, cx| explorer.set_shown(is_shown, cx));
         }
     }
 

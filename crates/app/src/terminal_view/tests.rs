@@ -446,6 +446,52 @@ fn a_program_with_the_mouse_gets_the_right_click(cx: &mut TestAppContext) {
     assert_eq!(reports(cx), 1);
 }
 
+/// On a touch screen a long press opens the menu, also over a program that takes the mouse, and
+/// what it does leaves the focus, and so the software keyboard, as it was.
+#[gpui::test]
+fn a_long_press_opens_the_menu(cx: &mut TestAppContext) {
+    let frame = TerminalFrame {
+        full: true,
+        columns: 40,
+        screen_lines: 4,
+        modes: TerminalModes(TerminalModes::MOUSE_REPORT_CLICK.0 | TerminalModes::SGR_MOUSE.0),
+        ..TerminalFrame::default()
+    };
+    let (client, view, cx) = open_in_shell(frame, cx);
+    cx.update(|window, cx| window.blur(cx));
+    cx.simulate_resize(gpui::size(px(390.), px(800.)));
+    cx.run_until_parked();
+    cx.write_to_clipboard(ClipboardItem::new_string("ls".into()));
+    let position = view.read_with(cx, |view, _| {
+        view.grid.expect("the grid is drawn").bounds.bounds.center()
+    });
+    let touch = |phase: gpui::TouchPhase, cx: &mut VisualTestContext| {
+        cx.simulate_event(gpui::TouchEvent {
+            id: gpui::TouchId(1),
+            phase,
+            position,
+            predicted_position: None,
+            force: None,
+        });
+        cx.run_until_parked();
+    };
+    touch(gpui::TouchPhase::Started, cx);
+    let duration = gpui::GestureTuning::default().long_press_duration;
+    cx.executor()
+        .advance_clock(duration + std::time::Duration::from_millis(1));
+    cx.run_until_parked();
+    touch(gpui::TouchPhase::Ended, cx);
+    choose("MENU_ITEM-Paste", cx);
+    view.update_in(cx, |view, window, _| {
+        assert!(view.menu.is_none());
+        assert!(!view.focus_handle.is_focused(window));
+    });
+    let inputs = inputs(&client, cx);
+    assert!(inputs.contains(&TerminalInput::Paste("ls".into())));
+    let reported = |input: &TerminalInput| matches!(input, TerminalInput::Bytes(_));
+    assert!(!inputs.iter().any(reported), "the program hears nothing");
+}
+
 /// Off a Mac Ctrl-Q is the shell's while a terminal has the keys, though it quits the app
 /// everywhere else.
 #[gpui::test]

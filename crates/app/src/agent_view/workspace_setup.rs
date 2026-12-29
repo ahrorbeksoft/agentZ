@@ -56,6 +56,10 @@ impl AgentView {
                 self.render_workspace_remake(&setup, cx),
             ];
         }
+        // Sent where the draft was, it's only still being read.
+        if setup.steps.is_empty() {
+            return vec![message.into_any_element()];
+        }
         let steps = setup.steps.iter().map(|step| {
             let (state, color) = match step.state {
                 SetupStepState::Done => (StepState::Done, Color::Muted),

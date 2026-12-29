@@ -907,6 +907,10 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   Each key is the one that runs from where the sheet was opened (`binding_in`: GPUI's
   `bindings_for_input` with the focused element's context stack), so a key taken there by
   another binding isn't listed. Escape closes it and gives focus back.
+- **The Mac's own menus** (`mac_menu.rs`, macOS only): Services, Hide agentZ, Hide Others and
+  Show All in the app's menu, and Window with Minimize and Zoom, with Zed's keys for them (⌘H,
+  ⌥⌘H, ⌘M, and ⌃⌘F for the window's full screen). macOS runs these through the app's menus, so
+  without them the keys do nothing.
 - **Command palette** (`command_palette.rs`, Zed's): Cmd-Shift-P lists the actions that apply
   where it was opened (`Window::available_actions`, so only what's handled there), named as Zed
   names them ("agentz: toggle sidebar") with their keys. A list's and a text field's own
@@ -1278,7 +1282,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   card above or below the open one, going round past either end (none with one card open),
   the first or last when the open thread isn't a card. Ctrl-Tab and Ctrl-Shift-Tab do the same
   as Cmd-Shift-] and Cmd-Shift-[ (`design/upstream-features` topic 2 A, t3code 14ff392f7, which
-  also made its brackets wrap), bound in `Shell && !Terminal` so a focused terminal keeps
+  also made its brackets wrap; in the side panel on a Mac the brackets go through its tabs, once
+  it has two), bound in `Shell && !Terminal` so a focused terminal keeps
   Ctrl-Tab, and before the brackets so menus and the shortcut sheet name those. In the composer, Zed's Cmd-1–Cmd-9 pick a
   favorite model first when there's one with that number (`PickFavorite`), and pass the key on
   otherwise. Holding Cmd alone for 200 ms (`JUMP_HINT_DELAY`, t3code's modifier hold: any
@@ -6034,7 +6039,8 @@ t3code's checkpoints (`apps/server/src/checkpointing/`).
   Changes vs base), Working
   tree (everything uncommitted, untracked files too, through a private index), Branch changes
   (`base...HEAD`, the base being the branch's `gh-merge-base`, the remote's default branch, or
-  `main`/`master`, as t3code finds it), Latest turn, and Turn ▸ any finished turn with when it
+  `main`/`master`, as t3code finds it), Latest turn, All turns (with Revert All; the count in a
+  terminal's header, which is of them all, opens it), and Turn ▸ any finished turn with when it
   finished. Until one is picked there or by Details' Changes row, the scope is the latest turn if
   it changed files, or else Changes vs main, whose summary says why (`DiffPanel::choose_scope`;
   `design/december-29`, topic 10.1). That's chosen as the panel loads and as a turn ends, with

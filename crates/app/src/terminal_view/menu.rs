@@ -72,10 +72,12 @@ impl TerminalView {
                 run(|view, window, cx| view.clear(&Clear, window, cx)),
             )
         });
+        // A tap on the menu gives it the focus as well.
+        let previous_focus = window.focused(cx);
         let dismissed = cx.subscribe_in(
             &menu,
             window,
-            |this, dismissed, _: &DismissEvent, window, cx| {
+            move |this, dismissed, _: &DismissEvent, window, cx| {
                 if this
                     .menu
                     .as_ref()
@@ -85,7 +87,10 @@ impl TerminalView {
                 }
                 this.menu = None;
                 if dismissed.focus_handle(cx).is_focused(window) {
-                    window.focus(&this.focus_handle, cx);
+                    match &previous_focus {
+                        Some(focus) => window.focus(focus, cx),
+                        None => window.blur(cx),
+                    }
                 }
                 cx.notify();
             },

@@ -103,6 +103,8 @@ pub struct FileExplorer {
     has_way_back: bool,
     /// It's on screen. A hidden one isn't listed again until it's opened, which does.
     is_shown: bool,
+    /// The folder may have changed since it was listed, out of sight.
+    is_stale: bool,
     /// Whether the machine was connected when last heard of, to list again once it's back.
     is_online: bool,
     /// When the thread last finished a turn, to list again after the next one.
@@ -133,17 +135,15 @@ impl FileExplorer {
                 let completed_at = last_completed_at(&this.files, store.read(cx));
                 if completed_at != this.completed_at {
                     this.completed_at = completed_at;
-                    if this.is_shown {
-                        this.reload(cx);
-                    }
+                    this.reload_in_sight(cx);
                 }
             }),
             // A listing fails at once while the machine is away.
             cx.observe(&client, |this, client, cx| {
                 let was_online =
                     std::mem::replace(&mut this.is_online, client.read(cx).is_online());
-                if this.is_online && !was_online && this.is_shown {
-                    this.reload(cx);
+                if this.is_online && !was_online {
+                    this.reload_in_sight(cx);
                 }
             }),
         ];
@@ -167,6 +167,7 @@ impl FileExplorer {
             scroll: UniformListScrollHandle::new(),
             has_way_back: false,
             is_shown: true,
+            is_stale: false,
             completed_at,
             _load: Task::ready(()),
             _subscriptions: subscriptions,
@@ -180,8 +181,24 @@ impl FileExplorer {
         cx.notify();
     }
 
-    pub fn set_shown(&mut self, is_shown: bool) {
+    pub fn is_shown(&self) -> bool {
+        self.is_shown
+    }
+
+    /// Whether it's in sight. Back in sight, it lists what changed meanwhile.
+    pub fn set_shown(&mut self, is_shown: bool, cx: &mut Context<Self>) {
         self.is_shown = is_shown;
+        if is_shown && self.is_stale {
+            self.reload(cx);
+        }
+    }
+
+    fn reload_in_sight(&mut self, cx: &mut Context<Self>) {
+        if self.is_shown {
+            self.reload(cx);
+        } else {
+            self.is_stale = true;
+        }
     }
 
     /// Lists the folder again, with what git says changed.
@@ -190,6 +207,7 @@ impl FileExplorer {
         let files = client.request(Request::ListFiles(self.files.clone()));
         let statuses = client.request(Request::FileStatuses(self.files.clone()));
         self.is_loading = true;
+        self.is_stale = false;
         self._load = cx.spawn(async move |this, cx| {
             let files = files.await;
             // Colors are a nicety: a server that can't say still lists.
