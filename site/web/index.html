@@ -247,6 +247,17 @@
           sans-serif;
       }
 
+      /* On an iPhone's Home Screen a page as tall as its parent can end above the home bar;
+         with no browser bars there, the viewport is the screen. */
+      @supports (-webkit-touch-callout: none) {
+        @media (display-mode: standalone) {
+          html,
+          body {
+            height: 100vh;
+          }
+        }
+      }
+
       #loader {
         position: fixed;
         inset: 0;

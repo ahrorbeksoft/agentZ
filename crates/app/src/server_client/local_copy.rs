@@ -313,6 +313,21 @@ impl ServerClient {
         }));
     }
 
+    /// Writes what waits to be written at once, as a page goes to the background: a phone may
+    /// end it there, and its next start draws from the copy.
+    #[cfg_attr(not(any(test, target_family = "wasm")), allow(dead_code))]
+    pub(crate) fn write_local_copy_now(&mut self, cx: &mut Context<Self>) {
+        if self.local_copy.save.take().is_none() || !keeps_on_disk(self.machine) {
+            return;
+        }
+        self.take_in_local_copy(cx);
+        let machine = self.machine;
+        if let Some(json) = self.local_copy.copy.to_json().log_err() {
+            cx.spawn(async move |_, cx| write(machine, json, cx).await.log_err())
+                .detach();
+        }
+    }
+
     /// Takes the session and the open threads as they are now into the copy.
     fn take_in_local_copy(&mut self, cx: &mut Context<Self>) {
         let projects_revision = self.resumed_projects_revision();
@@ -477,7 +492,20 @@ mod tests {
         cx.executor().advance_clock(SAVE_AFTER * 2);
         cx.run_until_parked();
         assert_eq!(written().len(), 2, "written again");
+
+        // A page going to the background doesn't wait, and has nothing to write twice.
+        client.update(cx, |client, cx| {
+            client.local_copy_changed(cx);
+            client.write_local_copy_now(cx);
+            client.write_local_copy_now(cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(written().len(), 3, "written at once");
+        cx.executor().advance_clock(SAVE_AFTER * 2);
+        cx.run_until_parked();
+        assert_eq!(written().len(), 3, "and not again");
     }
+
     /// A session resumed has only the threads that changed. It's kept once the app's copy
     /// fills in the rest, and never alone: the next launch would miss the others.
     #[gpui::test]

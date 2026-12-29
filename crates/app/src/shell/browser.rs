@@ -11,6 +11,25 @@ use crate::web_routes::Route;
 use crate::web_transfer::Transfer;
 
 impl Shell {
+    /// Keeps what's typed and shown as the page goes to the background, where a phone may end
+    /// it without a word.
+    pub(crate) fn keep_all_when_hidden(&self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.observe_window_visibility(window, |this, visibility, _, cx| {
+            if visibility.is_visible() {
+                return;
+            }
+            for open_thread in this.open_threads.values() {
+                if let ThreadView::Agent(view) = &open_thread.view {
+                    view.update(cx, |view, cx| view.save_unsent_text_now(cx));
+                }
+            }
+            for client in this.machines.read(cx).clients().to_vec() {
+                client.update(cx, |client, cx| client.write_local_copy_now(cx));
+            }
+        })
+        .detach();
+    }
+
     pub(crate) fn take_transfer(
         &mut self,
         transfer: Transfer,

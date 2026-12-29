@@ -480,7 +480,10 @@ fn run(application: gpui::Application, http_client: Arc<dyn http_client::HttpCli
                     if let Err(error) = web_transfer::listen(shell.downgrade(), cx) {
                         log::error!("couldn't take dropped files: {error:#}");
                     }
-                    shell.update(cx, |shell, cx| shell.listen_to_history(window, cx));
+                    shell.update(cx, |shell, cx| {
+                        shell.listen_to_history(window, cx);
+                        shell.keep_all_when_hidden(window, cx);
+                    });
                 }
                 shell
             });
