@@ -24,6 +24,7 @@ use crate::times::format_moment;
 
 use super::composer_notices::{ComposerNotice, composer_place_bar};
 use super::failed_turns::retry_label;
+use super::moves::bar_button;
 use super::{AgentView, AgentViewEvent};
 
 mod error_text;
@@ -47,8 +48,11 @@ impl AgentView {
         has_rows: bool,
         cx: &mut Context<Self>,
     ) -> Vec<ComposerNotice> {
-        self.render_limit_notice(cx)
+        self.render_move_failed_notice(cx)
             .into_iter()
+            .chain(self.render_accepted_notice(cx))
+            .chain(self.render_moved_notice(cx))
+            .chain(self.render_limit_notice(cx))
             .chain(self.render_account_notice(cx))
             .chain(self.render_login_notice(has_rows, cx))
             .chain(self.render_lost_history_notice(cx))
@@ -123,7 +127,7 @@ impl AgentView {
 
     /// While the thread's machine is unreachable, in place of the message editor. The draft
     /// stays in the editor for when it's back.
-    pub(super) fn render_offline_bar(&self, cx: &App) -> Div {
+    pub(super) fn render_offline_bar(&self, cx: &mut Context<Self>) -> Div {
         let client = self.client.read(cx);
         composer_place_bar(
             "offline-bar",
@@ -131,8 +135,15 @@ impl AgentView {
             Color::Warning,
             offline_text(client.label(), client.status()),
         )
-        // The words end the card, with nothing to click after them.
-        .pr_3()
+        // The words end the card when there's nothing to click after them.
+        .map(|bar| match self.copy_elsewhere(cx) {
+            Some((copy, label)) => bar.child(bar_button(
+                "offline-bar-open-copy",
+                format!("Open on {label}"),
+                cx.listener(move |_, _, _, cx| cx.emit(AgentViewEvent::OpenThreadOn(copy))),
+            )),
+            None => bar.pr_3(),
+        })
     }
 
     pub(super) fn render_restore_notice(&self, cx: &App) -> Option<AnyElement> {

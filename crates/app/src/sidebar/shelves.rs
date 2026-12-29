@@ -127,7 +127,9 @@ impl Sidebar {
                 .map(|time| format_relative_time(time, now))
         };
         // Offline, there's no server to take what it does.
-        let has_hover_action = (is_archived || is_snoozed) && !is_offline;
+        // The copy of a thread deleted where it went on isn't archived itself.
+        let is_left = is_archived && self.machines.read(cx).is_what_is_left(thread_id, cx);
+        let has_hover_action = (is_archived || is_snoozed) && !is_offline && !is_left;
         let prefix = match shelf {
             Shelf::Working => "working",
             Shelf::Snoozed => "snoozed",

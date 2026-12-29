@@ -62,6 +62,7 @@ mod messages;
 mod model_picker_targets;
 mod model_settings;
 mod motion;
+mod moves;
 mod named_files;
 mod new_thread;
 mod new_thread_choices;
@@ -109,6 +110,7 @@ mod work_group_steps;
 mod work_groups;
 mod workspace_setup;
 
+pub(crate) use agent_picker::agent_on_machine;
 pub(crate) use drafts::ComposerDraft;
 use drafts::{UnsentDraft, unsent_prompt};
 pub(crate) use format::diff_stat;
@@ -134,7 +136,7 @@ use crate::confirm_dialog::ConfirmRequest;
 use crate::controls::AgentIcon;
 use crate::elicitation_card::{ElicitationCard, sync_elicitation_cards};
 use crate::image_markup::MarkedImage;
-use crate::machines::ThreadKey;
+use crate::machines::{MachineId, ThreadKey};
 use crate::model_picker::ModelPicker;
 use crate::panel_layouts::PanelLayouts;
 use crate::project_store::{ProjectStore, ProjectStoreEvent};
@@ -160,6 +162,9 @@ gpui::actions!(
     [
         /// Completes the highlighted slash command in the message editor.
         AcceptSlashCommand,
+        /// Moves the thread to another machine, with its conversation, branch and unsaved
+        /// changes.
+        MoveToAnotherMachine,
         /// Opens the thread that delegated the open subthread, or that the open subchat is
         /// beside.
         OpenParentThread,
@@ -277,6 +282,10 @@ pub enum AgentViewEvent {
     Replaced {
         thread: ThreadKey,
         draft: ComposerDraft,
+    },
+    /// Move to Another Machine…: the dialog, open on a machine when one's given.
+    MoveToMachine {
+        to: Option<MachineId>,
     },
     /// A subthread or subchat opened as a tab: show it in the tabbed panel beside the thread.
     OpenInPanel(ThreadKey),
@@ -616,6 +625,12 @@ pub struct AgentView {
     shows_forked_conversation: bool,
     /// [`Self::fork_divider_rows`] as last measured.
     synced_fork_rows: Vec<usize>,
+    /// [`Self::moved_marks`] as the rows were last laid out.
+    synced_moves: Vec<usize>,
+    /// What wasn't sent as the thread left for another machine, while it's on its way.
+    sent_unsent: Option<Option<String>>,
+    /// Told as the machines' threads change, while words typed here wait for the thread there.
+    _words_wait: Option<Subscription>,
     /// Why a switch to another agent or account, a fork or its merge back, or the limit
     /// notice's Continue at the reset, Snooze Until Reset or Use Reset,
     /// didn't work.
@@ -771,6 +786,7 @@ impl AgentView {
                 this.sync_agent(cx);
                 this.sync_open_model_picker(cx);
                 this.sync_fork_dividers(cx);
+                this.sync_moves(cx);
                 this.sync_asking_subthreads(cx);
                 this.load_subthread_changes(cx);
                 this.sync_delegated_cards(cx);
@@ -1006,6 +1022,9 @@ impl AgentView {
             expanded_handoff: None,
             shows_forked_conversation: false,
             synced_fork_rows: Vec::new(),
+            synced_moves: Vec::new(),
+            sent_unsent: None,
+            _words_wait: None,
             continue_error: None,
             forking: None,
             creating_subchat: None,

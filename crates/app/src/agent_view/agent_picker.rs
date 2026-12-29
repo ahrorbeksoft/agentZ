@@ -35,7 +35,7 @@ impl PickerFor {
 
 /// Whether a draft can move to `client`'s machine and, when that machine lacks `agent_id`, the
 /// agent it takes there, by its id and name: the one that machine's new threads start with.
-pub(super) fn agent_on_machine(
+pub(crate) fn agent_on_machine(
     client: Option<&Entity<ServerClient>>,
     agent_id: &AgentId,
     cx: &App,

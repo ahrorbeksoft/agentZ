@@ -110,6 +110,7 @@ mod tasks;
 mod terminal_threads;
 #[cfg(unix)]
 mod terminals;
+mod thread_moves;
 mod thread_resume;
 mod thread_streaming;
 mod thread_tools;

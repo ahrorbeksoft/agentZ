@@ -290,7 +290,7 @@ impl AgentView {
 
     /// What's typed: the text with each chip as what copying it gives, and what the chips
     /// mention.
-    fn typed_draft(&self, cx: &App) -> UnsentDraft {
+    pub(super) fn typed_draft(&self, cx: &App) -> UnsentDraft {
         let composer = self.composer.read(cx);
         let content = composer.text();
         let mut text = String::new();
@@ -446,13 +446,35 @@ impl AgentView {
         let Some(thread) = self.store.read(cx).thread(self.thread_id) else {
             return;
         };
+        let thread = thread.clone();
         let current = thread.unsent_text.clone();
         if current == self.observed_unsent_text {
             return;
         }
         // Only a change from what was seen counts: a save of this view's own may not be back.
         let before = std::mem::replace(&mut self.observed_unsent_text, current);
-        if self.observed_unsent_text.is_some() || self.saved_unsent.text.is_none() {
+        if self.observed_unsent_text.is_some() {
+            // Words typed where a thread moved from come after it was opened here, and what's
+            // typed next would replace them.
+            let came = UnsentDraft {
+                text: self.observed_unsent_text.clone(),
+                mentions: thread.unsent_mentions.clone(),
+            };
+            let takes_them = !thread.moves.is_empty()
+                && before == self.saved_unsent.text
+                && came.text != self.saved_unsent.text
+                && self.editing.is_none()
+                && self.saves_in_flight == 0
+                && !self.has_unsaved_text(cx);
+            if takes_them {
+                let prompt =
+                    unsent_prompt(came.text.as_deref().unwrap_or_default(), &came.mentions);
+                self.restore_prompt(&prompt, cx);
+                self.saved_unsent = came;
+            }
+            return;
+        }
+        if self.saved_unsent.text.is_none() {
             return;
         }
         let was_saved_here = before == self.saved_unsent.text;

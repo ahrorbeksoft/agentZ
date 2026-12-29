@@ -44,6 +44,7 @@ impl Server {
                     .git_head_folders()
                     .any(|shown| *shown == folder);
                 let working = self.other_working_threads(thread_id);
+                self.changing_folder(thread_id);
                 self.spawn_then(
                     async move {
                         git_actions::refuse_switch_while_working(&folder, working).await?;
@@ -56,6 +57,7 @@ impl Server {
                         anyhow::Ok((folder, head))
                     },
                     move |server, switched| {
+                        server.folder_changed(thread_id);
                         let switched = switched.map(|(folder, head)| {
                             if let Some(head) = head {
                                 server.projects.set_git_head(folder, head);
@@ -75,9 +77,11 @@ impl Server {
                     Ok(folder) => folder,
                     Err(error) => return self.respond(client, id, Err(error)),
                 };
+                self.changing_folder(thread_id);
                 self.spawn_then(
                     async move { git_actions::commit(&folder, &message, push).await },
                     move |server, committed| {
+                        server.folder_changed(thread_id);
                         let response = committed.map(|committed| Response::GitCommitted {
                             sha: committed.sha,
                             pushed: committed.pushed,

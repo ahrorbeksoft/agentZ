@@ -335,6 +335,19 @@ pub(super) fn composer_place_bar(
     icon_color: Color,
     text: impl Into<SharedString>,
 ) -> Div {
+    composer_place_bar_with(
+        selector,
+        Icon::new(icon).size(IconSize::Small).color(icon_color),
+        text,
+    )
+}
+
+/// [`composer_place_bar`] with an icon of another kind, such as what's at work.
+pub(super) fn composer_place_bar_with(
+    selector: &'static str,
+    icon: impl IntoElement,
+    text: impl Into<SharedString>,
+) -> Div {
     h_flex()
         .debug_selector(move || selector.into())
         .w_full()
@@ -345,7 +358,7 @@ pub(super) fn composer_place_bar(
         .pl_3()
         .pr_1p5()
         .gap_2()
-        .child(Icon::new(icon).size(IconSize::Small).color(icon_color))
+        .child(icon)
         .child(
             div()
                 .flex_1()

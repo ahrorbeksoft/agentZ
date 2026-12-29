@@ -96,9 +96,10 @@ impl AgentView {
     }
 
     /// A subthread's replies aren't forked: a fork is a thread of its own in the project, and
-    /// a subthread belongs to its parent's turn.
+    /// a subthread belongs to its parent's turn. Nor are those of a thread that's shut by a
+    /// move.
     pub(super) fn can_fork(&self, cx: &App) -> bool {
-        self.header_parent(cx).is_none()
+        self.header_parent(cx).is_none() && !self.is_shut_by_move(cx)
     }
 
     /// `/fork` (`design/upstream-features`, topic 6 A, t3code's): offered where a reply's

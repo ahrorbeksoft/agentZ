@@ -74,5 +74,6 @@ fn card_title(kind: &SetupKind) -> String {
         SetupKind::Pairing {
             browsers: false, ..
         } => "Pair a device?".to_string(),
+        SetupKind::Move { .. } => "Move this thread to another machine?".to_string(),
     }
 }

@@ -487,6 +487,21 @@ async fn serve(
         .await
         {
             Ok(ArtifactReply::Listing(listing)) => {
+                // Its thread went to another machine and took it along: a link from before
+                // shows the one there.
+                if machine.is_none()
+                    && let Some(moved_to) = &listing.moved_to
+                {
+                    let location = page_there(&pages, moved_to, &id, version)?;
+                    return reply(
+                        &mut writing,
+                        "302 Found",
+                        "text/plain",
+                        Vec::new(),
+                        &[("location", location)],
+                    )
+                    .await;
+                }
                 artifact_page(&pages, machine.as_deref(), &listing, version)
             }
             Ok(_) => message_page(&pages, &Failure::Gone),
@@ -892,6 +907,30 @@ async fn reply(
     writing.write_all(&body).await?;
     writing.flush().await?;
     Ok(())
+}
+
+/// An artifact's page on another machine, as a path here.
+fn page_there(
+    pages: &Pages,
+    machine: &str,
+    id: &ArtifactId,
+    version: Option<u32>,
+) -> Result<String> {
+    let mut address = url::Url::parse("http://localhost/")?;
+    if let Ok(mut path) = address.path_segments_mut() {
+        path.extend(["m", machine, "a", &id.0]);
+    }
+    let mut query = address.query_pairs_mut();
+    query.append_pair("t", pages.token.as_str());
+    if let Some(version) = version {
+        query.append_pair("v", &version.to_string());
+    }
+    drop(query);
+    Ok(format!(
+        "{}?{}",
+        address.path(),
+        address.query().unwrap_or_default()
+    ))
 }
 
 fn percent_decode(segment: &str) -> String {

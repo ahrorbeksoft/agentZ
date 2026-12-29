@@ -48,6 +48,7 @@ mod native_subagents;
 mod network_exits;
 mod network_requests;
 mod paused_accounts;
+mod project_clones;
 mod project_skill_requests;
 mod prompt_requests;
 mod prompt_suggestions;
@@ -72,6 +73,7 @@ mod thread_changes;
 mod thread_copies;
 mod thread_frames;
 mod thread_markdown;
+mod thread_moves;
 mod thread_watching;
 mod thread_windows;
 mod title_requests;
@@ -121,6 +123,7 @@ use crate::repositories::RepositoryChecks;
 use crate::skills;
 use crate::{AgentControl, CustomAgent};
 use agent_upkeep::OPEN_GRACE;
+pub(crate) use chats::claim_chat_folder;
 use client_updates::send_to;
 use connected_apps::names_thread;
 pub(crate) use connected_apps::{AppCall, MAX_APP_THREADS, MAX_APP_WAIT};
@@ -339,6 +342,10 @@ pub(crate) struct Server {
     /// Threads handed off to a new workspace, with their continuation prompts, whose agents
     /// restart there once their turn ends.
     moving_threads: HashMap<ThreadId, Option<String>>,
+    /// Threads moving to other machines ([`thread_moves`]).
+    moves: thread_moves::ThreadMoves,
+    /// The folders projects are cloned into now ([`project_clones`]).
+    cloning: HashSet<PathBuf>,
     /// The Commit block's pushes that run, each with what stops it (`git_requests`).
     git_pushes: HashMap<ThreadId, tokio::sync::oneshot::Sender<()>>,
     /// Models and efforts picked for sessions that haven't started yet: a draft's first, or

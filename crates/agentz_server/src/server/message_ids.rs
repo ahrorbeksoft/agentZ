@@ -23,7 +23,7 @@ impl MessageIds {
         self.0.get(&thread_id).is_some_and(|ids| ids.contains(&id))
     }
 
-    fn remember(&mut self, thread_id: ThreadId, id: u64) {
+    pub(super) fn remember(&mut self, thread_id: ThreadId, id: u64) {
         let ids = self.0.entry(thread_id).or_default();
         ids.push_back(id);
         if ids.len() > REMEMBERED_IDS {
@@ -53,6 +53,8 @@ impl Server {
         {
             return Ok(Response::Ok);
         }
+        self.ensure_takes_messages(thread_id)?;
+        self.forget_failed_move(thread_id);
         let response = if queue || self.message_waits(thread_id) {
             self.queue_thread(connection)?;
             self.queue_message(connection, thread_id, prompt, message_id)?;
@@ -75,7 +77,13 @@ impl Server {
     /// Whether a message sent to the thread now would wait: its agent works or others wait
     /// before it, one whose mentions are still read or whose workspace is made among them.
     fn message_waits(&self, thread_id: ThreadId) -> bool {
-        self.queues.has_messages(thread_id)
+        // One in the moment between the turn's end and the move would start another turn.
+        let is_accepted = self
+            .projects
+            .thread(thread_id)
+            .is_some_and(|thread| thread.accepted_move().is_some());
+        is_accepted
+            || self.queues.has_messages(thread_id)
             || self.has_waiting_prompt(thread_id)
             || self.threads.get(&thread_id).is_some_and(|thread| {
                 thread.is_working() || !thread.state.steering_messages.is_empty()

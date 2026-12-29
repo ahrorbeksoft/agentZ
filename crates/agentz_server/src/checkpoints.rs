@@ -144,6 +144,12 @@ impl Checkpoints {
         self
     }
 
+    /// What the thread's refs are under: its turns' checkpoints, its messages' and what its
+    /// last revert took away.
+    pub(crate) fn ref_prefixes(&self) -> [&str; 3] {
+        [&self.prefix, &self.message_prefix, &self.undo_prefix]
+    }
+
     fn turn_ref(&self, turn: u32) -> String {
         format!("{}/{turn}", self.prefix)
     }

@@ -2,6 +2,7 @@
 //! catalog tool asked to make, or a sign-in step (`design/agent-control-everything`). Cards
 //! reach the clients with the thread's state, as elicitations do.
 
+use projects::MovedMachine;
 use serde::{Deserialize, Serialize};
 
 use crate::accounts::AccountId;
@@ -55,20 +56,27 @@ pub enum SetupKind {
         started: bool,
         error: Option<String>,
     },
+    /// Moving the thread to another machine (`design/december-29/move-thread.md`), answered by
+    /// [`crate::thread_move::MoveRequest::Accept`] or Not Now. `machine` is the one the agent
+    /// named; `prompt` is what it goes on with there, whole and as it's sent.
+    Move {
+        machine: Option<MovedMachine>,
+        prompt: Option<String>,
+    },
 }
 
 impl SetupKind {
-    /// Whether the agent hears that the card closed unanswered: it asked for what every kind
-    /// today is about.
+    /// Whether the agent hears how the card ended. After a no to a move there's nothing left for
+    /// it to do, and hearing it would start a turn.
     pub fn tells_agent(&self) -> bool {
-        true
+        !matches!(self, Self::Move { .. })
     }
 
     /// Whether the card asks for a yes, as an agent's permission request does: a change to
-    /// allow, or a pairing. A sign-in asks for something the user does.
+    /// allow, a pairing, or a move. A sign-in asks for something the user does.
     pub fn asks_approval(&self) -> bool {
         match self {
-            Self::Confirm { .. } | Self::Pairing { .. } => true,
+            Self::Confirm { .. } | Self::Pairing { .. } | Self::Move { .. } => true,
             Self::Login { .. } => false,
         }
     }

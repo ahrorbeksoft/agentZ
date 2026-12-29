@@ -13,6 +13,7 @@ impl ThreadStatus {
             Self::AwaitingInput => "Awaiting input",
             Self::Failed(failure) => failure.words(),
             Self::Working => "Working",
+            Self::Moving => "Moving",
             Self::Waiting => "Waiting",
             Self::Completed => "Completed",
         }
@@ -23,7 +24,7 @@ impl ThreadStatus {
             Self::PendingApproval => IconName::StatusPendingApproval,
             Self::AwaitingInput => IconName::StatusAwaitingInput,
             Self::Failed(_) => IconName::StatusFailed,
-            Self::Working => IconName::StatusWorking,
+            Self::Working | Self::Moving => IconName::StatusWorking,
             Self::Waiting => IconName::StatusWaiting,
             Self::Completed => IconName::StatusCompleted,
         }
@@ -40,7 +41,7 @@ impl ThreadStatus {
             // player color is one, and `Color::Player` skips the first (the local user's).
             Self::AwaitingInput => Color::Player(2),
             Self::Failed(_) => Color::Error,
-            Self::Working => Color::Info,
+            Self::Working | Self::Moving => Color::Info,
             Self::Waiting => Color::Muted,
             Self::Completed => Color::Success,
         }
@@ -61,7 +62,7 @@ impl ThreadStatus {
     pub(crate) fn needs_user(self) -> bool {
         match self {
             Self::PendingApproval | Self::AwaitingInput | Self::Failed(_) => true,
-            Self::Working | Self::Waiting | Self::Completed => false,
+            Self::Working | Self::Moving | Self::Waiting | Self::Completed => false,
         }
     }
 }

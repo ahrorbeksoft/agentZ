@@ -77,6 +77,12 @@ impl AgentThread {
         true
     }
 
+    /// Whether the thread has a running agent to pause: not one that's still starting, or that
+    /// failed to.
+    pub fn can_pause(&self) -> bool {
+        self.wire.is_some() && self.view.state.status != ConnectionStatus::Connecting
+    }
+
     /// Whether the connection is paused or pausing: what's sent to the agent waits.
     pub fn is_paused(&self) -> bool {
         self.pausing.is_some() || self.wire.as_ref().is_some_and(Wire::is_paused)

@@ -11,9 +11,10 @@ use crate::agent_view::header::{
     archive_or_unarchive_thread, confirm_delete_thread, pin_or_unpin_thread,
 };
 use crate::agent_view::phone_sheet::{PhoneSheet, sheet_action, sheet_divider};
+use crate::machines::Machines;
 use crate::thread_markdown::copy_as_markdown;
 
-use super::super::AgentView;
+use super::super::{AgentView, AgentViewEvent};
 
 impl AgentView {
     /// The rows of the Thread sheet, in the title menu's order. A row closes the sheet,
@@ -284,6 +285,29 @@ impl AgentView {
                                 this.open_phone_sheet(PhoneSheet::Snooze, window, cx);
                             }
                         }
+                    }))
+                })
+                .into_any_element(),
+            );
+        }
+        if let Some(can_move) = Machines::try_global(cx)
+            .and_then(|machines| machines.read(cx).offers_move(self.key(cx), cx))
+        {
+            rows.push(
+                sheet_action(
+                    "thread-menu-move",
+                    IconName::ArrowRightLeft,
+                    "Move to Another Machine…",
+                    false,
+                    cx,
+                )
+                .map(|row| {
+                    if !can_move {
+                        return row.opacity(0.5);
+                    }
+                    row.on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                        this.close_phone_sheet(cx);
+                        cx.emit(AgentViewEvent::MoveToMachine { to: None });
                     }))
                 })
                 .into_any_element(),

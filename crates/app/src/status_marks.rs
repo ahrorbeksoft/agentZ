@@ -113,7 +113,7 @@ impl CornerMark {
     pub(crate) fn of_thread(status: ThreadStatus, background: Hsla) -> Self {
         let sign = match status {
             // It goes on by itself, so it has the dot, in its own color.
-            ThreadStatus::Working | ThreadStatus::Waiting => None,
+            ThreadStatus::Working | ThreadStatus::Moving | ThreadStatus::Waiting => None,
             ThreadStatus::AwaitingInput => Some(AWAITING_INPUT),
             ThreadStatus::PendingApproval => Some(PENDING_APPROVAL),
             ThreadStatus::Completed => Some(DONE),

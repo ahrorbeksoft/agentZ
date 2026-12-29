@@ -112,6 +112,8 @@ async fn a_call_never_leaves_the_machine_it_came_to() {
             is_remote: false,
             machines: vec![PeerMachine {
                 name: OTHER.into(),
+                id: None,
+                host: None,
                 online: true,
             }],
             checkouts: vec![PeerCheckouts {

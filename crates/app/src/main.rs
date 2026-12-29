@@ -58,6 +58,8 @@ mod mcp_sign_in;
 mod mention_menu;
 mod message_secret;
 mod model_picker;
+mod move_thread_dialog;
+mod move_thread_form;
 mod names;
 mod new_thread_modal;
 mod open_in_editor;
@@ -285,6 +287,7 @@ fn init_for_test(cx: &mut App) {
     model_picker::init(cx);
     mcp_sign_in::init(cx);
     message_secret::init(cx);
+    move_thread_dialog::init(cx);
     agent_view::init(cx);
     diff_panel::init(cx);
     file_explorer::init(cx);
@@ -469,6 +472,7 @@ fn run(application: gpui::Application, http_client: Arc<dyn http_client::HttpCli
             model_picker::init(cx);
             mcp_sign_in::init(cx);
             message_secret::init(cx);
+            move_thread_dialog::init(cx);
             add_project_modal::init(cx);
             #[cfg(not(target_family = "wasm"))]
             machine_modal::init(cx);

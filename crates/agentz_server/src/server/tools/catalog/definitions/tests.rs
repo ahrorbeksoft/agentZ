@@ -87,7 +87,8 @@ fn tools_take_a_machine_only_where_it_is_used() {
     for tool in TOOLS.iter() {
         let machine = &tool.schema["properties"]["machine"];
         let is_targets = super::super::MACHINE_TARGET_TOOLS.contains(&tool.name);
-        if super::super::APP_TOOLS.contains(&tool.name) || tool.tier == Tier::Card {
+        let runs_here = super::super::APP_TOOLS.contains(&tool.name) || tool.tier == Tier::Card;
+        if runs_here && !is_targets {
             assert!(machine.is_null(), "{}", tool.name);
         } else {
             assert_eq!(*machine != super::machine(), is_targets, "{}", tool.name);

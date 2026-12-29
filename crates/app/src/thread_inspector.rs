@@ -22,7 +22,7 @@ use projects::ThreadId;
 use text_input::TextInput;
 use ui::{Tooltip, prelude::*};
 
-use crate::machines::{MachineId, Machines};
+use crate::machines::{MachineId, Machines, ThreadKey};
 use crate::project_store::{BaseChanges, ProjectStore};
 use crate::server_client::ServerClient;
 use lineage::LineageGroup;
@@ -106,6 +106,8 @@ pub enum ThreadInspectorEvent {
     StopSubthread(ThreadId),
     /// The changes row: show the diff panel against the base branch.
     OpenChangesAgainstBase,
+    /// The machine's row: move the thread to another one.
+    MoveToMachine,
 }
 
 /// The local branches, as `Request::ListBranches` answers.
@@ -293,10 +295,25 @@ impl ThreadInspector {
             .filter(|_| !self.is_chat(cx));
         // Revealed by the system the user is at: This Mac's, or a browser's own computer's.
         let is_local = crate::machine_files::can_reveal(machine, cx);
+        let can_move = machines.offers_move(
+            ThreadKey {
+                machine,
+                thread: self.thread_id,
+            },
+            cx,
+        );
+        let hover = rows::row_hover(cx);
         rows::row_frame("inspector-machine")
             .debug_selector(|| "inspector-machine".into())
             // Its folder's middle is over the other rows' arrows.
             .pr(px(7.))
+            .when(can_move == Some(true), |row| {
+                row.cursor_pointer()
+                    .hover(move |style| style.bg(hover))
+                    .on_click(
+                        cx.listener(|_, _, _, cx| cx.emit(ThreadInspectorEvent::MoveToMachine)),
+                    )
+            })
             .child(Icon::new(icon).size(IconSize::Medium).color(Color::Muted))
             .child(
                 h_flex()
@@ -311,6 +328,26 @@ impl ThreadInspector {
                             .child(Icon::new(mark).size(IconSize::XSmall).color(Color::Muted))
                     })),
             )
+            .when_some(can_move, |row, can_move| {
+                row.child(
+                    div().debug_selector(|| "inspector-move".into()).child(
+                        IconButton::new("inspector-move", IconName::ArrowRightLeft)
+                            .icon_size(IconSize::Small)
+                            .icon_color(Color::Muted)
+                            .disabled(!can_move)
+                            .tooltip(Tooltip::text(if can_move {
+                                "Move to another machine"
+                            } else {
+                                "It can move once the agent is done"
+                            }))
+                            .on_click(cx.listener(|_, _, _, cx| {
+                                // Not the row's click too.
+                                cx.stop_propagation();
+                                cx.emit(ThreadInspectorEvent::MoveToMachine)
+                            })),
+                    ),
+                )
+            })
             .children(folder.map(|folder| {
                 let path: SharedString = folder.display().to_string().into();
                 div()
@@ -328,6 +365,7 @@ impl ThreadInspector {
                                 Tooltip::with_meta(title, None, path.clone(), cx)
                             })
                             .on_click(move |_, _, cx| {
+                                cx.stop_propagation();
                                 crate::machine_files::reveal(machine, &folder, cx)
                             }),
                     )

@@ -55,8 +55,8 @@ impl Server {
                 }
                 continue;
             };
-            // Handed to the next server with the thread.
-            if thread.is_paused() {
+            // Handed to the next server with the thread, or it's moving to another machine.
+            if thread.is_paused() || self.shut_by_move(thread_id).is_some() {
                 continue;
             }
             // Tasks' results go into a running turn when the agent takes messages into it, so

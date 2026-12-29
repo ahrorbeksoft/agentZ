@@ -134,6 +134,9 @@ impl Server {
                     .get(&thread_id)
                     .is_some_and(AgentThread::is_paused)
                 {
+                    if let Some(reason) = self.shut_by_move(thread_id) {
+                        return Err(anyhow!(reason));
+                    }
                     return Err(anyhow!(
                         "agentZ is updating its server; try again in a moment"
                     ));
@@ -239,6 +242,9 @@ impl Server {
         if account.is_none() && is_draft {
             account = self.accounts.get(&agent_id).new_thread_account();
             self.projects.set_thread_account(thread_id, account);
+        }
+        if self.shut_by_move(thread_id).is_some() {
+            return Ok(self.stand_in(thread_id, &agent_id, account, cwd));
         }
         if let Some(reason) = self
             .kept_to_read(&agent_id, account, is_draft)
@@ -627,6 +633,8 @@ impl Server {
 
     /// Forgets what's found to be of no thread, once threads went from the store.
     fn threads_gone(&mut self) {
+        // A copy that stayed of one that moved kept its artifacts out of the lists.
+        self.artifacts.lists_changed();
         self.delete_secrets_of_gone_threads();
         self.forget_thread_storage();
     }

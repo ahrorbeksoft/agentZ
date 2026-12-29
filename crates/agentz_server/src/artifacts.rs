@@ -23,6 +23,7 @@ use util::ResultExt as _;
 
 mod design_text;
 mod designs;
+pub(crate) mod moves;
 mod pages_config;
 mod search;
 #[cfg(test)]
@@ -126,23 +127,7 @@ impl ArtifactStore {
 
     fn load_with_writes(data_dir: &Path, writes: ArtifactWrites) -> Self {
         let folder = data_dir.join("artifacts");
-        let mut artifacts = Vec::new();
-        if let Ok(entries) = std::fs::read_dir(&folder) {
-            for entry in entries.flatten() {
-                let meta = entry.path().join("meta.json");
-                let Ok(bytes) = std::fs::read(&meta) else {
-                    continue;
-                };
-                match serde_json::from_slice::<Artifact>(&bytes) {
-                    Ok(artifact) => artifacts.push(artifact),
-                    // A half-written meta, or a plain HTML page from before designs, doesn't
-                    // keep the rest from loading.
-                    Err(error) => {
-                        log::warn!("skipping {}: {error:#}", meta.display());
-                    }
-                }
-            }
-        }
+        let artifacts = read_all(&folder);
         let design_settings = std::fs::read(folder.join("design-defaults.json"))
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -649,6 +634,28 @@ impl ArtifactStore {
             }
         }
     }
+}
+
+/// Every artifact in the folder.
+fn read_all(folder: &Path) -> Vec<Artifact> {
+    let mut artifacts = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(folder) {
+        for entry in entries.flatten() {
+            let meta = entry.path().join("meta.json");
+            let Ok(bytes) = std::fs::read(&meta) else {
+                continue;
+            };
+            match serde_json::from_slice::<Artifact>(&bytes) {
+                Ok(artifact) => artifacts.push(artifact),
+                // A half-written meta, or a plain HTML page from before designs, doesn't
+                // keep the rest from loading.
+                Err(error) => {
+                    log::warn!("skipping {}: {error:#}", meta.display());
+                }
+            }
+        }
+    }
+    artifacts
 }
 
 fn page_name(version: u32, kind: ArtifactKind) -> String {

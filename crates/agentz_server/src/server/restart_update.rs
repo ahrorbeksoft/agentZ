@@ -92,6 +92,7 @@ impl Server {
             .filter_map(|(thread_id, _)| self.projects.thread(*thread_id))
             .map(|thread| thread.title.to_string())
             .collect();
+        turns.extend(self.threads_on_their_way());
         turns.sort();
         let terminals = self
             .terminals

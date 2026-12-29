@@ -804,9 +804,41 @@ impl Server {
     /// A thread the caller may manage: a thread id alone reaches its thread in any project,
     /// unless the call named the project or came from another machine for one. A chat reaches
     /// any project's, itself and its own tasks.
+    /// The copy left of one that moved to another machine is answered with where it goes on.
     fn target(&self, caller: Caller, thread_id: Option<ThreadId>) -> Result<ThreadId, Failure> {
         let any_project = !caller.named_project && (!caller.relayed || caller.app.is_some());
-        self.thread_in_reach(caller, thread_id, any_project)
+        let thread_id = self.thread_in_reach(caller, thread_id, any_project)?;
+        if let Some((machine, there)) = self
+            .projects
+            .thread(thread_id)
+            .and_then(|thread| thread.moved_to())
+        {
+            return Err(failure(
+                "thread_moved",
+                format!(
+                    "This thread goes on on {} as thread {}; name that machine.",
+                    machine.label, there.0
+                ),
+            ));
+        }
+        Ok(thread_id)
+    }
+
+    /// [`Self::target`], for a call that changes the thread: not while it's on its way to
+    /// another machine.
+    fn target_to_change(
+        &self,
+        caller: Caller,
+        thread_id: Option<ThreadId>,
+    ) -> Result<ThreadId, Failure> {
+        let thread_id = self.target(caller, thread_id)?;
+        match self.shut_by_move(thread_id) {
+            Some(reason) => Err(failure(
+                "thread_moving",
+                format!("{reason} Try again in a minute."),
+            )),
+            None => Ok(thread_id),
+        }
     }
 
     /// A thread of the caller's own project, for the tools that reach no further: a thread's

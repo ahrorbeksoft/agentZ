@@ -3,6 +3,7 @@
 
 mod folder_info;
 mod index;
+mod moves;
 mod status;
 mod terminals;
 mod thread_details;
@@ -453,6 +454,14 @@ impl ProjectStore {
         self.is_unsaved |= self.has_unsaved_activity;
         self.save_changes();
         self.saver.as_ref().is_none_or(Saver::flush)
+    }
+
+    /// Has the state written now, off the caller's thread: what's returned waits until it is,
+    /// and says whether it reached the disk.
+    pub fn flush_saves_later(&mut self) -> impl FnOnce() -> bool + Send + 'static {
+        self.save_changes();
+        let written = self.saver.as_ref().map(Saver::flush_later);
+        move || written.is_none_or(|written| written())
     }
 
     /// Stops writing the state: another process owns it now.

@@ -124,6 +124,8 @@ async fn open_pages_hear_of_other_machines() {
             machines: vec![PeerMachine {
                 name: "devbox".into(),
                 online,
+                id: None,
+                host: None,
             }],
             checkouts: Vec::new(),
         })

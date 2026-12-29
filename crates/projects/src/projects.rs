@@ -15,6 +15,7 @@ mod snooze;
 mod store;
 mod task;
 mod thread;
+mod thread_move;
 mod turn_failure;
 mod unreadable;
 
@@ -34,6 +35,10 @@ pub use task::{
 pub use thread::{
     AgentSession, ImportedSession, LoginIdentity, Mentioned, NEW_THREAD_TITLE, NextAgent,
     TerminalCommand, Thread, UnsentMention,
+};
+pub use thread_move::{
+    AskedMove, BranchTaken, LeftFolder, MoveId, MoveNote, MoveState, MovedFrom, MovedMachine,
+    ThreadMove,
 };
 pub use turn_failure::TurnFailure;
 pub use unreadable::{

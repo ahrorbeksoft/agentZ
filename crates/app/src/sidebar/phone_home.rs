@@ -234,7 +234,9 @@ impl Sidebar {
                     Some(ThreadStatus::PendingApproval | ThreadStatus::AwaitingInput) => {
                         needs_you.push(row)
                     }
-                    Some(ThreadStatus::Working | ThreadStatus::Waiting) => working.push(row),
+                    Some(ThreadStatus::Working | ThreadStatus::Moving | ThreadStatus::Waiting) => {
+                        working.push(row)
+                    }
                     _ => recent.push(row),
                 }
             }

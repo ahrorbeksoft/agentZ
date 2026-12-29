@@ -28,9 +28,9 @@ pub use entries::{
 };
 pub use file_diff::{DiffLineKind, FileDiff, HunkLine};
 pub use handoff::{
-    HANDOFF_BUDGET, HANDOFF_OPENING, HandoffMark, HandoffSource, PendingHandoff, compacted_handoff,
-    edit_handoff, fork_handoff, handoff_budget, mentioned_thread, merge_handoff, session_handoff,
-    subchat_handoff, switch_handoff, without_handoff,
+    HANDOFF_BUDGET, HANDOFF_OPENING, HandoffMark, HandoffSource, MovedThread, PendingHandoff,
+    compacted_handoff, edit_handoff, fork_handoff, handoff_budget, mentioned_thread, merge_handoff,
+    moved_handoff, session_handoff, subchat_handoff, switch_handoff, without_handoff,
 };
 pub use login::{
     AuthAccount, AuthStatus, LoginInput, api_key_meta, gateway_meta, login_code, login_input,

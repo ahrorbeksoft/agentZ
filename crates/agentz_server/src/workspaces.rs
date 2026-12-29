@@ -26,6 +26,7 @@ mod losses;
 mod pastures;
 pub(crate) mod project_skills;
 mod removal;
+mod sent_work;
 mod setup_commands;
 mod sync;
 #[cfg(test)]
@@ -39,13 +40,17 @@ use branches::{fetch_quietly, has_branch};
 pub(crate) use checkouts::{main_checkout, project_git, repository_and_base, repository_git};
 pub(crate) use commits::{has_commit, head_commit, pasture_unpushed_commits, unpushed_commits};
 pub(crate) use free_branch::free_branch;
-pub(crate) use losses::{Loss, losses};
+pub(crate) use losses::{Loss, losses, paused_operation_in, unsent_in_submodules};
 use pastures::{Switch, copy_project, create_pasture, finish_pasture, switch_copy};
 pub(crate) use pastures::{clean_build_output, is_build_output};
 pub(crate) use removal::{
     delete, delete_leftovers, is_leftover, is_whole_or_cleared, may_be_away, remove, why_ask,
 };
 use removal::{forget_deleted_worktree_of, forget_worktree, set_aside};
+pub(crate) use sent_work::{
+    SentBranch, copy_for_pasture, finish_sent_pasture, make_worktree, place_for_sent,
+    put_on_branch, unmake, workspace_kind_for,
+};
 use setup_commands::PostClone;
 pub(crate) use setup_commands::{CommandProgress, CommandsStopped, SetupCommands};
 pub(crate) use sync::{bring_back, sync};
@@ -208,7 +213,14 @@ pub(crate) async fn init_submodules(path: &Path) -> Result<()> {
     if !has_submodules(path) {
         return Ok(());
     }
-    git(path, &["submodule", "update", "--init", "--recursive"], &[]).await?;
+    // Nobody can answer a login prompt for the server.
+    let env = [("GIT_TERMINAL_PROMPT", "0")];
+    git(
+        path,
+        &["submodule", "update", "--init", "--recursive"],
+        &env,
+    )
+    .await?;
     Ok(())
 }
 
@@ -351,6 +363,14 @@ async fn has_or_fetches(repo: &Path, commit: &str) -> Result<bool> {
         ))),
         None => Ok(false),
     }
+}
+
+/// Asks each of the repository's remotes for its branches, without the user having asked.
+pub(crate) async fn fetch_all_quietly(repo: &Path) -> Result<()> {
+    for remote in git(repo, &["remote"], &[]).await?.lines() {
+        fetch_quietly(repo, remote).await?;
+    }
+    Ok(())
 }
 
 /// Where a new workspace of the repository goes: a folder of its branch's name.

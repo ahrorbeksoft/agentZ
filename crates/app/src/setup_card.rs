@@ -3,10 +3,12 @@
 //! changes a line each, then dim "You asked: …", with Deny and Allow on Zed's keys), an
 //! account to sign in here (which becomes the Login round's card over the card's own login
 //! session), an MCP server's page to sign in at, and a device to pair (whose code only the
-//! app that allowed it shows). Every app showing the thread shows the card; the first
+//! app that allowed it shows), and a move to another machine (with the move dialog's form,
+//! `move_thread.rs`). Every app showing the thread shows the card; the first
 //! answer wins, and an answered card folds to a line under the row that raised it.
 
 mod kinds;
+mod move_thread;
 
 use agentz_protocol::Response;
 use agentz_protocol::network::{NetworkResponse, PairingOffer};
@@ -18,6 +20,7 @@ use ui::prelude::*;
 use crate::agent_login::{AgentLogin, LoginLayout};
 use crate::answer_line::{AnswerMark, answer_line};
 use crate::controls::CONTROL_TEXT_SIZE;
+use crate::move_thread_form::MoveThreadForm;
 use crate::privacy::{blur_emails_in_text, mask_emails_in};
 use crate::project_store::ThreadStatus;
 use crate::status_marks::render_status_icon;
@@ -82,6 +85,8 @@ pub struct SetupCardView {
     answering: bool,
     /// Why the last answer didn't go through.
     answer_error: Option<SharedString>,
+    /// Where the thread goes, while an agent's ask to move it is open.
+    move_form: Option<Entity<MoveThreadForm>>,
     /// The web app's paste-back of the address a browser login ended on.
     paste: Entity<TextInput>,
     _answer: Task<()>,
@@ -112,10 +117,12 @@ impl SetupCardView {
             offer: None,
             answering: false,
             answer_error: None,
+            move_form: None,
             paste,
             _answer: Task::ready(()),
         };
         this.follow_login(cx);
+        this.make_move_form(cx);
         this
     }
 
@@ -375,6 +382,8 @@ mod tests {
             ("You chose Not Now", AnswerMark::No),
             ("You cancelled it", AnswerMark::No),
             ("Not answered", AnswerMark::Ended),
+            ("You accepted the move", AnswerMark::Yes),
+            ("You moved it", AnswerMark::Yes),
         ] {
             assert_eq!(outcome_mark(outcome), mark, "{outcome}");
         }

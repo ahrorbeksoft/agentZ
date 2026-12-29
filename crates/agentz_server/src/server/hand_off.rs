@@ -78,13 +78,23 @@ impl Server {
         executable: Option<PathBuf>,
         reply: HandOffReply,
     ) {
+        // The new server would take an import's thread for one that was cut short, and undo it
+        // under this one's hands. They take seconds.
+        if self.is_importing() {
+            return self.after_imports(move |server| {
+                server.hand_off_then(stop_running_turns, executable, reply)
+            });
+        }
         if !stop_running_turns {
-            let running = self.turns_blocking_hand_off();
+            let mut running = self.turns_blocking_hand_off();
+            running.extend(self.threads_on_their_way());
             if !running.is_empty() {
                 reply(self, Ok(Response::TurnsRunning(running)));
                 return;
             }
         }
+        // One the other machine was asked to take waits for its answer in the new server.
+        self.stop_sending("The server was updated.");
         match self.hand_off_sockets(executable) {
             Ok(sockets) => self.start_hand_off(sockets, reply),
             Err(error) => reply(self, Err(error)),

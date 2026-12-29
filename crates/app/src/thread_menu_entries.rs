@@ -79,6 +79,19 @@ pub(crate) fn archive_entry(
     change_entry(label, icon, is_offline, handler)
 }
 
+/// Move to Another Machine…, which waits for the agent's turn to end.
+pub(crate) fn move_entry(
+    can_move: bool,
+    handler: impl Fn(&mut Window, &mut App) + 'static,
+) -> ContextMenuEntry {
+    change_entry(
+        "Move to Another Machine…",
+        IconName::ArrowRightLeft,
+        !can_move,
+        handler,
+    )
+}
+
 /// Delete…, below a line.
 pub(crate) fn with_delete_entry(
     menu: ContextMenu,

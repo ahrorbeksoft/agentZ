@@ -38,6 +38,7 @@ impl Server {
             return;
         }
         self.failed_turns.remove(&thread_id);
+        self.forget_failed_move(thread_id);
         self.projects.set_continues_at(thread_id, None);
         self.projects.set_thread_failure(thread_id, None);
     }
@@ -199,7 +200,7 @@ impl Server {
         self.wait_until(thread_id, at);
     }
 
-    fn wait_until(&self, thread_id: ThreadId, at: SystemTime) {
+    pub(super) fn wait_until(&self, thread_id: ThreadId, at: SystemTime) {
         let wait = async move {
             loop {
                 let remaining = at.duration_since(SystemTime::now()).unwrap_or_default();
@@ -223,6 +224,13 @@ impl Server {
         };
         if thread.continues_at != Some(at) {
             return;
+        }
+        // It continues here if it couldn't go, and on the other machine otherwise.
+        if thread.is_moving() {
+            return self.spawn_then(
+                tokio::time::sleep(super::thread_moves::RESET_RETRY),
+                move |server, ()| server.continue_if_due(thread_id, at),
+            );
         }
         let is_archived = thread.archived_at.is_some();
         self.projects.set_continues_at(thread_id, None);

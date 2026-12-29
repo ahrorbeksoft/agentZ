@@ -42,6 +42,7 @@ impl OverlayKind {
             | Self::AddSecret
             | Self::ProjectIcon
             | Self::GitHubSkills
+            | Self::MoveThread
             | Self::CustomSnooze
             | Self::UpdateDialog
             | Self::UserAccount

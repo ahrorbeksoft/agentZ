@@ -86,12 +86,16 @@ impl Server {
             Ok(checkpoints) => checkpoints,
             Err(error) => return self.respond(client, id, Err(error)),
         };
+        self.changing_folder(thread_id);
         self.spawn_then(
             async move {
                 checkpoints.restore(scope).await?;
                 thread_diff(&checkpoints, scope, RestoreAvailability::Available).await
             },
-            move |server, diff| server.respond(client, id, diff.map(Response::ThreadDiff)),
+            move |server, diff| {
+                server.folder_changed(thread_id);
+                server.respond(client, id, diff.map(Response::ThreadDiff))
+            },
         );
     }
 
@@ -107,6 +111,7 @@ impl Server {
             Ok(checkpoints) => checkpoints,
             Err(error) => return self.respond(client, id, Err(error)),
         };
+        self.changing_folder(thread_id);
         self.spawn_then(
             async move {
                 match checkpoints.undo_restore(discard_changes).await? {
@@ -116,7 +121,10 @@ impl Server {
                     Undo::ChangedSince(files) => Ok(Response::ChangedFiles(files)),
                 }
             },
-            move |server, answer| server.respond(client, id, answer),
+            move |server, answer| {
+                server.folder_changed(thread_id);
+                server.respond(client, id, answer)
+            },
         );
     }
 

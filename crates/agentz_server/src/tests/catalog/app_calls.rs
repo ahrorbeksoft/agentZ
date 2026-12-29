@@ -146,6 +146,8 @@ async fn remote_calls_go_through_the_app_and_changes_ask() {
         &server,
         peers(vec![PeerMachine {
             name: "devbox".into(),
+            id: None,
+            host: None,
             online: true,
         }]),
     )
@@ -253,6 +255,8 @@ async fn approved_calls_relay_app_only_and_never_onward() {
         &server,
         peers(vec![PeerMachine {
             name: "devbox".into(),
+            id: None,
+            host: None,
             online: true,
         }]),
     )

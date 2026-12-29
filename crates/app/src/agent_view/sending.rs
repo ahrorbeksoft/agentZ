@@ -414,6 +414,7 @@ impl AgentView {
     }
 
     fn send_prompt(&mut self, prompt: Vec<PromptPart>, cx: &mut Context<Self>) {
+        self.forget_failed_move(cx);
         // Messages typed while the agent works wait in the queue the server keeps, which
         // sends them one at a time as each turn ends, like Zed's.
         let thread = self.thread.read(cx);

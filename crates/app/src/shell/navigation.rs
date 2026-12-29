@@ -596,6 +596,7 @@ impl Shell {
                 AgentViewEvent::Confirm(request) => {
                     this.open_confirm_dialog(request.clone(), window, cx)
                 }
+                AgentViewEvent::MoveToMachine { to } => this.open_move_dialog(key, *to, window, cx),
                 AgentViewEvent::OpenMcpSignIn(dialog) => {
                     this.open_mcp_sign_in(dialog.clone(), window, cx)
                 }

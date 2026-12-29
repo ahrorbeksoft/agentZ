@@ -63,6 +63,8 @@ impl ProjectStore {
             unsent_text: None,
             unsent_mentions: Vec::new(),
             next_agent: None,
+            moving_to: None,
+            moves: Vec::new(),
         });
         self.changed();
         Some(id)
@@ -248,9 +250,10 @@ impl ProjectStore {
     }
 
     /// The agent threads in the thread list, neither pinned, busy nor waiting for a limit to
-    /// reset, whose last activity was before `cutoff`: the ones auto-archive archives. A snooze
-    /// counts as activity until it ends, as waking a thread does. A thread with no recorded
-    /// activity or creation time is never stale.
+    /// reset, whose last activity was before `cutoff`: the ones auto-archive archives. The copy
+    /// left of one that moved to another machine isn't. A snooze counts as activity until it
+    /// ends, as waking a thread does. A thread with no recorded activity or creation time is
+    /// never stale.
     pub fn stale_threads(&self, cutoff: SystemTime) -> Vec<ThreadId> {
         self.threads
             .iter()
@@ -258,6 +261,8 @@ impl ProjectStore {
                 thread.can_arrange()
                     && thread.terminal.is_none()
                     && thread.archived_at.is_none()
+                    && !thread.is_moving()
+                    && !thread.has_moved()
                     && !thread.is_pinned()
                     && !self.working_threads.contains(&thread.id)
                     && !self.blocked_threads.contains(&thread.id)

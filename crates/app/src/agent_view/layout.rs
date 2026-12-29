@@ -15,9 +15,9 @@ use crate::view_part::ViewPart;
 
 use super::thread_panel::PanelPlacement;
 use super::{
-    AgentView, AllowAlways, AllowOnce, FocusMessageEditor, MAX_CONTENT_WIDTH, OpenParentThread,
-    RejectOnce, StartSubchat, THREAD_KEY_CONTEXT, TOOLBAR_HEIGHT, ToggleCaseSensitive, ToggleRegex,
-    ToggleThreadDetails, ToggleWholeWord,
+    AgentView, AgentViewEvent, AllowAlways, AllowOnce, FocusMessageEditor, MAX_CONTENT_WIDTH,
+    MoveToAnotherMachine, OpenParentThread, RejectOnce, StartSubchat, THREAD_KEY_CONTEXT,
+    TOOLBAR_HEIGHT, ToggleCaseSensitive, ToggleRegex, ToggleThreadDetails, ToggleWholeWord,
 };
 
 /// Narrower than this, the thread's header moves its artifacts into a ⋯ menu
@@ -206,6 +206,8 @@ impl AgentView {
                             let this = this.children(self.render_phone_dock_line(cx));
                             let bar = if is_read_only {
                                 self.render_read_only_bar(cx)
+                            } else if let Some(bar) = self.render_move_bar(cx) {
+                                Some(bar)
                             } else if self.client.read(cx).shows_offline() {
                                 // Quiet for five seconds while another route is tried
                                 // (`design/connections`, topic 6 A).
@@ -610,7 +612,10 @@ impl Render for AgentView {
             .is_some_and(|thread| {
                 // One started with its first message, whose session is still opening, has
                 // a conversation, which would replace the new thread screen a moment later.
-                (thread.session_id.is_none() && !self.is_opening_at_work(cx))
+                // So does one that moved here, whose session is made with its next message.
+                (thread.session_id.is_none()
+                    && thread.moves.is_empty()
+                    && !self.is_opening_at_work(cx))
                     || (thread.is_draft && thread.forked_from.is_none())
             });
         let is_new_thread = !has_rows
@@ -708,6 +713,12 @@ impl Render for AgentView {
                     }))
                 },
             )
+            // Only where it can go: the command palette lists what's handled.
+            .when(self.can_move_to_another_machine(cx), |this| {
+                this.on_action(cx.listener(|_, _: &MoveToAnotherMachine, _, cx| {
+                    cx.emit(AgentViewEvent::MoveToMachine { to: None })
+                }))
+            })
             // Each only while a request takes it, as the command palette lists what's handled.
             .when(
                 self.can_answer_first_request(acp::PermissionOptionKind::AllowOnce, cx),

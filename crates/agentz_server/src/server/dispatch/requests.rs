@@ -116,6 +116,8 @@ impl Server {
             Request::Network(request) => self.network_request(client, id, request),
             Request::BrowserFiles(request) => self.browser_files_request(client, id, request),
             Request::AccountSync(request) => self.account_sync_request(client, id, request),
+            Request::MoveThread(request) => self.move_thread_request(client, id, request),
+            Request::CloneProject { url, path } => self.clone_project(client, id, url, path),
             Request::McpSignIn(request) => self.mcp_sign_in_request(client, id, request),
             request @ (Request::CreateThread { .. }
             | Request::CreateTerminalThread { .. }

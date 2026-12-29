@@ -114,6 +114,13 @@ pub enum Request {
     AddProject {
         path: PathBuf,
     },
+    /// Clones the repository into `path`, a folder that isn't there yet, and adds it as a
+    /// project: [`Response::ProjectAdded`], or git's words when it can't, as when it needs a
+    /// login that machine doesn't have. Only the app may ask.
+    CloneProject {
+        url: String,
+        path: PathBuf,
+    },
     SetProjectName {
         project_id: ProjectId,
         name: String,
@@ -188,6 +195,9 @@ pub enum Request {
     Network(crate::network::NetworkRequest),
     /// Syncing an account's login to the user's other machines.
     AccountSync(crate::account_sync::AccountSyncRequest),
+    /// Moving a thread to another machine, only from the app
+    /// ([`Response::MoveThread`](crate::Response)).
+    MoveThread(crate::thread_move::MoveRequest),
     /// The web app's picture and Shared's skills, which it keeps on its first machine.
     BrowserFiles(crate::browser_files::BrowserFilesRequest),
     TerminalInput {

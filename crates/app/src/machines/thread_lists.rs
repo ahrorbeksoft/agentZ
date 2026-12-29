@@ -13,6 +13,7 @@ use crate::project_store::ThreadStatus;
 use crate::sheet_header::MachineFilter;
 
 use super::project_groups::CachedProjectGroups;
+use super::thread_moves::CopyPlace;
 use super::{MachineId, Machines, ProjectGroup, ProjectKey, Scope, ThreadKey};
 
 impl Machines {
@@ -245,7 +246,7 @@ impl Machines {
 
     /// Every machine's chats the Chats entry counts: those among the threads.
     pub fn chat_count(&self, cx: &App) -> usize {
-        self.all_threads(cx)
+        self.listed_threads(cx)
             .filter(|(_, thread)| {
                 thread.is_chat()
                     && thread.archived_at.is_none()
@@ -300,23 +301,24 @@ impl Machines {
         cx: &'a App,
     ) -> impl Iterator<Item = (MachineId, ThreadStatus, &'a Thread)> {
         let chats_enabled = Self::chats_enabled(cx);
-        self.all_threads(cx).filter_map(move |(machine, thread)| {
-            let is_listed = thread.archived_at.is_none()
-                && thread.task.is_none()
-                && !thread.is_draft
-                && (chats_enabled || !thread.is_chat())
-                && !self.is_shell(machine, thread, cx);
-            if !is_listed {
-                return None;
-            }
-            let store = self.projects(machine, cx)?;
-            let status = store.read(cx).thread_status(thread.id)?;
-            matches!(
-                status,
-                ThreadStatus::PendingApproval | ThreadStatus::AwaitingInput
-            )
-            .then_some((machine, status, thread))
-        })
+        self.listed_threads(cx)
+            .filter_map(move |(machine, thread)| {
+                let is_listed = thread.archived_at.is_none()
+                    && thread.task.is_none()
+                    && !thread.is_draft
+                    && (chats_enabled || !thread.is_chat())
+                    && !self.is_shell(machine, thread, cx);
+                if !is_listed {
+                    return None;
+                }
+                let store = self.projects(machine, cx)?;
+                let status = store.read(cx).thread_status(thread.id)?;
+                matches!(
+                    status,
+                    ThreadStatus::PendingApproval | ThreadStatus::AwaitingInput
+                )
+                .then_some((machine, status, thread))
+            })
     }
 
     /// Where a thread stands among [`Self::active_threads`].
@@ -520,6 +522,7 @@ impl Machines {
         let cached = self.cached_project_groups(cx);
         let shows_chats = Self::shows_chats(&scope, cx);
         let filter = Self::thread_machine_filter(cx);
+        let copies = self.moved_copies(cx);
         let mut threads: Vec<(MachineId, &Thread)> = Vec::new();
         for client in &self.clients {
             let client = client.read(cx);
@@ -534,7 +537,15 @@ impl Machines {
                     .threads()
                     .iter()
                     .filter(|thread| {
-                        thread.archived_at.is_some()
+                        let is_archived = match copies.get(&ThreadKey {
+                            machine,
+                            thread: thread.id,
+                        }) {
+                            Some(CopyPlace::Nowhere) => false,
+                            Some(CopyPlace::Archived) => true,
+                            Some(CopyPlace::Itself) | None => thread.archived_at.is_some(),
+                        };
+                        is_archived
                             && thread.task.is_none()
                             && (with_subchats || !thread.is_subchat())
                             && if thread.is_chat() {
@@ -582,12 +593,27 @@ impl Machines {
         })
     }
 
+    /// Every machine's threads, one of each that moved from one machine to another.
+    fn listed_threads<'a>(&'a self, cx: &'a App) -> impl Iterator<Item = (MachineId, &'a Thread)> {
+        let copies = self.moved_copies(cx);
+        self.all_threads(cx).filter(move |(machine, thread)| {
+            let key = ThreadKey {
+                machine: *machine,
+                thread: thread.id,
+            };
+            !matches!(
+                copies.get(&key),
+                Some(CopyPlace::Nowhere | CopyPlace::Archived)
+            )
+        })
+    }
+
     fn threads_where(
         &self,
         cx: &App,
         filter: impl Fn(MachineId, &Thread) -> bool,
     ) -> Vec<(MachineId, Thread)> {
-        self.all_threads(cx)
+        self.listed_threads(cx)
             .filter(|(machine, thread)| filter(*machine, thread))
             .map(|(machine, thread)| (machine, thread.clone()))
             .collect()

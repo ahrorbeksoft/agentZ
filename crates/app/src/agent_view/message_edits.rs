@@ -316,6 +316,10 @@ impl AgentView {
                 .made_skills
                 .get(*mark)
                 .is_some_and(|made| made.entry > edited),
+            Row::Moved(index) => self
+                .synced_moves
+                .get(*index)
+                .is_some_and(|entries| *entries > edited),
             Row::ModelChange(entry) => *entry > edited,
             // A card stands until its anchor's replaced, as `replace_from` keeps it.
             Row::McpSignIn(card) => self

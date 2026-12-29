@@ -10,8 +10,10 @@ use super::message_text::without_leading_blank_lines;
 use super::{ContextUsage, Entry, ThreadAgent, ThreadView, ToolAnswer, ToolCall, TurnOutcome};
 
 mod compacted;
+mod moved;
 
 pub use compacted::compacted_handoff;
+pub use moved::{MovedThread, moved_handoff};
 
 /// Opens the context a handoff brings with a message: [`switch_handoff`], [`fork_handoff`],
 /// [`merge_handoff`], [`session_handoff`], [`edit_handoff`], [`subchat_handoff`].
@@ -86,6 +88,15 @@ pub enum HandoffSource {
     /// What a subchat is, beside `parent`, with what the parent's agent was doing when it
     /// started ([`subchat_handoff`], t3code's side chat context).
     Subchat { parent: projects::ThreadId },
+    /// The conversation up to where the thread moved here from another machine
+    /// ([`moved_handoff`]), whose agent's session stayed there.
+    Moved {
+        machine: String,
+        /// How many entries the session it goes on in had seen, when the thread came back to
+        /// one it had here: only what came after is told. 0 for a new one, told everything.
+        #[serde(default)]
+        since: usize,
+    },
 }
 
 impl HandoffSource {
@@ -108,7 +119,10 @@ impl HandoffSource {
     pub fn tells_everything(&self) -> bool {
         matches!(
             self,
-            HandoffSource::Fork { .. } | HandoffSource::NewSession | HandoffSource::Edit
+            HandoffSource::Fork { .. }
+                | HandoffSource::NewSession
+                | HandoffSource::Edit
+                | HandoffSource::Moved { since: 0, .. }
         )
     }
 }

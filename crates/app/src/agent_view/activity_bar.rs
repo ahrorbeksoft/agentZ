@@ -154,6 +154,7 @@ impl AgentView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let editing = self.editing_queued_message(cx);
+        let is_shut = self.is_shut_by_move(cx);
         let thread = self.thread.read(cx);
         let messages = thread.state.queued_messages.clone();
         let is_steering = thread.state.steering_queued;
@@ -200,7 +201,7 @@ impl AgentView {
                         cx.notify();
                     })),
             )
-            .when(!messages.is_empty(), |this| {
+            .when(!messages.is_empty() && !is_shut, |this| {
                 this.child(
                     Button::new("clear-queue", "Clear All")
                         .label_size(LabelSize::Small)
@@ -379,61 +380,66 @@ impl AgentView {
                             },
                         )
                     })
-                    .when(editing != Some(id) && pending.is_none(), |this| {
-                        this.child(
-                            h_flex()
-                                .when(!is_next, |this| this.visible_on_hover("queue-entry"))
-                                .gap_1()
-                                .min_w(rems_from_px(160_f32))
-                                .justify_end()
-                                .child(
-                                    IconButton::new(("delete-queued", index), IconName::Trash)
-                                        .icon_size(IconSize::Small)
-                                        .tooltip(Tooltip::text("Remove Message from Queue"))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.thread.update(cx, |thread, cx| {
-                                                thread.remove_queued_message(id, cx)
-                                            });
-                                        })),
-                                )
-                                .child(
-                                    IconButton::new(("edit-queued", index), IconName::Pencil)
-                                        .icon_size(IconSize::Small)
-                                        .tooltip(Tooltip::text("Edit"))
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.edit_queued_message(id, window, cx);
-                                        })),
-                                )
-                                .child(
-                                    Button::new(("steer-queued", index), "Steer")
-                                        .label_size(LabelSize::Small)
-                                        .style(ButtonStyle::Outlined)
-                                        .toggle_state(is_next && is_steering)
-                                        .selected_style(ButtonStyle::Tinted(ui::TintColor::Accent))
-                                        .selected_label_color(steering_words)
-                                        .tooltip(Tooltip::text(
-                                            "Send once the agent finishes the step it's on",
-                                        ))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.list_state.scroll_to_end();
-                                            this.thread.update(cx, |thread, cx| {
-                                                thread.steer_queued_message(id, cx)
-                                            });
-                                        })),
-                                )
-                                .child(
-                                    Button::new(("send-queued-now", index), "Send Now")
-                                        .label_size(LabelSize::Small)
-                                        .style(ButtonStyle::Outlined)
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.list_state.scroll_to_end();
-                                            this.thread.update(cx, |thread, cx| {
-                                                thread.send_queued_message_now(id, cx)
-                                            });
-                                        })),
-                                ),
-                        )
-                    })
+                    .when(
+                        editing != Some(id) && pending.is_none() && !is_shut,
+                        |this| {
+                            this.child(
+                                h_flex()
+                                    .when(!is_next, |this| this.visible_on_hover("queue-entry"))
+                                    .gap_1()
+                                    .min_w(rems_from_px(160_f32))
+                                    .justify_end()
+                                    .child(
+                                        IconButton::new(("delete-queued", index), IconName::Trash)
+                                            .icon_size(IconSize::Small)
+                                            .tooltip(Tooltip::text("Remove Message from Queue"))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.thread.update(cx, |thread, cx| {
+                                                    thread.remove_queued_message(id, cx)
+                                                });
+                                            })),
+                                    )
+                                    .child(
+                                        IconButton::new(("edit-queued", index), IconName::Pencil)
+                                            .icon_size(IconSize::Small)
+                                            .tooltip(Tooltip::text("Edit"))
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                this.edit_queued_message(id, window, cx);
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new(("steer-queued", index), "Steer")
+                                            .label_size(LabelSize::Small)
+                                            .style(ButtonStyle::Outlined)
+                                            .toggle_state(is_next && is_steering)
+                                            .selected_style(ButtonStyle::Tinted(
+                                                ui::TintColor::Accent,
+                                            ))
+                                            .selected_label_color(steering_words)
+                                            .tooltip(Tooltip::text(
+                                                "Send once the agent finishes the step it's on",
+                                            ))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.list_state.scroll_to_end();
+                                                this.thread.update(cx, |thread, cx| {
+                                                    thread.steer_queued_message(id, cx)
+                                                });
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new(("send-queued-now", index), "Send Now")
+                                            .label_size(LabelSize::Small)
+                                            .style(ButtonStyle::Outlined)
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.list_state.scroll_to_end();
+                                                this.thread.update(cx, |thread, cx| {
+                                                    thread.send_queued_message_now(id, cx)
+                                                });
+                                            })),
+                                    ),
+                            )
+                        },
+                    )
                     .into_any_element(),
             );
         }

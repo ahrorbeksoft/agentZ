@@ -387,6 +387,10 @@ impl Server {
                 "Only a thread's agent can delegate tasks. From a shell, pass --thread.",
             ));
         };
+        // Something its agent left running can still call.
+        if let Some(reason) = self.shut_by_move(parent) {
+            return Err(failure("thread_moving", reason));
+        }
         let task = self
             .projects
             .thread(parent)

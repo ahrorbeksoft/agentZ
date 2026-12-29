@@ -254,6 +254,35 @@ pub(crate) async fn losses(repo: &Path, workspace: &Workspace) -> Result<Vec<Los
     Ok(losses)
 }
 
+/// Why a checkout with submodules can't be made again from its own repository alone: one has
+/// changes, or is at a commit no remote has.
+pub(crate) async fn unsent_in_submodules(top: &Path) -> Result<Option<String>> {
+    for submodule in checked_out_submodules(top).await?.folders {
+        let name = submodule
+            .strip_prefix(top)
+            .unwrap_or(&submodule)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if changed_files(&submodule).await? > 0 {
+            return Ok(Some(format!(
+                "The submodule {name} has changes. Commit and push them first."
+            )));
+        }
+        let unpushed = git(
+            &submodule,
+            &["rev-list", "--max-count=1", "HEAD", "--not", "--remotes"],
+            &NO_LOCKS,
+        )
+        .await?;
+        if !unpushed.trim().is_empty() {
+            return Ok(Some(format!(
+                "The submodule {name} has commits that aren't pushed. Push them first."
+            )));
+        }
+    }
+    Ok(None)
+}
+
 /// Files with uncommitted changes, new files included whatever the user's git settings leave out
 /// of the status. A submodule counts if it's at another commit: its own files are its own to ask
 /// for, where its settings could hide them from this status.
@@ -342,7 +371,7 @@ async fn worktrees_from(own: &Repository, kind: WorkspaceKind) -> Result<usize> 
 }
 
 /// The git operation paused in the folder, if there's one.
-pub(super) async fn paused_operation_in(folder: &Path) -> Result<Option<&'static str>> {
+pub(crate) async fn paused_operation_in(folder: &Path) -> Result<Option<&'static str>> {
     let own = Repository::at(folder);
     let git_dir = own.git_dir().await?;
     Ok(paused_operation(&own, &git_dir).await)

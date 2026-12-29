@@ -45,6 +45,11 @@ struct Queue {
     /// with the queue.
     #[serde(skip)]
     refused: Option<Refused>,
+    /// Kept by a test ([`Queues::push_for_test`]), as one behind a login or an agent that
+    /// doesn't start is.
+    #[cfg(test)]
+    #[serde(skip)]
+    held_for_test: bool,
 }
 
 /// A message that couldn't be sent.
@@ -168,6 +173,28 @@ impl Queues {
         }
     }
 
+    /// Keeps the queue of a thread that comes from another machine, before the thread is there:
+    /// what's returned waits until it's on disk. The ids it had there may be other messages'
+    /// here, so it gets new ones.
+    pub(super) fn adopt(
+        &mut self,
+        thread_id: ThreadId,
+        messages: Vec<QueuedMessage>,
+    ) -> impl FnOnce() -> bool + Send + use<> {
+        if !messages.is_empty() {
+            let mut queue = Queue::default();
+            for message in messages {
+                let id = self.alloc_id();
+                queue.queued_at.insert(id, SystemTime::now());
+                queue.messages.push(QueuedMessage { id, ..message });
+            }
+            self.queues.insert(thread_id, queue);
+            self.save();
+        }
+        let written = self.saver.as_ref().map(Saver::flush_later);
+        move || written.is_none_or(|written| written())
+    }
+
     /// Stops writing, dropping what's pending: another server owns the file now.
     #[cfg(unix)]
     pub(super) fn stop_saving(&mut self) {
@@ -231,6 +258,45 @@ impl Queues {
                 messages.any(|message| message.id == refusal.message)
             });
         thread.set_queued_messages(queue.messages.clone(), queue.steering, refusal);
+    }
+
+    /// Every message the thread's agent hasn't had, oldest first: those on their way to it,
+    /// which a server that starts finds queued, then the queued ones.
+    pub(super) fn waiting(&self, thread_id: ThreadId) -> Vec<QueuedMessage> {
+        self.queues
+            .get(&thread_id)
+            .map(|queue| {
+                queue
+                    .sending
+                    .iter()
+                    .chain(&queue.messages)
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Queues a message for a thread nobody sends it to yet (tests).
+    #[cfg(test)]
+    pub(super) fn push_for_test(&mut self, thread_id: ThreadId, prompt: Vec<PromptPart>) {
+        let id = self.alloc_id();
+        let queue = self.queues.entry(thread_id).or_default();
+        queue.messages.push(QueuedMessage {
+            id,
+            prompt,
+            message_id: None,
+        });
+        queue.queued_at.insert(id, SystemTime::now());
+        queue.held_for_test = true;
+        self.save();
+    }
+
+    /// Sends what [`Self::push_for_test`] kept (tests).
+    #[cfg(test)]
+    pub(super) fn let_go_for_test(&mut self, thread_id: ThreadId) {
+        if let Some(queue) = self.queues.get_mut(&thread_id) {
+            queue.held_for_test = false;
+        }
     }
 
     fn threads(&self) -> Vec<ThreadId> {
@@ -303,6 +369,7 @@ impl Server {
             }
             Request::SendQueuedMessageNow { connection, id } => {
                 let thread_id = self.queue_thread(connection)?;
+                self.forget_failed_move(thread_id);
                 let (queue, index) = self.queued_message(thread_id, id)?;
                 let message = queue.messages.remove(index);
                 queue.messages.insert(0, message);
@@ -346,6 +413,9 @@ impl Server {
     /// agent runs, and a task running on another machine don't.
     pub(super) fn ensure_takes_messages(&self, thread_id: ThreadId) -> Result<()> {
         let thread = self.projects.thread(thread_id).context("no such thread")?;
+        if let Some(reason) = self.shut_by_move(thread_id) {
+            anyhow::bail!(reason);
+        }
         if let Some(agent_id) = &thread.agent_id
             && thread.terminal.is_none()
             && thread.runs_on().is_none()
@@ -511,12 +581,19 @@ impl Server {
             };
             // Archived threads take no messages until they're unarchived, and paused ones are
             // handed to the next server. One that lost its conversation sends its first message
-            // only to fail it, for the user's Resend with Context.
-            let is_archived = self
-                .projects
-                .thread(thread_id)
-                .is_some_and(|thread| thread.archived_at.is_some());
-            if is_archived
+            // only to fail it, for the user's Resend with Context. One moving to another machine
+            // takes its queue along.
+            let is_put_away = self.projects.thread(thread_id).is_some_and(|thread| {
+                thread.archived_at.is_some()
+                    || thread.is_moving()
+                    || thread.has_moved()
+                    // Written for the other machine, maybe: it waits for Try Again, or for the
+                    // user to go on here.
+                    || thread.could_not_move()
+                    || thread.accepted_move().is_some()
+            });
+            if is_put_away
+                || self.is_being_saved(thread_id)
                 || thread.is_paused()
                 || thread.is_working()
                 || *thread.status() != ConnectionStatus::Ready
@@ -530,6 +607,10 @@ impl Server {
             let Some(queue) = self.queues.queues.get_mut(&thread_id) else {
                 continue;
             };
+            #[cfg(test)]
+            if queue.held_for_test {
+                continue;
+            }
             if queue.messages.is_empty() || queue.is_held() {
                 continue;
             }

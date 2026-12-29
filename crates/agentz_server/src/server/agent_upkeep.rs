@@ -342,6 +342,14 @@ impl Server {
     /// waiting on the user, messages to send, a task to report, a command in its terminal or
     /// in the background.
     pub(super) fn needs_agent(&self, thread_id: ThreadId) -> bool {
+        // Whether its agent runs or not, a thread on its way to another machine is in use.
+        if self
+            .projects
+            .thread(thread_id)
+            .is_some_and(|thread| thread.is_moving())
+        {
+            return true;
+        }
         let Some(thread) = self.threads.get(&thread_id) else {
             return false;
         };

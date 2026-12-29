@@ -210,6 +210,7 @@ impl AgentView {
             Row::TurnEnd(record) => self.render_turn_end(record, cx),
             Row::AgentUpdate(mark) => self.render_agent_update(mark, cx),
             Row::MadeSkill(mark) => self.render_made_skill(mark, cx),
+            Row::Moved(index) => self.render_moved_divider(index, cx),
             Row::McpSignIn(card) => self.render_mcp_sign_in(card, cx),
             Row::ModelChange(entry) => self.render_turn_model_change(entry, cx),
             Row::Thinking => self.render_thinking_row(cx),

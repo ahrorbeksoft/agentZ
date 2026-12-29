@@ -735,6 +735,8 @@ async fn remote_reads_need_no_token_and_relays_stop_at_app_work() {
         &server,
         peers(vec![PeerMachine {
             name: "devbox".into(),
+            id: None,
+            host: None,
             online: true,
         }]),
     )

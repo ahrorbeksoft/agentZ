@@ -81,6 +81,15 @@ impl Server {
         let Some(input) = self.hold_for_hand_off(input) else {
             return;
         };
+        if let Input::Request {
+            client,
+            id,
+            request,
+        } = &input
+            && let Some(reason) = self.refused_for_move(request)
+        {
+            return self.respond(*client, *id, Err(anyhow!(reason)));
+        }
         match input {
             Input::Connected {
                 client,
@@ -128,6 +137,7 @@ impl Server {
                 self.network.client_gone(client);
                 self.relays.client_gone(client);
                 self.app_calls_client_gone(client);
+                self.mover_gone(client);
                 self.stop_unwatched_machine_load();
                 // Nobody is left to see these login sessions.
                 self.login_sessions
@@ -525,6 +535,8 @@ impl Server {
             | Request::Network(_)
             | Request::BrowserFiles(_)
             | Request::AccountSync(_)
+            | Request::MoveThread(_)
+            | Request::CloneProject { .. }
             | Request::CompleteSetupLogin { .. }
             | Request::CompleteLoginPage { .. }
             | Request::RunApprovedTool { .. }

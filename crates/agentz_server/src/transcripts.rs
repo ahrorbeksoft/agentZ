@@ -28,6 +28,16 @@ pub(crate) fn path(data_dir: &Path, thread_id: ThreadId) -> PathBuf {
         .join(format!("{}.json", thread_id.0))
 }
 
+/// Writes a transcript now, a [`Transcript`] or one borrowed from its thread: for a thread the
+/// saver doesn't have yet.
+pub(crate) fn write(
+    data_dir: &Path,
+    thread_id: ThreadId,
+    transcript: &impl serde::Serialize,
+) -> Result<()> {
+    save_bytes(data_dir, thread_id, &serde_json::to_vec(transcript)?)
+}
+
 fn save_bytes(data_dir: &Path, thread_id: ThreadId, json: &[u8]) -> Result<()> {
     let path = path(data_dir, thread_id);
     if let Some(directory) = path.parent() {

@@ -30,6 +30,7 @@ pub(super) fn heading(card: &SetupCard) -> String {
             if *browsers { "a browser" } else { "a device" },
             card.machine
         ),
+        SetupKind::Move { .. } => "Move this thread to another machine?".to_string(),
     }
 }
 
@@ -37,6 +38,11 @@ pub(super) fn heading(card: &SetupCard) -> String {
 fn line(key: String, text: impl Into<SharedString>, cx: &App) -> AnyElement {
     let label = |part| Label::new(part).size(LabelSize::Custom(rems_from_px(CONTROL_TEXT_SIZE)));
     blur_emails_in_text(&key, text, label, cx)
+}
+
+/// What a move says, which names no account.
+pub(super) fn plain_line(text: impl Into<SharedString>) -> Label {
+    Label::new(text).size(LabelSize::Custom(rems_from_px(CONTROL_TEXT_SIZE)))
 }
 
 fn card_error(id: u64, error: SharedString) -> AnyElement {
@@ -133,6 +139,7 @@ impl SetupCardView {
                         .into_any_element()
                 }))
                 .children(error.map(|error| card_error(id, error.into()))),
+            SetupKind::Move { .. } => body.children(self.render_move_body(cx)),
         };
         // What the user said that led here, dim, so a request they didn't make stands out.
         body.when(!self.card.because.is_empty(), |body| {
@@ -146,7 +153,12 @@ impl SetupCardView {
                     ),
             )
         })
-        .children(self.answer_error.clone().map(|error| card_error(id, error)))
+        .children(
+            self.answer_error
+                .clone()
+                .or_else(|| self.move_reason(cx))
+                .map(|error| card_error(id, error)),
+        )
         .into_any_element()
     }
 
@@ -259,6 +271,13 @@ impl SetupCardView {
                 .when(error.is_some(), |footer| {
                     footer.child(yes("setup-card-try-again", "Retry", SetupAnswer::TryAgain))
                 }),
+            SetupKind::Move { .. } => footer
+                .child(named(
+                    "setup-card-not-now",
+                    id,
+                    no("setup-card-not-now", "Not Now", SetupAnswer::NotNow),
+                ))
+                .children(self.render_move_button(cx)),
             SetupKind::Pairing { started, .. } => {
                 if *started && self.offer.is_some() {
                     footer

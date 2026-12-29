@@ -33,6 +33,7 @@ impl Server {
                 Ok(Response::Ok)
             }
             Request::RemoveProject(project_id) => {
+                self.ensure_no_moves_in(project_id)?;
                 self.remove_project(project_id);
                 Ok(Response::Ok)
             }

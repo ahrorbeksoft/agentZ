@@ -121,6 +121,7 @@ impl Server {
         let model_preferences = model_preferences::load(&data_dir);
         let cleanup_file = workspace_cleanup::load(&data_dir);
         let artifacts = ArtifactStore::load(&data_dir);
+        let moves = super::thread_moves::ThreadMoves::load(&data_dir);
         // The log of the catalog's changes (`tools/activity.rs`).
         let activities = tools::Activities::load(data_dir.join("activity.jsonl"));
         let transcript_saver = transcripts::TranscriptSaver::new(data_dir.clone());
@@ -190,6 +191,8 @@ impl Server {
             mcp_sign_in_wait_generation: 0,
             follow_ups: HashMap::default(),
             moving_threads: HashMap::default(),
+            moves,
+            cloning: HashSet::default(),
             git_pushes: HashMap::default(),
             pending_session_choices: HashMap::default(),
             pending_tool_calls: Vec::new(),
@@ -346,6 +349,7 @@ impl Server {
         for agent_id in sharing_to_start {
             server.start_account_sharing(&agent_id);
         }
+        server.recover_moves();
         server.sync_exit_routes();
         server.forward(registry_inbox, Input::Registry);
         server.registry_sent = server.registry_snapshot();
@@ -450,7 +454,8 @@ impl Server {
             server.sweep_secret_files()
         });
         server.every(auto_archive::AUTO_ARCHIVE_INTERVAL, |server| {
-            server.archive_stale_threads()
+            server.archive_stale_threads();
+            server.forget_old_arrivals();
         });
         let inputs = server.inputs.clone();
         let data_dir = server.data_dir.clone();

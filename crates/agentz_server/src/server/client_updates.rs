@@ -41,6 +41,7 @@ impl Server {
         let answers = self.answer_waiting_tool_calls();
         // The setup cards' waits and expiries, before what's changed is sent.
         self.check_setup_cards();
+        self.check_accepted_moves();
         // And the app calls' deadlines — a late answer fails its caller here.
         self.check_app_calls();
         self.send_waiting_prompts();

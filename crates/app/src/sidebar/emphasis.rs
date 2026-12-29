@@ -32,7 +32,7 @@ pub(super) fn should_recede(
         Some(
             ThreadStatus::PendingApproval | ThreadStatus::AwaitingInput | ThreadStatus::Failed(_),
         ) => false,
-        Some(ThreadStatus::Working | ThreadStatus::Waiting) => true,
+        Some(ThreadStatus::Working | ThreadStatus::Moving | ThreadStatus::Waiting) => true,
         Some(ThreadStatus::Completed) => false,
         None => !has_woken,
     }
