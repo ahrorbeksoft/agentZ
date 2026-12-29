@@ -796,6 +796,10 @@ pub struct ArtifactListing {
     /// The project's icon, as the app's sidebar shows it.
     #[serde(default)]
     pub project_icon: Option<ListingIcon>,
+    /// The machine its thread moved to with it, by its name in the app, when the app has it:
+    /// it goes on there under the same id.
+    #[serde(default)]
+    pub moved_to: Option<String>,
 }
 
 /// A project's icon for the artifacts page: its emoji, else its icon file, else letters on a

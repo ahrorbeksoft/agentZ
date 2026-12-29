@@ -22,7 +22,7 @@ impl MessageIds {
         self.0.get(&thread_id).is_some_and(|ids| ids.contains(&id))
     }
 
-    fn remember(&mut self, thread_id: ThreadId, id: u64) {
+    pub(super) fn remember(&mut self, thread_id: ThreadId, id: u64) {
         let ids = self.0.entry(thread_id).or_default();
         ids.push_back(id);
         if ids.len() > REMEMBERED_IDS {

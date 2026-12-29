@@ -127,6 +127,7 @@ impl Server {
             .log_err()
             .unwrap_or_default();
         let artifacts = ArtifactStore::load(&data_dir);
+        let moves = super::thread_moves::ThreadMoves::load(&data_dir);
         // The log of the catalog's changes (`tools/activity.rs`).
         let activities = tools::Activities::load(data_dir.join("activity.jsonl"));
         let transcript_saver = transcripts::TranscriptSaver::new(data_dir.clone());
@@ -193,7 +194,8 @@ impl Server {
             mcp_sign_in_wait_generation: 0,
             follow_ups: HashMap::default(),
             moving_threads: HashMap::default(),
-            moves: Default::default(),
+            moves,
+            cloning: HashSet::default(),
             git_pushes: HashMap::default(),
             pending_session_choices: HashMap::default(),
             pending_tool_calls: Vec::new(),
@@ -476,7 +478,8 @@ impl Server {
             loop {
                 tokio::time::sleep(auto_archive::AUTO_ARCHIVE_INTERVAL).await;
                 let sweep = Input::Run(Box::new(|server: &mut Server| {
-                    server.archive_stale_threads()
+                    server.archive_stale_threads();
+                    server.forget_old_arrivals();
                 }));
                 if inputs.unbounded_send(sweep).is_err() {
                     break;

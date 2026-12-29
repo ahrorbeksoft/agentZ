@@ -1,5 +1,9 @@
 //! Threads moving to other machines. Here: the machine one leaves, by itself.
 
+mod between;
+mod halfway;
+mod luggage;
+
 use super::*;
 use agentz_protocol::thread_move::{
     MoveCheck, MoveId, MoveRequest, MoveResponse, MoveState, MovedMachine, Release,
@@ -15,6 +19,23 @@ fn machine(name: &str) -> MovedMachine {
         label: name.into(),
         host: format!("{name}.local"),
     }
+}
+
+/// A server whose project folder is a repository with a commit, as only such a one's threads can
+/// move.
+async fn start_with_repository() -> Option<TestServer> {
+    let server = TestServer::start()?;
+    make_repository(server.project_dir.path()).await;
+    Some(server)
+}
+
+async fn make_repository(folder: &Path) {
+    git(folder, &["init", "--quiet", "--initial-branch", "main"]).await;
+    git(folder, &["config", "user.name", "Test"]).await;
+    git(folder, &["config", "user.email", "test@example.com"]).await;
+    std::fs::write(folder.join("README.md"), "A project.\n").expect("write");
+    git(folder, &["add", "."]).await;
+    git(folder, &["commit", "--quiet", "--message", "Start"]).await;
 }
 
 impl TestClient {
@@ -39,6 +60,7 @@ impl TestClient {
             thread_id,
             from: machine("mac"),
             to: machine("devbox1"),
+            have: Vec::new(),
         })
         .await
     }
@@ -81,7 +103,7 @@ impl TestClient {
 /// left running are only paused: given back, the same process answers.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_thread_being_sent_is_shut_and_comes_back_as_it_was() {
-    let Some(server) = TestServer::start() else {
+    let Some(server) = start_with_repository().await else {
         return;
     };
     let mut client = server.connect().await;
@@ -106,7 +128,11 @@ async fn a_thread_being_sent_is_shut_and_comes_back_as_it_was() {
     assert_eq!(client.check_move(thread_id).await.refusal, None);
 
     let id = move_id(1);
-    assert_eq!(client.pack(&id, thread_id).await, Ok(MoveResponse::Packed));
+    let packed = client.pack(&id, thread_id).await;
+    assert!(
+        matches!(&packed, Ok(MoveResponse::Packed { files }) if files.len() == 2),
+        "{packed:?}"
+    );
     assert_eq!(client.move_state(thread_id), Some(MoveState::Sending));
 
     let shut = "The thread is moving to devbox1.";
@@ -231,7 +257,7 @@ impl TestClient {
 /// here. After, it stays shut, as the thread may be there.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_app_that_goes_gives_back_only_what_it_was_sending() {
-    let Some(server) = TestServer::start() else {
+    let Some(server) = start_with_repository().await else {
         return;
     };
     let mut watching = server.connect().await;
@@ -320,7 +346,7 @@ async fn eventually_async(
 /// Here makes it a thread again, with what was queued back in the composer.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_copy_that_stays_only_reads_until_it_goes_on_here() {
-    let Some(server) = TestServer::start() else {
+    let Some(server) = start_with_repository().await else {
         return;
     };
     let mut client = server.connect().await;
@@ -387,7 +413,9 @@ async fn the_copy_that_stays_only_reads_until_it_goes_on_here() {
 
     server
         .handle
-        .on_server(move |server| server.queue_for_test(thread_id, "still waiting"))
+        .on_server(move |server| {
+            server.queue_for_test(thread_id, PromptPart::text("still waiting"))
+        })
         .await;
     client
         .release(&id, Release::GoesOnHere)
@@ -407,7 +435,7 @@ async fn the_copy_that_stays_only_reads_until_it_goes_on_here() {
 /// The agent's tools can't move a thread: only the app, for the user.
 #[tokio::test(flavor = "multi_thread")]
 async fn only_the_app_moves_threads() {
-    let Some(server) = TestServer::start() else {
+    let Some(server) = start_with_repository().await else {
         return;
     };
     let mut client = server.connect().await;
@@ -428,7 +456,7 @@ async fn only_the_app_moves_threads() {
 /// A thread at work stays, and so does one that isn't a thread of its own.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_thread_at_work_doesnt_go() {
-    let Some(server) = TestServer::start() else {
+    let Some(server) = start_with_repository().await else {
         return;
     };
     let mut client = server.connect().await;
@@ -470,7 +498,7 @@ async fn a_thread_at_work_doesnt_go() {
 /// to take stays shut.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_restart_gives_back_only_what_was_being_sent() {
-    let Some(server) = TestServer::start() else {
+    let Some(server) = start_with_repository().await else {
         return;
     };
     let mut client = server.connect().await;

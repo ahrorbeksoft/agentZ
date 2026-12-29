@@ -8,6 +8,7 @@ use agentz_protocol::artifacts::{
     ListingIcon,
 };
 use agentz_protocol::attachments::MAX_ATTACHMENT_SIZE;
+use agentz_protocol::thread_move::MovedMachine;
 use agentz_protocol::{ConnectionId, Event, PeerMachine, PromptPart, Request, ServerMessage};
 use base64::Engine as _;
 use futures::channel::oneshot;
@@ -23,7 +24,7 @@ impl Server {
     /// The artifacts snapshot session subscribers get.
     pub(super) fn artifacts_snapshot(&self) -> agentz_protocol::artifacts::Artifacts {
         agentz_protocol::artifacts::Artifacts {
-            artifacts: self.artifacts.artifacts().to_vec(),
+            artifacts: self.listed_artifacts().cloned().collect(),
             pages: self.pages.as_ref().map(pages::Pages::pages),
         }
     }
@@ -47,9 +48,7 @@ impl Server {
         let error = |error: anyhow::Error| format!("{error:#}");
         match request {
             ArtifactRequest::List => Ok(ArtifactReply::List(
-                self.artifacts
-                    .artifacts()
-                    .iter()
+                self.listed_artifacts()
                     .map(|artifact| self.listing(artifact))
                     .collect(),
             )),
@@ -96,6 +95,7 @@ impl Server {
                 topic,
                 picks,
             } => {
+                self.ensure_artifact_stays(&id)?;
                 self.artifacts
                     .set_picks(&id, version, topic as usize, picks)
                     .map_err(error)?;
@@ -132,7 +132,9 @@ impl Server {
                 })
             }
             ArtifactRequest::Search(query) => {
-                Ok(ArtifactReply::Found(self.artifacts.search(&query)))
+                let mut found = self.artifacts.search(&query);
+                found.retain(|(id, _)| self.listed_artifacts().any(|artifact| artifact.id == *id));
+                Ok(ArtifactReply::Found(found))
             }
             ArtifactRequest::ProjectIcon(project_id) => {
                 let path = self
@@ -165,6 +167,35 @@ impl Server {
             .ok_or_else(|| "no such artifact".to_string())
     }
 
+    /// The artifacts of the lists: one that went to another machine with its thread is in that
+    /// machine's.
+    pub(super) fn listed_artifacts(&self) -> impl Iterator<Item = &Artifact> {
+        self.artifacts
+            .artifacts()
+            .iter()
+            .filter(|artifact| self.artifact_machine(artifact).is_none())
+    }
+
+    /// The machine the artifact went to with its thread.
+    fn artifact_machine(&self, artifact: &Artifact) -> Option<&MovedMachine> {
+        let thread = self.projects.thread(artifact.thread_id?)?;
+        Some(thread.moved_to()?.0)
+    }
+
+    /// Refuses to change an artifact that goes to another machine with its thread, or went:
+    /// the change wouldn't be in the one there.
+    pub(super) fn ensure_artifact_stays(&self, id: &ArtifactId) -> Result<(), String> {
+        let shut = self
+            .artifacts
+            .get(id)
+            .and_then(|artifact| artifact.thread_id)
+            .and_then(|thread_id| self.shut_by_move(thread_id));
+        match shut {
+            Some(reason) => Err(reason),
+            None => Ok(()),
+        }
+    }
+
     /// An artifact as its pages show it: where it came from and its agent's icon.
     pub(super) fn listing(&self, artifact: &Artifact) -> ArtifactListing {
         let thread = artifact
@@ -190,7 +221,15 @@ impl Server {
             .and_then(|agent_id| self.registry.agent(agent_id))
             .and_then(|agent| agent.icon())
             .map(|icon| icon.svg.to_string());
+        let moved_to = self
+            .artifact_machine(artifact)
+            .map(|machine| machine.label.clone())
+            .filter(|label| {
+                let (_, machines) = self.relays.machines();
+                machines.iter().any(|machine| machine.name == *label)
+            });
         ArtifactListing {
+            moved_to,
             artifact: artifact.clone(),
             place,
             project,
@@ -251,6 +290,7 @@ impl Server {
         send: bool,
         note: &str,
     ) -> Result<(), String> {
+        self.ensure_artifact_stays(id)?;
         let artifact = self.artifact(id)?;
         let thread_id = artifact
             .thread_id

@@ -230,9 +230,7 @@ impl Server {
         let (this_machine, machines) = self.relays.machines();
         let this_machine = this_machine.unwrap_or_else(|| "this machine".to_string());
         let local: Vec<Value> = self
-            .artifacts
-            .artifacts()
-            .iter()
+            .listed_artifacts()
             .filter(|artifact| match scope {
                 "thread" => artifact.thread_id == caller.thread_id,
                 "project" if caller.is_chat() => artifact.is_from_chat(),
@@ -535,6 +533,11 @@ fn publish_then(
                     .projects
                     .thread(thread_id)
                     .ok_or_else(|| failure("thread_not_found", "The thread is gone."))?;
+                if let Some(id) = &update {
+                    server
+                        .ensure_artifact_stays(id)
+                        .map_err(|reason| failure("thread_moved", reason))?;
+                }
                 let project_id = thread.project_id;
                 let agent_id = thread
                     .agent_id

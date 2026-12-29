@@ -199,7 +199,7 @@ impl Server {
         self.wait_until(thread_id, at);
     }
 
-    fn wait_until(&self, thread_id: ThreadId, at: SystemTime) {
+    pub(super) fn wait_until(&self, thread_id: ThreadId, at: SystemTime) {
         let wait = async move {
             loop {
                 let remaining = at.duration_since(SystemTime::now()).unwrap_or_default();

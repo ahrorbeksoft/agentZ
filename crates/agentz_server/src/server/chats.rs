@@ -87,6 +87,13 @@ fn folder_words(text: &str) -> String {
     cut.trim_end_matches('-').to_string()
 }
 
+/// The folder for a chat that came from another machine, named after its first message as any
+/// chat's.
+pub(crate) fn claim_chat_folder(root: &Path, text: &str, thread_id: ThreadId) -> Result<PathBuf> {
+    let date = chrono::Local::now().format("%Y-%m-%d").to_string();
+    claim_folder(root, &date, text, thread_id)
+}
+
 /// Makes the chat's folder in `root`, claimed by creating it: a name that's taken gets a
 /// number after the id.
 fn claim_folder(root: &Path, date: &str, text: &str, thread_id: ThreadId) -> Result<PathBuf> {

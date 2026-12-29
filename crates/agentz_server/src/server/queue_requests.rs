@@ -33,6 +33,11 @@ struct Queue {
     /// When each message joined the queue, by its id, for [`Queues::waited_too_long`].
     #[serde(default)]
     queued_at: HashMap<u64, SystemTime>,
+    /// Kept by a test ([`Queues::push_for_test`]), as one behind a login or an agent that
+    /// doesn't start is.
+    #[cfg(test)]
+    #[serde(skip)]
+    is_held: bool,
 }
 
 /// How long a queued message waits behind agents' messages steering the running turn before
@@ -112,6 +117,28 @@ impl Queues {
         }
     }
 
+    /// Keeps the queue of a thread that comes from another machine, before the thread is there:
+    /// what's returned waits until it's on disk. The ids it had there may be other messages'
+    /// here, so it gets new ones.
+    pub(super) fn adopt(
+        &mut self,
+        thread_id: ThreadId,
+        messages: Vec<QueuedMessage>,
+    ) -> impl FnOnce() -> bool + Send + use<> {
+        if !messages.is_empty() {
+            let mut queue = Queue::default();
+            for message in messages {
+                let id = self.alloc_id();
+                queue.queued_at.insert(id, SystemTime::now());
+                queue.messages.push(QueuedMessage { id, ..message });
+            }
+            self.queues.insert(thread_id, queue);
+            self.save();
+        }
+        let written = self.saver.as_ref().map(Saver::flush_later);
+        move || written.is_none_or(|written| written())
+    }
+
     /// Stops writing, dropping what's pending: another server owns the file now.
     #[cfg(unix)]
     pub(super) fn stop_saving(&mut self) {
@@ -170,16 +197,25 @@ impl Queues {
 
     /// Queues a message for a thread nobody sends it to yet (tests).
     #[cfg(test)]
-    pub(super) fn push_for_test(&mut self, thread_id: ThreadId, text: &str) {
+    pub(super) fn push_for_test(&mut self, thread_id: ThreadId, prompt: Vec<PromptPart>) {
         let id = self.alloc_id();
         let queue = self.queues.entry(thread_id).or_default();
         queue.messages.push(QueuedMessage {
             id,
-            prompt: PromptPart::text(text),
+            prompt,
             message_id: None,
         });
         queue.queued_at.insert(id, SystemTime::now());
+        queue.is_held = true;
         self.save();
+    }
+
+    /// Sends what [`Self::push_for_test`] kept (tests).
+    #[cfg(test)]
+    pub(super) fn let_go_for_test(&mut self, thread_id: ThreadId) {
+        if let Some(queue) = self.queues.get_mut(&thread_id) {
+            queue.is_held = false;
+        }
     }
 
     fn threads(&self) -> Vec<ThreadId> {
@@ -465,6 +501,10 @@ impl Server {
             let Some(queue) = self.queues.queues.get_mut(&thread_id) else {
                 continue;
             };
+            #[cfg(test)]
+            if queue.is_held {
+                continue;
+            }
             if queue.messages.is_empty() {
                 continue;
             }

@@ -77,6 +77,13 @@ impl Server {
         executable: Option<PathBuf>,
         reply: HandOffReply,
     ) {
+        // The new server would take an import's thread for one that was cut short, and undo it
+        // under this one's hands. They take seconds.
+        if self.is_importing() {
+            return self.after_imports(move |server| {
+                server.hand_off_then(stop_running_turns, executable, reply)
+            });
+        }
         if !stop_running_turns {
             let mut running = self.turns_blocking_hand_off();
             running.extend(self.threads_on_their_way());

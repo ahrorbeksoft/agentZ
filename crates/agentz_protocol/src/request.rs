@@ -108,6 +108,13 @@ pub enum Request {
     AddProject {
         path: PathBuf,
     },
+    /// Clones the repository into `path`, a folder that isn't there yet, and adds it as a
+    /// project: [`Response::ProjectAdded`], or git's words when it can't, as when it needs a
+    /// login that machine doesn't have. Only the app may ask.
+    CloneProject {
+        url: String,
+        path: PathBuf,
+    },
     SetProjectName {
         project_id: ProjectId,
         name: String,

@@ -3,6 +3,7 @@
 
 use std::io::{Read as _, Write as _};
 use std::path::{Component, Path, PathBuf};
+use std::time::SystemTime;
 
 use anyhow::{Context as _, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -231,6 +232,24 @@ pub(crate) async fn pack_chat(folder: PathBuf, contents: PathBuf, limit: u64) ->
     })
     .await
     .context("packing the chat's files")?
+}
+
+/// The files that were written after `at`, when the chat was packed.
+pub(crate) async fn chat_changed_since(folder: PathBuf, at: SystemTime) -> Result<Vec<String>> {
+    tokio::task::spawn_blocking(move || {
+        Ok(read_folder(&folder)?
+            .files
+            .into_iter()
+            .filter(|(path, _)| {
+                std::fs::metadata(path)
+                    .and_then(|metadata| metadata.modified())
+                    .is_ok_and(|modified| modified > at)
+            })
+            .map(|(_, file)| file.path)
+            .collect())
+    })
+    .await
+    .context("reading the chat's folder")?
 }
 
 /// Writes a chat's files into `folder`, made for it and empty.

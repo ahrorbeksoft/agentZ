@@ -321,6 +321,11 @@ impl Server {
             Input::Request {
                 client,
                 id,
+                request: Request::CloneProject { url, path },
+            } => self.clone_project(client, id, url, path),
+            Input::Request {
+                client,
+                id,
                 request: Request::McpSignIn(request),
             } => self.mcp_sign_in_request(client, id, request),
             Input::Run(then) => then(self),
@@ -1169,6 +1174,7 @@ impl Server {
             | Request::BrowserFiles(_)
             | Request::AccountSync(_)
             | Request::MoveThread(_)
+            | Request::CloneProject { .. }
             | Request::CompleteSetupLogin { .. }
             | Request::CompleteLoginPage { .. }
             | Request::RunApprovedTool { .. }

@@ -462,6 +462,8 @@ impl Server {
         self.delete_checkpoints(threads);
         let workspaces = self.note_deleted_workspaces(thread_id);
         self.projects.delete_thread(thread_id);
+        // A copy that stayed of one that moved kept its artifacts out of the lists.
+        self.artifacts.lists_changed();
         self.delete_secrets_of_gone_threads();
         self.thread_deleted(workspaces);
         self.forget_thread_storage();

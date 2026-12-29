@@ -4,11 +4,14 @@
 //! Here is the source's side, the machine a thread leaves: its state goes from `Sending` to
 //! `Confirming` to `Moved` ([`projects::MoveState`]), or back. Until the thread is on the other
 //! machine its agent is only paused, so one that couldn't go still has what it left running.
-//! [`fence`] keeps messages and changes from a thread that moves or has moved.
+//! [`packing`] checks and packs it, and reads the parts to the app. The other machine's side is in
+//! [`arrivals`]. [`fence`] keeps messages and changes from a thread that moves or has moved.
 
+mod arrivals;
 mod fence;
+mod packing;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use agent_thread::AgentThread;
@@ -17,8 +20,7 @@ use agentz_protocol::agents::AgentId;
 use agentz_protocol::terminal::TerminalKey;
 use agentz_protocol::thread::BackgroundTaskKind;
 use agentz_protocol::thread_move::{
-    MoveCheck, MoveId, MoveRequest, MoveResponse, MoveState, MovedMachine, Release, StopsHere,
-    ThreadMove,
+    MoveId, MoveRequest, MoveResponse, MoveState, MovedMachine, Release, StopsHere, ThreadMove,
 };
 use agentz_protocol::{ConnectionId, PromptPart, Response};
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
@@ -26,18 +28,30 @@ use collections::{HashMap, HashSet};
 use projects::{Mentioned, ProjectId, ThreadId, UnsentMention};
 
 use super::{ClientId, Server};
+use crate::moves;
+use util::ResultExt as _;
 
 /// How long an agent gets to pause, as for a server update.
 const PAUSE_TIMEOUT: Duration = Duration::from_secs(5);
 /// How soon a thread that moves is asked again whether its Continue at reset is due.
 pub(super) const RESET_RETRY: Duration = Duration::from_secs(5);
 
-#[derive(Default)]
 pub(super) struct ThreadMoves {
     outgoing: HashMap<MoveId, Outgoing>,
+    arrivals: arrivals::Arrivals,
     /// The threads opened while they moved, or after: they show their conversation, and no
     /// agent runs in them.
     stand_ins: HashSet<ThreadId>,
+}
+
+impl ThreadMoves {
+    pub(super) fn load(data_dir: &Path) -> Self {
+        Self {
+            outgoing: HashMap::default(),
+            arrivals: arrivals::Arrivals::load(data_dir),
+            stand_ins: HashSet::default(),
+        }
+    }
 }
 
 /// A move from here that an app runs.
@@ -45,8 +59,15 @@ struct Outgoing {
     thread_id: ThreadId,
     /// The app that runs it, while it's connected.
     client: Option<ClientId>,
-    /// The request that packs it, answered once its agent has paused.
+    /// The request that packs it, until it's answered.
     packing: Option<(ClientId, u64)>,
+    /// Its agent has paused, or it has none, and it's packed.
+    is_paused: bool,
+    /// What the other machine needs to know: its names and the commits it has.
+    from: MovedMachine,
+    have: Vec<String>,
+    /// The folder as it was packed, to tell what changed since.
+    packed: Option<packing::PackedFolder>,
 }
 
 impl Server {
@@ -56,17 +77,70 @@ impl Server {
             return self.respond(client, id, Err(anyhow!("only the app moves threads")));
         }
         let result = match request {
-            MoveRequest::Check { thread_id } => self.check_move(thread_id).map(MoveResponse::Check),
+            MoveRequest::Check { thread_id } => return self.check_move(client, id, thread_id),
             MoveRequest::Pack {
                 id: move_id,
                 thread_id,
-                from: _,
+                from,
                 to,
+                have,
             } => {
-                if let Err(error) = self.start_move(client, id, move_id, thread_id, to) {
+                let outgoing = Outgoing {
+                    thread_id,
+                    client: Some(client),
+                    packing: Some((client, id)),
+                    is_paused: false,
+                    from,
+                    have,
+                    packed: None,
+                };
+                if let Err(error) = self.start_move(move_id, outgoing, to) {
                     self.respond(client, id, Err(error));
                 }
                 return;
+            }
+            MoveRequest::ReadPart {
+                id: move_id,
+                file,
+                offset,
+                length,
+            } => return self.read_part(client, id, &move_id, file, offset, length),
+            MoveRequest::Prepare {
+                project_id,
+                commits,
+            } => return self.prepare_for_move(client, id, project_id, commits),
+            MoveRequest::Receive {
+                id: move_id,
+                project_id,
+                agent_id,
+                account,
+                same_login,
+                files,
+            } => self
+                .receive_thread(
+                    client,
+                    move_id,
+                    files,
+                    arrivals::Asked {
+                        project_id,
+                        agent_id,
+                        account,
+                        same_login,
+                    },
+                )
+                .map(|()| MoveResponse::Done),
+            MoveRequest::WritePart {
+                id: move_id,
+                file,
+                offset,
+                data,
+            } => return self.write_part(client, id, move_id, file, offset, data),
+            MoveRequest::Import {
+                id: move_id,
+                changed,
+            } => return self.import_thread(client, id, move_id, changed),
+            MoveRequest::Drop { id: move_id } => {
+                self.drop_arrival(&move_id).map(|()| MoveResponse::Done)
             }
             MoveRequest::Confirm { id: move_id } => return self.confirm_move(client, id, move_id),
             MoveRequest::Finish {
@@ -80,16 +154,6 @@ impl Server {
                 .map(|()| MoveResponse::Done),
         };
         self.respond(client, id, result.map(Response::MoveThread));
-    }
-
-    fn check_move(&self, thread_id: ThreadId) -> Result<MoveCheck> {
-        let thread = self.projects.thread(thread_id).context("no such thread")?;
-        Ok(MoveCheck {
-            refusal: self.move_refusal(thread_id),
-            stays: Vec::new(),
-            stops: self.stops_with(thread_id),
-            continues_at: thread.continues_at,
-        })
     }
 
     /// Why the thread can't move as things are now.
@@ -212,14 +276,8 @@ impl Server {
     }
 
     /// Shuts the thread and pauses its agent, then packs it.
-    fn start_move(
-        &mut self,
-        client: ClientId,
-        request: u64,
-        id: MoveId,
-        thread_id: ThreadId,
-        to: MovedMachine,
-    ) -> Result<()> {
+    fn start_move(&mut self, id: MoveId, outgoing: Outgoing, to: MovedMachine) -> Result<()> {
+        let thread_id = outgoing.thread_id;
         ensure!(id.is_valid(), "that isn't a move's id");
         ensure!(
             to.id != self.machine.id,
@@ -242,14 +300,7 @@ impl Server {
             Some(thread) => thread.pause(),
             None => false,
         };
-        self.moves.outgoing.insert(
-            id.clone(),
-            Outgoing {
-                thread_id,
-                client: Some(client),
-                packing: Some((client, request)),
-            },
-        );
+        self.moves.outgoing.insert(id.clone(), outgoing);
         self.projects.set_moving_to(
             thread_id,
             Some(ThreadMove {
@@ -265,7 +316,7 @@ impl Server {
                     .moves
                     .outgoing
                     .get(&id)
-                    .is_some_and(|outgoing| outgoing.packing.is_some());
+                    .is_some_and(|outgoing| !outgoing.is_paused);
                 if still_pausing {
                     server.move_failed(&id, "The agent is busy.");
                 }
@@ -280,70 +331,6 @@ impl Server {
     /// The thread's agent paused: everything it sent is in the thread, which is packed now.
     pub(super) fn move_paused(&mut self, thread_id: ThreadId) {
         self.pack_thread(thread_id);
-    }
-
-    fn pack_thread(&mut self, thread_id: ThreadId) {
-        let Some(outgoing) = self
-            .moves
-            .outgoing
-            .values_mut()
-            .find(|outgoing| outgoing.thread_id == thread_id)
-        else {
-            return;
-        };
-        let Some((client, id)) = outgoing.packing.take() else {
-            return;
-        };
-        self.respond(client, id, Ok(Response::MoveThread(MoveResponse::Packed)));
-    }
-
-    /// The app asks the other machine to take the thread next. The state is on disk before the
-    /// app hears: a server that came back without it would open the thread again, beside the
-    /// one there.
-    fn confirm_move(&mut self, client: ClientId, request: u64, id: MoveId) {
-        let result = (|| {
-            let outgoing = self
-                .moves
-                .outgoing
-                .get_mut(&id)
-                .context("there's no such move")?;
-            ensure!(outgoing.packing.is_none(), "the thread is still packed");
-            let thread_id = outgoing.thread_id;
-            let state = self
-                .projects
-                .thread(thread_id)
-                .and_then(|thread| thread.moving_to.as_ref())
-                .filter(|moving| moving.id == id)
-                .map(|moving| &moving.state);
-            ensure!(
-                matches!(state, Some(MoveState::Sending)),
-                "the thread isn't being sent"
-            );
-            outgoing.client = Some(client);
-            Ok(thread_id)
-        })();
-        let thread_id = match result {
-            Ok(thread_id) => thread_id,
-            Err(error) => return self.respond(client, request, Err(error)),
-        };
-        let changed = Vec::new();
-        self.projects.set_move_state(
-            thread_id,
-            MoveState::Confirming {
-                changed: changed.clone(),
-            },
-        );
-        let saved = self.projects.flush_saves_later();
-        let saved = async move { tokio::task::spawn_blocking(saved).await.unwrap_or(false) };
-        self.spawn_then(saved, move |server, saved| {
-            let result = if saved {
-                Ok(Response::MoveThread(MoveResponse::Confirmed { changed }))
-            } else {
-                server.move_failed(&id, "Its state couldn't be written to disk.");
-                Err(anyhow!("the thread's state couldn't be written to disk"))
-            };
-            server.respond(client, request, result);
-        });
     }
 
     /// The thread is on the other machine: this one is the copy that stays, and what ran in it
@@ -362,6 +349,7 @@ impl Server {
         }
         self.projects
             .set_move_state(thread_id, MoveState::Moved { thread_id: there });
+        self.artifacts.lists_changed();
         self.projects.set_continues_at(thread_id, None);
         self.moves.outgoing.remove(id);
         self.follow_ups.remove(&thread_id);
@@ -398,10 +386,9 @@ impl Server {
             .and_then(|outgoing| outgoing.client);
         let failed = match (state, why) {
             (MoveState::Sending, Release::Cancelled) => None,
-            (MoveState::Sending | MoveState::Confirming { .. }, Release::Refused(reason)) => {
-                Some(reason)
-            }
-            (MoveState::Confirming { .. }, Release::Cancelled) => {
+            (MoveState::Sending, Release::Failed(reason))
+            | (MoveState::Confirming { .. }, Release::Refused(reason)) => Some(reason),
+            (MoveState::Confirming { .. }, Release::Cancelled | Release::Failed(_)) => {
                 bail!("the other machine was asked to take the thread already")
             }
             (MoveState::Confirming { .. }, Release::KeptHere) => {
@@ -413,10 +400,14 @@ impl Server {
             }
             (MoveState::Moved { .. }, Release::GoesOnHere) => {
                 self.take_queue_back(thread_id);
+                self.artifacts.lists_changed();
                 None
             }
             // One that crossed with the failure it answers.
-            (MoveState::Failed { .. }, Release::Cancelled | Release::Refused(_)) => return Ok(()),
+            (
+                MoveState::Failed { .. },
+                Release::Cancelled | Release::Failed(_) | Release::Refused(_),
+            ) => return Ok(()),
             (MoveState::Failed { .. }, Release::Dismissed) => None,
             (state, why) => bail!("the move is {state:?}, so it can't be ended as {why:?}"),
         };
@@ -442,9 +433,17 @@ impl Server {
 
     /// The thread takes messages again, and its agent goes on from where it was paused.
     fn let_go_on(&mut self, thread_id: ThreadId, failed: Option<String>) {
-        self.moves
+        let ended: Vec<MoveId> = self
+            .moves
             .outgoing
-            .retain(|_, outgoing| outgoing.thread_id != thread_id);
+            .iter()
+            .filter(|(_, outgoing)| outgoing.thread_id == thread_id)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in ended {
+            self.moves.outgoing.remove(&id);
+            self.forget_packed(&id);
+        }
         match failed {
             Some(reason) => self
                 .projects
@@ -572,6 +571,7 @@ impl Server {
                 lost.push((id.clone(), outgoing.thread_id));
             }
         }
+        self.sender_gone(client);
         for (id, thread_id) in lost {
             if self.is_being_sent(thread_id) {
                 self.move_failed(&id, "The connection was lost.");
@@ -630,6 +630,8 @@ impl Server {
     /// What was being sent when the server stopped goes on here. A thread the other machine was
     /// asked to take stays shut.
     pub(super) fn recover_moves(&mut self) {
+        moves::forget_outgoing(&self.data_dir).log_err();
+        self.recover_arrivals();
         let sending: Vec<ThreadId> = self
             .projects
             .threads()
@@ -649,8 +651,21 @@ impl Server {
 
     /// Queues a message without its agent there to take it (tests).
     #[cfg(test)]
-    pub(crate) fn queue_for_test(&mut self, thread_id: ThreadId, text: &str) {
-        self.queues.push_for_test(thread_id, text);
+    pub(crate) fn queue_for_test(&mut self, thread_id: ThreadId, prompt: Vec<PromptPart>) {
+        self.queues.push_for_test(thread_id, prompt);
+    }
+
+    /// Has its agent take them after all (tests).
+    #[cfg(test)]
+    pub(crate) fn let_queue_go_for_test(&mut self, thread_id: ThreadId) {
+        self.queues.let_go_for_test(thread_id);
+    }
+
+    /// Has the thread wait for its account's limit to reset (tests).
+    #[cfg(test)]
+    pub(crate) fn continues_for_test(&mut self, thread_id: ThreadId, at: std::time::SystemTime) {
+        self.projects.set_continues_at(thread_id, Some(at));
+        self.wait_until(thread_id, at);
     }
 
     /// The clients connected (tests).

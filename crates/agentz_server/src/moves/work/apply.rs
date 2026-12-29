@@ -382,6 +382,10 @@ pub(crate) async fn undo(undo: &WorkUndo) -> Result<()> {
             for prefix in &made.refs {
                 delete_refs(&undo.repo, prefix).await?;
             }
+            // The project's folder of worktrees, if this was its only one.
+            if let Some(parent) = made.path.parent() {
+                std::fs::remove_dir(parent).ok();
+            }
         }
     }
     forgotten

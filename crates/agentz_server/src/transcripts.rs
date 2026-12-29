@@ -25,6 +25,16 @@ pub(crate) fn save(
     thread_id: ThreadId,
     transcript: TranscriptRef<'_>,
 ) -> Result<()> {
+    write(data_dir, thread_id, &transcript)
+}
+
+/// Writes a transcript now, a [`Transcript`] or one borrowed from its thread: for a thread the
+/// saver doesn't have yet.
+pub(crate) fn write(
+    data_dir: &Path,
+    thread_id: ThreadId,
+    transcript: &impl serde::Serialize,
+) -> Result<()> {
     let path = path(data_dir, thread_id);
     if let Some(directory) = path.parent() {
         std::fs::create_dir_all(directory)
@@ -35,7 +45,7 @@ pub(crate) fn save(
         // Encoded into the file as it goes rather than whole in memory first, for the same
         // reason as `TranscriptRef`.
         let mut writer = std::io::BufWriter::new(file);
-        serde_json::to_writer(&mut writer, &transcript)?;
+        serde_json::to_writer(&mut writer, transcript)?;
         writer.flush()
     })
 }

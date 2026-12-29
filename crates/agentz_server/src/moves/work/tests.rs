@@ -7,6 +7,7 @@ use agentz_protocol::diff::{DiffScope, DiffStatus};
 use agentz_protocol::thread_move::{BranchTaken, MoveId, MoveNote};
 use projects::{ThreadId, WorkspaceKind};
 
+use super::apply::Applied;
 use super::*;
 use crate::checkpoints::Checkpoints;
 use crate::workspaces;

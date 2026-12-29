@@ -1,6 +1,6 @@
 //! Threads moving to and from other machines ([`crate::ThreadMove`]).
 
-use crate::{MoveId, MoveState, ProjectStore, Thread, ThreadId, ThreadMove};
+use crate::{LeftFolder, MoveId, MoveState, ProjectStore, Thread, ThreadId, ThreadMove};
 
 impl ProjectStore {
     /// The thread a move takes away, or took.
@@ -11,6 +11,36 @@ impl ProjectStore {
                 .as_ref()
                 .is_some_and(|moving| moving.id == *id)
         })
+    }
+
+    /// The id of a thread about to come from another machine, which nothing else gets.
+    pub fn reserve_thread_id(&mut self) -> ThreadId {
+        ThreadId(self.allocate_id())
+    }
+
+    /// Gives `id` to no other thread: what an import that was cut short made is named by it.
+    pub fn skip_thread_id(&mut self, id: ThreadId) {
+        self.next_id = self.next_id.max(id.0 + 1);
+    }
+
+    /// Adds a thread that came from another machine, whole.
+    pub fn add_moved_thread(&mut self, thread: Thread) {
+        self.skip_thread_id(thread.id);
+        self.threads.push(thread);
+        self.changed();
+    }
+
+    /// Notes what was sent of the folder of a thread that moves.
+    pub fn set_left_folder(&mut self, id: ThreadId, left: Option<LeftFolder>) {
+        if let Some(moving) = self
+            .threads
+            .iter_mut()
+            .find(|thread| thread.id == id)
+            .and_then(|thread| thread.moving_to.as_mut())
+        {
+            moving.left = left;
+            self.changed();
+        }
     }
 
     pub fn set_moving_to(&mut self, id: ThreadId, moving_to: Option<ThreadMove>) {

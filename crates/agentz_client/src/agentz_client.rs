@@ -26,6 +26,7 @@ pub mod ssh;
 pub mod tailscale;
 #[cfg(all(test, unix))]
 mod test_programs;
+pub mod thread_move;
 #[cfg(target_family = "wasm")]
 pub mod web;
 pub mod web_address;

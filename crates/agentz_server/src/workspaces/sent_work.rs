@@ -8,7 +8,6 @@ use agentz_protocol::workspace::PastureSupport;
 use anyhow::{Context as _, Result};
 use projects::WorkspaceKind;
 use serde::{Deserialize, Serialize};
-use util::ResultExt as _;
 
 use super::checkout_workers::worktree_add;
 use super::losses::forget_paused_operations;
@@ -226,9 +225,15 @@ pub(crate) async fn unmake(
     if kind == WorkspaceKind::Pasture {
         return Ok(());
     }
+    // git keeps one locked while it makes it, and a git that was killed left it so.
+    git(
+        repo,
+        &["worktree", "unlock", "--", &path.to_string_lossy()],
+        &[],
+    )
+    .await
+    .ok();
     super::forget_worktree(repo, path).await;
-    // Its folder is gone, so nothing else names it.
-    git(repo, &["worktree", "prune"], &[]).await.log_err();
     if !has_branch(repo, &branch.name).await {
         return Ok(());
     }
