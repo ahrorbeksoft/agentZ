@@ -61,11 +61,51 @@ impl AgentView {
         }));
     }
 
+    /// The thread, or the draft it was before its server removed it.
+    fn thread_record<'a>(&'a self, cx: &'a App) -> Option<&'a Thread> {
+        self.store
+            .read(cx)
+            .thread(self.thread_id)
+            .or(self.draft_record.as_ref())
+    }
+
+    /// Keeps the thread as it is while it's a draft, for [`Self::rescue_draft`].
+    pub(super) fn note_draft_record(&mut self, cx: &App) {
+        if let Some(thread) = self.store.read(cx).thread(self.thread_id) {
+            self.draft_record = thread.is_draft.then(|| thread.clone());
+        }
+    }
+
+    /// Whether the view has a draft's text its server doesn't, so it outlives the thread.
+    pub(crate) fn outlives_thread(&self, cx: &App) -> bool {
+        self.draft_record.is_some() && self.has_unkept_text(cx)
+    }
+
+    /// The thread is gone from its server. A draft with text only this view has, as one typed in
+    /// while the machine was away for longer than it keeps empty drafts, is made again there
+    /// with it. Whether the view stays, for that.
+    pub(crate) fn rescue_draft(&mut self, cx: &mut Context<Self>) -> bool {
+        // Offline, only the user can have deleted it.
+        if !self.client.read(cx).is_online() || !self.outlives_thread(cx) {
+            return false;
+        }
+        // Once: if it can't be made, the text stays here, with why.
+        if self.replacing.is_none()
+            && !std::mem::replace(&mut self.was_rescued, true)
+            && let Some(project) = self.current_project(cx)
+            && let Some(agent_id) = self.agent_id.clone()
+        {
+            let workspace = self.current_workspace_choice(cx);
+            let account = self.current_account_choice(cx);
+            self.replace_new_thread(project, agent_id, workspace, account, cx);
+        }
+        true
+    }
+
     /// Where the thread works now, as a choice for a thread made in its place. A Workspaces
     /// thread's checkout is the folder it was started in.
     pub(super) fn current_workspace_choice(&self, cx: &App) -> WorkspaceChoice {
-        let store = self.store.read(cx);
-        let Some(thread) = store.thread(self.thread_id) else {
+        let Some(thread) = self.thread_record(cx) else {
             return WorkspaceChoice::Checkout;
         };
         if let Some(plan) = &thread.planned_workspace {
@@ -85,17 +125,13 @@ impl AgentView {
     }
 
     pub(super) fn in_workspaces(&self, cx: &App) -> bool {
-        self.store
-            .read(cx)
-            .thread(self.thread_id)
-            .is_some_and(Thread::in_workspaces)
+        self.thread_record(cx).is_some_and(Thread::in_workspaces)
     }
 
     pub(super) fn current_project(&self, cx: &App) -> Option<ProjectKey> {
-        let store = self.store.read(cx);
         Some(ProjectKey {
-            machine: store.machine(),
-            project: store.thread(self.thread_id)?.project_id,
+            machine: self.store.read(cx).machine(),
+            project: self.thread_record(cx)?.project_id,
         })
     }
 
@@ -296,10 +332,8 @@ impl AgentView {
     /// The thread's account, for a thread made in its place on this machine; the account for
     /// new threads once it's no longer listed, or paused.
     fn current_account_choice(&self, cx: &App) -> AccountChoice {
-        let (Some(agent_id), Some(thread)) = (
-            self.agent_id.as_ref(),
-            self.store.read(cx).thread(self.thread_id),
-        ) else {
+        let (Some(agent_id), Some(thread)) = (self.agent_id.as_ref(), self.thread_record(cx))
+        else {
             return AccountChoice::Default;
         };
         let accounts = self.client.read(cx).accounts(agent_id);
@@ -375,9 +409,7 @@ impl AgentView {
             return;
         };
         let starting_folder = self
-            .store
-            .read(cx)
-            .thread(self.thread_id)
+            .thread_record(cx)
             .filter(|thread| thread.in_workspaces())
             .and_then(|thread| thread.starting_folder().cloned());
         let pending_account = match account {

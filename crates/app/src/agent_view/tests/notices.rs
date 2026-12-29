@@ -238,22 +238,49 @@ fn a_summary_taller_than_the_view_closes_from_its_end(cx: &mut TestAppContext) {
     let mut compaction = Compaction::new(acp::CompactionId::new("compaction-tall"));
     compaction.status = acp::CompactionStatus::Completed;
     compaction.summary = "- Kept a part of the plan.\n".repeat(60);
-    let entries = vec![
+    let mut entries = vec![
         Entry::UserMessage("/compact".into()),
         Entry::Compaction(compaction),
     ];
+    for index in 0..20 {
+        entries.push(Entry::UserMessage(format!("Fix part {index}")));
+        entries.push(Entry::AgentMessage(format!("Fixed part {index}.")));
+    }
     thread.update(cx, |thread, cx| thread.set_entries_for_test(entries, cx));
     cx.simulate_resize(gpui::size(px(1200.), px(500.)));
     cx.run_until_parked();
+    // The conversation opens at its end.
+    view.update(cx, |view, cx| {
+        view.list_state.scroll_to(gpui::ListOffset {
+            item_ix: 0,
+            offset_in_item: px(0.),
+        });
+        cx.notify();
+    });
+    cx.run_until_parked();
     click_on("compaction-line-1", cx);
     cx.run_until_parked();
+    let height = cx
+        .debug_bounds("compaction-1")
+        .expect("the compaction")
+        .size
+        .height;
     view.update(cx, |view, cx| {
-        view.list_state.scroll_to_end();
+        view.list_state.scroll_to(gpui::ListOffset {
+            item_ix: view.entry_row(1),
+            offset_in_item: height - px(200.),
+        });
         cx.notify();
     });
     cx.run_until_parked();
     click_on("compaction-show-less-1", cx);
     assert!(cx.debug_bounds("compaction-card-1").is_none());
+    // Its line stays in view, not what comes after it.
+    let line = cx.debug_bounds("compaction-line-1").expect("the line");
+    let conversation = cx
+        .debug_bounds("agent-conversation")
+        .expect("the conversation");
+    assert!(conversation.contains(&line.center()), "{line:?}");
 }
 
 /// An archived thread takes no messages, so there's nothing to start.

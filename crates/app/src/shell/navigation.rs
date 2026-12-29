@@ -4,7 +4,7 @@
 //! and ⌃Tab), the keys shown while ⌘ is held, and Escape clearing the selected cards.
 
 use agentz_protocol::agents::AgentId;
-use gpui::{App, Context, Focusable as _, ModifiersChangedEvent, Subscription, Window};
+use gpui::{App, Context, Focusable as _, ModifiersChangedEvent, Subscription, Task, Window};
 use ui::prelude::*;
 use util::ResultExt as _;
 
@@ -301,7 +301,8 @@ impl Shell {
 
     /// Puts `new`, the draft `old` made again, where that is, with `draft` in its composer: in
     /// the main area, in its tab of the panel, or kept hidden where the user went elsewhere
-    /// meanwhile, who isn't brought back. False where `new` has no view: `old` stays then.
+    /// meanwhile, who isn't brought back. Gives whether its machine has the text in the end;
+    /// `None` where `new` has no view: `old` stays then.
     fn replace_draft(
         &mut self,
         old: ThreadKey,
@@ -309,14 +310,15 @@ impl Shell {
         draft: ComposerDraft,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> bool {
+    ) -> Option<Task<bool>> {
         if !self.view_in_main(new, window, cx) {
-            return false;
+            return None;
         }
-        // First, so the text is in the view, and saved, before anything can close it.
-        if let Some(view) = self.agent_view(new) {
-            view.update(cx, |view, cx| view.set_composer_draft(draft, cx));
-        }
+        // First, so the text is in the view, and on its way, before anything can close it.
+        let saved = match self.agent_view(new) {
+            Some(view) => view.update(cx, |view, cx| view.take_over_draft(draft, cx)),
+            None => Task::ready(true),
+        };
         let (old_tab, new_tab) = (PanelTab::thread(old), PanelTab::thread(new));
         let had_keys = self.panel_focus.contains_focused(window, cx)
             && self
@@ -341,7 +343,7 @@ impl Shell {
             self.open_thread(new, window, cx);
         }
         self.sync_panel(cx);
-        true
+        Some(saved)
     }
 
     /// Hides the terminal threads kept open but not shown, so their terminals stop streaming
@@ -499,9 +501,11 @@ impl Shell {
                     this.open_settings_place(key.machine, place, window, cx)
                 }
                 AgentViewEvent::Replaced { thread, draft } => {
-                    if !this.replace_draft(key, *thread, draft.clone(), window, cx) {
-                        view.update(cx, |view, cx| view.keep_unreplaced(cx));
-                    }
+                    let saved = this.replace_draft(key, *thread, draft.clone(), window, cx);
+                    view.update(cx, |view, cx| match saved {
+                        Some(saved) => view.delete_once_saved(saved, thread.machine, cx),
+                        None => view.keep_unreplaced(cx),
+                    });
                 }
             },
         );

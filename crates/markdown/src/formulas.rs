@@ -7,8 +7,14 @@ use std::ops::Range;
 
 /// What can stand in for a `$` that isn't a formula's in the copy that's parsed: the first the
 /// text doesn't have. Punctuation, as `$` is, so the bold marks beside it are read alike, that
-/// means nothing to the parser.
-const STAND_INS: [u8; 6] = *b"%@;?,^";
+/// means nothing to the parser. The last is for a text that has all the others: no text has it,
+/// but a link's address can't hold it.
+const STAND_INS: [u8; 7] = *b"%@;?,^\x01";
+
+/// What Markdown reads as one of [`STAND_INS`] where the text doesn't have it.
+const STAND_IN_ENTITIES: [&str; 7] = [
+    "&#", "&percnt;", "&commat;", "&semi;", "&quest;", "&comma;", "&Hat;",
+];
 
 /// What's parsed in place of a text with formulas. Byte for byte as long as the text, so every
 /// range in it fits the text too.
@@ -59,7 +65,11 @@ pub(crate) fn copy_for_parsing(text: &str) -> Option<ParsedCopy> {
         for byte in bytes {
             used[usize::from(*byte)] = true;
         }
-        // One that has them all is read as it is, its formulas as typed.
+        if STAND_IN_ENTITIES.iter().any(|entity| text.contains(entity)) {
+            for byte in STAND_INS.iter().filter(|byte| byte.is_ascii_punctuation()) {
+                used[usize::from(*byte)] = true;
+            }
+        }
         stand_in = STAND_INS
             .into_iter()
             .find(|byte| !used[usize::from(*byte)])?;
@@ -190,11 +200,15 @@ fn find_formulas(text: &str) -> Vec<Formula> {
     let mut formulas = Vec::new();
     let mut index = 0;
     while index < bytes.len() {
-        if (index == 0 || bytes[index - 1] == b'\n')
-            && let Some(end) = fenced_block_end(bytes, index)
-        {
-            index = end;
-            continue;
+        if index == 0 || bytes[index - 1] == b'\n' {
+            if is_link_definition(line_at(bytes, index)) {
+                index += line_at(bytes, index).len() + 1;
+                continue;
+            }
+            if let Some(end) = fenced_block_end(bytes, index) {
+                index = end;
+                continue;
+            }
         }
         if let Some(end) = passed_over(bytes, index) {
             index = end;
@@ -237,15 +251,26 @@ fn signed_formula(text: &str, start: usize) -> Option<Formula> {
     if before.is_some_and(char::is_alphanumeric) || (is_single && after.is_whitespace()) {
         return None;
     }
-    let is_in_table = is_table_row(line_at(bytes, start));
+    let line = line_at(bytes, start);
+    let is_in_table = is_table_row(line);
+    // `$$` with its line to itself goes on over lines that would start a list or a heading.
+    // Within words it doesn't: "Cafe: $$" in one item and "Bar: $$" in the next are prices.
+    let line_start = line_start(bytes, start);
+    let has_its_line = !is_single
+        && is_line_head(&bytes[line_start..start])
+        && line[content_start - line_start..]
+            .iter()
+            .all(u8::is_ascii_whitespace);
     let mut index = content_start;
     while index < bytes.len() {
+        if bytes[index] == b'\n' && ends_formula(bytes, index + 1, !has_its_line) {
+            return None;
+        }
         if let Some(end) = passed_over(bytes, index) {
             index = end;
             continue;
         }
         match bytes[index] {
-            b'\n' if ends_formula(bytes, index + 1, is_single) => return None,
             b'|' if is_in_table => return None,
             b'\\' if bytes.get(index + 1).is_some_and(u8::is_ascii_punctuation) => index += 2,
             b'$' => {
@@ -411,20 +436,26 @@ fn is_line_head(before: &[u8]) -> bool {
 /// Whether a formula can't go on over the line that starts here: a paragraph's end for any, and
 /// for one within a sentence also what starts something else.
 fn ends_formula(bytes: &[u8], line_start: usize, is_in_sentence: bool) -> bool {
-    if is_blank_line(bytes, line_start) {
+    let line = line_at(bytes, line_start).trim_ascii_start();
+    if is_blank_line(bytes, line_start) || line.starts_with(b"```") || line.starts_with(b"~~~") {
         return true;
     }
     if !is_in_sentence {
         return false;
     }
-    let line = line_at(bytes, line_start).trim_ascii_start();
     let digits = line.iter().take_while(|byte| byte.is_ascii_digit()).count();
     match line.first() {
         Some(b'#' | b'|' | b'>') => true,
         Some(b'-' | b'*' | b'+') => line.get(1).is_none_or(u8::is_ascii_whitespace),
         Some(b'0'..=b'9') => matches!(line.get(digits), Some(b'.' | b')')),
-        _ => line.starts_with(b"```") || line.starts_with(b"~~~"),
+        _ => is_link_definition(line),
     }
+}
+
+/// Whether the line says where a link leads (`[id]: address`), where a sign is the address's.
+fn is_link_definition(line: &[u8]) -> bool {
+    let line = line.trim_ascii_start();
+    line.first() == Some(&b'[') && line.windows(2).any(|pair| pair == b"]:")
 }
 
 fn is_blank_line(bytes: &[u8], line_start: usize) -> bool {

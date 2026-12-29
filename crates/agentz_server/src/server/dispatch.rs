@@ -390,6 +390,8 @@ impl Server {
                 self.send(client, ServerMessage::Response { id, result });
             }
             Input::Disconnected(client) => {
+                // Before its copies are kept, which takes them from what it had open.
+                self.keep_dropped_drafts(client);
                 self.keep_copies(client);
                 self.clients.remove(&client);
                 self.network.client_gone(client);

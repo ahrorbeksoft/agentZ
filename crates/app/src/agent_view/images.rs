@@ -629,7 +629,7 @@ impl AgentView {
             Ok(id) => {
                 remember_marked_image(self.attachment_image(id.clone(), cx), marked, cx);
                 self.set_mention(chip, Mention::Image(id), cx);
-                self.note_uploads_changed(cx);
+                self.note_arrivals(cx);
                 if self.send_after_uploads && self.uploads.is_empty() {
                     self.send_after_uploads = false;
                     self.send_message(cx);

@@ -87,7 +87,11 @@ impl Shell {
             let Some(open_thread) = self.panel_views.remove(&key) else {
                 continue;
             };
-            if self.thread(key, cx).is_none() {
+            let outlives_thread = matches!(
+                &open_thread.view,
+                ThreadView::Agent(view) if view.read(cx).outlives_thread(cx)
+            );
+            if self.thread(key, cx).is_none() && !outlives_thread {
                 continue;
             }
             self.open_threads.insert(key, open_thread);

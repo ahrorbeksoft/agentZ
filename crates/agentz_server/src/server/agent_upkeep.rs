@@ -9,13 +9,18 @@ use collections::HashSet;
 use projects::ThreadId;
 use util::ResultExt as _;
 
-use super::Server;
+use super::{ClientId, Server};
 
 /// How long a draft with nothing typed may go unwatched, once the user leaves it, before it's
 /// removed: long enough for a view to be rebuilt.
 const LEAVE_GRACE: Duration = Duration::from_secs(3);
 /// The same, for one just made or found at start: the client opening it may be far away.
 pub(super) const OPEN_GRACE: Duration = Duration::from_secs(60);
+/// The same, for one its client had open as its connection ended: a computer asleep or a
+/// network gone rather than the user leaving, and what they type in it meanwhile is only there.
+/// Quitting looks the same, and its agent runs meanwhile, so not for long: an app that comes
+/// back later makes such a draft again itself.
+const DROPPED_GRACE: Duration = Duration::from_secs(10 * 60);
 /// How long a thread's agent keeps running with nothing to do and no client watching it
 /// (t3code's idle timeout). An archived thread's stops after [`LEAVE_GRACE`], which lets a view
 /// be rebuilt.
@@ -24,6 +29,30 @@ const AGENT_IDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const TRANSCRIPT_SAVE_DELAY: Duration = Duration::from_secs(2);
 
 impl Server {
+    /// Gives the empty drafts `client` had open time for it to come back. [`Self::sweep_drafts`]
+    /// drops the threads here that aren't left empty.
+    pub(super) fn keep_dropped_drafts(&mut self, client: ClientId) {
+        let Some(client) = self.clients.get(&client) else {
+            return;
+        };
+        let due = Instant::now() + DROPPED_GRACE;
+        for connection in client.threads.keys() {
+            if let ConnectionId::Thread(thread_id) = connection
+                && !client.unwatched.contains(connection)
+            {
+                self.draft_due.insert(*thread_id, due);
+            }
+        }
+    }
+
+    /// A draft made to take another's place is opened only once its attachments are copied to
+    /// it, so each one kept gives it that time again.
+    pub(super) fn attachment_kept_for_draft(&mut self, thread_id: ThreadId) {
+        if let Some(due) = self.draft_due.get_mut(&thread_id) {
+            *due = (*due).max(Instant::now() + OPEN_GRACE);
+        }
+    }
+
     /// A thread the user starts is a draft until its first message, and is removed once they
     /// leave it with nothing typed, as t3code drops an empty draft: when no client has had it
     /// open for a moment. Typed text keeps it, as a draft in the sidebar.

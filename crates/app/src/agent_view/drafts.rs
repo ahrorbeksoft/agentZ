@@ -129,11 +129,94 @@ impl AgentView {
         }
         self.restore_prompt(&draft.prompt, cx);
         self.restore_marks(&draft.marks, cx);
-        // At once: the thread it was typed in is deleted next.
-        self.save_unsent_text_now(cx);
-        if draft.send {
+    }
+
+    /// [`Self::set_composer_draft`] for the thread made in another's place, which saves the text
+    /// at once, and sends it if Send was pressed meanwhile. Whether the machine has it in the
+    /// end: the thread it was typed in is deleted next.
+    pub(crate) fn take_over_draft(
+        &mut self,
+        draft: ComposerDraft,
+        cx: &mut Context<Self>,
+    ) -> Task<bool> {
+        let send = draft.send;
+        self.set_composer_draft(draft, cx);
+        let saved = self.save_typed(cx);
+        if send {
             self.send_message(cx);
         }
+        saved
+    }
+
+    /// The composer's message and its images' marks, to put back later.
+    pub(super) fn held_draft(&self, cx: &App) -> ComposerDraft {
+        let marks = self
+            .composer
+            .read(cx)
+            .chips()
+            .iter()
+            .filter_map(|chip| {
+                let marked = self.marked_chips.get(&chip.id)?;
+                Some((marked.original.clone(), marked.marks.clone()))
+            })
+            .collect();
+        ComposerDraft {
+            prompt: self.composer_prompt(cx),
+            marks,
+            ..ComposerDraft::default()
+        }
+    }
+
+    /// Puts back what [`Self::held_draft`] gave.
+    pub(super) fn restore_draft(&mut self, draft: &ComposerDraft, cx: &mut Context<Self>) {
+        self.restore_prompt(&draft.prompt, cx);
+        self.restore_marks(&draft.marks, cx);
+    }
+
+    /// Puts a message that couldn't go back in the composer, before what was typed since.
+    pub(super) fn put_back_before(&mut self, draft: ComposerDraft, cx: &mut Context<Self>) {
+        // The composer holds a sent message being edited.
+        if let Some(behind) = self.draft_behind_edit() {
+            let mut prompt = draft.prompt;
+            if !behind.prompt.is_empty() {
+                prompt.push(PromptPart::Text("\n\n".into()));
+                prompt.append(&mut behind.prompt);
+            }
+            behind.prompt = prompt;
+            behind.marks.extend(draft.marks);
+            return;
+        }
+        if !self.has_typed(cx) {
+            self.restore_draft(&draft, cx);
+            return;
+        }
+        // Part by part, last first, rather than the whole message set again: attachments
+        // on their way to the composer keep their chips.
+        let mut parts = draft.prompt;
+        parts.push(PromptPart::Text("\n\n".into()));
+        for index in (0..parts.len()).rev() {
+            if let PromptPart::Text(text) = &parts[index] {
+                // A chip brings the space after it.
+                let follows_chip = index > 0 && !matches!(parts[index - 1], PromptPart::Text(_));
+                let text = if follows_chip {
+                    text.strip_prefix(' ').unwrap_or(text)
+                } else {
+                    text
+                };
+                self.composer
+                    .update(cx, |composer, cx| composer.replace_text(0..0, text, cx));
+            } else if let Some((label, icon, preview, mention)) =
+                self.mention_chip(&parts[index], cx)
+            {
+                self.insert_mention(Some(0..0), &label, icon, preview, mention, cx);
+            }
+        }
+        // The cursor goes back to where it's typed.
+        self.composer.update(cx, |composer, cx| {
+            let end = composer.text().len();
+            composer.replace_text(end..end, "", cx)
+        });
+        self.restore_marks(&draft.marks, cx);
     }
 
     fn restore_marks(&mut self, marks: &[(AttachmentId, Vec<Mark>)], cx: &mut Context<Self>) {
@@ -211,8 +294,13 @@ impl AgentView {
     /// Saves what's typed, and counts it as unsaved again if that fails, as when the machine
     /// drops with it on its way: it's saved once the machine is back.
     pub(crate) fn save_unsent_text_now(&mut self, cx: &mut Context<Self>) {
+        self.save_typed(cx).detach();
+    }
+
+    /// [`Self::save_unsent_text_now`], giving whether the machine has the text in the end.
+    fn save_typed(&mut self, cx: &mut Context<Self>) -> Task<bool> {
         let Some((before, draft)) = self.take_unsaved_text(cx) else {
-            return;
+            return Task::ready(!self.has_unsaved_text(cx));
         };
         let saved = self.store.read(cx).save_unsent_text(
             self.thread_id,
@@ -220,19 +308,25 @@ impl AgentView {
             draft.mentions.clone(),
             cx,
         );
+        self.saves_in_flight += 1;
         cx.spawn(async move |this, cx| {
-            let Err(error) = saved.await else {
-                return;
+            let is_saved = match saved.await {
+                Ok(()) => true,
+                Err(error) => {
+                    log::error!("couldn't save what's typed: {error:#}");
+                    false
+                }
             };
-            log::error!("couldn't save what's typed: {error:#}");
             this.update(cx, |this, _| {
-                if this.saved_unsent == draft {
+                // None are counted once the text was forgotten.
+                this.saves_in_flight = this.saves_in_flight.saturating_sub(1);
+                if !is_saved && this.saved_unsent == draft {
                     this.saved_unsent = before;
                 }
             })
             .ok();
+            is_saved
         })
-        .detach();
     }
 
     /// Saves what's typed as the view closes, with no one left to try again.
@@ -269,6 +363,12 @@ impl AgentView {
         self.typed_draft(cx) != self.saved_unsent
     }
 
+    /// Whether the composer holds something the thread's machine isn't known to have: unsaved, or
+    /// its save not answered yet.
+    pub(super) fn has_unkept_text(&self, cx: &App) -> bool {
+        self.has_unsaved_text(cx) || self.saves_in_flight > 0 && self.has_typed(cx)
+    }
+
     /// Follows the machine's connection: what couldn't be saved while it was gone is saved once
     /// it's back.
     pub(super) fn save_once_back_online(&mut self, cx: &mut Context<Self>) {
@@ -297,7 +397,9 @@ impl AgentView {
         if self.editing.is_some() {
             if was_saved_here {
                 self.saved_unsent = UnsentDraft::default();
-                self.discard_draft_behind_edit();
+                if let Some(behind) = self.draft_behind_edit() {
+                    *behind = ComposerDraft::default();
+                }
             }
             return;
         }
@@ -333,6 +435,7 @@ impl AgentView {
     /// Forgets the composer's text without saving it, for a thread that's going away.
     pub(super) fn forget_unsent_text(&mut self, cx: &App) {
         self._save_unsent_text = Task::ready(());
+        self.saves_in_flight = 0;
         self.saved_unsent = self.typed_draft(cx);
     }
 }

@@ -115,7 +115,7 @@ impl AgentView {
         let has_output = tool_call
             .text
             .iter()
-            .any(|text| !commands::output(text).trim().is_empty())
+            .any(|text| !commands::shown_output(text).trim().is_empty())
             || !later.outputs.is_empty()
             || !later.typed.is_empty();
         let has_terminal = !terminals.is_empty();

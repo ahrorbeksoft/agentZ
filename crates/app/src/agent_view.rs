@@ -639,6 +639,12 @@ pub struct AgentView {
     saved_unsent: UnsentDraft,
     /// The server's copy as last seen, to notice when it's discarded elsewhere.
     observed_unsent_text: Option<String>,
+    /// The saves of it not answered yet.
+    saves_in_flight: usize,
+    /// The thread as its server last had it while it was a draft, to make it again if it's
+    /// removed there with text only this view has (`rescue_draft`), and whether that was tried.
+    draft_record: Option<projects::Thread>,
+    was_rescued: bool,
     /// Whether the machine was connected when last seen, to notice when it's back.
     was_online: bool,
     _save_unsent_text: Task<()>,
@@ -725,6 +731,7 @@ impl AgentView {
                 this.load_subthread_changes(cx);
                 this.sync_delegated_cards(cx);
                 this.follow_discarded_unsent_text(cx);
+                this.note_draft_record(cx);
                 cx.notify();
             }),
             // Whether messages can be sent follows the machine's connection.
@@ -745,7 +752,10 @@ impl AgentView {
             // the mic turns red here even when this composer did not start it.
             cx.observe(
                 &crate::dictation::session::DictationSession::global(cx),
-                |_, _, cx| cx.notify(),
+                |this, _, cx| {
+                    this.note_arrivals(cx);
+                    cx.notify();
+                },
             ),
         ];
         // What's typed is saved as the view closes, when the user leaves the thread.
@@ -766,7 +776,7 @@ impl AgentView {
                     this.command_menu_index = 0;
                     this.command_menu_scroll.reset();
                     this.save_unsent_text(cx);
-                    this.note_uploads_changed(cx);
+                    this.note_arrivals(cx);
                     this.dictation_draft_changed(cx);
                     cx.notify();
                 }
@@ -969,6 +979,9 @@ impl AgentView {
             has_carried_plan: false,
             saved_unsent: UnsentDraft::default(),
             observed_unsent_text: None,
+            saves_in_flight: 0,
+            draft_record: None,
+            was_rescued: false,
             was_online: false,
             _save_unsent_text: Task::ready(()),
             _subscriptions: subscriptions,
@@ -1001,6 +1014,7 @@ impl AgentView {
             this.restore_prompt(&prompt, cx);
         }
         this.was_online = this.client.read(cx).is_online();
+        this.note_draft_record(cx);
         this.observed_unsent_text = unsent.text.clone();
         this.saved_unsent = unsent;
         crate::updates::register_composer(cx.weak_entity(), cx);

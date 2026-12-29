@@ -1,6 +1,6 @@
 //! Making a new thread again in its place, with another agent, account, checkout, machine or
 //! project, or as a terminal. What its composer holds goes along: the message waits for the
-//! images and files still on their way here, then each is copied to the new thread, since this
+//! images, files and dictated words still on their way here, then each attachment is copied to the new thread, since this
 //! one's go with it. This thread is deleted only once the new one shows; whatever fails before
 //! leaves it as it was, saying why.
 
@@ -15,11 +15,12 @@ use agentz_protocol::{Request, Response};
 use anyhow::Context as _;
 use collections::HashMap;
 use futures::channel::oneshot;
-use gpui::{App, AppContext as _, Context, Entity, Task};
+use gpui::{App, AppContext as _, Context, Entity, SharedString, Task};
 use projects::ThreadId;
 use util::ResultExt as _;
 
-use crate::machines::{Machines, ProjectKey, ThreadKey};
+use crate::dictation::session::DictationSession;
+use crate::machines::{MachineId, Machines, ProjectKey, ThreadKey};
 use crate::mention_menu::Mention;
 use crate::project_store::ProjectStore;
 use crate::server_client::ServerClient;
@@ -45,10 +46,11 @@ pub(super) enum MadeAs {
 pub(super) struct Remaking {
     /// The composer goes to the new thread, so an attachment that fails to arrive here stops it.
     brings_composer: bool,
-    /// Told once the composer waits for no attachment.
-    uploads_arrived: Option<oneshot::Sender<()>>,
-    /// Send was pressed meanwhile: the message goes from the new thread.
-    pub(super) send: bool,
+    /// Told once the composer waits for no attachment or dictated words.
+    arrived: Option<oneshot::Sender<()>>,
+    /// The composer's text as Send was pressed meanwhile: the message goes from the new thread,
+    /// unless it was changed since.
+    send: Option<SharedString>,
     /// The new thread is being shown, and this one is deleted right after.
     is_replaced: bool,
 }
@@ -92,7 +94,7 @@ impl AgentView {
             let result = async {
                 // Waited for first: the server removes an empty draft no one opens for a while.
                 while brings_composer
-                    && let Some(arrived) = this.update(cx, |this, cx| this.wait_for_uploads(cx))?
+                    && let Some(arrived) = this.update(cx, |this, cx| this.wait_for_arrivals(cx))?
                 {
                     arrived.await.context("an attachment didn't arrive")?;
                 }
@@ -113,7 +115,9 @@ impl AgentView {
             }
             .await;
             this.update(cx, |this, cx| {
-                let send = std::mem::take(&mut this.remaking).send;
+                let send = std::mem::take(&mut this.remaking)
+                    .send
+                    .is_some_and(|text| text == *this.composer.read(cx).text());
                 this.replacing = None;
                 match result {
                     // Another device sent this thread's first message meanwhile: it stays.
@@ -128,6 +132,10 @@ impl AgentView {
                         this.replace_error = Some(format!("{error:#}").into());
                         if let Some(thread) = made {
                             store.update(cx, |store, cx| store.delete_thread(thread, cx));
+                        }
+                        // It was this draft's to send, which stays either way.
+                        if send && !brings_composer {
+                            this.send_message(cx);
                         }
                     }
                 }
@@ -148,7 +156,8 @@ impl AgentView {
     ) {
         let machine = store.read(cx).machine();
         // A terminal has nowhere to put what's typed, so a draft with something stays one.
-        let keeps_this = matches!(made_as, MadeAs::Terminal) && self.has_typed(cx);
+        let keeps_this =
+            matches!(made_as, MadeAs::Terminal) && (self.has_typed(cx) || self.is_dictating(cx));
         let draft = match made_as {
             MadeAs::Terminal => ComposerDraft::default(),
             MadeAs::Draft {
@@ -157,7 +166,8 @@ impl AgentView {
                 has_plan,
             } => {
                 let mut draft = self.carried_draft(machine, copied, cx);
-                draft.send = send || self.send_after_uploads || self.send_when_connected;
+                draft.send = (send || self.send_after_uploads || self.send_when_connected)
+                    && self.has_typed(cx);
                 // A Workspaces draft keeps its folder, so its repository too.
                 let same_project = self.current_project(cx) == Some(project);
                 // Read before the event, which closes it.
@@ -189,6 +199,9 @@ impl AgentView {
             draft,
         });
         if keeps_this {
+            if send {
+                self.send_message(cx);
+            }
             return;
         }
         // After the event: the new thread shows, with the draft, before this one is deleted.
@@ -205,14 +218,58 @@ impl AgentView {
         cx.notify();
     }
 
-    fn delete_replaced(&mut self, cx: &mut Context<Self>) {
-        if !std::mem::take(&mut self.remaking.is_replaced) {
+    /// The new thread, on `machine`, shows, its text `saved` there or not. This one goes at once
+    /// where the save, sent first on the same connection, arrives first. Otherwise it waits for
+    /// the text to be there, and stays with its own if it never is.
+    pub(crate) fn delete_once_saved(
+        &mut self,
+        saved: Task<bool>,
+        machine: MachineId,
+        cx: &mut Context<Self>,
+    ) {
+        let client = self.client.read(cx);
+        let is_in_order = client.machine() == machine && client.is_online();
+        if is_in_order || !self.remaking.is_replaced {
+            saved.detach();
             return;
         }
+        self.remaking.is_replaced = false;
+        let view = cx.entity();
+        cx.spawn(async move |_, cx| {
+            if saved.await {
+                view.update(cx, |this, cx| this.delete_with_text(cx));
+            } else {
+                log::warn!("kept a draft whose text the thread made in its place couldn't save");
+            }
+        })
+        .detach();
+    }
+
+    fn delete_replaced(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.remaking.is_replaced) {
+            self.delete_with_text(cx);
+        }
+    }
+
+    fn delete_with_text(&mut self, cx: &mut Context<Self>) {
         self.forget_unsent_text(cx);
         let thread_id = self.thread_id;
-        self.store
-            .update(cx, |store, cx| store.delete_thread(thread_id, cx));
+        self.store.update(cx, |store, cx| {
+            // Gone already, for a draft rescued from its server's having removed it.
+            if store.thread(thread_id).is_some() {
+                store.delete_thread(thread_id, cx);
+            } else {
+                // For the shell to close this view, kept only for its text.
+                cx.notify();
+            }
+        });
+    }
+
+    /// Send, while the thread is being made: what's in the composer goes from the new one.
+    pub(super) fn send_once_remade(&mut self, cx: &App) {
+        self.remaking.send = self
+            .has_typed(cx)
+            .then(|| self.composer.read(cx).text().clone());
     }
 
     /// An attachment of the message didn't arrive, which the composer says: the thread stays as
@@ -228,11 +285,13 @@ impl AgentView {
         cx.notify();
     }
 
-    /// Goes on once no attachment of the message is on its way: one arrived, or its chip was
-    /// deleted.
-    pub(super) fn note_uploads_changed(&mut self, cx: &App) {
-        if !self.has_pending_uploads(cx)
-            && let Some(arrived) = self.remaking.uploads_arrived.take()
+    /// Goes on once nothing of the message is on its way: an attachment arrived or its chip was
+    /// deleted, or the last dictated words are in.
+    pub(super) fn note_arrivals(&mut self, cx: &App) {
+        if self.remaking.arrived.is_some()
+            && !self.has_pending_uploads(cx)
+            && !self.is_dictating(cx)
+            && let Some(arrived) = self.remaking.arrived.take()
         {
             // Gone if making the thread stopped meanwhile.
             arrived.send(()).ok();
@@ -242,10 +301,10 @@ impl AgentView {
     /// Whether closing the view would lose something: the thread is being made again, or the
     /// message has an attachment on its way or text its machine doesn't have.
     pub(crate) fn has_unkept_draft(&self, cx: &App) -> bool {
-        self.replacing.is_some() || self.has_pending_uploads(cx) || self.has_unsaved_text(cx)
+        self.replacing.is_some() || self.has_pending_uploads(cx) || self.has_unkept_text(cx)
     }
 
-    fn has_pending_uploads(&self, cx: &App) -> bool {
+    pub(super) fn has_pending_uploads(&self, cx: &App) -> bool {
         !self.uploads.is_empty()
             && self
                 .composer
@@ -255,12 +314,24 @@ impl AgentView {
                 .any(|chip| self.uploads.contains_key(&chip.id))
     }
 
-    fn wait_for_uploads(&mut self, cx: &App) -> Option<oneshot::Receiver<()>> {
-        if !self.has_pending_uploads(cx) {
+    /// Whether a dictation puts its words in this composer, which goes with the thread.
+    fn is_dictating(&self, cx: &App) -> bool {
+        DictationSession::global(cx)
+            .read(cx)
+            .takes_send(self.thread_key(cx))
+    }
+
+    /// Told once the composer's attachments are here and its dictation, stopped now, has its
+    /// last words in. `None` if there's nothing to wait for.
+    fn wait_for_arrivals(&mut self, cx: &mut Context<Self>) -> Option<oneshot::Receiver<()>> {
+        if self.is_dictating(cx) {
+            DictationSession::finish(cx);
+        }
+        if !self.has_pending_uploads(cx) && !self.is_dictating(cx) {
             return None;
         }
         let (sender, receiver) = oneshot::channel();
-        self.remaking.uploads_arrived = Some(sender);
+        self.remaking.arrived = Some(sender);
         Some(receiver)
     }
 
@@ -273,7 +344,7 @@ impl AgentView {
         copied: &CopiedAttachments,
         cx: &mut Context<Self>,
     ) -> Option<Task<anyhow::Result<CopiedAttachments>>> {
-        if let Some(arrived) = self.wait_for_uploads(cx) {
+        if let Some(arrived) = self.wait_for_arrivals(cx) {
             return Some(cx.background_spawn(async move {
                 arrived.await.context("an attachment didn't arrive")?;
                 Ok(CopiedAttachments::default())

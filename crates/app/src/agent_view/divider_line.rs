@@ -51,6 +51,7 @@ pub(super) fn opens_on_click(
     let focus_ring = focus_ring(cx);
     line.id(id)
         .cursor_pointer()
+        .rounded_md()
         .tab_index(0)
         .focus_visible(move |line| line.shadow(focus_ring))
         .on_click(on_click)

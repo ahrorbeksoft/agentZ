@@ -17,6 +17,7 @@ use crate::times::format_moment;
 
 use super::AgentView;
 use super::divider_line::{divider_line, divider_words, opens_on_click};
+use super::drafts::ComposerDraft;
 use super::messages::user_message_background;
 use super::rendered_markdown::{chat_style, reply_style};
 use super::timeline::Row;
@@ -31,7 +32,9 @@ pub(super) struct EditingMessage {
     pub(super) entry: usize,
     /// What the composer held before, given back once the edit is sent, cancelled or gone. The
     /// thread's unsent text stays this meanwhile.
-    draft: Vec<PromptPart>,
+    draft: ComposerDraft,
+    /// The message as it came to the composer, to tell whether it was rewritten.
+    original: Vec<PromptPart>,
     /// The files changed since the message, which sending can put back.
     changed_files: Vec<String>,
     put_files_back: bool,
@@ -83,14 +86,22 @@ impl AgentView {
         if self.is_sending_edit() {
             return;
         }
+        // Set aside now, its chip would come back as words.
+        if self.has_pending_uploads(cx) {
+            self.continue_error =
+                Some("An attachment is still on its way. Edit the message once it's there.".into());
+            cx.notify();
+            return;
+        }
         let draft = match self.editing.take() {
             Some(editing) => editing.draft,
             None => {
                 self.save_unsent_text_now(cx);
-                self.composer_prompt(cx)
+                self.held_draft(cx)
             }
         };
         self.restore_prompt(&message_prompt(&text), cx);
+        let original = self.composer_prompt(cx);
         let thread_id = self.thread_id;
         let changes = self.store.update(cx, |store, cx| {
             store.changes_since_message(thread_id, index, cx)
@@ -110,6 +121,7 @@ impl AgentView {
         self.editing = Some(EditingMessage {
             entry: index,
             draft,
+            original,
             changed_files: Vec::new(),
             put_files_back: false,
             files_shown: false,
@@ -128,24 +140,41 @@ impl AgentView {
         };
         self.composer
             .update(cx, |composer, _| composer.set_locked(false));
-        self.restore_prompt(&editing.draft, cx);
+        self.restore_draft(&editing.draft, cx);
         cx.notify();
         true
     }
 
     /// Ends an edit whose message is gone, as when another client's edit replaced it, giving
-    /// the composer back what was typed before. One being sent here cuts the thread at its
-    /// message too, and ends with its answer.
+    /// the composer back what was typed before. A rewritten message stays there if nothing was,
+    /// and otherwise goes, which is said. One being sent here cuts the thread at its message
+    /// too, and ends with its answer.
     pub(super) fn drop_stale_edit(&mut self, cx: &mut Context<Self>) {
-        let is_stale = self.editing.as_ref().is_some_and(|editing| {
-            editing.sending.is_none()
-                && !matches!(
-                    self.thread.read(cx).entries().get(editing.entry),
-                    Some(Entry::UserMessage(_))
-                )
-        });
-        if is_stale {
-            self.cancel_edit(cx);
+        let Some(editing) = &self.editing else {
+            return;
+        };
+        if editing.sending.is_some()
+            || matches!(
+                self.thread.read(cx).entries().get(editing.entry),
+                Some(Entry::UserMessage(_))
+            )
+        {
+            return;
+        }
+        let is_rewritten = self.composer_prompt(cx) != editing.original;
+        if is_rewritten && editing.draft.prompt.is_empty() {
+            self.editing = None;
+            self.save_unsent_text(cx);
+            cx.notify();
+            return;
+        }
+        self.cancel_edit(cx);
+        if is_rewritten {
+            self.continue_error = Some(
+                "The message you were editing is no longer in the thread, so your changes to it \
+                 weren't kept."
+                    .into(),
+            );
         }
     }
 
@@ -156,14 +185,9 @@ impl AgentView {
             .is_some_and(|editing| editing.sending.is_some())
     }
 
-    /// Forgets what was typed before the edit, as it was discarded elsewhere. Whether there's
-    /// an edit.
-    pub(super) fn discard_draft_behind_edit(&mut self) -> bool {
-        let Some(editing) = self.editing.as_mut() else {
-            return false;
-        };
-        editing.draft.clear();
-        true
+    /// What was typed before the edit, while there's one.
+    pub(super) fn draft_behind_edit(&mut self) -> Option<&mut ComposerDraft> {
+        self.editing.as_mut().map(|editing| &mut editing.draft)
     }
 
     /// Sends the edited message in place of the one being edited, with the files put back

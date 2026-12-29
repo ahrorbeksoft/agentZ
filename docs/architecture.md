@@ -4091,7 +4091,9 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   from 09:45 · replaces 2 messages" with ×; everything from the message on is covered with the
   thread's color at 80%, as Zed covers what its edit replaces, and a click there, ×, or Esc
   cancels, giving the composer back what was typed before, as sending the edit does; that stays
-  the thread's unsent text meanwhile, and nothing is typed while the edit is on its way. When files changed since the
+  the thread's unsent text meanwhile, and nothing is typed while the edit is on its way. It
+  can't begin while the composer has an attachment on its way, and a rewrite whose message goes
+  from the thread stays if nothing was typed before. When files changed since the
   message, an unticked box under the chip, "Put back the 3 files changed since", whose count
   lists them, puts them back before sending. When the live session advertised an ACP rewind
   cursor right before the message (`agent_thread/src/cursors.rs`, Zed's 7de85334; on ACP v2
@@ -4124,7 +4126,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   `/terminal`, unless the agent has its own `/btw`) starts one with the question sent, which opens
   where a subthread does (`AgentView::btw_question`, `AgentView::new_subchat`, also in
   a tab of the tabbed panel;
-  `design/thread-panel-2`, topics 5 and 6).
+  `design/thread-panel-2`, topics 5 and 6); if it can't be started, the question comes back
+  before what's been typed since.
 - **Model switches** (`agentz_protocol::thread::model_switch`, `ThreadView::model_switch`,
   t3code's `modelSwitchSince`; `design/composer-subthreads`, topic 5 A): every turn records
   the model and effort it started on (`TurnTime::started_on`) and the user's changes while it
@@ -4250,12 +4253,14 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   else replaces the draft with a new one, and the old one leaves the store at once
   (`ProjectStore::delete_thread`), so its row doesn't flash in the thread list until the
   server answers. The composer goes with it (`AgentView::carried_draft`, a `ComposerDraft`
-  in `AgentViewEvent::Replaced`; `agent_view/remaking.rs`): it waits for the attachments still
+  in `AgentViewEvent::Replaced`; `agent_view/remaking.rs`): a dictation into it stops, and it waits
+  for the last words and the attachments still
   on their way here, then its images and the files sent for it (a large paste;
   `Request::ReadUploadedFile`) are copied to the new thread, as the old one's are deleted with
   it, with the marks not yet drawn on the images. Its other mentions stay chips, a file's or
   thread's as its text on another machine. Send pressed meanwhile sends from the new thread.
-  Whatever fails leaves the draft as it was, saying why. The new thread shows where the old one
+  Whatever fails leaves the draft as it was, saying why, and to another machine it goes only once
+  its text is saved there (`delete_once_saved`). The new thread shows where the old one
   was (`Shell::replace_draft`): hidden if the user went to another thread meanwhile, who isn't
   brought back. A new worktree or pasture stays planned in another project or on another
   machine, and is fitted to that repository once it's read (`fit_carried_plan`). A terminal
@@ -4282,7 +4287,9 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   threads; other views keep threads open; its queue stays on the server), so the server can
   stop idle agents; it deletes a draft with nothing typed once no
   client has had it open for 3 seconds (60 after it's made, or found at start, for a far
-  client to open it). Quitting counts as leaving; Settings doesn't. A draft with
+  client to open it, and 10 minutes if its client's connection ended with it open, as a sleeping
+  computer's does; quitting looks the same). Settings isn't leaving. A draft it removed with text
+  only the app has is made again there (`AgentView::rescue_draft`). A draft with
   text stays, as a draft row in the sidebar. The first message makes it a thread
   (`ThreadEvent::FirstPrompt`). A continuation is a draft too: a message queued for a login
   keeps it, and dropping the context makes it an ordinary draft.

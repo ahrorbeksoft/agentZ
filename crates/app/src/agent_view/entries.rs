@@ -53,6 +53,12 @@ impl AgentView {
                 .retain(|index, _| *index < entry_count);
             self.markdown_keys_by_entry
                 .retain(|index, _| *index < entry_count);
+            // A message that takes a removed one's place starts as any does.
+            self.expanded_messages.retain(|index| *index < entry_count);
+            self.expanded_compactions
+                .retain(|index| *index < entry_count);
+            self.found_message_scrolls
+                .retain(|index, _| *index < entry_count);
             let live_calls: HashSet<_> = self
                 .thread
                 .read(cx)

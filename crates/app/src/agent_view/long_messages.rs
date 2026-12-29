@@ -214,23 +214,30 @@ impl AgentView {
     }
 
     fn toggle_long_message(&mut self, index: usize, cx: &mut Context<Self>) {
-        let row = self.entry_row(index);
-        let top = self.list_state.logical_scroll_top();
-        let is_open = self.expanded_messages.contains(&index);
-        if is_open && top.item_ix == row && top.offset_in_item > px(0.) {
-            // Closed from far down, it's shorter than what's scrolled past: the conversation
-            // would land somewhere in what follows. Its start and its end both fit in view.
+        if self.expanded_messages.contains(&index) && self.starts_above_view(index) {
             self.expanded_messages.remove(&index);
-            self.hold_scroll_for_toggle();
             self.remeasure_entry(index);
-            self.list_state.scroll_to(ListOffset {
-                item_ix: row,
-                offset_in_item: px(0.),
-            });
+            self.show_closed(index);
             cx.notify();
             return;
         }
         self.toggle_message(index, cx);
+    }
+
+    /// Whether the conversation is scrolled to inside the entry's row, past its start.
+    pub(super) fn starts_above_view(&self, index: usize) -> bool {
+        let top = self.list_state.logical_scroll_top();
+        top.item_ix == self.entry_row(index) && top.offset_in_item > px(0.)
+    }
+
+    /// Goes to the start of what was just closed from far down. It's shorter than what was
+    /// scrolled past, so the conversation would land somewhere in what follows.
+    pub(super) fn show_closed(&self, index: usize) {
+        self.hold_scroll_for_toggle();
+        self.list_state.scroll_to(ListOffset {
+            item_ix: self.entry_row(index),
+            offset_in_item: px(0.),
+        });
     }
 }
 

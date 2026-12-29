@@ -199,6 +199,7 @@ impl AgentView {
 
     fn toggle_compaction(&mut self, index: usize, cx: &mut Context<Self>) {
         let followed_tail = self.list_state.is_following_tail();
+        let was_above_view = self.starts_above_view(index);
         self.hold_scroll_for_toggle();
         if !self.expanded_compactions.remove(&index) {
             self.expanded_compactions.insert(index);
@@ -214,6 +215,9 @@ impl AgentView {
             self.revealed_compaction_followed_tail.set(false);
         }
         self.remeasure_entry(index);
+        if was_above_view && !self.expanded_compactions.contains(&index) {
+            self.show_closed(index);
+        }
         cx.notify();
     }
 }

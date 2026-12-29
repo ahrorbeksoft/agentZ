@@ -538,7 +538,7 @@ impl AgentView {
             Ok(mention) => {
                 self.set_mention(chip, mention, cx);
                 self.save_unsent_text(cx);
-                self.note_uploads_changed(cx);
+                self.note_arrivals(cx);
                 if self.send_after_uploads && self.uploads.is_empty() {
                     self.send_after_uploads = false;
                     self.send_message(cx);

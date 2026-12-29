@@ -9,14 +9,14 @@ type Recorded<T> = Rc<RefCell<Vec<T>>>;
 
 /// Opens draft 1, whose server makes thread 9 in its place and answers `answer`'s requests,
 /// with every request and every draft handed over.
-fn open_draft<'a>(
+fn open_draft(
     answer: impl Fn(&Request) -> Option<Response> + 'static,
-    cx: &'a mut TestAppContext,
+    cx: &mut TestAppContext,
 ) -> (
     Entity<AgentView>,
     Recorded<Request>,
     Recorded<ComposerDraft>,
-    &'a mut VisualTestContext,
+    &mut VisualTestContext,
 ) {
     let (view, cx) = open(1, false, cx);
     let requests: Recorded<Request> = Rc::default();
@@ -256,4 +256,101 @@ fn a_terminal_takes_an_empty_drafts_place_only(cx: &mut TestAppContext) {
     type_text("", cx);
     assert_eq!(replaced.borrow().len(), 2);
     assert!(is_deleted());
+}
+
+/// Send pressed meanwhile sends what was there then: nothing from an empty composer, nor what's
+/// been changed since.
+#[gpui::test]
+fn only_what_was_sent_goes_from_the_new_thread(cx: &mut TestAppContext) {
+    for (before, after, sends) in [
+        ("", "half a", false),
+        ("fix the header", "fix the header and", false),
+        ("fix the header", "fix the header", true),
+    ] {
+        let (view, _, replaced, cx) = open_draft(|_| None, cx);
+        view.update(cx, |view, cx| {
+            view.type_for_test(before, cx);
+            view.change_new_thread_agent_for_test(AgentId::new("other"), cx);
+            view.send_message(cx);
+            view.type_for_test(after, cx);
+        });
+        cx.run_until_parked();
+        let drafts = replaced.borrow();
+        assert_eq!(drafts.len(), 1);
+        assert_eq!(drafts[0].send, sends, "{before:?}, then {after:?}");
+    }
+}
+
+/// Send pressed while a terminal is made sends the draft, which stays.
+#[gpui::test]
+fn a_message_sent_as_a_terminal_starts_goes(cx: &mut TestAppContext) {
+    let (view, requests, _, cx) = open_draft(|_| None, cx);
+    view.update(cx, |view, cx| {
+        view.type_for_test("fix the header", cx);
+        view.replace_new_thread_terminal(cx);
+        view.send_message(cx);
+    });
+    cx.run_until_parked();
+    let requests = requests.borrow();
+    assert!(requests.iter().any(|request| matches!(
+        request,
+        Request::Prompt { prompt, .. } | Request::QueueMessage { prompt, .. }
+            if *prompt == PromptPart::text("fix the header")
+    )));
+    assert!(!requests.contains(&Request::DeleteThread(ThreadId(1))));
+}
+
+/// On another machine the old draft goes only once the new one's text is saved there.
+#[gpui::test]
+fn the_draft_stays_until_its_text_is_saved_elsewhere(cx: &mut TestAppContext) {
+    for is_saved in [false, true] {
+        let (view, requests, _, cx) = open_draft(|_| None, cx);
+        // As the shell does.
+        cx.update(|_, cx| {
+            cx.subscribe(&view, move |view, event: &AgentViewEvent, cx| {
+                if let AgentViewEvent::Replaced { .. } = event {
+                    view.update(cx, |view, cx| {
+                        view.delete_once_saved(Task::ready(is_saved), MachineId::Remote(1), cx)
+                    });
+                }
+            })
+            .detach();
+        });
+        view.update(cx, |view, cx| view.type_for_test("fix the header", cx));
+        pick_another_agent(&view, cx);
+        assert_eq!(
+            requests
+                .borrow()
+                .contains(&Request::DeleteThread(ThreadId(1))),
+            is_saved
+        );
+        assert_eq!(prompt(&view, cx), PromptPart::text("fix the header"));
+    }
+}
+
+/// A draft taken over while its machine is gone says its text isn't there.
+#[gpui::test]
+fn a_draft_taken_over_offline_is_not_saved(cx: &mut TestAppContext) {
+    use futures::FutureExt as _;
+
+    let (view, _, _, cx) = open_draft(
+        |request| matches!(request, Request::SetUnsentText { .. }).then_some(Response::Ok),
+        cx,
+    );
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    let take_over = |text: &str, cx: &mut VisualTestContext| {
+        let saved = view.update(cx, |view, cx| {
+            view.take_over_draft(ComposerDraft::text(text), cx)
+        });
+        cx.run_until_parked();
+        saved.now_or_never()
+    };
+    assert_eq!(take_over("fix the header", cx), Some(true));
+    client.update(cx, |client, cx| {
+        client.set_status_for_test(
+            crate::server_client::MachineStatus::Reconnecting("timed out".into()),
+            cx,
+        )
+    });
+    assert_eq!(take_over("fix the footer", cx), Some(false));
 }

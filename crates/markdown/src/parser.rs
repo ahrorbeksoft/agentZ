@@ -2325,8 +2325,20 @@ mod tests {
             ("$$$", "$$$¶"),
             ("not ended $x", "not ended $x¶"),
             ("$$\nx = 1", "$$ x = 1¶"),
-            // A text with everything that can stand in for a sign keeps its formulas as typed.
-            ("%@;?,^ $5 $a$", "%@;?,^ $5 $a$¶"),
+            // A text with every sign that can stand in for a "$", or that writes one another way.
+            ("%@;?,^ $5 $a$", "%@;?,^ $5 `a`¶"),
+            ("$a$ is 50&#37; of $5", "`a` is 50% of $5¶"),
+            // Price tiers over list items.
+            (
+                "- Cafe: $$\n- Bar: $$$\n- Baz: $$",
+                "•Cafe: $$•Bar: $$$•Baz: $$",
+            ),
+            (
+                "- $$ is the shell\n- and $$ too",
+                "•$$ is the shell•and $$ too",
+            ),
+            ("$$\n```sh\necho $$\n```", "$$¶[echo $$\n]"),
+            ("> so $$x +\n> y$$ ok", "so $$x + y$$ ok¶"),
             ("%@ $5 $a$; $6?", "%@ $5 `a`; $6?¶"),
         ] {
             assert_eq!(drawn(text), expected, "{text:?}");
@@ -2367,7 +2379,7 @@ mod tests {
 
     #[test]
     fn a_text_with_formulas_keeps_its_signs_elsewhere() {
-        let text = "$x$ at https://example.com/?$top=1 or [here](/$id$ \"$5\")";
+        let text = "$x$ at https://example.com/?$top=1 or [here](/$id$ \"$5\") or [file][route]\n\n[route]: app/$id$.tsx";
         let parsed = parse_markdown_with_punctuation(text, false, false, false, false, true);
         let links = parsed
             .events
@@ -2381,7 +2393,11 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(
             links,
-            [("https://example.com/?$top=1", ""), ("/$id$", "$5")]
+            [
+                ("https://example.com/?$top=1", ""),
+                ("/$id$", "$5"),
+                ("app/$id$.tsx", "")
+            ]
         );
         // Prices alone don't turn their text into a substituted one.
         assert!(

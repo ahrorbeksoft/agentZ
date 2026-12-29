@@ -42,6 +42,12 @@ impl Server {
         if let Err(error) = self.existing_thread(thread_id) {
             return self.respond(client, request_id, Err(error));
         }
+        if matches!(
+            request,
+            Request::AddAttachment { .. } | Request::UploadFile { .. }
+        ) {
+            self.attachment_kept_for_draft(thread_id);
+        }
         let attachments = self.attachments_for_thread(thread_id);
         let thread_folder = self.projects.thread_folder(thread_id);
         let work = move || match request {

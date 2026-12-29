@@ -268,7 +268,7 @@ impl AgentView {
     pub(crate) fn send_message(&mut self, cx: &mut Context<Self>) {
         // This thread is about to go: the message goes from the one made in its place.
         if self.replacing.is_some() {
-            self.remaking.send = true;
+            self.send_once_remade(cx);
             return;
         }
         // While the machine switches routes, Send waits for it (`design/connections`, 6 A).
@@ -312,9 +312,10 @@ impl AgentView {
             if self.creating_subchat.is_some() {
                 return;
             }
+            let asked = self.held_draft(cx);
             self.composer
                 .update(cx, |composer, cx| composer.set_text("", cx));
-            self.new_subchat((!question.is_empty()).then_some(question), cx);
+            self.new_subchat((!question.is_empty()).then_some(question), Some(asked), cx);
             return;
         }
         // `/fork` or `/secret` typed out, or completed and sent.

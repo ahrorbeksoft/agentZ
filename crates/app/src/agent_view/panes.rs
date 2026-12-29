@@ -22,7 +22,7 @@ use crate::panel_layouts::{MIN_AGENT_PANEL_WIDTH, PanelLayouts, ThreadPanel};
 use crate::terminal_drawer::{TerminalDrawer, TerminalDrawerEvent};
 use crate::thread_inspector::{ThreadInspector, ThreadInspectorEvent, inspector_width};
 
-use super::{AgentView, AgentViewEvent, MAX_CONTENT_WIDTH, RESIZE_EDGE_SIZE};
+use super::{AgentView, AgentViewEvent, ComposerDraft, MAX_CONTENT_WIDTH, RESIZE_EDGE_SIZE};
 
 /// The narrowest the conversation gets beside the details card: narrower, the card floats
 /// over the conversation from the header's button instead.
@@ -249,19 +249,25 @@ impl AgentView {
     /// Starts a subchat beside this thread (t3code's side chat), which opens where subthreads
     /// open.
     pub(super) fn start_subchat(&mut self, cx: &mut Context<Self>) {
-        self.new_subchat(None, cx);
+        self.new_subchat(None, None, cx);
     }
 
     /// [`Self::start_subchat`], with the question `/btw` gives it as its first message, which
-    /// it sends.
-    pub(super) fn new_subchat(&mut self, question: Option<String>, cx: &mut Context<Self>) {
+    /// it sends. `asked` is the composer's message that asked, which comes back if there's no
+    /// subchat.
+    pub(super) fn new_subchat(
+        &mut self,
+        question: Option<String>,
+        asked: Option<ComposerDraft>,
+        cx: &mut Context<Self>,
+    ) {
         if self.creating_subchat.is_some() {
             return;
         }
         self.continue_error = None;
         let request = self.client.read(cx).request(Request::ForkSubchat {
             thread_id: self.thread_id,
-            prompt: question.clone(),
+            prompt: question,
             draft: None,
         });
         self.creating_subchat = Some(cx.spawn(async move |this, cx| {
@@ -282,13 +288,8 @@ impl AgentView {
                     Err(error) => format!("Couldn't start a subchat: {error:#}").into(),
                 };
                 this.continue_error = Some(error);
-                // The question isn't lost, unless something else was typed meanwhile.
-                if let Some(question) = question
-                    && this.composer.read(cx).text().is_empty()
-                {
-                    this.composer.update(cx, |composer, cx| {
-                        composer.set_text(format!("/btw {question}"), cx)
-                    });
+                if let Some(asked) = asked {
+                    this.put_back_before(asked, cx);
                 }
                 cx.notify();
             })

@@ -111,6 +111,34 @@ fn a_subthread_waiting_in_the_background_can_be_stopped(cx: &mut TestAppContext)
     assert!(cx.debug_bounds("stop-generation").is_none());
 }
 
+/// A `/btw` question whose subchat couldn't be made comes back with its mentions, before what
+/// was typed meanwhile.
+#[gpui::test]
+fn a_failed_question_comes_back_before_what_is_typed(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    set_work(&view, 2, cx);
+    let asked = [
+        PromptPart::Text("/btw why is ".into()),
+        PromptPart::Path("/tmp/demo/src/login.rs".into()),
+        PromptPart::Text(" so slow?".into()),
+    ];
+    view.update(cx, |view, cx| {
+        view.restore_prompt(&asked, cx);
+        view.send_message(cx);
+        assert_eq!(view.composer.read(cx).text(), "");
+        view.type_for_test("and the footer", cx);
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |view, cx| {
+        assert_eq!(
+            view.composer.read(cx).plain_text(),
+            "/btw why is @login.rs so slow?\n\nand the footer"
+        );
+        assert!(view.composer_prompt(cx).contains(&asked[1]));
+        assert!(view.continue_error.is_some());
+    });
+}
+
 /// A thread in a tab beside another has its `/btw` too: the question goes to a subchat, never
 /// to the thread's agent, and stays in the composer when the subchat couldn't be made.
 #[gpui::test]
