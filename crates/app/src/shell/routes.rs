@@ -34,7 +34,19 @@ impl Shell {
     /// lands on the list instead of leaving a hidden thread open.
     pub(super) fn show_route(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
         match route {
-            Route::Thread(thread) => self.open_thread(thread, window, cx),
+            Route::Thread(thread) => {
+                let thread = self.machines.read(cx).working_thread(thread, cx);
+                let is_under_sheet = self.active_thread == Some(thread)
+                    && (!has_phone_chrome(window) || self.mobile_showing_thread);
+                // Back from a sheet: what was open under it stays as it was, where opening the
+                // thread would close a file or the changes in its place. A thread that's gone
+                // has nothing else to show.
+                if self.has_sheet() && (is_under_sheet || self.thread(thread, cx).is_none()) {
+                    self.close_sheet(window, cx);
+                } else {
+                    self.open_thread(thread, window, cx);
+                }
+            }
             Route::Settings => self.open_settings(&crate::OpenSettings, window, cx),
             Route::Usage => self.open_usage(&crate::OpenUsage, window, cx),
             Route::Stats => self.open_stats(&crate::OpenStats, window, cx),

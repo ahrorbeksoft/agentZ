@@ -135,10 +135,10 @@ pub(crate) struct MenuItem<T> {
     pub(crate) state: Option<(SharedString, Color)>,
 }
 
-/// Every machine, This Mac first, with the state `state` gives it.
-pub(crate) fn machine_items(
+/// Every machine, This Mac first, with its state in `states`.
+fn machine_items(
+    states: &HashMap<MachineId, (SharedString, Color)>,
     cx: &App,
-    state: impl Fn(MachineId, &App) -> Option<(SharedString, Color)>,
 ) -> Vec<MenuItem<MachineId>> {
     let machines = Machines::global(cx).read(cx);
     machines
@@ -150,14 +150,11 @@ pub(crate) fn machine_items(
                 item: machine,
                 name: client.read(cx).label().clone(),
                 icon: Some(Icon::new(machines.machine_mark(machine, cx)).color(Color::Muted)),
-                state: state(machine, cx),
+                state: states.get(&machine).cloned(),
             }
         })
         .collect()
 }
-
-/// Rows a breadcrumb menu adds after its items, as it's rebuilt.
-pub(crate) type MenuRows = Rc<dyn Fn(ContextMenu, &mut App) -> ContextMenu>;
 
 /// Where a menu of ticks sits, which sets how its trigger looks.
 #[derive(Clone, Copy, PartialEq)]
@@ -170,8 +167,7 @@ pub(crate) enum MenuPlace {
 
 /// A breadcrumb menu of ticks (t3code's `UsageEnvironmentFilter` and `UsageProviderFilter`):
 /// All, a line, then each item, staying open as they're ticked. `filter` reads what's kept
-/// now, as the menu is rebuilt after each tick, and `on_change` keeps a new one. `more` adds
-/// rows after the items (Stats' External switches).
+/// now, as the menu is rebuilt after each tick, and `on_change` keeps a new one.
 pub(crate) fn render_filter_menu<T: Ord + Clone + 'static>(
     id: &'static str,
     place: MenuPlace,
@@ -180,7 +176,6 @@ pub(crate) fn render_filter_menu<T: Ord + Clone + 'static>(
     items: Vec<MenuItem<T>>,
     filter: Rc<dyn Fn(&App) -> Filter<T>>,
     on_change: Rc<dyn Fn(Filter<T>, &mut App)>,
-    more: Option<MenuRows>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
@@ -225,10 +220,7 @@ pub(crate) fn render_filter_menu<T: Ord + Clone + 'static>(
                 },
             );
         }
-        match &more {
-            Some(more) => more(menu, cx),
-            None => menu,
-        }
+        menu
     });
     let (trigger, style) = match place {
         MenuPlace::Crumb => (
@@ -322,10 +314,9 @@ pub(crate) fn render_sheet_header(
         MenuPlace::Crumb,
         "All machines",
         "machines",
-        machine_items(cx, move |machine, _| states.get(&machine).cloned()),
+        machine_items(&states, cx),
         Rc::new(machine_filter),
         Rc::new(set_machine_filter),
-        None,
         window,
         cx,
     );

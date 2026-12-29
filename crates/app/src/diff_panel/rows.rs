@@ -83,7 +83,6 @@ pub(super) fn render_row(
                 } else {
                     colors.panel_background
                 })
-                .when(is_viewed && !is_current, |this| this.opacity(0.55))
                 .relative()
                 .cursor_pointer()
                 .on_click(move |_, _, cx| {
@@ -122,7 +121,12 @@ pub(super) fn render_row(
                                     .truncate(),
                             )
                         })
-                        .child(Label::new(name).size(LabelSize::Small).truncate()),
+                        .child(
+                            Label::new(name)
+                                .size(LabelSize::Small)
+                                .when(is_viewed, |name| name.color(Color::Muted))
+                                .truncate(),
+                        ),
                 )
                 .when_some(file.old_path.clone(), |this, old_path| {
                     this.tooltip(Tooltip::text(format!("Renamed from {old_path}")))

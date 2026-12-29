@@ -274,9 +274,10 @@ impl AgentView {
             return None;
         }
         let is_diff_open = self.is_diff_open;
+        let is_against_base = self.is_diff_against_base;
         let has_turns = self.has_turns(cx);
         inputs.inspector.update(cx, |inspector, cx| {
-            inspector.render_changes_block(is_diff_open, has_turns, cx)
+            inspector.render_changes_block(is_diff_open, is_against_base, has_turns, cx)
         })
     }
 
@@ -519,33 +520,40 @@ pub(crate) fn load_change_stat(
     }
 }
 
-/// The header's changes button: what the thread changed, in lines, as t3code's header shows it,
-/// or the changes icon while it changed nothing.
-pub(crate) fn render_changes_button(changes: ChangeStat, is_open: bool) -> AnyElement {
+/// A terminal's changes button in its header: what its agent CLIs changed, in lines, as t3code's
+/// header shows it. None while nothing is changed: the terminal's menu and the key open Changes
+/// then.
+/// `on_open` shows what it counts, the changes of all its turns.
+pub(crate) fn render_changes_button(
+    changes: ChangeStat,
+    is_open: bool,
+    on_open: impl Fn(&mut Window, &mut App) + 'static,
+) -> Option<AnyElement> {
     let tooltip: SharedString = match changes.files {
-        0 => "Show Changes".into(),
+        0 => return None,
+        _ if is_open => "Hide Changes".into(),
         1 => "Show Changes · 1 file changed".into(),
         count => format!("Show Changes · {count} files changed").into(),
     };
-    if changes.files > 0 {
+    Some(
         ButtonLike::new("toggle-diff")
             .style(ButtonStyle::Outlined)
             .size(ButtonSize::Compact)
             .toggle_state(is_open)
             .child(
                 div()
+                    .debug_selector(|| "header-changes".into())
                     .px_1()
                     .child(diff_stat(changes.additions, changes.deletions)),
             )
             .tooltip(move |_, cx| Tooltip::for_action(tooltip.clone(), &ToggleDiff, cx))
-            .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleDiff), cx))
-            .into_any_element()
-    } else {
-        IconButton::new("toggle-diff", IconName::Diff)
-            .icon_size(IconSize::Small)
-            .toggle_state(is_open)
-            .tooltip(move |_, cx| Tooltip::for_action(tooltip.clone(), &ToggleDiff, cx))
-            .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleDiff), cx))
-            .into_any_element()
-    }
+            .on_click(move |_, window, cx| {
+                if is_open {
+                    window.dispatch_action(Box::new(ToggleDiff), cx)
+                } else {
+                    on_open(window, cx)
+                }
+            })
+            .into_any_element(),
+    )
 }

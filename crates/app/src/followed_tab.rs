@@ -17,18 +17,34 @@ impl<T> Default for FollowedTab<T> {
     }
 }
 
+/// Whether a bar keeps its selected tab in view.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Follow {
+    /// The user scrolled it away.
+    #[default]
+    Not,
+    /// It's in view, and stays there whatever changes in the bar.
+    Kept,
+    /// It was just selected.
+    Anew,
+}
+
 impl<T: PartialEq> FollowedTab<T> {
-    /// Before the bar is drawn with `tab` selected at `index`: one just selected scrolls into
+    /// Before the bar is drawn with `tab` selected at `index`: one just selected comes into
     /// view and stays there, whatever then changes in the bar, until the user scrolls it away.
-    pub(crate) fn follow(&mut self, scroll: &ScrollHandle, tab: T, index: usize) {
-        let was_scrolled_away = self
-            .drawn
-            .as_ref()
-            .is_some_and(|(drawn, place)| *drawn == tab && !is_in_view(scroll, *place));
-        if !was_scrolled_away {
-            scroll.scroll_to_item(index);
-        }
+    pub(crate) fn follow(&mut self, scroll: &ScrollHandle, tab: T, index: usize) -> Follow {
+        let follow = match &self.drawn {
+            Some((drawn, place)) if *drawn == tab => {
+                if is_in_view(scroll, *place) {
+                    Follow::Kept
+                } else {
+                    Follow::Not
+                }
+            }
+            _ => Follow::Anew,
+        };
         self.drawn = Some((tab, index));
+        follow
     }
 }
 

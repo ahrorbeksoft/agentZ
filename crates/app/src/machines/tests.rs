@@ -290,7 +290,7 @@ fn a_shared_skill_from_the_account_is_taken_from_a_machine_that_has_it(
         sent(cx),
         [
             Request::DeleteSkill("review".into()),
-            Request::AddSkill(files.clone())
+            Request::AddSkill(files)
         ]
     );
     // Kept here too, for the next machine.
