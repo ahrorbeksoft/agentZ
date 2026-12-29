@@ -6469,7 +6469,10 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   else v24 downloaded into `node/`.
 - **Merged projects** (`repositories.rs`, `machines::project_groups::build_project_groups`, t3code's
   `projectGrouping.ts` and `normalizeGitRemoteUrl` with their tests): checkouts with the same
-  primary remote are one project; modes `repository`, `repository_path`, `separate`. New Thread
+  primary remote are one project: `origin`, else `upstream`, else the first by name, so a
+  fork's clones are together whether or not each has the original as its `upstream`, and apart
+  from the original's. A login in a remote's web URL is left out of what's kept and sent.
+  Modes `repository`, `repository_path`, `separate`. New Thread
   then asks which checkout. Each server looks a project's repository up again every 15 minutes;
   a lookup git couldn't answer (it didn't start, as when the server is out of file descriptors,
   or took over 10 seconds) keeps the repository it had, so the project stays combined.
