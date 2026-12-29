@@ -867,3 +867,69 @@ async fn new_workspaces_are_made_as_the_first_message_is_sent() {
     assert_eq!(thread.planned_workspace, None);
     assert!(client.thread(connection).workspace_setup().is_none());
 }
+
+/// A first message that waits for its workspace is in no conversation yet, and the app that sent
+/// it keeps no copy: it's still there when the server starts again meanwhile.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_waiting_for_its_workspace_outlives_a_restart() {
+    let Some(command) = mock_agent() else {
+        return;
+    };
+    let Some(server) = TestServer::start_with_agent(
+        tempfile::tempdir().expect("temp dir"),
+        tempfile::tempdir().expect("temp dir"),
+        command.clone(),
+    ) else {
+        return;
+    };
+    let repository = dunce::canonicalize(server.project_dir.path()).expect("a resolved path");
+    git(&repository, &["init", "-q", "-b", "main"]).await;
+    let mut client = server.connect().await;
+    let project_id = client.add_project(&repository).await;
+    // There's no such branch to start from, so it waits for Retry or Use Local.
+    let Response::ThreadCreated(thread_id) = client
+        .ok(Request::CreateThread {
+            project_id,
+            agent_id: AgentId::new("mock"),
+            workspace: WorkspaceChoice::New {
+                kind: WorkspaceKind::Worktree,
+                base: Some("origin/missing".into()),
+                branch: None,
+            },
+            account: Default::default(),
+            config_options: Vec::new(),
+        })
+        .await
+    else {
+        panic!("expected a thread");
+    };
+    let connection = ConnectionId::Thread(thread_id);
+    client.wait_until_ready(thread_id).await;
+    client
+        .ok(Request::Prompt {
+            connection,
+            prompt: PromptPart::text("hello"),
+            message_id: None,
+        })
+        .await;
+    client
+        .wait_until(|client| {
+            client
+                .thread(connection)
+                .workspace_setup()
+                .is_some_and(|setup| setup.is_failed())
+        })
+        .await;
+    client.ok(Request::Shutdown).await;
+    tokio::time::timeout(TIMEOUT, server.handle.stopped())
+        .await
+        .expect("the server stops");
+
+    let server = TestServer::start_with_agent(server.data_dir, server.project_dir, command)
+        .expect("the server starts again");
+    let mut client = server.connect().await;
+    client.subscribe_thread(connection).await;
+    client
+        .wait_until(|client| client.queued_texts(thread_id) == ["hello"])
+        .await;
+}
