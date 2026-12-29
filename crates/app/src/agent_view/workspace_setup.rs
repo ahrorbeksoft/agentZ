@@ -31,7 +31,8 @@ impl AgentView {
     }
 
     /// A first message waiting for the thread's new worktree or pasture: the message, then
-    /// the steps making it (t3code's thread setup), with Retry and Use Local once one fails.
+    /// the steps making it (t3code's thread setup), with Retry and Use Local once one
+    /// fails or the user stopped it.
     pub(super) fn render_workspace_setup(
         &self,
         window: &mut Window,

@@ -663,7 +663,9 @@ impl Server {
                 let is_stopped = match connection {
                     ConnectionId::Thread(thread_id) => {
                         self.stop_requested(thread_id);
-                        self.stop_subagent(thread_id) || self.stop_waiting_task(thread_id)
+                        self.stop_workspace_setup(thread_id)
+                            || self.stop_subagent(thread_id)
+                            || self.stop_waiting_task(thread_id)
                     }
                     ConnectionId::LoginSession(_) => false,
                 };
@@ -678,6 +680,7 @@ impl Server {
             Request::CancelWithSubthreads(connection) => {
                 if let ConnectionId::Thread(thread_id) = connection {
                     self.cancel_subthreads(thread_id);
+                    self.stop_workspace_setup(thread_id);
                     self.close_stopped_turns_secrets(thread_id);
                 }
                 self.update_thread(connection, |thread| thread.cancel())?;

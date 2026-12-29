@@ -409,6 +409,12 @@ fn a_first_message_waits_for_its_new_worktree(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("new-thread").is_none());
     assert!(cx.debug_bounds("workspace-setup").is_some());
     assert!(cx.debug_bounds("workspace-setup-retry").is_none());
+    click_on("stop-generation", cx);
+    assert!(
+        sent(&client, cx).contains(&Request::Cancel(agentz_protocol::ConnectionId::Thread(
+            ThreadId(1)
+        )))
+    );
 
     let focus = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
     cx.update(|window, cx| window.focus(&focus, cx));
@@ -432,6 +438,7 @@ fn a_first_message_waits_for_its_new_worktree(cx: &mut TestAppContext) {
     cx.run_until_parked();
     click_on("workspace-setup-retry", cx);
     click_on("workspace-setup-use-local", cx);
+    assert!(cx.debug_bounds("stop-generation").is_none());
     let sent = sent(&client, cx);
     assert!(sent.contains(&Request::RetryWorkspaceSetup(ThreadId(1))));
     assert!(sent.contains(&Request::UseLocal(ThreadId(1))));
