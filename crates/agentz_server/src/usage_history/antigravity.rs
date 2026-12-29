@@ -6,17 +6,13 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::LazyLock;
-use std::time::{Duration, UNIX_EPOCH};
 
-use anyhow::{Context as _, Result, anyhow};
+use anyhow::{Result, anyhow};
 use regex::Regex;
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::Connection;
 
-use super::pricing::rate_model_fallback;
-use super::{Parsed, Speed, Tokens, dedupe_key};
-
-/// How long a read waits for Antigravity's own writes, which are short.
-const BUSY_TIMEOUT: Duration = Duration::from_millis(250);
+use super::pricing::{GEMINI3_AGENT, rate_model_fallback};
+use super::{Parsed, Speed, Tokens, dedupe_key, files};
 
 pub(super) fn accepts(name: &str) -> bool {
     name.ends_with(".db")
@@ -26,14 +22,14 @@ pub(super) fn accepts(name: &str) -> bool {
 /// time and size are as much its state as the main file's; ctime catches a restored mtime.
 pub(super) fn fingerprint(path: &Path) -> String {
     fn part(path: &Path) -> String {
-        let Ok(metadata) = std::fs::metadata(path) else {
+        // An empty WAL is as good as none: a read can leave one.
+        let Some(metadata) = std::fs::metadata(path)
+            .ok()
+            .filter(|metadata| metadata.len() > 0)
+        else {
             return "-".to_string();
         };
-        let modified = metadata
-            .modified()
-            .ok()
-            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-            .map_or(0, |since| since.as_millis());
+        let modified = files::modified_ms(&metadata);
         #[cfg(unix)]
         let changed = {
             use std::os::unix::fs::MetadataExt as _;
@@ -44,9 +40,7 @@ pub(super) fn fingerprint(path: &Path) -> String {
         let changed = 0;
         format!("{}:{modified}:{changed}", metadata.len())
     }
-    let mut wal = path.as_os_str().to_os_string();
-    wal.push("-wal");
-    format!("{}/{}", part(path), part(Path::new(&wal)))
+    format!("{}/{}", part(path), part(&files::beside(path, "-wal")))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -154,9 +148,6 @@ static CLAUDE_ORDER: LazyLock<Regex> = LazyLock::new(|| {
 });
 static CONCRETE_MODEL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^(?:gemini-\d|claude-(?:sonnet|opus|haiku)-\d|gpt-)").expect("a valid pattern")
-});
-static GEMINI3_AGENT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^gemini-3-flash-(?:agent(?:-[ab])?|[ab])$").expect("a valid pattern")
 });
 
 /// Antigravity's display names as model ids: "Gemini 3.8 Flash High" is
@@ -341,23 +332,10 @@ fn rate_model_key(model: &str) -> String {
     rate_model_fallback(model).unwrap_or_else(|| model.to_string())
 }
 
-fn modified_ms(path: &Path) -> i64 {
-    std::fs::metadata(path)
-        .ok()
-        .and_then(|metadata| metadata.modified().ok())
-        .and_then(|modified| modified.duration_since(UNIX_EPOCH).ok())
-        .map_or(0, |since| since.as_millis() as i64)
-}
-
 /// Every usage row in one conversation database. Stores that don't have generation or step
 /// metadata, such as `conversation_summaries.db`, are not conversations and read as empty.
 pub(super) fn read(database: &Path) -> Result<Vec<Parsed>> {
-    let connection = Connection::open_with_flags(
-        database,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .with_context(|| format!("opening {}", database.display()))?;
-    connection.busy_timeout(BUSY_TIMEOUT)?;
+    let connection = files::open_database(database)?;
     let mut statement =
         connection.prepare("SELECT name FROM sqlite_master WHERE type = 'table'")?;
     let mut rows = statement.query([])?;
@@ -414,7 +392,8 @@ pub(super) fn read(database: &Path) -> Result<Vec<Parsed>> {
         .file_stem()
         .map(|stem| stem.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let fallback_timestamp = modified_ms(database);
+    let fallback_timestamp =
+        std::fs::metadata(database).map_or(0, |metadata| files::modified_ms(&metadata));
     let mut parsed = Vec::new();
     for (source, entries) in [("step", &steps), ("generation", &generations)] {
         for (index, (idx, entry)) in entries.iter().enumerate() {

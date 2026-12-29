@@ -147,12 +147,13 @@ fn sharing_pairs_a_device_and_revokes(cx: &mut TestAppContext) {
             .any(|request| matches!(request, NetworkRequest::CreatePairing { .. }))
     );
 
-    client.update(cx, |client, cx| {
-        client.set_network_for_test(status(true, Some(7400)), cx)
-    });
+    // Without Tailscale Serve, Pair a Device shows the local code and address, on Cloud Relay
+    // too, which takes no codes.
+    let mut with_relay = status(true, Some(7400));
+    with_relay.relay.hostname = Some("t-0123456789ab.1lc.uz".into());
+    client.update(cx, |client, cx| client.set_network_for_test(with_relay, cx));
     cx.run_until_parked();
 
-    // Without Tailscale Serve, Pair a Device shows the local code and address.
     click("sharing-pair", cx);
     assert!(requests.borrow().contains(&NetworkRequest::CreatePairing {
         browsers: false,
@@ -344,7 +345,7 @@ fn sharing_shows_optional_tailscale_status(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn the_https_exit_waits_for_a_route_then_lists_its_machines(cx: &mut TestAppContext) {
+fn the_https_exit_turns_on_and_lists_its_machines(cx: &mut TestAppContext) {
     let requests: Requests = Rc::default();
     let client = cx.update(|cx| {
         crate::init_for_test(cx);
@@ -357,22 +358,6 @@ fn the_https_exit_waits_for_a_route_then_lists_its_machines(cx: &mut TestAppCont
     page.update_in(cx, |page, window, cx| {
         page.select(Section::Sharing, window, cx)
     });
-    client.update(cx, |client, cx| {
-        client.set_network_for_test(status(false, None), cx)
-    });
-    cx.run_until_parked();
-
-    // With This network and Tailscale off it's greyed, saying why, and has no machines' list.
-    assert!(cx.debug_bounds("sharing-exit-line").is_some());
-    assert!(cx.debug_bounds("sharing-machine-0").is_none());
-    let sent = requests.borrow().len();
-    click("sharing-https-exit", cx);
-    assert_eq!(
-        requests.borrow().len(),
-        sent,
-        "a greyed switch sends nothing"
-    );
-
     client.update(cx, |client, cx| {
         client.set_network_for_test(status(true, Some(7400)), cx)
     });

@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use agentz_protocol::Response;
-use agentz_protocol::agents::{AgentSettings, RegistrySnapshot};
+use agentz_protocol::agents::{AgentSettings, InstallState, RegistrySnapshot};
 use agentz_protocol::mcp_servers::McpTransport;
 use gpui::{Focusable, TestAppContext};
 
@@ -17,14 +17,7 @@ use crate::server_client::ServerClient;
 use crate::settings_page::sharing::MachineScope;
 
 fn installed(id: &str, name: &str) -> agentz_protocol::agents::AgentListing {
-    listing(
-        id,
-        name,
-        InstallState::Installed {
-            version: "1.0.0".into(),
-            update_available: false,
-        },
-    )
+    listing(id, name, InstallState::installed("1.0.0"))
 }
 
 fn github() -> McpServer {

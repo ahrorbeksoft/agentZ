@@ -209,3 +209,36 @@ fn a_database_is_scanned_again_after_a_row_arrives() {
     let again = scan(sources, &scanned.cache);
     assert_eq!(inputs(&again.cache), BTreeSet::from([10, 20]));
 }
+
+/// Reading a conversation leaves nothing beside it, which would also read as a change, and
+/// still finds what's only in its WAL.
+#[test]
+fn a_read_leaves_the_agents_folder_as_it_was() {
+    let home = tempfile::tempdir().expect("temp dir");
+    // A name with what a URI escapes.
+    let database = home.path().join("50% of #1?.db");
+    write_db(&database, &[], &[proto_bytes(9, &proto_number(2, 10))]);
+    let names = || {
+        let entries = std::fs::read_dir(home.path()).expect("the folder");
+        entries
+            .map(|entry| entry.expect("an entry").file_name())
+            .collect::<Vec<_>>()
+    };
+    let fingerprint = super::super::antigravity::fingerprint(&database);
+    assert_eq!(read_database(&database).len(), 1);
+    assert_eq!(names(), ["50% of #1?.db"]);
+    std::fs::write(home.path().join("50% of #1?.db-wal"), "").expect("an empty WAL");
+    assert_eq!(
+        super::super::antigravity::fingerprint(&database),
+        fingerprint
+    );
+    std::fs::remove_file(home.path().join("50% of #1?.db-wal")).expect("removed");
+
+    let open = Connection::open(&database).expect("the test database");
+    open.execute(
+        "INSERT INTO steps VALUES (?, ?)",
+        params![1, proto_bytes(9, &proto_number(2, 20))],
+    )
+    .expect("the new row");
+    assert_eq!(read_database(&database).len(), 2);
+}

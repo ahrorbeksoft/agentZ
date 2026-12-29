@@ -59,45 +59,17 @@ pub struct ConfirmCheck {
 }
 
 impl ConfirmRequest {
-    /// Logging out of an agent, from its page or a thread. It affects every thread with it.
-    pub fn logout(agent_name: &str, on_confirm: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        Self {
-            icon: IconName::Exit,
-            title: format!("Log out of {agent_name}?").into(),
-            message: "Running threads that share this login stop. Thread history is kept. You \
-                      can log in again any time."
-                .into(),
-            confirm_label: "Log Out".into(),
-            detail: None,
-            cancel_label: "Cancel".into(),
-            is_destructive: false,
-            on_confirm: Rc::new(on_confirm),
-            check: None,
-        }
-    }
-
-    /// Logging out of one of an agent's accounts. The External account is the agent's own
-    /// login, which its CLI shares.
+    /// Logging out of one of an agent's accounts.
     pub fn account_logout(
         account_name: &str,
-        agent_name: &str,
-        is_external: bool,
         on_confirm: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
-        let message = if is_external {
-            format!(
-                "This is {agent_name}'s own login, so its CLI is logged out too. Running threads \
-                 on it stop. Thread history is kept."
-            )
-        } else {
-            "Running threads on it stop, and ask to log in again. Thread history is kept. The \
-             account stays, to log in again any time."
-                .to_string()
-        };
         Self {
             icon: IconName::Exit,
             title: format!("Log out of {account_name}?").into(),
-            message: message.into(),
+            message: "Running threads on it stop, and ask to log in again. Thread history is \
+                      kept. The account stays, to log in again any time."
+                .into(),
             confirm_label: "Log Out".into(),
             detail: None,
             cancel_label: "Cancel".into(),
@@ -605,7 +577,7 @@ mod tests {
         let confirmed = Rc::new(Cell::new(0));
         let request = {
             let confirmed = confirmed.clone();
-            ConfirmRequest::logout("Mock", move |_, _| confirmed.set(confirmed.get() + 1))
+            ConfirmRequest::account_logout("Mock", move |_, _| confirmed.set(confirmed.get() + 1))
         };
         let (dialog, cx) = cx.add_window_view(|window, cx| ConfirmDialog::new(request, window, cx));
         let dismissed = Rc::new(Cell::new(0));

@@ -9,34 +9,20 @@ use serde::Deserialize;
 /// Payload written to `/version.json` by `tooling/build-web.sh`.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub(crate) struct WebVersion {
+    /// The hash of the built app, its version included.
     pub(crate) build: String,
-    #[serde(default)]
-    pub(crate) version: Option<String>,
+    pub(crate) version: String,
 }
 
 /// Whether the running web build must reload to pick up `deployed`.
 #[cfg(any(target_family = "wasm", test))]
-pub(crate) fn needs_reload(
-    running_build: &str,
-    running_version: &str,
-    deployed: &WebVersion,
-) -> bool {
-    if running_build.is_empty() || deployed.build.is_empty() {
-        return false;
-    }
-    if deployed.build != running_build {
-        return true;
-    }
-    deployed
-        .version
-        .as_deref()
-        .is_some_and(|version| releases::is_newer(version, running_version))
+pub(crate) fn needs_reload(running_build: &str, deployed: &WebVersion) -> bool {
+    !running_build.is_empty() && deployed.build != running_build
 }
 
 #[cfg(target_family = "wasm")]
 mod browser {
     use super::{WebVersion, needs_reload};
-    use crate::server_client::VERSION;
     use wasm_bindgen::closure::Closure;
     use wasm_bindgen::prelude::*;
     use wasm_bindgen_futures::JsFuture;
@@ -53,15 +39,14 @@ export async function agentzFetchDeployedVersion() {
   return await response.text();
 }
 
-export async function agentzHardReload() {
+// `deployed`'s own cache stays: the service worker `update` finds is downloading that build into
+// it, or has.
+export async function agentzHardReload(deployed) {
   try {
     if ("serviceWorker" in navigator) {
       const reg = await navigator.serviceWorker.getRegistration();
       if (reg) {
         await reg.update().catch(() => {});
-        if (reg.waiting) {
-          reg.waiting.postMessage({ type: "SKIP_WAITING" });
-        }
       }
     }
   } catch {}
@@ -71,6 +56,7 @@ export async function agentzHardReload() {
       await Promise.all(
         keys
           .filter((key) => key.startsWith("agentz-assets-") || key.startsWith("agentz-wasm-"))
+          .filter((key) => key !== `agentz-assets-${deployed}`)
           .map((key) => caches.delete(key)),
       );
     }
@@ -95,7 +81,7 @@ export function agentzOnFocusOrVisible(callback) {
         fn fetch_deployed_version() -> js_sys::Promise;
 
         #[wasm_bindgen(js_name = agentzHardReload)]
-        fn hard_reload_promise() -> js_sys::Promise;
+        fn hard_reload_promise(deployed: &str) -> js_sys::Promise;
 
         #[wasm_bindgen(js_name = agentzOnFocusOrVisible)]
         fn on_focus_or_visible(callback: &Closure<dyn FnMut()>);
@@ -114,12 +100,14 @@ export function agentzOnFocusOrVisible(callback) {
             return None;
         }
         let deployed: WebVersion = serde_json::from_str(&text).ok()?;
-        needs_reload(&running, VERSION, &deployed).then_some(deployed)
+        needs_reload(&running, &deployed).then_some(deployed)
     }
 
-    pub(crate) fn hard_reload() {
-        wasm_bindgen_futures::spawn_local(async {
-            JsFuture::from(hard_reload_promise()).await.ok();
+    pub(crate) fn hard_reload(deployed_build: String) {
+        wasm_bindgen_futures::spawn_local(async move {
+            JsFuture::from(hard_reload_promise(&deployed_build))
+                .await
+                .ok();
         });
     }
 
@@ -138,39 +126,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reload_decision_compares_build_hash_then_version() {
-        let same = WebVersion {
+    fn only_another_build_needs_a_reload() {
+        let deployed = WebVersion {
             build: "abc123".into(),
-            version: Some("0.7.1".into()),
+            version: "0.7.1".into(),
         };
-        assert!(!needs_reload("abc123", "0.7.1", &same));
-
-        let newer_build = WebVersion {
-            build: "def456".into(),
-            version: Some("0.7.1".into()),
-        };
-        assert!(needs_reload("abc123", "0.7.1", &newer_build));
-
-        let newer_version = WebVersion {
-            build: "abc123".into(),
-            version: Some("0.7.2".into()),
-        };
-        assert!(needs_reload("abc123", "0.7.1", &newer_version));
-
-        let older_version = WebVersion {
-            build: "abc123".into(),
-            version: Some("0.7.0".into()),
-        };
-        assert!(!needs_reload("abc123", "0.7.1", &older_version));
-
-        assert!(!needs_reload("", "0.7.1", &newer_build));
-        assert!(!needs_reload(
-            "abc123",
-            "0.7.1",
-            &WebVersion {
-                build: String::new(),
-                version: None,
-            }
-        ));
+        assert!(!needs_reload("abc123", &deployed));
+        assert!(needs_reload("def456", &deployed));
+        // A page that wasn't built by the script has no build to compare.
+        assert!(!needs_reload("", &deployed));
     }
 }

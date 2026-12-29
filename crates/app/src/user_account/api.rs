@@ -294,8 +294,7 @@ pub(crate) struct RegisterRequest<'a> {
     pub auth_key: &'a str,
     pub device_name: &'a str,
     pub device_kind: &'a str,
-    /// Remember me: without it the Worker sets no cookie, so nothing of the session
-    /// outlives the tab.
+    /// Remember me: without it the session is short and only reads the account.
     pub remember: bool,
 }
 
@@ -305,8 +304,7 @@ pub(crate) struct LoginRequest<'a> {
     pub auth_key: &'a str,
     pub device_name: &'a str,
     pub device_kind: &'a str,
-    /// Remember me: without it the Worker sets no cookie, so nothing of the session
-    /// outlives the tab.
+    /// Remember me: without it the session is short and only reads the account.
     pub remember: bool,
 }
 

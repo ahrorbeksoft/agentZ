@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use agentz_protocol::Request;
 use agentz_protocol::accounts::AgentAccount;
-use agentz_protocol::agents::{AgentId, InstallState};
+use agentz_protocol::agents::AgentId;
 use agentz_protocol::mcp_servers::{IGNORES_MCP_SERVERS, McpServer};
 use gpui::{AnyElement, App, Context, Entity, Task, Window};
 use text_input::TextInput;
@@ -252,7 +252,7 @@ impl SettingsPage {
             .read(cx)
             .agents()
             .iter()
-            .filter(|agent| matches!(agent.install_state, InstallState::Installed { .. }))
+            .filter(|agent| agent.install_state.is_installed())
             .map(|agent| McpAgent {
                 id: agent.id().clone(),
                 name: agent.name().to_string(),
