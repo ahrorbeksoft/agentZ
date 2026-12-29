@@ -26,7 +26,6 @@ fn open_kept(
     &mut VisualTestContext,
 ) {
     let copy = MachineCopy {
-        session: None,
         threads: vec![ThreadCopy {
             connection: ConnectionId::Thread(ThreadId(2)),
             copy: 30,
@@ -39,6 +38,7 @@ fn open_kept(
             elided: Vec::new(),
             outline: Vec::new(),
         }],
+        ..MachineCopy::default()
     };
     let client = cx.update(|cx| {
         crate::init_for_test(cx);

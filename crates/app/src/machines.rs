@@ -207,6 +207,8 @@ pub struct Machines {
     /// This Mac first, then the enabled saved machines in their saved order.
     clients: Vec<Entity<ServerClient>>,
     subscriptions: HashMap<MachineId, Vec<Subscription>>,
+    /// This Mac and every saved machine, enabled or not: the local copies kept.
+    saved: Vec<MachineId>,
     /// Requests giving a machine Shared's skills and MCP servers, while they're sent.
     shared_list_syncs: HashMap<MachineId, Task<()>>,
     /// The steps last tried for each machine's lists, this connection.
@@ -262,6 +264,7 @@ pub fn init(cx: &mut App) {
         let mut this = Machines {
             clients: Vec::new(),
             subscriptions: HashMap::default(),
+            saved: Vec::new(),
             shared_list_syncs: HashMap::default(),
             shared_list_attempts: HashMap::default(),
             login_pushes: HashMap::default(),
@@ -304,6 +307,7 @@ pub fn init_for_test(clients: Vec<Entity<ServerClient>>, cx: &mut App) {
         let mut this = Machines {
             clients: Vec::new(),
             subscriptions: HashMap::default(),
+            saved: Vec::new(),
             shared_list_syncs: HashMap::default(),
             shared_list_attempts: HashMap::default(),
             login_pushes: HashMap::default(),

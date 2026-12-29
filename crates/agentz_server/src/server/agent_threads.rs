@@ -7,7 +7,7 @@ use std::sync::Arc;
 use agent_client_protocol::v1::schema as acp;
 use agent_thread::{AgentThread, Attachments};
 use agentz_protocol::ConnectionId;
-use agentz_protocol::accounts::AgentAccount;
+use agentz_protocol::accounts::{AccountId, AgentAccount};
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::mcp_servers::AGENTZ_SERVER_NAME;
 use agentz_protocol::thread::ThreadAgent;
@@ -118,6 +118,37 @@ impl Server {
         Ok(result)
     }
 
+    /// Whether the thread's agent predicts the next message. Each prediction is a request on
+    /// the user's plan, and a delegated task's next message comes from its parent (t3code's
+    /// `canSuggestPrompt`).
+    pub(super) fn suggests_prompts(&self, thread: &projects::Thread) -> bool {
+        self.prompt_suggestions && thread.task.is_none()
+    }
+
+    /// Gives a thread what the server keeps for it, whether its agent was just started or
+    /// taken over from the server before.
+    pub(super) fn set_up_thread(
+        &self,
+        agent_thread: &mut AgentThread,
+        thread_id: ThreadId,
+        agent_id: &AgentId,
+        account: Option<AccountId>,
+    ) {
+        agent_thread.set_approves_in_bypass(self.approve_in_bypass);
+        agent_thread.set_session_login(
+            self.projects
+                .thread(thread_id)
+                .and_then(|thread| thread.session_login.clone()),
+        );
+        if let Some(cwd) = self.projects.thread_folder(thread_id) {
+            agent_thread.set_turn_hook(self.turn_hook(cwd, thread_id));
+        }
+        agent_thread.set_attachments(self.attachments_for_thread(thread_id));
+        let (queued_messages, steering) = self.queues.state(thread_id);
+        agent_thread.set_queued_messages(queued_messages, steering);
+        self.set_login_methods(agent_thread, agent_id, account);
+    }
+
     pub(super) fn start_thread(&mut self, thread_id: ThreadId) -> Result<AgentThread> {
         let thread = self.projects.thread(thread_id).context("no such thread")?;
         let cwd = self
@@ -132,7 +163,6 @@ impl Server {
             .clone()
             .filter(|_| !never_prompted)
             .map(acp::SessionId::new);
-        let session_login = thread.session_login.clone();
         if let Some(task) = thread.task.as_ref().filter(|task| task.is_agents_own()) {
             let running = task.outcome.is_none();
             let agent_name = thread
@@ -170,9 +200,7 @@ impl Server {
         };
         let mut account = thread.account;
         let is_draft = thread.is_draft;
-        // Each prediction is a request on the user's plan, and a delegated task's next message
-        // comes from its parent (t3code's `canSuggestPrompt`).
-        let prompt_suggestions = self.prompt_suggestions && thread.task.is_none();
+        let prompt_suggestions = self.suggests_prompts(thread);
         // A draft has nothing of a login's yet, so one made while the agent had no account
         // takes the account for new threads once there is one.
         if account.is_none() && is_draft {
@@ -295,15 +323,13 @@ impl Server {
             self.runtime.clone(),
             self.agent_name(&agent_id),
             command,
-            cwd.clone(),
+            cwd,
             previous_session,
             Some(self.agent_terminal_host(thread_id)),
             Some(self.agent_mcp_host()),
             self.acp_v2,
             prompt_suggestions,
         );
-        agent_thread.set_approves_in_bypass(self.approve_in_bypass);
-        agent_thread.set_session_login(session_login);
         agent_thread.set_agent_version(self.agent_version(&agent_id));
         agent_thread.set_agent(ThreadAgent {
             agent_id: agent_id.0.to_string(),
@@ -339,10 +365,7 @@ impl Server {
         agent_thread.set_mcp_servers(mcp_servers);
         // The project's directives are told even where agentZ's tools aren't given.
         give_thread_instructions(self, &mut agent_thread, thread_id, gives_agentz);
-        agent_thread.set_turn_hook(self.turn_hook(cwd, thread_id));
-        agent_thread.set_attachments(self.attachments_for_thread(thread_id));
-        let (queued_messages, steering) = self.queues.state(thread_id);
-        agent_thread.set_queued_messages(queued_messages, steering);
+        self.set_up_thread(&mut agent_thread, thread_id, &agent_id, account);
         agent_thread.set_workspace_setup(self.workspace_setup(thread_id));
         let settings = self.account_settings(&agent_id, account);
         agent_thread.set_defaults(settings.session_defaults());
@@ -350,7 +373,6 @@ impl Server {
         if let Some(config_options) = self.pending_session_choices.remove(&thread_id) {
             agent_thread.choose_for_next_session(config_options);
         }
-        self.set_login_methods(&mut agent_thread, &agent_id, account);
         self.load_transcript(thread_id);
         let connection = ConnectionId::Thread(thread_id);
         self.forward(inbox, move |message| Input::Thread(connection, message));

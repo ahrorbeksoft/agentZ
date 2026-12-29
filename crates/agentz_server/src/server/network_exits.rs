@@ -153,11 +153,10 @@ impl Server {
             .chain(login_sessions.into_iter().map(ConnectionId::LoginSession));
         for connection in connections {
             let restarted = self.update_thread(connection, |thread| {
-                let Some(command) = thread.state.command.clone() else {
-                    return false;
-                };
-                thread.restart_with(with_proxy(command, url.as_deref(), &own_env), None);
-                true
+                thread.restart_with(
+                    |command| with_proxy(command, url.as_deref(), &own_env),
+                    None,
+                )
             });
             // One still starting would start without it: it starts again from the account.
             if let (Ok(false), ConnectionId::Thread(thread_id)) = (restarted, connection) {

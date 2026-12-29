@@ -28,6 +28,20 @@ impl Machines {
             })
             .cloned()
             .collect();
+        let saved: Vec<MachineId> = std::iter::once(MachineId::Local)
+            .chain(
+                AppSettingsStore::global(cx)
+                    .read(cx)
+                    .settings()
+                    .machines
+                    .iter()
+                    .map(|profile| MachineId::Remote(profile.id)),
+            )
+            .collect();
+        if saved != self.saved {
+            crate::server_client::local_copy::forget_removed_machines(&saved, cx);
+            self.saved = saved;
+        }
         let mut changed = false;
         self.clients.retain(|client| {
             let client = client.read(cx);

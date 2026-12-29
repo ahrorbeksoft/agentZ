@@ -560,6 +560,11 @@ async fn api_key_accounts_keep_their_key() {
     client
         .wait_until(|client| *client.thread(thread).status() == ConnectionStatus::Ready)
         .await;
+    // The key stays on the machine: apps and browsers write what they're sent to their disks.
+    for connection in [login, thread] {
+        let sent = serde_json::to_string(client.thread(connection)).expect("serializes");
+        assert!(!sent.contains("mk-good"), "{connection:?}");
+    }
 
     client.ok(Request::Logout(login)).await;
     client

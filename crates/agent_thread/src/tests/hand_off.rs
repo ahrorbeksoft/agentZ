@@ -403,39 +403,35 @@ async fn steers_into_an_antigravity_turn_handed_off_mid_turn() {
     assert!(thread.thread.state.steering_messages.is_empty());
 }
 
-/// Started again after a handoff, an agent still gets its tool credential, which what clients
-/// see of its command leaves out.
+/// Started again after a handoff, an agent still gets what it was started with, its account's
+/// key and its tool credential, of which no client sees anything.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_handed_off_agent_starts_again_with_its_tool_token() {
+async fn a_handed_off_agent_starts_again_with_its_credentials() {
     const TOKEN: &str = agentz_protocol::TOOL_TOKEN_VARIABLE;
     let Some(mut command) = mock_agent(&[]) else {
         return;
     };
     command.env.insert(TOKEN.into(), "the-token".into());
-    let mut thread = start(command, None);
+    command
+        .env
+        .insert("MOCK_API_KEY".into(), "sk-secret".into());
+    let mut thread = start(command.clone(), None);
     thread
         .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
         .await;
+    let shown = serde_json::to_string(&*thread.thread).expect("serializes");
+    assert!(!shown.contains("the-token") && !shown.contains("sk-secret"));
     let mut thread = hand_to_new_thread(thread).await;
     thread
         .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
         .await;
     let first = thread.thread.agent_pid();
 
-    thread.update(|thread| {
-        thread.restore_tool_token("the-token");
-        thread.reload();
-    });
+    thread.update(|thread| thread.reload());
     thread
         .wait_until(|thread| {
             thread.status() == &ConnectionStatus::Ready && thread.agent_pid() != first
         })
         .await;
-    let started = thread.thread.command.as_ref().expect("its command");
-    assert_eq!(
-        started.env.get(TOKEN).map(String::as_str),
-        Some("the-token")
-    );
-    let shown = thread.thread.state.command.as_ref().expect("its command");
-    assert!(!shown.env.contains_key(TOKEN));
+    assert_eq!(thread.thread.command(), Some(&command));
 }

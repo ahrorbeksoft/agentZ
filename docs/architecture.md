@@ -3562,7 +3562,11 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   only while what the browser writes outlives the tab (`web_storage::is_remembered`: signed
   in with Remember me, or not signed in, where the browser keeps its pairings as before).
   Delete local data deletes the database; a machine whose connection closed for good drops
-  its copy.
+  its copy, and a machine removed from the app loses it (`forget_removed_machines`: the next
+  one added gets its id). A copy of an older `COPY_VERSION`, or one that can't be read, is
+  written again as soon as it's read, so what a copy shouldn't hold leaves the disk even while
+  its machine is offline: 0.8.3's held each thread's start command, API keys included. That
+  command (`AgentThread::command`) is the server's alone, never in `ThreadState`.
 - **Steer** (`server/queue_requests.rs`, `AgentThread::steer_message`, `claude_steering.rs`,
   picked in `design/thread/`): a queued message has Steer beside Send Now (`SteerQueuedMessage`), and
   Enter in the focused, empty composer steers the next one. An agent on ACP v2

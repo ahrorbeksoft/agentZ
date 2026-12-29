@@ -25,6 +25,7 @@ fn streamed_text_goes_as_what_was_appended() {
 
 use super::handoff::exit_code;
 use super::*;
+use crate::agents::AgentCommand;
 
 fn tool_call(title: &str, status: acp::ToolCallStatus) -> Entry {
     Entry::ToolCall(ToolCall::new(

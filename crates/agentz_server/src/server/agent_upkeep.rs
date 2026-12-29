@@ -88,11 +88,15 @@ impl Server {
     }
 
     /// Stops the thread's agent, keeping its conversation first: starting again, the thread
-    /// opens with it.
+    /// opens with it. The agent's credentials end with it: the next one gets its own, and with
+    /// two for one thread a handoff could bring the dead one.
     pub(super) fn stop_agent(&mut self, thread_id: ThreadId) {
         self.save_transcript(thread_id);
         self.saved_transcripts.remove(&thread_id);
         self.threads.remove(&thread_id);
+        self.tool_sessions
+            .retain(|_, session_thread| *session_thread != thread_id);
+        self.mcp_proxy.remove_thread(thread_id);
     }
 
     /// Saves the conversations that changed, at most every [`TRANSCRIPT_SAVE_DELAY`].

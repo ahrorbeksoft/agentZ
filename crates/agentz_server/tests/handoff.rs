@@ -19,7 +19,7 @@ use agent_client_protocol::v1::schema as acp;
 use agentz_client::Connection;
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::terminal::{TerminalCommand, TerminalInput, TerminalKey};
-use agentz_protocol::thread::{Entry, SecretAnswer, SecretValue, ThreadView};
+use agentz_protocol::thread::{ConnectionStatus, Entry, SecretAnswer, SecretValue, ThreadView};
 use agentz_protocol::{CAPABILITY_HAND_OFF, ClientKind, ConnectionId, Event, Request, Response};
 use futures::StreamExt as _;
 
@@ -780,6 +780,35 @@ async fn hands_agents_to_a_new_server() {
         agent_text(view).contains("Secret: saved, 4 characters")
     })
     .await;
+
+    shut_down(connection, &socket).await;
+}
+
+/// An agent taken over starts again as the server before would have started it: asked for ACP v2
+/// while that's switched on.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_taken_over_starts_again_on_the_same_acp_version() {
+    let Some(data_dir) = start_with_the_mock(serde_json::json!({"MOCK_ACP_V2": "1"})) else {
+        return;
+    };
+    let project_dir = tempfile::tempdir().expect("temp dir");
+    let socket = data_dir.path().join("server.sock");
+    let (connection, mut events) = connect_app(&socket).await.expect("connects");
+    let response = connection.request(Request::SetAcpV2(true)).await;
+    assert_eq!(response.expect("switches"), Response::Ok);
+    let (thread, mut view) = open_thread(&connection, project_dir.path()).await;
+    let is_ready = |view: &ThreadView| *view.status() == ConnectionStatus::Ready;
+    wait_for_thread(&mut events, thread, &mut view, is_ready).await;
+    // An agent on v1 takes no messages into its turn; this one isn't Antigravity.
+    assert!(view.state.supports_steering);
+
+    let (connection, mut events, mut view) = hand_off(connection, &socket, thread).await;
+    wait_for_thread(&mut events, thread, &mut view, is_ready).await;
+    let response = connection.request(Request::Reload(thread)).await;
+    assert_eq!(response.expect("reloads"), Response::Ok);
+    wait_for_thread(&mut events, thread, &mut view, |view| !is_ready(view)).await;
+    wait_for_thread(&mut events, thread, &mut view, is_ready).await;
+    assert!(view.state.supports_steering);
 
     shut_down(connection, &socket).await;
 }

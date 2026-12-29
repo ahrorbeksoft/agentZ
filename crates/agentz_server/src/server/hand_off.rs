@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use agent_thread::AgentThread;
 use agentz_protocol::Response;
+use agentz_protocol::accounts::AgentAccount;
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::terminal::TerminalKey;
 use anyhow::{Context as _, Result, anyhow};
@@ -374,34 +375,24 @@ impl Server {
                     continue;
                 }
             };
-            thread.set_approves_in_bypass(self.approve_in_bypass);
-            if let Some(cwd) = self.projects.thread_folder(thread_id) {
-                thread.set_turn_hook(self.turn_hook(cwd, thread_id));
+            let session_account = self.projects.thread(thread_id).and_then(|record| {
+                thread.set_asks_for(self.acp_v2, self.suggests_prompts(record));
+                Some(AgentAccount {
+                    agent_id: AgentId::new(record.agent_id.clone()?),
+                    account: record.account,
+                })
+            });
+            if let Some(AgentAccount { agent_id, account }) = &session_account {
+                self.set_up_thread(&mut thread, thread_id, agent_id, *account);
             }
-            thread.set_session_login(
-                self.projects
-                    .thread(thread_id)
-                    .and_then(|record| record.session_login.clone()),
-            );
-            thread.set_attachments(self.attachments_for_thread(thread_id));
-            let (queued_messages, steering) = self.queues.state(thread_id);
-            thread.set_queued_messages(queued_messages, steering);
             if let Some(token) = handed.token {
-                thread.restore_tool_token(&token);
                 self.tool_sessions.insert(token, thread_id);
                 give_thread_instructions(self, &mut thread, thread_id, true);
             } else {
                 give_thread_instructions(self, &mut thread, thread_id, false);
             }
             if let Some(mcp_token) = handed.mcp_token
-                && let Some(session_account) = self.projects.thread(thread_id).and_then(|record| {
-                    record.agent_id.clone().map(|agent_id| {
-                        agentz_protocol::accounts::AgentAccount {
-                            agent_id: AgentId::new(agent_id),
-                            account: record.account,
-                        }
-                    })
-                })
+                && let Some(session_account) = session_account
             {
                 self.mcp_proxy.register(
                     mcp_token,

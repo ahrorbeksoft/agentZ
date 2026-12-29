@@ -60,7 +60,7 @@ impl Server {
             let reader = key_login.reader.clone()?;
             let (agent_id, account) = on_account.as_ref()?;
             let folder = accounts::reader_folder(&self.data_dir, agent_id);
-            let command = self.connection_thread(connection)?.state.command.clone()?;
+            let command = self.connection_thread(connection)?.command()?.clone();
             let command = with_key(command, &key_login.variable, Some(key.clone()));
             let http = self.account_http_client(agent_id, *account);
             Some(async move { reader.read(command, http?, &folder?).await })
@@ -88,13 +88,13 @@ impl Server {
         key: Option<String>,
     ) -> Result<()> {
         self.update_thread(connection, |thread| {
-            let started_with = started_key(thread, key_login);
-            match thread.state.command.clone() {
-                Some(command) if started_with != key => thread
-                    .restart_with(with_key(command, &key_login.variable, key), Some(method_id)),
+            if thread.command().is_some() && started_key(thread, key_login) != key {
+                let variable = &key_login.variable;
+                thread.restart_with(|command| with_key(command, variable, key), Some(method_id));
+            } else {
                 // The key reaches the agent through its environment, not `authenticate`.
-                _ if key.is_some() => thread.authenticate(method_id, None),
-                _ => thread.authenticate(method_id, meta),
+                let meta = if key.is_some() { None } else { meta };
+                thread.authenticate(method_id, meta);
             }
         })
     }
@@ -124,11 +124,8 @@ impl Server {
             }
         });
         self.update_thread(connection, |thread| {
-            if let Some(command) = thread.state.command.clone() {
-                thread.restart_with(with_key(command, &key_login.variable, None), None);
-            }
-        })?;
-        Ok(())
+            thread.restart_with(|command| with_key(command, &key_login.variable, None), None);
+        })
     }
 
     /// After a login made in agentZ, the account keeps the key its agent was started with, or
@@ -207,9 +204,7 @@ fn entered_key(meta: Option<&acp::Meta>) -> Result<String> {
 /// The key the thread's agent was started with, if it's running.
 fn started_key(thread: &AgentThread, key_login: &KeyLogin) -> Option<String> {
     thread
-        .state
-        .command
-        .as_ref()
+        .command()
         .and_then(|command| command.env.get(&key_login.variable))
         .cloned()
 }

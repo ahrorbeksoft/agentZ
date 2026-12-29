@@ -455,10 +455,14 @@ impl Server {
     /// The credential a thread's agent holds, for tests calling as it.
     #[cfg(test)]
     pub(crate) fn tool_token(&self, thread_id: ThreadId) -> Option<String> {
-        self.tool_sessions
+        let mut tokens = self
+            .tool_sessions
             .iter()
-            .find(|(_, thread)| **thread == thread_id)
-            .map(|(token, _)| token.clone())
+            .filter(|(_, thread)| **thread == thread_id)
+            .map(|(token, _)| token.clone());
+        let token = tokens.next();
+        assert_eq!(tokens.next(), None, "an agent stopped kept its credential");
+        token
     }
 }
 

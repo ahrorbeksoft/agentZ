@@ -23,7 +23,7 @@ use agentz_protocol::{ConnectionId, ProjectsRevision, SessionSnapshot};
 use anyhow::{Context as _, Result};
 #[cfg(not(target_family = "wasm"))]
 use gpui::AppContext as _;
-use gpui::{AsyncApp, Context, Task, WeakEntity};
+use gpui::{App, AsyncApp, Context, Task, WeakEntity};
 use serde::{Deserialize, Serialize};
 use util::ResultExt as _;
 
@@ -37,9 +37,17 @@ const MOST_BYTES: usize = 16 * 1024 * 1024;
 /// How long after a change the copy is written, so a streaming turn writes it seldom.
 const SAVE_AFTER: Duration = Duration::from_secs(2);
 
+/// Raised when what older copies hold has to go from the disk: one that says less is written
+/// again as soon as it's read, not only once its machine answers. 1: 0.8.3's threads held
+/// their agents' start commands, with API keys and login tokens.
+const COPY_VERSION: u32 = 1;
+
 /// What's kept of a machine.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct MachineCopy {
+    /// [`COPY_VERSION`] when it was written.
+    #[serde(default)]
+    pub(crate) version: u32,
     /// The session as last taken in, its projects as the app has them now
     /// (`projects_revision`).
     #[serde(default)]
@@ -63,7 +71,37 @@ pub(crate) struct ThreadCopy {
     pub(crate) outline: Vec<TurnOutline>,
 }
 
+impl Default for MachineCopy {
+    fn default() -> Self {
+        Self {
+            version: COPY_VERSION,
+            session: None,
+            threads: Vec::new(),
+        }
+    }
+}
+
 impl MachineCopy {
+    /// Takes in a copy as it was written, with whether it has to be written again at once:
+    /// one from before [`COPY_VERSION`], or one that can't be read, which nothing is used of
+    /// and may hold what it shouldn't.
+    fn from_json(json: &str) -> (Self, bool) {
+        match serde_json::from_str::<Self>(json).context("reading a machine's copy") {
+            Ok(copy) if copy.version >= COPY_VERSION => (copy, false),
+            Ok(copy) => (
+                Self {
+                    version: COPY_VERSION,
+                    ..copy
+                },
+                true,
+            ),
+            Err(error) => {
+                log::error!("{error:#}");
+                (Self::default(), true)
+            }
+        }
+    }
+
     /// Keeps `thread` in its place, or first when it's new, dropping the oldest past
     /// [`THREADS_KEPT`].
     pub(crate) fn keep_thread(&mut self, thread: ThreadCopy) {
@@ -190,6 +228,49 @@ async fn write(machine: MachineId, json: String, _: &mut AsyncApp) -> Result<()>
     indexed_db::write(&machine.slug(), json).await
 }
 
+/// Deletes the copies of machines no longer saved. Nothing would load them again but a machine
+/// added later, which gets the id of the last one removed.
+pub(crate) fn forget_removed_machines(saved: &[MachineId], cx: &mut App) {
+    // Tests have no copies on the disk, and the data directory may be the user's own.
+    if cfg!(test) {
+        return;
+    }
+    let kept: Vec<String> = saved.iter().map(|machine| machine.slug()).collect();
+    #[cfg(not(target_family = "wasm"))]
+    cx.background_spawn(async move {
+        remove_other_copies(&paths::data_dir().join("machines"), &kept).log_err();
+    })
+    .detach();
+    // Not remembered, the browser is left as it is, without a database made for this.
+    #[cfg(target_family = "wasm")]
+    if crate::web_storage::is_remembered() {
+        cx.spawn(async move |_| indexed_db::keep_only(&kept).await.log_err())
+            .detach();
+    }
+}
+
+/// Removes the copies in `folder` of any machine but `kept`'s.
+#[cfg(not(target_family = "wasm"))]
+fn remove_other_copies(folder: &std::path::Path, kept: &[String]) -> Result<()> {
+    let files = match std::fs::read_dir(folder) {
+        Ok(files) => files,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error).context("reading the machines' folder"),
+    };
+    for file in files {
+        let path = file.context("reading the machines' folder")?.path();
+        let of_another = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.strip_suffix("-copy.json"))
+            .is_some_and(|slug| !kept.iter().any(|kept| kept == slug));
+        if of_another {
+            crate::storage::remove(&path)?;
+        }
+    }
+    Ok(())
+}
+
 impl ServerClient {
     /// Reads the machine's copy before it first connects, draws it, and has the first
     /// flight resume from it.
@@ -200,20 +281,17 @@ impl ServerClient {
         if !keeps_on_disk(machine) {
             return;
         }
-        let copy = match read(machine, cx).await {
-            Ok(Some(json)) => serde_json::from_str::<MachineCopy>(&json)
-                .context("reading a machine's copy")
-                .log_err(),
-            Ok(None) => None,
-            Err(error) => {
-                log::error!("{error:#}");
-                None
-            }
+        let json = match read(machine, cx).await {
+            Ok(Some(json)) => json,
+            Ok(None) => return,
+            Err(error) => return log::error!("{error:#}"),
         };
-        if let Some(copy) = copy {
-            this.update(cx, |this, cx| this.restore_local_copy(copy, cx))
-                .ok();
+        let (copy, write_again) = MachineCopy::from_json(&json);
+        if write_again && let Some(json) = copy.to_json().log_err() {
+            write(machine, json, cx).await.log_err();
         }
+        this.update(cx, |this, cx| this.restore_local_copy(copy, cx))
+            .ok();
     }
 
     /// Draws `copy` until the server answers: its session, and its threads as they open.
@@ -222,7 +300,9 @@ impl ServerClient {
         if self.session_loaded {
             return;
         }
-        let MachineCopy { session, threads } = copy;
+        let MachineCopy {
+            session, threads, ..
+        } = copy;
         if let Some(session) = session {
             self.local_copy.projects_revision = Some(session.projects_revision);
             self.restore_session(session, cx);
@@ -374,6 +454,51 @@ mod tests {
         let read: MachineCopy =
             serde_json::from_str(&copy.to_json().expect("written")).expect("read");
         assert_eq!(read, copy);
+    }
+
+    /// A copy 0.8.3 wrote held each thread's start command, API key included: it's written
+    /// again without it as soon as it's read, its machine reached or not.
+    #[test]
+    fn an_older_copy_is_written_again_without_its_threads_commands() {
+        let mut older = MachineCopy::default();
+        older.keep_thread(thread(7));
+        let (_, again) = MachineCopy::from_json(&older.to_json().expect("written"));
+        assert!(!again, "one of this version is left as it is");
+
+        let mut json: serde_json::Value =
+            serde_json::from_str(&older.to_json().expect("written")).expect("read");
+        json.as_object_mut().expect("a copy").remove("version");
+        json["threads"][0]["view"]["state"]["command"] = serde_json::json!({
+            "path": "/usr/bin/agent", "args": [], "env": {"AGENT_API_KEY": "sk-secret"},
+        });
+        let (copy, again) = MachineCopy::from_json(&json.to_string());
+        assert!(again);
+        assert_eq!(copy, older, "the conversation stays");
+        assert!(!copy.to_json().expect("written").contains("sk-secret"));
+
+        // Nor does one that can't be read stay on the disk.
+        let (copy, again) = MachineCopy::from_json(r#"{"threads": [{"command": "sk-secret"}]}"#);
+        assert!(again);
+        assert_eq!(copy, MachineCopy::default());
+    }
+
+    /// A machine added after another was removed gets its id, so its copy must be gone.
+    #[test]
+    fn a_removed_machines_copy_is_deleted() {
+        let folder = tempfile::tempdir().expect("a folder");
+        for name in [
+            "remote-1-copy.json",
+            "remote-2-copy.json",
+            "viewed-remote-2.json",
+        ] {
+            std::fs::write(folder.path().join(name), "{}").expect("written");
+        }
+        remove_other_copies(folder.path(), &["local".into(), "remote-1".into()]).expect("removed");
+        let left = |name: &str| folder.path().join(name).exists();
+        assert!(left("remote-1-copy.json"));
+        assert!(!left("remote-2-copy.json"));
+        assert!(left("viewed-remote-2.json"), "only the copies");
+        remove_other_copies(&folder.path().join("none"), &[]).expect("nothing to remove");
     }
 
     /// A browser keeps a copy only while what it writes outlives the tab; the desktop app

@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use agent_thread::AgentSnapshot;
+use agentz_protocol::agents::AgentCommand;
 use anyhow::{Context as _, Result, anyhow, bail};
 use nix::sys::socket::{ControlMessage, ControlMessageOwned, MsgFlags, recvmsg, sendmsg};
 use projects::ThreadId;
@@ -142,8 +143,7 @@ pub fn receive(connection: UnixStream) -> Result<(UnixListener, HandedOver, Take
     (&connection)
         .read_exact(&mut manifest)
         .context("reading the handoff's manifest")?;
-    let manifest: Manifest =
-        serde_json::from_slice(&manifest).context("parsing the handoff's manifest")?;
+    let manifest = read_manifest(&manifest).context("parsing the handoff's manifest")?;
     let listener = UnixListener::from(receive_fd(&connection).context("receiving the socket")?);
     let pages_listener = manifest
         .pages
@@ -218,6 +218,38 @@ impl Handover {
             .write_all(&[COMMIT])
             .context("telling the new server to take over")
     }
+}
+
+fn read_manifest(json: &[u8]) -> Result<Manifest> {
+    let mut manifest: Manifest = serde_json::from_slice(json)?;
+    if manifest
+        .agents
+        .iter()
+        .all(|handed| handed.agent.has_command())
+    {
+        return Ok(manifest);
+    }
+    // 0.8.3 had each agent's command in what clients see of its thread, without its credential
+    // for agentZ's tools. An agent without its command couldn't be started again.
+    let as_sent: serde_json::Value = serde_json::from_slice(json)?;
+    for (index, handed) in manifest.agents.iter_mut().enumerate() {
+        let command = as_sent.pointer(&format!("/agents/{index}/agent/view/state/command"));
+        let Some(mut command) = command
+            .map(Option::<AgentCommand>::deserialize)
+            .transpose()?
+            .flatten()
+        else {
+            continue;
+        };
+        if let Some(token) = &handed.token {
+            command.env.insert(
+                agentz_protocol::TOOL_TOKEN_VARIABLE.to_string(),
+                token.clone(),
+            );
+        }
+        handed.agent.set_command(command);
+    }
+    Ok(manifest)
 }
 
 fn ready_answer(manifest: &Manifest) -> u8 {
@@ -354,5 +386,42 @@ mod tests {
         let older: Manifest =
             serde_json::from_str(r#"{"terminals": [], "palette": null}"#).expect("parses");
         assert_eq!(ready_answer(&older), READY);
+    }
+
+    /// An agent 0.8.3 hands over can be started again: its command was in what clients saw,
+    /// less the credential for agentZ's tools, which came beside it.
+    #[test]
+    fn an_agent_from_0_8_3_brings_its_command() {
+        let command = serde_json::json!({
+            "path": "/opt/agent", "args": ["acp"], "env": {"AGENT_API_KEY": "sk-secret"},
+        });
+        let manifest = serde_json::json!({
+            "terminals": [],
+            "agents": [{
+                "thread_id": 4,
+                "token": "the-token",
+                "agent": {
+                    "view": {"state": {"command": command}, "entries": []},
+                    "session_id": "session",
+                    "previous_session": null,
+                    "pending_title": null,
+                    "mcp_servers": [],
+                    "defaults": agentz_protocol::thread::SessionDefaults::default(),
+                    "stderr_lines": [],
+                    "pid": 1,
+                    "prompt_id": null,
+                    "unanswered": [],
+                    "stdout_rest": [],
+                    "stderr_rest": [],
+                },
+            }],
+        });
+        let manifest = read_manifest(manifest.to_string().as_bytes()).expect("parses");
+        let handed = serde_json::to_value(&manifest.agents[0].agent).expect("serializes");
+        assert_eq!(
+            handed["command"]["env"],
+            serde_json::json!({"AGENT_API_KEY": "sk-secret", "AGENTZ_TOOL_TOKEN": "the-token"})
+        );
+        assert!(handed["view"]["state"].get("command").is_none());
     }
 }

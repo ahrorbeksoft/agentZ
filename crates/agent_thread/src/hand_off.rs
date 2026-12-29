@@ -19,6 +19,8 @@ use anyhow::{Context as _, Result};
 #[cfg(unix)]
 use futures::channel::mpsc;
 #[cfg(unix)]
+use registry::AgentCommand;
+#[cfg(unix)]
 use tokio::task::JoinSet;
 
 #[cfg(unix)]
@@ -150,6 +152,7 @@ impl AgentThread {
         Ok(HandedOffAgent {
             snapshot: AgentSnapshot {
                 view,
+                command: self.command.clone(),
                 session_id,
                 previous_session: self.previous_session.clone(),
                 pending_title: self.pending_title.clone(),
@@ -240,6 +243,7 @@ impl AgentThread {
         this.adopted_process = Some(ProcessGuard(process));
         let is_working = snapshot.view.is_working();
         this.view = snapshot.view;
+        this.command = snapshot.command;
         // The message to retry stayed with the server it came from.
         this.view.state.failed_message = None;
         this.has_conversation = true;
@@ -363,19 +367,6 @@ impl AgentThread {
         Ok((this, inbox))
     }
 
-    /// Gives an adopted agent's command the tool credential it was started with, for its next
-    /// start: the snapshot leaves it out, as clients see that command.
-    #[cfg(unix)]
-    pub fn restore_tool_token(&mut self, token: &str) {
-        self.command = self.view.state.command.clone().map(|mut command| {
-            command.env.insert(
-                agentz_protocol::TOOL_TOKEN_VARIABLE.to_string(),
-                token.to_string(),
-            );
-            command
-        });
-    }
-
     #[cfg(unix)]
     pub(crate) fn reconnected(&mut self, connection: ConnectionTo<Agent>) {
         let Some(session_id) = self.pending_session.take() else {
@@ -390,6 +381,19 @@ impl AgentThread {
         for prompt in std::mem::take(&mut self.queued_prompts) {
             self.send_to_agent(prompt);
         }
+    }
+}
+
+#[cfg(unix)]
+impl AgentSnapshot {
+    /// Whether it brings the command its agent runs, without which the agent can't be started
+    /// again. 0.8.3's doesn't: it had the command in what clients see.
+    pub fn has_command(&self) -> bool {
+        self.command.is_some()
+    }
+
+    pub fn set_command(&mut self, command: AgentCommand) {
+        self.command = Some(command);
     }
 }
 

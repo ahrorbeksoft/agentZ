@@ -139,21 +139,27 @@ impl AgentThread {
     /// Zed's "Reload Agent": restarts the agent and reopens the session. The thread keeps its
     /// conversation, unless it was still replaying in, when it comes again.
     pub fn reload(&mut self) {
-        // The full command, with the credential `state.command` doesn't show.
-        let Some(command) = self
-            .command
-            .clone()
-            .or_else(|| self.view.state.command.clone())
-        else {
-            return;
-        };
-        self.restart_with(command, None);
+        self.restart_with(|command| command, None);
     }
 
-    /// Restarts the agent with `command` in place of the one it runs, as [`Self::reload`] does,
+    /// The command the agent runs, with the account's key or token in its environment: for the
+    /// server alone, never for a client.
+    pub fn command(&self) -> Option<&AgentCommand> {
+        self.command.as_ref()
+    }
+
+    /// Restarts the agent with its command as `change` leaves it, as [`Self::reload`] does,
     /// then logs in with `log_in_with` if given: for a login the agent reads from its
-    /// environment, which only a new process takes.
-    pub fn restart_with(&mut self, command: AgentCommand, log_in_with: Option<acp::AuthMethodId>) {
+    /// environment, which only a new process takes. False when it hasn't started yet, so there
+    /// is no command to change.
+    pub fn restart_with(
+        &mut self,
+        change: impl FnOnce(AgentCommand) -> AgentCommand,
+        log_in_with: Option<acp::AuthMethodId>,
+    ) -> bool {
+        let Some(command) = self.command.clone().map(change) else {
+            return false;
+        };
         // The new agent waits for the old one to close the session it will load.
         let stopping = self.stop_agent();
         self.generation = next_generation();
@@ -205,6 +211,7 @@ impl AgentThread {
             }
             .boxed(),
         );
+        true
     }
 
     /// Takes the agent out of the thread. The future it returns closes the agent's session

@@ -501,9 +501,6 @@ impl Server {
                 continue;
             }
             self.stop_agent(thread_id);
-            self.tool_sessions
-                .retain(|_, session_thread| *session_thread != thread_id);
-            self.mcp_proxy.remove_thread(thread_id);
             self.update_thread(ConnectionId::Thread(thread_id), |thread| {
                 if let Some(prompt) = continuation {
                     thread.send_from(prompt, ThreadCreator::Thread(thread_id));
