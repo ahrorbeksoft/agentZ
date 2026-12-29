@@ -215,8 +215,13 @@ function letsNoneIn(machine: Machine): string {
   return `${machine.machine} lets no connected apps in. The user can change that in Settings › Sharing.`;
 }
 
+/** The machines by name, and by id too where two share one. */
 function listed(machines: Machine[]): string {
-  return machines.map((machine) => machine.machine).join(", ");
+  const sharesName = (machine: Machine) =>
+    machines.some((other) => other !== machine && other.machine.toLowerCase() === machine.machine.toLowerCase());
+  return machines
+    .map((machine) => (sharesName(machine) ? `${machine.machine} (${machine.machine_id})` : machine.machine))
+    .join(", ");
 }
 
 /** The machine a call names, by its id or its name, or the only one there is. */

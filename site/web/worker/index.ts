@@ -12,7 +12,6 @@ import {
   reclaimIdleTunnels,
 } from "./relay.ts";
 import { machineTokenOf } from "./relay_access.ts";
-import { reachMachines } from "./relay_reach.ts";
 import { serveWasm } from "./wasm.ts";
 
 export interface D1PreparedStatement {
@@ -886,9 +885,6 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
     if (machineToken) return handleMachineRelayApi(request, env, machineToken);
     const auth = await authenticate(request, env.DB);
     if (auth instanceof Response) return auth;
-    if (path === "/api/relay/reach" && request.method === "GET") {
-      return reachMachines(env, auth.session);
-    }
     return handleRelayApi(request, env, auth.session);
   }
 

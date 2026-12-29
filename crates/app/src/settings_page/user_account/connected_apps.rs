@@ -5,9 +5,7 @@
 use gpui::{AnyElement, ClipboardItem, Context, Entity};
 use ui::{Tooltip, prelude::*};
 
-use super::super::rows::{
-    render_row, render_row_description, render_row_title, render_section_with_actions,
-};
+use super::super::rows::{render_row_description, render_row_title, render_section_with_actions};
 use super::super::{SettingsPage, SettingsPageEvent};
 use super::unix_seconds_ago;
 use crate::controls::{ActionButton, error_line, icon_tile};
@@ -15,6 +13,9 @@ use crate::user_account::{ConnectedApp, UserAccountStore};
 
 /// What agentZ calls an app on the user's own computer in place of a website.
 const ON_A_COMPUTER: &str = "localhost";
+
+/// What the address's words keep beside it before it goes under them.
+const ADDRESS_WORDS_WIDTH: Pixels = px(180.);
 
 impl SettingsPage {
     pub(super) fn render_connected_apps(
@@ -28,31 +29,49 @@ impl SettingsPage {
         let address = connected.address.clone();
         let apps = connected.apps.clone();
         let copied = address.clone();
-        let mut rows = vec![render_row(
-            "Address",
-            "The same for every app and all your machines.",
+        // On a phone the address goes under its words, which it would squeeze beside them.
+        let mut rows = vec![
             h_flex()
-                .min_w_0()
-                .gap_1()
+                .px_4()
+                .py_3()
+                .gap_x_4()
+                .gap_y_1()
+                .flex_wrap()
                 .child(
-                    Label::new(address)
-                        .size(LabelSize::Small)
-                        .buffer_font(cx)
-                        .truncate(),
+                    v_flex()
+                        .flex_1()
+                        .min_w(ADDRESS_WORDS_WIDTH)
+                        .child(render_row_title("Address"))
+                        .child(render_row_description(
+                            "The same for every app and all your machines.",
+                        )),
                 )
                 .child(
-                    div().debug_selector(|| "connected-apps-copy".into()).child(
-                        IconButton::new("connected-apps-copy", IconName::Copy)
-                            .icon_size(IconSize::Small)
-                            .tooltip(Tooltip::text("Copy Address"))
-                            .on_click(move |_, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()))
-                            }),
-                    ),
+                    h_flex()
+                        .max_w_full()
+                        .min_w_0()
+                        .gap_1()
+                        .child(
+                            Label::new(address)
+                                .size(LabelSize::Small)
+                                .buffer_font(cx)
+                                .truncate(),
+                        )
+                        .child(
+                            div().debug_selector(|| "connected-apps-copy".into()).child(
+                                IconButton::new("connected-apps-copy", IconName::Copy)
+                                    .icon_size(IconSize::Small)
+                                    .tooltip(Tooltip::text("Copy Address"))
+                                    .on_click(move |_, _, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            copied.clone(),
+                                        ))
+                                    }),
+                            ),
+                        ),
                 )
                 .into_any_element(),
-            cx,
-        )];
+        ];
         if apps.is_empty() {
             rows.push(
                 div()
@@ -125,8 +144,14 @@ fn render_app(
                 .child(
                     h_flex()
                         .min_w_0()
-                        .gap_1()
-                        .child(render_row_title(app.name).truncate())
+                        .gap_x_1()
+                        .flex_wrap()
+                        .child(
+                            div()
+                                .min_w_0()
+                                .max_w_full()
+                                .child(render_row_title(app.name).truncate()),
+                        )
                         .child(
                             div().flex_none().child(
                                 Label::new(format!("· {place}"))

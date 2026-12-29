@@ -175,6 +175,12 @@ test("a call reaches the machine it names, with a credential for that call alone
     assert.ok(unnamed.isError);
     assert.match(unnamed.text, /Say which machine: .*macbook/);
     assert.match((await call(env, token, "agentz_thread_read", { machine: "nope" })).text, /no such machine/);
+    // Two of one name are told apart by their ids.
+    await world.link("mac-5678", "macbook");
+    const twins = await call(env, token, "agentz_thread_read", { threadId: 4 });
+    assert.match(twins.text, /macbook \(mac-1234\)/);
+    assert.match(twins.text, /macbook \(mac-5678\)/);
+    assert.match(twins.text, /devbox1[,.]/);
     calls.length = 0;
     for (const machine of ["DevBox1", "box-1234"]) {
       const answer = await call(env, token, "agentz_thread_read", { threadId: 4, machine });

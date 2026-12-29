@@ -16,6 +16,8 @@ use crate::dialog_layout::{
 use crate::user_account::UserAccountStore;
 
 const KEY_CONTEXT: &str = "ConnectAppModal";
+/// The longest tab's, so the tabs stay under the pointer going through them.
+const LINES_HEIGHT: Pixels = px(276.);
 const CHATGPT_PLUGINS: &str = "https://chatgpt.com/plugins";
 
 pub fn init(cx: &mut App) {
@@ -96,8 +98,8 @@ pub(crate) fn lines(tab: ConnectTab, address: &str) -> Vec<Line> {
             step(THE_PAGE),
             step("Start a new Codex session."),
             note(
-                "Over SSH, press Ctrl+C once it's added and run codex mcp login agentz \
-                 --no-browser.",
+                "Over SSH, press Ctrl+C once it's added and run\n\
+                 codex mcp login agentz --no-browser",
             ),
         ],
         ConnectTab::ClaudeAi => {
@@ -345,15 +347,21 @@ impl Render for ConnectAppModal {
                                 .child(Label::new(problem)),
                         ),
                         None => body
-                            .child(div().debug_selector(|| "connect-app-tabs".into()).child(
-                                wide_choice_switch(
-                                    "connect-app-tabs",
-                                    tabs,
-                                    self.tab as usize,
-                                    sheet,
+                            .child(
+                                div().debug_selector(|| "connect-app-tabs".into()).child(
+                                    wide_choice_switch(
+                                        "connect-app-tabs",
+                                        tabs,
+                                        self.tab as usize,
+                                        sheet,
+                                    )
+                                    // Five names side by side, whole on a 360 px phone.
+                                    .when(sheet, |tabs| {
+                                        tabs.label_size(LabelSize::Custom(rems_from_px(11.5_f32)))
+                                    }),
                                 ),
-                            ))
-                            .children(lines),
+                            )
+                            .child(v_flex().gap_3().min_h(LINES_HEIGHT).children(lines)),
                     }),
             )
             .child(dialog_footer(

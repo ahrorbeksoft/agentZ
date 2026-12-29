@@ -128,7 +128,7 @@ fn signing_in_comes_first(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("connect-app-modal").is_some());
 }
 
-/// The five tabs and what's copied stay inside a phone's sheet, each tab's name whole.
+/// The five tabs and what's copied stay inside a phone's sheet.
 #[gpui::test]
 fn it_fits_a_phone(cx: &mut TestAppContext) {
     let (_, _, cx) = open_shell(offered(1), true, 390., cx);

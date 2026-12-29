@@ -6,7 +6,6 @@ import { api, b64Bytes, makeEnv } from "./test_support.mjs";
 import "./apps_mcp.test.mjs";
 import "./apps_oauth.test.mjs";
 import "./relay.test.mjs";
-import "./relay_reach.test.mjs";
 
 test("non-API paths pass through to static assets", async () => {
   const env = makeEnv();
