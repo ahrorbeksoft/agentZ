@@ -92,7 +92,7 @@ pub enum ThreadPanelPart {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UsageWindow {
-    /// The current session, the shortest window (the 5-hour one), unless a longer window is
+    /// The shortest window, the 5-hour one, unless a longer window is
     /// used up: nothing works until that one resets, so it shows instead.
     #[default]
     Session,
@@ -105,7 +105,7 @@ impl UsageWindow {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Session => "Current session",
+            Self::Session => "5-hour",
             Self::Tightest => "Lowest",
         }
     }

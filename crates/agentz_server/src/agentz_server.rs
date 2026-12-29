@@ -169,6 +169,8 @@ pub struct ServerHandle {
     stopped: tokio::sync::watch::Receiver<bool>,
     handed_off: Arc<AtomicBool>,
     restart: restart_update::RestartSlot,
+    /// Locked while a stopped server's clients stay connected ([`Self::hold_clients`]).
+    clients_held: Arc<tokio::sync::Mutex<()>>,
     update: Arc<self_update::UpdateContext>,
     /// Where a launcher running the server notes itself ([`service::running_launcher`]).
     #[cfg(unix)]
@@ -304,9 +306,15 @@ pub fn start(runtime: tokio::runtime::Handle, config: ServerConfig) -> Result<Se
         )?
     };
     let restart = server.restart_slot();
-    runtime.spawn(async move {
-        server.run(inbox).await;
-        stopped_sender.send_replace(true);
+    let clients_held = Arc::new(tokio::sync::Mutex::new(()));
+    runtime.spawn({
+        let clients_held = clients_held.clone();
+        async move {
+            let clients = server.run(inbox).await;
+            stopped_sender.send_replace(true);
+            let _let_go = clients_held.lock().await;
+            drop(clients);
+        }
     });
     let handle = ServerHandle {
         runtime,
@@ -316,6 +324,7 @@ pub fn start(runtime: tokio::runtime::Handle, config: ServerConfig) -> Result<Se
         stopped,
         handed_off,
         restart,
+        clients_held,
         update,
         #[cfg(unix)]
         data_dir,
@@ -389,6 +398,17 @@ impl ServerHandle {
         self.inputs
             .unbounded_send(Input::Run(Box::new(Server::continue_after_restart)))
             .ok();
+    }
+
+    /// Keeps the clients connected once the server has stopped, until what this returns is
+    /// dropped. A client that's cut off connects again at once: whoever listens for clients
+    /// stops listening first, or it reaches this server again, which hangs up on it as it
+    /// exits, and the machine looks offline.
+    pub fn hold_clients(&self) -> Result<impl Send + use<>> {
+        self.clients_held
+            .clone()
+            .try_lock_owned()
+            .context("the clients are held already")
     }
 
     /// Whether the server stopped because it handed its terminals and socket to a newer one,
