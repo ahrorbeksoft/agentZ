@@ -687,8 +687,11 @@ impl FileViewer {
     ) -> AnyElement {
         let last = media.items.len() - 1;
         let colors = cx.theme().colors();
-        let (accent, border, background) =
-            (colors.text_accent, colors.border, colors.element_background);
+        let (accent, border, background) = (
+            colors.border_focused,
+            colors.border,
+            colors.element_background,
+        );
         let mut thumbnails = Vec::with_capacity(media.items.len());
         for (index, item) in media.items.iter().enumerate() {
             let is_shown = index == media.shown;

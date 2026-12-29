@@ -22,7 +22,7 @@ use util::ResultExt as _;
 use crate::machines::{Machines, ThreadKey};
 use crate::server_client::ServerClient;
 
-use crate::controls::field_label;
+use crate::controls::{error_line, field_label};
 use crate::dialog_layout::{
     DialogFrame, FooterRole, dialog_body, dialog_footer, dialog_heading, dialog_input,
     dialog_surface, footer_button,
@@ -335,15 +335,12 @@ impl Render for CustomSnoozeModal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = crate::clock::now();
         let hint = match (&self.error, self.duration(cx)) {
-            (Some(error), _) => Some(
-                Label::new(error.clone())
-                    .size(LabelSize::Small)
-                    .color(Color::Error),
-            ),
+            (Some(error), _) => Some(error_line(error.clone()).into_any_element()),
             (None, Some(duration)) => Some(
                 Label::new(format!("Until {}", format_moment(now + duration, now)))
                     .size(LabelSize::Small)
-                    .color(Color::Muted),
+                    .color(Color::Muted)
+                    .into_any_element(),
             ),
             (None, None) => None,
         };
@@ -391,9 +388,14 @@ impl Render for CustomSnoozeModal {
                                     .gap_2()
                                     .child(field_label("Snooze for"))
                                     .child(
-                                        dialog_input(&self.amount_input, false, window, cx)
-                                            .debug_selector(|| "custom-snooze-amount".into())
-                                            .w(px(60.)),
+                                        dialog_input(
+                                            &self.amount_input,
+                                            self.error.is_some() && self.duration(cx).is_none(),
+                                            window,
+                                            cx,
+                                        )
+                                        .debug_selector(|| "custom-snooze-amount".into())
+                                        .w(px(60.)),
                                     )
                                     .child(
                                         div().debug_selector(|| "custom-snooze-unit".into()).child(

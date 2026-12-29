@@ -866,15 +866,22 @@ impl ServerClient {
     /// the copy is put right as the next session starts.
     pub fn send_change(client: &Entity<Self>, request: Request, cx: &mut App) {
         let description = request_name(&request);
-        let response = client.read(cx).request(request);
+        let response = client.update(cx, |client, _| {
+            client.change_sent();
+            client.request(request)
+        });
         let client = client.downgrade();
         cx.spawn(async move |cx| {
-            if let Err(error) = response.await {
-                log::error!("{description} failed: {error:#}");
-                client
-                    .update(cx, |client, _| client.forget_projects_revision())
-                    .ok();
-            }
+            let failed = match response.await {
+                Ok(_) => false,
+                Err(error) => {
+                    log::error!("{description} failed: {error:#}");
+                    true
+                }
+            };
+            client
+                .update(cx, |client, _| client.change_answered(failed))
+                .ok();
         })
         .detach();
     }

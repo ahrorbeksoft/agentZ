@@ -105,7 +105,7 @@ impl AgentView {
                         // The column moves left to stay clear of the card.
                         .pr(card_clearance)
                         .children(self.render_crumb_line(cx))
-                        .children(self.render_find_bar(cx))
+                        .children(self.render_find_bar(window, cx))
                         .children(self.render_restore_notice(cx))
                         .children((self.renaming && self.is_phone()).then(|| {
                             // A phone has no toolbar to rename in: the rename input is a bar

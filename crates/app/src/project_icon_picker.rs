@@ -16,13 +16,13 @@ use strum::IntoEnumIterator as _;
 use text_input::{TextInput, TextInputEvent};
 use ui::utils::capitalize;
 use ui::{
-    HighlightedLabel, ListItem, ListItemSpacing, ListSubHeader, ToggleButtonGroup,
-    ToggleButtonGroupStyle, ToggleButtonSimple, Tooltip, WithScrollbar as _, prelude::*,
+    HighlightedLabel, ListItem, ListItemSpacing, ListSubHeader, ToggleButtonSimple, Tooltip,
+    WithScrollbar as _, prelude::*,
 };
 use unicode_properties::UnicodeEmoji as _;
 use unicode_segmentation::UnicodeSegmentation as _;
 
-use crate::controls::{field_label, key_hint};
+use crate::controls::{field_label, key_hint, wide_choice_switch};
 use crate::dialog_layout::{
     DialogFrame, FooterRole, dialog_body, dialog_footer, dialog_heading, dialog_input,
     dialog_surface, footer_button, in_sheet, picker_search_row,
@@ -365,30 +365,29 @@ impl ProjectIconPicker {
         cx.notify();
     }
 
-    fn render_mode_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_mode_tabs(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tab = |label: &'static str, mode: Mode, cx: &mut Context<Self>| {
             ToggleButtonSimple::new(
                 label,
                 cx.listener(move |this, _, window, cx| this.set_mode(mode, window, cx)),
             )
         };
-        div().debug_selector(|| "project-icon-modes".into()).child(
-            ToggleButtonGroup::single_row(
+        div()
+            .debug_selector(|| "project-icon-modes".into())
+            .child(wide_choice_switch(
                 "project-icon-modes",
                 [
                     tab("Icons", Mode::Icons, cx),
                     tab("Emoji", Mode::Emoji, cx),
                     tab("Monogram", Mode::Monogram, cx),
                 ],
-            )
-            .style(ToggleButtonGroupStyle::Outlined)
-            .label_size(LabelSize::Small)
-            .selected_index(match self.mode {
-                Mode::Icons => 0,
-                Mode::Emoji => 1,
-                Mode::Monogram => 2,
-            }),
-        )
+                match self.mode {
+                    Mode::Icons => 0,
+                    Mode::Emoji => 1,
+                    Mode::Monogram => 2,
+                },
+                in_sheet(window),
+            ))
     }
 
     fn render_colors(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -592,6 +591,7 @@ impl ProjectIconPicker {
                 color,
                 font_family,
                 px(48.),
+                cx,
             ))
             .child(
                 v_flex()
@@ -635,7 +635,7 @@ impl Render for ProjectIconPicker {
                         window,
                         cx,
                     ))
-                    .child(self.render_mode_tabs(cx))
+                    .child(self.render_mode_tabs(window, cx))
                     .child(
                         v_flex()
                             .gap_4()

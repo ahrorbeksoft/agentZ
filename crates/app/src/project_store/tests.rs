@@ -215,3 +215,40 @@ fn an_offline_machines_threads_stay_as_they_are(cx: &mut TestAppContext) {
         assert_eq!(client.sent_for_test().len(), sent);
     });
 }
+
+/// While a change is unanswered the app's copy may hold one that never arrived, so a session
+/// resumed then has the projects whole, whichever comes first: the new connection or the word
+/// that the change failed.
+#[gpui::test]
+fn a_session_resumed_with_a_change_unanswered_brings_the_projects_whole(cx: &mut TestAppContext) {
+    let mut demo = Demo::new(cx);
+    let thread = demo
+        .server
+        .add_thread(demo.project, "Thread", None)
+        .expect("thread");
+    demo.show(thread, cx);
+    let resumes = |cx: &mut TestAppContext| {
+        demo.client
+            .read_with(cx, |client, _| client.resumes_projects_for_test())
+    };
+    let archive = |cx: &mut TestAppContext| {
+        demo.store.update(cx, |store, cx| {
+            store.archive_thread(thread, cx);
+            store.unarchive_thread(thread, cx);
+        })
+    };
+    demo.client.update(cx, |client, _| {
+        client.note_projects_revision_for_test();
+        client.answer_for_test(|_| Some(Response::Ok));
+    });
+    archive(cx);
+    assert!(!resumes(cx), "not answered yet");
+    cx.run_until_parked();
+    assert!(resumes(cx));
+
+    demo.client
+        .update(cx, |client, _| client.answer_for_test(|_| None));
+    archive(cx);
+    cx.run_until_parked();
+    assert!(!resumes(cx), "it failed");
+}

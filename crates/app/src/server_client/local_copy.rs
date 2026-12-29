@@ -139,6 +139,9 @@ pub(super) struct LocalCopy {
     pub(super) copy: MachineCopy,
     /// The projects' revision the app holds, to resume the session from.
     pub(super) projects_revision: Option<ProjectsRevision>,
+    /// The changes the app's copy of the projects shows that the server hasn't answered. Until
+    /// it has, the copy may hold one that never reached it.
+    unanswered_changes: usize,
     /// A write waiting for [`SAVE_AFTER`].
     save: Option<Task<()>>,
 }
@@ -242,19 +245,45 @@ impl ServerClient {
         self.local_copy.copy.thread(connection).cloned()
     }
 
-    /// The projects' revision the app holds, to resume the session from.
+    /// The projects' revision the app holds.
     pub(super) fn projects_revision(&self) -> Option<ProjectsRevision> {
         self.local_copy.projects_revision
     }
 
-    pub(super) fn note_projects_revision(&mut self, revision: ProjectsRevision) {
-        self.local_copy.projects_revision = Some(revision);
+    /// The revision to resume the session from, or none to have the projects whole: with a
+    /// change unanswered, as when the connection that carried it is gone, what changed since
+    /// the revision wouldn't put the copy right.
+    pub(super) fn resumed_projects_revision(&self) -> Option<ProjectsRevision> {
+        self.local_copy
+            .projects_revision
+            .filter(|_| self.local_copy.unanswered_changes == 0)
     }
 
-    /// A change this app's copy already shows didn't reach the server, so the next session
-    /// brings the projects whole rather than what changed since this copy.
-    pub(super) fn forget_projects_revision(&mut self) {
-        self.local_copy.projects_revision = None;
+    #[cfg(test)]
+    pub(crate) fn resumes_projects_for_test(&self) -> bool {
+        self.resumed_projects_revision().is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn note_projects_revision_for_test(&mut self) {
+        self.note_projects_revision(ProjectsRevision::default());
+    }
+
+    pub(super) fn change_sent(&mut self) {
+        self.local_copy.unanswered_changes += 1;
+    }
+
+    /// The server answered a change, or it failed, and the next session brings the projects
+    /// whole rather than what changed since this copy.
+    pub(super) fn change_answered(&mut self, failed: bool) {
+        self.local_copy.unanswered_changes = self.local_copy.unanswered_changes.saturating_sub(1);
+        if failed {
+            self.local_copy.projects_revision = None;
+        }
+    }
+
+    pub(super) fn note_projects_revision(&mut self, revision: ProjectsRevision) {
+        self.local_copy.projects_revision = Some(revision);
     }
 
     /// Something kept changed: the copy is written soon.
@@ -286,8 +315,9 @@ impl ServerClient {
 
     /// Takes the session and the open threads as they are now into the copy.
     fn take_in_local_copy(&mut self, cx: &mut Context<Self>) {
+        let projects_revision = self.resumed_projects_revision();
         if let Some(session) = &mut self.local_copy.copy.session
-            && let Some(projects_revision) = self.local_copy.projects_revision
+            && let Some(projects_revision) = projects_revision
         {
             session.projects = self.projects.read(cx).snapshot();
             session.projects_revision = projects_revision;

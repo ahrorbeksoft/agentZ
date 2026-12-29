@@ -311,7 +311,7 @@ fn bind_keys(cx: &mut App) {
         // Zed's, for its project panel.
         KeyBinding::new(secondary!("shift-e"), BrowseFiles, context),
         KeyBinding::new(secondary!("j"), ToggleTerminal, context),
-        // Not Cmd-O, which is Open Folder here (t3code's Open in Editor key).
+        // Not Cmd-O, which is Add Project here (t3code's Open in Editor key).
         KeyBinding::new(secondary!("shift-o"), OpenInEditor, context),
         // herdr's help is prefix-?; Cmd-? is macOS's Help menu search.
         KeyBinding::new(secondary!("/"), ShowShortcuts, context),

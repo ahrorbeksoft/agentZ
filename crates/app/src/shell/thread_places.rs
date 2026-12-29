@@ -442,7 +442,7 @@ impl Shell {
 
     /// Where a thread will be once it's let go: its name, and what letting go does.
     fn render_landing(&self, key: ThreadKey, cx: &App) -> impl IntoElement {
-        let accent = cx.theme().colors().text_accent;
+        let accent = cx.theme().colors().border_focused;
         let thread = self.thread(key, cx);
         let name = thread.map(|thread| {
             h_flex()

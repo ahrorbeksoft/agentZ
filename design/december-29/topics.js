@@ -930,6 +930,77 @@
           "desc": "It never moves by itself: nothing happens until you accept the card. Built after the rest."
         }
       ]
+    },
+    {
+      "id": "app-levels",
+      "section": "Use agentZ from another app",
+      "title": "15.1 What you can let an app do",
+      "size": "large",
+      "rec": "A",
+      "now": "You asked for one address for your whole account, for Claude Code, Codex, claude.ai and ChatGPT. This page opens when you add it. Nothing is picked for you, and it takes your password each time.",
+      "options": [
+        {
+          "key": "A",
+          "name": "Look, or everything",
+          "desc": "Two choices, and each does what it says. With Full access an app can do what your own agents can, so a bad web page it reads could talk it into running something.",
+          "img": "options/151-a.png",
+          "w": 1003,
+          "h": 643
+        },
+        {
+          "key": "B",
+          "name": "With a step between",
+          "desc": "For an app you’d let start work but not run commands. It can’t write in threads whose agent doesn’t ask you, like Claude in Auto or Bypass. More to build.",
+          "img": "options/151-b.png",
+          "w": 493,
+          "h": 674
+        }
+      ]
+    },
+    {
+      "id": "app-place",
+      "section": "Use agentZ from another app",
+      "title": "15.2 Where you find it",
+      "size": "medium",
+      "rec": "A",
+      "now": "Settings › Account lists your devices. Apps can’t connect yet.",
+      "nowImg": "options/152-now.png",
+      "options": [
+        {
+          "key": "A",
+          "name": "In Settings › Account",
+          "desc": "Beside your signed-in devices: both are what can get in with your account.",
+          "img": "options/152-a.png",
+          "w": 731,
+          "h": 407
+        },
+        {
+          "key": "B",
+          "name": "A page of its own",
+          "desc": "One more page in Settings. Easier to find, but nearly empty with one app.",
+          "img": "options/152-b.png",
+          "w": 851,
+          "h": 278
+        }
+      ]
+    },
+    {
+      "id": "app-rest",
+      "section": "Use agentZ from another app",
+      "title": "15.3 The rest",
+      "size": "large",
+      "rec": "A",
+      "now": "It goes with any pick above.",
+      "options": [
+        {
+          "key": "A",
+          "name": "As drawn",
+          "desc": "How you connect each app, a switch for each machine, and how you see what an app started and did.",
+          "img": "options/153-a.png",
+          "w": 1152,
+          "h": 1405
+        }
+      ]
     }
   ];
   for (const topic of topics) {

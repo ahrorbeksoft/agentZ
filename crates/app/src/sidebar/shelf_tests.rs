@@ -3,7 +3,7 @@
 use std::time::SystemTime;
 
 use gpui::{Modifiers, MouseButton, TestAppContext, VisualContext as _, px, size};
-use projects::ProjectsSnapshot;
+use projects::{ProjectsSnapshot, ThreadId};
 
 use super::view_tests::{
     bounds, hover_on, new_sidebar, pinned, settle, show, show_snapshot, thread,
@@ -84,8 +84,53 @@ fn an_offline_machines_rows_offer_no_changes(cx: &mut TestAppContext) {
     assert!(!cx.has_pending_prompt());
     assert_eq!(super::view_tests::organizing_requests(cx), []);
 
-    cx.simulate_keystrokes("escape");
+    // A selection's menu keeps its entries, off too, rather than opening empty.
+    cx.dispatch_action(menu::Cancel);
+    let secondary = cx.update(|_, cx| Modifiers::secondary_key(cx));
+    let card = bounds(cx, "thread-card-1");
+    cx.simulate_click(card.center(), secondary);
+    cx.simulate_mouse_down(card.center(), MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(card.center(), MouseButton::Right, Modifiers::none());
+    cx.run_until_parked();
+    let delete = bounds(cx, "MENU_ITEM-Delete (1)…");
+    cx.simulate_click(delete.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert!(!cx.has_pending_prompt());
+
+    cx.dispatch_action(menu::Cancel);
     cx.simulate_window_resize(cx.window_handle(), size(px(390.), px(844.)));
     cx.run_until_parked();
     assert!(cx.debug_bounds("phone-row-offline-1").is_some());
+}
+
+/// A refusal doesn't take the place of Undo, and Undo of a thread whose machine went away
+/// stays to be tried again.
+#[gpui::test]
+fn a_refusal_leaves_undo_in_sight(cx: &mut TestAppContext) {
+    let (sidebar, store, cx) = new_sidebar(cx);
+    let client = cx.update(|_, cx| {
+        Machines::global(cx)
+            .read(cx)
+            .client(MachineId::Local, cx)
+            .expect("this Mac's client")
+    });
+    show(&store, vec![thread(1, false, None)], cx);
+    store.update(cx, |store, cx| store.archive_thread(ThreadId(1), cx));
+    client.update(cx, |client, cx| {
+        client.set_status_for_test(MachineStatus::Reconnecting("no route".into()), cx)
+    });
+    cx.run_until_parked();
+    let undo = bounds(cx, "undo-thread-actions");
+    cx.simulate_click(undo.center(), Modifiers::none());
+    cx.run_until_parked();
+    bounds(cx, "refusal-notice");
+    client.update(cx, |client, cx| client.set_online_for_test(cx));
+    cx.run_until_parked();
+    let undo = bounds(cx, "undo-thread-actions");
+    cx.simulate_click(undo.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert!(!sidebar.read_with(cx, |sidebar, _| sidebar.has_undo_notice()));
+    store.read_with(cx, |store, _| {
+        assert!(store.thread(ThreadId(1)).expect("it").archived_at.is_none());
+    });
 }

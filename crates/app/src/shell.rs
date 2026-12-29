@@ -959,6 +959,7 @@ impl Render for Shell {
                 )
             })
             .children(self.render_dictation_pill(cx))
+            .children(self.render_refusal_notice(window, cx))
             .when_some(sheet, |shell, (name, sheet)| {
                 shell
                     .children(self.render_title_bar_dim(window))

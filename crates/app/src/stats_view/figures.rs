@@ -28,7 +28,7 @@ pub(super) fn render_tiles(
     cx: &App,
 ) -> AnyElement {
     let colors = cx.theme().colors();
-    let accent = colors.text_accent;
+    let accent = colors.border_focused;
     let unpriced = format::share(
         figures.unpriced_tokens as f64,
         figures.tokens.total() as f64,
@@ -223,11 +223,13 @@ pub(super) struct Segment {
     pub color: Hsla,
 }
 
-/// Distinct colors for token/cost types (`design/usage-stats-2` topic 7 A), the theme's named
-/// hues rather than fixed ones, so they suit every theme: Blue = Cache read, Cyan = Input,
-/// Yellow = Cache write, Magenta = Output, the muted text = Other.
+/// Distinct colors for token/cost types (`design/usage-stats-2` topic 7 A), the first four of the
+/// theme's chart colors: blue = Cache read, teal = Input, amber = Cache write, purple = Output;
+/// the muted text = Other.
 pub(super) fn type_segments(metric: StatsMetric, figures: &Figures, cx: &App) -> Vec<Segment> {
     let colors = cx.theme().colors();
+    let [cache_read, input, cache_write, output] =
+        [0, 1, 2, 3].map(|index| cx.theme().accents().color_for_index(index));
     let segment = |name, value: f64, color: Hsla| Segment {
         name,
         value,
@@ -239,10 +241,10 @@ pub(super) fn type_segments(metric: StatsMetric, figures: &Figures, cx: &App) ->
             let cost = &figures.cost_by_type;
             let other = figures.cost_usd - cost.total();
             vec![
-                segment("Cache read", cost.cache_read, colors.terminal_ansi_blue),
-                segment("Input", cost.input, colors.terminal_ansi_cyan),
-                segment("Cache write", cost.cache_write, colors.terminal_ansi_yellow),
-                segment("Output", cost.output, colors.terminal_ansi_magenta),
+                segment("Cache read", cost.cache_read, cache_read),
+                segment("Input", cost.input, input),
+                segment("Cache write", cost.cache_write, cache_write),
+                segment("Output", cost.output, output),
                 // The part of a cost an agent reported only as a total.
                 segment(
                     "Other",
@@ -254,18 +256,10 @@ pub(super) fn type_segments(metric: StatsMetric, figures: &Figures, cx: &App) ->
         StatsMetric::Tokens => {
             let tokens = &figures.tokens;
             vec![
-                segment(
-                    "Cache read",
-                    tokens.cache_read as f64,
-                    colors.terminal_ansi_blue,
-                ),
-                segment("Input", tokens.input as f64, colors.terminal_ansi_cyan),
-                segment(
-                    "Cache write",
-                    tokens.cache_write as f64,
-                    colors.terminal_ansi_yellow,
-                ),
-                segment("Output", tokens.output as f64, colors.terminal_ansi_magenta),
+                segment("Cache read", tokens.cache_read as f64, cache_read),
+                segment("Input", tokens.input as f64, input),
+                segment("Cache write", tokens.cache_write as f64, cache_write),
+                segment("Output", tokens.output as f64, output),
             ]
         }
     }

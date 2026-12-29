@@ -47,7 +47,11 @@ impl Sidebar {
             self.render_phone_sections(window, cx)
         };
 
-        let undo = self.render_undo_notice(cx, true);
+        let notices: Vec<_> = self
+            .render_refusal_notice(cx)
+            .into_iter()
+            .chain(self.render_undo_notice(cx, true))
+            .collect();
         // Cloning the arc ends cx's borrow, which the mutable calls above needed.
         let theme = cx.theme().clone();
         let colors = theme.colors();
@@ -59,9 +63,9 @@ impl Sidebar {
             .bg(colors.panel_background)
             .child(self.render_phone_search_row(cx))
             .children(self.render_phone_pull_band(cx))
-            .child(div().flex_1().min_h_0().relative().child(body).when_some(
-                undo,
-                |area, notice| {
+            .child(div().flex_1().min_h_0().relative().child(body).when(
+                !notices.is_empty(),
+                |area| {
                     area.child(
                         div()
                             .absolute()
@@ -69,7 +73,7 @@ impl Sidebar {
                             .left_0()
                             .right_0()
                             .pb(insets.bottom)
-                            .child(notice),
+                            .children(notices),
                     )
                 },
             ))

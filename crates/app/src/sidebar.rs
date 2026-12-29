@@ -465,6 +465,7 @@ impl Render for Sidebar {
             )
             .children(self.render_held_thread(window, cx))
             .children(self.render_card_menu())
+            .children(self.render_refusal_notice(cx))
             .children(self.render_undo_notice(cx, false))
             .child(render_sidebar_foot(cx))
             .into_any_element()

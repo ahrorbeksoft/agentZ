@@ -150,7 +150,6 @@ impl Sidebar {
                     .map(SharedString::from)
             })
             .flatten();
-        let faint_text = colors.text_muted.opacity(0.4);
         let checkout = is_shell
             .then(|| self.thread_checkout(machine, &thread, cx))
             .flatten();
@@ -163,40 +162,39 @@ impl Sidebar {
             ),
             None => (checkout.as_ref().and_then(ThreadCheckout::branch), checkout),
         };
-        let detail_line =
-            is_shell.then(|| {
-                // Under the title, past the icon and the gap.
-                h_flex()
-                    .pl(px(26.))
-                    .min_w_0()
-                    .gap_1()
-                    .children(checkout.as_ref().and_then(|checkout| {
-                        render_checkout_marker(thread_id, checkout, faint_text)
-                    }))
-                    .children(branch.map(|branch| {
-                        Label::new(branch)
+        let detail_line = is_shell.then(|| {
+            // Under the title, past the icon and the gap.
+            h_flex()
+                .pl(px(26.))
+                .min_w_0()
+                .gap_1()
+                .children(checkout.as_ref().and_then(|checkout| {
+                    render_checkout_marker(thread_id, checkout, ui::control_accent(cx).edge)
+                }))
+                .children(branch.map(|branch| {
+                    Label::new(branch)
+                        .size(LabelSize::Small)
+                        .color(Color::Placeholder)
+                        .truncate_middle()
+                }))
+                .child(div().flex_1())
+                .children(running.clone().map(|command| {
+                    div().flex_none().max_w(px(100.)).child(
+                        Label::new(command)
                             .size(LabelSize::Small)
-                            .color(Color::Muted)
-                            .truncate_middle()
-                    }))
-                    .child(div().flex_1())
-                    .children(running.clone().map(|command| {
-                        div().flex_none().max_w(px(100.)).child(
-                            Label::new(command)
-                                .size(LabelSize::Small)
-                                .color(Color::Muted)
-                                .truncate(),
-                        )
-                    }))
-                    .child(
-                        div()
-                            .id("machine")
-                            .flex_none()
-                            .opacity(0.6)
-                            .tooltip(Tooltip::text(machine_label))
-                            .child(machine_icon.size(IconSize::Small).color(Color::Muted)),
+                            .color(Color::Placeholder)
+                            .truncate(),
                     )
-            });
+                }))
+                .child(
+                    div()
+                        .id("machine")
+                        .flex_none()
+                        .opacity(0.6)
+                        .tooltip(Tooltip::text(machine_label))
+                        .child(machine_icon.size(IconSize::Small).color(Color::Muted)),
+                )
+        });
         let group_name =
             SharedString::from(format!("{prefix}-row-{}-{}", machine.slug(), thread.id.0));
         let title = SharedString::from(thread.title.clone());

@@ -28,7 +28,7 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) {
         let answer = window.prompt(
-            PromptLevel::Warning,
+            PromptLevel::Info,
             "Restart the background server?",
             Some("Agents that are working now will stop."),
             &["Restart", "Cancel"],
@@ -79,7 +79,7 @@ impl SettingsPage {
                     );
                     let Ok(answer) = cx.update(|window, cx| {
                         window.prompt(
-                            PromptLevel::Warning,
+                            PromptLevel::Info,
                             "Stop the running turns and update?",
                             Some(&detail),
                             &["Update", "Cancel"],
@@ -517,7 +517,7 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) {
         let answer = window.prompt(
-            PromptLevel::Warning,
+            PromptLevel::Info,
             &format!("Remove {name}?"),
             Some(
                 "agentZ stops connecting to it. Its server keeps running there, with its agents and threads; add it again to see them.",

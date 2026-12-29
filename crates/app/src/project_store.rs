@@ -300,6 +300,9 @@ impl ProjectStore {
     }
 
     pub fn set_thread_order(&mut self, order: ThreadOrder, cx: &mut Context<Self>) {
+        if !self.take_change(cx) {
+            return;
+        }
         self.store.set_thread_order(order);
         cx.notify();
         self.send_change(Request::SetThreadOrder(order), cx)

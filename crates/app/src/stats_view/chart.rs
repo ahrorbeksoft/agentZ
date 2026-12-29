@@ -17,6 +17,11 @@ const CHART_HEIGHT: Pixels = px(250.);
 /// The y axis' labels' column, and the period labels' row under the bars.
 const AXIS_WIDTH: Pixels = px(52.);
 const TICKS_HEIGHT: Pixels = px(24.);
+/// The room over the highest line, for its figure.
+const CHART_TOP: Pixels = px(8.);
+const AXIS_FIGURE_HEIGHT: Pixels = px(16.);
+/// The least height a bar's part has with a gap under it: a lower one would be gone.
+const GAPPED_PART: Pixels = px(2.);
 
 /// A bar's parts, bottom up: each agent, costliest first.
 fn parts(bar: &ChartBar, merged: &MergedStats, metric: StatsMetric) -> Vec<(usize, f64)> {
@@ -138,20 +143,22 @@ pub(super) fn render_chart(
         } else {
             colors.border
         };
-        // The line sits at the figure itself, where the bars end, and its label is centered
-        // on it.
+        // The line is at its figure's height, the lowest one at the bars' foot, and the figure
+        // centered on it.
         div()
             .absolute()
             .left_0()
             .right_0()
             .top(top)
+            .h_px()
+            .debug_selector(move || format!("stats-line-{fraction:.2}"))
             .child(
                 h_flex()
                     .absolute()
                     .left_0()
-                    .top(rems(-0.5))
-                    .h(rems(1.))
                     .w(AXIS_WIDTH)
+                    .top(-AXIS_FIGURE_HEIGHT / 2.)
+                    .h(AXIS_FIGURE_HEIGHT)
                     .justify_end()
                     .child(
                         Label::new(if ceiling > 0. {
@@ -165,32 +172,36 @@ pub(super) fn render_chart(
             )
             .child(
                 div()
-                    .when(is_zero, |line| {
-                        line.debug_selector(|| "stats-zero-line".into())
-                    })
                     .absolute()
                     .left(AXIS_WIDTH + px(8.))
                     .right_0()
-                    .top_0()
                     .h_px()
                     .bg(line_color),
             )
     });
 
     let count = bars.len();
+    let plot_height = CHART_HEIGHT - CHART_TOP - TICKS_HEIGHT;
     let columns = bars.iter().enumerate().map(|(index, parts)| {
         let segments = parts.iter().rev().enumerate().map(|(pos, (agent, value))| {
             let is_top = pos == 0;
+            let is_lowest = pos + 1 == parts.len();
             let height = if ceiling > 0. {
                 (*value / ceiling) as f32
             } else {
                 0.
             };
+            // The parts are told apart by more than their colors: by a gap in the card's between
+            // them.
+            let has_gap = !is_lowest && plot_height * height >= GAPPED_PART;
             div()
                 .w_full()
                 .flex_none()
                 .h(relative(height))
                 .when(is_top, |bar| bar.rounded_t(px(3.5)))
+                .when(has_gap, |bar| {
+                    bar.border_b_1().border_color(colors.panel_background)
+                })
                 .bg(looks[*agent].color)
         });
         div()
@@ -243,11 +254,11 @@ pub(super) fn render_chart(
         .relative()
         .w_full()
         .h(CHART_HEIGHT)
-        .pt(px(8.))
+        .pt(CHART_TOP)
         .child(
             div()
                 .absolute()
-                .top(px(8.))
+                .top(CHART_TOP)
                 .left_0()
                 .right_0()
                 .bottom(TICKS_HEIGHT)
@@ -256,7 +267,7 @@ pub(super) fn render_chart(
         .child(
             h_flex()
                 .absolute()
-                .top(px(8.))
+                .top(CHART_TOP)
                 .left(AXIS_WIDTH + px(8.))
                 .right_0()
                 .bottom(TICKS_HEIGHT)

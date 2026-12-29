@@ -22,6 +22,8 @@ pub(super) struct SelectionActions {
     pub(super) archive: Vec<ThreadKey>,
     pub(super) mark_unread: Vec<ThreadKey>,
     pub(super) delete: Vec<ThreadKey>,
+    /// Every one is on an offline machine, where nothing takes these: the entries are off.
+    pub(super) is_offline: bool,
 }
 
 impl SelectionActions {
@@ -48,7 +50,12 @@ impl SelectionActions {
 impl Sidebar {
     /// What the selection's menu does for `threads`.
     pub(super) fn selection_actions(&self, threads: &[ThreadKey], cx: &App) -> SelectionActions {
+        let machines = self.machines.read(cx);
+        let is_offline = threads
+            .iter()
+            .all(|key| machines.shows_offline(key.machine, cx));
         let mut actions = SelectionActions {
+            is_offline,
             snooze: Some(threads.to_vec()),
             ..Default::default()
         };
@@ -65,8 +72,8 @@ impl Sidebar {
             if self.active_thread != Some(*key) && store.can_mark_unread(key.thread) {
                 actions.mark_unread.push(*key);
             }
-            // Offline, there's no server to take the rest.
-            if self.machines.read(cx).shows_offline(key.machine, cx) {
+            // Offline, there's no server to take the rest: it's for the others.
+            if !is_offline && machines.shows_offline(key.machine, cx) {
                 actions.snooze = None;
                 continue;
             }
@@ -211,6 +218,7 @@ fn selection_menu(
         .read_with(cx, |sidebar, cx| sidebar.selection_actions(&threads, cx))
         .unwrap_or_default();
     let labels = actions.labels();
+    let is_offline = actions.is_offline;
     ContextMenu::build(window, cx, move |menu, _, _| {
         let mut labels = labels.iter().cloned().map(SharedString::from);
         let entry = |label: Option<SharedString>,
@@ -221,6 +229,7 @@ fn selection_menu(
             ContextMenuEntry::new(label.unwrap_or_default())
                 .icon(icon)
                 .icon_color(Color::Muted)
+                .disabled(is_offline && action != SelectionAction::MarkUnread)
                 .handler(move |_, cx| {
                     sidebar
                         .update(cx, |sidebar, cx| {
@@ -247,6 +256,12 @@ fn selection_menu(
             menu
         };
         let menu = match actions.snooze.clone() {
+            Some(_) if is_offline => menu.item(
+                ContextMenuEntry::new(labels.next().unwrap_or_default())
+                    .icon(IconName::AlarmClock)
+                    .icon_color(Color::Muted)
+                    .disabled(true),
+            ),
             Some(snoozed) => {
                 let label = labels.next().unwrap_or_default();
                 let sidebar = sidebar.clone();
@@ -298,6 +313,7 @@ fn selection_menu(
             ContextMenuEntry::new(labels.next().unwrap_or_default())
                 .icon(IconName::Trash)
                 .icon_color(Color::Muted)
+                .disabled(is_offline)
                 .handler(move |window, cx| {
                     let threads = deleted.clone();
                     sidebar

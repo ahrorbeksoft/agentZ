@@ -19,6 +19,7 @@ use super::{Shelf, Sidebar};
 use crate::controls::AgentIcon;
 use crate::machines::ThreadKey;
 use crate::slide_drag::eased_progress;
+use crate::theme_colors::words_on_tint;
 
 /// How opaque the held card's place in the list is while it's carried outside.
 pub(super) const GHOST_OPACITY: f32 = 0.35;
@@ -413,7 +414,9 @@ fn render_held(
 
 /// What letting go of a dragged thread does, in the accent, in place of its time or state.
 pub(super) fn render_drop_badge(verb: DropVerb, cx: &App) -> AnyElement {
-    let accent = Color::Accent.color(cx);
+    const TINT: f32 = 0.1;
+    let accent = cx.theme().colors().border_focused;
+    let words = Color::Custom(words_on_tint(accent, TINT, cx));
     h_flex()
         .debug_selector(move || format!("drop-badge-{}", verb.label()))
         .flex_none()
@@ -423,17 +426,13 @@ pub(super) fn render_drop_badge(verb: DropVerb, cx: &App) -> AnyElement {
         .rounded_sm()
         .border_1()
         .border_color(accent.opacity(0.4))
-        .bg(accent.opacity(0.1))
-        .child(
-            Icon::new(verb.icon())
-                .size(IconSize::XSmall)
-                .color(Color::Accent),
-        )
+        .bg(accent.opacity(TINT))
+        .child(Icon::new(verb.icon()).size(IconSize::XSmall).color(words))
         .child(
             Label::new(verb.label())
                 .size(LabelSize::Small)
                 .weight(gpui::FontWeight::MEDIUM)
-                .color(Color::Accent),
+                .color(words),
         )
         .into_any_element()
 }

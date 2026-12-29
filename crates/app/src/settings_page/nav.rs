@@ -249,7 +249,7 @@ impl SettingsPage {
                     .px_2()
                     .border_b_1()
                     .border_color(colors.border)
-                    .child(self.render_search_box(cx)),
+                    .child(self.render_search_box(window, cx)),
             )
             .child(
                 // The scrollbar belongs to this non-scrolling wrapper, as in Zed, so it stays put

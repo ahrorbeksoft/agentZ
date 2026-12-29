@@ -162,7 +162,7 @@ impl Sidebar {
         // does: the only place a card names it.
         let machine_icon = Icon::new(machines.machine_mark(machine, cx));
         let machine_label = machines.label(machine, cx);
-        let faint_text = cx.theme().colors().text_muted.opacity(0.4);
+        let quiet_mark = ui::control_accent(cx).edge;
         let time = thread
             .last_activity_at
             .map(|time| format_relative_time(time, crate::clock::now()));
@@ -440,7 +440,7 @@ impl Sidebar {
             .when(is_menu_open && !is_active, |card| card.bg(hover_background))
             // The board's tint for a selected card: the accent, faint, with a ring.
             .when(is_selected, |card| {
-                let accent = Color::Accent.color(cx);
+                let accent = cx.theme().colors().border_focused;
                 card.bg(selection_fill(cx)).child(
                     div()
                         .debug_selector(move || format!("card-selected-{}", thread_id.thread.0))
@@ -554,7 +554,7 @@ impl Sidebar {
                                     .child(
                                         Icon::new(IconName::Bot)
                                             .size(IconSize::XSmall)
-                                            .color(Color::Custom(faint_text)),
+                                            .color(Color::Muted),
                                     )
                                     .child(
                                         Label::new(count.to_string())
@@ -575,7 +575,7 @@ impl Sidebar {
                                     .child(
                                         Icon::new(IconName::Sparkle)
                                             .size(IconSize::XSmall)
-                                            .color(Color::Custom(faint_text)),
+                                            .color(Color::Custom(quiet_mark)),
                                     ),
                             )
                         },
@@ -821,7 +821,7 @@ fn render_woke_mark(
 
 /// The fill of a selected card.
 fn selection_fill(cx: &App) -> Hsla {
-    Color::Accent.color(cx).opacity(0.16)
+    cx.theme().colors().border_focused.opacity(0.16)
 }
 
 /// An icon among a card's hover buttons, as tall as its line, which brightens under the mouse.

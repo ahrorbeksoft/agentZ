@@ -17,6 +17,7 @@ use ui::{
     prelude::*,
 };
 
+use crate::controls::error_line;
 use crate::dialog_layout::picker_search_row;
 use crate::fixed_rows::fixed_rows;
 use crate::quick_loading::ask_again_icon;
@@ -257,40 +258,38 @@ impl BranchPicker {
         let is_chosen = entry.branch.name == self.chosen;
         let name = entry.branch.name.clone();
         let selector = format!("branch-{name}");
-        let item = ListItem::new(("branch-picker-entry", index))
-            .inset(true)
-            .spacing(ListItemSpacing::Sparse)
-            .toggle_state(index == self.selected_index)
-            .start_slot(
-                Icon::new(IconName::GitBranch)
-                    .size(IconSize::Small)
-                    .color(Color::Muted),
-            )
-            .child(
-                div()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .child(HighlightedLabel::new(entry.branch.name, entry.positions).truncate()),
-            )
-            .end_slot(
-                h_flex()
-                    .gap_1()
-                    .children(entry.mark.map(|mark| {
-                        Label::new(mark)
-                            .size(LabelSize::XSmall)
-                            .color(Color::Placeholder)
-                    }))
-                    .child(div().w(IconSize::Small.rems()).when(is_chosen, |this| {
-                        this.child(
-                            Icon::new(IconName::Check)
-                                .size(IconSize::Small)
-                                .color(Color::Accent),
-                        )
-                    })),
-            )
-            .on_click(
-                cx.listener(move |this, _, window, cx| this.choose(name.clone(), window, cx)),
-            );
+        let item =
+            ListItem::new(("branch-picker-entry", index))
+                .inset(true)
+                .spacing(ListItemSpacing::Sparse)
+                .toggle_state(index == self.selected_index)
+                .start_slot(
+                    Icon::new(IconName::GitBranch)
+                        .size(IconSize::Small)
+                        .color(Color::Muted),
+                )
+                .child(
+                    div().min_w_0().overflow_hidden().child(
+                        HighlightedLabel::new(entry.branch.name, entry.positions).truncate(),
+                    ),
+                )
+                .end_slot(
+                    h_flex()
+                        .gap_1()
+                        .children(entry.mark.map(|mark| {
+                            Label::new(mark).size(LabelSize::XSmall).color(Color::Muted)
+                        }))
+                        .child(div().w(IconSize::Small.rems()).when(is_chosen, |this| {
+                            this.child(
+                                Icon::new(IconName::Check)
+                                    .size(IconSize::Small)
+                                    .color(Color::Accent),
+                            )
+                        })),
+                )
+                .on_click(
+                    cx.listener(move |this, _, window, cx| this.choose(name.clone(), window, cx)),
+                );
         div()
             .debug_selector(move || selector)
             .child(item)
@@ -404,7 +403,7 @@ impl Render for BranchPicker {
                     .py_1p5()
                     .border_t_1()
                     .border_color(divider)
-                    .child(Label::new(error).size(LabelSize::Small).color(Color::Error))
+                    .child(error_line(error))
             }))
     }
 }

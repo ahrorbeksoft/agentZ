@@ -71,6 +71,7 @@ impl Sidebar {
         undo: ThreadUndo,
         cx: &mut Context<Self>,
     ) {
+        self.refusal_notice = None;
         let mut actions = self
             .undo_notice
             .take()
@@ -135,22 +136,21 @@ impl Sidebar {
         let Some(count) = self.undo_run().map(|(_, count)| count) else {
             return;
         };
-        let Some(notice) = &self.undo_notice else {
-            return;
-        };
-        // One whose machine went away meanwhile can't be undone now: the notice stays, to try
-        // again while it lasts.
-        let run = &notice.actions[notice.actions.len() - count..];
-        let is_refused = run.iter().any(|action| {
-            self.store(action.thread.machine, cx)
-                .is_some_and(|store| !store.update(cx, |store, cx| store.take_change(cx)))
-        });
-        let Some(notice) = self.undo_notice.as_mut().filter(|_| !is_refused) else {
+        let Some(notice) = &mut self.undo_notice else {
             return;
         };
         let run = notice.actions.split_off(notice.actions.len() - count);
-        if notice.actions.is_empty() {
-            self.undo_notice = None;
+        // One whose machine went away meanwhile can't be undone now: it stays in the notice, to
+        // try again while that lasts.
+        let (run, refused): (Vec<_>, Vec<_>) = run.into_iter().partition(|action| {
+            self.store(action.thread.machine, cx)
+                .is_none_or(|store| store.update(cx, |store, cx| store.take_change(cx)))
+        });
+        if let Some(notice) = &mut self.undo_notice {
+            notice.actions.extend(refused);
+            if notice.actions.is_empty() {
+                self.undo_notice = None;
+            }
         }
         for action in run {
             let Some(store) = self.store(action.thread.machine, cx) else {
@@ -171,29 +171,33 @@ impl Sidebar {
         cx.notify();
     }
 
+    /// "devbox is offline, so nothing changed", which the shell draws while the sidebar is out
+    /// of sight.
+    pub(crate) fn render_refusal_notice(&self, cx: &App) -> Option<AnyElement> {
+        let refusal = self.refusal_notice.as_ref()?;
+        Some(
+            notice_frame(cx)
+                .debug_selector(|| "refusal-notice".into())
+                .pr_2()
+                .py_1()
+                .child(
+                    Label::new(format!(
+                        "{} is offline, so nothing changed",
+                        refusal.machine
+                    ))
+                    .size(LabelSize::Small)
+                    .color(Color::Muted),
+                )
+                .map(in_notice_place),
+        )
+    }
+
     /// t3code's notice: "Snoozed 2 threads, Undo", over the sidebar's footer.
     pub(super) fn render_undo_notice(
         &self,
         cx: &mut Context<Self>,
         touch: bool,
     ) -> Option<AnyElement> {
-        if let Some(refusal) = &self.refusal_notice {
-            return Some(
-                notice_frame(cx)
-                    .debug_selector(|| "refusal-notice".into())
-                    .pr_2()
-                    .py_1()
-                    .child(
-                        Label::new(format!(
-                            "{} is offline, so nothing changed",
-                            refusal.machine
-                        ))
-                        .size(LabelSize::Small)
-                        .color(Color::Muted),
-                    )
-                    .map(in_notice_place),
-            );
-        }
         let (undo, count) = self.undo_run()?;
         let done = match undo {
             ThreadUndo::Snoozed => "Snoozed",

@@ -220,7 +220,11 @@ impl Sidebar {
                                 .debug_selector(|| {
                                     format!("search-list-{list}-{}", thread_id.thread.0)
                                 })
-                                .child(Label::new(list).size(LabelSize::Small).color(Color::Muted))
+                                .child(
+                                    Label::new(list)
+                                        .size(LabelSize::Small)
+                                        .color(Color::Placeholder),
+                                )
                         }))
                         .children(time.map(|time| {
                             Label::new(time).size(LabelSize::Small).color(Color::Muted)

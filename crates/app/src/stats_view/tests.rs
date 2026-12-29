@@ -569,7 +569,7 @@ fn no_answer_is_not_no_usage(cx: &mut TestAppContext) {
 fn the_bars_end_at_the_zero_line(cx: &mut TestAppContext) {
     let sheet = stats_sheet(cx, mac_answer(), false);
     let bar = sheet.cx.debug_bounds("stats-bar-1").expect("the bar");
-    let line = sheet.cx.debug_bounds("stats-zero-line").expect("the line");
+    let line = sheet.cx.debug_bounds("stats-line-0.00").expect("the line");
     assert!(
         (bar.bottom() - line.top()).abs() < px(1.),
         "{bar:?} {line:?}"
