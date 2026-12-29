@@ -919,6 +919,12 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   where it was opened (`Window::available_actions`, so only what's handled there), named as Zed
   names them ("agentz: toggle sidebar") with their keys. A list's and a text field's own
   keys (`menu`, `text_input`) are left out. The chosen one runs where the palette was opened.
+  What the shortcut sheet calls a command finds it too ("Change Model" finds "agent: toggle
+  model selector"), from the sheet's own table (`shortcut_sheet::command_titles`), so the two
+  can't differ. Zed's Allow Once, Allow Always and Reject Once are handled, and so listed, only
+  while a request or setup card takes that answer (`can_answer_first_request`), and Accept Slash
+  Command only while Tab has a mention, a command or a suggested prompt to take
+  (`has_something_to_accept`).
 - **Go To** (`go_to_picker.rs`; `go_to_picker::thread_places`): Cmd-P lists the threads, with
   the chats after them under Chats, each with its project · machine at the right, filtered by
   name or where they are. Choosing one opens it
@@ -3220,7 +3226,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   account's settings per chunk.
   ⌥⌘/ (Ctrl-Alt-/ on Linux) opens the picker, ⌘1–⌘9 picks the favorite with that number,
   and ⌥⇥ cycles through every favorite across agents (Zed's `ToggleModelSelector` and
-  `CycleFavoriteModels`, topic 12 A; the Shortcuts sheet names them). Picking another target's model or favorite uses the usual switch:
+  `CycleFavoriteModels`, topic 12 A; the Shortcuts sheet names them). Off macOS, where desktops keep Alt-Tab for
+  switching windows, Alt-M cycles them too and is the key that shows. Picking another target's model or favorite uses the usual switch:
   a sent thread goes on with that agent and account from the next message, waiting out a
   running turn and handing the conversation off (`agent_view/model_picker_targets.rs`,
   `Request::SwitchAgent`), while a draft is made again with the pick

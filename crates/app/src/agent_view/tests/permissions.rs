@@ -264,3 +264,72 @@ fn a_long_plan_item_shows_in_full_in_its_tooltip(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(cx.debug_bounds("plan-entry-tooltip-0").is_some());
 }
+
+/// The command palette lists what's handled where it opens, so the answers and Tab's Accept are
+/// handled only while something takes them, an answer only where the request offers it.
+#[gpui::test]
+fn answers_and_tab_apply_only_while_something_takes_them(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let focus = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+    let applying = |cx: &mut VisualTestContext| -> Vec<&'static str> {
+        cx.run_until_parked();
+        let names: Vec<&str> = cx.update(|window, cx| {
+            window
+                .available_actions(cx)
+                .iter()
+                .map(|action| action.name())
+                .collect()
+        });
+        assert!(names.contains(&"agent::PasteRaw"), "the composer's focused");
+        [
+            "agent::AcceptSlashCommand",
+            "agent::AllowOnce",
+            "agent::AllowAlways",
+            "agent::RejectOnce",
+        ]
+        .into_iter()
+        .filter(|name| names.contains(name))
+        .collect()
+    };
+    assert!(applying(cx).is_empty());
+
+    let option = |id: &str, kind| agentz_protocol::thread::PermissionOption {
+        id: acp::PermissionOptionId::new(id),
+        name: id.to_string(),
+        kind,
+    };
+    thread.update(cx, |thread, cx| {
+        thread.set_permission_requests_for_test(
+            vec![agentz_protocol::thread::PermissionRequest {
+                tool_call_id: acp::ToolCallId::new("call-1"),
+                title: "Run the tests".into(),
+                options: vec![
+                    option("allow", acp::PermissionOptionKind::AllowOnce),
+                    option("reject", acp::PermissionOptionKind::RejectOnce),
+                ],
+                subagent_card: None,
+            }],
+            cx,
+        )
+    });
+    assert_eq!(applying(cx), ["agent::AllowOnce", "agent::RejectOnce"]);
+    thread.update(cx, |thread, cx| {
+        thread.set_permission_requests_for_test(Vec::new(), cx)
+    });
+    assert!(applying(cx).is_empty());
+
+    // The suggested prompt, and a command being typed.
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(
+            |state| state.available_commands = vec![acp::AvailableCommand::new("review", "Review")],
+            cx,
+        )
+    });
+    assert!(applying(cx).is_empty());
+    cx.simulate_input("/rev");
+    assert_eq!(applying(cx), ["agent::AcceptSlashCommand"]);
+    cx.simulate_keystrokes("tab");
+    assert!(applying(cx).is_empty(), "it's taken");
+}
