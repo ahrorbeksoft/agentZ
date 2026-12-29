@@ -18,7 +18,8 @@ use super::breakdown::{Line, line_share, lines};
 use super::figures::{render_figure, render_share, type_segments};
 use super::filters::{StatsFilters, StatsMetric};
 use super::format::{self, Names};
-use crate::controls::dialog_frame;
+use crate::controls::{dialog_frame, error_line, field_label, text_field};
+use crate::dialog_layout::DIALOG_DIM;
 use crate::machines::Machines;
 use crate::settings_page::{render_row_description, render_section_title};
 use crate::usage_stats::MergedStats;
@@ -389,7 +390,7 @@ impl StatsView {
             .justify_center()
             .p_4()
             // As the shell's modal backdrop.
-            .bg(gpui::black().opacity(0.25))
+            .bg(gpui::black().opacity(DIALOG_DIM))
             .occlude()
             .on_mouse_down(
                 MouseButton::Left,
@@ -441,20 +442,8 @@ impl StatsView {
             v_flex()
                 .flex_1()
                 .gap_1()
-                .child(Label::new(label).size(LabelSize::Small).color(Color::Muted))
-                .child(
-                    div()
-                        .h(px(28.))
-                        .px_2()
-                        .flex()
-                        .items_center()
-                        .overflow_hidden()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(colors.border)
-                        .bg(colors.editor_background)
-                        .child(input.clone()),
-                )
+                .child(field_label(label))
+                .child(text_field(input, false, window, cx))
         });
         v_flex()
             .debug_selector(|| "stats-price-form".into())
@@ -483,11 +472,7 @@ impl StatsView {
                             .trigger_icon(IconName::ChevronDown),
                     ),
             )
-            .children(
-                form.error
-                    .clone()
-                    .map(|error| Label::new(error).size(LabelSize::Small).color(Color::Error)),
-            )
+            .children(form.error.clone().map(error_line))
             .child(
                 h_flex()
                     .gap_2()

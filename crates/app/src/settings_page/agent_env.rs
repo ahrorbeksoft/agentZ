@@ -13,6 +13,7 @@ use super::agent_defaults::accounts_own_note;
 use super::agent_panel::{AccountView, env_follows, offers_shared};
 use super::rows::{render_section, render_section_with_actions};
 use super::{SettingsPage, sharing};
+use crate::controls::text_field;
 use crate::server_client::ServerClient;
 
 impl SettingsPage {
@@ -94,12 +95,11 @@ impl SettingsPage {
     }
 
     /// The variables the agent starts with, one row each.
-    pub(super) fn render_agent_env(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_agent_env(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         const TITLE: &str = "Environment Variables";
         let Some(panel) = self.agent_panel() else {
             return div().into_any_element();
         };
-        let colors = cx.theme().colors().clone();
         let agent_name = panel.external.connection.read(cx).agent_name().clone();
         let accounts = panel.client(cx).read(cx).accounts(&panel.agent_id);
         let note = match panel.env_view {
@@ -151,19 +151,6 @@ impl SettingsPage {
             }
             shared_row = Some(row);
         }
-        let input_box = |input: Entity<TextInput>| {
-            div()
-                .h(px(28.))
-                .px_2()
-                .flex()
-                .items_center()
-                .overflow_hidden()
-                .rounded_md()
-                .border_1()
-                .border_color(colors.border)
-                .bg(colors.editor_background)
-                .child(input)
-        };
         let mut rows: Vec<AnyElement> = panel
             .env_rows
             .iter()
@@ -173,9 +160,18 @@ impl SettingsPage {
                     .px_4()
                     .py_2()
                     .gap_2()
-                    .child(div().w(px(180.)).child(input_box(row.key.clone())))
+                    .child(
+                        div()
+                            .w(px(180.))
+                            .child(text_field(&row.key, false, window, cx)),
+                    )
                     .child(Label::new("=").color(Color::Muted))
-                    .child(div().flex_1().min_w_0().child(input_box(row.value.clone())))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(text_field(&row.value, false, window, cx)),
+                    )
                     .child(
                         IconButton::new(("remove-env", index), IconName::Close)
                             .icon_size(IconSize::Small)

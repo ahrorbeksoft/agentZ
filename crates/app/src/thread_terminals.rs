@@ -176,7 +176,7 @@ pub(crate) fn ask_to_close(
     cx: &mut App,
 ) -> oneshot::Receiver<usize> {
     window.prompt(
-        PromptLevel::Warning,
+        PromptLevel::Info,
         &format!("Close “{program}”?"),
         Some("It's still running, and closing the terminal ends it."),
         &["Close", "Cancel"],

@@ -188,7 +188,7 @@ impl AgentView {
                         .min_w_0()
                         .flex_1()
                         .truncate()
-                        .text_color(colors.text_muted.opacity(0.6))
+                        .text_color(colors.text_placeholder)
                         .child(description),
                 )
             });

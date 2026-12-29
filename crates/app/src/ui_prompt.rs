@@ -15,8 +15,8 @@ use ui::prelude::*;
 use crate::confirm_dialog::CONFIRM_WIDTH;
 use crate::controls::card_frame_style;
 use crate::dialog_layout::{
-    FooterRole, SHEET_TOP_GAP, dialog_body, dialog_footer, dialog_line, dialog_title, dialog_width,
-    footer_button, in_sheet, sheet_frame, sheet_grabber,
+    DIALOG_DIM, FooterRole, PHONE_SHEET_DIM, SHEET_TOP_GAP, dialog_body, dialog_footer,
+    dialog_line, dialog_title, dialog_width, footer_button, in_sheet, sheet_frame, sheet_grabber,
 };
 use crate::responsive::SafeAreaInsets;
 use crate::window_decorations::{self, RoundedTopCorners as _};
@@ -113,8 +113,8 @@ impl Render for PromptRenderer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sheet = in_sheet(window);
         // The first answer is what the prompt is for, so it's at the right end, as a dialog's
-        // main button. The one Enter answers is tinted, in red where it does what the prompt
-        // warns about.
+        // main button. The one Enter answers is solid, in red where the prompt warns that it
+        // deletes something: the others are asked at `PromptLevel::Info`.
         let buttons: Vec<AnyElement> = self
             .actions
             .iter()
@@ -170,7 +170,7 @@ impl Render for PromptRenderer {
         // the shell is inset, so the frame's shadow and resize grips stay visible.
         let decorations = window_decorations::frame(window);
         let inset = window.client_inset().unwrap_or(px(0.));
-        let dim = if sheet { 0.45 } else { 0.2 };
+        let dim = if sheet { PHONE_SHEET_DIM } else { DIALOG_DIM };
         div().size_full().child(
             v_flex()
                 .occlude()

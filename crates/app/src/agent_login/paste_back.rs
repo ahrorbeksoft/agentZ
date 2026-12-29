@@ -19,6 +19,7 @@ use util::ResultExt as _;
 
 use super::{AgentLogin, KEY_CONTEXT, loopback_ports};
 #[cfg(not(target_family = "wasm"))]
+use crate::controls::error_line;
 use crate::server_client::Transport;
 
 impl AgentLogin {
@@ -175,10 +176,7 @@ impl AgentLogin {
         if !self.pastes_address(cx) {
             return None;
         }
-        let error = self
-            .address_error
-            .clone()
-            .map(|error| Label::new(error).size(LabelSize::Small).color(Color::Error));
+        let error = self.address_error.clone().map(error_line);
         Some(
             v_flex()
                 .key_context(KEY_CONTEXT)
