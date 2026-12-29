@@ -32,6 +32,7 @@ use crate::welcome::{Section, SectionButton, render_welcome};
 use crate::window_decorations::{self, RoundedTopCorners as _};
 use crate::{AddProject, NewThread, OpenSettings};
 
+mod account_menu;
 mod artifact_pages;
 mod attention;
 mod back_stack;
@@ -728,7 +729,7 @@ impl Shell {
                     IconName::Sparkle,
                     cx.listener(|this, _, window, cx| {
                         let machine = Machines::local(cx).read(cx).machine();
-                        this.open_agent_registry(machine, window, cx)
+                        this.open_machine_registry(machine, window, cx)
                     }),
                 ))
             })

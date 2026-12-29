@@ -326,10 +326,12 @@ impl Updates {
         }
     }
 
-    /// Updates the service worker, drops asset caches, and reloads the browser page.
+    /// Updates the service worker, drops the older builds' caches, and reloads the browser page.
     pub(crate) fn hard_reload_web(&self) {
         #[cfg(target_family = "wasm")]
-        web_check::hard_reload();
+        if let Some(deployed) = &self.web_reload {
+            web_check::hard_reload(deployed.build.clone());
+        }
     }
 
     #[cfg(target_family = "wasm")]

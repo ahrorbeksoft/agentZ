@@ -142,6 +142,7 @@ impl SetupCardView {
     fn follow_login(&mut self, cx: &mut Context<Self>) {
         let SetupKind::Login {
             agent_id,
+            name,
             account_name,
             session: Some(session),
             ..
@@ -159,11 +160,7 @@ impl SetupCardView {
         }
         let session = *session;
         let client = self.thread.read(cx).client().clone();
-        let agent_name = self.thread.read(cx).agent_name().clone();
-        let agent_name = match &self.card.kind {
-            SetupKind::Login { name, .. } => SharedString::from(name.clone()),
-            _ => agent_name,
-        };
+        let agent_name = SharedString::from(name.clone());
         let connection =
             cx.new(|cx| AgentThread::follow_card_login(client, session, agent_name, cx));
         let agent_id = agent_id.clone();

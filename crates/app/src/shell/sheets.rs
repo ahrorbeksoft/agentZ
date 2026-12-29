@@ -248,7 +248,7 @@ impl Shell {
                     this.open_agent_accounts(*machine, agent_id, window, cx)
                 }
                 UsageViewEvent::InstallAgent { machine } => {
-                    this.open_agent_registry(*machine, window, cx)
+                    this.open_machine_registry(*machine, window, cx)
                 }
                 UsageViewEvent::AddAccount { machine, agent_id } => {
                     this.open_add_account(*machine, agent_id.as_ref(), window, cx)

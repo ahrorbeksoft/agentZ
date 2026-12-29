@@ -306,29 +306,23 @@ impl Server {
         reply: HandOffReply,
         keys: Vec<TerminalKey>,
         threads: Vec<ThreadId>,
-        handover: Result<(Handover, bool)>,
+        handover: Result<Handover>,
     ) {
         self.handing_off = false;
         // A checkout may have ended since: the new server reads the file again once it's told
         // to take over.
         self.saved_workspace_setups.flush();
-        let result =
-            handover.and_then(|(handover, took_agents)| handover.commit().map(|()| took_agents));
-        match result {
-            Ok(took_agents) => {
+        match handover.and_then(Handover::commit) {
+            Ok(()) => {
                 self.detach_terminals(&keys);
                 if let Some(pages) = &self.pages {
                     pages.stop_listening();
                 }
                 self.network.exit_handed_off();
                 self.exit_routes.handed_off();
-                // A server from before agents were handed over didn't take them: they end with
-                // this one, as they did then.
-                if took_agents {
-                    for thread_id in &threads {
-                        if let Some(thread) = self.threads.get_mut(thread_id) {
-                            thread.release();
-                        }
+                for thread_id in &threads {
+                    if let Some(thread) = self.threads.get_mut(thread_id) {
+                        thread.release();
                     }
                 }
                 // The new server owns the state files now.

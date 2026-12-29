@@ -336,6 +336,8 @@ fn the_empty_usage_pages_lead_to_settings(cx: &mut TestAppContext) {
     let installed = InstallState::Installed {
         version: "1.0.0".into(),
         update_available: false,
+        is_updating: false,
+        update_error: None,
     };
     list_mock(installed, cx);
     assert_eq!(shown_sheet(&shell, cx), Some("usage"));

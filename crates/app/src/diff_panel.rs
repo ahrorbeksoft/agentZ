@@ -250,7 +250,8 @@ impl DiffPanel {
         }
     }
 
-    /// Whether the server can say what changed; the panel says so where it can't.
+    /// Whether to ask what changed now: not where the server can't say, which the panel says, nor
+    /// while a revert runs, which loads again once it's done.
     fn can_load(&mut self, cx: &mut Context<Self>) -> bool {
         let client = self.client.read(cx);
         let can_load =
@@ -258,8 +259,15 @@ impl DiffPanel {
         if !can_load {
             self.error = Some("This agentz-server can't show changes; update it.".into());
             cx.notify();
+            return false;
         }
-        can_load
+        if self.is_reverting {
+            self.load_after_revert = true;
+            // Another scope can have been picked, whose name the header shows meanwhile.
+            cx.notify();
+            return false;
+        }
+        true
     }
 
     fn request_diff(
@@ -285,12 +293,6 @@ impl DiffPanel {
     /// Loads the scope shown, whatever it has.
     fn load_scope(&mut self, cx: &mut Context<Self>) {
         if !self.can_load(cx) {
-            return;
-        }
-        if self.is_reverting {
-            self.load_after_revert = true;
-            // Another scope can have been picked, whose name the header shows meanwhile.
-            cx.notify();
             return;
         }
         let request = self.request_diff(self.scope, cx);

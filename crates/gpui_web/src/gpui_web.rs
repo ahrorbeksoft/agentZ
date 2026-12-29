@@ -29,6 +29,8 @@ mod graphics_recovery;
 mod http_client;
 #[cfg(target_family = "wasm")]
 mod ime_mirror;
+#[cfg(any(target_family = "wasm", test))]
+mod input_state;
 #[cfg(target_family = "wasm")]
 mod keyboard;
 #[cfg(any(target_family = "wasm", test))]

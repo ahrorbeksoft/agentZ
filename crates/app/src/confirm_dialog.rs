@@ -75,19 +75,6 @@ impl ConfirmRequest {
         }
     }
 
-    /// Logging out of an agent, from its page or a thread. It affects every thread with it.
-    pub fn logout(agent_name: &str, on_confirm: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        Self {
-            icon: IconName::Exit,
-            title: format!("Log out of {agent_name}?").into(),
-            message: "Running threads that share this login stop. Thread history is kept. You \
-                      can log in again any time."
-                .into(),
-            confirm_label: "Log Out".into(),
-            ..Self::question(on_confirm)
-        }
-    }
-
     /// Logging out of one of an agent's accounts.
     pub fn account_logout(
         account_name: &str,
@@ -597,7 +584,7 @@ mod tests {
         let confirmed = Rc::new(Cell::new(0));
         let request = {
             let confirmed = confirmed.clone();
-            ConfirmRequest::logout("Mock", move |_, _| confirmed.set(confirmed.get() + 1))
+            ConfirmRequest::account_logout("Mock", move |_, _| confirmed.set(confirmed.get() + 1))
         };
         let (dialog, cx) = cx.add_window_view(|window, cx| ConfirmDialog::new(request, window, cx));
         let dismissed = Rc::new(Cell::new(0));

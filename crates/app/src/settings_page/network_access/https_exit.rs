@@ -1,6 +1,5 @@
-//! Sharing's Agent HTTPS exit (design/account-sync, topics 5 A and 9 A): a fourth switch under
-//! Network access, off by default and greyed while This network and Tailscale are both off,
-//! saying where it listens, with the vendors' hosts on hover. The machines given a credential
+//! Sharing's Agent HTTPS exit (design/account-sync, topics 5 A and 9 A): a switch under
+//! Connect to this machine, off by default, saying where it listens, with the vendors' hosts on hover. The machines given a credential
 //! for it are in Sharing's one list of machines using this one (`machines_using`).
 
 use agentz_protocol::https_exit::{EXIT_HOSTS, ExitStatus};
@@ -23,18 +22,12 @@ impl SettingsPage {
     ) -> AnyElement {
         let settings = status.settings;
         let label = self.machines.read(cx).label(self.agents_machine, cx);
-        let can_listen = settings.this_network || settings.tailscale;
         let description = format!(
             "Let my other machines' agents reach Claude, Codex, Devin and Antigravity through \
              {label}."
         );
         let line = if let Some(error) = self.sharing_page.error_in(SharingPart::HttpsExit) {
             Some((error.to_string(), Color::Error))
-        } else if !can_listen {
-            Some((
-                "Turn on This network or Tailscale first.".to_string(),
-                Color::Muted,
-            ))
         } else if let Some(error) = &status.exit.error {
             Some((error.clone(), Color::Error))
         } else if settings.https_exit {
@@ -50,26 +43,15 @@ impl SettingsPage {
                 .tooltip(Tooltip::element(|_, _| render_hosts()))
                 .into_any_element()
         });
-        // Turning it off never needs the others; turning it on does.
-        let control = if can_listen || settings.https_exit {
-            network_switch(
-                &cx.entity().downgrade(),
-                client,
-                settings,
-                SharingPart::HttpsExit,
-                "sharing-https-exit",
-                settings.https_exit,
-                |settings, on| settings.https_exit = on,
-            )
-        } else {
-            div()
-                .debug_selector(|| "sharing-https-exit".into())
-                .child(
-                    ui::Switch::new("sharing-https-exit", ui::ToggleState::Unselected)
-                        .disabled(true),
-                )
-                .into_any_element()
-        };
+        let control = network_switch(
+            &cx.entity().downgrade(),
+            client,
+            settings,
+            SharingPart::HttpsExit,
+            "sharing-https-exit",
+            settings.https_exit,
+            |settings, on| settings.https_exit = on,
+        );
         render_row_with_details("Agent HTTPS exit", description, details, control, cx)
     }
 }

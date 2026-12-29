@@ -291,6 +291,11 @@ pub enum AgentViewEvent {
     OpenAgentModels {
         agent_id: AgentId,
     },
+    /// The notice of a new thread whose agent has no account yet: Add Account on the agent's
+    /// page, on the thread's machine.
+    AddAccount {
+        agent_id: AgentId,
+    },
     /// A tool row's link to the setting an agent changed, on the thread's machine.
     OpenSettingsPlace(agentz_protocol::setup::SettingsPlace),
 }

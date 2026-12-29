@@ -95,7 +95,7 @@ async fn half_of_a_worktree_made_again_is_cleared() {
         &["worktree", "lock", "--reason", "initializing", &path],
     )
     .await;
-    let is_whole = is_whole_or_cleared(&repo, &workspace).await;
+    let is_whole = is_whole_or_cleared(&repo, &workspace, &CheckedOut::default()).await;
     assert!(is_whole.expect("looks at it"), "locked, but whole");
     std::fs::remove_file(workspace.path.join("README.md")).expect("remove");
     let index = run(
@@ -105,13 +105,15 @@ async fn half_of_a_worktree_made_again_is_cleared() {
     .await;
     std::fs::remove_file(index.trim()).expect("remove");
 
-    let is_whole = is_whole_or_cleared(&repo, &workspace).await;
+    let is_whole = is_whole_or_cleared(&repo, &workspace, &CheckedOut::default()).await;
     assert!(!is_whole.expect("clears it"));
-    recreate(&repo, &workspace, None).await.expect("made again");
+    recreate(&repo, &workspace, &CheckedOut::default())
+        .await
+        .expect("made again");
     assert!(workspace.path.join("README.md").exists());
 
     std::fs::write(workspace.path.join("newer.txt"), "newer\n").expect("write");
-    let is_whole = is_whole_or_cleared(&repo, &workspace).await;
+    let is_whole = is_whole_or_cleared(&repo, &workspace, &CheckedOut::default()).await;
     assert!(is_whole.expect("looks at it"));
     assert!(workspace.path.join("newer.txt").exists());
 }

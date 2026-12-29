@@ -110,10 +110,17 @@ impl Machines {
                             profile.machine_id = Some(machine_id);
                         }
                     }
-                    if let Some(local_id) = local_machine_id.as_deref() {
-                        settings.machines.retain(|profile| {
-                            !crate::user_account::is_self_machine(profile, Some(local_id))
-                        });
+                    while let Some(local_id) = local_machine_id.as_deref()
+                        && let Some(index) = settings.machines.iter().position(|profile| {
+                            crate::user_account::is_self_machine(profile, Some(local_id))
+                        })
+                    {
+                        // It came from the account before this computer knew its own id, and
+                        // stays there for the other devices.
+                        let profile = settings.machines.remove(index);
+                        if settings.account.base.is_some() {
+                            settings.account.this_machine.get_or_insert(profile);
+                        }
                     }
                 },
                 cx,

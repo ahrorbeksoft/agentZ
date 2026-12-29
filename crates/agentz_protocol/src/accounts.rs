@@ -32,9 +32,6 @@ pub struct AgentAccounts {
     /// The last account added whose login turned out to be one already listed, which was
     /// removed again: Add Account's dialog says so.
     pub duplicate: Option<DuplicateLogin>,
-    /// Whether its accounts were given colors ([`Self::give_colors`]), which happens once, so
-    /// an account the user set to No Color keeps none.
-    pub colors_given: bool,
     /// What the accounts share, once the agent has accounts of agentZ's
     /// ([`Self::start_sharing`]). Until then each account's settings are its own.
     pub shared: Option<SharedAccountSettings>,
@@ -665,7 +662,6 @@ impl AgentAccounts {
     /// A new account, logged out until it logs in, in a color its agent's other accounts don't
     /// have yet.
     pub fn add(&mut self) -> AccountId {
-        self.give_colors();
         self.last_id += 1;
         let id = AccountId(self.last_id);
         let color = self.unused_color(self.last_id);
@@ -689,22 +685,6 @@ impl AgentAccounts {
             long_lived_login: LongLivedLogin::Idle,
         });
         id
-    }
-
-    /// Gives every account without a color one, unless they were given colors before, so the
-    /// user's accounts differ without picking colors. Returns whether it changed anything.
-    pub fn give_colors(&mut self) -> bool {
-        if self.colors_given {
-            return false;
-        }
-        self.colors_given = true;
-        for index in 0..self.accounts.len() {
-            if self.accounts[index].choices.color.is_none() {
-                let color = self.unused_color(self.accounts[index].id.0);
-                self.accounts[index].choices.color = Some(color.to_string());
-            }
-        }
-        true
     }
 
     /// The first color, in the order they're given, that none of the agent's accounts has, or
@@ -1143,7 +1123,6 @@ mod tests {
             .expect("color");
         let third = accounts.add();
         assert_eq!(color(&accounts, Some(third)).as_deref(), Some("#2563eb"));
-        assert!(!accounts.give_colors());
         assert_eq!(color(&accounts, Some(first)), None);
 
         // With every color taken, one of the least used.
@@ -1158,15 +1137,6 @@ mod tests {
         }
         assert_eq!(uses.len(), ACCOUNT_COLORS.len());
         assert!(uses.values().all(|&count| (1..=2).contains(&count)));
-
-        // Accounts kept from before colors were given get them as they're loaded.
-        let mut old: AgentAccounts =
-            serde_json::from_str(r##"{"accounts": [{"id": 1}, {"id": 2, "color": "#2563eb"}]}"##)
-                .expect("deserialize");
-        assert!(old.give_colors());
-        assert_eq!(color(&old, Some(AccountId(1))).as_deref(), Some("#16a34a"));
-        assert_eq!(color(&old, Some(AccountId(2))).as_deref(), Some("#2563eb"));
-        assert!(!old.give_colors());
     }
 
     /// A file from when agents ran on their own login too still loads its accounts.

@@ -148,6 +148,8 @@ impl SettingsPage {
     /// Found: the servers seen that aren't added, with a note under them; nothing while none
     /// are.
     pub(super) fn render_found(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        #[cfg(not(target_family = "wasm"))]
+        crate::discovery::Discovery::shown(cx);
         let found = self.machines.read(cx).found().to_vec();
         if found.is_empty() {
             return None;

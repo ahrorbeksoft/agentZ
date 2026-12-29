@@ -467,10 +467,15 @@ impl Server {
                 let interrupted = run.checkout_interrupted;
                 async move {
                     let (mut workspace, was) = remake.context("nothing to make again")?;
+                    let is_whole = interrupted
+                        && workspaces::is_whole_or_cleared(&repo, &workspace, &was).await?;
+                    let branch = if is_whole {
+                        CheckedOut::of(&workspace.path).await.branch
+                    } else {
+                        workspaces::recreate(&repo, &workspace, &was).await?
+                    };
                     // On no branch, it keeps the one it was made with.
-                    if (!interrupted || !workspaces::is_whole_or_cleared(&repo, &workspace).await?)
-                        && let Some(branch) = workspaces::recreate(&repo, &workspace, &was).await?
-                    {
+                    if let Some(branch) = branch {
                         workspace.branch = Some(branch);
                     }
                     Ok(Some(workspace))
@@ -594,7 +599,7 @@ impl Server {
         };
         if let Some((workspace, _)) = &run.remake {
             self.forget_removed_workspace(&workspace.path);
-            if let Some(branch) = run.made.and_then(|made| made.branch)
+            if let Some(branch) = run.made.as_ref().and_then(|made| made.branch.clone())
                 && workspace.branch.as_ref() != Some(&branch)
             {
                 self.projects.set_workspace_branch(&workspace.path, branch);

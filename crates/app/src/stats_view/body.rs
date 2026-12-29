@@ -237,8 +237,8 @@ impl StatsBody {
         })
     }
 
-    /// Whether figures are still coming: a shown machine's, which also spins the toolbar's
-    /// Refresh icon, or those that tell whether there's been any usage at all.
+    /// Whether figures are still coming, which also spins the toolbar's Refresh icon: a shown
+    /// machine's, or those that tell whether there's been any usage at all.
     pub(super) fn pending(&self, cx: &App) -> bool {
         let shown_machines = machine_filter(cx);
         self.store

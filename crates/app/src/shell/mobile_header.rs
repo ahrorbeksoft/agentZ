@@ -8,6 +8,7 @@ use ui::rems_from_px;
 use ui::{ButtonLike, PopoverMenu, prelude::*};
 
 use super::Shell;
+use super::account_menu::{render_account_picture, render_signed_out_picture, signed_in_account};
 use crate::controls::ActionStyle;
 use crate::project_info::render_project_icon;
 use crate::project_switcher::ProjectSwitcher;
@@ -174,50 +175,25 @@ impl Shell {
             .into_any_element()
     }
 
-    /// Settings, whose first card is the account: its initial and how its sync goes while
+    /// Settings, whose first card is the account: its picture and how its sync goes while
     /// signed in, as the desktop's title bar has them, else the gear.
     fn render_mobile_settings_button(&self, cx: &mut Context<Self>) -> AnyElement {
-        let button = header_button("mobile-avatar", "Settings", cx).on_click(
-            cx.listener(|this, _, window, cx| this.open_settings(&crate::OpenSettings, window, cx)),
-        );
-        let account = crate::user_account::UserAccountStore::try_global(cx)
-            .filter(|store| store.read(cx).is_signed_in());
-        let Some(account) = account else {
-            return button
-                .child(
-                    Icon::new(IconName::Settings)
-                        .size(chrome_icon_size())
-                        .color(Color::Muted),
-                )
-                .into_any_element();
+        let behind = cx.theme().colors().panel_background;
+        let picture = match signed_in_account(cx) {
+            Some(account) => render_account_picture(account.read(cx), px(30.), behind, cx),
+            None => {
+                let gear = Icon::new(IconName::Settings)
+                    .size(chrome_icon_size())
+                    .color(Color::Muted)
+                    .into_any_element();
+                render_signed_out_picture(gear, behind, cx)
+            }
         };
-        let account = account.read(cx);
-        let username = account.username().unwrap_or("account").to_string();
-        let status_colors = cx.theme().status();
-        let dot_color = match account.status() {
-            crate::user_account::SyncStatus::Error(_)
-            | crate::user_account::SyncStatus::NeedsFirstSyncChoice(_) => status_colors.warning,
-            crate::user_account::SyncStatus::Syncing => status_colors.info,
-            _ => status_colors.created,
-        };
-        let colors = cx.theme().colors();
-        button
-            .child(
-                div()
-                    .relative()
-                    .child(crate::controls::avatar(&username, None, px(30.), cx))
-                    .child(
-                        div()
-                            .absolute()
-                            .bottom(px(-1.))
-                            .right(px(-1.))
-                            .size(px(7.))
-                            .rounded_full()
-                            .border_1()
-                            .border_color(colors.panel_background)
-                            .bg(dot_color),
-                    ),
-            )
+        header_button("mobile-avatar", "Settings", cx)
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.open_settings(&crate::OpenSettings, window, cx)
+            }))
+            .child(picture)
             .into_any_element()
     }
 }

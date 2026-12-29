@@ -1,16 +1,15 @@
 //! Settings › Sharing (design/network-access, topic 4 B): a machine's network access, set
 //! through requests to that machine's server, so a headless one is set from this Mac. Under
-//! the machine picker, as Skills and Storage have it: Network access's switches (This network,
-//! Tailscale and Browsers, topic 6 A), Who can connect with Pair a Device (the code, the link
-//! and its QR code, topic 10 A) and Trust my Tailscale account (topic 3 C), and the devices
-//! let in, each with Revoke. The Tailscale parts are in `tailscale`, and the Agent HTTPS
+//! the machine picker, as Skills and Storage have it: how the machine is reached (This network and
+//! Tailscale, which are always on, and Cloud Relay), Who can connect with Pair a Device (the
+//! code, the link and its QR code, topic 10 A), and the devices let in, each with Revoke. The Tailscale parts are in `tailscale`, and the Agent HTTPS
 //! exit's switch and the machines using it in `https_exit`.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agentz_protocol::network::{
     Device, DeviceKind, NetworkRequest, NetworkResponse, NetworkSettings, NetworkStatus,
-    PairingOffer, TailscaleState,
+    PairingOffer,
 };
 use gpui::{
     AnyElement, App, ClipboardItem, Context, Entity, Hsla, Window, canvas, fill, point, size,
@@ -180,9 +179,7 @@ impl SettingsPage {
             None => format!("Starting listener on {addresses}…"),
         };
         let (tailscale, tailscale_line) = tailscale::tailscale_lines(&status.tailscale, cx);
-        let browsers_line = (status.tailscale.state == TailscaleState::Running)
-            .then(|| tailscale::browsers_line(&status.tailscale, true))
-            .flatten();
+        let browsers_line = tailscale::browsers_line(&status.tailscale);
         let tailscale_details = if let Some(browsers_line) = browsers_line {
             v_flex()
                 .gap_1p5()
@@ -228,9 +225,9 @@ impl SettingsPage {
     ) -> AnyElement {
         let machine = self.agents_machine;
         let listening = status.port.is_some();
-        // Use the browser-reachable Tailscale HTTPS or Cloud Relay hostname whenever active
-        // so the agent.1lc.uz link and QR code work in both apps and browsers.
-        let browsers = status.tailscale.serve_url.is_some() || status.relay.hostname.is_some();
+        // At `tailscale serve`'s address, the agent.1lc.uz link and QR code work in both apps
+        // and browsers. Cloud Relay takes no codes, only the account's own devices.
+        let browsers = status.tailscale.serve_url.is_some();
         let pair_button = Button::new("sharing-pair", "Pair a Device…")
             .style(ButtonStyle::Subtle)
             .label_size(LabelSize::Small)

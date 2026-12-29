@@ -641,27 +641,6 @@
         flex: none;
       }
 
-      .sk-tabs {
-        width: 152px;
-        height: 26px;
-        padding: 2px;
-        border-radius: 7px;
-        border: 1px solid var(--border);
-        background: var(--sk-fill);
-        display: flex;
-        gap: 2px;
-      }
-
-      .sk-tabs-active {
-        flex: 1;
-        border-radius: 5px;
-        background: var(--sk-fill-strong);
-      }
-
-      .sk-tabs-idle {
-        flex: 1;
-      }
-
       /* Error overlay if WebAssembly fails to boot. */
       #error-box {
         display: none;
@@ -745,6 +724,24 @@
         }
       }
 
+      /* A phone shows no sidebar, and its sheets full screen. Last, to win over the rules above. */
+      @media (max-width: 639px) {
+        .sk-sidebar {
+          display: none;
+        }
+        .sk-settings-backdrop {
+          padding: 0;
+        }
+        .sk-settings-sheet {
+          border-radius: 0;
+          border: none;
+          height: 100%;
+        }
+        .sk-settings-nav {
+          display: none;
+        }
+      }
+
       /* GPUI's web platform adds a <p> message when the browser lacks graphics support. */
       body:has(> p) #loader {
         display: none;
@@ -758,11 +755,8 @@
         <div class="sk" style="width: 24px; height: 24px"></div>
         <div class="sk" style="width: 112px; height: 24px"></div>
         <div class="sk-spacer"></div>
-        <div class="sk-tabs">
-          <div class="sk-tabs-active"></div>
-          <div class="sk-tabs-idle"></div>
-        </div>
         <div class="sk sk-circle sk-strong" style="width: 26px; height: 26px"></div>
+        <div class="sk" style="width: 24px; height: 24px"></div>
         <div class="sk-progress"><div class="sk-progress-bar"></div></div>
       </header>
       <div id="downloading" aria-hidden="true"></div>
@@ -1005,8 +999,6 @@
 
     <noscript>agentZ needs JavaScript to load its WebAssembly module.</noscript>
     <script type="module">
-      import start from "/__AGENTZ_JS__";
-
       const loader = document.querySelector("#loader");
       const srStatus = document.querySelector("#sr-status");
       const status = document.querySelector("#status");
@@ -1115,22 +1107,30 @@
         downloading.textContent = "Starting agentZ…";
       }
 
+      // Reloads the page, once for this build: a page kept from an older build whose files are
+      // gone gets the newer one, cached by now or downloaded with the reload, and a connection
+      // that dropped is tried again. False once that was done.
+      function reloadOnce() {
+        const reloaded = `agentz-reloaded-${BUILD_HASH}`;
+        try {
+          if (sessionStorage.getItem(reloaded)) return false;
+          sessionStorage.setItem(reloaded, "1");
+        } catch {
+          return false;
+        }
+        location.reload();
+        return true;
+      }
+
       // The module as it downloads, compiled meanwhile by `WebAssembly.instantiateStreaming`:
       // the Worker sends it compressed and the browser unpacks it (`worker/wasm.ts`). The first
       // visit, before the service worker runs, keeps it in the build's cache here; after that the
       // service worker answers from that cache, so it's stored once.
       async function moduleResponse() {
-        const response = await window.agentzModule;
+        const response = await window.agentzModule.catch((error) => error);
         if (!response.ok) {
-          // A page kept from an older build whose module is gone: the newer one is cached by
-          // now, or downloads with the reload.
-          const reloaded = `agentz-reloaded-${BUILD_HASH}`;
-          if (!sessionStorage.getItem(reloaded)) {
-            sessionStorage.setItem(reloaded, "1");
-            location.reload();
-            return new Promise(() => {});
-          }
-          throw new Error(`__AGENTZ_WASM__: ${response.status}`);
+          if (reloadOnce()) return new Promise(() => {});
+          throw new Error(`__AGENTZ_WASM__: ${response.status ?? response}`);
         }
         if (!window.agentzModuleFromWorker && "caches" in window) {
           const forCache = response.clone();
@@ -1154,7 +1154,20 @@
         return response;
       }
 
-      start({ module_or_path: moduleResponse() }).catch((error) => {
+      // Imported here rather than at the top of the script, none of which runs when its
+      // download fails.
+      async function startApp() {
+        let start;
+        try {
+          ({ default: start } = await import("/__AGENTZ_JS__"));
+        } catch (error) {
+          if (reloadOnce()) return;
+          throw error;
+        }
+        await start({ module_or_path: moduleResponse() });
+      }
+
+      startApp().catch((error) => {
         console.error(error);
         observer.disconnect();
         loader.classList.add("error");

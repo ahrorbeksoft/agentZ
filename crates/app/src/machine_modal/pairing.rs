@@ -202,6 +202,8 @@ impl MachineModal {
 
     /// Servers found on the local network or tailnet that aren't saved yet (decision 13 B).
     pub(super) fn render_found_list(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        #[cfg(not(target_family = "wasm"))]
+        crate::discovery::Discovery::shown(cx);
         let found: Vec<FoundMachine> = Machines::try_global(cx)?.read(cx).found().to_vec();
         if found.is_empty() {
             return None;

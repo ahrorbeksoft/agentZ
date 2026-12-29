@@ -250,14 +250,18 @@ fn search_terms(action_name: &str, titles: &[(&'static str, &'static str)]) -> V
         .filter(|(name, _)| *name == action_name)
         .map(|(_, title)| title)
         .chain(own)
-        .map(|term| normalize_action_query(&fold_search_text(term)))
+        .map(|term| fold_query(term))
         .collect()
+}
+
+fn fold_query(text: &str) -> String {
+    normalize_action_query(&fold_search_text(text))
 }
 
 /// The commands `typed` finds, by index, with where their names matched. As Zed's palette sorts
 /// them, the closest come first, since Enter runs the first; those as close stay in order.
 fn matching_commands(typed: &str, commands: &[Command]) -> Vec<(usize, Vec<usize>)> {
-    let query = SearchQuery::new(&normalize_action_query(&fold_search_text(typed)));
+    let query = SearchQuery::new(&fold_query(typed));
     let mut matches: Vec<(usize, MatchRank, Vec<usize>)> = commands
         .iter()
         .enumerate()
@@ -383,7 +387,7 @@ mod tests {
             .map(|name| Command {
                 name: humanize_action_name(name).into(),
                 action: Box::new(menu::Confirm),
-                search_terms: super::search_terms(name),
+                search_terms: super::search_terms(name, &[]),
             })
             .collect()
     }
@@ -457,26 +461,18 @@ mod tests {
                 search_terms: super::search_terms(name, &titles),
             })
             .collect();
-        let found = |title: &str| -> Vec<&str> {
-            let query = super::fold_query(title);
-            commands
-                .iter()
-                .filter(|command| match_command(&query, command).is_some())
-                .map(|command| command.name.as_ref())
-                .collect()
-        };
         for (title, name) in [
             ("Change Model", "agent: toggle model selector"),
             ("Paste as Plain Text", "agent: paste raw"),
             ("Switch Project…", "agentz: toggle project switcher"),
             ("Toggle Changes", "agentz: toggle diff"),
         ] {
-            assert_eq!(found(title), [name]);
+            assert_eq!(found(title, &commands)[0], name);
         }
         for (name, title) in &titles {
             if names.contains(name) {
                 assert!(
-                    found(title).contains(&humanize_action_name(name).as_str()),
+                    found(title, &commands).contains(&humanize_action_name(name)),
                     "{title} finds {name}"
                 );
             }

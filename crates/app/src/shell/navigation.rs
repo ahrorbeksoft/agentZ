@@ -50,8 +50,8 @@ impl Shell {
         }
     }
 
-    /// Usage's Install an Agent…, with no agent on the machines it shows, and Welcome's.
-    pub(super) fn open_agent_registry(
+    /// Usage's Install an Agent…, with no agent on the machines it shows.
+    pub(super) fn open_machine_registry(
         &mut self,
         machine: MachineId,
         window: &mut Window,
@@ -59,7 +59,9 @@ impl Shell {
     ) {
         self.open_settings(&OpenSettings, window, cx);
         if let Some((page, _)) = &self.settings_page {
-            page.update(cx, |page, cx| page.show_agent_registry(machine, window, cx));
+            page.update(cx, |page, cx| {
+                page.show_machine_registry(machine, window, cx)
+            });
         }
     }
 
@@ -541,6 +543,12 @@ impl Shell {
                 ),
                 AgentViewEvent::OpenAgentModels { agent_id } => {
                     this.open_agent_models(key.machine, agent_id, window, cx)
+                }
+                AgentViewEvent::AddAccount { agent_id } => {
+                    this.open_agent_accounts(key.machine, agent_id, window, cx);
+                    if let Some((page, _)) = &this.settings_page {
+                        page.update(cx, |page, cx| page.add_account(window, cx));
+                    }
                 }
                 AgentViewEvent::OpenSettingsPlace(place) => {
                     this.open_settings_place(key.machine, place, window, cx)

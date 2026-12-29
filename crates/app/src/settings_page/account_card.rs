@@ -266,30 +266,6 @@ impl SettingsPage {
         };
 
         let mut tags: Vec<AnyElement> = Vec::new();
-        if account.is_none() {
-            let machine = self.machines.read(cx).label(self.agents_machine, cx);
-            let explanation = format!(
-                "{agent_name}'s own login on {machine}, from its CLI. Threads on it go into the \
-                 CLI's history{}",
-                if can_log_out {
-                    ", and logging out here logs out the CLI too."
-                } else {
-                    "."
-                }
-            );
-            tags.push(
-                account_tag("External", Color::Muted, cx)
-                    .id("account-tag-external")
-                    .debug_selector(|| "account-tag-external".into())
-                    .tooltip(Tooltip::element(move |_, _| {
-                        div()
-                            .w(px(320.))
-                            .child(Label::new(explanation.clone()).size(LabelSize::Small))
-                            .into_any_element()
-                    }))
-                    .into_any_element(),
-            );
-        }
         let is_default = listed_count > 1 && accounts.new_thread_account() == account;
         if is_default {
             let selector = selector.clone();
@@ -881,11 +857,10 @@ fn build_account_menu(
                 .icon(IconName::Exit)
                 .icon_color(Color::Muted)
                 .handler(on_page(page, move |page, _, cx| {
-                    page.confirm_logout(account, Some(name.clone()), cx)
+                    page.confirm_logout(account, name.clone(), cx)
                 })),
         );
     }
-    // The External account is the agent's own login, which agentZ never removes.
     if let (Some(id), Some(machine)) = (account, &menu.synced_here) {
         let name = menu.name.clone();
         return context_menu.item(

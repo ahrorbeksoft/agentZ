@@ -1,15 +1,15 @@
-use gpui_util::collections::FxHashMap;
 use std::rc::Rc;
 
 use gpui::{
     Capslock, ClipboardEntry, ClipboardItem, ClipboardString, DispatchEventResult, GestureTuning,
     Image, ImageFormat, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent,
     MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection,
-    Pixels, PlatformInput, Point, TouchEvent, TouchId, TouchPhase, point, px,
+    Pixels, PlatformInput, Point, TouchEvent, TouchPhase, point, px,
 };
 use wasm_bindgen::prelude::*;
 
 use crate::ime_mirror::ImeMirror;
+use crate::input_state::{keystroke_modifiers, line_break_modifiers};
 use crate::keys::{DomKey, gpui_key, is_for_input_method};
 use crate::mirror_edit::{MirrorEdit, mirror_edit};
 use crate::window::WebWindowInner;
@@ -91,30 +91,6 @@ pub(crate) struct ClickState {
     last_position: Point<Pixels>,
     last_time: f64,
     current_count: usize,
-}
-
-#[derive(Default)]
-pub(crate) struct TouchIds {
-    next: u64,
-    active: FxHashMap<i32, TouchId>,
-}
-
-impl TouchIds {
-    fn start(&mut self, pointer_id: i32) -> Option<TouchId> {
-        let next = self.next.checked_add(1)?;
-        let touch_id = TouchId(self.next);
-        self.next = next;
-        self.active.insert(pointer_id, touch_id);
-        Some(touch_id)
-    }
-
-    fn active(&self, pointer_id: i32) -> Option<TouchId> {
-        self.active.get(&pointer_id).copied()
-    }
-
-    fn end(&mut self, pointer_id: i32) -> Option<TouchId> {
-        self.active.remove(&pointer_id)
-    }
 }
 
 impl Default for ClickState {
@@ -1245,16 +1221,6 @@ impl WebWindowInner {
     }
 }
 
-/// The modifiers a line break from `beforeinput` is dispatched with: Shift when the key
-/// event before it held Shift, so Shift+Enter stays a new line where Enter submits. The
-/// software keyboard's own Enter carries no modifiers.
-fn line_break_modifiers(held: Modifiers) -> Modifiers {
-    Modifiers {
-        shift: held.shift,
-        ..Modifiers::default()
-    }
-}
-
 fn dom_mouse_button_to_gpui(button: i16) -> MouseButton {
     match button {
         0 => MouseButton::Left,
@@ -1344,18 +1310,6 @@ pub(crate) fn platform_info(browser_window: &web_sys::Window) -> gpui::PlatformI
         os,
         target: gpui::PlatformTarget::Web,
     }
-}
-
-/// Drops Shift from symbol keystrokes, as GPUI's Linux platform does.
-fn keystroke_modifiers(key: &str, mut modifiers: Modifiers) -> Modifiers {
-    // Browsers report the shifted character as the key (Shift+1 arrives as `!`),
-    // so keeping Shift would produce `shift-!`, which never matches a `!`
-    // binding. Shift stays on letters, where it distinguishes case, and on named
-    // keys such as `tab` and `enter`.
-    if modifiers.shift && key.chars().count() == 1 && key.to_lowercase() == key.to_uppercase() {
-        modifiers.shift = false;
-    }
-    modifiers
 }
 
 fn is_modifier_only_key(key: &str) -> bool {
@@ -1495,62 +1449,4 @@ fn predicted_pointer_position(
 pub(crate) fn mouse_position_in_element(event: &web_sys::MouseEvent) -> Point<Pixels> {
     // offset_x/offset_y give position relative to the target element's padding edge
     point(px(event.offset_x() as f32), px(event.offset_y() as f32))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn line_break_modifiers_keep_only_shift() {
-        assert_eq!(
-            line_break_modifiers(Modifiers::default()),
-            Modifiers::default()
-        );
-        assert_eq!(line_break_modifiers(Modifiers::shift()), Modifiers::shift());
-        assert_eq!(
-            line_break_modifiers(Modifiers::control_shift()),
-            Modifiers::shift()
-        );
-        assert_eq!(
-            line_break_modifiers(Modifiers {
-                control: true,
-                alt: true,
-                shift: false,
-                platform: true,
-                function: true,
-            }),
-            Modifiers::default()
-        );
-    }
-
-    #[test]
-    fn browser_pointer_id_reuse_gets_a_new_touch_id() {
-        let mut touch_ids = TouchIds::default();
-        let first = touch_ids.start(7).expect("first touch id");
-        let concurrent = touch_ids.start(8).expect("concurrent touch id");
-
-        assert_ne!(first, concurrent);
-        assert_eq!(touch_ids.active(7), Some(first));
-        assert_eq!(touch_ids.end(7), Some(first));
-        assert_eq!(touch_ids.active(7), None);
-
-        let reused = touch_ids.start(7).expect("reused pointer touch id");
-        assert_ne!(reused, first);
-        assert_ne!(reused, concurrent);
-    }
-
-    #[test]
-    fn shift_is_dropped_only_from_symbol_keys() {
-        let shift = Modifiers::shift();
-        assert_eq!(keystroke_modifiers("!", shift), Modifiers::none());
-        assert_eq!(keystroke_modifiers("?", shift), Modifiers::none());
-        assert_eq!(keystroke_modifiers("a", shift), shift);
-        assert_eq!(keystroke_modifiers("tab", shift), shift);
-        let control_shift = Modifiers::control_shift();
-        assert_eq!(
-            keystroke_modifiers("!", control_shift),
-            Modifiers::control()
-        );
-    }
 }

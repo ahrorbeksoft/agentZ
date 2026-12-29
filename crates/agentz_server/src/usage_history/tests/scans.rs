@@ -286,3 +286,35 @@ fn the_cache_survives_saving_and_loading() {
     .expect("written");
     assert_eq!(ScanCache::load(data.path()), ScanCache::empty());
 }
+
+/// Rollouts an older parser read are read again, once, and only those: what was read of a
+/// file that's gone since stays.
+#[test]
+fn rollouts_are_read_again_by_a_newer_parser() {
+    let home = tempfile::tempdir().expect("temp dir");
+    let rollout = std::fs::read_to_string(fixture("codex/rollout.jsonl")).expect("the fixture");
+    let kept = home.path().join("rollout-2026-12-01T09-00-00-kept.jsonl");
+    let gone = home.path().join("rollout-2026-12-01T09-00-00-gone.jsonl");
+    write(&kept, &rollout);
+    write(&gone, &rollout.replace("codex-s1", "codex-gone"));
+    let sources = vec![source(
+        "codex",
+        account(1),
+        HistoryFormat::Codex,
+        home.path(),
+    )];
+    let first = scan(sources.clone(), &ScanCache::empty()).cache;
+    let calls = |cache: &ScanCache, path: &Path| cache.files[path].records.len();
+    assert_eq!((calls(&first, &kept), calls(&first, &gone)), (4, 4));
+
+    // As an older parser left them: with a call it missed, and without its number.
+    let mut old = first;
+    for file in old.files.values_mut() {
+        let file = std::sync::Arc::make_mut(file);
+        file.records.pop();
+        file.codex = Some(Default::default());
+    }
+    std::fs::remove_file(&gone).expect("deleted");
+    let again = scan(sources, &old).cache;
+    assert_eq!((calls(&again, &kept), calls(&again, &gone)), (4, 3));
+}

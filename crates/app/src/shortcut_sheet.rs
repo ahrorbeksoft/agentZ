@@ -818,22 +818,6 @@ mod tests {
     /// Whatever agentZ binds a key to is named somewhere in the sheet, or left out by name.
     #[gpui::test]
     fn every_command_with_a_key_is_listed(cx: &mut TestAppContext) {
-        let everywhere = stack(&[
-            "Shell",
-            "AgentThread",
-            "AgentThreadFind",
-            "AgentComposer",
-            "DiffPanel",
-            "FileViewer",
-            "FileViewerFind",
-            "FileViewerMedia",
-            "ImageViewer",
-            "SidebarSearch",
-            "SidePanel",
-            "TerminalThread",
-            "TerminalFind",
-            "Terminal",
-        ]);
         cx.update(|cx| {
             crate::init_for_test(cx);
             init(cx);

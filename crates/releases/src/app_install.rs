@@ -23,6 +23,10 @@ use crate::{DownloadError, DownloadStep, FailedStep, Release};
 /// to say so (topic 6 C).
 pub const UPDATED_TO_FILE: &str = "updated-to";
 
+/// Where an update's disk image is open while the app is copied out of it, in its folder.
+#[cfg(not(windows))]
+const MOUNT_FOLDER: &str = "mount";
+
 /// What the app is called where `install.sh` puts it, or on Windows the folder its setup
 /// installs into.
 #[cfg(target_os = "macos")]
@@ -160,6 +164,17 @@ pub async fn download_and_install(
     };
     let folder = updates_dir.join(release.version());
     if folder.exists() {
+        // An app that quit while its download was unpacked left the disk image open there, and
+        // nothing deletes a read-only volume's files.
+        #[cfg(target_os = "macos")]
+        {
+            let mount = folder.join(MOUNT_FOLDER);
+            if mount.exists()
+                && let Err(error) = close_disk_image(&mount, true).await
+            {
+                log::info!("closing the disk image left open: {error:#}");
+            }
+        }
         tokio::fs::remove_dir_all(&folder)
             .await
             .with_context(|| format!("removing {}", folder.display()))
@@ -228,7 +243,7 @@ async fn unpack(download: &Path, folder: &Path) -> Result<PathBuf> {
         .extension()
         .is_some_and(|extension| extension == "dmg")
     {
-        let mount = folder.join("mount");
+        let mount = folder.join(MOUNT_FOLDER);
         run(Command::new("hdiutil")
             .args(["attach", "-quiet", "-nobrowse", "-noautoopen", "-readonly"])
             .arg("-mountpoint")
@@ -240,12 +255,11 @@ async fn unpack(download: &Path, folder: &Path) -> Result<PathBuf> {
             .arg(mount.join(APP_NAME))
             .arg(&unpacked))
         .await;
-        if let Err(error) = run(Command::new("hdiutil")
-            .args(["detach", "-quiet"])
-            .arg(&mount))
-        .await
-        {
-            log::warn!("closing the disk image: {error:#}");
+        if let Err(error) = close_disk_image(&mount, false).await {
+            log::info!("closing the disk image, now by force: {error:#}");
+            if let Err(error) = close_disk_image(&mount, true).await {
+                log::warn!("closing the disk image: {error:#}");
+            }
         }
         copied.with_context(|| format!("copying {APP_NAME} out of the disk image"))?;
     } else {
@@ -259,6 +273,18 @@ async fn unpack(download: &Path, folder: &Path) -> Result<PathBuf> {
     }
     anyhow::ensure!(unpacked.is_dir(), "the download has no {APP_NAME} in it");
     Ok(unpacked)
+}
+
+/// Closes the image open at `mount`. By force, even one something still looks at (Spotlight,
+/// say), which must wait until the copy out of it has ended.
+#[cfg(not(windows))]
+async fn close_disk_image(mount: &Path, by_force: bool) -> Result<()> {
+    let mut command = Command::new("hdiutil");
+    command.args(["detach", "-quiet"]);
+    if by_force {
+        command.arg("-force");
+    }
+    run(command.arg(mount)).await
 }
 
 /// Runs `command`, failing with what it printed when it fails.

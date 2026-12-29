@@ -537,11 +537,8 @@ pub(super) fn model_chip_label(
                 }
             }
             agentz_protocol::models::devin::DevinModel::Plain { .. } => {
-                label.model_name = agentz_protocol::models::devin::display_name(
-                    &select.current_value.0,
-                    &label.model_name,
-                )
-                .into();
+                label.model_name =
+                    agentz_protocol::models::devin::display_name(&label.model_name).into();
             }
         }
     }

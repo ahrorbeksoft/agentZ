@@ -4,27 +4,25 @@
 //! to stop; `stop` only lets the caller's ordinary server shutdown go ahead.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use agentz_protocol::server_status::{Problem, ServiceManager, ServiceStatus};
 use anyhow::{Context as _, Result, bail};
 
-const VERSION: &str = env!("CARGO_PKG_VERSION");
-pub const MAX_LOG_SIZE: u64 = 10 * 1024 * 1024;
+use crate::service_shared::{DATA_DIR_ENV_VAR, name_suffix};
+pub use crate::service_shared::{
+    MAX_LOG_SIZE, STOP_TIMEOUT, binary_version, current_executable, open_log,
+};
+
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_ENTRY: &str = "agentZ Server";
-const DATA_DIR_ENV_VAR: &str = "AGENTZ_DATA_DIR";
-
-pub const STOP_TIMEOUT: Duration = Duration::from_secs(80);
 
 pub mod launcher {
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
     use std::time::Duration;
 
-    use agentz_protocol::{
-        ClientHello, ClientKind, PROTOCOL_VERSION, ServerWelcome, read_message, write_message,
-    };
     use anyhow::{Result, bail};
+
+    pub use crate::service_shared::answering_pid;
 
     pub const RESTART_DELAY: Duration = Duration::from_secs(2);
 
@@ -35,24 +33,6 @@ pub mod launcher {
         _log: PathBuf,
     ) -> Result<()> {
         bail!("Windows starts the server once from its Run entry; it has no service launcher")
-    }
-
-    /// The pid of the server answering on `socket`, even one that then refuses this protocol.
-    pub async fn answering_pid(socket: &Path) -> Option<u32> {
-        let stream = agentz_client::connect_local_stream(socket).await.ok()?;
-        let (mut reader, mut writer) = tokio::io::split(stream);
-        let hello = ClientHello {
-            protocol_version: PROTOCOL_VERSION,
-            client_version: super::VERSION.to_string(),
-            client_kind: ClientKind::Cli,
-            bare: false,
-            machine: agentz_client::hostname(),
-            compress: false,
-            over_ssh: false,
-        };
-        write_message(&mut writer, &hello).await.ok()?;
-        let welcome: ServerWelcome = read_message(&mut reader).await.ok()??;
-        Some(welcome.pid)
     }
 }
 
@@ -82,43 +62,6 @@ impl ServiceDefinition {
     pub fn current() -> Result<Self> {
         Ok(Self::new(current_executable()?))
     }
-}
-
-/// A data directory as a Run value name's suffix, so a scratch service doesn't replace the
-/// real one.
-fn name_suffix(data_dir: &Path) -> String {
-    let suffix = data_dir
-        .to_string_lossy()
-        .chars()
-        .map(|character| {
-            if character.is_ascii_alphanumeric() {
-                character
-            } else {
-                '-'
-            }
-        })
-        .collect::<String>();
-    suffix.trim_matches('-').to_string()
-}
-
-pub fn current_executable() -> Result<PathBuf> {
-    let executable = std::env::current_exe().context("finding this executable")?;
-    Ok(dunce::canonicalize(&executable).unwrap_or(executable))
-}
-
-pub fn open_log(path: &Path) -> Result<std::fs::File> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .with_context(|| format!("creating {}", parent.display()))?;
-    }
-    if std::fs::metadata(path).is_ok_and(|metadata| metadata.len() > MAX_LOG_SIZE) {
-        std::fs::File::create(path).with_context(|| format!("emptying {}", path.display()))?;
-    }
-    std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-        .with_context(|| format!("opening {}", path.display()))
 }
 
 pub fn manager() -> Option<ServiceManager> {
@@ -297,21 +240,6 @@ pub fn running_launcher(_data_dir: &Path) -> Option<agentz_protocol::server_stat
 
 pub fn mark_stop(_data_dir: &Path) -> Result<()> {
     Ok(())
-}
-
-pub async fn binary_version(path: &Path) -> Option<String> {
-    let this = current_executable().ok();
-    if this.as_deref() == Some(path) {
-        return Some(VERSION.to_string());
-    }
-    let output = child_process::output(tokio::process::Command::new(path).arg("--version"))
-        .await
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&output.stdout);
-    text.split_whitespace().nth(1).map(str::to_string)
 }
 
 #[cfg(test)]

@@ -1,8 +1,9 @@
 use crate::display::WebDisplay;
 use crate::events::{
-    ClickState, EventListenerHandle, TouchIds, WebEventListeners, is_mac_platform, platform_info,
+    ClickState, EventListenerHandle, WebEventListeners, is_mac_platform, platform_info,
 };
 use crate::ime_mirror::ImeMirror;
+use crate::input_state::TouchIds;
 use crate::platform::WebWindowLifecycle;
 use crate::viewport::WebViewport;
 use std::sync::Arc;
