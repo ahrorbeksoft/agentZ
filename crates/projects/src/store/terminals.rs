@@ -120,6 +120,11 @@ impl ProjectStore {
         self.local_servers.get(&id).map_or(&[], Vec::as_slice)
     }
 
+    /// Whether any thread has one.
+    pub fn has_local_servers(&self) -> bool {
+        !self.local_servers.is_empty()
+    }
+
     /// Records the servers listening now, by thread, in place of those before. Those of
     /// threads that are gone are dropped.
     pub fn set_local_servers(&mut self, servers: BTreeMap<ThreadId, Vec<LocalServer>>) {

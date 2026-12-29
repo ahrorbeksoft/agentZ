@@ -13,7 +13,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use agentz_protocol::network::{DeviceId, DeviceRoute, NetworkHello, NetworkWelcome};
-use agentz_protocol::{read_message, write_message};
+use agentz_protocol::{read_message_within, write_message};
 use anyhow::{Context as _, Result, bail};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
@@ -26,6 +26,8 @@ pub(super) const HELLO_TIMEOUT: Duration = Duration::from_secs(30);
 const TLS_HANDSHAKE: u8 = 0x16;
 /// The longest HTTP request line taken: a page's path and query are far shorter.
 const MAX_REQUEST_LINE: usize = 8 * 1024;
+/// The largest hello taken, a token or a name: the frames' limit is for devices let in.
+const MAX_HELLO: usize = 64 * 1024;
 
 pub(super) async fn accept(
     network: Network,
@@ -173,7 +175,8 @@ async fn framed(
     peer: SocketAddr,
 ) -> Result<()> {
     let hello = loop {
-        let hello: NetworkHello = tokio::time::timeout(HELLO_TIMEOUT, read_message(&mut stream))
+        let hello = read_message_within::<NetworkHello>(&mut stream, MAX_HELLO);
+        let hello = tokio::time::timeout(HELLO_TIMEOUT, hello)
             .await
             .context("it didn't say who it is")??
             .context("it closed the connection")?;

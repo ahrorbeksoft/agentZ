@@ -1,14 +1,11 @@
 //! Finding the editors installed on this machine and starting one on a path (t3code's
 //! `resolveEditorCommand` and `launchEditor`, `packages/shared/src/editor.ts`).
 
-use std::{
-    path::{Path, PathBuf},
-    process::{Command, Stdio},
-};
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 
 use agentz_protocol::editors::{EDITORS, Editor, find};
 use anyhow::{Context as _, Result, bail};
-use util::ResultExt as _;
 
 /// What an editor's command is looked for in.
 pub struct Environment {
@@ -75,12 +72,7 @@ pub fn installed(env: &Environment) -> Vec<String> {
         .collect()
 }
 
-/// Starts the editor on `path`, detached, so it outlives the server and its output goes
-/// nowhere.
-#[allow(
-    clippy::disallowed_methods,
-    reason = "only forks the editor, which a thread then waits for"
-)]
+/// Starts the editor on `path`, detached, so it outlives the server.
 pub fn launch(env: &Environment, editor_id: &str, path: &Path, line: Option<u32>) -> Result<()> {
     let editor = find(editor_id).with_context(|| format!("unknown editor “{editor_id}”"))?;
     let command = resolve(editor, env)
@@ -88,23 +80,18 @@ pub fn launch(env: &Environment, editor_id: &str, path: &Path, line: Option<u32>
     if !path.exists() {
         bail!("{} doesn't exist", path.display());
     }
-    let mut process = Command::new(&command);
-    process
-        .args(editor.base_args)
-        .args(editor.launch_args(&path.to_string_lossy(), line))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut process, 0);
-    let mut child = process
-        .spawn()
-        .with_context(|| format!("couldn't start {}", command.display()))?;
-    // A command that stays until the editor closes (JetBrains') must not stay a zombie after.
-    std::thread::spawn(move || {
-        child.wait().log_err();
-    });
-    Ok(())
+    let arguments = editor
+        .base_args
+        .iter()
+        .map(OsString::from)
+        .chain(
+            editor
+                .launch_args(&path.to_string_lossy(), line)
+                .into_iter()
+                .map(OsString::from),
+        )
+        .collect();
+    crate::detached::start(command.as_os_str(), arguments)
 }
 
 /// What a command's file is called on `PATH`: as it is, or on Windows with the extensions

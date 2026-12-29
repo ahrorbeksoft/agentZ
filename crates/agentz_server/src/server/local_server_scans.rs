@@ -14,20 +14,56 @@ use crate::local_servers;
 /// How often the listeners are read (t3code's `POLL_INTERVAL`).
 pub(super) const SCAN_INTERVAL: Duration = Duration::from_secs(3);
 
+/// How many reads go on finding nothing with nothing running before they stop, for a server
+/// that starts listening just after what started it ended.
+const READS_WITH_NOTHING_RUNNING: u32 = 10;
+
 /// How long what a read found holds for stopping an idle agent.
 const READ_HOLDS: Duration = Duration::from_secs(10);
 
 impl Server {
-    /// Reads which servers listen now, unless no app is open to show them or a read is
-    /// already running.
+    /// Reads which servers listen now, unless no app is open to show them, none can be or a
+    /// read is already running.
     pub(super) fn scan_local_servers(&mut self) {
-        if self
+        if !self
             .clients
             .values()
             .any(|client| client.subscribed_to_session)
         {
-            self.read_local_servers();
+            return;
         }
+        if self.may_have_local_servers() {
+            self.local_server_reads_in_vain = 0;
+        } else if self.local_server_reads_in_vain >= READS_WITH_NOTHING_RUNNING {
+            return;
+        } else {
+            self.local_server_reads_in_vain += 1;
+        }
+        self.read_local_servers();
+    }
+
+    /// Whether the next scan would read them, for the tests.
+    #[cfg(test)]
+    pub(crate) fn looks_for_local_servers(&mut self) -> bool {
+        self.scanning_local_servers = false;
+        self.scan_local_servers();
+        self.scanning_local_servers
+    }
+
+    /// Whether anything runs that could start a server, or one is known. On a Mac each read
+    /// has `lsof` go through every process, so an app left open doesn't pay for it with
+    /// nothing to find.
+    fn may_have_local_servers(&self) -> bool {
+        !self.terminals.running.is_empty()
+            || self.agents().any(|thread| thread.agent_pid().is_some())
+            || self.projects.has_local_servers()
+    }
+
+    /// The agents of threads and of logins.
+    fn agents(&self) -> impl Iterator<Item = &agent_thread::AgentThread> {
+        self.threads
+            .values()
+            .chain(self.login_sessions.values().map(|session| &session.thread))
     }
 
     /// Whether the servers that listen were read lately. Without its socket, which their
@@ -63,9 +99,7 @@ impl Server {
         // An agent handed over from an older server is no longer the server's child, and
         // agents listen on ports of their own (Claude Agent's for its tools).
         let agents = self
-            .threads
-            .values()
-            .chain(self.login_sessions.values().map(|session| &session.thread))
+            .agents()
             .filter_map(|thread| thread.agent_pid())
             .collect();
         self.spawn_then(

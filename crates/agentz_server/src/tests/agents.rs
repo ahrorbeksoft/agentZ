@@ -117,11 +117,6 @@ async fn custom_agents_are_saved_after_they_start() {
     assert!(!stored.contains_key(&agent_id));
 }
 
-/// agentZ's skills are linked into every account's skills folder, the External one's included,
-/// except where the agent has a skill of its own by that name, and the links follow as skills
-/// and accounts come and go.
-/// agentZ's MCP servers go to every session that's opened, but those turned off, and remote
-/// ones only to agents that take them. Each agent's settings keep what it takes.
 /// A custom agent given an ACP Registry agent's id stands in for it: listed once, installed,
 /// so a launch doesn't find the registry's copy and call it not installed.
 #[tokio::test(flavor = "multi_thread")]
@@ -188,6 +183,8 @@ async fn a_custom_agent_replaces_the_registry_agent_with_its_id() {
     ));
 }
 
+/// agentZ's MCP servers go to every session that's opened, but those turned off, and remote
+/// ones only to agents that take them. Each agent's settings keep what it takes.
 #[tokio::test(flavor = "multi_thread")]
 async fn mcp_servers_go_to_every_session() {
     use agentz_protocol::mcp_servers::{McpServer, McpTransport};

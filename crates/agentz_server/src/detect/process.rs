@@ -5,6 +5,8 @@
 //! Ported from herdr (https://github.com/herdrdev/herdr), licensed under the Apache License,
 //! Version 2.0 (see `LICENSE-APACHE`). Changed: only the group's leader is read.
 
+use crate::terminals::Terminal;
+
 /// A process, as agent identification reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ForegroundProcess {
@@ -346,11 +348,6 @@ mod platform {
     use super::ForegroundProcess;
     use crate::windows_processes;
 
-    /// The job in front of the terminal's shell `pid`, or the shell itself when it runs none.
-    pub(crate) fn foreground_process_group_id(pid: u32) -> Option<u32> {
-        windows_processes::foreground(&windows_processes::process_tree(), pid)
-    }
-
     pub(crate) fn group_leader(process_group_id: u32) -> Option<ForegroundProcess> {
         let details = windows_processes::details(process_group_id, false)?;
         let mut process = ForegroundProcess::new(details.name, details.argv);
@@ -363,10 +360,6 @@ mod platform {
         Some(process)
     }
 
-    pub(crate) fn process_cwd(pid: u32) -> Option<std::path::PathBuf> {
-        windows_processes::details(pid, false)?.folder
-    }
-
     pub(crate) fn process_group(pid: u32) -> Option<u32> {
         windows_processes::job_of(&windows_processes::process_tree(), pid)
     }
@@ -376,9 +369,54 @@ mod platform {
     }
 }
 
-pub(crate) use platform::{
-    environment_variable, foreground_process_group_id, group_leader, process_cwd, process_group,
-};
+#[cfg(unix)]
+pub(crate) use platform::foreground_process_group_id;
+pub(crate) use platform::{environment_variable, group_leader, process_group};
+
+/// What's in front of the terminals, read for all of them at once, as Windows lists the whole
+/// machine's processes to answer for one. Unix asks the terminal and the process itself.
+#[cfg(unix)]
+pub(crate) struct Foregrounds;
+
+#[cfg(unix)]
+impl Foregrounds {
+    pub(crate) fn read<'a>(_: impl Iterator<Item = &'a Terminal>) -> Self {
+        Self
+    }
+
+    /// The process group in front of `terminal`.
+    pub(crate) fn group(&self, terminal: &Terminal) -> Option<u32> {
+        terminal.foreground_process_group_id()
+    }
+
+    /// The folder `group`, in front of `terminal`, works in.
+    pub(crate) fn folder(&self, _: &Terminal, group: u32) -> Option<std::path::PathBuf> {
+        platform::process_cwd(group)
+    }
+}
+
+#[cfg(windows)]
+pub(crate) struct Foregrounds(std::collections::HashMap<u32, crate::windows_processes::Foreground>);
+
+#[cfg(windows)]
+impl Foregrounds {
+    pub(crate) fn read<'a>(terminals: impl Iterator<Item = &'a Terminal>) -> Self {
+        let shells: Vec<u32> = terminals
+            .filter(|terminal| terminal.exit().is_none())
+            .filter_map(Terminal::child_pid)
+            .collect();
+        Self(crate::windows_processes::foregrounds(&shells))
+    }
+
+    pub(crate) fn group(&self, terminal: &Terminal) -> Option<u32> {
+        Some(self.0.get(&terminal.child_pid()?)?.pid)
+    }
+
+    pub(crate) fn folder(&self, terminal: &Terminal, _: u32) -> Option<std::path::PathBuf> {
+        self.0.get(&terminal.child_pid()?)?.folder.clone()
+    }
+}
+
 // A terminal's processes on Windows are its job object's, ended with it.
 #[cfg(unix)]
 pub(crate) use platform::session_processes;

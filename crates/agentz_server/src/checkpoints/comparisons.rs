@@ -58,6 +58,9 @@ impl Comparison {
         let mut args = vec![
             "-c",
             "core.quotePath=false",
+            // A user may have it on, and a blank line of context then has no mark to read.
+            "-c",
+            "diff.suppressBlankEmpty=false",
             "diff",
             format,
             "--find-renames",
@@ -302,5 +305,25 @@ mod tests {
 
         let none = checkpoints.counts(DiffScope::All).await.expect("counts");
         assert_eq!(none.status, DiffStatus::NoTurns);
+    }
+
+    /// Git can leave a blank line of context without its mark, as the user's config may have
+    /// it do: it's still a line, and those after it keep their numbers.
+    #[tokio::test]
+    async fn blank_lines_stay_in_the_patch() {
+        let repo = repository().await;
+        let folder = repo.path();
+        run(folder, &["config", "diff.suppressBlankEmpty", "true"]).await;
+        std::fs::write(folder.join("blank.txt"), "one\n\ntwo\n").expect("written");
+        run(folder, &["add", "."]).await;
+        run(folder, &["commit", "-q", "-m", "blank"]).await;
+        std::fs::write(folder.join("blank.txt"), "one\n\nthree\n").expect("written");
+        let diff = checkpoints(folder)
+            .diff(DiffScope::WorkingTree)
+            .await
+            .expect("a diff");
+        let files = agentz_protocol::diff::parse_patch(&diff.patch);
+        assert_eq!(files[0].first_changed_line(), Some(3));
+        assert_eq!(files[0].hunks[0].lines.len(), 4);
     }
 }

@@ -2839,8 +2839,9 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   Servers (t3code's `ThreadServersPanel`) lists the local servers the thread's agent and terminals
   left listening, "localhost:3000" alone, which opens the page in the browser (this Mac only:
   another machine's localhost is its own), with Stop (`Request::StopLocalServer`). The server
-  finds them every 3 seconds while an app is open (`local_servers.rs`,
-  `server/local_server_scans.rs`; t3code's `PortScanner.ts`): the processes listening on a
+  finds them every 3 seconds while an app is open and an agent, a terminal or a server known
+  before runs (`local_servers.rs`, `server/local_server_scans.rs`; t3code's `PortScanner.ts`):
+  the processes listening on a
   loopback or wildcard port whose environment has `AGENTZ_THREAD_ID` and this server's
   `AGENTZ_SOCKET`, as every agent and terminal it starts has and what they start inherits (`lsof`
   and `ps -E` on macOS, `/proc` on Linux), but not an agent or shell itself: the server's
@@ -3904,6 +3905,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   Insiders and VSCodium, Zed and the JetBrains IDEs, each by its command on `PATH` or where
   its installer puts it: macOS app bundles, `~/.local/bin`, `/snap/bin`, JetBrains Toolbox's
   scripts, since a GUI-started server has a short `PATH`), and starts one detached
+  (`detached.rs`; from the boot service's unit on Linux in a scope of its own, by `systemd-run`,
+  or it would end with the server)
   (`Request::OpenInEditor`, with a line for editors that take one: `--goto path:line`, Zed's
   `path:line`, JetBrains' `--line`). Only this Mac's server is asked
   (`ServerClient::editors`, again as the menu opens). The last used editor and whether a
@@ -6160,7 +6163,9 @@ Zed's `terminal` and `terminal_view`, t3code's drawer, herdr's surface interest.
   subthread's tab of the side panel the subthread's terminal is a tab beside it.
 - **Agent detection** (`detect.rs`, `detect/`): herdr's manifests read the bottom of the screen;
   the foreground process (via `tcgetpgrp`, since a shell's `/usr/bin/login` runs as root) names
-  the agent. Runs in terminal threads.
+  the agent. Runs in terminal threads. An agent's manifest is compiled when it's first asked
+  for; on Windows, which has no process groups, one list of the machine's processes a round
+  answers for every terminal (`process::Foregrounds`).
 - **Shells from a workspace** (`workspace_shells.rs`, `server/workspace_shells.rs`;
   `design/december-26`, topic 5 A): until 0.8 agentZ had Workspace mode, whose panes were kept in
   `spaces.json`. As a server from after it first starts, each shell in a pane that belonged to no

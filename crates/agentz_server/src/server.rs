@@ -370,6 +370,8 @@ pub(crate) struct Server {
     scanning_local_servers: bool,
     /// When one last ended.
     local_servers_read_at: Option<Instant>,
+    /// How many were made since anything ran that could start one.
+    local_server_reads_in_vain: u32,
     /// What agentZ keeps on the machine, as last measured, for Settings › Storage.
     storage: Storage,
     storage_reads: storage_reads::StorageReads,

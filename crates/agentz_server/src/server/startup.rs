@@ -244,6 +244,7 @@ impl Server {
             machine_load: Default::default(),
             scanning_local_servers: false,
             local_servers_read_at: None,
+            local_server_reads_in_vain: 0,
             cleanups: workspace_cleanup::Cleanups::new(&cleanup_file),
             artifacts,
             pages: artifact_pages,

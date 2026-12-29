@@ -50,7 +50,7 @@ pub mod workspace;
 
 pub use framing::{
     MAX_FRAME_SIZE, MessageReader, MessageWriter, TooLarge, compression, read_frame, read_message,
-    write_message,
+    read_message_within, write_message,
 };
 pub use machine::{MachineIcon, MachineInfo, MachineKind};
 pub use messages::{

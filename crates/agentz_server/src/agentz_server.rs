@@ -15,6 +15,7 @@ mod checkpoints;
 pub mod claude_steering;
 mod connection;
 mod continuations;
+mod detached;
 mod detect;
 mod directories;
 mod editors;

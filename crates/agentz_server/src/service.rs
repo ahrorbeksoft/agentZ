@@ -11,6 +11,9 @@ mod launchd;
 pub mod launcher;
 mod systemd;
 
+#[cfg(target_os = "linux")]
+pub(crate) use systemd::UNIT;
+
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 

@@ -576,6 +576,8 @@ async fn api_key_accounts_keep_their_key() {
     assert!(!key_file.exists());
 }
 
+/// agentZ's skills are linked into every account's skills folder, except where the agent has a
+/// skill of its own by that name, and the links follow as skills and accounts come and go.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn skills_are_linked_into_every_account() {
