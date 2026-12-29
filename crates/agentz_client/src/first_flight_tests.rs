@@ -64,7 +64,8 @@ async fn a_slow_answer_in_parts_keeps_the_connection_alive() {
             .read(&mut reader, &mut || {})
             .await
             .expect("reads")
-            .expect("a request");
+            .expect("a request")
+            .expect("one it knows");
         let ClientMessage::Request { id, request } = request;
         assert_eq!(request, Request::Ping);
         write_message(&mut writer, &welcome())

@@ -131,6 +131,12 @@ script or agent CLI ─► agentz-server call <tool> [json] ─unix socket─►
 - Length-prefixed JSON over any byte stream. The handshake carries protocol and server versions,
   machine id, OS/arch, the build hash, and a capability list. Clients disable only the feature a
   capability is missing for, never the connection: remote servers outlive client releases.
+- **A message of another version** (`framing/unknown.rs`), where both speak the same protocol
+  version and one knows more, fails alone: the server answers a request it doesn't know "this
+  server doesn't know …; update it", and a client drops an unknown event and fails the request
+  of an answer it can't read. Only what isn't a message's outline at all ends the connection:
+  the server says why (`ServerMessage::Closing`), and the app shows it and waits half a minute
+  before it connects again.
 - **The protocol gate** (`bare.rs`, the server's `connection.rs` and `bare_connection.rs`,
   `agentz_client/src/bare.rs`; t3code's outdated-host path, `design/updates/` topic 9 A):
   `PROTOCOL_VERSION` is raised by hand whenever frames change in a way the other side would

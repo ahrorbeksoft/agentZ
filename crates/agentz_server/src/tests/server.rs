@@ -15,6 +15,67 @@ async fn welcomes_clients_of_its_protocol() {
     assert!(!client.welcome.machine.id.is_empty());
 }
 
+/// A client of the same protocol that knows more requests hears that this server doesn't, and
+/// its connection goes on: ended, it connected and asked the same again without end.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_it_doesnt_know_fails_alone() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    for request in [
+        serde_json::json!({ "BrewCoffee": { "cups": 2 } }),
+        serde_json::json!("BrewCoffee"),
+    ] {
+        let message = serde_json::json!({ "Request": { "id": 900, "request": request } });
+        write_message(&mut client.writer, &message)
+            .await
+            .expect("sent");
+        let answer = tokio::time::timeout(TIMEOUT, client.next_message())
+            .await
+            .expect("an answer in time");
+        let ServerMessage::Response {
+            id: 900,
+            result: Err(error),
+        } = answer
+        else {
+            panic!("unexpected message: {answer:?}");
+        };
+        assert_eq!(
+            error.message,
+            "this server doesn't know BrewCoffee; update it"
+        );
+    }
+    client.ok(Request::Ping).await;
+}
+
+/// What isn't even a message's outline ends the connection, which says why first.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_it_cant_read_at_all_closes_with_a_reason() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    write_message(&mut client.writer, &serde_json::json!({ "Hum": 1 }))
+        .await
+        .expect("sent");
+    // Sent meanwhile and never read, it doesn't take the reason along.
+    write_message(&mut client.writer, &serde_json::json!({ "Hum": 2 }))
+        .await
+        .expect("sent");
+    let closing = tokio::time::timeout(TIMEOUT, client.next_message())
+        .await
+        .expect("the reason in time");
+    assert!(
+        matches!(&closing, ServerMessage::Closing { reason } if reason.contains("couldn't read")),
+        "{closing:?}"
+    );
+    let ended = tokio::time::timeout(TIMEOUT, read_message::<ServerMessage>(&mut client.reader))
+        .await
+        .expect("ends in time");
+    assert!(matches!(ended, Ok(None)), "{ended:?}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn lists_the_editors_installed_and_refuses_one_it_doesnt_know() {
     let Some(server) = TestServer::start() else {
@@ -182,18 +243,6 @@ async fn shuts_down_on_request() {
     let Some(server) = TestServer::start() else {
         return;
     };
-    let mut client = server.connect().await;
-    write_message(
-        &mut client.writer,
-        &serde_json::json!({"Request": {"id": 1, "request": {"FromTheFuture": {"x": 1}}}}),
-    )
-    .await
-    .expect("an unknown request");
-    let closed: Option<ServerMessage> = read_message(&mut client.reader).await.expect("read");
-    assert_eq!(
-        closed, None,
-        "a frame the protocol doesn't know ends its connection"
-    );
     let mut client = server.connect().await;
     client.ok(Request::Ping).await;
     client.ok(Request::Shutdown).await;
