@@ -75,6 +75,7 @@ fn a_never_read_accounts_tab_reads_its_models(cx: &mut TestAppContext) {
 }
 
 /// An account known logged out isn't started for the picker: its agent may log in by itself.
+/// Its tab offers to log in instead, by click or Enter, which moves the thread there.
 #[gpui::test]
 fn a_logged_out_accounts_tab_isnt_read(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
@@ -86,4 +87,16 @@ fn a_logged_out_accounts_tab_isnt_read(cx: &mut TestAppContext) {
     click_selector("picker-target-codex-1", cx);
     assert!(login_sessions(&requests).is_empty());
     assert!(cx.debug_bounds("picker-models-loading").is_none());
+    assert!(cx.debug_bounds("picker-agent-1").is_some());
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let switched = requests.borrow().iter().any(|request| {
+        matches!(
+            request,
+            Request::SwitchAgent { agent_id, config_options, .. }
+                if agent_id.0.as_ref() == "codex" && config_options.is_empty()
+        )
+    });
+    assert!(switched, "Enter picks the row");
+    assert!(cx.debug_bounds("model-picker").is_none());
 }

@@ -64,9 +64,37 @@ pub struct ThreadId(pub u64);
 #[serde(transparent)]
 pub struct AccountId(pub u64);
 
-/// Session settings a thread is to start with, each a select setting's id and the value's id.
-/// They travel with the threads' state as strings so this crate needn't know ACP.
-pub type ConfigValueChoices = Vec<(String, String)>;
+/// Session settings a thread is to start with, each a setting's id and what's picked in it.
+/// They travel with the threads' state, in words of this crate's own so it needn't know ACP.
+pub type ConfigValueChoices = Vec<(String, ConfigValue)>;
+
+/// What's picked in a session's setting.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ConfigValue {
+    /// A switch's state.
+    Switch(bool),
+    /// A select setting's value, by its id.
+    Value(String),
+    /// A mode of an agent whose modes are ACP's session modes, no setting of its own: under
+    /// the id [`SESSION_MODE`].
+    SessionMode { mode: String },
+}
+
+/// The id [`ConfigValue::SessionMode`] is under.
+pub const SESSION_MODE: &str = "session-mode";
+
+impl From<String> for ConfigValue {
+    fn from(value: String) -> Self {
+        Self::Value(value)
+    }
+}
+
+impl From<&str> for ConfigValue {
+    fn from(value: &str) -> Self {
+        Self::Value(value.to_string())
+    }
+}
 
 impl std::fmt::Display for AccountId {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

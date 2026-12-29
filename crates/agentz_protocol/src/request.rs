@@ -1041,6 +1041,8 @@ pub enum AgentSettingsChange {
         value: Option<acp::SessionConfigOptionValue>,
     },
     SetDefaultMode(Option<acp::SessionModeId>),
+    /// The mode last picked, for the next session where Settings sets none.
+    SetLastMode(Option<acp::SessionModeId>),
     /// The account's own model preferences, `None` to follow Shared's again.
     SetModels(Option<models::ModelPreferences>),
     /// The default Devin fusion pairing, a `fusion-<lead>-sidekick-<sidekick>` value: the
@@ -1075,6 +1077,7 @@ impl AgentSettingsChange {
                 }
             },
             Self::SetDefaultMode(mode) => settings.default_mode = mode,
+            Self::SetLastMode(mode) => settings.last_mode = mode,
             Self::SetModels(models) => settings.models = models,
             Self::SetDefaultFusion(fusion) => settings.default_fusion = fusion,
             Self::ForgetFusionSidekick(lead) => {

@@ -7,7 +7,7 @@
 //! and the new one takes its place as the account's settings change.
 
 use agentz_protocol::thread::ConnectionStatus;
-use gpui::{AppContext as _, Context, Entity, Subscription};
+use gpui::{App, AppContext as _, Context, Entity, Subscription};
 
 use super::ModelPicker;
 use crate::thread_entity::AgentThread;
@@ -71,6 +71,16 @@ impl ModelPicker {
                 _done: done,
             }),
         );
+    }
+
+    /// Whether the target can't start without a login: its account is logged out, or it has
+    /// none.
+    pub(super) fn needs_login(&self, target: usize, cx: &App) -> bool {
+        self.targets.get(target).is_some_and(|target| {
+            let accounts = self.client.read(cx).agent_accounts(&target.agent_id);
+            target.account.is_none()
+                || accounts.and_then(|accounts| accounts.logged_in(target.account)) == Some(false)
+        })
     }
 
     /// Whether this target's agent is still starting to read what it offers.

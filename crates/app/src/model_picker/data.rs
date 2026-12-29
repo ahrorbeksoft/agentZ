@@ -332,6 +332,15 @@ impl TargetData {
                     .and_then(|settings| settings.known_modes.as_ref())
             },
             account_settings.as_ref(),
+            target
+                .pending_choices
+                .iter()
+                .find_map(|(_, value)| match value {
+                    projects::ConfigValue::SessionMode { mode } if !live => {
+                        Some(acp::SessionModeId::new(mode.clone()))
+                    }
+                    _ => None,
+                }),
         );
         let mut extra_settings: Vec<Setting> = options
             .iter()
@@ -362,6 +371,7 @@ fn read_mode_setting(
     options: &[acp::SessionConfigOption],
     legacy_modes: Option<&acp::SessionModeState>,
     account_settings: Option<&AgentSettings>,
+    picked: Option<acp::SessionModeId>,
 ) -> Option<ModeSetting> {
     if let Some(option) = options.iter().find(|option| {
         option.category == Some(acp::SessionConfigOptionCategory::Mode)
@@ -398,18 +408,21 @@ fn read_mode_setting(
     }
 
     let modes = legacy_modes.filter(|modes| modes.available_modes.len() > 1)?;
-    let preferred = account_settings.and_then(|settings| {
-        settings
-            .default_mode
-            .as_ref()
-            .or(settings.last_mode.as_ref())
-            .filter(|mode| {
-                modes
-                    .available_modes
-                    .iter()
-                    .any(|available| available.id == **mode)
-            })
-    });
+    let preferred = picked
+        .as_ref()
+        .or_else(|| {
+            let settings = account_settings?;
+            settings
+                .default_mode
+                .as_ref()
+                .or(settings.last_mode.as_ref())
+        })
+        .filter(|mode| {
+            modes
+                .available_modes
+                .iter()
+                .any(|available| available.id == **mode)
+        });
     let current_id = preferred.unwrap_or(&modes.current_mode_id).clone();
     let choices: Vec<ModeChoice> = modes
         .available_modes
@@ -485,7 +498,10 @@ impl ModelPicker {
         self.data = self
             .targets
             .iter()
-            .map(|target| TargetData::read(target, &self.thread, &self.client, cx))
+            .map(|target| {
+                let target = self.picks.over(target);
+                TargetData::read(&target, &self.thread, &self.client, cx)
+            })
             .collect();
         // The open tab's model changed (a pick landed): the highlight moves to it with the ✓,
         // unless search is active (whose `selected_index` indexes `search_matches`).

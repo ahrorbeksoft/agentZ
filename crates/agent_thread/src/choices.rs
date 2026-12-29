@@ -356,13 +356,23 @@ impl AgentThread {
             .clone()
             .unwrap_or_else(|| self.defaults.clone());
         for (config_id, value) in options {
+            let value = match value {
+                projects::ConfigValue::Switch(is_on) => {
+                    acp::SessionConfigOptionValue::boolean(is_on)
+                }
+                projects::ConfigValue::Value(value) => {
+                    acp::SessionConfigOptionValue::value_id(value)
+                }
+                projects::ConfigValue::SessionMode { mode } => {
+                    choices.mode = Some(acp::SessionModeId::new(mode));
+                    continue;
+                }
+            };
             let config_id = acp::SessionConfigId::new(config_id);
             choices
                 .config_options
                 .retain(|(existing, _)| *existing != config_id);
-            choices
-                .config_options
-                .push((config_id, acp::SessionConfigOptionValue::value_id(value)));
+            choices.config_options.push((config_id, value));
         }
         self.choices = Some(choices);
         self.show_opening_choices();

@@ -119,7 +119,8 @@ async fn an_opening_session_always_says_what_its_being_set_to() {
 }
 
 /// A model picked before its session exists joins the defaults the account already had, so
-/// picking only the model keeps the effort the thread would have started with.
+/// picking only the model keeps the effort the thread would have started with. A switch goes
+/// as one, and a mode of an agent whose modes are ACP's as the mode.
 #[tokio::test(flavor = "multi_thread")]
 async fn choices_picked_before_a_session_merge_with_its_defaults() {
     let Some(command) = slow_model_agent(&[]) else {
@@ -136,13 +137,27 @@ async fn choices_picked_before_a_session_merge_with_its_defaults() {
             mode: None,
             config_options,
         });
-        thread.choose_for_next_session(vec![("model".to_string(), "haiku".to_string())]);
+        thread.choose_for_next_session(vec![
+            ("model".to_string(), "haiku".into()),
+            ("fast".to_string(), projects::ConfigValue::Switch(false)),
+            (
+                projects::SESSION_MODE.to_string(),
+                projects::ConfigValue::SessionMode {
+                    mode: "plan".into(),
+                },
+            ),
+        ]);
+        let mode = thread
+            .choices
+            .as_ref()
+            .and_then(|choices| choices.mode.clone());
+        assert_eq!(mode, Some(acp::SessionModeId::new("plan")));
     });
     assert_eq!(
         reply_to(&mut thread, "settings").await,
         "Settings: haiku high"
     );
-    assert_eq!(current(&thread.thread, "fast").as_deref(), Some("true"));
+    assert_eq!(current(&thread.thread, "fast").as_deref(), Some("false"));
 }
 
 /// A session loaded again, by a new process of the agent, goes on with the thread's own

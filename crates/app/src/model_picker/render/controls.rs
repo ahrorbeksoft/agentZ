@@ -239,12 +239,13 @@ impl ModelPicker {
                     ),
                 )
                 .when(is_active, |row| row.child(accent_check()))
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(cx.listener(move |this, _, window, cx| {
                     this.open_flyout = None;
                     this.set_target_setting(
                         target,
                         id.clone(),
                         acp::SessionConfigOptionValue::value_id(value.clone()),
+                        window,
                         cx,
                     );
                 }))
@@ -467,12 +468,13 @@ impl ModelPicker {
                     .when(!is_on, |track| track.justify_start())
                     .child(div().size(sized(12.)).rounded_full().bg(gpui::white())),
             )
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_click(cx.listener(move |this, _, window, cx| {
                 this.open_flyout = None;
                 this.set_target_setting(
                     target,
                     id.clone(),
                     acp::SessionConfigOptionValue::boolean(!is_on),
+                    window,
                     cx,
                 );
             }))
@@ -582,6 +584,9 @@ impl ModelPicker {
             .id("model-picker-flyout")
             .relative()
             .debug_selector(|| "picker-flyout".into())
+            // It lies over the thread, whose composer took the keys of a click that fell
+            // through: Escape then stopped the turn.
+            .occlude()
             .w(sized(FLYOUT_WIDTH))
             .elevation_3(cx)
             .rounded(sized(CARD_RADIUS))
@@ -650,9 +655,9 @@ impl ModelPicker {
             choice.description.clone(),
             is_selected,
             false,
-            cx.listener(move |this, _, _, cx| {
+            cx.listener(move |this, _, window, cx| {
                 this.open_flyout = None;
-                this.set_target_mode(target, value.clone(), cx);
+                this.set_target_mode(target, value.clone(), window, cx);
             }),
             cx,
         )
@@ -676,12 +681,13 @@ impl ModelPicker {
             None,
             is_selected,
             false,
-            cx.listener(move |this, _, _, cx| {
+            cx.listener(move |this, _, window, cx| {
                 this.open_flyout = None;
                 this.set_target_setting(
                     target,
                     id.clone(),
                     acp::SessionConfigOptionValue::boolean(fast),
+                    window,
                     cx,
                 );
             }),
@@ -709,12 +715,13 @@ impl ModelPicker {
             description,
             is_selected,
             false,
-            cx.listener(move |this, _, _, cx| {
+            cx.listener(move |this, _, window, cx| {
                 this.open_flyout = None;
                 this.set_target_setting(
                     target,
                     id.clone(),
                     acp::SessionConfigOptionValue::value_id(value.clone()),
+                    window,
                     cx,
                 );
             }),

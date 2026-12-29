@@ -8,10 +8,11 @@
 //! Every size is written as its pixels at the default 14 px text and laid out in rems
 //! (`rems_from_px`), so the whole card scales with the app's text size (topic 6 B).
 
-use gpui::{AnyElement, FontWeight, canvas};
-use ui::{Chip, HighlightedLabel, Tooltip, prelude::*};
+use gpui::{AnyElement, FontWeight, canvas, relative};
+use ui::{Chip, HighlightedLabel, KeyBinding, Tooltip, prelude::*};
 
 use crate::agent_icons::agent_logo_or;
+use crate::agent_view::PickFavorite;
 use crate::agent_view::subthreads::working_tooltip;
 use crate::app_settings::AppSettingsStore;
 use crate::controls::{AgentIcon, account_color};
@@ -26,6 +27,8 @@ mod controls;
 // The picker's sizes in pixels at the default text size; `sized` turns them into rems.
 pub(super) const CARD_WIDTH: f32 = 496.;
 const CARD_HEIGHT: f32 = 316.;
+/// What a narrow window keeps free on either side of it.
+const WINDOW_MARGIN: Pixels = px(8.);
 /// The card's and the flyout's corners.
 pub(super) const CARD_RADIUS: f32 = 10.;
 /// Every row's, Effort row's and rail tile's corners.
@@ -51,13 +54,6 @@ pub(super) fn sized(pixels: f32) -> Rems {
 /// The picker's secondary text: headings, labels, keys and descriptions (topic 1 B).
 pub(super) fn secondary_size() -> LabelSize {
     LabelSize::Custom(sized(11.))
-}
-
-/// ⌘1–⌘9 as plain muted text (topic 5 B).
-fn key_hint(label: SharedString) -> impl IntoElement {
-    div()
-        .flex_none()
-        .child(Label::new(label).size(secondary_size()).color(Color::Muted))
 }
 
 /// The one check that marks every chosen thing: model, Effort level and flyout choice.
@@ -216,7 +212,11 @@ impl ModelPicker {
                         Color::Muted
                     }),
                 )
-                .tooltip(Tooltip::text("Favorites (⌘1–⌘9)"))
+                .tooltip(Tooltip::text(if cx.platform_info().is_mac() {
+                    "Favorites (⌘1–⌘9)"
+                } else {
+                    "Favorites (Ctrl+1–Ctrl+9)"
+                }))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.select_tab(PickerTab::Favorites, window, cx)
                 }));
@@ -492,7 +492,11 @@ impl ModelPicker {
             })
             .child(self.star_button(target_index, model.clone(), true, false, cx))
             .when(index < 9, |row| {
-                row.child(key_hint(format!("⌘{}", index + 1).into()))
+                row.child(
+                    KeyBinding::for_action(&PickFavorite(index), cx)
+                        .size(sized(11.))
+                        .color(Color::Muted),
+                )
             })
             .tooltip(Tooltip::text(format!(
                 "{} · {}",
@@ -705,14 +709,23 @@ impl ModelPicker {
             })
             .child({
                 let row_label = target.row_label();
-                crate::privacy::blur_if_email(
-                    format!("model-picker-row-{index}-{target_index}"),
-                    &row_label,
-                    Label::new(row_label.clone())
-                        .size(secondary_size())
-                        .color(Color::Muted),
-                    cx,
-                )
+                let mut whose = h_flex()
+                    .justify_end()
+                    .debug_selector(move || format!("picker-match-account-{index}"))
+                    .min_w(sized(48.))
+                    .max_w(relative(0.4))
+                    .child(crate::privacy::blur_if_email(
+                        format!("model-picker-row-{index}-{target_index}"),
+                        &row_label,
+                        Label::new(row_label.clone())
+                            .size(secondary_size())
+                            .color(Color::Muted)
+                            .truncate(),
+                        cx,
+                    ));
+                // The model's name keeps its room first: it's what tells the rows apart.
+                whose.style().flex_shrink = Some(100.);
+                whose
             })
             .child(self.star_button(target_index, value.clone(), is_favorite, is_favorite, cx))
             .tooltip(Tooltip::text(format!(
@@ -731,6 +744,36 @@ impl ModelPicker {
             .relative()
             .debug_selector(move || selector)
             .child(row)
+            .into_any_element()
+    }
+
+    /// In place of the models of an agent that hasn't listed any: moves the thread to it, to log
+    /// in there or to start it.
+    fn render_agent_row(&self, target: usize, cx: &mut Context<Self>) -> AnyElement {
+        let hover_bg = cx.theme().colors().element_hover;
+        let info = &self.targets[target];
+        let words = if self.needs_login(target, cx) {
+            format!("Log In to {}", info.agent_name)
+        } else {
+            format!("Start with {}", info.agent_name)
+        };
+        h_flex()
+            .id(("model-picker-agent", target))
+            .debug_selector(move || format!("picker-agent-{target}"))
+            .h(sized(ROW_HEIGHT))
+            .px(sized(ROW_PADDING))
+            .gap(sized(8.))
+            .rounded(sized(ROW_RADIUS))
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover_bg))
+            .child(self.target_icon(info, cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(Label::new(words).size(LabelSize::Small).truncate()),
+            )
+            .on_click(cx.listener(move |this, _, window, cx| this.choose_agent(target, window, cx)))
             .into_any_element()
     }
 
@@ -800,7 +843,9 @@ impl ModelPicker {
                 PickerTab::Target(target) => {
                     let data = self.target_data(target);
                     let models = &data.models;
-                    if models.is_empty() {
+                    if self.offers_agent(target) {
+                        list_rows.push(self.render_agent_row(target, cx));
+                    } else if models.is_empty() {
                         let is_loading = self.is_reading_offers(target);
                         list_rows.push(
                             div()
@@ -933,6 +978,8 @@ impl Render for ModelPicker {
             .id("model-picker")
             .debug_selector(|| "model-picker".into())
             .w(sized(CARD_WIDTH))
+            // In a narrow window the list gives way, between the rail and the settings.
+            .max_w(window.viewport_size().width - WINDOW_MARGIN * 2.)
             .h(sized(CARD_HEIGHT))
             .items_stretch()
             .elevation_3(cx)

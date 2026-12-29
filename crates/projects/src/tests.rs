@@ -1016,3 +1016,29 @@ fn a_flush_says_whether_the_state_was_written() {
     assert!(!saver.flush());
     assert!(!saver.flush(), "it still isn't there");
 }
+
+/// What was picked for a thread's next session reads back as it was, and as the pairs of
+/// strings a thread's file held before switches and modes were picked with it.
+#[test]
+fn picks_for_the_next_session_are_kept() {
+    let picks: ConfigValueChoices = vec![
+        ("model".into(), "opus".into()),
+        ("fast".into(), ConfigValue::Switch(true)),
+        (
+            SESSION_MODE.into(),
+            ConfigValue::SessionMode {
+                mode: "plan".into(),
+            },
+        ),
+    ];
+    let kept = serde_json::to_value(&picks).expect("serializes");
+    assert_eq!(
+        serde_json::from_value::<ConfigValueChoices>(kept).expect("reads back"),
+        picks
+    );
+    let before = serde_json::json!([["model", "opus"]]);
+    assert_eq!(
+        serde_json::from_value::<ConfigValueChoices>(before).expect("reads"),
+        picks[..1]
+    );
+}

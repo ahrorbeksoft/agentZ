@@ -319,3 +319,73 @@ fn non_current_tab_omits_hidden_last_model(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("picker-model-1-café-ultra").is_some());
     assert!(cx.debug_bounds("picker-model-1-gpt-5").is_none());
 }
+
+/// A setting picked on another agent's tab goes with the model picked there, over the default
+/// Settings has for it, which stays as it is, and a switch goes as one.
+#[gpui::test]
+fn a_tabs_picks_go_with_the_model_picked_there(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let client = install_picker_agents(&view, cx);
+    let codex = AgentId::new("codex");
+    let effort = |level: &str| acp::SessionConfigOptionValue::value_id(level.to_string());
+    client.update(cx, |client, cx| {
+        let mut accounts = client.all_accounts().clone();
+        let account = accounts
+            .get_mut(&codex)
+            .and_then(|accounts| accounts.account_mut(AccountId(1)))
+            .expect("Codex's account");
+        account
+            .settings
+            .default_config_options
+            .insert("effort".into(), effort("high"));
+        client.set_accounts_for_test(accounts, cx);
+    });
+    offer_models(&view, mock_models("sonnet", false), cx);
+    let requests = record_switch_requests(&client, cx);
+
+    click_on("who-answers", cx);
+    click_selector("picker-target-codex-1", cx);
+    let picker = view.read_with(cx, |view, _| {
+        view.open_model_picker
+            .borrow()
+            .as_ref()
+            .and_then(|(_, picker)| picker.upgrade())
+            .expect("the picker")
+    });
+    let shown =
+        |cx: &mut VisualTestContext| picker.read_with(cx, |picker, _| picker.effort_for_test(1));
+    assert_eq!(shown(cx).as_deref(), Some("high"));
+    picker.update_in(cx, |picker, window, cx| {
+        for (id, value) in [
+            ("effort", effort("low")),
+            ("fast", acp::SessionConfigOptionValue::boolean(true)),
+        ] {
+            picker.pick_setting_for_test(1, acp::SessionConfigId::new(id), value, window, cx);
+        }
+    });
+    cx.run_until_parked();
+    assert_eq!(shown(cx).as_deref(), Some("low"));
+    click_selector("picker-model-1-gpt-5", cx);
+    let sent = requests
+        .borrow()
+        .iter()
+        .find_map(|request| match request {
+            Request::SwitchAgent { config_options, .. } => Some(config_options.clone()),
+            _ => None,
+        })
+        .expect("the thread goes to Codex");
+    assert_eq!(
+        sent,
+        [
+            ("model".to_string(), "gpt-5".into()),
+            ("effort".to_string(), "low".into()),
+            ("fast".to_string(), projects::ConfigValue::Switch(true)),
+        ]
+    );
+    let defaults = client.read_with(cx, |client, _| {
+        client
+            .account_settings(&codex, Some(AccountId(1)))
+            .default_config_options
+    });
+    assert_eq!(defaults.get("effort"), Some(&effort("high")));
+}

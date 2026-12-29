@@ -331,6 +331,14 @@ fn three_column_picker_keeps_fixed_size_and_exposes_effort_mode_and_settings(
     assert!(cx.debug_bounds("picker-flyout").is_none());
     assert!(cx.debug_bounds("model-picker").is_some());
     assert_eq!(config_values_sent(&client, "mode", cx), ["plan"]);
+    // The click stays in the flyout, which lies over the thread: the picker keeps the keys.
+    let picker_has_keys = view.update_in(cx, |view, window, cx| {
+        let open = view.open_model_picker.borrow();
+        open.as_ref()
+            .and_then(|(_, picker)| picker.upgrade())
+            .is_some_and(|picker| picker.focus_handle(cx).is_focused(window))
+    });
+    assert!(picker_has_keys);
 
     // Clicking Speed opens its flyout; choosing Fast turns Fast mode on without closing picker.
     click_selector("picker-setting-0-fast", cx);
@@ -793,7 +801,7 @@ fn search_filters_across_all_agents_and_accounts(cx: &mut TestAppContext) {
             config_options,
             ..
         } if agent_id == &AgentId::new("codex")
-            && config_options == &vec![("model".to_string(), "café-ultra".to_string())]
+            && config_options == &vec![("model".to_string(), "café-ultra".into())]
     )));
 }
 
@@ -886,19 +894,20 @@ fn favorite_keys_pick_and_cycle_across_agents(cx: &mut TestAppContext) {
     let focus = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
     cx.update(|window, cx| window.focus(&focus, cx));
     let requests = record_switch_requests(&client, cx);
-    let codex_switches =
-        |_cx: &mut VisualTestContext| {
-            requests
+    let codex_switches = |_cx: &mut VisualTestContext| {
+        requests
             .borrow()
             .iter()
-            .filter(|request| matches!(
-                request,
-                Request::SwitchAgent { agent_id, config_options, .. }
-                    if agent_id == &AgentId::new("codex")
-                        && config_options == &vec![("model".to_string(), "gpt-5".to_string())]
-            ))
+            .filter(|request| {
+                matches!(
+                    request,
+                    Request::SwitchAgent { agent_id, config_options, .. }
+                        if agent_id == &AgentId::new("codex")
+                            && config_options == &vec![("model".to_string(), "gpt-5".into())]
+                )
+            })
             .count()
-        };
+    };
 
     cx.simulate_keystrokes("secondary-2");
     cx.run_until_parked();

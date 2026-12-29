@@ -6,10 +6,11 @@
 use agent_client_protocol::v1::schema as acp;
 use gpui::{AnyElement, Context, Div, SharedString, px};
 use ui::prelude::*;
+use util::ResultExt as _;
 
 use crate::agent_icons::agent_logo_or;
 use crate::controls::{AgentIcon, account_color};
-use crate::model_picker::{ModeSetting, PickerTarget, Setting, SettingKind, TargetData};
+use crate::model_picker::{ModeSetting, PickerTarget, Setting, SettingKind, TabPicks, TargetData};
 use crate::settings_page::account_entry;
 
 use super::super::AgentView;
@@ -205,7 +206,7 @@ impl AgentView {
                     return;
                 };
                 // Exactly as `ModelPicker::choose_model` builds the choice.
-                let choices = vec![(model_option.0.to_string(), value.0.to_string())];
+                let choices = vec![(model_option.0.to_string(), (&*value.0).into())];
                 this.pick_model_target(picker, target.clone(), choices, cx);
             }))
             .child(
@@ -226,6 +227,36 @@ impl AgentView {
             .into_any_element()
     }
 
+    fn set_sheet_setting(
+        &mut self,
+        target: &PickerTarget,
+        id: acp::SessionConfigId,
+        value: acp::SessionConfigOptionValue,
+        cx: &mut Context<Self>,
+    ) {
+        let mut picks = TabPicks::default();
+        crate::model_picker::set_target_setting(
+            &self.thread,
+            &self.client,
+            target,
+            &mut picks,
+            id,
+            value,
+            cx,
+        );
+        self.start_with_picks(target, picks, cx);
+    }
+
+    /// The sheet's agent without a session yet starts with what was picked, as one picked with
+    /// its model does.
+    fn start_with_picks(&mut self, target: &PickerTarget, picks: TabPicks, cx: &mut Context<Self>) {
+        if target.has_session {
+            return;
+        }
+        let choices = picks.over(target).pending_choices;
+        self.pick_model_target(self.picker_kind(cx), target.clone(), choices, cx);
+    }
+
     /// One row of level buttons (THINKING, or another select setting), the current accented.
     fn render_sheet_levels(
         &self,
@@ -241,8 +272,6 @@ impl AgentView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = cx.theme().colors();
-        let thread = self.thread.clone();
-        let client = self.client.clone();
         let mut row = h_flex().flex_wrap().gap(px(8.)).px(px(16.)).py(px(4.));
         for (index, (value, name, _)) in levels.iter().enumerate() {
             let is_current = value == current;
@@ -254,7 +283,6 @@ impl AgentView {
             let value = value.clone();
             let config_id = config_id.clone();
             let target = target.clone();
-            let (thread, client) = (thread.clone(), client.clone());
             row = row.child(
                 div()
                     .id((selector, index))
@@ -272,15 +300,9 @@ impl AgentView {
                     .cursor_pointer()
                     .text_size(px(14.))
                     .text_color(text)
-                    .on_click(cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
-                        crate::model_picker::set_target_setting(
-                            &thread,
-                            &client,
-                            &target,
-                            config_id.clone(),
-                            acp::SessionConfigOptionValue::value_id(value.clone()),
-                            cx,
-                        );
+                    .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                        let value = acp::SessionConfigOptionValue::value_id(value.clone());
+                        this.set_sheet_setting(&target, config_id.clone(), value, cx);
                     }))
                     .child(name.clone()),
             );
@@ -296,27 +318,27 @@ impl AgentView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = cx.theme().colors();
-        let thread = self.thread.clone();
-        let client = self.client.clone();
         let mut column = v_flex();
         for (index, choice) in mode.choices.iter().enumerate() {
             let selected = choice.value == mode.current;
             let value = choice.value.clone();
             let target = target.clone();
-            let (thread, client) = (thread.clone(), client.clone());
             column = column.child(
                 sheet_row(("phone-sheet-mode", index), cx)
                     .min_h(px(46.))
                     .debug_selector(move || format!("phone-sheet-mode-{index}"))
                     .when(selected, |row| row.bg(colors.element_selected))
-                    .on_click(cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
+                    .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                        let mut picks = TabPicks::default();
                         crate::model_picker::set_target_mode(
-                            &thread,
-                            &client,
+                            &this.thread,
+                            &this.client,
                             &target,
+                            &mut picks,
                             value.clone(),
                             cx,
                         );
+                        this.start_with_picks(&target, picks, cx);
                     }))
                     .child(
                         v_flex()
@@ -358,12 +380,11 @@ impl AgentView {
         index: usize,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let thread = self.thread.clone();
-        let client = self.client.clone();
         match &setting.kind {
             SettingKind::Switch { is_on } => {
                 let config_id = setting.id.clone();
                 let target = target.clone();
+                let view = cx.weak_entity();
                 sheet_row(("phone-sheet-setting", index), cx)
                     .min_h(px(46.))
                     .debug_selector(move || format!("phone-sheet-setting-{index}"))
@@ -378,16 +399,13 @@ impl AgentView {
                     .child(
                         ui::Switch::new(("phone-sheet-switch", index), (*is_on).into()).on_click({
                             move |state, _, cx| {
-                                crate::model_picker::set_target_setting(
-                                    &thread,
-                                    &client,
-                                    &target,
-                                    config_id.clone(),
-                                    acp::SessionConfigOptionValue::boolean(
-                                        *state == ui::ToggleState::Selected,
-                                    ),
-                                    cx,
+                                let value = acp::SessionConfigOptionValue::boolean(
+                                    *state == ui::ToggleState::Selected,
                                 );
+                                view.update(cx, |view, cx| {
+                                    view.set_sheet_setting(&target, config_id.clone(), value, cx)
+                                })
+                                .log_err();
                             }
                         }),
                     )
