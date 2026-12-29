@@ -28,7 +28,7 @@ impl SettingsPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        const TITLE: &str = "Defaults for New Threads";
+        const TITLE: &str = "Defaults for new threads";
         let Some(panel) = self.agent_panel() else {
             return div().into_any_element();
         };

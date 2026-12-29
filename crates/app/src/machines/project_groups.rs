@@ -187,21 +187,8 @@ impl Machines {
         if project.repository.is_none() {
             return project.name();
         }
-        let settings = AppSettingsStore::global(cx).read(cx).settings();
-        let physical = GroupKey::of_project(ProjectKey {
-            machine,
-            project: project.id,
-        });
-        let mode = settings
-            .project_grouping_overrides
-            .get(&physical)
-            .copied()
-            .unwrap_or(settings.project_grouping);
-        let key = logical_key(project, mode).unwrap_or(physical);
-        let cached = self.cached_project_groups(cx);
-        cached
-            .group(&key)
-            .filter(|group| group.contains(machine, project.id))
+        self.cached_project_groups(cx)
+            .group_of(machine, project.id)
             .map_or_else(|| project.name(), ProjectGroup::name)
     }
 
@@ -216,19 +203,8 @@ impl Machines {
         cx: &App,
     ) -> Option<(MachineId, Project)> {
         project.repository.as_ref()?;
-        let settings = AppSettingsStore::global(cx).read(cx).settings();
-        let physical = GroupKey::of_project(ProjectKey {
-            machine,
-            project: project.id,
-        });
-        let mode = settings
-            .project_grouping_overrides
-            .get(&physical)
-            .copied()
-            .unwrap_or(settings.project_grouping);
-        let key = logical_key(project, mode)?;
         let cached = self.cached_project_groups(cx);
-        let group = cached.group(&key)?;
+        let group = cached.group_of(machine, project.id)?;
         let (other_machine, other) = group.members.first()?;
         if *other_machine == machine && other.id == project.id {
             return None;
@@ -252,15 +228,13 @@ impl Machines {
 
     /// The checkout of the group whose newest thread is newest, which New Thread offers first.
     pub fn last_used_member(&self, group: &ProjectGroup, cx: &App) -> Option<ProjectKey> {
-        self.threads_where(cx, |machine, thread| {
-            group.contains(machine, thread.project_id)
-        })
-        .into_iter()
-        .max_by_key(|(_, thread)| thread.created_at.or(thread.last_activity_at))
-        .map(|(machine, thread)| ProjectKey {
-            machine,
-            project: thread.project_id,
-        })
+        self.all_threads(cx)
+            .filter(|(machine, thread)| group.contains(*machine, thread.project_id))
+            .max_by_key(|(_, thread)| thread.created_at.or(thread.last_activity_at))
+            .map(|(machine, thread)| ProjectKey {
+                machine,
+                project: thread.project_id,
+            })
     }
 
     /// The checkout New Thread starts in: the one used last while its machine is online, or

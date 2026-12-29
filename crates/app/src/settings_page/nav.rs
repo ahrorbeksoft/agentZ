@@ -117,6 +117,34 @@ impl SettingsPage {
             .collect()
     }
 
+    /// The arrows in the sections list and its search: the page above or below the open one, of
+    /// those the search shows.
+    fn select_adjacent_page(&mut self, down: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let pages: Vec<Section> = self
+            .pages(cx)
+            .into_iter()
+            .map(|(_, section)| section)
+            .filter(|section| self.search.shows(*section))
+            .collect();
+        let open = pages.iter().position(|section| *section == self.section);
+        let next = match (open, down) {
+            (None, _) => 0,
+            (Some(open), true) => (open + 1).min(pages.len().saturating_sub(1)),
+            (Some(open), false) => open.saturating_sub(1),
+        };
+        if let Some(section) = pages.get(next)
+            && *section != self.section
+        {
+            self.select(*section, window, cx);
+        }
+    }
+
+    /// Enter there: the open page's first control gets the keys.
+    fn enter_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.content_focus, cx);
+        window.focus_next_in_scope(true, cx);
+    }
+
     pub(super) fn page_title(&self, section: Section, cx: &App) -> SharedString {
         let fixed = PAGES
             .iter()
@@ -182,7 +210,15 @@ impl SettingsPage {
             }
             items.push(render_nav_heading(heading));
             for (label, icon, section) in pages {
-                items.push(self.render_nav_item(*label, Some(*icon), None, *section, is_phone, cx));
+                items.push(self.render_nav_item(
+                    *label,
+                    Some(*icon),
+                    None,
+                    *section,
+                    is_phone,
+                    window,
+                    cx,
+                ));
             }
         }
         let projects: Vec<ProjectPage> = self
@@ -201,10 +237,21 @@ impl SettingsPage {
                 Some(icon),
                 page.section,
                 is_phone,
+                window,
                 cx,
             ));
         }
         v_flex()
+            .key_context(super::NAV_KEY_CONTEXT)
+            .on_action(cx.listener(|this, _: &menu::SelectNext, window, cx| {
+                this.select_adjacent_page(true, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &menu::SelectPrevious, window, cx| {
+                this.select_adjacent_page(false, window, cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &menu::Confirm, window, cx| this.enter_page(window, cx)),
+            )
             .map(|el| {
                 if is_phone {
                     el.w_full().flex_1()
@@ -261,6 +308,7 @@ impl SettingsPage {
                     .child(
                         v_flex()
                             .id("settings-nav")
+                            .track_focus(&self.nav_focus)
                             .size_full()
                             .overflow_y_scroll()
                             .track_scroll(&self.nav_scroll)
@@ -280,6 +328,7 @@ impl SettingsPage {
         icon_element: Option<AnyElement>,
         section: Section,
         is_phone: bool,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = cx.theme().colors().clone();
@@ -316,6 +365,13 @@ impl SettingsPage {
                 item.bg(colors.ghost_element_selected)
             })
             .hover(|item| item.bg(colors.ghost_element_hover))
+            .skip_tab_scope()
+            .when(
+                is_selected
+                    && self.nav_focus.is_focused(window)
+                    && window.last_input_was_keyboard(),
+                |item| item.shadow(crate::theme_colors::focus_ring(cx)),
+            )
             .children(icon.map(|icon| {
                 Icon::new(icon)
                     .size(IconSize::Medium)

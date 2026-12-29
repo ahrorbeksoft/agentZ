@@ -9,36 +9,33 @@ use agentz_client::routes::{Route, RouteKind};
 
 use super::header::PageHeader;
 use super::machine_routes::{render_route, render_route_part};
+use super::restart_updates::{restart_stops_message, stops_phrase};
 use super::rows::render_section;
 use super::{SettingsPage, SettingsPageEvent};
 use crate::app_settings::MachineProfile;
-use crate::confirm_dialog::ConfirmRequest;
+use crate::confirm_dialog::{ConfirmRequest, awaited};
 use crate::machine_icon_picker::MachineIconPicker;
 use crate::machines::{MachineId, Machines};
 use crate::quick_loading::{ask_again_button, ask_again_icon};
 use crate::server_client::{MachineStatus, ServerClient, ServerUpdate, VERSION};
 
 impl SettingsPage {
-    fn confirm_restart_server(
-        &mut self,
-        client: Entity<ServerClient>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let answer = window.prompt(
-            PromptLevel::Info,
-            "Restart the background server?",
-            Some("Agents that are working now will stop."),
-            &["Restart", "Cancel"],
-            cx,
-        );
-        cx.spawn(async move |_, cx| {
-            if answer.await == Ok(0) {
-                // The app starts the server again when the connection drops.
-                cx.update(|cx| client.read(cx).restart_server(cx));
-            }
-        })
-        .detach();
+    fn confirm_restart_server(&mut self, client: Entity<ServerClient>, cx: &mut Context<Self>) {
+        let request = {
+            let state = client.read(cx);
+            ConfirmRequest::restart_server(
+                format!("Restart the server on {}?", state.label()),
+                restart_stops_message(state, cx)
+                    .unwrap_or_else(|| "Nothing runs there now.".into()),
+                "Restart Server",
+                {
+                    let client = client.clone();
+                    // The app starts the server again when the connection drops.
+                    move |_, cx| client.read(cx).restart_server(cx)
+                },
+            )
+        };
+        cx.emit(SettingsPageEvent::Confirm(request));
     }
 
     /// Hands the server's terminals to the binary installed now. While turns run, asks first
@@ -66,27 +63,12 @@ impl SettingsPage {
         cx.spawn_in(window, async move |this, cx| {
             let result = match update.await {
                 Ok(ServerUpdate::TurnsRunning(threads)) => {
-                    let detail = format!(
-                        "{} will stop: {}. Terminals keep running.",
-                        if threads.len() == 1 {
-                            "This thread's turn".to_string()
-                        } else {
-                            format!("These {} threads' turns", threads.len())
-                        },
-                        threads.join(", ")
-                    );
-                    let Ok(answer) = cx.update(|window, cx| {
-                        window.prompt(
-                            PromptLevel::Info,
-                            "Stop the running turns and update?",
-                            Some(&detail),
-                            &["Update", "Cancel"],
-                            cx,
-                        )
-                    }) else {
-                        return;
-                    };
-                    if answer.await != Ok(0) {
+                    let (request, answer) = awaited(|on_confirm| {
+                        ConfirmRequest::stop_turns_to_update(&threads, on_confirm)
+                    });
+                    this.update(cx, |_, cx| cx.emit(SettingsPageEvent::Confirm(request)))
+                        .ok();
+                    if !answer.await {
                         this.update(cx, |this, _| this.updating.remove(&machine))
                             .ok();
                         return;
@@ -382,9 +364,7 @@ impl SettingsPage {
                 element_id("restart"),
                 "Restart Server…",
                 false,
-                cx.listener(|this, _, window, cx| {
-                    this.confirm_restart_server(Machines::local(cx), window, cx)
-                }),
+                cx.listener(|this, _, _, cx| this.confirm_restart_server(Machines::local(cx), cx)),
             )
         });
         // A paired machine's address and name come from pairing; there's nothing to edit.
@@ -552,21 +532,8 @@ pub(crate) fn handoff_failed_message(
         Some(version) => format!("still v{version}"),
         None => "still running".to_string(),
     };
-    let count = |count: usize, one: &str, many: &str| {
-        format!("{count} {}", if count == 1 { one } else { many })
-    };
-    let stopped: Vec<String> = [
-        (turns > 0).then(|| count(turns, "running turn", "running turns")),
-        (terminals > 0).then(|| count(terminals, "terminal", "terminals")),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
-    let stops = if stopped.is_empty() {
-        String::new()
-    } else {
-        format!(" and stops {}", stopped.join(" and "))
-    };
+    let stops = stops_phrase(turns, terminals)
+        .map_or_else(String::new, |stopped| format!(" and stops {stopped}"));
     format!(
         "The server on {machine} is {still}, so nothing stopped. Restarting starts \
          v{VERSION}{stops}."

@@ -10,7 +10,7 @@ use agentz_protocol::thread::ToolCall;
 use serde_json::Value;
 
 use super::row_parts::{ActionLabel, CallState, LabelPart};
-use super::{OwnTool, arguments_in, display_path, raw_input, text_in};
+use super::{OwnTool, arguments_in, display_path, raw_input, reads, text_in};
 
 /// An MCP call Antigravity made through `call_mcp_tool`, the proxy `agy acp` reaches the MCP
 /// tools its context budget left out with: the server and tool its input names, and what it
@@ -237,7 +237,22 @@ pub fn plain_label(tool_call: &ToolCall, folder: Option<&Path>) -> Option<Action
         },
         _ => return generic_plain_label(tool_call, folder),
     };
-    Some(phrase.label(CallState::of_call(tool_call)))
+    let mut label = phrase.label(CallState::of_call(tool_call));
+    if name == "view_file" || name == "client_view_file" {
+        label.detail = reads::asked_lines(tool_call);
+    }
+    Some(label)
+}
+
+/// Whether a read's title says only its one file, as Claude Agent's "Read src/cart.rs (40 -
+/// 120)" does, so the row can say it as every read's does. One of several files keeps its
+/// title.
+fn titles_its_file(tool_call: &ToolCall) -> bool {
+    let [path] = tool_call.locations.as_slice() else {
+        return false;
+    };
+    reads::titled_path(&tool_call.title)
+        .is_some_and(|titled| !titled.is_empty() && path.ends_with(titled))
 }
 
 /// Antigravity's "File src/cart.rs", for a read and an edit alike.
@@ -280,7 +295,8 @@ fn generic_plain_label(tool_call: &ToolCall, folder: Option<&Path>) -> Option<Ac
             if matches!(
                 lowered.as_str(),
                 "" | "read" | "read file" | "read files" | "read_file" | "view_file" | "tool"
-            ) || names_a_file(title) =>
+            ) || names_a_file(title)
+                || titles_its_file(tool_call) =>
         {
             let path = primary_path()?;
             let mut label = Phrase {
@@ -291,7 +307,7 @@ fn generic_plain_label(tool_call: &ToolCall, folder: Option<&Path>) -> Option<Ac
                 place: None,
             }
             .label(state);
-            label.detail = read_line_range(tool_call, &input);
+            label.detail = reads::asked_lines(tool_call);
             Some(label)
         }
         acp::ToolKind::Edit | acp::ToolKind::Delete | acp::ToolKind::Move
@@ -374,34 +390,6 @@ fn generic_plain_label(tool_call: &ToolCall, folder: Option<&Path>) -> Option<Ac
             )
         }
         _ => None,
-    }
-}
-
-/// Optional dim line range for a `Read` call, from its `offset`/`limit` input or location line.
-fn read_line_range(tool_call: &ToolCall, input: &Value) -> Option<String> {
-    let offset = input
-        .get("offset")
-        .and_then(Value::as_u64)
-        .or_else(|| {
-            tool_call
-                .location_lines
-                .first()
-                .copied()
-                .flatten()
-                .map(u64::from)
-        })
-        .filter(|offset| *offset > 0);
-    let limit = input
-        .get("limit")
-        .and_then(Value::as_u64)
-        .filter(|limit| *limit > 0);
-    match (offset, limit) {
-        (Some(start), Some(count)) => {
-            Some(format!("lines {start}–{}", start.saturating_add(count - 1)))
-        }
-        (Some(start), None) => Some(format!("from line {start}")),
-        (None, Some(count)) => Some(format!("{count} lines")),
-        (None, None) => None,
     }
 }
 

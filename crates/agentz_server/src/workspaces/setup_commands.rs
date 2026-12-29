@@ -149,13 +149,19 @@ async fn run_setup_command(path: &Path, command: &str, commands: &SetupCommands)
         .stderr(errors_writer)
         .spawn()
         .with_context(|| format!("running `{command}`"))?;
+    #[cfg(unix)]
+    let guard = command_tree::KillOnDrop::new(&child);
     let exited = tokio::select! {
         biased;
         status = child.wait() => Some(status.with_context(|| format!("running `{command}`"))?),
         () = commands.stopped() => None,
     };
-    let Some(status) = exited else {
+    if exited.is_none() {
         command_tree::end(&mut child).await;
+    }
+    #[cfg(unix)]
+    guard.ended();
+    let Some(status) = exited else {
         return Err(CommandsStopped.into());
     };
     let (printed, errors) = tokio::task::spawn_blocking(move || {
@@ -265,4 +271,45 @@ pub(super) fn expand_pattern(root: &Path, pattern: &str) -> Result<Vec<PathBuf>>
     }
     matches.retain(|path| path != root);
     Ok(matches)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    /// The server ends without waiting for a setup, whose command would go on in a copy nothing
+    /// uses any more.
+    #[tokio::test]
+    async fn a_command_goes_with_what_waits_for_it() {
+        let folder = tempfile::tempdir().expect("temp dir");
+        let noted = folder.path().join("child");
+        let command =
+            "trap '' TERM; (while :; do sleep 0.05; done) & echo $! > new; mv new child; wait";
+        let commands = SetupCommands::unwatched();
+        let mut running = Box::pin(run_setup_command(folder.path(), command, &commands));
+        let started = async {
+            while !noted.exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        tokio::select! {
+            _ = &mut running => panic!("the command ended"),
+            () = started => {}
+        }
+        let child = std::fs::read_to_string(&noted).expect("the child");
+        let child: libc::pid_t = child.trim().parse().expect("a process id");
+        // SAFETY: signal 0 only asks whether the process is there.
+        let is_running = || unsafe { libc::kill(child, 0) } == 0;
+        assert!(is_running());
+        drop(running);
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while is_running() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("it's killed");
+    }
 }

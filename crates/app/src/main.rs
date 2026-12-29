@@ -113,8 +113,6 @@ mod times;
 mod tool_calls;
 mod touch_controls;
 mod touch_pan;
-// macOS keeps the system alert, as Zed does by default there; tests run the prompt everywhere.
-#[cfg(any(not(target_os = "macos"), test))]
 mod ui_prompt;
 mod updates;
 mod usage_limits;
@@ -140,7 +138,7 @@ mod windows_window_controls;
 use std::sync::Arc;
 
 use assets::Assets;
-use gpui::{App, Bounds, Font, KeyBinding, Menu, MenuItem, Pixels, actions, px, size};
+use gpui::{App, Font, KeyBinding, Menu, MenuItem, Pixels, actions};
 use text_input::secondary;
 use theme::{LoadThemes, ThemeRegistry, ThemeSettingsProvider, UiDensity};
 use ui::prelude::*;
@@ -266,6 +264,7 @@ fn init_for_test(cx: &mut App) {
     ui::set_control_accent(theme_colors::control_accent, cx);
     agent_icons::init(cx);
     text_input::init(cx);
+    form_fields::init(cx);
     artifacts_list::init(cx);
     thread_inspector::init(cx);
     agent_login::init(cx);
@@ -453,6 +452,7 @@ fn run(application: gpui::Application, http_client: Arc<dyn http_client::HttpCli
             init_theme(cx);
             diagnostics::init(cx);
             text_input::init(cx);
+            form_fields::init(cx);
             project_switcher::init(cx);
             artifacts_list::init(cx);
             new_thread_modal::init(cx);
@@ -474,7 +474,6 @@ fn run(application: gpui::Application, http_client: Arc<dyn http_client::HttpCli
             go_to_picker::init(cx);
             snooze::init(cx);
             project_icon_picker::init(cx);
-            #[cfg(not(target_os = "macos"))]
             ui_prompt::init(cx);
             agent_view::init(cx);
             dictation::init(cx);
@@ -499,8 +498,7 @@ fn run(application: gpui::Application, http_client: Arc<dyn http_client::HttpCli
             updates::init(http_client, cx);
             init_actions(cx);
 
-            let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
-            let window = cx.open_window(main_window::main_window_options(bounds), |window, cx| {
+            let window = cx.open_window(main_window::main_window_options(cx), |window, cx| {
                 let shell = cx.new(|cx| Shell::new(window, cx));
                 shell.update(cx, |shell, cx| shell.focus_main(window, cx));
                 // A pairing link opens Add Machine with its address and secret filled in

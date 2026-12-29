@@ -252,7 +252,7 @@ impl AgentView {
     fn render_commit_block(
         &self,
         inputs: &BlockInputs,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if inputs.is_new_thread {
@@ -260,7 +260,7 @@ impl AgentView {
         }
         let has_turns = self.has_turns(cx);
         inputs.inspector.update(cx, |inspector, cx| {
-            inspector.render_commit_block(has_turns, cx)
+            inspector.render_commit_block(has_turns, window, cx)
         })
     }
 
@@ -481,7 +481,7 @@ pub(crate) struct ChangeStat {
 }
 
 impl ChangeStat {
-    /// What a task's thread changed, as its server kept it when it ended.
+    /// What a thread changed, as its server counted it.
     pub(crate) fn of_task(changes: projects::TaskChanges) -> Self {
         Self {
             files: changes.files as usize,
@@ -497,19 +497,15 @@ pub(crate) fn load_change_stat(
     client: &ServerClient,
     thread_id: ThreadId,
 ) -> impl std::future::Future<Output = Option<ChangeStat>> + use<> {
-    let request = client.request(Request::ThreadDiff {
+    let request = client.request(Request::ThreadChanges {
         thread_id,
         scope: DiffScope::All,
     });
     async move {
         match request.await {
-            Ok(Response::ThreadDiff(diff)) => Some(ChangeStat {
-                files: diff.files.len(),
-                additions: diff.files.iter().map(|file| file.additions as usize).sum(),
-                deletions: diff.files.iter().map(|file| file.deletions as usize).sum(),
-            }),
+            Ok(Response::ThreadChanges { changes, .. }) => Some(ChangeStat::of_task(changes)),
             Ok(response) => {
-                log::error!("expected a diff, got {response:?}");
+                log::error!("expected a thread's changes, got {response:?}");
                 None
             }
             Err(error) => {

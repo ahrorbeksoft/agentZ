@@ -12,7 +12,7 @@ use ui::{Disclosure, ScrollAxes, Tooltip, prelude::*};
 
 use crate::animated_height::{Motion, animated_height};
 use crate::attachment_image::ImagePreviewTooltip;
-use crate::markdown_text::markdown_text;
+use crate::markdown_text::first_line;
 use crate::status_marks::{StepState, render_step_icon};
 use crate::theme_colors::words_on;
 use crate::thread_entity::Delivery;
@@ -96,7 +96,7 @@ impl AgentView {
                 )
                 .child(
                     Label::new(if completed == plan.len() {
-                        "All Done".to_string()
+                        "All done".to_string()
                     } else {
                         format!("{completed}/{} Tasks", plan.len())
                     })
@@ -220,9 +220,17 @@ impl AgentView {
                 .map(|image_index| self.render_queued_image(row, &image_ids, image_index, cx))
                 .collect()
         };
+        // Closing, its rows stay while they shrink away. Folded, none are made: each reads its
+        // message again.
+        let shows_rows = expanded || self.is_closing(QUEUE_MOTION_KEY);
+        let (steering_messages, messages) = if shows_rows {
+            (steering_messages, messages)
+        } else {
+            (Vec::new(), Vec::new())
+        };
         let mut rows = Vec::new();
         for (row, message) in steering_messages.iter().enumerate() {
-            let text = self.prompt_text(&message.prompt, cx);
+            let line = first_line(&self.prompt_text(&message.prompt, cx)).unwrap_or_default();
             let images = message_images(row, message);
             rows.push(
                 h_flex()
@@ -250,15 +258,7 @@ impl AgentView {
                             .flex_1()
                             .min_w_0()
                             .gap_1()
-                            .child(
-                                div().min_w_0().truncate().text_xs().child(
-                                    markdown_text(&text)
-                                        .lines()
-                                        .next()
-                                        .unwrap_or_default()
-                                        .to_string(),
-                                ),
-                            )
+                            .child(div().min_w_0().truncate().text_xs().child(line))
                             .children(images),
                     )
                     .child(
@@ -284,9 +284,10 @@ impl AgentView {
             let row = steering_messages.len() + index;
             let is_next = index == 0;
             let id = message.id;
-            // This app's, which the server doesn't show yet: nothing to do with it but wait.
+            // This app's, which the server doesn't show yet: nothing to do with it but wait, or
+            // take it back once it didn't get through.
             let pending = pending[index];
-            let text = self.prompt_text(&message.prompt, cx);
+            let line = first_line(&self.prompt_text(&message.prompt, cx)).unwrap_or_default();
             let images = message_images(row, message);
             rows.push(
                 h_flex()
@@ -309,7 +310,7 @@ impl AgentView {
                             .tooltip(Tooltip::text(if is_next {
                                 "Next in Queue"
                             } else {
-                                "In Queue"
+                                "In queue"
                             })),
                     )
                     .child(
@@ -317,15 +318,7 @@ impl AgentView {
                             .flex_1()
                             .min_w_0()
                             .gap_1()
-                            .child(
-                                div().min_w_0().truncate().text_xs().child(
-                                    markdown_text(&text)
-                                        .lines()
-                                        .next()
-                                        .unwrap_or_default()
-                                        .to_string(),
-                                ),
-                            )
+                            .child(div().min_w_0().truncate().text_xs().child(line))
                             .children(images),
                     )
                     .when(editing == Some(id), |this| {
@@ -348,6 +341,19 @@ impl AgentView {
                                 cx,
                             )
                         }))
+                        .when(
+                            delivery == Some(Delivery::NotSent),
+                            |this| {
+                                this.child(
+                                    IconButton::new(("edit-unsent", index), IconName::Pencil)
+                                        .icon_size(IconSize::Small)
+                                        .tooltip(Tooltip::text("Edit"))
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.take_back_unsent(pending_id, window, cx);
+                                        })),
+                                )
+                            },
+                        )
                     })
                     .when(editing != Some(id) && pending.is_none(), |this| {
                         this.child(
@@ -407,8 +413,7 @@ impl AgentView {
                     .into_any_element(),
             );
         }
-        // Closing, its rows stay while they shrink away.
-        let messages = (expanded || self.is_closing(QUEUE_MOTION_KEY)).then(|| {
+        let messages = shows_rows.then(|| {
             with_scrollbar(
                 v_flex()
                     .id("queued-messages")

@@ -19,6 +19,24 @@ async fn search(client: &mut TestClient, query: &str, threads: Vec<ThreadId>) ->
     found
 }
 
+/// [`search`], once `count` are found: each thread's transcript is saved a moment after its
+/// conversation changes, by itself.
+async fn search_until(
+    client: &mut TestClient,
+    query: &str,
+    threads: Vec<ThreadId>,
+    count: usize,
+) -> Vec<MessageMatch> {
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        let found = search(client, query, threads.clone()).await;
+        if found.len() == count || Instant::now() > deadline {
+            return found;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
 /// A thread's messages are found by what they say, the user's and the agent's, once its
 /// transcript is saved; another thread's aren't unless it's asked about.
 #[tokio::test(flavor = "multi_thread")]
@@ -37,15 +55,7 @@ async fn messages_are_found_in_the_threads_searched() {
     client.wait_until_ready(other).await;
     client.prompt_and_wait(other, "Nothing to see").await;
 
-    // Transcripts are saved a moment after the conversation changes.
-    let deadline = Instant::now() + TIMEOUT;
-    let found = loop {
-        let found = search(&mut client, "pay button", vec![thread_id, other]).await;
-        if found.len() == 2 || Instant::now() > deadline {
-            break found;
-        }
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    };
+    let found = search_until(&mut client, "pay button", vec![thread_id, other], 2).await;
     let rows: Vec<_> = found
         .iter()
         .map(|found| (found.thread_id, found.from_user, found.snippet.as_str()))
@@ -72,7 +82,7 @@ async fn messages_are_found_in_the_threads_searched() {
             .is_empty()
     );
     assert!(search(&mut client, "  ", vec![thread_id]).await.is_empty());
-    let found = search(&mut client, "SEE", vec![thread_id, other]).await;
+    let found = search_until(&mut client, "SEE", vec![thread_id, other], 2).await;
     assert_eq!(found.len(), 2);
     assert!(found.iter().all(|found| found.thread_id == other));
 }

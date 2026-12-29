@@ -69,7 +69,8 @@ thread_local! {
         RefCell::new(BrowserData::new(PageArea::Local, PageArea::Session));
 }
 
-fn js_error(error: JsValue) -> anyhow::Error {
+/// What a browser's call failed with, for every module of the web app.
+pub(crate) fn js_error(error: JsValue) -> anyhow::Error {
     anyhow!(
         "{}",
         error.as_string().unwrap_or_else(|| format!("{error:?}"))
@@ -86,6 +87,11 @@ pub fn set(key: &str, value: &str) -> Result<()> {
 
 pub fn remove(key: &str) -> Result<()> {
     DATA.with_borrow_mut(|data| data.remove(key))
+}
+
+/// The keys kept.
+pub fn keys() -> Result<Vec<String>> {
+    DATA.with_borrow(|data| data.keys())
 }
 
 /// Signing in without Remember me: nothing written from now on outlives the tab.

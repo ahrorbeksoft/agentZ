@@ -17,7 +17,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// What a request that got no answer says, in the sign-in dialog and Settings: the error
 /// itself names an internal address, and goes to the log.
-const UNREACHABLE: &str = "Couldn't reach agentZ's servers. Check your connection and try again.";
+const UNREACHABLE: &str = "Can't reach agent.1lc.uz. Check your connection.";
 
 pub(crate) fn account_base_url() -> String {
     #[cfg(not(target_family = "wasm"))]

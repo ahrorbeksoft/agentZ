@@ -153,8 +153,21 @@ async fn mentions_go_to_the_agent() {
         panic!("expected the thread's files");
     };
     assert!(listing.entries.iter().any(|entry| entry.path == "notes.md"));
-    // An explorer lists a folder of its own, with no thread in it.
+    // Of those a message names, the ones that are there.
     let folder = listing.root.clone();
+    let there = folder.join("notes.md");
+    let Response::ExistingFiles(files) = client
+        .ok(Request::ExistingFiles(vec![
+            there.clone(),
+            folder.join("gone.md"),
+            folder.clone(),
+        ]))
+        .await
+    else {
+        panic!("expected the files that are there");
+    };
+    assert_eq!(files, [there]);
+    // An explorer lists a folder of its own, with no thread in it.
     let Response::Files(same) = client.ok(Request::ListFiles(FilesOf::Folder(folder))).await else {
         panic!("expected the folder's files");
     };
@@ -516,6 +529,25 @@ async fn images_are_kept_for_the_thread() {
         client.user_messages(thread_id),
         [format!("see [@Image]({})", id.uri())]
     );
+    // Another thread's message can bring it too, copied here rather than through the client.
+    let other = client.create_thread_in(project_id).await;
+    let copied = client
+        .ok(Request::CopyAttachment {
+            thread_id: other,
+            from: thread_id,
+            id: id.clone(),
+        })
+        .await;
+    assert_eq!(copied, Response::Attachment(id.clone()));
+    let original = Request::Attachment {
+        thread_id: other,
+        id: id.clone(),
+        thumbnail: false,
+    };
+    let Response::AttachmentData(copy) = client.ok(original).await else {
+        panic!("expected the copy");
+    };
+    assert_eq!(copy.data, base64.encode(&png));
     let Response::AttachmentData(thumbnail) = client
         .ok(Request::Attachment {
             thread_id,

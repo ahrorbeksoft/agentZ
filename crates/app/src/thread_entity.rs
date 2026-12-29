@@ -19,6 +19,7 @@ use crate::server_client::ServerClient;
 
 mod pending;
 mod resume;
+pub(crate) mod unsent;
 mod window;
 
 pub use pending::Delivery;
@@ -132,6 +133,8 @@ impl AgentThread {
         if let Some(copy) = this.client.read(cx).local_thread_copy(connection) {
             this.restore_copy(copy);
         }
+        this.connection = Some(connection);
+        this.restore_unsent(cx);
         this.attach(connection, cx);
         this
     }
@@ -181,22 +184,31 @@ impl AgentThread {
         let response = client
             .read(cx)
             .request(Request::OpenLoginSession { agent_id, account });
-        let mut this = Self::new(client, agent_name);
-        this._subscribe = cx.spawn(async move |this, cx| {
+        let server = client.read(cx).connection().cloned();
+        // Detached, as the server starts the agent as it's asked: when the page that asked is
+        // gone by the answer, the session is closed on the connection it belongs to, or its
+        // agent would run for as long as the app stays connected.
+        cx.spawn(async move |this, cx| {
             let result = match response.await {
                 Ok(Response::LoginSessionOpened(login_session_id)) => Ok(login_session_id),
                 Ok(response) => Err(anyhow::anyhow!("unexpected response: {response:?}")),
                 Err(error) => Err(error),
             };
-            this.update(cx, |this, cx| match result {
+            let opened = result.as_ref().ok().copied();
+            let shown = this.update(cx, |this, cx| match result {
                 Ok(login_session_id) => {
                     this.attach(ConnectionId::LoginSession(login_session_id), cx)
                 }
                 Err(error) => this.fail(format!("{error:#}"), cx),
-            })
-            .ok();
-        });
-        this
+            });
+            if shown.is_err()
+                && let (Some(server), Some(login_session_id)) = (server, opened)
+            {
+                drop(server.request(Request::CloseLoginSession(login_session_id)));
+            }
+        })
+        .detach();
+        Self::new(client, agent_name)
     }
 
     /// Follows the login session a setup card opened on Sign In
@@ -299,6 +311,7 @@ impl AgentThread {
                     }
                     this.place_local();
                     this.resend_cut_off(cx);
+                    this.save_unsent(cx);
                     this.copy_changed(cx);
                     cx.notify();
                 }
@@ -318,8 +331,6 @@ impl AgentThread {
         });
     }
 
-    /// The server is back. Threads pick up where they are; login sessions ended with the
-    /// old connection.
     pub fn client(&self) -> &Entity<ServerClient> {
         &self.client
     }
@@ -330,6 +341,8 @@ impl AgentThread {
         matches!(self.connection, Some(ConnectionId::Thread(_))) && !self.is_unwatched
     }
 
+    /// The server is back. Threads pick up where they are; login sessions ended with the
+    /// old connection.
     pub(crate) fn reconnected(&mut self, cx: &mut Context<Self>) {
         match self.connection {
             // A thread only kept here waits to be shown: subscribing would count it as open,
@@ -348,6 +361,7 @@ impl AgentThread {
             Some(queued) => queued.push(update),
             None => {
                 self.apply(update);
+                self.save_unsent(cx);
                 cx.notify();
             }
         }
@@ -481,7 +495,8 @@ impl AgentThread {
         self.held = window::Held::default();
         self.entry_revisions.clear();
         self.note_changed(0..self.view.entries.len());
-        cx.notify();
+        // This app's own go after them again.
+        self.settle_local(cx);
     }
 
     /// Adds an entry as one streaming in would: the others keep their revisions.

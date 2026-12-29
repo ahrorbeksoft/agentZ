@@ -3,6 +3,8 @@
 //! bodies answer raises. Holding that copy (still in memory after a reconnect, or from the
 //! machine's local copy, `server_client/local_copy.rs`, as the app starts), the thread asks
 //! for what changed since rather than a window: drawn at once, then brought up to date.
+use std::sync::Arc;
+
 use agentz_protocol::thread::ThreadView;
 use gpui::Context;
 
@@ -57,7 +59,7 @@ impl AgentThread {
     }
 
     /// Shows a copy kept from before, until the server brings it up to date.
-    pub(super) fn restore_copy(&mut self, copy: ThreadCopy) {
+    pub(super) fn restore_copy(&mut self, copy: Arc<ThreadCopy>) {
         let ThreadCopy {
             connection: _,
             copy: id,
@@ -66,7 +68,7 @@ impl AgentThread {
             first_loaded,
             elided,
             outline,
-        } = copy;
+        } = Arc::unwrap_or_clone(copy);
         let count = view.entries.len();
         self.view = view;
         self.held.first_loaded = first_loaded.min(count);
@@ -97,6 +99,7 @@ impl AgentThread {
         }
         self.place_local();
         self.resend_cut_off(cx);
+        self.save_unsent(cx);
         self.copy_changed(cx);
         cx.notify();
     }

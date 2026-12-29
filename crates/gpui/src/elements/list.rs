@@ -565,6 +565,11 @@ impl ListState {
         self.0.borrow().logical_scroll_top()
     }
 
+    /// Changes how much is drawn past the view, as [`Self::new`] takes it.
+    pub fn set_overdraw(&self, overdraw: Pixels) {
+        self.0.borrow_mut().overdraw = overdraw;
+    }
+
     /// Scroll the list by the given offset
     pub fn scroll_by(&self, distance: Pixels) {
         if distance == px(0.) {

@@ -135,40 +135,26 @@ fn a_notice_leaves_what_is_read_in_place(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_notices_buttons_go_under_a_title_they_dont_fit_beside(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
-    finish(&view, 1, cx);
-    let thread = view.read_with(cx, |view, _| view.thread.clone());
-    thread.update(cx, |thread, cx| {
-        thread.update_state_for_test(
-            |state| {
-                state.status = ConnectionStatus::AuthRequired;
-                state.auth_methods = ["login", "key", "gateway"]
-                    .into_iter()
-                    .map(|id| {
-                        acp::AuthMethod::Agent(acp::AuthMethodAgent::new(
-                            id,
-                            format!("With a {id}"),
-                        ))
-                    })
-                    .collect();
-            },
-            cx,
-        )
-    });
+    super::limits::stop_at_the_limit(&view, cx);
     cx.simulate_resize(gpui::size(px(1200.), px(800.)));
     cx.run_until_parked();
-    let wide = bounds("login-notice", cx);
-    let button = bounds("login-notice-method-login", cx);
-    assert!(wide.size.height < px(50.), "on one line: {wide:?}");
-    assert!(wide.right() - button.right() < px(16.), "at its end");
+    let wide = bounds("limit-notice", cx);
+    let button = bounds("limit-snooze-until-reset", cx);
+    assert!(
+        button.bottom() < wide.top() + px(40.),
+        "on the title's line: {button:?}"
+    );
+    let dismiss = bounds("limit-notice-dismiss", cx);
+    assert!(dismiss.left() - button.right() < px(16.), "at its end");
 
     cx.simulate_resize(gpui::size(px(420.), px(800.)));
     cx.run_until_parked();
-    let narrow = bounds("login-notice", cx);
+    let narrow = bounds("limit-notice", cx);
     assert!(
         narrow.size.height > wide.size.height + button.size.height,
         "{narrow:?} and {wide:?}"
     );
-    for selector in ["login-notice-method-login", "login-notice-method-key"] {
+    for selector in ["limit-snooze-until-reset", "limit-continue-at-reset"] {
         let button = bounds(selector, cx);
         assert!(button.right() <= narrow.right(), "{selector}: {button:?}");
     }

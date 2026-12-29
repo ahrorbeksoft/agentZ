@@ -39,7 +39,7 @@ use search_folding::{SearchText as _, fold_search_text};
 
 const KEY_CONTEXT: &str = "ShortcutSheet";
 /// About a row's height: how far ↑ and ↓ scroll.
-const ROW_HEIGHT: Rems = rems(1.75);
+const ROW_HEIGHT: Rems = rems(1.9);
 
 /// The cards' keys and the favorites', named by how many the range covers: the composer's
 /// favorites take the first ones, and the cards have the rest.
@@ -77,12 +77,14 @@ gpui::actions!(
 );
 
 pub fn init(cx: &mut App) {
+    // The filter's own up and down would win in the sheet's context alone.
+    let filter = Some("ShortcutSheet > TextInput");
     cx.bind_keys([
         KeyBinding::new("escape", menu::Cancel, Some(KEY_CONTEXT)),
-        KeyBinding::new("up", menu::SelectPrevious, Some(KEY_CONTEXT)),
-        KeyBinding::new("down", menu::SelectNext, Some(KEY_CONTEXT)),
-        KeyBinding::new("pageup", ScrollSheetPageUp, Some(KEY_CONTEXT)),
-        KeyBinding::new("pagedown", ScrollSheetPageDown, Some(KEY_CONTEXT)),
+        KeyBinding::new("up", menu::SelectPrevious, filter),
+        KeyBinding::new("down", menu::SelectNext, filter),
+        KeyBinding::new("pageup", ScrollSheetPageUp, filter),
+        KeyBinding::new("pagedown", ScrollSheetPageDown, filter),
     ]);
 }
 
@@ -528,7 +530,7 @@ impl Render for ShortcutSheet {
                             h_flex()
                                 .debug_selector(|| format!("shortcut-{}", shortcut.label))
                                 .px_2()
-                                .py_0p5()
+                                .py_1()
                                 .gap_4()
                                 .justify_between()
                                 .child(div().min_w_0().child(Label::new(shortcut.label)))
@@ -558,7 +560,7 @@ impl Render for ShortcutSheet {
                 h_flex()
                     .flex_none()
                     .px_3()
-                    .py_2p5()
+                    .py_2()
                     .gap_3()
                     .border_b_1()
                     .border_color(divider)

@@ -1,6 +1,7 @@
 //! One finger's pan, followed through GPUI's touch scroll events, and the invisible layers
 //! gesture owners listen through.
 
+use std::collections::VecDeque;
 use std::time::Duration;
 
 use web_time::Instant;
@@ -11,6 +12,8 @@ use gpui::{
 };
 
 const FLING_WINDOW: Duration = Duration::from_millis(80);
+/// A frame at 60 Hz.
+const FRAME: Duration = Duration::from_millis(16);
 
 /// One finger's pan, followed through GPUI's touch scroll events.
 pub struct TouchPan {
@@ -18,8 +21,8 @@ pub struct TouchPan {
     start: Point<Pixels>,
     travel: Point<Pixels>,
     axis: Option<Axis>,
-    last_step: Point<Pixels>,
-    last_step_at: Option<Instant>,
+    /// The last moves, and when each came.
+    steps: VecDeque<(Point<Pixels>, Instant)>,
 }
 
 impl Default for TouchPan {
@@ -29,15 +32,17 @@ impl Default for TouchPan {
             start: point(px(0.), px(0.)),
             travel: point(px(0.), px(0.)),
             axis: None,
-            last_step: point(px(0.), px(0.)),
-            last_step_at: None,
+            steps: VecDeque::new(),
         }
     }
 }
 
 pub enum PanStep {
     Moved,
-    Released { flung: Point<Pixels> },
+    /// The finger lifted, moving this many pixels a second.
+    Released {
+        flung: Point<Pixels>,
+    },
 }
 
 impl TouchPan {
@@ -53,6 +58,7 @@ impl TouchPan {
                 self.start = event.position;
                 self.travel = point(px(0.), px(0.));
                 self.axis = None;
+                self.steps.clear();
                 self.add_travel(delta);
                 self.note_step(delta);
                 Some(PanStep::Moved)
@@ -65,15 +71,9 @@ impl TouchPan {
             TouchPhase::Ended if self.down => {
                 self.add_travel(delta);
                 self.down = false;
-                let flung = if self
-                    .last_step_at
-                    .is_some_and(|at| at.elapsed() <= FLING_WINDOW)
-                {
-                    self.last_step
-                } else {
-                    point(px(0.), px(0.))
-                };
-                Some(PanStep::Released { flung })
+                Some(PanStep::Released {
+                    flung: self.speed(Instant::now()),
+                })
             }
             TouchPhase::Cancelled if self.down => {
                 self.down = false;
@@ -96,10 +96,30 @@ impl TouchPan {
         }
     }
 
-    /// The fling is the last move before the release, not the release's own small remaining delta.
+    /// The fling is the moves before the release, not the release's own small remaining delta.
     fn note_step(&mut self, delta: Point<Pixels>) {
-        self.last_step = delta;
-        self.last_step_at = Some(Instant::now());
+        let now = Instant::now();
+        self.steps.push_back((delta, now));
+        self.steps
+            .retain(|(_, at)| now.duration_since(*at) <= FLING_WINDOW);
+    }
+
+    /// How fast the finger last moved, in pixels a second: a phone sends a move for each frame
+    /// it draws, so one move's length says half as much at 120 Hz. Nothing for a finger that
+    /// stopped before it lifted.
+    fn speed(&self, now: Instant) -> Point<Pixels> {
+        let steps = || {
+            self.steps
+                .iter()
+                .filter(|(_, at)| now.duration_since(*at) <= FLING_WINDOW)
+        };
+        let (Some((_, first)), Some((_, last))) = (steps().next(), steps().next_back()) else {
+            return point(px(0.), px(0.));
+        };
+        // Each move is of the frame before it, and two can come at once.
+        let span = (last.duration_since(*first) + FRAME).max(FRAME);
+        let moved = steps().fold(point(px(0.), px(0.)), |moved, (delta, _)| moved + *delta);
+        moved.map(|distance| distance / span.as_secs_f32())
     }
 
     pub fn start(&self) -> Point<Pixels> {
@@ -190,7 +210,34 @@ mod tests {
             panic!("finger release reports its release");
         };
         assert_eq!(pan.travel().x, px(11.));
-        assert_eq!(flung.x, px(8.));
+        assert!(flung.x > px(0.), "{flung:?}");
+    }
+
+    /// The same flick is as fast on a phone that draws 120 frames a second as on one that
+    /// draws 60, and one that stopped before it lifted is none.
+    #[test]
+    fn a_flick_is_as_fast_at_any_frame_rate() {
+        let speed_at = |frames_a_second: u32, waits: Duration| {
+            let started = Instant::now();
+            let frame = Duration::from_secs(1) / frames_a_second;
+            let steps = (0..frames_a_second / 10)
+                .map(|at| {
+                    let distance = 600. / frames_a_second as f32;
+                    (point(px(distance), px(0.)), started + frame * at)
+                })
+                .collect::<VecDeque<_>>();
+            let lifted = steps.back().expect("moves").1 + waits;
+            let pan = TouchPan {
+                steps,
+                ..TouchPan::default()
+            };
+            f32::from(pan.speed(lifted).x)
+        };
+        for frames_a_second in [60, 120] {
+            let speed = speed_at(frames_a_second, Duration::from_millis(5));
+            assert!((500. ..700.).contains(&speed), "{speed}");
+        }
+        assert_eq!(speed_at(60, Duration::from_millis(200)), 0.);
     }
 
     #[test]

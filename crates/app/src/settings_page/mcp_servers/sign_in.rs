@@ -393,6 +393,7 @@ impl SettingsPage {
                     .log_err();
             }),
             check: None,
+            opens_by_itself: false,
         }));
         true
     }
@@ -585,7 +586,7 @@ impl SettingsPage {
                 cx,
             ));
             rows.push(render_row(
-                "Client Secret",
+                "Client secret",
                 "If the issuer gave one. It's handed to the sign-in only.",
                 field(&form.client_secret, window, cx),
                 cx,

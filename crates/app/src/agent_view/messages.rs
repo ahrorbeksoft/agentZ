@@ -263,7 +263,7 @@ impl AgentView {
                                                 .size(LabelSize::XSmall)
                                                 .color(Color::Muted)
                                         }))
-                                        .when(self.can_edit_message(index, cx), |row| {
+                                        .when_some(self.edit_label(index, cx), |row, label| {
                                             row.child(
                                                 div()
                                                     .debug_selector(move || {
@@ -275,7 +275,7 @@ impl AgentView {
                                                             IconName::Pencil,
                                                         )
                                                         .icon_size(IconSize::XSmall)
-                                                        .tooltip(Tooltip::text("Edit from Here"))
+                                                        .tooltip(Tooltip::text(label))
                                                         .on_click(cx.listener(
                                                             move |this, _, window, cx| {
                                                                 this.edit_message(index, window, cx)
@@ -421,11 +421,11 @@ impl AgentView {
             acp::CompactionStatus::Completed if compaction.idle => {
                 "Auto-compacted before cache expiry"
             }
-            acp::CompactionStatus::InProgress => "Compacting Context…",
-            acp::CompactionStatus::Completed => "Context Compacted",
-            acp::CompactionStatus::Failed => "Compaction Failed",
-            acp::CompactionStatus::Cancelled => "Compaction Canceled",
-            _ => "Context Compaction",
+            acp::CompactionStatus::InProgress => "Compacting context…",
+            acp::CompactionStatus::Completed => "Context compacted",
+            acp::CompactionStatus::Failed => "Compaction failed",
+            acp::CompactionStatus::Cancelled => "Compaction canceled",
+            _ => "Context compaction",
         };
         let header = h_flex()
             .gap_1()
@@ -630,31 +630,42 @@ impl AgentView {
 
     /// Puts a message in the composer, its mentions as chips.
     pub(super) fn restore_prompt(&mut self, prompt: &[PromptPart], cx: &mut Context<Self>) {
+        self.restore_parts(prompt, cx);
+    }
+
+    /// [`Self::restore_prompt`], with where each part starts in the composer.
+    pub(super) fn restore_parts(
+        &mut self,
+        prompt: &[PromptPart],
+        cx: &mut Context<Self>,
+    ) -> Vec<usize> {
         self.composer
             .update(cx, |composer, cx| composer.set_text("", cx));
         self.mentions.clear();
         self.uploads.clear();
         self.marked_chips.clear();
         let mut after_chip = false;
+        let mut starts = Vec::with_capacity(prompt.len());
         for part in prompt {
+            let start = self.composer.read(cx).text().len();
             if let PromptPart::Text(text) = part {
                 // A chip brings the space after it, which the text after it starts with.
-                let text = if after_chip {
-                    text.strip_prefix(' ').unwrap_or(text)
-                } else {
-                    text
-                };
+                let brought = after_chip.then(|| text.strip_prefix(' ')).flatten();
+                starts.push(start - usize::from(brought.is_some()));
+                let text = brought.unwrap_or(text);
                 self.composer
                     .update(cx, |composer, cx| composer.insert(text, cx));
                 after_chip = false;
                 continue;
             }
+            starts.push(start);
             let Some((label, icon, preview, mention)) = self.mention_chip(part, cx) else {
                 continue;
             };
             self.insert_mention(None, &label, icon, preview, mention, cx);
             after_chip = true;
         }
+        starts
     }
 
     /// A prompt part's chip, its label, icon and preview, and what it mentions. Text isn't one.

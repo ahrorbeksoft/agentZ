@@ -11,16 +11,15 @@ use agentz_protocol::setup::ASKING_TOOLS;
 use anyhow::Result;
 
 use super::Server;
-use crate::agent_settings::{read_json, write_json};
+use crate::agent_settings::write_json;
 
 fn path(data_dir: &Path) -> PathBuf {
     data_dir.join("always-allowed-tools.json")
 }
 
 /// The saved tools, those that still ask, in the catalog's order.
-pub(crate) fn load(data_dir: &Path) -> Result<Vec<String>> {
-    let saved = read_json::<Vec<String>>(&path(data_dir))?.unwrap_or_default();
-    Ok(only_asking(&saved))
+pub(crate) fn load(data_dir: &Path) -> Vec<String> {
+    only_asking(&projects::load_state::<Vec<String>>(&path(data_dir)).state)
 }
 
 fn only_asking(tools: &[String]) -> Vec<String> {
@@ -65,13 +64,13 @@ mod tests {
     #[test]
     fn the_saved_tools_load() -> Result<()> {
         let data_dir = tempfile::tempdir()?;
-        assert!(load(data_dir.path())?.is_empty());
+        assert!(load(data_dir.path()).is_empty());
         std::fs::write(
             path(data_dir.path()),
             r#"["agentz_workspace_remove", "agentz_thread_list", "agentz_agent_uninstall"]"#,
         )?;
         assert_eq!(
-            load(data_dir.path())?,
+            load(data_dir.path()),
             ["agentz_agent_uninstall", "agentz_workspace_remove"]
         );
         Ok(())

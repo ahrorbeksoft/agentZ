@@ -18,7 +18,6 @@ use std::path::PathBuf;
 use agentz_protocol::terminal::TerminalKey;
 use projects::Saver;
 use serde::{Deserialize, Serialize};
-use util::ResultExt as _;
 
 use crate::detect::Agent;
 use crate::workspace_shells::SavedTerminalKey;
@@ -69,10 +68,7 @@ pub(crate) struct AgentSessions {
 impl AgentSessions {
     /// Loads the sessions saved at `path`, and saves every change there.
     pub(crate) fn load(path: PathBuf) -> Self {
-        let saved = projects::read_state::<SavedSessions>(&path)
-            .log_err()
-            .flatten()
-            .unwrap_or_default();
+        let saved: SavedSessions = projects::load_state(&path).state;
         let mut this = Self {
             saver: Some(Saver::new(path, "agent-sessions-saver")),
             ..Self::default()

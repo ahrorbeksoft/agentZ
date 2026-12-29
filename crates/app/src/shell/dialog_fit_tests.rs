@@ -148,7 +148,8 @@ fn assert_narrow(shell_window: &mut ShellWindow, width: Pixels) {
     let sheet = shell_window.bounds("modal-sheet");
     assert_eq!(sheet.size.width, width);
     assert_eq!(sheet.bottom(), height);
-    for selector in ["user-account-cancel", "user-account-submit"] {
+    {
+        let selector = "user-account-submit";
         let button = shell_window.bounds(selector);
         fits(button, width, selector);
         assert!(
@@ -296,10 +297,10 @@ fn dialogs_keep_their_width_on_desktop(cx: &mut TestAppContext) {
     let rem_size = cx.update(|window, _| window.rem_size());
     let mut shell_window = ShellWindow { shell: &shell, cx };
 
-    // Sign In: rems(32.), in the window's middle as every dialog, not near its top as a picker.
+    // Sign In: 360 px, in the window's middle as every dialog, not near its top as a picker.
     shell_window.open_sign_in();
     let modal = shell_window.bounds("user-account-modal");
-    assert_eq!(modal.size.width, rems(32.).to_pixels(rem_size));
+    assert_eq!(modal.size.width, rems_from_px(360_f32).to_pixels(rem_size));
     let middle = modal.center();
     assert!(
         (middle.x - px(600.)).abs() <= px(1.) && (middle.y - px(400.)).abs() <= px(1.),
@@ -315,7 +316,7 @@ fn dialogs_keep_their_width_on_desktop(cx: &mut TestAppContext) {
     assert!(shell_window.cx.debug_bounds("sheet-header").is_none());
     shell_window.dismiss();
 
-    // New Thread: rems(36.).
+    // The pickers are one width, New Thread and the command palette here.
     shell_window.open_new_thread();
     let modal = shell_window.bounds("new-thread-modal");
     assert_eq!(modal.size.width, rems(36.).to_pixels(rem_size));

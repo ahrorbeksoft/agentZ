@@ -291,6 +291,12 @@ pub enum Request {
         thread_id: ThreadId,
         scope: DiffScope,
     },
+    /// How many files and lines [`Request::ThreadDiff`] would show, without them:
+    /// [`Response::ThreadChanges`].
+    ThreadChanges {
+        thread_id: ThreadId,
+        scope: DiffScope,
+    },
     /// What the thread changed in a file on its machine, for the lines marked where the file is
     /// shown: [`Response::FileChanges`].
     FileChanges {
@@ -399,6 +405,13 @@ pub enum Request {
         /// Its bytes, in base64.
         data: String,
     },
+    /// Keeps another thread's image for this one's messages too, both on this machine, without
+    /// the image going to the client and back: [`Response::Attachment`].
+    CopyAttachment {
+        thread_id: ThreadId,
+        from: ThreadId,
+        id: AttachmentId,
+    },
     /// An image the thread's messages link to, or a thumbnail of it that fits a hover
     /// preview: [`Response::AttachmentData`].
     Attachment {
@@ -425,6 +438,9 @@ pub enum Request {
     /// The files and folders of the folder a thread works in, for its composer's @-mentions, or
     /// of any folder, for a file explorer: [`Response::Files`].
     ListFiles(FilesOf),
+    /// Which of these files are there, by their absolute paths, for those a message names in
+    /// backticks: [`Response::ExistingFiles`].
+    ExistingFiles(Vec<PathBuf>),
     /// What git says changed in that folder, for its file explorer: [`Response::FileStatuses`],
     /// none outside git.
     FileStatuses(FilesOf),
@@ -545,6 +561,9 @@ pub enum Request {
     StopLocalServer {
         pid: u32,
     },
+    /// The user was told of the snapshot's [`crate::SessionSnapshot::unreadable_files`], which
+    /// no other client then tells of again.
+    UnreadableFilesSeen,
     /// Removes one of the agent's notices. The agent hears nothing, as in Zed.
     DismissNotice {
         connection: ConnectionId,

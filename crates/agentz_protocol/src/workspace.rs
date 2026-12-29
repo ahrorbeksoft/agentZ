@@ -197,6 +197,12 @@ impl WorkspaceSetup {
         self.error.as_deref() == Some(Self::STOPPED)
     }
 
+    pub fn runs_command(&self) -> bool {
+        self.steps.iter().any(|step| {
+            step.state == SetupStepState::Running && matches!(step.kind, SetupStepKind::Command(_))
+        })
+    }
+
     /// Whether its workspace is being checked out or copied, or a setup command runs in it.
     pub fn is_copying(&self) -> bool {
         self.steps.iter().any(|step| {
@@ -274,10 +280,7 @@ impl WorkspaceSetup {
     /// which undoes the copy as its failure does.
     pub fn stop(&mut self) {
         self.error = Some(Self::STOPPED.to_string());
-        let runs_command = self.steps.iter().any(|step| {
-            step.state == SetupStepState::Running && matches!(step.kind, SetupStepKind::Command(_))
-        });
-        if runs_command {
+        if self.runs_command() {
             self.undo_copy();
         }
         for step in &mut self.steps {

@@ -45,16 +45,14 @@ impl AgentView {
         cx.notify();
     }
 
-    /// Whether the login dialog or an image is over the whole window.
+    /// Whether an image is over the whole window.
     pub(crate) fn has_overlay(&self) -> bool {
-        self.login_dialog.is_some() || self.image_viewer.is_some()
+        self.image_viewer.is_some()
     }
 
-    /// Closes the one on top, as Escape does: marks being drawn on an image go first.
+    /// Closes it, as Escape does: marks being drawn on an image go first.
     pub(crate) fn close_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some((dialog, _)) = &self.login_dialog {
-            dialog.update(cx, |_, cx| cx.emit(gpui::DismissEvent));
-        } else if let Some((viewer, _)) = &self.image_viewer {
+        if let Some((viewer, _)) = &self.image_viewer {
             viewer.update(cx, |viewer, cx| viewer.close(&menu::Cancel, window, cx));
         }
     }

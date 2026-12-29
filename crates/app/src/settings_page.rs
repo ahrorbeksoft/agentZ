@@ -30,6 +30,7 @@ mod general;
 mod header;
 mod instructions;
 mod keep_running;
+mod kept_forms;
 mod machine_routes;
 mod machines_page;
 mod mcp_servers;
@@ -70,7 +71,7 @@ use ui::{ScrollableHandle as _, WithScrollbar as _, prelude::*};
 use crate::app_settings::{AppSettingsStore, MachineProfile};
 use crate::confirm_dialog::ConfirmRequest;
 use crate::edge_swipe::EdgeSwipe;
-use crate::form_fields::{FocusNextField, FocusPreviousField};
+use crate::form_fields::keyboard_scope;
 use crate::machines::{MachineId, Machines, ProjectKey, ThreadKey};
 use crate::project_icon_picker::{ProjectIconPicker, ProjectImagePicker};
 use crate::project_store::ProjectStore;
@@ -91,18 +92,32 @@ pub(crate) use agents_list::counts_as_installed;
 use custom_agent::CustomAgentForm;
 use header::PageHeader;
 pub(crate) use header::{render_crumb_separator, render_first_crumb, render_header_bar};
+#[cfg(not(target_family = "wasm"))]
+pub(crate) use keep_running::{TURN_OFF_LABEL, TURN_OFF_MESSAGE, TURN_OFF_TITLE};
 pub(crate) use machines_page::handoff_failed_message;
 use project_page::next_copy;
-pub(crate) use restart_updates::{RestartStops, restart_update_message, stops_phrase};
+#[cfg(test)]
+pub(crate) use restart_updates::BACK_TIMEOUT;
+#[cfg(not(target_family = "wasm"))]
+pub(crate) use restart_updates::restart_stops_message;
+pub(crate) use restart_updates::{
+    RestartStops, restart_update_message, stops_phrase, wait_until_back,
+};
 use rows::{
     ContentRow, content_list_items, on_page, render_row, render_row_with_note, render_rows,
     render_section, render_section_with_actions, render_section_with_note,
 };
 pub(crate) use rows::{render_row_description, render_row_title, render_section_title};
+pub(crate) use skills::AddFromGitHubDialog;
+#[cfg(test)]
 pub(crate) use skills::ImportSkillsDialog;
 pub(crate) use user_account::sync_status_short;
 
 const KEY_CONTEXT: &str = "SettingsPage";
+/// The sections list with its search, where the arrows go through the pages.
+const NAV_KEY_CONTEXT: &str = "SettingsNav";
+/// A form's page, where Enter in a field saves it.
+const FORM_KEY_CONTEXT: &str = "SettingsForm";
 const ACCOUNT_RENAME_KEY_CONTEXT: &str = "AccountRename";
 const ACCOUNT_DIALOG_KEY_CONTEXT: &str = "AccountDialog";
 /// An account card's avatar, which its limits line up after.
@@ -119,15 +134,16 @@ const NAV_WIDTH: Pixels = px(226.);
 /// The sheet's corners, which the page rounds itself: an element's content isn't clipped to
 /// its rounded corners.
 pub const SETTINGS_CORNER_RADIUS: Pixels = px(12.);
+/// How far past the view a page's rows are drawn for Tab, more than any row without a control.
+const KEYBOARD_OVERDRAW: Pixels = px(600.);
 /// The space above each of a page's sections.
 const SECTION_SPACING: Rems = rems(1.5);
 /// The space between an agent's account cards.
 const ACCOUNT_SPACING: Rems = rems(0.625);
 /// An account's avatar on its line, with several accounts.
 const LINE_AVATAR_SIZE: Pixels = px(26.);
-/// An account's card in its dialog, and Add Account's dialog.
+/// An account's card in its dialog.
 const ACCOUNT_DIALOG_WIDTH: Pixels = px(600.);
-pub(crate) const ADD_ACCOUNT_DIALOG_WIDTH: Pixels = px(480.);
 /// An agent can keep hundreds of sessions in a project, so the Threads tab shows them a page at
 /// a time, as the sidebar shows archived threads.
 const SESSIONS_INITIAL_COUNT: usize = 10;
@@ -150,9 +166,14 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("enter", menu::Confirm, Some(ACCOUNT_RENAME_KEY_CONTEXT)),
         KeyBinding::new("escape", menu::Cancel, Some(ACCOUNT_RENAME_KEY_CONTEXT)),
         KeyBinding::new("escape", menu::Cancel, Some(ACCOUNT_DIALOG_KEY_CONTEXT)),
+        KeyBinding::new("pageup", menu::SelectFirst, Some(KEY_CONTEXT)),
+        KeyBinding::new("pagedown", menu::SelectLast, Some(KEY_CONTEXT)),
+        KeyBinding::new("up", menu::SelectPrevious, Some(NAV_KEY_CONTEXT)),
+        KeyBinding::new("down", menu::SelectNext, Some(NAV_KEY_CONTEXT)),
+        KeyBinding::new("enter", menu::Confirm, Some(NAV_KEY_CONTEXT)),
+        KeyBinding::new("enter", menu::Confirm, Some("SettingsForm > TextInput")),
         KeyBinding::new("enter", text_input::Newline, Some("SkillBody > TextInput")),
     ]);
-    crate::form_fields::bind_keys(KEY_CONTEXT, cx);
 }
 
 pub enum SettingsPageEvent {
@@ -304,6 +325,10 @@ pub struct SettingsPage {
     permissions: permissions::PermissionsState,
     activity: activity::ActivityPage,
     nav_scroll: ScrollHandle,
+    /// The sections list's, one stop of Tab: the arrows go through the pages.
+    nav_focus: FocusHandle,
+    /// The open page's beside it.
+    content_focus: FocusHandle,
     /// The open section's rows, a list as Zed's settings pages are: laying out a page whole
     /// made each frame of a scroll slow (taffy measures every row again at each level of
     /// nesting), so a frame lays out the rows in view, each on its own.
@@ -399,6 +424,8 @@ impl SettingsPage {
             // Keystrokes still inside their debounce are never lost with the page.
             this.flush_instructions(cx);
             this.flush_env(cx);
+            this.leave_forms(cx);
+            this.leave_agents_page(AgentsPage::Installed, cx);
         }));
         subscriptions.push(cx.on_app_quit(|this: &mut Self, cx| {
             this.flush_env(cx);
@@ -497,6 +524,8 @@ impl SettingsPage {
             permissions: permissions::PermissionsState::default(),
             activity: activity::ActivityPage::default(),
             nav_scroll: ScrollHandle::new(),
+            nav_focus: cx.focus_handle().tab_stop(true),
+            content_focus: cx.focus_handle(),
             _project_skills_load: None,
             content_list: ListState::new(0, ListAlignment::Top, px(0.)).measure_all(),
             content_scroll_top: ListOffset::default(),
@@ -625,9 +654,8 @@ impl SettingsPage {
         if !matches!(self.agents_page, AgentsPage::Installed) {
             self.show_agents_page(AgentsPage::Installed, window, cx);
         }
-        self.skills_page = skills::SkillsPage::List;
+        self.leave_forms(cx);
         self.skill_error = None;
-        self.mcp_servers_page = mcp_servers::McpServersPage::List;
         self.mcp_server_error = None;
         self.storage_page.error = None;
         self.sharing_page.error = None;
@@ -804,6 +832,14 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let items = content_list_items(rows);
+        // Tab goes to the next control only once it's drawn, so with the keyboard the rows just
+        // past the view are too.
+        self.content_list
+            .set_overdraw(if window.last_input_was_keyboard() {
+                KEYBOARD_OVERDRAW
+            } else {
+                px(0.)
+            });
         let count = items.len();
         let listed = self.content_list.item_count();
         if count != listed {
@@ -856,26 +892,25 @@ impl SettingsPage {
 }
 
 impl SettingsPage {
-    /// Tab and Shift-Tab go round the open form's fields, as in Zed's forms. Elsewhere, as in
-    /// the search, they do nothing.
-    fn focus_next_field(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let fields: Vec<&Entity<TextInput>> = match (self.section, &self.agents_page) {
-            (Section::Agents, AgentsPage::CustomAgent(form)) => form.fields(),
-            (Section::McpServers, _) => match &self.mcp_servers_page {
-                mcp_servers::McpServersPage::Form(form) => form.fields(),
-                mcp_servers::McpServersPage::List => Vec::new(),
-            },
-            (Section::Skills, _) => match &self.skills_page {
-                skills::SkillsPage::Create(form) => form.fields().to_vec(),
-                skills::SkillsPage::List => Vec::new(),
-            },
-            _ => Vec::new(),
-        };
-        let fields: Vec<FocusHandle> = fields
-            .into_iter()
-            .map(|input| input.focus_handle(cx))
-            .collect();
-        crate::form_fields::focus_next_field(&fields, forward, window, cx);
+    /// Escape: back from a form to what it was opened from, then out of a search, then out of
+    /// Settings.
+    fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.shows_form() {
+            self.leave_form(window, cx);
+        } else if !self.search_input.read(cx).text().is_empty() {
+            self.search_input
+                .update(cx, |input, cx| input.set_text("", cx));
+        } else {
+            cx.emit(SettingsPageEvent::Close);
+        }
+    }
+
+    /// Page Up and Page Down, a little less than what's in view, so a row carries over.
+    fn scroll_page(&mut self, down: bool, cx: &mut Context<Self>) {
+        let distance = self.content_list.viewport_bounds().size.height * 0.9;
+        self.content_list
+            .scroll_by(if down { distance } else { -distance });
+        cx.notify();
     }
 }
 
@@ -902,13 +937,11 @@ impl Render for SettingsPage {
         let page = h_flex()
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus_handle)
-            .on_action(cx.listener(|_, _: &CloseSettings, _, cx| cx.emit(SettingsPageEvent::Close)))
-            .on_action(cx.listener(|this, _: &FocusNextField, window, cx| {
-                this.focus_next_field(true, window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &FocusPreviousField, window, cx| {
-                this.focus_next_field(false, window, cx)
-            }))
+            .on_action(cx.listener(|this, _: &CloseSettings, window, cx| this.escape(window, cx)))
+            .on_action(
+                cx.listener(|this, _: &menu::SelectFirst, _, cx| this.scroll_page(false, cx)),
+            )
+            .on_action(cx.listener(|this, _: &menu::SelectLast, _, cx| this.scroll_page(true, cx)))
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
                 this.capture_dictation_key(event, cx)
             }))
@@ -920,7 +953,7 @@ impl Render for SettingsPage {
                     .border_color(colors.border)
             })
             .bg(colors.editor_background);
-        if crate::responsive::has_phone_chrome(window) {
+        let page = if crate::responsive::has_phone_chrome(window) {
             page.child(if self.mobile_detail_open {
                 self.render_phone_detail_page(header, content, window, cx)
             } else {
@@ -933,6 +966,11 @@ impl Render for SettingsPage {
             .when(!is_phone || self.mobile_detail_open, |el| {
                 el.child(
                     v_flex()
+                        .track_focus(&self.content_focus)
+                        .when(self.shows_form(), |el| el.key_context(FORM_KEY_CONTEXT))
+                        .on_action(cx.listener(|this, _: &menu::Confirm, window, cx| {
+                            this.save_form(window, cx)
+                        }))
                         .flex_1()
                         .min_w_0()
                         .h_full()
@@ -940,7 +978,8 @@ impl Render for SettingsPage {
                         .child(content),
                 )
             })
-        }
+        };
+        keyboard_scope(div().size_full().child(page), cx)
     }
 }
 

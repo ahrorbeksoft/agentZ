@@ -194,10 +194,7 @@ impl Recording {
                 }
             }
             #[cfg(not(target_os = "macos"))]
-            NativeInput::Microphone(input) => match command {
-                Command::Stop => input.stop(),
-                Command::Cancel => input.cancel(),
-            },
+            NativeInput::Microphone(input) => input.send(command),
         }
         #[cfg(target_family = "wasm")]
         {
@@ -210,8 +207,11 @@ impl Recording {
     }
 }
 
+/// What a recorder is told.
 enum Command {
+    /// Off once what it heard is sent.
     Stop,
+    /// Off at once.
     Cancel,
 }
 
@@ -226,9 +226,9 @@ pub fn record(
     {
         let input = match self::helper_path(cx) {
             Some(helper) => {
-                let options = helper::ListenOptions { microphone };
+                let arguments = helper::listen_arguments(microphone.as_deref());
                 let executor = cx.background_executor().clone();
-                NativeInput::Helper(helper::record(&helper, &options, events, executor)?)
+                NativeInput::Helper(helper::record(&helper, &arguments, events, executor)?)
             }
             #[cfg(target_os = "macos")]
             None => anyhow::bail!("no dictation helper"),
@@ -410,17 +410,19 @@ fn set_support(support: Support, cx: &mut App) {
 /// Notes what a probe of the recorder found again, keeping whether it's there.
 #[cfg(not(target_family = "wasm"))]
 pub(crate) fn probed(inventory: Inventory, cx: &mut App) {
-    let global = match cx.try_global::<DictationSupport>() {
-        Some(global) => global.with_inventory(inventory),
-        None => DictationSupport {
-            support: Support::Available,
-            #[cfg(not(target_family = "wasm"))]
-            helper: None,
-            inventory,
-        },
+    let Some(global) = cx.try_global::<DictationSupport>() else {
+        return;
     };
-    cx.set_global(global);
+    cx.set_global(global.with_inventory(inventory));
     cx.refresh_windows();
+}
+
+/// agentZ's window came to the front: back from the system's or the browser's settings, a
+/// microphone that was refused may be allowed.
+pub(crate) fn window_activated(cx: &mut App) {
+    if microphone_permission(cx).is_blocked() {
+        probe_again(cx);
+    }
 }
 
 /// Looks for the microphones and their permission again, as Settings › Dictation does when

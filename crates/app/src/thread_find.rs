@@ -8,7 +8,7 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
 
-use collections::HashSet;
+use collections::{HashMap, HashSet};
 use gpui::{Entity, Pixels, SharedString, Subscription, Task, WeakEntity, px};
 use markdown::Markdown;
 use regex::{Regex, RegexBuilder};
@@ -29,7 +29,7 @@ pub(crate) struct FindOptions {
 }
 
 /// Where a match is.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum FindTarget {
     /// A message's or a proposed plan's markdown, by its entry and part.
     Markdown((usize, usize)),
@@ -69,6 +69,9 @@ pub(crate) struct ThreadFind {
     pub options: FindOptions,
     /// In the order they show, from the top.
     pub matches: Vec<FindMatch>,
+    /// Where each target's are in `matches`, side by side as they're found: a row asks for its
+    /// own every time it's drawn, of what can be a hundred thousand.
+    places: HashMap<FindTarget, Range<usize>>,
     /// The current match, into `matches`.
     pub active: Option<usize>,
     /// The message Go To opened the thread at: its match becomes the current one once the
@@ -97,6 +100,7 @@ impl ThreadFind {
             input,
             options: FindOptions::default(),
             matches: Vec::new(),
+            places: HashMap::default(),
             active: None,
             land_on: None,
             error: None,
@@ -152,13 +156,28 @@ impl ThreadFind {
         self.matches.get(self.active?)
     }
 
+    pub fn set_matches(&mut self, matches: Vec<FindMatch>) {
+        self.places.clear();
+        for (index, found) in matches.iter().enumerate() {
+            let place = self
+                .places
+                .entry(found.target.clone())
+                .or_insert(index..index);
+            debug_assert_eq!(place.end, index, "a target's matches are side by side");
+            if place.end == index {
+                place.end += 1;
+            }
+        }
+        self.matches = matches;
+    }
+
     /// The matches in `target`, each with whether it's the current one.
     pub fn found_in(&self, target: &FindTarget) -> Vec<(Range<usize>, bool)> {
-        self.matches
+        let place = self.places.get(target).cloned().unwrap_or_default();
+        self.matches[place.clone()]
             .iter()
-            .enumerate()
-            .filter(|(_, found)| &found.target == target)
-            .map(|(index, found)| (found.range.clone(), Some(index) == self.active))
+            .zip(place)
+            .map(|(found, index)| (found.range.clone(), Some(index) == self.active))
             .collect()
     }
 }

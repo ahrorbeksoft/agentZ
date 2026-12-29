@@ -2,13 +2,14 @@
 //! same ones.
 
 use std::collections::BTreeMap;
-use std::io::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use agentz_protocol::agents::{AgentId, AgentSettings};
-use anyhow::{Context as _, Result};
-use serde::Deserialize;
+use projects::load_state;
 use util::ResultExt as _;
+
+/// The names most of the server's settings files are read and written by.
+pub(crate) use projects::{read_state as read_json, write_state as write_json};
 
 pub struct AgentSettingsStore {
     settings: BTreeMap<AgentId, AgentSettings>,
@@ -17,40 +18,16 @@ pub struct AgentSettingsStore {
     revision: u64,
 }
 
-/// Where the app kept agent settings before the server did.
-#[derive(Deserialize)]
-struct LegacyAppSettings {
-    #[serde(default)]
-    agents: BTreeMap<AgentId, AgentSettings>,
-}
-
 impl AgentSettingsStore {
-    /// Loads the settings, or takes them from the app's old settings file the first time.
-    pub fn load(path: Option<PathBuf>, legacy_app_settings: Option<&Path>) -> Self {
-        let mut store = Self {
-            settings: BTreeMap::new(),
+    pub fn load(path: Option<PathBuf>) -> Self {
+        Self {
+            settings: path
+                .as_deref()
+                .map(|path| load_state(path).state)
+                .unwrap_or_default(),
             path,
             revision: 0,
-        };
-        let Some(path) = store.path.clone() else {
-            return store;
-        };
-        if let Some(settings) = read_json::<BTreeMap<AgentId, AgentSettings>>(&path).log_err() {
-            match settings {
-                Some(settings) => store.settings = settings,
-                None => {
-                    let legacy = legacy_app_settings
-                        .and_then(|path| read_json::<LegacyAppSettings>(path).log_err().flatten());
-                    if let Some(legacy) = legacy
-                        && !legacy.agents.is_empty()
-                    {
-                        store.settings = legacy.agents;
-                        store.save();
-                    }
-                }
-            }
         }
-        store
     }
 
     pub fn all(&self) -> &BTreeMap<AgentId, AgentSettings> {
@@ -84,65 +61,25 @@ impl AgentSettingsStore {
     }
 }
 
-pub(crate) fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>> {
-    let bytes = match std::fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
-    };
-    let value =
-        serde_json::from_slice(&bytes).with_context(|| format!("parsing {}", path.display()))?;
-    Ok(Some(value))
-}
-
-pub(crate) fn write_json(path: &Path, value: &impl serde::Serialize) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .with_context(|| format!("creating {}", parent.display()))?;
-    }
-    let json = serde_json::to_vec_pretty(value)?;
-    // Renamed into place, so a reader never sees it half written.
-    projects::write_durably(path, &path.with_extension("json.tmp"), |file| {
-        file.write_all(&json)
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn takes_settings_from_the_app_once() {
+    fn settings_are_kept_and_counted_when_they_change() {
         let dir = tempfile::tempdir().expect("temp dir");
         let path = dir.path().join("agents").join("settings.json");
-        let legacy = dir.path().join("settings.json");
-        std::fs::write(
-            &legacy,
-            r#"{"theme_mode":"dark","agents":{"claude":{"env":{"A":"1"}}}}"#,
-        )
-        .expect("write");
-
-        let store = AgentSettingsStore::load(Some(path.clone()), Some(&legacy));
         let claude = AgentId::new("claude");
-        assert_eq!(
-            store.get(&claude).env.get("A").map(String::as_str),
-            Some("1")
-        );
-        assert!(path.exists());
+        let log_in = |settings: &mut AgentSettings| settings.login_method = Some("oauth".into());
 
-        let mut store = AgentSettingsStore::load(Some(path.clone()), None);
-        assert_eq!(store.get(&claude).env.len(), 1);
+        let mut store = AgentSettingsStore::load(Some(path.clone()));
         let revision = store.revision();
-        store.update(&claude, |settings| {
-            settings.login_method = Some("oauth".into())
-        });
+        store.update(&claude, log_in);
         assert_eq!(store.revision(), revision + 1);
-        store.update(&claude, |settings| {
-            settings.login_method = Some("oauth".into())
-        });
-        assert_eq!(store.revision(), revision + 1);
+        store.update(&claude, log_in);
+        assert_eq!(store.revision(), revision + 1, "nothing changed");
 
-        let store = AgentSettingsStore::load(Some(path), Some(&legacy));
+        let store = AgentSettingsStore::load(Some(path));
         assert_eq!(store.get(&claude).login_method.as_deref(), Some("oauth"));
     }
 }

@@ -118,6 +118,24 @@ impl AgentView {
             .then(|| rest.trim().to_string())
     }
 
+    /// No subchat was made for `/btw`'s question: it's back in the composer to send again,
+    /// unless something else was typed there since, when the error names it.
+    pub(super) fn btw_failed(
+        &mut self,
+        question: &str,
+        reason: &gpui::SharedString,
+        cx: &mut Context<Self>,
+    ) {
+        if self.composer.read(cx).plain_text().trim().is_empty() {
+            let text = format!("/{BTW_COMMAND} {question}");
+            self.composer
+                .update(cx, |composer, cx| composer.set_text(text, cx));
+            self.attachment_failed(reason.to_string(), cx);
+        } else {
+            self.attachment_failed(format!("{reason}\n\nThe question: {question}"), cx);
+        }
+    }
+
     pub(super) fn select_next_command(
         &mut self,
         _: &menu::SelectNext,
@@ -160,18 +178,24 @@ impl AgentView {
         cx.notify();
     }
 
-    /// Whether [`Self::accept_slash_command`] has something to take: a mention, a command or
-    /// the suggested prompt.
+    /// Whether [`Self::accept_slash_command`] has something to take: a mention, a command, the
+    /// suggested prompt or the login's card.
     pub(super) fn has_something_to_accept(&self, cx: &App) -> bool {
         (self.mention_query.is_some() && !self.mention_matches.is_empty())
             || !self.matching_commands(cx).is_empty()
             || self.offered_prompt_suggestion(cx).is_some()
+            || self.shows_login_card(cx)
+    }
+
+    /// Whether the login's card is in the thread's middle, where Tab goes.
+    fn shows_login_card(&self, cx: &App) -> bool {
+        self.needs_login(cx) && self.thread.read(cx).entries().is_empty()
     }
 
     pub(super) fn accept_slash_command(
         &mut self,
         _: &AcceptSlashCommand,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.mention_query.is_some() && !self.mention_matches.is_empty() {
@@ -188,6 +212,10 @@ impl AgentView {
                 self.accept_command(&name, cx);
             }
             None if self.accept_prompt_suggestion(cx) => {}
+            None if self.shows_login_card(cx) => {
+                window.focus(&self.login_focus, cx);
+                window.focus_next_in_scope(true, cx);
+            }
             None => cx.propagate(),
         }
     }
@@ -285,11 +313,15 @@ impl AgentView {
         // `/btw` asks in a subchat beside the thread, which keeps working
         // (`design/thread-panel-2`, topic 6 A): the subchat opens with the question sent.
         if let Some(question) = self.btw_question(&text, cx) {
-            self.composer
-                .update(cx, |composer, cx| composer.set_text("", cx));
-            if let Some(inspector) = &self.inspector {
-                let prompt = (!question.is_empty()).then_some(question);
-                inspector.update(cx, |inspector, cx| inspector.new_subchat(prompt, cx));
+            let prompt = (!question.is_empty()).then_some(question);
+            let is_asked = self.inspector.as_ref().is_some_and(|inspector| {
+                inspector.update(cx, |inspector, cx| inspector.new_subchat(prompt, cx))
+            });
+            // Another subchat is still being made: the question waits here.
+            if is_asked {
+                self.attachment_error = None;
+                self.composer
+                    .update(cx, |composer, cx| composer.set_text("", cx));
             }
             return;
         }

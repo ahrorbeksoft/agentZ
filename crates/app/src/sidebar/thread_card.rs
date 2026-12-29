@@ -18,7 +18,7 @@ use super::parts::{
 use super::switching::render_jump_hint;
 use super::{CARD_HEIGHT, Sidebar, SidebarEvent, thread_element_id};
 use crate::machines::{MachineId, Scope, ThreadKey, project_at};
-use crate::markdown_text::markdown_text;
+use crate::markdown_text::first_line;
 use crate::project_info::render_project_icon;
 use crate::project_store::{ProjectStore, ThreadStatus};
 
@@ -164,15 +164,7 @@ impl Sidebar {
             .map(|time| format_relative_time(time, crate::clock::now()));
         let group_name =
             SharedString::from(format!("thread-card-{}-{}", machine.slug(), thread.id.0));
-        let title = SharedString::from(thread.title.clone());
-        // A terminal thread is a card while an agent CLI runs in it, named after the agent
-        // unless the user renamed it.
-        let display_title = store
-            .read(cx)
-            .terminal_agent(thread.id)
-            .filter(|_| !thread.has_custom_title)
-            .map(SharedString::from)
-            .unwrap_or_else(|| title.clone());
+        let display_title = shown_title(store.read(cx), &thread);
         let subthreads = subthread_states(store.read(cx), thread.id);
         let live_subthreads = subthreads.iter().filter(|state| state.is_live()).count();
         let started_by = thread
@@ -629,11 +621,7 @@ impl Sidebar {
         let is_offline = machines.shows_offline(machine, cx);
         // As on the cards, with one project selected the project's line goes.
         let shows_all_projects = machines.scope(cx) == Scope::All;
-        let preview = markdown_text(thread.unsent_text.as_deref().unwrap_or_default().trim())
-            .lines()
-            .next()
-            .unwrap_or_default()
-            .to_string();
+        let preview = shown_title(store.read(cx), &thread);
         let selected_background = cx.theme().colors().ghost_element_selected;
         let hover_background = cx.theme().colors().ghost_element_hover;
         let is_menu_open = self.is_row_menu_open(thread_id);
@@ -728,8 +716,27 @@ impl Sidebar {
     }
 }
 
+/// What a thread's row calls it: a new thread not sent yet by the first line typed, and a
+/// terminal by the agent CLI running in it unless the user renamed it. Everything else by its
+/// title.
+pub(super) fn shown_title(store: &ProjectStore, thread: &Thread) -> SharedString {
+    thread
+        .unsent_text
+        .as_deref()
+        .filter(|_| thread.is_draft)
+        .and_then(first_line)
+        .or_else(|| {
+            store
+                .terminal_agent(thread.id)
+                .filter(|_| !thread.has_custom_title)
+                .map(|agent| agent.to_string())
+        })
+        .unwrap_or_else(|| thread.title.clone())
+        .into()
+}
+
 /// The gray "Draft" badge on unsent work, picked in `design/draft-cards/` over t3code's
-/// yellow pen, which read like Pending Approval.
+/// yellow pen, which read like Pending approval.
 fn render_draft_badge(cx: &App) -> Div {
     h_flex()
         .flex_none()
