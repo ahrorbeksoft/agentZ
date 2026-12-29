@@ -58,12 +58,19 @@ pub(super) fn run(shared: &Arc<Shared>, epoch: u64, route: Route) {
         // in all the candidates.
         Ok(Some(words)) if words.text().trim().is_empty() => match shared.router.widened(&route) {
             Some(wider) => {
+                let wider_epoch = {
+                    let mut state = shared.state.lock();
+                    if !state.has_last_word(epoch) {
+                        return;
+                    }
+                    state.request(&wider)
+                };
                 log::info!(
                     "dictation heard no words in {}: again in {:?}",
                     codes.join(","),
                     wider.languages
                 );
-                super::run_route(shared, wider);
+                super::run_session(shared, wider_epoch, wider);
             }
             None => done(shared, epoch, &route, &words),
         },
@@ -73,7 +80,7 @@ pub(super) fn run(shared: &Arc<Shared>, epoch: u64, route: Route) {
     }
 }
 
-/// The capture, live; `None` once another session took over or the dictation was cancelled.
+/// The capture, live; `None` once another session took over or the dictation ended.
 fn run_live(
     shared: &Shared,
     epoch: u64,
@@ -94,10 +101,11 @@ fn run_live(
     loop {
         let finishing = {
             let state = shared.state.lock();
-            if state.cancelled || state.running != epoch {
+            if state.cancelled || state.done || state.running != epoch {
                 return None;
             }
-            state.finish_requested
+            // While a newer session loads its model, that one gives the final words.
+            state.finish_requested && state.has_last_word(epoch)
         };
         let piece = {
             let mut audio = shared.audio.lock();
@@ -189,7 +197,7 @@ fn publish(shared: &Shared, epoch: u64, route: &Route, words: &Words) {
 
 fn done(shared: &Shared, epoch: u64, route: &Route, words: &Words) {
     let mut state = shared.state.lock();
-    if state.cancelled || state.done || state.running != epoch {
+    if !state.has_last_word(epoch) {
         return;
     }
     state.done = true;
@@ -208,7 +216,68 @@ fn done(shared: &Shared, epoch: u64, route: &Route, words: &Words) {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::mpsc;
+
+    use anyhow::Context as _;
+    use parking_lot::{Condvar, Mutex};
+
+    use super::super::{Engine, LidPhase, State};
     use super::*;
+    use crate::lid::Detector;
+    use crate::route::Router;
+    use crate::store::ModelStore;
+
+    /// tinylid moved the dictation just before the stop: the session it left must not end it
+    /// with its own words while the new one's model loads.
+    #[test]
+    fn a_session_left_for_another_does_not_end_the_dictation() -> anyhow::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let pack = crate::packs::pack("uz").context("the pack")?;
+        let router = Router::new(vec![pack], &["uz".to_string()]);
+        let route = router.route().context("a route")?;
+        let (sender, updates) = mpsc::channel();
+        let sender = Mutex::new(sender);
+        let shared = Shared {
+            engine: Engine::new(ModelStore::new(folder.path().to_path_buf())),
+            router,
+            options: crate::Options::default(),
+            audio: Mutex::default(),
+            audio_changed: Condvar::new(),
+            state: Mutex::new(State {
+                route: route.clone(),
+                requested: 2,
+                running: 1,
+                finish_requested: true,
+                stop_requested: true,
+                cancelled: false,
+                done: false,
+                language: String::new(),
+                lid_phase: LidPhase::Ready,
+                lid: Detector::default(),
+            }),
+            wake_lid: Condvar::new(),
+            on_update: Box::new(move |update| {
+                sender.lock().send(update).ok();
+            }),
+        };
+        let words = |text: &str| {
+            let mut words = Words::default();
+            words.committed = text.to_string();
+            words
+        };
+        done(&shared, 1, &route, &words("left"));
+        assert!(updates.try_recv().is_err());
+        shared.state.lock().running = 2;
+        done(&shared, 2, &route, &words("moved to"));
+        assert_eq!(
+            updates.try_recv()?,
+            Update::Done {
+                text: "moved to".to_string(),
+                language: "uz".to_string(),
+            }
+        );
+        Ok(())
+    }
 
     #[test]
     fn picks_the_files_code_for_each_language() {

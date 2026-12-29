@@ -1,12 +1,35 @@
 //! What hovering a chip shows: its text, or its image fitted to a size.
 
 use gpui::{
-    Anchor, AnyElement, App, Context, ImageSource, Img, Pixels, Size, Window, anchored, deferred,
-    div, img, point, prelude::*, px, size,
+    Anchor, AnyElement, App, Context, ImageSource, Img, Pixels, SharedString, Size, Window,
+    anchored, deferred, div, img, point, prelude::*, px, size,
 };
 use theme::ActiveTheme as _;
 
 use crate::{CHIP_IMAGE_PREVIEW_SIZE, ChipPreview, TextInput};
+
+const TEXT_PREVIEW_MAX_WIDTH: Pixels = px(480.);
+const TEXT_PREVIEW_LINES: usize = 12;
+/// More than fills the preview's lines.
+const TEXT_PREVIEW_MAX_CHARS: usize = 2000;
+
+/// The start of a chip's text, one line more than its preview shows, which then ends in an
+/// ellipsis: a reply's chip keeps the whole answer, too much to lay out on each frame.
+fn preview_start(text: &SharedString) -> SharedString {
+    let end = text
+        .match_indices('\n')
+        .nth(TEXT_PREVIEW_LINES)
+        .map_or(text.len(), |(index, _)| index);
+    let end = text[..end]
+        .char_indices()
+        .nth(TEXT_PREVIEW_MAX_CHARS)
+        .map_or(end, |(index, _)| index);
+    if end == text.len() {
+        text.clone()
+    } else {
+        SharedString::from(text[..end].to_string())
+    }
+}
 
 /// An image at its own size, or smaller to fit in `max`, keeping its shape. A plain `img` takes
 /// the image's size and then limits its width and height each on its own, which crops or
@@ -70,9 +93,15 @@ impl TextInput {
             ChipPreview::Text(text) => div()
                 .px_2()
                 .py_1()
+                .max_w(TEXT_PREVIEW_MAX_WIDTH)
                 .text_sm()
                 .text_color(colors.text)
-                .child(text.clone())
+                .child(
+                    div()
+                        .line_clamp(TEXT_PREVIEW_LINES)
+                        .text_ellipsis()
+                        .child(preview_start(text)),
+                )
                 .into_any_element(),
             ChipPreview::Image(image) => div()
                 .p_1()
@@ -92,6 +121,7 @@ impl TextInput {
                             .border_color(colors.border)
                             .rounded_md()
                             .shadow_md()
+                            .debug_selector(|| "chip-preview".into())
                             .child(content),
                     ),
             )
