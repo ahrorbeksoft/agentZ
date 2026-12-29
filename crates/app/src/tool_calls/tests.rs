@@ -1,3 +1,4 @@
+use agentz_protocol::agents::AgentId;
 use serde_json::json;
 
 use super::*;
@@ -429,7 +430,7 @@ fn agentzs_tools_say_what_they_did() {
         _ => None,
     };
     let say = |tool: OwnTool, arguments: Value, output: Option<Value>, state| {
-        tool.sentence(&arguments, output.as_ref(), state, &titles)
+        tool.sentence(&arguments, output.as_ref(), state, &titles, &|_| None)
     };
     let started = say(
         OwnTool::DelegateTask,
@@ -1040,29 +1041,55 @@ fn generic_acp_tool_calls_enrich_labels_from_locations_and_input() {
 #[test]
 fn catalog_calls_say_what_they_changed() {
     let titles = |_: ThreadId| None;
+    let names = |agent_id: &AgentId| (&*agent_id.0 == "codex-acp").then(|| "Codex".to_string());
     let install = json!({"name": "agentz_agent_install", "arguments": {"agentId": "codex-acp"}});
-    let done = OwnTool::ToolCall.sentence(&install, None, CallState::Done, &titles);
-    assert_eq!(sentence_text(&done), "Installed codex-acp");
+    let done = OwnTool::ToolCall.sentence(&install, None, CallState::Done, &titles, &names);
+    assert_eq!(sentence_text(&done), "Installed Codex");
     assert_eq!(
         done.setting,
-        Some(agentz_protocol::setup::SettingsPlace::Agent(
-            agentz_protocol::agents::AgentId::new("codex-acp")
-        ))
+        Some(agentz_protocol::setup::SettingsPlace::Agent(AgentId::new(
+            "codex-acp"
+        )))
     );
-    let running = OwnTool::ToolCall.sentence(&install, None, CallState::Running, &titles);
-    assert_eq!(sentence_text(&running), "Installing codex-acp");
+    let running = OwnTool::ToolCall.sentence(&install, None, CallState::Running, &titles, &names);
+    assert_eq!(sentence_text(&running), "Installing Codex");
     assert_eq!(running.setting, None, "nothing changed yet");
 
     // A read changes nothing, so it links nowhere.
     let list = json!({"name": "agentz_agent_list", "arguments": {}});
-    let listed = OwnTool::ToolCall.sentence(&list, None, CallState::Done, &titles);
+    let listed = OwnTool::ToolCall.sentence(&list, None, CallState::Done, &titles, &names);
     assert_eq!(sentence_text(&listed), "Listed agents");
     assert_eq!(listed.setting, None);
+
+    // A call that names nothing leaves it to the verb, whose joint goes too.
+    let say = |name: &str, arguments: Value| {
+        let call = json!({"name": name, "arguments": arguments});
+        sentence_text(&OwnTool::ToolCall.sentence(&call, None, CallState::Done, &titles, &names))
+    };
+    assert_eq!(
+        say("agentz_artifact_delete", json!({"id": "a1"})),
+        "Deleted the artifact"
+    );
+    assert_eq!(
+        say("agentz_project_rename", json!({"name": null})),
+        "Renamed the project"
+    );
+    assert_eq!(
+        say("agentz_model_price", json!({"model": "gpt-5"})),
+        "Set the price of gpt-5"
+    );
+    assert_eq!(say("agentz_agent_install", json!({})), "Installed an agent");
 
     // A tool it doesn't know keeps the call's own words.
     let unknown = json!({"name": "agentz_nothing", "arguments": {}});
     assert_eq!(
-        sentence_text(&OwnTool::ToolCall.sentence(&unknown, None, CallState::Done, &titles)),
+        sentence_text(&OwnTool::ToolCall.sentence(
+            &unknown,
+            None,
+            CallState::Done,
+            &titles,
+            &names
+        )),
         "Called an agentZ tool: agentz_nothing"
     );
 }
@@ -1093,7 +1120,13 @@ fn catalog_tools_called_by_name_say_what_they_did() {
         assert_eq!(tool, OwnTool::ToolCall, "{title}");
         assert_eq!(arguments["name"], "agentz_workspace_remove");
         assert_eq!(arguments["arguments"]["path"], "/tmp/demo-agentz-1");
-        let done = tool.sentence(&arguments, output.as_ref(), CallState::Done, &titles);
+        let done = tool.sentence(
+            &arguments,
+            output.as_ref(),
+            CallState::Done,
+            &titles,
+            &|_| None,
+        );
         assert!(
             !sentence_text(&done).starts_with("Called an agentZ tool"),
             "{title}: {}",

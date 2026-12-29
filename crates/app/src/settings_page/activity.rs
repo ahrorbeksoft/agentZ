@@ -10,14 +10,15 @@ use std::time::SystemTime;
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::setup::{ASKING_TOOLS, Activity, SettingsPlace, catalog_wording};
 use agentz_protocol::{Request, Response};
-use gpui::{AnyElement, App, Context, Subscription, Task, Window};
+use gpui::{AnyElement, App, Context, Entity, Subscription, Task, Window};
 use ui::{Switch, prelude::*};
 
 use super::rows::{render_row, render_section, render_section_with_note};
+use super::sharing::MachineScope;
 use super::{Section, SettingsPage};
 use crate::machines::{MachineId, Machines};
 use crate::quick_loading::loading_line;
-use crate::server_client::ServerClientEvent;
+use crate::server_client::{ServerClient, ServerClientEvent};
 use crate::times::format_ago;
 
 #[derive(Default)]
@@ -32,13 +33,8 @@ pub(super) struct ActivityPage {
     _subscriptions: Vec<Subscription>,
 }
 
-/// The agent's name as the log machine's registry knows it, or the id the log has.
-fn activity_agent_name(
-    machines: &Machines,
-    machine: MachineId,
-    activity: &Activity,
-    cx: &App,
-) -> String {
+/// The agent's name as the machine's registry knows it, or its id.
+fn agent_name(machines: &Machines, machine: MachineId, agent_id: &AgentId, cx: &App) -> String {
     machines
         .client(machine, cx)
         .and_then(|client| {
@@ -46,33 +42,37 @@ fn activity_agent_name(
                 .read(cx)
                 .registry()
                 .read(cx)
-                .agent(&AgentId::new(activity.agent.clone()))
+                .agent(agent_id)
                 .map(|agent| agent.name().to_string())
         })
-        .unwrap_or_else(|| activity.agent.clone())
+        .unwrap_or_else(|| agent_id.to_string())
 }
 
-/// The changed machine's label. The log names it by its own hostname for a local change and
-/// by a peer's name for a remote one; an empty name is the log machine itself.
-fn activity_machine_label(
+/// The machine the change was made on. The log names its own by its hostname, and another,
+/// which a change was sent to, by the name it has in the app; an empty name is the log's too.
+/// `None` when that machine isn't connected any more.
+fn changed_client(
     machines: &Machines,
+    log_machine: MachineId,
     activity: &Activity,
-    log_label: &str,
     cx: &App,
-) -> String {
-    if activity.machine.is_empty() {
-        return log_label.to_string();
+) -> Option<Entity<ServerClient>> {
+    let name = activity.machine.as_str();
+    let goes_by = |client: &Entity<ServerClient>| client.read(cx).hostname() == Some(name);
+    let log_client = machines.client(log_machine, cx);
+    if name.is_empty() || log_client.as_ref().is_some_and(goes_by) {
+        return log_client;
     }
-    machines
-        .clients()
+    let clients = machines.clients();
+    clients
         .iter()
-        .find_map(|client| {
-            let client = client.read(cx);
-            (client.hostname() == Some(activity.machine.as_str())
-                || client.label().as_ref() == activity.machine)
-                .then(|| client.label().to_string())
+        .find(|client| goes_by(client))
+        .or_else(|| {
+            clients
+                .iter()
+                .find(|client| client.read(cx).label().as_ref() == name)
         })
-        .unwrap_or_else(|| activity.machine.clone())
+        .cloned()
 }
 
 /// The row's details line: thread, agent, machine, when and how it was allowed.
@@ -84,10 +84,16 @@ pub(super) fn activity_details(
     now: SystemTime,
     cx: &App,
 ) -> String {
+    let changed = match changed_client(machines, machine, activity, cx) {
+        Some(client) => client.read(cx).label().to_string(),
+        None if activity.machine.is_empty() => log_label.to_string(),
+        None => activity.machine.clone(),
+    };
+    let agent = AgentId::new(activity.agent.clone());
     [
         Some(activity.thread_title.clone()),
-        Some(activity_agent_name(machines, machine, activity, cx)),
-        Some(activity_machine_label(machines, activity, log_label, cx)),
+        Some(agent_name(machines, machine, &agent, cx)),
+        Some(changed),
         Some(format_ago(activity.at, now)),
         activity.allowed.then(|| "you allowed it".to_string()),
     ]
@@ -286,6 +292,13 @@ impl SettingsPage {
         let slug = machine.slug();
         let machines = self.machines.read(cx);
         let details = activity_details(machines, machine, activity, label, now, cx);
+        // The setting is the changed machine's, which may not be the one that logged it.
+        let changed = changed_client(machines, machine, activity, cx)
+            .map_or(machine, |client| client.read(cx).machine());
+        let link = activity.place.clone().map(|place| {
+            let label = place.label(|agent_id| agent_name(machines, changed, agent_id, cx));
+            (place, label)
+        });
         h_flex()
             .debug_selector(move || format!("activity-{slug}-{id}"))
             .px_4()
@@ -304,13 +317,13 @@ impl SettingsPage {
                             .truncate(),
                     ),
             )
-            .children(activity.place.clone().map(|place| {
+            .children(link.map(|(place, link_label)| {
                 let slug = machine.slug();
                 div()
                     .flex_none()
                     .debug_selector(move || format!("activity-open-{slug}-{id}"))
                     .child(
-                        Button::new(("activity-open", id as usize), place.label())
+                        Button::new(("activity-open", id as usize), link_label)
                             .label_size(LabelSize::Small)
                             .color(Color::Accent)
                             .end_icon(
@@ -319,7 +332,7 @@ impl SettingsPage {
                                     .color(Color::Accent),
                             )
                             .on_click(cx.listener(move |this, _, window, cx| {
-                                this.show_place(machine, &place, window, cx)
+                                this.show_place(changed, &place, window, cx)
                             })),
                     )
             }))
@@ -358,6 +371,8 @@ impl SettingsPage {
         self.set_agents_machine(machine, cx);
         self.lists_shared = false;
         self.storage_shared = false;
+        self.titles_scope = MachineScope::Machine(machine);
+        self.behavior_scope = MachineScope::Machine(machine);
         self.sync_storage_watch(cx);
         cx.notify();
     }

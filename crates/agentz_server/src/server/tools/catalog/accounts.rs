@@ -78,17 +78,21 @@ fn account_named(
         .ok_or_else(|| invalid("account must name one of the agent's accounts, a number."))
 }
 
-/// An account's label for the card and the log: its name or number.
-fn account_label(server: &Server, agent_id: &AgentId, account: Option<AccountId>) -> String {
-    let accounts = server.accounts.get(agent_id);
-    account
-        .and_then(|account| accounts.account(account))
-        .and_then(|account| account.choices.label.clone())
-        .unwrap_or_else(|| {
-            account
-                .map(|account| account.to_string())
-                .unwrap_or_else(|| "External".to_string())
-        })
+/// The account as a card and the log name it: "Claude Agent's account Work", by its number
+/// while it has no name.
+pub(super) fn account_label(
+    server: &Server,
+    agent_id: &AgentId,
+    account: impl Into<Option<AccountId>>,
+) -> String {
+    let agent = server.agent_name(agent_id);
+    let account = account.into();
+    let name = server.accounts.get(agent_id).name(account);
+    match (name, account) {
+        (Some(name), _) => format!("{agent}'s account {name}"),
+        (None, Some(account)) => format!("{agent}'s account {account}"),
+        (None, None) => format!("{agent}'s own login"),
+    }
 }
 
 fn account_list(server: &Server) -> Result<CatalogAction, Failure> {
@@ -131,13 +135,13 @@ fn account_list(server: &Server) -> Result<CatalogAction, Failure> {
 
 fn account_add(server: &Server, arguments: &Map<String, Value>) -> Result<CatalogAction, Failure> {
     let agent_id = agent(server, arguments)?;
-    let name = agent_id.to_string();
+    let name = server.agent_name(&agent_id);
     Ok(bare(
         format!("Add an account to {name}"),
         vec![format!(
             "A new {name} account, logged out until it logs in, its settings copied from the account for new threads."
         )],
-        format!("agentz_account_add:{name}"),
+        format!("agentz_account_add:{agent_id}"),
         request_then(
             Request::AddAccount(agent_id.clone()),
             move |server, result, finish| {
@@ -165,8 +169,9 @@ fn account_rename(
     let agent_id = agent(server, arguments)?;
     let account = account_named(server, &agent_id, arguments)?;
     let name = arg::text(arguments, "name");
+    let label = account_label(server, &agent_id, account);
     Ok(bare(
-        format!("Rename {agent_id}'s account {account} to \"{name}\""),
+        format!("Rename {label} to \"{name}\""),
         Vec::new(),
         format!("agentz_account_rename:{agent_id}:{account}"),
         request(
@@ -188,7 +193,7 @@ fn account_make_default(
     let account = account(server, &agent_id, arguments)?;
     Ok(bare(
         format!(
-            "Make {} {agent_id}'s account for new threads",
+            "Start new threads on {}",
             account_label(server, &agent_id, account)
         ),
         Vec::new(),
@@ -211,11 +216,12 @@ fn account_color(
     let agent_id = agent(server, arguments)?;
     let account = account_named(server, &agent_id, arguments)?;
     let color = arg::opt_text(arguments, "color");
+    let label = account_label(server, &agent_id, account);
     Ok(bare(
-        format!(
-            "Color {agent_id}'s account {account} {}",
-            color.as_deref().unwrap_or("none")
-        ),
+        match &color {
+            Some(color) => format!("Color {label} {color}"),
+            None => format!("Take the color off {label}"),
+        },
         Vec::new(),
         format!("agentz_account_color:{agent_id}:{account}"),
         request(
@@ -240,8 +246,14 @@ fn account_at_limit(
         "continue_at_reset" => AtLimit::ContinueAtReset,
         other => return Err(invalid(format!("atLimit can't be {other}."))),
     };
+    let label = account_label(server, &agent_id, account);
     Ok(bare(
-        format!("Set what {agent_id}'s account {account} does at its limit to {at_limit:?}"),
+        match at_limit {
+            AtLimit::Stop => format!("Set {label} to stop at its limit"),
+            AtLimit::ContinueAtReset => {
+                format!("Set {label} to continue once its limit resets")
+            }
+        },
         Vec::new(),
         format!("agentz_account_at_limit:{agent_id}:{account}"),
         request(
@@ -282,11 +294,12 @@ fn account_copy_settings(
         }
     };
     let from_label = match from {
-        SettingsSource::Account(from) => format!("account {from}"),
+        SettingsSource::Account(from) => account_label(server, &agent_id, from),
         _ => "nothing".to_string(),
     };
+    let label = account_label(server, &agent_id, account);
     Ok(bare(
-        format!("Copy settings to {agent_id}'s account {account} from {from_label}"),
+        format!("Copy settings to {label} from {from_label}"),
         vec![
             "Its Environment, defaults and the agent's own settings files are replaced — its login stays.".to_string(),
         ],
@@ -310,7 +323,7 @@ fn account_refresh_usage(
     let account = account(server, &agent_id, arguments)?;
     Ok(bare(
         format!(
-            "Refresh usage for {agent_id}'s {}",
+            "Refresh usage for {}",
             account_label(server, &agent_id, account)
         ),
         Vec::new(),
@@ -333,7 +346,7 @@ fn account_use_limit_reset(
     let account = account(server, &agent_id, arguments)?;
     let label = account_label(server, &agent_id, account);
     Ok(bare(
-        format!("Use a limit reset on {agent_id}'s {label}"),
+        format!("Use a limit reset on {label}"),
         vec![
             "A reset the account has left clears its limits now; it can't be given back."
                 .to_string(),
@@ -428,7 +441,7 @@ fn account_log_out(
         },
     );
     Ok(bare(
-        format!("Log {agent_id}'s {label} out"),
+        format!("Log {label} out"),
         vec![
             "The login in its folder goes; sessions on the account stop until it logs in again."
                 .to_string(),
@@ -466,9 +479,9 @@ fn account_remove(
 ) -> Result<CatalogAction, Failure> {
     let agent_id = agent(server, arguments)?;
     let account = account_named(server, &agent_id, arguments)?;
-    let label = account_label(server, &agent_id, Some(account));
+    let label = account_label(server, &agent_id, account);
     Ok(bare(
-        format!("Remove {agent_id}'s account {label}"),
+        format!("Remove {label}"),
         vec![
             "Its folder — login, sessions and history — is deleted. Its threads stay, but can't continue; this can't be undone.".to_string(),
         ],
@@ -536,7 +549,7 @@ fn account_defaults(
     };
     let change = AgentSettingsChange::SetDefaultConfigOption { config_id, value };
     Ok(bare(
-        format!("Set {agent_id}'s defaults"),
+        format!("Set {}'s defaults", server.agent_name(&agent_id)),
         Vec::new(),
         format!("agentz_account_defaults:{agent_id}"),
         request(
@@ -557,7 +570,7 @@ fn account_models(
         serde_json::from_value(models_value)
             .map_err(|error| invalid(format!("models: {error}")))?;
     Ok(bare(
-        format!("Set {agent_id}'s model preferences"),
+        format!("Set {}'s model preferences", server.agent_name(&agent_id)),
         Vec::new(),
         format!("agentz_account_models:{agent_id}"),
         request(
@@ -630,7 +643,7 @@ fn account_env(server: &Server, arguments: &Map<String, Value>) -> Result<Catalo
         .chain(remove.iter().map(|key| format!("{key} removed")))
         .collect();
     Ok(bare(
-        format!("Change {agent_id}'s environment"),
+        format!("Change {}'s environment", server.agent_name(&agent_id)),
         vec![changes.join(", ")],
         format!("agentz_account_env:{agent_id}"),
         request(
@@ -657,7 +670,7 @@ fn account_use_shared(
         .unwrap_or(true);
     Ok(bare(
         format!(
-            "{} shared {} on {agent_id}'s {}",
+            "{} shared {} on {}",
             if on { "Use" } else { "Stop using" },
             arg::text(arguments, "section"),
             account_label(server, &agent_id, account)

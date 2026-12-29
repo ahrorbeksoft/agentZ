@@ -642,7 +642,9 @@ impl Server {
                         if let Some(thread_id) = thread_id
                             && is_change
                         {
-                            let setting = place.as_ref().map(SettingsPlace::label);
+                            let setting = place.as_ref().map(|place| {
+                                place.label(|agent_id| server.agent_name(agent_id).into())
+                            });
                             let activity_id = server.log_activity(Change {
                                 thread_id,
                                 tool: name,

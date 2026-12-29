@@ -10,6 +10,7 @@ use projects::ThreadId;
 
 use super::*;
 use crate::settings_page::activity::activity_details;
+use crate::settings_page::sharing::MachineScope;
 
 fn activity(id: u64, at_secs: u64, summary: &str, place: Option<SettingsPlace>) -> Activity {
     Activity {
@@ -107,6 +108,62 @@ fn the_activity_page_lists_changes_and_links_to_their_setting(cx: &mut TestAppCo
         !page.read_with(cx, |page, _| page.lists_shared),
         "the machine's own skills, where the change was made"
     );
+}
+
+/// A change sent to another machine is in the log of the one it was asked on; its link opens
+/// the setting of the machine it changed, not Shared's.
+#[gpui::test]
+fn a_relayed_changes_link_opens_the_changed_machines_setting(cx: &mut TestAppContext) {
+    let devbox = MachineId::Remote(1);
+    cx.update(|cx| {
+        crate::init_for_test(cx);
+        let local = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
+        let remote = ServerClient::new_for_test(devbox, "devbox".into(), cx);
+        for client in [&local, &remote] {
+            let is_log = client == &local;
+            client.update(cx, |client, cx| {
+                client.set_online_for_test(cx);
+                client.set_hostname_for_test(if is_log { "test-host" } else { "ubuntu" });
+                client.answer_for_test(move |request| match request {
+                    Request::Activity { .. } if is_log => Some(Response::Activity(vec![
+                        Activity {
+                            machine: "devbox".into(),
+                            ..activity(1, 100, "Changed titles", Some(SettingsPlace::ThreadTitles))
+                        },
+                        activity(2, 200, "Changed the limit", Some(SettingsPlace::Subthreads)),
+                    ])),
+                    Request::Activity { .. } => Some(Response::Activity(Vec::new())),
+                    _ => None,
+                });
+            });
+        }
+        crate::machines::init_for_test(vec![local, remote], cx);
+    });
+    let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
+    for (link, section, machine) in [
+        ("activity-open-local-1", Section::ThreadTitles, devbox),
+        (
+            "activity-open-local-2",
+            Section::Subthreads,
+            MachineId::Local,
+        ),
+    ] {
+        page.update_in(cx, |page, window, cx| {
+            page.select(Section::Activity, window, cx)
+        });
+        cx.run_until_parked();
+        let open = cx.debug_bounds(link).expect("a link to the setting");
+        cx.simulate_click(open.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(shown_section(&page, cx), section);
+        page.read_with(cx, |page, cx| {
+            let shown = match section {
+                Section::ThreadTitles => page.titles_view(cx),
+                _ => page.behavior_view(cx),
+            };
+            assert_eq!(shown, MachineScope::Machine(machine), "{link}");
+        });
+    }
 }
 
 /// Always Allow's switch for a tool that asks sets it on the machine, and shows it on.

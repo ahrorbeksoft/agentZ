@@ -1087,6 +1087,8 @@ impl Tool {
 
 #[cfg(test)]
 mod tests {
+    use agentz_protocol::setup::CATALOG_WORDINGS;
+
     use super::*;
 
     /// The app lists the tools that ask, for Settings › Activity's Always Allow, from
@@ -1099,6 +1101,22 @@ mod tests {
             .map(|tool| tool.name)
             .collect();
         assert_eq!(asking, agentz_protocol::setup::ASKING_TOOLS.to_vec());
+    }
+
+    /// A row can name only what its tool is called with, and every tool has its own words.
+    #[test]
+    fn every_tool_has_a_wording_that_names_its_arguments() {
+        let worded: Vec<&str> = CATALOG_WORDINGS.iter().map(|(name, _)| *name).collect();
+        for tool in tools() {
+            assert!(worded.contains(&tool.name), "{} has no wording", tool.name);
+        }
+        for (name, wording) in CATALOG_WORDINGS {
+            let tool = tool_named(name).unwrap_or_else(|| panic!("there is no tool {name}"));
+            for key in wording.subject {
+                let argument = &tool.schema["properties"][key];
+                assert!(!argument.is_null(), "{name} has no argument {key}");
+            }
+        }
     }
 
     /// The declared definitions together fit a `tools/list` bound the agents' own tools

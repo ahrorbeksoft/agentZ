@@ -12,6 +12,7 @@ use agentz_protocol::network::{DeviceId, NetworkRequest, NetworkResponse, Networ
 use agentz_protocol::setup::{AppCall, MachineCall, SyncCall};
 use agentz_protocol::{Request, Response};
 
+use super::accounts::account_label;
 use super::{
     CatalogAction, Failure, Server, Start, Tool, arg, bare, failure, invalid, request,
     request_then, via_app,
@@ -117,9 +118,13 @@ fn account_sync(server: &Server, arguments: &Map<String, Value>) -> Result<Catal
     let machine = machine(arguments)?;
     let route = arg::boolean(arguments, "routeThroughSource");
     Ok(via_app(
-        format!("Sync {agent_id}'s account {account} to {machine}"),
+        format!(
+            "Sync {} to {machine}",
+            account_label(server, &agent_id, account)
+        ),
         vec![format!(
-            "The account's login is pushed to {machine}, where it signs {agent_id} in; a token for it is kept in the account's folder here."
+            "The account's login is pushed to {machine}, where it signs {} in; a token for it is kept in the account's folder here.",
+            server.agent_name(&agent_id)
         )],
         format!("agentz_account_sync:{agent_id}:{account}:{machine}"),
         AppCall::Sync(SyncCall::AddTarget {
@@ -140,7 +145,10 @@ fn account_sync_remove(
     let account = account(server, &agent_id, arguments)?;
     let machine = machine(arguments)?;
     Ok(via_app(
-        format!("Stop syncing {agent_id}'s account {account} to {machine}"),
+        format!(
+            "Stop syncing {} to {machine}",
+            account_label(server, &agent_id, account)
+        ),
         vec![format!(
             "Its token stops working and the synced login is pulled off {machine}."
         )],
@@ -164,8 +172,9 @@ fn account_sync_route(
     let on = arg::boolean(arguments, "on");
     Ok(via_app(
         format!(
-            "{} routing {agent_id}'s account {account} through this machine on {machine}",
-            if on { "Start" } else { "Stop" }
+            "{} routing {} through this machine on {machine}",
+            if on { "Start" } else { "Stop" },
+            account_label(server, &agent_id, account)
         ),
         Vec::new(),
         format!("agentz_account_sync_route:{agent_id}:{account}:{machine}"),
@@ -188,7 +197,7 @@ fn account_sync_now(
     syncable(server, &agent_id, account)?;
     let machine = arg::opt_text(arguments, "machine");
     Ok(via_app(
-        format!("Sync {agent_id}'s account {account} now"),
+        format!("Sync {} now", account_label(server, &agent_id, account)),
         Vec::new(),
         format!("agentz_account_sync_now:{agent_id}:{account}:{machine:?}"),
         AppCall::Sync(SyncCall::SyncNow {
@@ -207,7 +216,10 @@ fn account_long_lived_login(
     let agent_id = agent(server, arguments)?;
     let account = account(server, &agent_id, arguments)?;
     Ok(bare(
-        format!("Make {agent_id}'s account {account} a long-lived login"),
+        format!(
+            "Make a long-lived login for {}",
+            account_label(server, &agent_id, account)
+        ),
         vec![
             "The account's `claude setup-token` runs in a terminal whose browser approval is the only step left to you.".to_string(),
         ],
@@ -226,12 +238,11 @@ fn account_exit(server: &Server, arguments: &Map<String, Value>) -> Result<Catal
     let agent_id = agent(server, arguments)?;
     let account = account(server, &agent_id, arguments)?;
     let exit = arg::opt_text(arguments, "exit");
+    let label = account_label(server, &agent_id, account);
     Ok(via_app(
         match &exit {
-            Some(machine) => {
-                format!("Route {agent_id}'s account {account} through {machine}")
-            }
-            None => format!("Route {agent_id}'s account {account} directly"),
+            Some(machine) => format!("Route {label} through {machine}"),
+            None => format!("Route {label} directly"),
         },
         vec![match &exit {
             Some(machine) => format!(
@@ -391,11 +402,11 @@ fn device_revoke(
 ) -> Result<CatalogAction, Failure> {
     let id = arg::text(arguments, "deviceId");
     let status = server.network.status();
-    if !status.devices.iter().any(|device| device.id.0 == id) {
+    let Some(device) = status.devices.iter().find(|device| device.id.0 == id) else {
         return Err(invalid(format!("There's no device {id}.")));
-    }
+    };
     Ok(bare(
-        format!("Revoke the device {id}"),
+        format!("Revoke the device {}", device.name),
         vec!["Its connections close and it can't come back without pairing again.".to_string()],
         format!("agentz_device_revoke:{id}"),
         request(

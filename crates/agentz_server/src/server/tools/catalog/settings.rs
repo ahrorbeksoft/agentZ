@@ -464,7 +464,12 @@ fn storage_clear(
     };
     let _ = server;
     Ok(bare(
-        format!("Clear the {cache:?} cache"),
+        match cache {
+            StorageCache::Node => "Delete the downloaded Node.js",
+            StorageCache::ServerLog => "Clear the server's log",
+            StorageCache::RegistryCache => "Clear the registry cache",
+        }
+        .to_string(),
         Vec::new(),
         format!("agentz_storage_clear:{cache:?}"),
         request(Request::ClearStorage(cache), json!({"cleared": true})),
@@ -677,16 +682,16 @@ fn artifact_delete(
     server: &Server,
     arguments: &Map<String, Value>,
 ) -> Result<CatalogAction, Failure> {
-    let id = arg::text(arguments, "id");
-    let _ = server;
+    let id = ArtifactId(arg::text(arguments, "id"));
+    let artifact = server
+        .artifacts
+        .get(&id)
+        .ok_or_else(|| invalid(format!("There's no artifact {}.", id.0)))?;
     Ok(bare(
-        format!("Delete the artifact {id}"),
+        format!("Delete the artifact \"{}\"", artifact.title),
         vec!["It and all its versions are deleted.".to_string()],
-        format!("agentz_artifact_delete:{id}"),
-        request(
-            Request::DeleteArtifact(ArtifactId(id)),
-            json!({"deleted": true}),
-        ),
+        format!("agentz_artifact_delete:{}", id.0),
+        request(Request::DeleteArtifact(id), json!({"deleted": true})),
     ))
 }
 
@@ -722,7 +727,11 @@ fn thread_order(arguments: &Map<String, Value>) -> Result<CatalogAction, Failure
         other => return Err(invalid(format!("order can't be {other}."))),
     };
     Ok(bare(
-        format!("Order threads by {order:?}"),
+        match order {
+            ThreadOrder::LastActivity => "Order threads by latest activity",
+            ThreadOrder::Created => "Order threads newest first",
+        }
+        .to_string(),
         Vec::new(),
         "agentz_thread_order".to_string(),
         request(Request::SetThreadOrder(order), json!({"order": true})),

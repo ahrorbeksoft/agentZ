@@ -5,6 +5,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 
 use agent_client_protocol::v1::schema as acp;
+use agentz_protocol::agents::AgentId;
 use agentz_protocol::thread::{ToolAnswer, ToolCall};
 use gpui::{AnyElement, App, canvas};
 use projects::ThreadId;
@@ -40,11 +41,18 @@ impl AgentView {
                 let title_of = |thread_id: ThreadId| {
                     store.thread(thread_id).map(|thread| thread.title.clone())
                 };
+                let registry = self.registry.read(cx);
+                let agent_name = |agent_id: &AgentId| {
+                    registry
+                        .agent(agent_id)
+                        .map(|agent| agent.name().to_string())
+                };
                 Some(tool.sentence(
                     arguments,
                     output.as_ref(),
                     CallState::of(&tool_call.status),
                     &title_of,
+                    &agent_name,
                 ))
             }
             _ => None,

@@ -5428,9 +5428,11 @@ for `t3_`.
   (`settings_page/activity.rs`) lists every machine's, newest first, with its thread,
   agent, machine, time and whether the user allowed it, each linking to its place
   (`SettingsPage::show_place`, an agent's page for `Agent`, a machine's own lists rather
-  than Shared's). A catalog call's tool row says what it did in the tool's own words
-  (`CATALOG_WORDINGS`, through `agentz_tool_call` too) and, once done, has Open
-  Settings › … (`AgentViewEvent::OpenSettingsPlace`).
+  than Shared's; for a change sent to another machine, that machine's). A catalog call's tool row says what it did in the tool's own words
+  (`CATALOG_WORDINGS`, through `agentz_tool_call` too; a test in `definitions.rs` holds them
+  to the tools' arguments) and, once done, has Open Settings › …
+  (`AgentViewEvent::OpenSettingsPlace`). Cards, the log and the links say agents, accounts,
+  devices and artifacts by name (`account_label`), never by id.
 - **Other projects** (`tools/project_tools.rs`): a thread id alone reaches its thread in any
   project on the machine, so reading, messaging, waiting for, interrupting, renaming,
   organizing a thread, reading its diff or its pending questions works across projects; a

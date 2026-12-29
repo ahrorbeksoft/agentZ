@@ -311,18 +311,21 @@ pub enum SettingsPlace {
 }
 
 impl SettingsPlace {
-    /// Its name as Settings' navigation shows it, for the link and the agent's result.
-    pub fn label(&self) -> String {
+    /// Its name as Settings' navigation shows it, for the link and the agent's result. One
+    /// agent's page goes by the agent's name, which `agent_name` looks up.
+    pub fn label(&self, agent_name: impl FnOnce(&AgentId) -> String) -> String {
         let section = match self {
             Self::General => "General",
             Self::Appearance => "Appearance",
             Self::Notifications => "Notifications",
             Self::Threads => "Threads",
             Self::Subthreads => "Subthreads",
-            Self::ThreadTitles => "Thread Titles",
+            Self::ThreadTitles => "Thread titles",
             Self::Artifacts => "Artifacts",
             Self::Agents => "Agents",
-            Self::Agent(agent_id) => return format!("Settings › Agents › {agent_id}"),
+            Self::Agent(agent_id) => {
+                return format!("Settings › Agents › {}", agent_name(agent_id));
+            }
             Self::Skills => "Skills",
             Self::McpServers => "MCP Servers",
             Self::Machines => "Machines",

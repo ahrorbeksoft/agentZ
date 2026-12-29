@@ -131,7 +131,7 @@ async fn a_login_card_logs_the_account_in_here() {
     let result = call_answered(&mut client, id).await;
     assert!(!result.is_error, "{}", result.value);
     assert_eq!(result.value["loggedIn"], json!(true));
-    assert_eq!(result.value["setting"], json!("Settings › Agents › mock"));
+    assert_eq!(result.value["setting"], json!("Settings › Agents › Mock"));
     app.wait_until(|client| {
         client
             .thread(connection)

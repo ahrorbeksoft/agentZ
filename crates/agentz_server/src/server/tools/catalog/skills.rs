@@ -11,6 +11,7 @@ use agentz_protocol::setup::{AppCall, SharedCall};
 use agentz_protocol::skills::SkillFile;
 use agentz_protocol::{Request, Response};
 
+use super::accounts::account_label;
 use super::{
     CatalogAction, Failure, Server, Start, Tool, arg, bare, failure, invalid, request,
     request_then, via_app,
@@ -233,8 +234,9 @@ fn skill_keep_off(
     let keeps = !on;
     Ok(bare(
         format!(
-            "{} the skill \"{name}\" on {agent_id}",
-            if keeps { "Keep off" } else { "Load" }
+            "{} the skill \"{name}\" on {}",
+            if keeps { "Keep off" } else { "Load" },
+            account_label(server, &agent_id, account)
         ),
         Vec::new(),
         format!("agentz_skill_keep_off:{name}:{agent_id}:{account:?}"),
@@ -473,8 +475,9 @@ fn mcp_server_keep_off(
     }
     Ok(bare(
         format!(
-            "{} the MCP server {name} on {agent_id}",
-            if keeps { "Keep off" } else { "Give" }
+            "{} the MCP server {name} on {}",
+            if keeps { "Keep off" } else { "Give" },
+            account_label(server, &agent_id, account)
         ),
         Vec::new(),
         format!("agentz_mcp_server_keep_off:{name}:{agent_id}:{account:?}"),
