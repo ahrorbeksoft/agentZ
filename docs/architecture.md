@@ -6691,9 +6691,13 @@ picks); t3code's remote access is the model for pairing, routes and discovery. T
   its token goes in the first flight with no `Identify` first, and the welcome's machine id
   is checked too (`agentz_client::network::connect_route`); a WebSocket route checks the
   identity the server opens with before its token goes (`network_ws::connect_relay`), so a
-  token never reaches another machine that took the address. Every 30 seconds, on wake, as a higher route is found and as the routes change, the
-  connection tries the routes above the one in use and moves up by itself; the move
-  reconnects as Reconnecting does (subscriptions made again) without showing it. A probe
+  token never reaches another machine that took the address. Every 30 seconds, on wake, as a
+  higher route is found and as the routes change, the connection tries the routes above the
+  one in use and moves up by itself; the move reconnects as Reconnecting does (subscriptions
+  made again) without showing it. The routes below are timed too, those that take a whole
+  connection to ask (Cloud Relay, a `tailscale serve` name) only once connected, as the
+  routes change and on Check Now, and SSH only on Check Now (`ProbeDepth`). A machine that's
+  away is tried at once as a way to it is found (`set_found_routes`). A probe
   asked for while one runs replaces it, so a route switched on is tried with the routes as
   they are now. A route switched off (or another held) while in use is left once the probe
   that follows finds nothing to move to, and the routes are tried again in order; while
