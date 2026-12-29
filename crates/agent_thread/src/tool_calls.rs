@@ -11,6 +11,7 @@ use agentz_protocol::thread::{
 };
 
 use crate::message_parts::{mention_link, path_name};
+use crate::secret_requests::{hide_secret_values, is_request_secret};
 use crate::{AgentThread, error_message};
 
 mod sent;
@@ -59,10 +60,22 @@ impl AgentThread {
         ) {
             return;
         }
-        let message = sent::sent_json("tool_call", &tool_call);
+        let is_request_secret = || {
+            is_request_secret(
+                self.find_tool_call(&tool_call.tool_call_id),
+                Some(&tool_call.title),
+                tool_call.meta.as_ref(),
+                tool_call.raw_input.as_ref(),
+            )
+        };
+        let message = sent::sent_json("tool_call", &tool_call, &is_request_secret);
+        let raw_input = tool_call
+            .raw_input
+            .as_ref()
+            .and_then(|input| raw_input_text(input, &is_request_secret));
         let title = normalized_title(tool_call.title, tool_call.meta.as_ref());
         let mut entry = ToolCall {
-            raw_input: tool_call.raw_input.as_ref().and_then(raw_input_text),
+            raw_input,
             ..ToolCall::new(
                 tool_call.tool_call_id,
                 title,
@@ -127,7 +140,20 @@ impl AgentThread {
         }
         let can_cancel = cancelable(update.meta.as_ref());
         let meta_title = inference_tool_name(update.meta.as_ref()).map(str::to_string);
-        let message = sent::sent_json("tool_call_update", &update);
+        let is_request_secret = || {
+            is_request_secret(
+                self.find_tool_call(&update.tool_call_id),
+                update.fields.title.as_deref(),
+                update.meta.as_ref(),
+                update.fields.raw_input.as_ref(),
+            )
+        };
+        let message = sent::sent_json("tool_call_update", &update, &is_request_secret);
+        let raw_input = update
+            .fields
+            .raw_input
+            .as_ref()
+            .and_then(|input| raw_input_text(input, &is_request_secret));
         let meta = update.meta;
         let fields = update.fields;
         // Read before the tool call is borrowed to change, as it keeps the images.
@@ -137,7 +163,7 @@ impl AgentThread {
         let Some(existing) = self.tool_call_mut(&update.tool_call_id) else {
             let title = normalized_title(fields.title.unwrap_or_default(), meta.as_ref());
             let mut entry = ToolCall {
-                raw_input: raw_input_value.as_ref().and_then(raw_input_text),
+                raw_input,
                 ..ToolCall::new(
                     update.tool_call_id,
                     title,
@@ -189,10 +215,10 @@ impl AgentThread {
         }
         // Keep earlier non-empty raw_input when a follow-up update sends `{}` (t3code's
         // `mergeToolActivityData`).
-        if let Some(raw_input) = raw_input_value.as_ref()
-            && !(is_empty_object(raw_input) && existing.raw_input.is_some())
+        if let Some(value) = raw_input_value.as_ref()
+            && !(is_empty_object(value) && existing.raw_input.is_some())
         {
-            existing.raw_input = raw_input_text(raw_input);
+            existing.raw_input = raw_input;
         }
         apply_raw_output(existing, raw_output.as_ref());
         sent::read_meta(existing, meta.as_ref(), raw_output.as_ref());
@@ -497,9 +523,12 @@ pub(crate) fn note_end(tool_call: &mut ToolCall) {
 
 /// Formats a tool's raw input the way Zed does: plain values as text, anything else as a
 /// pretty-printed JSON code block.
-fn raw_input_text(value: &serde_json::Value) -> Option<String> {
+fn raw_input_text(
+    value: &serde_json::Value,
+    is_request_secret: &dyn Fn() -> bool,
+) -> Option<String> {
     // A secret passed to `request_secret` is never kept (design/secrets topic 8 A).
-    let hidden = crate::secret_requests::hide_secret_values(value);
+    let hidden = hide_secret_values(value, is_request_secret);
     let value = hidden.as_ref().unwrap_or(value);
     match value {
         serde_json::Value::Null => None,

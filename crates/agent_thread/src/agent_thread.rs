@@ -58,7 +58,6 @@ pub use left_running::end_left_running;
 pub use message_parts::MessagePart;
 pub use permissions::REMOVAL_CHECK_VARIABLE;
 pub use quota::{QUOTA_EXCEEDED, QuotaExceeded, parse_time as parse_quota_time};
-pub use secret_requests::{HIDDEN, names_request_secret};
 pub use session_listing::{
     SessionDeletion, SessionListing, agent_info, delete_sessions, list_sessions,
 };

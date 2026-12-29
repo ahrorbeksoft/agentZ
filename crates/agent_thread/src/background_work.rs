@@ -152,7 +152,7 @@ impl AgentThread {
                     .is_some_and(|command| is_sleep_timer(&command)))
     }
 
-    fn find_tool_call(&self, id: &acp::ToolCallId) -> Option<&ToolCall> {
+    pub(crate) fn find_tool_call(&self, id: &acp::ToolCallId) -> Option<&ToolCall> {
         self.view
             .entries
             .iter()

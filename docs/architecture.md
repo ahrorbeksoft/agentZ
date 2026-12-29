@@ -5548,7 +5548,9 @@ of an owner-only file holding it, to read inside the command that needs it
   state and transcript (`Transcript::secret_requests`; a restored card that was waiting still
   waits, and one whose files are gone is `Deleted`). The tool call's input keeps every
   argument but `value`, shown as `(hidden)` (`agent_thread/src/secret_requests.rs`
-  `hide_secret_values`, applied wherever a raw input is kept). The agent's own session files
+  `hide_secret_values`, applied wherever a raw input is kept): in any call, a text `value` beside
+  both a `label` and a `reason`, and beside either in a call something names `request_secret`, so
+  other tools' options, which have a `label` and a `value`, stay. The agent's own session files
   keep what it sent, which agentZ can't change.
 - **Files** (`agentz_server/src/secret_files.rs`): `secrets/files/<32 hex>` (`0600`, created
   exclusively and renamed into place) in `0700` folders, one a value, and

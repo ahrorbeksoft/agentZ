@@ -154,9 +154,14 @@ fn live_output(text: &str) -> Option<&str> {
 /// A message the agent sent of a call, as JSON with ACP's `sessionUpdate` named, long strings
 /// cut short and `request_secret`'s values hidden, as its input is: it's kept with the
 /// thread and sent to every app.
-pub(crate) fn sent_json(update: &str, message: &impl Serialize) -> Option<String> {
+pub(crate) fn sent_json(
+    update: &str,
+    message: &impl Serialize,
+    is_request_secret: &dyn Fn() -> bool,
+) -> Option<String> {
     let value = serde_json::to_value(message).ok()?;
-    let mut value = crate::secret_requests::hide_secret_values(&value).unwrap_or(value);
+    let mut value =
+        crate::secret_requests::hide_secret_values(&value, is_request_secret).unwrap_or(value);
     if let Value::Object(map) = &mut value {
         map.insert("sessionUpdate".into(), update.into());
     }
@@ -304,7 +309,7 @@ mod tests {
         let message = serde_json::json!({
             "rawInput": {"label": "API key", "value": "sk-very-secret"},
         });
-        let sent = sent_json("tool_call", &message).expect("sent");
+        let sent = sent_json("tool_call", &message, &|| true).expect("sent");
         assert!(!sent.contains("sk-very-secret"), "{sent}");
         assert!(sent.contains("API key"), "{sent}");
     }
@@ -315,7 +320,8 @@ mod tests {
         let long = "x".repeat(10_000);
         for index in 0..40 {
             let message = serde_json::json!({"index": index, "output": long});
-            keep_sent(&mut tool_call, sent_json("tool_call_update", &message));
+            let message = sent_json("tool_call_update", &message, &|| false);
+            keep_sent(&mut tool_call, message);
         }
         assert!(tool_call.sent.iter().map(String::len).sum::<usize>() <= ToolCall::SENT_LIMIT);
         assert!(tool_call.sent[0].contains("\"index\":0"));
