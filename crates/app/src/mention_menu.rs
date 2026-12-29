@@ -14,10 +14,11 @@ use ui::{ListItem, ListItemSpacing, prelude::*};
 use util::ResultExt as _;
 
 use crate::artifacts_list::artifact_icon;
+use crate::controls::picker_note;
 use crate::machines::MachineId;
 use crate::project_info::render_project_icon;
 use crate::quick_loading::{loading_line, shown_once_slow};
-use search_folding::{fold_search_text, fuzzy_match};
+use search_folding::{SearchQuery, rank_files};
 
 /// About Zed's completion menu at its tallest, 12 rows; a longer list scrolls.
 const MENU_MAX_HEIGHT: Rems = rems(18.);
@@ -315,8 +316,18 @@ pub(crate) struct MentionMatch {
     pub detail: SharedString,
 }
 
-/// What a query finds: artifacts in the order given; files whose name matches before those
-/// whose path does, the most compact matches first; then threads, the latest first. A chat's
+/// What the menu says when there's nothing of its kind to mention.
+pub(crate) fn nothing_to_mention(kind: MentionKind) -> &'static str {
+    match kind {
+        MentionKind::Any => "Nothing to mention yet",
+        MentionKind::Files => "No files yet",
+        MentionKind::Threads => "No threads yet",
+        MentionKind::Artifacts => "No artifacts yet",
+    }
+}
+
+/// What a query finds, the closest of each kind: artifacts, those as close in the order given;
+/// files, as [`rank_files`] ranks them; then threads, those as close the latest first. A chat's
 /// (with `projects`) lists projects first, then artifacts, threads, and the files in its own
 /// folder.
 pub(crate) fn find_mentions(
@@ -327,15 +338,16 @@ pub(crate) fn find_mentions(
     projects: Option<&[MentionableProject]>,
     artifacts: &[MentionableArtifact],
 ) -> Vec<MentionMatch> {
-    let query = fold_search_text(query);
+    let typed = query;
+    let query = SearchQuery::new(query);
     let mut found = Vec::new();
     if kind == MentionKind::Any
         && let Some(projects) = projects
     {
         found.extend(
-            projects
-                .iter()
-                .filter(|project| fuzzy_match(&query, &project.name).is_some())
+            query
+                .closest(projects, |project| &project.name)
+                .into_iter()
                 .take(MAX_PROJECTS)
                 .map(|project| MentionMatch {
                     target: MentionTarget::Project {
@@ -349,9 +361,9 @@ pub(crate) fn find_mentions(
     }
     if matches!(kind, MentionKind::Any | MentionKind::Artifacts) {
         found.extend(
-            artifacts
-                .iter()
-                .filter(|artifact| fuzzy_match(&query, &artifact.title).is_some())
+            query
+                .closest(artifacts, |artifact| &artifact.title)
+                .into_iter()
                 .take(MAX_ARTIFACTS)
                 .map(|artifact| MentionMatch {
                     target: MentionTarget::Artifact {
@@ -368,31 +380,11 @@ pub(crate) fn find_mentions(
     if matches!(kind, MentionKind::Any | MentionKind::Files)
         && let Some(files) = files
     {
-        let mut scored: Vec<((u8, usize, usize), &agentz_protocol::FileEntry)> = files
-            .entries
-            .iter()
-            .filter_map(|entry| {
-                let name_start = entry.path.rfind('/').map_or(0, |slash| slash + 1);
-                let name = &entry.path[name_start..];
-                let span = |positions: &[usize]| match (positions.first(), positions.last()) {
-                    (Some(first), Some(last)) => last - first,
-                    _ => 0,
-                };
-                let depth = entry.path.matches('/').count();
-                if let Some(positions) = fuzzy_match(&query, name) {
-                    Some(((0, span(&positions), depth), entry))
-                } else {
-                    fuzzy_match(&query, &entry.path)
-                        .map(|positions| ((1, span(&positions), depth), entry))
-                }
-            })
-            .collect();
-        scored.sort_by(|(a, a_entry), (b, b_entry)| {
-            a.cmp(b)
-                .then_with(|| a_entry.path.len().cmp(&b_entry.path.len()))
-                .then_with(|| a_entry.path.cmp(&b_entry.path))
-        });
-        for (_, entry) in scored.into_iter().take(MAX_FILES) {
+        let paths = files.entries.iter().map(|entry| entry.path.as_str());
+        for entry in rank_files(typed, paths, MAX_FILES)
+            .into_iter()
+            .filter_map(|file| files.entries.get(file.index))
+        {
             let (folder, name) = match entry.path.rsplit_once('/') {
                 Some((folder, name)) => (folder.to_string(), name.to_string()),
                 None => (String::new(), entry.path.clone()),
@@ -412,9 +404,9 @@ pub(crate) fn find_mentions(
     }
     if matches!(kind, MentionKind::Any | MentionKind::Threads) {
         found.extend(
-            threads
-                .iter()
-                .filter(|thread| fuzzy_match(&query, &thread.title).is_some())
+            query
+                .closest(threads, |thread| &thread.title)
+                .into_iter()
                 .take(MAX_THREADS)
                 .map(|thread| MentionMatch {
                     target: MentionTarget::Thread {
@@ -447,6 +439,7 @@ pub(crate) fn render_mention_menu(
     matches: &[MentionMatch],
     selected: usize,
     loading_files: bool,
+    nothing_listed: &'static str,
     scroll: &MenuScroll,
     on_click: impl Fn(usize, &mut Window, &mut App) + Clone + 'static,
     cx: &App,
@@ -511,16 +504,13 @@ pub(crate) fn render_mention_menu(
         );
     }
     if matches.is_empty() {
-        let message = if loading_files {
+        items.push(if loading_files {
             let selector = "mention-menu-loading";
-            shown_once_slow(selector, selector, loading_line("Looking for files…"))
+            let looking = shown_once_slow(selector, selector, loading_line("Looking for files…"));
+            div().px_2().py_1().child(looking).into_any_element()
         } else {
-            Label::new("Nothing matches")
-                .size(LabelSize::Small)
-                .color(Color::Muted)
-                .into_any_element()
-        };
-        items.push(div().px_2().py_1().child(message).into_any_element());
+            picker_note(nothing_listed).into_any_element()
+        });
     }
     render_composer_menu_frame("mention-menu", items, selected_item, scroll, cx)
 }
@@ -629,6 +619,34 @@ mod tests {
                 .iter()
                 .all(|found| matches!(found.target, MentionTarget::Path { .. }))
         );
+    }
+
+    /// Ten newer titles with the letters scattered in them don't push the thread named so out
+    /// of the few listed. With nothing typed the latest are, in order.
+    #[test]
+    fn a_thread_named_as_typed_comes_before_newer_loose_matches() {
+        let titles = (0..10)
+            .map(|index| format!("Try each stage {index} twice"))
+            .chain(["Tests".to_string()]);
+        let threads: Vec<MentionableThread> = titles
+            .enumerate()
+            .map(|(index, title)| MentionableThread {
+                machine: MachineId::Local,
+                id: ThreadId(index as u64),
+                title: title.into(),
+                detail: "2d".into(),
+            })
+            .collect();
+        let labels = |query: &str| -> Vec<String> {
+            find_mentions(query, MentionKind::Threads, None, &threads, None, &[])
+                .iter()
+                .map(|found| found.label.to_string())
+                .collect()
+        };
+        let found = labels("test");
+        assert_eq!(found.len(), MAX_THREADS);
+        assert_eq!(found[0], "Tests");
+        assert_eq!(labels("")[0], "Try each stage 0 twice");
     }
 
     #[test]

@@ -12,11 +12,14 @@ use ui::{ContextMenu, ContextMenuEntry, PopoverMenu, Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use crate::artifacts_list::thread_group;
+#[cfg(target_family = "wasm")]
+use crate::browser_files::PickOptions;
+use crate::controls::nothing_listed;
 use crate::image_markup::{marked_image, notes, notes_text};
 use crate::machines::{MachineId, Machines, ThreadKey};
 use crate::mention_menu::{
     Mention, MentionKind, MentionTarget, MentionableArtifact, MentionableProject,
-    MentionableThread, artifact_reference, find_mentions, mention_query,
+    MentionableThread, artifact_reference, find_mentions, mention_query, nothing_to_mention,
     render_composer_menu_frame, render_mention_menu, target_icon,
 };
 use crate::project_switcher::compact_path;
@@ -24,7 +27,6 @@ use crate::thread_place::PlaceLook;
 use crate::times::format_relative_time;
 
 use super::AgentView;
-use super::attachments::image_format;
 
 impl AgentView {
     /// Puts a mention's chip in place of `range` (or the selection).
@@ -602,140 +604,105 @@ impl AgentView {
         cx.notify();
     }
 
-    /// The + button's Image in a browser: picks images on its device to attach.
+    /// The + button's Image: picks image files to attach. One the agent doesn't take as a
+    /// picture (a .heic, an .svg) goes as a file, as Files' would.
     #[cfg(target_family = "wasm")]
     pub(super) fn pick_images(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let picked = crate::browser_files::pick(crate::browser_files::PickOptions {
+        let options = PickOptions {
             accept: Some("image/*"),
             multiple: true,
-            folder: false,
-            capture: false,
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let files = match picked.await {
-                Ok(Some(files)) => files,
-                Ok(None) => return,
-                Err(error) => {
-                    log::error!("failed to pick images: {error:#}");
-                    return;
-                }
-            };
-            this.update_in(cx, |this, window, cx| {
-                for file in files {
-                    if let Some(format) = image_format(std::path::Path::new(&file.path)) {
-                        this.insert_image(format, file.bytes, cx);
-                    }
-                }
-                window.focus(&this.composer.focus_handle(cx), cx);
-            })
-            .log_err();
-        })
-        .detach();
+            ..Default::default()
+        };
+        self.pick_and_attach(options, window, cx);
     }
 
-    /// The + button's Image: picks image files to attach.
     #[cfg(not(target_family = "wasm"))]
     pub(super) fn pick_images(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: true,
-            prompt: Some("Add Image".into()),
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(paths))) = paths.await else {
-                return;
-            };
-            this.update_in(cx, |this, window, cx| {
-                for path in paths {
-                    if image_format(&path).is_some() {
-                        this.mention_path(path, cx);
-                    }
-                }
-                window.focus(&this.composer.focus_handle(cx), cx);
-            })
-            .log_err();
-        })
-        .detach();
+        self.pick_and_attach("Add Image", window, cx);
     }
 
-    /// The Add sheet's Files tile (web): any files, attached as uploads or images.
+    /// The Add sheet's Files tile: any files, attached as uploads or images in a browser, and
+    /// mentioned by their paths elsewhere, as the desktop's menu mentions them.
     #[cfg(target_family = "wasm")]
     pub(super) fn pick_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let picked = crate::browser_files::pick(crate::browser_files::PickOptions {
-            accept: None,
+        let options = PickOptions {
             multiple: true,
-            folder: false,
-            capture: false,
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let files = match picked.await {
-                Ok(Some(files)) => files,
-                Ok(None) => return,
-                Err(error) => {
-                    log::error!("failed to pick files: {error:#}");
-                    return;
-                }
-            };
-            this.update_in(cx, |this, window, cx| {
-                this.attach_browser_files(files, window, cx)
-            })
-            .log_err();
-        })
-        .detach();
+            ..Default::default()
+        };
+        self.pick_and_attach(options, window, cx);
     }
 
-    /// The Add sheet's Files tile (native): the system's file picker, the paths mentioned as
-    /// the desktop's menu mentions them.
     #[cfg(not(target_family = "wasm"))]
     pub(super) fn pick_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: true,
-            prompt: Some("Add File".into()),
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(paths))) = paths.await else {
-                return;
-            };
-            this.update_in(cx, |this, window, cx| {
-                for path in paths {
-                    this.mention_path(path, cx);
-                }
-                window.focus(&this.composer.focus_handle(cx), cx);
-            })
-            .log_err();
-        })
-        .detach();
+        self.pick_and_attach("Add File", window, cx);
     }
 
     /// The Add sheet's Camera tile (web only): a file input with `capture`, which a phone's
-    /// browser opens as its camera. Attached as the images of pick_images.
+    /// browser opens as its camera.
     #[cfg(target_family = "wasm")]
     pub(super) fn pick_camera(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let picked = crate::browser_files::pick(crate::browser_files::PickOptions {
+        let options = PickOptions {
             accept: Some("image/*"),
-            multiple: false,
-            folder: false,
             capture: true,
+            ..Default::default()
+        };
+        self.pick_and_attach(options, window, cx);
+    }
+
+    /// Attaches the files picked on the browser's device.
+    #[cfg(target_family = "wasm")]
+    fn pick_and_attach(
+        &mut self,
+        options: PickOptions,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Here, in the click: browsers open the picker for nothing later.
+        let picked = crate::browser_files::pick(options);
+        cx.spawn_in(window, async move |this, cx| {
+            let picked = picked.await;
+            this.update_in(cx, |this, window, cx| match picked {
+                Ok(Some(files)) => this.attach_browser_files(files, window, cx),
+                Ok(None) => {}
+                Err(error) => {
+                    this.attachment_failed(format!("Couldn't attach the files: {error:#}"), cx)
+                }
+            })
+            .log_err();
+        })
+        .detach();
+    }
+
+    /// Attaches the files picked in the system's picker, whose button says `prompt`.
+    #[cfg(not(target_family = "wasm"))]
+    fn pick_and_attach(
+        &mut self,
+        prompt: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some(prompt.into()),
         });
         cx.spawn_in(window, async move |this, cx| {
-            let files = match picked.await {
-                Ok(Some(files)) => files,
-                Ok(None) => return,
-                Err(error) => {
-                    log::error!("failed to pick from the camera: {error:#}");
-                    return;
-                }
+            // A picker that's closed may go without an answer.
+            let Ok(picked) = picked.await else {
+                return;
             };
-            this.update_in(cx, |this, window, cx| {
-                for file in files {
-                    if let Some(format) = image_format(std::path::Path::new(&file.path)) {
-                        this.insert_image(format, file.bytes, cx);
+            this.update_in(cx, |this, window, cx| match picked {
+                Ok(Some(paths)) => {
+                    for path in paths {
+                        this.mention_path(path, cx);
                     }
+                    window.focus(&this.composer.focus_handle(cx), cx);
                 }
-                window.focus(&this.composer.focus_handle(cx), cx);
+                Ok(None) => {}
+                Err(error) => {
+                    this.attachment_failed(format!("Couldn't open the file picker: {error:#}"), cx)
+                }
             })
             .log_err();
         })
@@ -836,15 +803,18 @@ impl AgentView {
     }
 
     pub(super) fn render_mention_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.mention_query.is_none() {
+        let Some(query) = &self.mention_query else {
             self.mention_menu_scroll.reset();
             return None;
-        }
+        };
+        let is_loading_files = self.files_loading
+            && matches!(self.mention_kind, MentionKind::Any | MentionKind::Files);
         let this = cx.entity().downgrade();
         Some(render_mention_menu(
             &self.mention_matches,
             self.mention_index,
-            self.files_loading,
+            is_loading_files,
+            nothing_listed(&query.query, nothing_to_mention(self.mention_kind)),
             &self.mention_menu_scroll,
             move |index, _, cx| {
                 this.update(cx, |this, cx| this.accept_mention(index, cx))

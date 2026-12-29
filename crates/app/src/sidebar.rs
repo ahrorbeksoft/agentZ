@@ -91,7 +91,7 @@ use selection::CardSelection;
 pub(crate) use switching::JUMP_HINT_DELAY;
 pub use switching::{Direction, NextThread, OpenCard, PreviousThread};
 use thread_list_rows::ThreadListRowKey;
-pub(crate) use thread_menu::delete_thread_detail;
+pub(crate) use thread_menu::{add_project, delete_thread_detail, terminal_project_to_add};
 use undo::{RefusalNotice, UndoNotice};
 
 /// How often relative activity times ("5m") are re-rendered.
@@ -105,7 +105,7 @@ pub(crate) const SUBTHREADS_INITIAL_COUNT: usize = 6;
 pub(crate) const SUBTHREADS_PAGE_COUNT: usize = 12;
 pub(crate) const DETAILS_DELAY: Duration = Duration::from_millis(500);
 pub const SIDEBAR_WIDTH: Pixels = px(290.);
-const RENAME_KEY_CONTEXT: &str = "SidebarRename";
+pub(crate) const RENAME_KEY_CONTEXT: &str = "SidebarRename";
 pub(crate) const SEARCH_KEY_CONTEXT: &str = "SidebarSearch";
 pub(crate) const ARCHIVED_ROW_HEIGHT: Rems = rems(2.25);
 /// t3code pages its settled shelf: recent history is the common lookup, the deep tail stays

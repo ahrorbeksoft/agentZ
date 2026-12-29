@@ -39,7 +39,7 @@ impl AgentView {
                         .justify_center()
                         .gap(px(8.))
                         .child(Icon::new(icon).size(IconSize::Medium).color(Color::Default))
-                        .child(div().text_size(px(14.)).child(label)),
+                        .child(div().text_size(rems_from_px(14_f32)).child(label)),
                 );
             if enabled {
                 tile.cursor_pointer().on_click(on_click)
@@ -161,7 +161,7 @@ impl AgentView {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(15.))
+                    .text_size(rems_from_px(15_f32))
                     .text_color(colors.text)
                     .child(label.into()),
             )

@@ -1,9 +1,8 @@
-//! The shell's modal layer: which modal shows (New Thread, Add Project, Worktree, machine,
-//! confirmation, account, Import Skills, MCP sign-in, Add a secret, then the overlay), and
-//! how it is presented — centered or near the top on desktop, a bottom sheet, full-height sheet or
-//! card on a phone (`design/mobile-view`, topic 13 A).
+//! The shell's modal layer: which modal shows ([`Shell::shown_modal`]), and how it is
+//! presented — centered or near the top on desktop, a bottom sheet, full-height sheet or card
+//! on a phone (`design/mobile-view`, topic 13 A).
 
-use gpui::{AnyElement, AnyView, Context, MouseButton, Window, div};
+use gpui::{AnyElement, AnyView, Context, Decorations, MouseButton, Window, div};
 
 use ui::prelude::*;
 
@@ -13,10 +12,10 @@ use crate::dialog_layout::{
     render_phone_dialog,
 };
 use crate::responsive::SafeAreaInsets;
+use crate::window_decorations::{self, RoundedTopCorners as _};
 
-/// The modal on screen (first of: New Thread, Add Project, Worktree, machine, confirmation,
-/// account, Import Skills, MCP sign-in, Add a secret, then the overlay), how it shows on a phone, and
-/// whether it is centered on desktop (dialogs) or sits near the top as Zed's pickers.
+/// The modal on screen, how it shows on a phone, and whether it is centered on desktop
+/// (dialogs) or sits near the top as Zed's pickers.
 pub(super) struct ShownModal {
     pub(super) view: AnyView,
     pub(super) phone: PhoneDialog,
@@ -114,6 +113,10 @@ impl Shell {
                 } else {
                     DIALOG_DIM
                 }))
+                .map(|backdrop| match window_decorations::frame(window) {
+                    Decorations::Client { tiling } => backdrop.rounded_top_corners(tiling),
+                    Decorations::Server => backdrop,
+                })
                 // As Zed's modal layer: nothing under the backdrop gets the mouse
                 // (the title bar would start a window drag and swallow the click),
                 // and pressing on it dismisses at once.
