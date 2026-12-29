@@ -16,7 +16,7 @@ use util::ResultExt as _;
 use super::{DraftLanding, Shell, ThreadView};
 use crate::machines::{MachineId, Machines, ProjectKey, Scope, ThreadKey};
 use crate::new_thread_modal::{NewThreadModal, NewThreadModalEvent};
-use crate::{NewChat, NewThread, OpenFolder};
+use crate::{AddProject, NewChat, NewThread};
 
 impl Shell {
     /// The project the sidebar lists a thread under.
@@ -101,7 +101,7 @@ impl Shell {
         }
         let machines = self.machines.read(cx);
         if machines.project_groups(cx).is_empty() {
-            window.dispatch_action(Box::new(OpenFolder), cx);
+            window.dispatch_action(Box::new(AddProject), cx);
             return;
         }
         let project = match machines.visible_groups(cx).as_slice() {
@@ -221,6 +221,7 @@ impl Shell {
                 agent_id,
                 choice,
                 AccountChoice::Default,
+                Vec::new(),
                 cx,
             )
         });

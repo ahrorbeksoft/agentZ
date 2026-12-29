@@ -240,7 +240,12 @@ impl SnoozeUnit {
     }
 }
 
-/// How long "Snooze for `amount` `unit`" is, when the amount is a positive number.
+/// The longest a thread snoozes: about ten years. A time past what a date can hold would end
+/// the app as it's drawn, a few held keys away.
+const LONGEST_SNOOZE: Duration = Duration::from_secs(10 * 366 * 24 * 60 * 60);
+
+/// How long "Snooze for `amount` `unit`" is, when the amount is a positive number that isn't
+/// past [`LONGEST_SNOOZE`].
 fn snooze_duration(amount: &str, unit: SnoozeUnit) -> Option<Duration> {
     let amount: f64 = amount.trim().parse().ok()?;
     if !amount.is_finite() || amount <= 0. {
@@ -248,7 +253,7 @@ fn snooze_duration(amount: &str, unit: SnoozeUnit) -> Option<Duration> {
     }
     Duration::try_from_secs_f64(amount * unit.length().as_secs_f64())
         .ok()
-        .filter(|duration| !duration.is_zero())
+        .filter(|duration| !duration.is_zero() && *duration <= LONGEST_SNOOZE)
 }
 
 /// Custom… from the snooze menu: t3code's dialog in its Duration mode, "Snooze for" an amount
@@ -303,7 +308,7 @@ impl CustomSnoozeModal {
 
     fn confirm(&mut self, _: &menu::Confirm, _: &mut Window, cx: &mut Context<Self>) {
         let Some(duration) = self.duration(cx) else {
-            self.error = Some("Enter a positive duration.".into());
+            self.error = Some("Enter a positive duration of up to 10 years.".into());
             cx.notify();
             return;
         };
@@ -496,6 +501,10 @@ mod tests {
             Some(90 * MINUTE)
         );
         assert_eq!(snooze_duration("3", SnoozeUnit::Days), Some(3 * DAY));
+        assert_eq!(snooze_duration("3650", SnoozeUnit::Days), Some(3650 * DAY));
+        // Past what a date holds, which drawing "Until …" would panic on.
+        assert_eq!(snooze_duration("96000000", SnoozeUnit::Days), None);
+        assert_eq!(snooze_duration("2300000000", SnoozeUnit::Hours), None);
         for amount in ["", "0", "-1", "soon", "inf", "NaN"] {
             assert_eq!(
                 snooze_duration(amount, SnoozeUnit::Minutes),
@@ -511,6 +520,7 @@ mod tests {
             crate::init_for_test(cx);
             init(cx);
             let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
+            client.update(cx, |client, cx| client.set_online_for_test(cx));
             crate::machines::init_for_test(vec![client.clone()], cx);
             client
         });
@@ -565,7 +575,7 @@ mod tests {
         modal.read_with(cx, |modal, _| {
             assert_eq!(
                 modal.error.as_ref().map(SharedString::as_ref),
-                Some("Enter a positive duration.")
+                Some("Enter a positive duration of up to 10 years.")
             );
         });
 

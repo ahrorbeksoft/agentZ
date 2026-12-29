@@ -103,6 +103,7 @@ mod thread_entity;
 mod thread_find;
 mod thread_inspector;
 mod thread_markdown;
+mod thread_menu_entries;
 mod thread_place;
 mod thread_terminals;
 mod times;
@@ -149,7 +150,7 @@ actions!(
         /// Quits the application.
         Quit,
         /// Adds one or more folders as projects.
-        OpenFolder,
+        AddProject,
         /// Opens the project switcher in the title bar.
         ToggleProjectSwitcher,
         /// Starts a new thread in the selected project.
@@ -292,7 +293,7 @@ fn bind_keys(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("alt-f4", Quit, None)]);
     cx.bind_keys([
         KeyBinding::new(secondary!("q"), Quit, None),
-        KeyBinding::new(secondary!("o"), OpenFolder, context),
+        KeyBinding::new(secondary!("o"), AddProject, context),
         KeyBinding::new(secondary!("alt-o"), ToggleProjectSwitcher, context),
         KeyBinding::new(secondary!("n"), NewThread, context),
         // t3code's mod+alt+n.
@@ -340,7 +341,7 @@ fn init_actions(cx: &mut App) {
         ]),
         Menu::new("File").items([
             MenuItem::action("New Thread…", NewThread),
-            MenuItem::action("Open Folder…", OpenFolder),
+            MenuItem::action("Add Project…", AddProject),
             MenuItem::action("Switch Project…", ToggleProjectSwitcher),
             MenuItem::separator(),
             MenuItem::action("Open in Editor", OpenInEditor),

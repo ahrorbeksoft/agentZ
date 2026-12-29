@@ -3,12 +3,14 @@
 //! how it is presented — centered or near the top on desktop, a bottom sheet, full-height sheet or
 //! card on a phone (`design/mobile-view`, topic 13 A).
 
-use gpui::{AnyElement, AnyView, Context, MouseButton, Window, div, px};
+use gpui::{AnyElement, AnyView, Context, MouseButton, Window, div};
 
 use ui::prelude::*;
 
 use super::{OverlayKind, Shell};
-use crate::dialog_layout::{DIALOG_MARGIN, PhoneDialog, SHEET_TOP_GAP, render_phone_dialog};
+use crate::dialog_layout::{
+    DIALOG_MARGIN, PICKER_TOP, PhoneDialog, SHEET_TOP_GAP, render_phone_dialog,
+};
 use crate::responsive::SafeAreaInsets;
 
 /// The modal on screen (first of: New Thread, Add Project, Worktree, machine, confirmation,
@@ -102,7 +104,7 @@ impl Shell {
                     } else if shown.is_centered {
                         backdrop.items_center()
                     } else {
-                        backdrop.pt(px(96.))
+                        backdrop.pt(PICKER_TOP)
                     }
                 })
                 .bg(gpui::black().opacity(if is_phone { 0.45 } else { 0.25 }))

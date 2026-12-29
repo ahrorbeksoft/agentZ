@@ -215,7 +215,7 @@ impl SettingsPage {
                                 .iter()
                                 .any(|client| client.read(cx).is_checking_routes()),
                         ))
-                        .tooltip(Tooltip::text("Try every machine's routes now"))
+                        .tooltip(Tooltip::text("Try Every Machine's Routes Now"))
                         .on_click(move |_, _, cx| {
                             for client in &remote {
                                 client.update(cx, |client, cx| client.check_routes(cx));
