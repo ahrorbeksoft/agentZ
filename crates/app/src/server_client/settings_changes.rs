@@ -3,6 +3,7 @@
 //! and not from what the server had before. One the server refuses goes again.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use agentz_protocol::accounts::{
     AccountId, AccountsUpdate, AgentAccounts, SharedAccountSection, SharedAccountSettings,
@@ -12,7 +13,7 @@ use agentz_protocol::{AgentSettingsChange, Request};
 use gpui::Context;
 use util::ResultExt as _;
 
-use super::ServerClient;
+use super::{ServerClient, SharedAccounts};
 
 #[derive(Default)]
 pub(super) struct SettingsChanges {
@@ -20,7 +21,7 @@ pub(super) struct SettingsChanges {
     /// Oldest first.
     unconfirmed: Vec<UnconfirmedChange>,
     /// The server's own copy of the accounts of the agents with one.
-    confirmed: BTreeMap<AgentId, AgentAccounts>,
+    confirmed: SharedAccounts,
 }
 
 struct UnconfirmedChange {
@@ -62,7 +63,7 @@ impl UnconfirmedChange {
 impl SettingsChanges {
     /// What the app shows: the server's copy with the changes to come over it.
     fn shown(&self, agent_id: &AgentId) -> Option<AgentAccounts> {
-        let mut accounts = self.confirmed.get(agent_id)?.clone();
+        let mut accounts = (**self.confirmed.get(agent_id)?).clone();
         for change in &self.unconfirmed {
             if change.agent_id == *agent_id {
                 change.apply(&mut accounts);
@@ -148,8 +149,8 @@ impl ServerClient {
         let Some(shown) = self.settings_changes.shown(agent_id) else {
             return;
         };
-        if self.accounts.get(agent_id) != Some(&shown) {
-            self.accounts.insert(agent_id.clone(), shown);
+        if self.agent_accounts(agent_id) != Some(&shown) {
+            self.accounts.insert(agent_id.clone(), Arc::new(shown));
             self.settings_revision += 1;
             cx.notify();
         }
@@ -157,8 +158,10 @@ impl ServerClient {
 
     /// The server's accounts changed: what it sends changes its own copy, not what's shown.
     pub(super) fn update_accounts(&mut self, update: AccountsUpdate, cx: &mut Context<Self>) {
-        let mut accounts = self.accounts.clone();
-        accounts.extend(self.settings_changes.confirmed.clone());
+        let mut accounts = self.accounts_snapshot();
+        for (agent_id, confirmed) in &self.settings_changes.confirmed {
+            accounts.insert(agent_id.clone(), (**confirmed).clone());
+        }
         update.apply(&mut accounts);
         self.set_accounts(accounts, cx);
     }
@@ -178,13 +181,17 @@ impl ServerClient {
             };
             changes
                 .confirmed
-                .insert(agent_id.clone(), confirmed.clone());
+                .insert(agent_id.clone(), Arc::new(confirmed.clone()));
             if let Some(shown) = changes.shown(&agent_id) {
                 accounts.insert(agent_id, shown);
             }
         }
-        if accounts != self.accounts {
-            self.accounts = accounts;
+        let known = self.accounts.iter().map(|(agent, known)| (agent, &**known));
+        if !accounts.iter().eq(known) {
+            self.accounts = accounts
+                .into_iter()
+                .map(|(agent_id, accounts)| (agent_id, Arc::new(accounts)))
+                .collect();
             self.settings_revision += 1;
             cx.notify();
         }
@@ -249,7 +256,7 @@ mod tests {
     #[gpui::test]
     fn a_change_builds_on_the_one_before_it(cx: &mut TestAppContext) {
         let (client, agent_id, id) = slow_machine(cx);
-        let before = client.read_with(cx, |client, _| client.all_accounts().clone());
+        let before = client.read_with(cx, |client, _| client.accounts_snapshot());
         hide(&client, &agent_id, id, "a", cx);
         hide(&client, &agent_id, id, "b", cx);
         client.read_with(cx, |client, _| {
@@ -310,7 +317,7 @@ mod tests {
         models: &[&str],
         cx: &mut TestAppContext,
     ) -> BTreeMap<AgentId, AgentAccounts> {
-        let mut copy = client.read_with(cx, |client, _| client.all_accounts().clone());
+        let mut copy = client.read_with(cx, |client, _| client.accounts_snapshot());
         if let Some(account) = copy.get_mut(agent_id).and_then(|all| all.account_mut(id)) {
             account.settings.models = Some(ModelPreferences {
                 hidden: models.iter().map(ToString::to_string).collect(),

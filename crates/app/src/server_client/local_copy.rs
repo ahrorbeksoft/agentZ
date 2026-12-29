@@ -494,6 +494,8 @@ impl ServerClient {
     /// Takes the session as it is now into the copy, which only one that's written needs.
     fn take_in_session(&mut self, cx: &mut Context<Self>) {
         let projects_revision = self.resumed_projects_revision();
+        let has_session = self.local_copy.copy.session.is_some() && projects_revision.is_some();
+        let accounts = has_session.then(|| self.accounts_snapshot());
         self.local_copy.copy.machine_id = self.machine_id();
         if let Some(session) = &mut self.local_copy.copy.session
             && let Some(projects_revision) = projects_revision
@@ -504,7 +506,7 @@ impl ServerClient {
             session.projects_thread_ids = None;
             let registry = self.registry.read(cx);
             session.registry = Some((**registry).clone());
-            session.accounts = self.accounts.clone();
+            session.accounts = accounts.unwrap_or_default();
         } else if let Some(session) = &self.local_copy.copy.session
             && session.projects_thread_ids.is_some()
         {

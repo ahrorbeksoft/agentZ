@@ -9,6 +9,7 @@ use agent_thread::{AgentThread, Attachments};
 use agentz_protocol::ConnectionId;
 use agentz_protocol::accounts::AgentAccount;
 use agentz_protocol::agents::AgentId;
+use agentz_protocol::diff::RestoreAvailability;
 use agentz_protocol::mcp_servers::AGENTZ_SERVER_NAME;
 use agentz_protocol::thread::ThreadAgent;
 use anyhow::{Context as _, Result, anyhow};
@@ -462,7 +463,10 @@ impl Server {
 
     /// Takes a checkpoint as each of a thread's turns starts and ends.
     pub(super) fn turn_hook(&self, cwd: PathBuf, thread_id: ThreadId) -> agent_thread::TurnHook {
-        let checkpoints = Checkpoints::new(cwd, &self.machine.id, thread_id);
+        let mut checkpoints = Checkpoints::new(cwd, &self.machine.id, thread_id);
+        if self.restore_availability(thread_id) == RestoreAvailability::Available {
+            checkpoints = checkpoints.in_own_workspace();
+        }
         Arc::new(move |point| {
             let checkpoints = checkpoints.clone();
             async move { checkpoints.on_turn(point).await }.boxed()

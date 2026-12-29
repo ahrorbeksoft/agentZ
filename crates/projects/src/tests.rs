@@ -1091,6 +1091,24 @@ fn runtime_changes_do_not_write_the_state() {
     );
     assert_eq!(store.saved_revision(), saved_revision);
 
+    // A terminal's log goes on all day: what it did last is saved with the next change that
+    // is, or as the state is flushed.
+    let revision = store.revision();
+    store.record_terminal_activity(thread);
+    assert!(store.revision() > revision, "clients hear of it");
+    store.save_changes();
+    std::thread::sleep(SAVE_DEBOUNCE * 2);
+    assert_eq!(file_identity(&state_path), file);
+    let active_at = |store: &ProjectStore| {
+        let active_at = store.thread(thread)?.last_activity_at?;
+        let since_epoch = active_at.duration_since(std::time::UNIX_EPOCH).ok()?;
+        Some(since_epoch.as_millis())
+    };
+    store.flush_saves();
+    let saved = ProjectStore::load(Some(state_path.clone())).expect("loads");
+    assert_eq!(active_at(&saved), active_at(&store));
+
+    file = file_identity(&state_path);
     store.rename_thread(thread, "Fix the login bug".into());
     assert!(store.saved_revision() > saved_revision);
     store.flush_saves();

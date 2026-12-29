@@ -336,7 +336,8 @@ impl ComposerDraft {
 }
 
 /// Copies an image kept for thread `from` on `source`'s machine to thread `to` on `target`'s,
-/// and gives the copy's id.
+/// and gives the copy's id. On one machine its server does it: the image, megabytes of it,
+/// doesn't come here and go back.
 pub(super) async fn copy_image(
     source: &Entity<ServerClient>,
     from: ThreadId,
@@ -345,26 +346,33 @@ pub(super) async fn copy_image(
     id: AttachmentId,
     cx: &mut gpui::AsyncApp,
 ) -> anyhow::Result<AttachmentId> {
-    let response = source
-        .read_with(cx, |client, _| {
-            client.request(Request::Attachment {
-                thread_id: from,
-                id,
-                thumbnail: false,
+    let copy = if source == target {
+        Request::CopyAttachment {
+            thread_id: to,
+            from,
+            id,
+        }
+    } else {
+        let response = source
+            .read_with(cx, |client, _| {
+                client.request(Request::Attachment {
+                    thread_id: from,
+                    id,
+                    thumbnail: false,
+                })
             })
-        })
-        .await?;
-    let Response::AttachmentData(data) = response else {
-        anyhow::bail!("unexpected response: {response:?}");
+            .await?;
+        let Response::AttachmentData(data) = response else {
+            anyhow::bail!("unexpected response: {response:?}");
+        };
+        Request::AddAttachment {
+            thread_id: to,
+            mime_type: data.mime_type,
+            data: data.data,
+        }
     };
     let response = target
-        .read_with(cx, |client, _| {
-            client.request(Request::AddAttachment {
-                thread_id: to,
-                mime_type: data.mime_type,
-                data: data.data,
-            })
-        })
+        .read_with(cx, |client, _| client.request(copy))
         .await?;
     match response {
         Response::Attachment(id) => Ok(id),

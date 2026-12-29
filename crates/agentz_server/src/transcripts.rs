@@ -124,11 +124,22 @@ impl TranscriptSaver {
         })
     }
 
-    /// Serializes `transcript` and queues its durable write on the background thread.
-    pub(crate) fn save(&self, thread_id: ThreadId, transcript: TranscriptRef<'_>) -> Result<()> {
+    /// Whether a save or removal of the thread's transcript hasn't landed yet, so its file, or
+    /// that it has none, says nothing.
+    pub(crate) fn is_pending(&self, thread_id: ThreadId) -> bool {
+        self.pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains_key(&thread_id)
+    }
+
+    /// Serializes `transcript` and queues its durable write on the background thread. Returns
+    /// how long it is.
+    pub(crate) fn save(&self, thread_id: ThreadId, transcript: TranscriptRef<'_>) -> Result<usize> {
         let json = serde_json::to_vec(&transcript).context("encoding a transcript")?;
+        let length = json.len();
         let Some(sender) = &self.sender else {
-            return Ok(());
+            return Ok(length);
         };
         let generation = self.next_generation.fetch_add(1, Ordering::Relaxed);
         // Mark and send under the same lock a reader checks and sends under, so its flush
@@ -151,7 +162,7 @@ impl TranscriptSaver {
         if !sent {
             clear_pending(&self.pending, thread_id, generation);
         }
-        Ok(())
+        Ok(length)
     }
 
     /// Drops any unsent save for `thread_id` and removes its file on the background thread.

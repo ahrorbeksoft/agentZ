@@ -276,6 +276,12 @@ impl AgentThread {
         self.has_conversation.then_some(self.conversation_revision)
     }
 
+    /// Whether something changed since `saved`, a [`Self::conversation_revision`], that can't
+    /// wait for a turn's work to pile up: a message of the user's, or the turn's end.
+    pub fn saves_soon(&self, saved: Option<u64>) -> bool {
+        !self.is_working() || saved.is_none_or(|saved| saved < self.user_message_revision)
+    }
+
     /// The conversation for the server to keep, once the thread has all of it: not while its
     /// session is still replaying it.
     pub fn transcript(&self) -> Option<TranscriptRef<'_>> {

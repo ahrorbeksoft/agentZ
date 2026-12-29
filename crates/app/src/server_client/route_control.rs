@@ -109,6 +109,17 @@ impl ServerClient {
         }
     }
 
+    /// Settings shows the machine's routes: each is timed now, as those that take a whole
+    /// connection to ask aren't again while the machine stays connected (`ProbeDepth`), and one
+    /// that didn't answer as it connected would say so for days.
+    pub fn time_routes(&self) {
+        if self.is_online()
+            && let Some(probe_now) = &self.routes.probe_now
+        {
+            probe_now.unbounded_send(false).ok();
+        }
+    }
+
     /// Whether Check Now is trying the routes: each of them while connected, else to connect.
     /// Not while a machine that's away is tried again by itself.
     pub fn is_checking_routes(&self) -> bool {
@@ -223,7 +234,8 @@ mod tests {
     use super::*;
     use crate::app_settings::{MachineProfile, SavedRoute};
     use crate::machines::MachineId;
-    use crate::server_client::FoundRoute;
+    use crate::server_client::connection::ProbeDepth;
+    use crate::server_client::{FoundRoute, Retry};
 
     fn devbox(cx: &mut TestAppContext) -> gpui::Entity<ServerClient> {
         cx.update(|cx| {
@@ -360,6 +372,64 @@ mod tests {
                 (RouteKind::Ssh, "root@devbox1".into()),
             ]
         );
+    }
+
+    /// A machine found on the network again is tried at once: away, it was known to be there
+    /// and still waited out up to two minutes. Connected, a way above the one in use in the
+    /// user's own order is.
+    #[gpui::test]
+    fn a_machine_found_again_is_tried_at_once(cx: &mut TestAppContext) {
+        let client = devbox(cx);
+        let found = |kind, address: &str| FoundRoute {
+            route: Route::new(kind, address, address),
+            fingerprint: "ab".into(),
+        };
+        let here = found(RouteKind::ThisNetwork, "192.168.1.40:7400");
+        let tailnet = found(RouteKind::Tailscale, "100.101.7.12:7400");
+        let profile = MachineProfile {
+            addresses: Vec::new(),
+            learned_addresses: Vec::new(),
+            route_order: Some(vec![RouteKind::Tailscale, RouteKind::ThisNetwork]),
+            ..profile()
+        };
+        let away = MachineStatus::Reconnecting("no route answered".into());
+        let waiting = |client: &mut ServerClient| {
+            let (retry_now, retries) = futures::channel::oneshot::channel();
+            client.retry_now = Some(retry_now);
+            retries
+        };
+        client.update(cx, |client, cx| {
+            client.set_route_settings(&profile, &RouteKind::DEFAULT_ORDER, cx);
+            client.set_status_for_test(away, cx);
+            let mut retries = waiting(client);
+            client.set_found_routes(vec![here.clone()], cx);
+            assert_eq!(retries.try_recv(), Ok(Some(Retry::Found)), "tried now");
+
+            let mut retries = waiting(client);
+            client.set_found_routes(Vec::new(), cx);
+            assert_eq!(retries.try_recv(), Ok(None), "nothing to try");
+
+            client.set_online_for_test(cx);
+            client.routes.in_use = Some(here.route.clone());
+            let mut probes = client.probe_requests_for_test();
+            client.set_found_routes(vec![here.clone()], cx);
+            assert!(probes.try_recv().is_err(), "it's the one in use");
+            client.set_found_routes(vec![here, tailnet], cx);
+            assert!(probes.try_recv().is_ok(), "the user has it above");
+        });
+    }
+
+    /// A Cloud Relay below the route in use was connected to every 30 seconds, only to time it.
+    #[test]
+    fn regular_probes_leave_routes_that_take_a_connection() {
+        let this_network = Route::new(RouteKind::ThisNetwork, "192.168.1.40:7400", "");
+        let relay = Route::new(RouteKind::Relay, "t-0123.1lc.uz", "");
+        let ssh = Route::new(RouteKind::Ssh, "root@devbox1", "");
+        let checked =
+            |depth: ProbeDepth| [&this_network, &relay, &ssh].map(|route| depth.checks(route));
+        assert_eq!(checked(ProbeDepth::Regular), [true, false, false]);
+        assert_eq!(checked(ProbeDepth::Network), [true, true, false]);
+        assert_eq!(checked(ProbeDepth::Full), [true, true, true]);
     }
 
     /// A network's address the server says it listens at now is a route beside the one it

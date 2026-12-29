@@ -71,11 +71,10 @@ const RESULT_LIMIT: usize = 8_000;
 /// Search answers at most this many tools (t3code's McpToolExposure).
 const SEARCH_LIMIT: usize = 10;
 /// All declared definitions together stay under this, so the ACP caller's `tools/list`
-/// answers in one bound. Set just above the tools declared when the catalog came, and raised
-/// for `request_secret` (design/secrets), which agents call directly and so isn't behind the
-/// search.
+/// answers in one bound, and as most agents carry them in every request. Set just above what
+/// they take: raise it only for words agents need.
 #[cfg(test)]
-pub(crate) const DECLARED_LIMIT: usize = 70_000;
+pub(crate) const DECLARED_LIMIT: usize = 65_500;
 
 /// The tools whose `machine` argument names the thing they act on, not the machine the
 /// action goes to.
@@ -167,10 +166,13 @@ pub(super) fn wrapper_definitions() -> Vec<Value> {
     ]
 }
 
-/// The catalog tools as ordinary MCP definitions, for the one agent that gets them declared.
-pub(super) fn catalog_definitions() -> Vec<Value> {
+/// The catalog tools as ordinary MCP definitions, for the one agent that gets them declared:
+/// all of them for a thread that `changes_agentz` ([`Server::catalog_caller`]), and only those
+/// that read for one that doesn't.
+pub(super) fn catalog_definitions(changes_agentz: bool) -> Vec<Value> {
     definitions::tools()
         .iter()
+        .filter(|tool| changes_agentz || tool.tier == Tier::Read)
         .map(|tool| tool.definition())
         .collect()
 }

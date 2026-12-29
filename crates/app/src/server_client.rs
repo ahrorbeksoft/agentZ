@@ -10,7 +10,7 @@ use web_time::Instant;
 use agentz_client::Connection;
 #[cfg(not(target_family = "wasm"))]
 use agentz_client::ssh::{Ssh, UploadProgress};
-use agentz_protocol::accounts::{AgentAccount, AgentAccounts};
+use agentz_protocol::accounts::AgentAccount;
 use agentz_protocol::agents::{AgentId, AgentSettings};
 use agentz_protocol::artifacts::{
     Artifact, ArtifactRequest, Artifacts, DesignDefaults, DesignSettings, PageTheme,
@@ -75,6 +75,7 @@ pub(crate) use network::{keep_token, this_mac_name};
 pub use routes::{FoundRoute, RouteSource, RouteStatus, route_icon, route_mark};
 #[cfg(not(target_family = "wasm"))]
 pub(crate) use server_binary::{release_server_binary, server_binary};
+pub use session_state::SharedAccounts;
 
 const MIN_RETRY_DELAY: Duration = Duration::from_millis(250);
 const MAX_RETRY_DELAY: Duration = Duration::from_secs(5);
@@ -140,6 +141,9 @@ enum Retry {
     Asked,
     /// The Mac woke: the network may need a moment, and the backoff stays.
     Woke,
+    /// A way to the machine showed up: the backoff starts over, and until it connects it says
+    /// why it's away, as nobody asked.
+    Found,
 }
 
 /// What came of asking a server to update.
@@ -208,7 +212,7 @@ pub struct ServerClient {
     agent_settings: BTreeMap<AgentId, AgentSettings>,
     /// Each agent's accounts, for those that have any, with `settings_changes` over the
     /// server's.
-    accounts: BTreeMap<AgentId, AgentAccounts>,
+    accounts: SharedAccounts,
     settings_changes: settings_changes::SettingsChanges,
     /// Raised whenever `agent_settings` or `accounts` change, so views that derive from them
     /// (the model picker) redo their work only then, not on every notification.
@@ -780,8 +784,12 @@ impl ServerClient {
     /// Tries again now instead of waiting out the backoff, as after fixing what needed
     /// attention.
     pub fn retry(&mut self) {
+        self.stop_waiting(Retry::Asked);
+    }
+
+    fn stop_waiting(&mut self, why: Retry) {
         if let Some(retry_now) = self.retry_now.take() {
-            retry_now.send(Retry::Asked).ok();
+            retry_now.send(why).ok();
         }
     }
 
@@ -813,9 +821,7 @@ impl ServerClient {
         if let Some(probe_now) = &self.routes.probe_now {
             probe_now.unbounded_send(false).ok();
         }
-        if let Some(retry_now) = self.retry_now.take() {
-            retry_now.send(Retry::Woke).ok();
-        }
+        self.stop_waiting(Retry::Woke);
     }
 
     /// Whether the connected server has the feature. An older server lacks newer ones.

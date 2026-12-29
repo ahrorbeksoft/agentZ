@@ -1178,13 +1178,13 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   agent's threads the user didn't rename get one, once each, as their automatic title, from
   their first non-empty message (one queued as the first turn ended counts too); it replaces a
   title the agent set (ACP's `session_info_update`, which Factory Droid sends), and the
-  agent's later titles don't replace it (`Server::takes_agents_title`). A CLI that fails leaves
-  the thread to the agent's own title, one it gave meanwhile included, and is asked again after
-  the thread's next turn, twice in all (`MAX_TITLE_FAILURES`). The server looks for the CLIs at
-  start and whenever the setting changes, with Codex's models from `codex debug models` and
-  the others' from t3code's lists; the page picks the provider, model and reasoning effort
-  (by default t3code's GPT-6-Luna or Claude Haiku 5.5, on Low; a model that takes no effort,
-  as Haiku 4.5, runs without one).
+  agent's later titles don't replace it (`Server::takes_agents_title`), after a restart
+  too (`Thread::has_generated_title`). A CLI that fails leaves the thread to the agent's own
+  title, one it gave meanwhile included, and is asked again after the thread's next turn, twice
+  in all (`MAX_TITLE_FAILURES`). The server looks for the CLIs at start and whenever the setting
+  changes, with Codex's models from `codex debug models` and the others' from t3code's lists;
+  the page picks the provider, model and reasoning effort (by default t3code's GPT-6-Luna or
+  Claude Haiku 5.5, on Low; a model that takes no effort, as Haiku 4.5, runs without one).
   While it's on, Regenerate Title (t3code's Regenerate title, after Rename in a card's menu
   and the title menu; not on drafts or terminal threads) titles the thread again
   (`Request::RegenerateTitle`) with t3code's regeneration prompt, which names the previous
@@ -2815,12 +2815,14 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
 - **Whole conversations** (`agentz_server/src/transcripts.rs`, `AgentThread::{restore_transcript,
   transcript}`; t3code keeps its own history and ignores the replay): agents replay only part
   of a long session when it loads, so the server keeps
-  each thread's conversation in `transcripts/`, saved at most 2 seconds after it changes, when
-  its agent stops, and before the server exits or hands off. Saves are serialized when they're
-  due and written by one saver thread in each thread's order; opening a thread waits for any
-  queued write of it and reads it off the server's task, and the session doesn't open until
-  that read lands, so replayed messages can't be added underneath it. While
-  its session loads the replayed messages, tool calls and plan are dropped. The session opens
+  each thread's conversation in `transcripts/`, saved at most 2 seconds after the user's
+  message or a turn's end, when its agent stops, and before the server exits or hands off.
+  What a turn adds as it runs is saved every 2 seconds too, and less often in a conversation
+  over 1 MB, up to every 30 seconds (`turn_save_delay`), as each save writes all of it. Saves
+  are serialized when they're due and written by one saver thread in each thread's order;
+  opening a thread waits for any queued write of it and reads it off the server's task, and
+  the session doesn't open until that read lands, so replayed messages can't be added
+  underneath it. While its session loads the replayed messages, tool calls and plan are dropped. The session opens
   with plain requests, as Zed's (`agent_thread::open_session`): `session/load` when the agent
   advertises `loadSession`, else `session/resume` with no replay
   (`SessionRestore::ResumedWithoutHistory`), and `session/new` when neither works, or
@@ -3061,10 +3063,11 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   Stop (`thread_inspector/push.rs`; t3code 2becd9857, `design/upstream-features/`, topic 8 A):
   Stop (`Request::StopGitPush`) ends git's push, the commit stays, a push the remote already took
   isn't undone, and the outcome says "Committed a1b2c3d; push stopped"; "Changes vs origin/main"
-  with the lines added and removed (`DiffScope::AgainstBase`, asked again as each turn ends),
-  which opens the diff panel at that scope (`AgentViewEvent::OpenChangesAgainstBase`,
-  `DiffPanel::set_scope`), or while that's what it shows hides it (`ToggleDiff`;
-  `Shell::tell_changes_scope`); and t3code's
+  with the lines added and removed (`DiffScope::AgainstBase`, counted by
+  `Request::ThreadChanges` and again as each turn ends, while the row shows;
+  `ThreadInspector::set_shown`), which opens the diff panel at that scope
+  (`AgentViewEvent::OpenChangesAgainstBase`, `DiffPanel::set_scope`), or while that's what it
+  shows hides it (`ToggleDiff`; `Shell::tell_changes_scope`); and t3code's
   lineage (`ThreadRelationshipsControl` and `ThreadSubagentsPanel`; `thread_inspector/lineage.rs`,
   `thread_inspector/lineage_tree.rs`; `design/composer-subthreads`, topic 7 A), only when there is
   one: "Lineage" over the parent (t3code's corner-up arrow, a one-line row), then this thread's
@@ -3468,16 +3471,17 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   `CopiedMention`: the prompt part, and the machine and thread it was copied in), so pasting
   in a composer brings the chips back (`AgentView::paste_copied_chips`) and pasting anywhere
   else is the text. A sent message's Copy button does it for its images. An image copied in
-  another thread is fetched from it and kept for this one (`Request::Attachment`, then
-  `Request::AddAttachment`, as a pasted image is); a file or thread of another machine pastes
-  as its text. The metadata lives only as long as the clipboard's text is what was copied
+  another thread is kept for this one too (`Request::CopyAttachment`; one of another machine is
+  fetched and sent there, `Request::Attachment`, then `Request::AddAttachment`, as a pasted
+  image is); a file or thread of another machine pastes as its text. The metadata lives only as long as the clipboard's text is what was copied
   (GPUI's clipboard keeps it that way on every platform). Paste as Plain
   Text pastes only text. A chat's @ lists Projects, every project's Threads and its own Files
   (see Chats). Artifacts come first (after a chat's Projects; see Artifacts).
 - **Sending mentions** (`PromptPart`, `agent_thread::MessagePart`): a message goes as its parts
   in order. The server reads a mentioned file (up to 1 MB of text) and takes a mentioned
-  thread's conversation (`thread::mentioned_thread`, the handoff's summary), starting its agent
-  and waiting up to 30 seconds for it to load. As Zed sends them, a file is embedded for agents
+  thread's conversation (`thread::mentioned_thread`, the handoff's summary), as it's kept when
+  its agent isn't running (`server/kept_conversations.rs`), or for one nothing is kept of,
+  starting its agent and waiting up to 30 seconds for it to load. As Zed sends them, a file is embedded for agents
   that take embedded context and a link otherwise, a folder is a link, a thread is embedded or
   plain text, and an image (`PromptPart::Image`, by its attachment id, read from the thread's
   store) goes only to agents that take images. The user's message shows each mention as Zed
@@ -3694,7 +3698,9 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   asked for are read from the file as the row opens, which its foot says. An edit of one file
   opens to its diff, its row having the path and +2 −2 already
   (`single_diff_in_row`); an edit of several files opens to a header per file (its icon, path
-  and +2 −2) over each diff. Diffs have the new file's line
+  and +2 −2) over each diff. An agent may give the whole file before and after, so the lines are
+  compared by imara-diff (`FileDiff::hunks`, Zed's too): each change with 3 lines around it, a
+  "…" row for those left out between two. Diffs have the new file's line
   numbers in a gutter when the agent says where each hunk starts (`FileDiff::start_line`, from
   its locations). A command opens to `$ command` (a script numbered in a gutter), its output
   without the agent's fences and "Exit code" lines, what later calls read from it or typed
@@ -5012,9 +5018,11 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   new revision to every connected target (`Machines::sync_logins`: `Export` on the source,
   `Store` on the target). With it closed, the target's server pulls over the source's network
   listener (`NetworkHello::SyncedLogin`, TLS pinned to the source's key, the machine id
-  checked first) with a token per target the source keeps in `agentz-sync-targets.json`
-  (0600) and the target in `agentz-sync-source.json`: before starting a thread (waiting up to
-  15 seconds), every 5 minutes once a Codex copy is within 30 minutes of its end (asking for a
+  checked first, all of the source's addresses tried at once and the token sent to the first
+  that answers) with a token per target the source keeps in `agentz-sync-targets.json`
+  (0600) and the target in `agentz-sync-source.json`: before starting a thread, unless the
+  login came within the last 5 minutes (waiting up to 3 seconds, 15 when the login held is
+  refused or a Codex copy near its end), every 5 minutes once a Codex copy is within 30 minutes of its end (asking for a
   renewal), when the vendor refuses the copy (a login check or usage read finds it logged
   out), and on Sync Now. A target's Remove from <machine>… removes its account and tells the
   source to stop (`SyncPull::Stop`, and `RemoveTarget` while the app has the source); when it
@@ -5345,8 +5353,10 @@ Claude Code's artifacts, kept on each machine, as picked in `design/artifacts/` 
   reaches, each with its machine and a design's state.
 - **Kept by each machine's server** (`agentz_server::artifacts`, `ArtifactStore`): in
   `artifacts/` (Data above), sent to apps in the session and `Event::Artifacts`. Writes go to
-  one artifact writer in order (a version's source and files before its metadata), reads wait
-  for what it has queued, and the server flushes it when it exits or hands off. A design's
+  one artifact writer in order (a version's source and files before its metadata), the server
+  reads what's queued from memory until it's on the disk (`ArtifactWrites::read`), an agent's
+  publish or read is answered once it is, as agents open the files by path
+  (`ArtifactStore::landed`), and the server flushes the writer when it exits or hands off. A design's
   card state (`DesignState`: topics, variants, decided, submitted, the one-topic pick) rides
   along. Deleting the thread keeps its artifacts ("from a deleted thread"); Delete… removes
   one with every version (`Request::DeleteArtifact`).
@@ -5578,7 +5588,9 @@ for `t3_`.
   `agentz_thread_list`/`_read`/`_send`/`_wait`/`_interrupt`/`_update`/`_organize`/`_diff`
   (`tools/threads.rs`; a list page stops at 30 KB as the agent reads it, compact JSON,
   since Claude Code saves a bigger result to a file, and its `nextCursor` is the first thread
-  left out, as t3code's `b62f46778`),
+  left out, as t3code's `b62f46778`; `tools/pages.rs`, also the catalog's agent sessions' and
+  activity's lists'; `_read` and `_wait` take a thread whose agent isn't running from its
+  transcript, without starting it, `server/kept_conversations.rs`),
   `agentz_thread_launch` and `create_threads` (`tools/launch.rs`), `delegate_task` and
   `delegate_tasks` (`tools/delegation.rs`), `task_status`, `task_send` and `task_cancel`
   (`tools/tasks.rs`), the messages that tell a parent its tasks ended or wait on a question
@@ -5605,7 +5617,8 @@ for `t3_`.
   (scored 100 for an exact name, 3 for a token in the name, 1 in the description,
   case-insensitive as `McpToolExposure.ts`; at most 10 tools and 8,000 bytes, dropping
   trailing schemas) and `agentz_tool_call`, which runs a catalog tool by name; Claude
-  (`claude-acp`) also gets the catalog tools as ordinary MCP tools, and any caller may
+  (`claude-acp`) also gets the catalog tools as ordinary MCP tools (a subthread's and a
+  subchat's only those that read, since they can't change agentZ), and any caller may
   invoke one by name. The catalog covers agents and their sessions, accounts and their
   settings, skills and MCP servers (each with a `scope`: the machine's own or Shared's),
   machines, account sync and HTTPS exits, devices, storage and cleanup, projects,
@@ -6255,6 +6268,9 @@ t3code's checkpoints (`apps/server/src/checkpointing/`).
   take in their first edits. The All scope goes by turn ends, and Revert puts back what its
   scope shows: the latest turn's changes since its start, or all from the baseline to the last
   end. The start refs are dropped, kept for Undo Revert and deleted along with their turns'.
+  The private index starts from the user's, so git hashes only what it can't tell is unchanged:
+  in a worktree or pasture just made that's every file, until a `git status` there notes them,
+  which the thread's first checkpoint runs when it's alone in it (`settle_index`).
   Revert (`checkpoints/reverts.rs`) keeps the folder as it was just before it, with the
   reverted turns' refs, under `refs/agentz/revert-undo/<machine>/<thread>/` until the thread's
   next turn starts; Undo Revert (`Request::UndoRevert`) puts both the files and those turn refs
@@ -6326,7 +6342,9 @@ t3code's checkpoints (`apps/server/src/checkpointing/`).
   its base (`git::base_ref`), which unlike Branch changes may be the remote copy of the branch
   checked out (`main` against `origin/main`), then its upstream, then the local default
   branch. `ThreadDiff::added`/`removed` count every scope's lines, by `git diff --numstat` when
-  the patch was cut short.
+  the patch was cut short. What shows only the counts (this row, a terminal thread's button, a
+  running subthread's row) asks for them alone (`Request::ThreadChanges`); an ended
+  subthread's are its task's (`Task::changes`).
 - **Branches and commits** (`git_actions.rs`, `server/git_requests.rs`; t3code's branch
   selector and Commit menu): `ListBranches` (local branches, the most recently committed to
   first), `SwitchBranch` (`git checkout`, or `-b` to create; the thread's branch is read again
@@ -6623,9 +6641,10 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   recovery): the server's welcome must come within 5 seconds on this Mac and a minute over
   SSH (`Connection::new`), or the connection is closed and tried again. Before connecting,
   a shared master that no longer answers (its network went away while the Mac slept) is
-  checked against a connection of its own and, if that works, asked to stop taking sessions
-  (`-O stop` through a hard link to its socket, so a new master isn't stopped instead, and
-  never `-O exit`, which would cut what it still carries; `Ssh::prepare_shared_connection`).
+  checked against a connection of its own, beside its own check once it's been silent for 3
+  seconds, and if that works asked to stop taking sessions (`-O stop` through a hard link to
+  its socket, so a new master isn't stopped instead, and never `-O exit`, which would cut
+  what it still carries; `Ssh::prepare_shared_connection`).
   When the Mac wakes (`Machines::observe_wake`, `ServerClient::system_woke`), a machine
   over SSH waiting to reconnect is tried at once and for 30 seconds every 2 seconds at most,
   and a connected one must answer a `Request::Ping` within 10 seconds or is reconnected.
@@ -7074,9 +7093,14 @@ picks); t3code's remote access is the model for pairing, routes and discovery. T
   its token goes in the first flight with no `Identify` first, and the welcome's machine id
   is checked too (`agentz_client::network::connect_route`); a WebSocket route checks the
   identity the server opens with before its token goes (`network_ws::connect_relay`), so a
-  token never reaches another machine that took the address. Every 30 seconds, on wake, as a higher route is found and as the routes change, the
-  connection tries the routes above the one in use and moves up by itself; the move
-  reconnects as Reconnecting does (subscriptions made again) without showing it. A probe
+  token never reaches another machine that took the address. Every 30 seconds, on wake, as a
+  higher route is found and as the routes change, the connection tries the routes above the
+  one in use and moves up by itself; the move reconnects as Reconnecting does (subscriptions
+  made again) without showing it. The routes below are timed too, those that take a whole
+  connection to ask (Cloud Relay, a `tailscale serve` name) only once connected, as the
+  routes change, as Settings opens the machine's routes (`ServerClient::time_routes`) and on
+  Check Now, and SSH only on Check Now (`ProbeDepth`). A machine that's
+  away is tried at once as a way to it is found (`set_found_routes`). A probe
   asked for while one runs replaces it, so a route switched on is tried with the routes as
   they are now. A route switched off (or another held) while in use is left once the probe
   that follows finds nothing to move to, and the routes are tried again in order; while
@@ -7286,8 +7310,9 @@ leaves out): what works, how each was tried, and what's left out and why.
   t3code's are. Settings › Notifications' switch asks for the permission, says how to allow a
   refused one (t3code's words), and a click on a notification brings the tab forward and opens
   its thread. Chrome on Android refuses a page's own notifications, so there the service worker
-  shows them and tells the page of a click (`sw.js`' `notificationclick`). The favicon carries a red badge with the number of threads waiting
-  (`Shell::sync_badge`), as t3code's does.
+  shows them and tells the page of a click (`sw.js`' `notificationclick`). The favicon carries a
+  red badge with the number of threads waiting, in any project (`Shell::sync_badge`,
+  `Machines::waiting_threads`), as t3code's does.
 - **Keys**: one build serves Macs and PCs, so the web platform tells GPUI the host
   (`Keystroke::set_static_bindings_host_os`) and `secondary!` is GPUI's `secondary-` there,
   ⌘ in a Mac's browser and Ctrl elsewhere; bindings and hints that differ by platform ask

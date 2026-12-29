@@ -291,6 +291,12 @@ pub enum Request {
         thread_id: ThreadId,
         scope: DiffScope,
     },
+    /// How many files and lines [`Request::ThreadDiff`] would show, without them:
+    /// [`Response::ThreadChanges`].
+    ThreadChanges {
+        thread_id: ThreadId,
+        scope: DiffScope,
+    },
     /// What the thread changed in a file on its machine, for the lines marked where the file is
     /// shown: [`Response::FileChanges`].
     FileChanges {
@@ -398,6 +404,13 @@ pub enum Request {
         mime_type: String,
         /// Its bytes, in base64.
         data: String,
+    },
+    /// Keeps another thread's image for this one's messages too, both on this machine, without
+    /// the image going to the client and back: [`Response::Attachment`].
+    CopyAttachment {
+        thread_id: ThreadId,
+        from: ThreadId,
+        id: AttachmentId,
     },
     /// An image the thread's messages link to, or a thumbnail of it that fits a hover
     /// preview: [`Response::AttachmentData`].

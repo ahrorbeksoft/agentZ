@@ -351,6 +351,9 @@ pub struct ProjectStore {
     /// What's saved changed since the saver last got it ([`ProjectStore::save_changes`]).
     is_unsaved: bool,
     saver: Option<Saver<PersistedState>>,
+    /// A terminal's activity was recorded since the state was last given to be saved
+    /// ([`ProjectStore::record_terminal_activity`]).
+    has_unsaved_activity: bool,
     /// Made when first needed after the threads change.
     index: OnceLock<store::ThreadIndex>,
 }

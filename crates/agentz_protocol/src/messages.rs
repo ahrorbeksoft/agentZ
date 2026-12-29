@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use projects::{ProjectId, ProjectsSnapshot, ProjectsUpdate};
+use projects::{ProjectId, ProjectsSnapshot, ProjectsUpdate, TaskChanges};
 use serde::{Deserialize, Serialize};
 
 use crate::accounts::{AccountId, AgentAccounts};
@@ -149,6 +149,11 @@ pub enum Response {
     Tools(serde_json::Value),
     ToolResult(ToolResult),
     ThreadDiff(ThreadDiff),
+    ThreadChanges {
+        changes: TaskChanges,
+        /// As [`ThreadDiff::base_ref`].
+        base_ref: Option<String>,
+    },
     /// `None` for a file the thread's checkpoints don't cover.
     FileChanges(Option<FileChanges>),
     /// Answers [`Request::ListBranches`].

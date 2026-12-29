@@ -1,7 +1,7 @@
 //! The artifact store's tests: publishing, files, deleting and search, with the helpers that
 //! make documents and designs; designs' own are in `tests/designs.rs`.
 
-use agentz_protocol::artifacts::{DesignTopic, DesignVariant};
+use agentz_protocol::artifacts::{DesignTopic, DesignVariant, VariantChange};
 
 use super::*;
 
@@ -147,6 +147,39 @@ fn files_come_back_and_names_are_safe() {
         .expect("publish");
     assert_eq!(store.read_file(&id, 1, "report.csv").expect("file"), b"a,b");
     assert!(store.read_file(&id, 1, "../meta.json").is_err());
+}
+
+/// Everything the pages and the agent's answer read right after a publish waited for all its
+/// files to be synced to the disk, the server's one task with it.
+#[test]
+fn a_publish_reads_back_before_its_on_the_disk() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (writes, write_what_is_queued) = ArtifactWrites::held();
+    let mut store = ArtifactStore::load_with_writes(temp.path(), writes);
+    let (id, _) = store
+        .publish(design(None, &[("Table", "Rows", b"old")]))
+        .expect("publish");
+    let picks = TopicPicks {
+        pick: Some("Table".into()),
+        ..TopicPicks::default()
+    };
+    store.set_picks(&id, 1, 0, picks).expect("picked");
+    let (_, version) = store
+        .publish(design(Some(id.clone()), &[("Table", "Rows", b"new")]))
+        .expect("publish again");
+    assert!(!temp.path().join("artifacts").join(&id.0).exists());
+    let topic = &store.read_design(&id, version).expect("the design").topics[0];
+    assert_eq!(topic.variants[0].change, Some(VariantChange::Changed));
+    assert_eq!(store.read_picks(&id, version).carried_from, Some(1));
+    let read_file = |store: &ArtifactStore, version| store.read_file(&id, version, "Table.png");
+    assert_eq!(read_file(&store, 1).expect("v1's"), b"old");
+    assert_eq!(read_file(&store, 2).expect("v2's"), b"new");
+
+    drop(store);
+    write_what_is_queued();
+    let store = ArtifactStore::load_for_test(temp.path());
+    assert_eq!(store.read_picks(&id, version).carried_from, Some(1));
+    assert_eq!(read_file(&store, 2).expect("v2's"), b"new");
 }
 
 #[test]

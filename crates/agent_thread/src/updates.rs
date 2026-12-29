@@ -387,6 +387,9 @@ impl AgentThread {
     pub(crate) fn push_entry(&mut self, entry: Entry) {
         self.last_chunk_message_id = None;
         self.entry_changed(self.view.entries.len());
+        if matches!(entry, Entry::UserMessage(_)) {
+            self.user_message_revision = self.conversation_revision;
+        }
         self.view.entries.push(entry);
     }
 

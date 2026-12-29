@@ -75,7 +75,8 @@ impl SettingsPage {
                 .read(cx)
                 .accounts(agent_id)
                 .shared
-                .map(|shared| shared.env)
+                .as_ref()
+                .map(|shared| shared.env.clone())
                 .unwrap_or_default(),
             AccountView::Account(account) => {
                 client.read(cx).account_settings(agent_id, account).env
