@@ -26,21 +26,22 @@ impl AgentView {
             .thread(thread)
             .and_then(|thread| snooze::limit_reset(thread, client.read(cx), now));
         let muted = cx.theme().colors().text_muted;
-        let mut presets = snooze::snooze_presets(now);
+        let mut presets = snooze::offered_presets(now, cx);
         if let Some(resets_at) = resets_at {
             presets.insert(0, snooze::limit_reset_preset(resets_at, now));
         }
         let rows = presets.into_iter().map(|preset| {
-            let until = preset.until;
-            sheet_row(preset.id, cx)
-                .debug_selector(move || format!("phone-snooze-{}", preset.id))
+            let (until, after) = (preset.until, preset.after);
+            let id = preset.id;
+            sheet_row(SharedString::from(id.clone()), cx)
+                .debug_selector(move || format!("phone-snooze-{id}"))
                 .min_h(px(48.))
                 .text_size(rems_from_px(16_f32))
                 .child(div().flex_1().min_w_0().child(preset.label))
                 .child(div().flex_none().text_color(muted).child(preset.when))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.close_phone_sheet(cx);
-                    snooze::snooze_thread(key, until, cx).log_err();
+                    snooze::snooze_thread(key, snooze::snoozed_until(until, after), cx).log_err();
                 }))
         });
         v_flex().children(rows).child(sheet_divider(cx)).child(

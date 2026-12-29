@@ -191,7 +191,8 @@ impl Sidebar {
                 drafts.push(row);
             }
         }
-        for (store, thread) in self.shown_cards(cx) {
+        let (cards, snoozed) = self.cards_and_snoozed(cx);
+        for (store, thread) in cards {
             let machine = store.read(cx).machine();
             if let Some(row) = self.phone_row(machine, thread, cx) {
                 match row.status {
@@ -220,8 +221,9 @@ impl Sidebar {
         let machines = self.machines.read(cx);
         let shells = shelf(machines.shell_threads(cx));
         let workspaces = shelf(machines.workspaces_threads(cx));
-        let (snoozed_count, snoozed) = self.snoozed_shelf_entries(cx);
-        let snoozed: Vec<PhoneRow> = snoozed
+        let snoozed_count = snoozed.len();
+        let snoozed: Vec<PhoneRow> = self
+            .snoozed_shelf_entries(snoozed, cx)
             .into_iter()
             .filter_map(|(store, thread)| self.phone_row(store.read(cx).machine(), thread, cx))
             .collect();

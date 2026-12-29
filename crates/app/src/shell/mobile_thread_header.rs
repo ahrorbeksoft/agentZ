@@ -315,16 +315,15 @@ impl Shell {
             })
             .collect();
         let others = waiting.len().saturating_sub(1);
-        let (machine, status, thread) =
-            waiting
-                .into_iter()
-                // An approval before a question, then as the list has them.
-                .min_by(|a, b| {
-                    let is_question = |status| status != ThreadStatus::PendingApproval;
-                    is_question(a.1)
-                        .cmp(&is_question(b.1))
-                        .then_with(|| machines.compare_in_list((a.0, a.2), (b.0, b.2), cx))
-                })?;
+        let (machine, status, thread) = waiting
+            .into_iter()
+            // An approval before a question, then as the list has them.
+            .min_by(|a, b| {
+                let is_question = |status| status != ThreadStatus::PendingApproval;
+                is_question(a.1)
+                    .cmp(&is_question(b.1))
+                    .then_with(|| machines.compare_in_list((a.0, a.2), (b.0, b.2), cx))
+            })?;
         Some(WaitingThread {
             key: ThreadKey {
                 machine,
