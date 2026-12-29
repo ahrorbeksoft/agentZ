@@ -103,9 +103,9 @@ pub(crate) enum AppUpdate {
 }
 
 pub(crate) enum UpdatesEvent {
-    /// A server couldn't hand over to its new binary and keeps running the old one: the
-    /// window asks at once whether to restart it (topic 10 D).
-    HandOffFailed(ConfirmRequest),
+    /// The window asks at once: whether to stop a server's turns or restart it, to update it, or
+    /// to restart one that couldn't hand over and keeps running the old binary (topic 10 D).
+    Ask(ConfirmRequest),
 }
 
 pub(crate) struct Updates {

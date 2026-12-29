@@ -895,7 +895,20 @@ fn the_details_card_has_the_threads_place_and_lineage(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(cx.debug_bounds("inspector-lineage-card").is_none());
 
-    // The branch's menu lists the branches; picking one switches to it.
+    // The branch's menu lists the branches and has the keys: Escape closes it, and the arrows
+    // go through them, where Enter switches.
+    click_on("inspector-branch", cx);
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("inspector-branch-menu").is_none());
+    click_on("inspector-branch", cx);
+    cx.simulate_keystrokes("down down enter");
+    cx.run_until_parked();
+    assert!(requests.borrow_mut().drain(..).any(|request| matches!(
+        request,
+        Request::SwitchBranch { branch, create: false, .. } if branch == "fix-login"
+    )));
+    // A click picks one too.
     click_on("inspector-branch", cx);
     click_on("inspector-branch-1", cx);
     assert!(requests.borrow().iter().any(|request| matches!(

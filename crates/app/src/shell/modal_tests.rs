@@ -45,25 +45,27 @@ fn clicking_outside_new_thread_closes_it(cx: &mut TestAppContext) {
         shell.open_new_thread_modal(window, cx)
     });
     cx.run_until_parked();
-    assert!(shell.read_with(cx, |shell, _| shell.new_thread_modal.is_some()));
+    assert!(shell.read_with(cx, |shell, _| shell.overlay_kind()
+        == Some(OverlayKind::NewThread)));
 
     // Inside the modal, it stays.
     let width = cx.update(|window, _| window.viewport_size().width);
     cx.simulate_click(point(width / 2., px(130.)), Modifiers::none());
     cx.run_until_parked();
-    assert!(shell.read_with(cx, |shell, _| shell.new_thread_modal.is_some()));
+    assert!(shell.read_with(cx, |shell, _| shell.overlay_kind()
+        == Some(OverlayKind::NewThread)));
 
     // Over the title bar, which drags the window.
     cx.simulate_click(point(px(300.), px(15.)), Modifiers::none());
     cx.run_until_parked();
-    assert!(shell.read_with(cx, |shell, _| shell.new_thread_modal.is_none()));
+    assert!(shell.read_with(cx, |shell, _| shell.overlay_kind().is_none()));
     shell.update_in(cx, |shell, window, cx| {
         shell.open_new_thread_modal(window, cx)
     });
     // Well away from the modal, which sits at the top middle.
     cx.simulate_click(point(px(20.), px(500.)), Modifiers::none());
     cx.run_until_parked();
-    assert!(shell.read_with(cx, |shell, _| shell.new_thread_modal.is_none()));
+    assert!(shell.read_with(cx, |shell, _| shell.overlay_kind().is_none()));
 }
 
 /// Once something is published, the Artifacts button follows the project picker, counting

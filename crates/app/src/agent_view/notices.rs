@@ -7,9 +7,7 @@ use std::path::PathBuf;
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::Request;
 use agentz_protocol::thread::{ConnectionStatus, Entry, LostHistory, SessionRestore};
-use gpui::{
-    AnyElement, App, ClickEvent, Context, DismissEvent, Focusable, Window, anchored, deferred,
-};
+use gpui::{AnyElement, App, ClickEvent, Context, Focusable, Window};
 use projects::ThreadId;
 use ui::{Callout, CopyButton, Severity, Tooltip, prelude::*};
 use util::ResultExt as _;
@@ -223,11 +221,7 @@ impl AgentView {
                 button.tooltip(Tooltip::text(description))
             })
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                this.open_login_dialog(window, cx);
-                if let Some((dialog, _)) = &this.login_dialog {
-                    let method = method.clone();
-                    dialog.update(cx, |dialog, cx| dialog.choose(method, window, cx));
-                }
+                this.open_login_dialog(method.clone(), window, cx);
             }));
             notice = notice.button(format!("login-notice-method-{id}"), button);
         }
@@ -434,7 +428,12 @@ impl AgentView {
         )
     }
 
-    fn open_login_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_login_dialog(
+        &mut self,
+        method: acp::AuthMethod,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let line = self.login_account(cx).unwrap_or_else(|| {
             format!(
                 "Every thread with {} shares the login.",
@@ -445,28 +444,9 @@ impl AgentView {
         let thread = self.thread.clone();
         let agent_id = self.agent_id.clone();
         let dialog = cx.new(|cx| LoginDialog::new(thread, agent_id, line, cx));
-        let subscription =
-            cx.subscribe_in(&dialog, window, |this, _, _: &DismissEvent, window, cx| {
-                this.login_dialog = None;
-                window.focus(&this.focus_handle(cx), cx);
-                cx.notify();
-            });
         window.focus(&dialog.focus_handle(cx), cx);
-        self.login_dialog = Some((dialog, subscription));
-        cx.notify();
-    }
-
-    pub(super) fn render_login_dialog(&self) -> Option<AnyElement> {
-        let (dialog, _) = self.login_dialog.as_ref()?;
-        Some(
-            deferred(
-                anchored()
-                    .position(gpui::point(px(0.), px(0.)))
-                    .child(dialog.clone()),
-            )
-            .with_priority(2)
-            .into_any_element(),
-        )
+        dialog.update(cx, |dialog, cx| dialog.choose(method, window, cx));
+        cx.emit(AgentViewEvent::OpenLogin(dialog));
     }
 
     /// While the composer mentions an image and the shown model takes none (`_meta`'s

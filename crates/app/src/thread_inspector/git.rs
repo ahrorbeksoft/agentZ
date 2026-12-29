@@ -124,6 +124,11 @@ impl ThreadInspector {
             match menu {
                 InspectorMenu::Branches => {
                     self.load_branches(cx);
+                    self.highlighted_branch = None;
+                    // On a phone it would bring the on-screen keyboard over the list.
+                    if !crate::responsive::has_phone_chrome(window) {
+                        window.focus(&self.branch_input.focus_handle(cx), cx);
+                    }
                 }
                 InspectorMenu::Commit => {
                     window.focus(&self.commit_input.focus_handle(cx), cx);
@@ -131,6 +136,35 @@ impl ThreadInspector {
             }
         }
         cx.notify();
+    }
+
+    /// The arrows in the branches' menu, going round.
+    pub(super) fn highlight_branch(&mut self, down: bool, cx: &mut Context<Self>) {
+        let count = match &self.branches {
+            Some(branches) if self.open_menu == Some(InspectorMenu::Branches) => {
+                branches.branches.len()
+            }
+            _ => 0,
+        };
+        if count == 0 {
+            return;
+        }
+        let next = match (self.highlighted_branch, down) {
+            (None, true) => 0,
+            (None, false) => count - 1,
+            (Some(index), true) => (index + 1) % count,
+            (Some(index), false) => (index + count - 1) % count,
+        };
+        self.highlighted_branch = Some(next);
+        self.branch_scroll.scroll_to_item(next);
+        cx.notify();
+    }
+
+    /// The branch the arrows are on, which Enter switches to unless a new one's name is typed.
+    pub(super) fn highlighted_branch(&self) -> Option<String> {
+        let branches = self.branches.as_ref()?;
+        let branch = branches.branches.get(self.highlighted_branch?)?;
+        (branches.current.as_ref() != Some(branch)).then(|| branch.clone())
     }
 
     pub(super) fn switch_branch(&mut self, branch: String, create: bool, cx: &mut Context<Self>) {
@@ -254,6 +288,7 @@ impl ThreadInspector {
         let colors = cx.theme().colors();
         let hover = rows::row_hover(cx);
         let branches = self.branches.clone();
+        let highlighted = self.highlighted_branch;
         v_flex()
             .debug_selector(|| "inspector-branch-menu".into())
             .mx_1()
@@ -275,6 +310,7 @@ impl ThreadInspector {
                         .id("inspector-branch-list")
                         .max_h(BRANCH_LIST_HEIGHT)
                         .overflow_y_scroll()
+                        .track_scroll(&self.branch_scroll)
                         .children(branches.branches.into_iter().enumerate().map(
                             |(index, branch)| {
                                 let is_current = branches.current.as_deref() == Some(&*branch);
@@ -286,6 +322,7 @@ impl ThreadInspector {
                                     .gap_1p5()
                                     .rounded_sm()
                                     .cursor_pointer()
+                                    .when(highlighted == Some(index), |row| row.bg(hover))
                                     .hover(move |style| style.bg(hover))
                                     .child(div().w_3().flex_none().when(is_current, |this| {
                                         this.child(
@@ -315,6 +352,12 @@ impl ThreadInspector {
                     .key_context(KEY_CONTEXT)
                     .on_action(cx.listener(Self::confirm))
                     .on_action(cx.listener(Self::cancel))
+                    .on_action(cx.listener(|this, _: &menu::SelectNext, _, cx| {
+                        this.highlight_branch(true, cx)
+                    }))
+                    .on_action(cx.listener(|this, _: &menu::SelectPrevious, _, cx| {
+                        this.highlight_branch(false, cx)
+                    }))
                     .debug_selector(|| "inspector-new-branch".into())
                     .px_1()
                     .gap_1p5()

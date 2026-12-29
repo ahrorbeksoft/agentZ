@@ -507,6 +507,56 @@ fn login_methods() -> Vec<acp::AuthMethod> {
     ]
 }
 
+/// The thread's view with the login dialog it opens over it, as the shell shows it.
+struct LoginHost {
+    view: Entity<AgentView>,
+    dialog: Option<(Entity<crate::agent_login::LoginDialog>, Subscription)>,
+    _opens: Subscription,
+}
+
+impl LoginHost {
+    fn new(view: Entity<AgentView>, cx: &mut Context<Self>) -> Self {
+        let opens = cx.subscribe(&view, |_, _, event, cx| {
+            if let AgentViewEvent::OpenLogin(dialog) = event {
+                let host = cx.entity();
+                cx.defer({
+                    let dialog = dialog.clone();
+                    move |cx| host.update(cx, |host, cx| host.show(dialog, cx))
+                });
+            }
+        });
+        Self {
+            view,
+            dialog: None,
+            _opens: opens,
+        }
+    }
+
+    fn show(&mut self, dialog: Entity<crate::agent_login::LoginDialog>, cx: &mut Context<Self>) {
+        let dismissed = cx.subscribe(&dialog, |this, _, _: &gpui::DismissEvent, cx| {
+            this.dialog = None;
+            cx.notify();
+        });
+        self.dialog = Some((dialog, dismissed));
+        cx.notify();
+    }
+}
+
+impl Render for LoginHost {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let dialog = self.dialog.as_ref().map(|(dialog, _)| dialog.clone());
+        div()
+            .size_full()
+            .child(self.view.clone())
+            .children(dialog.map(|dialog| {
+                crate::form_fields::keyboard_scope(
+                    div().absolute().inset_0().occlude().child(dialog),
+                    cx,
+                )
+            }))
+    }
+}
+
 fn authenticated_with(
     client: &Entity<ServerClient>,
     method: &str,
@@ -560,6 +610,10 @@ fn an_empty_threads_login_is_a_card(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_login_after_a_message_opens_in_a_dialog(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
+    cx.update(|window, cx| {
+        let view = view.clone();
+        window.replace_root(cx, |_, cx| LoginHost::new(view, cx));
+    });
     let thread = view.read_with(cx, |view, _| view.thread.clone());
     let client = view.read_with(cx, |view, _| view.client.clone());
     thread.update(cx, |thread, cx| {

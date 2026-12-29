@@ -985,6 +985,12 @@ impl ServerClient {
         cx.notify();
     }
 
+    #[cfg(test)]
+    pub fn set_current_for_test(&mut self, cx: &mut Context<Self>) {
+        self.is_outdated = false;
+        cx.notify();
+    }
+
     /// Refused by a server of a newer protocol running `version`, as a connection would be.
     #[cfg(test)]
     pub fn set_newer_server_for_test(&mut self, version: &str, cx: &mut Context<Self>) {

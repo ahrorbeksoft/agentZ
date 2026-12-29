@@ -14,7 +14,6 @@ use crate::dialog_layout::{
     DialogFrame, FooterRole, dialog_body, dialog_field, dialog_footer, dialog_heading, dialog_line,
     dialog_surface, dialog_title, footer_button, footer_note, in_sheet,
 };
-use crate::form_fields::{self, FocusNextField, FocusPreviousField};
 use crate::user_account::{FirstSyncChoice, PendingFirstSync, UserAccountStore};
 
 const KEY_CONTEXT: &str = "UserAccountModal";
@@ -24,7 +23,6 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("enter", menu::Confirm, Some(KEY_CONTEXT)),
         KeyBinding::new("escape", menu::Cancel, Some(KEY_CONTEXT)),
     ]);
-    form_fields::bind_keys(KEY_CONTEXT, cx);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -147,29 +145,17 @@ impl UserAccountModal {
         cx.notify();
     }
 
-    fn fields(&self, cx: &App) -> Vec<FocusHandle> {
-        match self.mode {
-            UserAccountModalMode::SignIn => vec![
-                self.username_input.focus_handle(cx),
-                self.password_input.focus_handle(cx),
-            ],
-            UserAccountModalMode::CreateAccount => vec![
-                self.invite_code_input.focus_handle(cx),
-                self.username_input.focus_handle(cx),
-                self.password_input.focus_handle(cx),
-                self.confirm_password_input.focus_handle(cx),
-            ],
-            UserAccountModalMode::ChangePassword => vec![
-                self.current_password_input.focus_handle(cx),
-                self.password_input.focus_handle(cx),
-                self.confirm_password_input.focus_handle(cx),
-            ],
-        }
-    }
-
-    fn focus_next_field(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let fields = self.fields(cx);
-        form_fields::focus_next_field(&fields, forward, window, cx);
+    /// Whether something typed in it would be lost with it.
+    pub(crate) fn holds_draft(&self, cx: &App) -> bool {
+        [
+            &self.invite_code_input,
+            &self.username_input,
+            &self.current_password_input,
+            &self.password_input,
+            &self.confirm_password_input,
+        ]
+        .iter()
+        .any(|input| !input.read(cx).text().is_empty())
     }
 
     fn can_submit(&self, cx: &App) -> bool {
@@ -551,12 +537,6 @@ impl Render for UserAccountModal {
             .debug_selector(|| "user-account-modal".into())
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(|_, _: &menu::Cancel, _, cx| cx.emit(DismissEvent)))
-            .on_action(cx.listener(|this, _: &FocusNextField, window, cx| {
-                this.focus_next_field(true, window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &FocusPreviousField, window, cx| {
-                this.focus_next_field(false, window, cx)
-            }))
             .child(
                 dialog_body(window)
                     .child(if sheet {

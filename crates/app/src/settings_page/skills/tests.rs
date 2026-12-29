@@ -138,8 +138,8 @@ fn skills_are_listed_created_and_deleted(cx: &mut TestAppContext) {
     };
     assert!(is_name_focused(cx));
     assert!(cx.debug_bounds("settings-crumb-skills").is_some());
-    // Tab goes round the form's fields, from the body too, as Zed's skill creator's does, and
-    // Shift-Tab back.
+    // Tab goes through the form's fields, from the body too, as Zed's skill creator's does, then
+    // to its buttons, and Shift-Tab back.
     let focused_field = |cx: &mut gpui::VisualTestContext| {
         page.update_in(cx, |page, window, cx| match &page.skills_page {
             SkillsPage::Create(form) => form
@@ -149,13 +149,31 @@ fn skills_are_listed_created_and_deleted(cx: &mut TestAppContext) {
             SkillsPage::List => None,
         })
     };
-    for expected in [1, 2, 0] {
+    for expected in [Some(1), Some(2), None] {
         cx.simulate_keystrokes("tab");
-        assert_eq!(focused_field(cx), Some(expected));
+        assert_eq!(focused_field(cx), expected);
     }
-    cx.simulate_keystrokes("shift-tab");
-    assert_eq!(focused_field(cx), Some(2));
-    cx.simulate_keystrokes("tab");
+    for expected in [Some(2), Some(1), Some(0)] {
+        cx.simulate_keystrokes("shift-tab");
+        assert_eq!(focused_field(cx), expected);
+    }
+    // Escape goes back to the list and keeps what was typed, which Create a Skill shows again.
+    cx.simulate_input("my-draft");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(!is_creating(cx));
+    click("skill-create-empty", cx);
+    let name = |cx: &mut gpui::VisualTestContext| {
+        page.read_with(cx, |page, cx| match &page.skills_page {
+            SkillsPage::Create(form) => form.name.read(cx).text().to_string(),
+            SkillsPage::List => panic!("the form is open"),
+        })
+    };
+    assert_eq!(name(cx), "my-draft");
+    // Cancel throws it away.
+    click("skill-cancel", cx);
+    click("skill-create-empty", cx);
+    assert_eq!(name(cx), "");
     assert!(is_name_focused(cx));
 
     // Zed's checks: nothing is sent until every field is right.

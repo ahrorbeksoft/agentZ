@@ -124,7 +124,7 @@ impl SettingsPage {
                     .px_4()
                     .py_2()
                     .bg(colors.panel_background)
-                    .child(self.render_search_box(cx)),
+                    .child(self.render_search_box(window, cx)),
             )
             .child(
                 div()

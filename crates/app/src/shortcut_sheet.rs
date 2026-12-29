@@ -33,9 +33,19 @@ use crate::{
 use search_folding::{SearchText as _, fold_search_text};
 
 const KEY_CONTEXT: &str = "ShortcutSheet";
+/// About a shortcut's row, which the arrows scroll by.
+const ROW_HEIGHT: Pixels = px(26.);
 
 pub fn init(cx: &mut App) {
-    cx.bind_keys([KeyBinding::new("escape", menu::Cancel, Some(KEY_CONTEXT))]);
+    // The filter's own up and down would win in the sheet's context alone.
+    let filter = Some("ShortcutSheet > TextInput");
+    cx.bind_keys([
+        KeyBinding::new("escape", menu::Cancel, Some(KEY_CONTEXT)),
+        KeyBinding::new("up", menu::SelectPrevious, filter),
+        KeyBinding::new("down", menu::SelectNext, filter),
+        KeyBinding::new("pageup", menu::SelectFirst, filter),
+        KeyBinding::new("pagedown", menu::SelectLast, filter),
+    ]);
 }
 
 /// A row: what it does, and its keys.
@@ -90,6 +100,14 @@ impl ShortcutSheet {
 
     fn cancel(&mut self, _: &menu::Cancel, _: &mut Window, cx: &mut Context<Self>) {
         cx.emit(DismissEvent);
+    }
+
+    fn scroll_by(&mut self, distance: Pixels, cx: &mut Context<Self>) {
+        let lowest = -self.scroll_handle.max_offset().y;
+        let mut offset = self.scroll_handle.offset();
+        offset.y = (offset.y - distance).clamp(lowest.min(px(0.)), px(0.));
+        self.scroll_handle.set_offset(offset);
+        cx.notify();
     }
 
     /// herdr's filter: rows whose command or key holds the query, ignoring case, in the groups
@@ -348,6 +366,20 @@ impl Render for ShortcutSheet {
             .debug_selector(|| "shortcut-sheet".into())
             .max_h(rems(34.))
             .on_action(cx.listener(Self::cancel))
+            .on_action(
+                cx.listener(|this, _: &menu::SelectPrevious, _, cx| {
+                    this.scroll_by(-ROW_HEIGHT, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &menu::SelectNext, _, cx| this.scroll_by(ROW_HEIGHT, cx)),
+            )
+            .on_action(cx.listener(|this, _: &menu::SelectFirst, _, cx| {
+                this.scroll_by(-this.scroll_handle.bounds().size.height, cx)
+            }))
+            .on_action(cx.listener(|this, _: &menu::SelectLast, _, cx| {
+                this.scroll_by(this.scroll_handle.bounds().size.height, cx)
+            }))
             .child(
                 h_flex()
                     .flex_none()

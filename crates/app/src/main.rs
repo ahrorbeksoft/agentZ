@@ -252,6 +252,7 @@ fn init_for_test(cx: &mut App) {
     ui::set_control_accent(theme_colors::control_accent, cx);
     agent_icons::init(cx);
     text_input::init(cx);
+    form_fields::init(cx);
     artifacts_list::init(cx);
     thread_inspector::init(cx);
     agent_login::init(cx);
@@ -414,6 +415,7 @@ fn run(application: gpui::Application, http_client: Arc<dyn http_client::HttpCli
             init_theme(cx);
             diagnostics::init(cx);
             text_input::init(cx);
+            form_fields::init(cx);
             project_switcher::init(cx);
             artifacts_list::init(cx);
             new_thread_modal::init(cx);

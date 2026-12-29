@@ -953,6 +953,45 @@ fn subchat(id: u64) -> Thread {
     thread
 }
 
+/// Delete's question names what goes with the thread: the threads under it, archived ones
+/// too, and a chat's folder.
+#[gpui::test]
+fn deleting_a_thread_names_what_goes_with_it(cx: &mut TestAppContext) {
+    let (_, store, cx) = new_sidebar(cx);
+    let mut archived = subchat(5);
+    archived.archived_at = Some(SystemTime::UNIX_EPOCH);
+    let mut chat = thread(6, false, None);
+    chat.project_id = projects::ProjectId::CHATS;
+    chat.workspace = Some("/tmp/chats/hello".into());
+    show(
+        &store,
+        vec![
+            thread(1, false, None),
+            subthread(2, None),
+            subthread(3, None),
+            archived,
+            chat,
+            thread(7, false, None),
+        ],
+        cx,
+    );
+    let detail = |id: u64, cx: &mut VisualTestContext| {
+        store.read_with(cx, |store, cx| {
+            super::delete_thread_detail(store, ThreadId(id), cx)
+        })
+    };
+    assert_eq!(
+        detail(1, cx),
+        "The thread, its 2 subthreads, 1 subchat and their conversations will be removed. This \
+         can't be undone."
+    );
+    assert_eq!(
+        detail(7, cx),
+        "The thread and its conversation will be removed. This can't be undone."
+    );
+    assert!(detail(6, cx).contains("Its folder goes too, with the files in it"));
+}
+
 /// t3code's `delegatedUnderParent`: subthreads, the agent's own subagents and subchats
 /// open from their parent's lineage in the inspector, so the sidebar lists none of them,
 /// neither as cards nor as rows under their parent's.

@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use futures::AsyncReadExt as _;
-use gpui::{Modifiers, TestAppContext, VisualTestContext};
+use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext};
 use http_client::{AsyncBody, FakeHttpClient, Response, StatusCode};
 
 use crate::confirm_dialog::ConfirmDialog;
@@ -216,7 +216,8 @@ async fn remember_me_starts_unticked_on_the_web_and_isnt_offered_on_the_desktop(
 
     // The desktop app: no box, and it always remembers.
     let (_, desktop) = cx.add_window_view(|window, cx| {
-        UserAccountModal::new(UserAccountModalMode::SignIn, window, cx)
+        let modal = cx.new(|cx| UserAccountModal::new(UserAccountModalMode::SignIn, window, cx));
+        crate::form_fields::ScopeForTest(modal.into())
     });
     desktop.run_until_parked();
     assert!(desktop.debug_bounds("user-account-remember").is_none());
@@ -228,7 +229,10 @@ async fn remember_me_starts_unticked_on_the_web_and_isnt_offered_on_the_desktop(
 
     // The web: unticked to start with, so signing in as is remembers nothing.
     let (_, web) = cx.add_window_view(|window, cx| {
-        UserAccountModal::new(UserAccountModalMode::SignIn, window, cx).offering_remember()
+        let modal = cx.new(|cx| {
+            UserAccountModal::new(UserAccountModalMode::SignIn, window, cx).offering_remember()
+        });
+        crate::form_fields::ScopeForTest(modal.into())
     });
     web.run_until_parked();
     assert!(web.debug_bounds("user-account-remember").is_some());
@@ -239,7 +243,10 @@ async fn remember_me_starts_unticked_on_the_web_and_isnt_offered_on_the_desktop(
 
     // Ticked, it does.
     let (_, ticked) = cx.add_window_view(|window, cx| {
-        UserAccountModal::new(UserAccountModalMode::SignIn, window, cx).offering_remember()
+        let modal = cx.new(|cx| {
+            UserAccountModal::new(UserAccountModalMode::SignIn, window, cx).offering_remember()
+        });
+        crate::form_fields::ScopeForTest(modal.into())
     });
     ticked.run_until_parked();
     fill_in_sign_in(ticked);

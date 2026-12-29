@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use gpui::{AsyncWindowContext, Context, Entity, PromptLevel, SharedString, Window};
+use gpui::{App, AsyncApp, AsyncWindowContext, Context, Entity, PromptLevel, SharedString, Window};
 use util::ResultExt as _;
 
 use super::{SettingsPage, SettingsPageEvent};
@@ -14,7 +14,7 @@ use crate::confirm_dialog::ConfirmRequest;
 use crate::server_client::{MachineStatus, ServerClient, ServerUpdate};
 
 /// t3code's `HANDOFF_TIMEOUT_MS`: how long a server has to come back.
-const BACK_TIMEOUT: Duration = Duration::from_secs(120);
+pub(crate) const BACK_TIMEOUT: Duration = Duration::from_secs(120);
 const BACK_POLL_INTERVAL: Duration = Duration::from_millis(500);
 
 /// One machine a restart updates, and what it stops there.
@@ -97,6 +97,16 @@ async fn restart_one(
     }
     // A machine too old to connect to waits to retry; the new server is there now.
     client.update(cx, |client, _| client.retry());
+    wait_until_back(client, before, cx).await
+}
+
+/// Waits for the machine's server to be a new one (another process, or version), connected
+/// or asking for an update, as t3code waits for the host to come back.
+pub(crate) async fn wait_until_back(
+    client: &Entity<ServerClient>,
+    before: (Option<u32>, Option<String>),
+    cx: &mut AsyncApp,
+) -> Result<(), String> {
     let mut waited = Duration::ZERO;
     while waited < BACK_TIMEOUT {
         cx.background_executor().timer(BACK_POLL_INTERVAL).await;
@@ -111,7 +121,7 @@ async fn restart_one(
             return Ok(());
         }
     }
-    Err("Its server wasn't back after 2 minutes.".into())
+    Err("Not back after 2 minutes.".into())
 }
 
 /// The new server didn't start, or didn't come back: why, with what runs now.
@@ -139,6 +149,25 @@ pub(crate) fn stops_phrase(turns: usize, terminals: usize) -> Option<String> {
     .flatten()
     .collect();
     (!stops.is_empty()).then(|| stops.join(" and "))
+}
+
+/// What restarting a machine's server now stops, for the questions that ask first; `None` when
+/// nothing would. While the machine isn't connected, what runs there isn't known.
+pub(crate) fn restart_stops_message(client: &ServerClient, cx: &App) -> Option<String> {
+    if !client.is_online() {
+        return Some("Its running turns stop, and its terminals end.".into());
+    }
+    let turns = client.running_turns(cx).len();
+    let stops = stops_phrase(turns, client.running_terminals(cx).len())?;
+    let mut message = format!("That stops {stops}.");
+    if turns > 0 && client.continues_after_restarts() {
+        message.push_str(if turns == 1 {
+            " The turn continues where it left off once the server is back."
+        } else {
+            " Turns continue where they left off once the server is back."
+        });
+    }
+    Some(message)
 }
 
 /// The confirmation's title and message for restarting these servers to update them.

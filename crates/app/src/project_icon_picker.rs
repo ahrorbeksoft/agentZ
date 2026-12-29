@@ -427,10 +427,9 @@ impl ProjectIconPicker {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         // Fewer columns on a phone, where ten would crush the tiles: as many 40 px tiles,
-        // 4 px apart, as fit the card's width inside its border and the dialog's padding.
+        // 4 px apart, as fit the sheet's width inside the dialog's padding.
         let columns = if crate::dialog_layout::in_sheet(window) {
-            let card = window.viewport_size().width - crate::dialog_layout::DIALOG_MARGIN * 2.;
-            let available = card - CARD_PADDING * 2. - px(2.);
+            let available = window.viewport_size().width - CARD_PADDING * 2.;
             let fitting = ((available + TILE_GAP) / (TILE_SIZE + TILE_GAP)).floor();
             (fitting.max(3.) as u16).min(GRID_COLUMNS)
         } else {

@@ -307,7 +307,6 @@ impl AgentView {
             .children(self.render_file_hover(cx))
             .children(self.render_image_viewer())
             .children(self.render_phone_sheet(window, cx))
-            .children(self.render_login_dialog())
             .into_any_element()
     }
 

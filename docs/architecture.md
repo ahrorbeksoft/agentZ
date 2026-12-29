@@ -585,7 +585,10 @@ for the server's designated requirement, so it survives updates as the app's doe
   Download, checksum, install and not-back failures, the app's own download included, turn
   it red ("devbox1 failed", "2 failed") with each reason in the list and Retry, which runs
   the Update again for what's still out of date; the app waits ("ready, restarts last"). A
-  failed hand-off still asks at once in today's dialog (`restart_after_failed_handoff`).
+  failed hand-off still asks at once in today's dialog (`restart_after_failed_handoff`), and
+  every question on the way goes through the shell's modal layer (`UpdatesEvent::Ask`,
+  `confirm_dialog::awaited`). With nothing to update, as when only the app's own update failed,
+  a press on the button keeps its list open in place of the dialog.
 - **Website** (`site/`, `.github/workflows/pages.yml`): the landing page on GitHub Pages,
   published when `site/` changes: the hero with the agents' icons from the ACP Registry
   (`site/images/agents/`), then a section per feature, each with a window and a detail cut out
@@ -833,17 +836,36 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   so no dialog is ever wider than its window at any size. On desktop the dialogs present
   centered at their preferred width, the pickers near the top as Zed's. Under the phone
   breakpoint the shell's modal layer gives each dialog one of three presentations: short
-  ones (Sign In, confirmations, snooze) as a bottom sheet — full width, as tall as
+  ones (Sign In, confirmations, snooze, a project's icon, Update) as a bottom sheet — full width, as tall as
   their content, grabber on top, safe-area padding below; long ones (Add Machine, New Thread,
   Add Project) as a full-height sheet under a 24 px strip of dimmed app, the title,
   Cancel and the dialog's action in the sheet's header; the pickers (command palette, Go To,
-  shortcuts, icons) as a card the window's width less margins at the top. In a sheet the
+  shortcuts) as a card the window's width less margins at the top. In a sheet the
   dialogs draw their fields taller, their footers as two buttons sharing a row at touch size,
   and no keyboard hints.
   The prompts `window.prompt` shows (`ui_prompt.rs`, a lean port of Zed's `ui_prompt` crate,
   used everywhere but macOS, which keeps the system alert) follow the same rule: a themed,
-  keyboard-driven card on desktop, drawn as the confirms are with its first answer as the main
-  button, and the same bottom sheet on a phone.
+  keyboard-driven card on desktop, drawn as the confirms are (`question_heading`) with its first
+  answer as the main button, and the same bottom sheet on a phone. Escape and a press beside it
+  are Cancel, or OK where that's all there is. A dialog taller than its window scrolls its body
+  over its foot.
+- **The modal layer** (`shell/modal_layer.rs`, `shell/modals.rs`): `Shell::shown_modal` draws one
+  modal at a time: a question (`confirm_dialog`), an agent's account, a sign-in or a thread's
+  login, then the overlay, one of `OverlayKind`'s dialogs and pickers. A question shows in place
+  of whatever is open and gives it back. One that opens by itself (`opens_by_itself`: a server
+  that couldn't hand over, or whose turns an update would stop) isn't answered by Enter, which
+  may be meant for what the user was typing in. A press on the dimmed app closes the modal, but
+  not a dialog with something typed in it (`Overlay::holds_draft`) nor a login under way, whose
+  way back from the browser is a press on this window. Focus that's lost with what had it, a
+  menu's item or a field that closed, goes to the open dialog or the main area
+  (`Shell::focus_lost`).
+- **The keyboard in dialogs, Settings and the sheets** (`form_fields.rs`, one place for all of
+  them): `keyboard_scope` around a dialog, a prompt or a sheet makes everything in it with an
+  `on_click`, and every text field, a stop of Tab and Shift-Tab (GPUI's `tab_scope`, agentZ's
+  own), so a control needs nothing for it. The one the keyboard is on has the app's focus ring
+  and scrolls into view, and Enter or Space presses it; Enter in a field submits; the arrows go
+  between a question's answers. Tab goes round within the scope. A menu over it has its own
+  keys, and `skip_tab_scope` leaves an element out.
 - **One look for every dialog** (`dialog_layout.rs`; `design/consistency`, topic 12): Add
   Account's frame (`DialogFrame::Card`: 12 px corners, a soft shadow), a `dialog_body` with a
   15 px semibold title and the line under it (`dialog_heading`), 28 px text boxes with a focus
@@ -895,7 +917,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   search), then the app's, filtered by command or key as you type.
   Each key is the one that runs from where the sheet was opened (`binding_in`: GPUI's
   `bindings_for_input` with the focused element's context stack), so a key taken there by
-  another binding isn't listed. Escape closes it and gives focus back.
+  another binding isn't listed. ↑, ↓, Page Up and Page Down scroll it. Escape closes it and
+  gives focus back.
 - **Command palette** (`command_palette.rs`, Zed's): Cmd-Shift-P lists the actions that apply
   where it was opened (`Window::available_actions`, so only what's handled there), named as Zed
   names them ("agentz: toggle sidebar") with their keys. A list's and a text field's own
@@ -1364,8 +1387,12 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   section (Cmd-,, the menus, the connection status, Manage Accounts…, Manage Models…, a
   project's Project Settings, Install an Agent…). × at the right of the page's header
   (`close-settings`),
-  Escape (`CloseSettings` in the page's key context, the search box included) and a press on
-  the dimmed app close it; a press on the title bar doesn't, so its tabs and status still
+  Escape (`CloseSettings` in the page's key context, `SettingsPage::escape`: back from a form
+  first, then out of a search) and a press on the dimmed app close it. A form left before it's
+  saved (a skill, an MCP server, a custom agent) keeps what was typed until the app closes and
+  shows it as the same form next opens (`kept_forms.rs`); its Cancel throws it away. In the
+  sections list and its search ↑ and ↓ go through the pages and Enter into the open one, and
+  Page Up and Page Down scroll it; a press on the title bar doesn't, so its tabs and status still
   work. Focus goes to the search as it opens, as in Zed, and back to what had it as it
   closes (`sheet_previous_focus`), or to the main area if that's gone meanwhile (the
   thread was deleted). Modals Settings opens (accounts, machines, confirmations, icons) show
@@ -1659,7 +1686,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   login already listed; a read that fails says why (`Account::read_error`) with Retry
   (`Request::RefreshUsage`), and Done keeps the account. Then it's "Account added": a
   small card with the account's email, plan and limits, where its settings were copied from,
-  and Done. Cancel, Escape or the backdrop remove an account that isn't logged in
+  and Done. Cancel, Escape or, before a login is under way, the backdrop remove an account that isn't logged in
   (`SettingsPage::account_dialog_closed`). The server refuses a login that's an account
   already listed: the first read to find an account Add Account made logged in
   (`Server::added_accounts`, so an account kept from before is never taken for one), with
@@ -1758,10 +1785,9 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   skill of its own by that name, naming the accounts when only some do. Add Skill is Add from
   Folder… (a folder on this Mac, sent in base64 up to 32 MB without `.git`, `.DS_Store` or
   linked folders, `Request::AddSkill`) and Create a Skill (Zed's form and checks, Enter making
-  a new line in its content, `Request::CreateSkill`). Tab and Shift-Tab go round a form's
-  fields, as Zed's forms take them (`form_fields.rs`): this one, Add Custom Agent's, an MCP
-  server's and the Add Machine dialog's; an agent's form card goes through its fields and
-  checkboxes in the window's Tab order, as Zed's elicitation card does. The server writes a skill into a hidden
+  a new line in its content, `Request::CreateSkill`). An agent's form card
+  in a thread goes through its fields and checkboxes with Tab in the window's Tab order, as Zed's
+  elicitation card does (`FocusNextField`). The server writes a skill into a hidden
   folder and moves it in place, then links each skill on its own into every account's skills
   folder (`skills::sync`): the first of its agent's `AgentDescription::skills_folders` that
   isn't `~/.agents/skills`, which many agents read whatever their home and agentZ never writes
@@ -4427,10 +4453,11 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   message (topic 1 C), the thread shows only a notice over the composer, "<agent> needs a
   login to answer" with each of the agent's ways to log in as a button, the first one
   last, as Zed's "Authentication Required" callout has them (`AgentView::render_login_notice`,
-  `design/agent-input/` topic 9). Each opens `LoginDialog` over the thread on its step
+  `design/agent-input/` topic 9). Each opens `LoginDialog` in the shell's modal layer
+  (`AgentViewEvent::OpenLogin`), over the thread while it's on screen, on its step
   (`LoginDialog::choose`), titled "Log in to <agent>": the step, Back to the rows, then
-  "Logged in as …" with Done. It doesn't open by itself, and Escape, Cancel or the backdrop
-  close it, ending a login under way. While logged out, the thread's composer is dimmed, says
+  "Logged in as …" with Done. It doesn't open by itself. Escape, Cancel or the
+  thread's closing end a login under way; the backdrop closes it only while there's none. While logged out, the thread's composer is dimmed, says
   "Log in to <agent> to send a message" (or "Your message is sent once you're logged in" when
   one failed for the login), and doesn't send. Once the agent takes messages again, the
   message that failed for the login goes by itself
@@ -6565,7 +6592,8 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   `service status --json`, so one set up from a shell shows on; under its description is
   "Running as a service · up 3d 4h" (`Request::ServerStatus`'s start), or the first problem
   with its command, in the warning color. Turning it off stops the server, which the app
-  starts again as it reconnects. An SSH machine's Edit… dialog has Keep running at boot (topic
+  starts again as it reconnects, so with turns or terminals running it asks first, naming them
+  (`restart_stops_message`, as Restart Server… does). An SSH machine's Edit… dialog has Keep running at boot (topic
   9 A), which runs the same commands there through the machine's shared connection
   (`~/.agentz/server/agentz-server service …`) as it's switched, and shows a problem with the
   command to run on that machine ("… Run `sudo loginctl enable-linger root` on devbox1.").

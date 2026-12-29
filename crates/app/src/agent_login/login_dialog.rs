@@ -1,18 +1,19 @@
-//! A thread's login after a message, in a dialog over the thread ([`LoginDialog`]).
+//! A thread's login after a message, in the shell's modal layer over the thread
+//! ([`LoginDialog`]).
 
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::thread::ConnectionStatus;
 use gpui::{
     AnyElement, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable,
-    MouseButton, SharedString, Subscription, Window, div,
+    SharedString, Subscription, Window, div,
 };
 use ui::prelude::*;
 
 use super::{AgentLogin, DIALOG_KEY_CONTEXT, LoginLayout, LoginStep};
-use crate::controls::dialog_frame;
 use crate::dialog_layout::{
-    FooterRole, dialog_body, dialog_footer, dialog_title, dialog_width, footer_button,
+    DialogFrame, FooterRole, dialog_body, dialog_footer, dialog_surface, dialog_title,
+    footer_button,
 };
 use crate::quick_loading::loading_line;
 use crate::settings_page::{ADD_ACCOUNT_DIALOG_WIDTH, logged_in_title};
@@ -65,12 +66,18 @@ impl LoginDialog {
             .update(cx, |login, cx| login.choose(method, window, cx));
     }
 
-    /// Cancel, Escape and a click beside it: a login under way stops with it.
-    fn dismiss(&mut self, cx: &mut Context<Self>) {
+    /// The dialog going away, by Cancel, Escape, a click beside it or its thread closing: a
+    /// login under way stops with it.
+    pub(crate) fn will_dismiss(&mut self, cx: &mut Context<Self>) {
         if self.thread.read(cx).status() == &ConnectionStatus::AuthRequired {
             self.login.update(cx, |login, cx| login.back(cx));
         }
-        cx.emit(DismissEvent);
+    }
+
+    /// Whether a login is under way, which the user may be in the browser for.
+    pub(crate) fn is_logging_in(&self, cx: &App) -> bool {
+        self.thread.read(cx).status() == &ConnectionStatus::AuthRequired
+            && self.login.read(cx).step(cx) == LoginStep::InProgress
     }
 
     /// The body and buttons by where the agent stands: logging in, starting again with the
@@ -91,7 +98,7 @@ impl LoginDialog {
                 "Cancel",
                 FooterRole::Cancel,
                 false,
-                cx.listener(|this, _, _, cx| this.dismiss(cx)),
+                cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
                 window,
             )
         };
@@ -222,40 +229,20 @@ impl Focusable for LoginDialog {
 
 impl Render for LoginDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let viewport = window.viewport_size();
         let agent_name = self.thread.read(cx).agent_name().clone();
         let (body, buttons) = self.render_content(window, cx);
-        div()
-            .id("login-dialog-backdrop")
+        dialog_surface(DialogFrame::Card, ADD_ACCOUNT_DIALOG_WIDTH, window, cx)
             .key_context(DIALOG_KEY_CONTEXT)
+            .debug_selector(|| "login-dialog".into())
             .track_focus(&self.focus_handle)
-            .on_action(cx.listener(|this, _: &menu::Cancel, _, cx| this.dismiss(cx)))
-            .w(viewport.width)
-            .h(viewport.height)
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(gpui::black().opacity(0.25))
-            // As the shell's modal backdrop: nothing under it gets the mouse, and pressing on it
-            // closes the dialog.
-            .occlude()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| this.dismiss(cx)),
-            )
+            .on_action(cx.listener(|_, _: &menu::Cancel, _, cx| cx.emit(DismissEvent)))
+            .text_ui(cx)
             .child(
-                dialog_frame(cx)
-                    .debug_selector(|| "login-dialog".into())
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .w(dialog_width(ADD_ACCOUNT_DIALOG_WIDTH, window))
-                    .text_ui(cx)
-                    .child(
-                        dialog_body(window)
-                            .gap_1()
-                            .child(dialog_title(format!("Log in to {agent_name}"), window, cx))
-                            .child(body),
-                    )
-                    .child(dialog_footer(None, buttons, window, cx)),
+                dialog_body(window)
+                    .gap_1()
+                    .child(dialog_title(format!("Log in to {agent_name}"), window, cx))
+                    .child(body),
             )
+            .child(dialog_footer(None, buttons, window, cx))
     }
 }

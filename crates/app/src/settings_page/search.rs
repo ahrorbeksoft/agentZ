@@ -9,12 +9,13 @@
 //! rendering each once per query.
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Display, Element, ElementId, Global, GlobalElementId,
-    InspectorElementId, LayoutId, Pixels, Style, Window,
+    AnyElement, App, Bounds, Context, Display, Element, ElementId, Focusable as _, Global,
+    GlobalElementId, InspectorElementId, LayoutId, Pixels, Style, Window,
 };
 use ui::{Tooltip, prelude::*};
 
-use super::{AgentsPage, Section, SettingsPage, mcp_servers, skills};
+use super::{AgentsPage, Section, SettingsPage};
+use crate::controls::field_frame;
 
 /// One bit for each of the query's words.
 type WordSet = u64;
@@ -391,26 +392,24 @@ impl SettingsPage {
         if !matches!(self.agents_page, AgentsPage::Installed) {
             self.show_agents_page(AgentsPage::Installed, window, cx);
         }
-        self.skills_page = skills::SkillsPage::List;
-        self.mcp_servers_page = mcp_servers::McpServersPage::List;
+        self.leave_forms(cx);
     }
 
     /// Zed's search field atop the sections list, with Clear while it holds a query.
-    pub(super) fn render_search_box(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = cx.theme().colors().clone();
-        let has_query = !self.search_input.read(cx).text().is_empty();
-        h_flex()
+    pub(super) fn render_search_box(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let input = self.search_input.read(cx);
+        let has_query = !input.text().is_empty();
+        let is_focused = input.focus_handle(cx).is_focused(window);
+        field_frame(is_focused, false, cx)
             .debug_selector(|| "settings-search".into())
             .w_full()
-            .h(px(28.))
             .pl_2()
             .pr_0p5()
-            .gap_1p5()
             .flex_none()
-            .rounded_md()
-            .border_1()
-            .border_color(colors.border)
-            .bg(colors.editor_background)
             .child(
                 Icon::new(IconName::MagnifyingGlass)
                     .size(IconSize::Small)

@@ -23,9 +23,7 @@ impl Shell {
                 },
             ),
             cx.subscribe_in(&updates, window, |this, _, event, window, cx| match event {
-                UpdatesEvent::HandOffFailed(request) => {
-                    this.open_confirm_dialog(request.clone(), window, cx)
-                }
+                UpdatesEvent::Ask(request) => this.open_confirm_dialog(request.clone(), window, cx),
             }),
             // The notice after restarting.
             cx.observe(&updates, |_, _, cx| cx.notify()),

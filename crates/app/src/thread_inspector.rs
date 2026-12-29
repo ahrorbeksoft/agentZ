@@ -15,8 +15,8 @@ use std::collections::{HashMap, HashSet};
 use std::time::SystemTime;
 
 use gpui::{
-    AnyElement, App, Context, Entity, EventEmitter, Hsla, KeyBinding, Pixels, Stateful,
-    Subscription, Task, Window, px,
+    AnyElement, App, Context, Entity, EventEmitter, Hsla, KeyBinding, Pixels, ScrollHandle,
+    Stateful, Subscription, Task, Window, px,
 };
 use projects::ThreadId;
 use text_input::TextInput;
@@ -88,6 +88,8 @@ pub fn init(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("enter", menu::Confirm, Some(KEY_CONTEXT)),
         KeyBinding::new("escape", menu::Cancel, Some(KEY_CONTEXT)),
+        KeyBinding::new("up", menu::SelectPrevious, Some(KEY_CONTEXT)),
+        KeyBinding::new("down", menu::SelectNext, Some(KEY_CONTEXT)),
     ]);
 }
 
@@ -131,6 +133,9 @@ pub struct ThreadInspector {
     open_menu: Option<InspectorMenu>,
     branches: Option<Branches>,
     branch_input: Entity<TextInput>,
+    /// The branch the arrows are on in the branches' menu.
+    highlighted_branch: Option<usize>,
+    branch_scroll: ScrollHandle,
     commit_input: Entity<TextInput>,
     /// The checkout's changes against its base: those last read, until they're in anew.
     base_changes: Option<BaseChanges>,
@@ -189,6 +194,8 @@ impl ThreadInspector {
             open_menu: None,
             branches: None,
             branch_input,
+            highlighted_branch: None,
+            branch_scroll: ScrollHandle::new(),
             commit_input,
             base_changes,
             base_changes_asked_for: None,
@@ -246,7 +253,11 @@ impl ThreadInspector {
         match self.open_menu {
             Some(InspectorMenu::Branches) => {
                 let branch = self.branch_input.read(cx).plain_text();
-                self.switch_branch(branch, true, cx);
+                if !branch.trim().is_empty() {
+                    self.switch_branch(branch, true, cx);
+                } else if let Some(branch) = self.highlighted_branch() {
+                    self.switch_branch(branch, false, cx);
+                }
             }
             Some(InspectorMenu::Commit) => self.commit(false, cx),
             None => {}

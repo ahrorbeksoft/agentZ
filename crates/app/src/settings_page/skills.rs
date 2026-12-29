@@ -46,11 +46,11 @@ impl SettingsPage {
     pub(super) fn skills_header(&self, window: &mut Window, cx: &mut Context<Self>) -> PageHeader {
         let header = PageHeader::new("Skills");
         let header = match &self.skills_page {
-            SkillsPage::Create(_) => {
-                header.sub_page("Create Skill", "settings-crumb-skills", |this, _, cx| {
-                    this.close_skill_form(cx)
-                })
-            }
+            SkillsPage::Create(_) => header.sub_page(
+                "Create Skill",
+                "settings-crumb-skills",
+                |this, window, cx| this.leave_form(window, cx),
+            ),
             SkillsPage::List => header,
         };
         let machine = match &self.skills_page {

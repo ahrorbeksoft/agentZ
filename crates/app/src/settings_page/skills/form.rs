@@ -8,6 +8,7 @@ use text_input::{TextInput, TextInputEvent};
 use ui::{Divider, prelude::*};
 use util::ResultExt as _;
 
+use super::super::kept_forms::KeptForms;
 use super::super::sharing::MachineScope;
 use super::super::{SettingsPage, new_text_input};
 use super::{SkillsPage, render_error};
@@ -41,10 +42,42 @@ enum SkillField {
 }
 
 impl SkillForm {
-    /// Its fields in the order they show, which Tab goes through, from the body too, as in
-    /// Zed's skill creator.
-    pub(in super::super) fn fields(&self) -> [&Entity<TextInput>; 3] {
+    pub(super) fn fields(&self) -> [&Entity<TextInput>; 3] {
         [&self.name, &self.description, &self.body]
+    }
+
+    /// Whether anything typed in it would be lost with it.
+    pub(in super::super) fn is_changed(&self, cx: &App) -> bool {
+        self.saving.is_none()
+            && self
+                .fields()
+                .iter()
+                .any(|field| !field.read(cx).text().is_empty())
+    }
+
+    /// Lets go of the page it was open on, to be kept until it's opened again.
+    pub(in super::super) fn detach(&mut self) {
+        self._subscriptions.clear();
+    }
+
+    fn attach(&mut self, cx: &mut Context<SettingsPage>) {
+        self._subscriptions = [
+            (&self.name, SkillField::Name),
+            (&self.description, SkillField::Description),
+            (&self.body, SkillField::Body),
+        ]
+        .into_iter()
+        .map(|(input, field)| {
+            cx.subscribe(input, move |this, _, event: &TextInputEvent, cx| {
+                if let TextInputEvent::Changed = event
+                    && let SkillsPage::Create(form) = &mut this.skills_page
+                {
+                    form.check(field, cx);
+                    cx.notify();
+                }
+            })
+        })
+        .collect();
     }
 
     /// Zed's checks of a field, as it's edited and on save.
@@ -75,53 +108,39 @@ impl SettingsPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let name = new_text_input("my-new-skill", "", cx);
-        let description = new_text_input(
-            "e.g., Fill the PR description following this template.",
-            "",
-            cx,
-        );
-        let body = cx.new(|cx| TextInput::new("Add skill content…", cx).multi_line(BODY_MAX_LINES));
-        let subscriptions = [
-            (&name, SkillField::Name),
-            (&description, SkillField::Description),
-            (&body, SkillField::Body),
-        ]
-        .into_iter()
-        .map(|(input, field)| {
-            cx.subscribe(input, move |this, _, event: &TextInputEvent, cx| {
-                if let TextInputEvent::Changed = event
-                    && let SkillsPage::Create(form) = &mut this.skills_page
-                {
-                    form.check(field, cx);
-                    cx.notify();
-                }
-            })
-        })
-        .collect();
-        window.focus(&name.focus_handle(cx), cx);
-        self.skills_page = SkillsPage::Create(SkillForm {
-            scope: self.lists_view(SharedSection::Skills, cx),
-            name,
-            description,
-            body,
+        let scope = self.lists_view(SharedSection::Skills, cx);
+        let kept = cx.default_global::<KeptForms>().skill.take();
+        let mut form = kept.unwrap_or_else(|| SkillForm {
+            scope,
+            name: new_text_input("my-new-skill", "", cx),
+            description: new_text_input(
+                "e.g., Fill the PR description following this template.",
+                "",
+                cx,
+            ),
+            body: cx.new(|cx| TextInput::new("Add skill content…", cx).multi_line(BODY_MAX_LINES)),
             name_error: None,
             description_error: None,
             body_error: None,
             save_error: None,
             saving: None,
-            _subscriptions: subscriptions,
+            _subscriptions: Vec::new(),
         });
+        form.scope = scope;
+        form.attach(cx);
+        window.focus(&form.name.focus_handle(cx), cx);
+        self.skills_page = SkillsPage::Create(form);
         self.skill_error = None;
         cx.notify();
     }
 
-    pub(in super::super) fn close_skill_form(&mut self, cx: &mut Context<Self>) {
+    /// Cancel, which throws what was typed away.
+    fn cancel_skill_form(&mut self, cx: &mut Context<Self>) {
         self.skills_page = SkillsPage::List;
         cx.notify();
     }
 
-    fn save_skill_form(&mut self, cx: &mut Context<Self>) {
+    pub(in super::super) fn save_skill_form(&mut self, cx: &mut Context<Self>) {
         let client = self.agents_client(cx);
         let store = self.app_settings.clone();
         let SkillsPage::Create(form) = &mut self.skills_page else {
@@ -228,6 +247,8 @@ impl SettingsPage {
                             .py_1p5()
                             .items_start()
                             .cursor_text()
+                            // A press beside the text; Tab goes to the text itself.
+                            .skip_tab_scope()
                             .on_click(cx.listener(|this, _, window, cx| {
                                 if let SkillsPage::Create(form) = &this.skills_page {
                                     window.focus(&form.body.focus_handle(cx), cx);
@@ -244,6 +265,14 @@ impl SettingsPage {
         let is_saving = form.saving.is_some();
         let footer = h_flex()
             .justify_end()
+            .gap_2()
+            .child(
+                div().debug_selector(|| "skill-cancel".into()).child(
+                    ActionButton::new("skill-cancel", "Cancel")
+                        .style(ActionStyle::Ghost)
+                        .on_click(cx.listener(|this, _, _, cx| this.cancel_skill_form(cx))),
+                ),
+            )
             .child(
                 div().debug_selector(|| "skill-save".into()).child(
                     ActionButton::new(

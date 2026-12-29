@@ -8,15 +8,23 @@ use agentz_protocol::accounts::AccountChoice;
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::workspace::WorkspaceChoice;
 use anyhow::Result;
-use gpui::{App, Context, DismissEvent, Task, Window};
+use gpui::{App, Context, PromptLevel, Task, Window};
 use projects::{ProjectId, ThreadId};
 use ui::prelude::*;
 use util::ResultExt as _;
 
-use super::{DraftLanding, Shell, ThreadView};
+use super::{DraftLanding, OverlayKind, Shell, ThreadView};
 use crate::machines::{MachineId, Machines, ProjectKey, Scope, ThreadKey};
 use crate::new_thread_modal::{NewThreadModal, NewThreadModalEvent};
 use crate::{NewChat, NewThread, OpenFolder};
+
+/// Who a new draft is for, which decides whether they hear why it couldn't be made.
+#[derive(Clone, Copy, PartialEq)]
+enum Asked {
+    ByTheUser,
+    /// At launch, or after a thread went.
+    Nobody,
+}
 
 impl Shell {
     /// The project the sidebar lists a thread under.
@@ -131,24 +139,23 @@ impl Shell {
     }
 
     pub(super) fn open_new_thread_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.make_room_for(OverlayKind::NewThread, window, cx) {
+            return;
+        }
         let modal = cx.new(|cx| NewThreadModal::new(window, cx));
-        let subscriptions = vec![
-            cx.subscribe_in(&modal, window, |this, _, _: &DismissEvent, window, cx| {
+        let chosen = cx.subscribe_in(&modal, window, |this, _, event, window, cx| match event {
+            NewThreadModalEvent::ProjectChosen(project) => {
                 this.dismiss_modal(window, cx);
-            }),
-            cx.subscribe_in(&modal, window, |this, _, event, window, cx| match event {
-                NewThreadModalEvent::ProjectChosen(project) => {
-                    this.dismiss_modal(window, cx);
-                    this.start_draft(*project, None, window, cx);
-                }
-                NewThreadModalEvent::ChatChosen => {
-                    this.dismiss_modal(window, cx);
-                    this.start_chat(MachineId::Local, window, cx);
-                }
-            }),
-        ];
-        self.new_thread_modal = Some((modal, subscriptions));
-        cx.notify();
+                this.start_draft(*project, None, window, cx);
+            }
+            NewThreadModalEvent::ChatChosen => {
+                this.dismiss_modal(window, cx);
+                this.start_chat(MachineId::Local, window, cx);
+            }
+        });
+        self.open_overlay(OverlayKind::NewThread, modal, None, window, cx)
+            ._subscriptions
+            .push(chosen);
     }
 
     /// Opens a draft in the project, working in `folder` (one of its workspaces, or its own
@@ -159,6 +166,17 @@ impl Shell {
         &mut self,
         project: ProjectKey,
         folder: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.start_draft_as(project, folder, Asked::ByTheUser, window, cx);
+    }
+
+    fn start_draft_as(
+        &mut self,
+        project: ProjectKey,
+        folder: Option<PathBuf>,
+        asked: Asked,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -211,7 +229,13 @@ impl Shell {
             self.open_agent_settings(window, cx);
             return;
         };
-        if self._starting_draft.is_some() {
+        // Another project's takes its place, so one waiting on a dying connection doesn't keep
+        // every New Thread from opening.
+        if self
+            .starting_draft
+            .as_ref()
+            .is_some_and(|(starting, _)| *starting == project)
+        {
             return;
         }
         let choice = workspace.map_or(WorkspaceChoice::Checkout, WorkspaceChoice::Existing);
@@ -224,7 +248,7 @@ impl Shell {
                 cx,
             )
         });
-        self.show_draft_when_made(project.machine, created, window, cx);
+        self.show_draft_when_made(project, created, asked, window, cx);
     }
 
     /// Opens the pending draft once there's no thread open and one can start: the
@@ -234,7 +258,7 @@ impl Shell {
         let Some(landing) = self.pending_draft else {
             return;
         };
-        if self.has_sheet() || self.active_thread.is_some() || self._starting_draft.is_some() {
+        if self.has_sheet() || self.active_thread.is_some() || self.starting_draft.is_some() {
             return;
         }
         // On the phone the thread list is itself the landing: no blank draft opens over it
@@ -276,7 +300,7 @@ impl Shell {
             return;
         };
         self.pending_draft = None;
-        self.start_draft(project, None, window, cx);
+        self.start_draft_as(project, None, Asked::Nobody, window, cx);
     }
 
     /// Archiving the open thread here opens a draft in its project, as t3code's does. The
@@ -300,28 +324,46 @@ impl Shell {
             .project_of(thread, cx)
             .filter(|project| self.default_agent(project.machine, cx).is_some())
         {
-            self.start_draft(project, None, window, cx);
+            self.start_draft_as(project, None, Asked::Nobody, window, cx);
         }
     }
 
     fn show_draft_when_made(
         &mut self,
-        machine: MachineId,
+        project: ProjectKey,
         created: Task<Result<ThreadId>>,
+        asked: Asked,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self._starting_draft = Some(cx.spawn_in(window, async move |this, cx| {
+        let machine = project.machine;
+        let task = cx.spawn_in(window, async move |this, cx| {
             let created = created.await;
             this.update_in(cx, |this, window, cx| {
-                this._starting_draft = None;
+                this.starting_draft = None;
                 match created {
                     Ok(thread) => this.open_thread(ThreadKey { machine, thread }, window, cx),
-                    Err(error) => log::error!("couldn't start a thread: {error:#}"),
+                    Err(error) => {
+                        log::error!("couldn't start a thread: {error:#}");
+                        if asked == Asked::ByTheUser {
+                            let answer = window.prompt(
+                                PromptLevel::Critical,
+                                "Couldn't start a thread",
+                                Some(&format!("{error:#}")),
+                                &["OK"],
+                                cx,
+                            );
+                            cx.spawn(async move |_, _| {
+                                answer.await.ok();
+                            })
+                            .detach();
+                        }
+                    }
                 }
             })
             .log_err();
-        }));
+        });
+        self.starting_draft = Some((project, task));
     }
 
     /// The agent a new draft starts with: that of the machine's newest thread, as t3code

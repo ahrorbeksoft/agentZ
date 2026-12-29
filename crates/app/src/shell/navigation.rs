@@ -4,7 +4,9 @@
 //! and ⌃Tab), the keys shown while ⌘ is held, and Escape clearing the selected cards.
 
 use agentz_protocol::agents::AgentId;
-use gpui::{App, Context, Focusable as _, ModifiersChangedEvent, Subscription, Window};
+use gpui::{
+    App, Context, FocusHandle, Focusable as _, ModifiersChangedEvent, Subscription, Window,
+};
 use ui::prelude::*;
 use util::ResultExt as _;
 
@@ -123,6 +125,8 @@ impl Shell {
         if let Some(view) = self.active_thread.and_then(|key| self.agent_view(key)) {
             self.show_own_thread(cx);
             view.update(cx, |view, cx| view.browse_files(window, cx));
+            // The files have the focus already.
+            self.refocus_after_panel_close = false;
         }
     }
 
@@ -175,15 +179,15 @@ impl Shell {
                         SettingsPageEvent::OpenDialog(dialog) => {
                             this.open_account_dialog(dialog.clone(), window, cx)
                         }
-                        SettingsPageEvent::ImportDialog(dialog) => {
-                            this.open_import_skills_dialog(dialog.clone(), window, cx)
-                        }
-                        SettingsPageEvent::GitHubDialog(dialog) => this.open_settings_overlay(
-                            OverlayKind::GitHubSkills,
+                        SettingsPageEvent::ImportDialog(dialog) => this.open_settings_overlay(
+                            OverlayKind::ImportSkills,
                             dialog.clone(),
                             window,
                             cx,
                         ),
+                        SettingsPageEvent::GitHubDialog(dialog) => {
+                            this.open_github_skills(dialog.clone(), window, cx)
+                        }
                         SettingsPageEvent::OpenMcpSignIn(dialog) => {
                             this.open_mcp_sign_in(dialog.clone(), window, cx)
                         }
@@ -232,8 +236,7 @@ impl Shell {
         if self.settings_page.take().is_none() {
             return;
         }
-        self.account_dialog = None;
-        self.drop_mcp_sign_in(cx);
+        self.drop_settings_dialogs(cx);
         self.give_back_sheet_focus(window, cx);
     }
 
@@ -283,7 +286,7 @@ impl Shell {
         self.keep_recent_threads(thread_id, cx);
         self.active_project = self.project_of(thread_id, cx);
         self.pending_draft = None;
-        self._starting_draft = None;
+        self.starting_draft = None;
         self.sidebar.update(cx, |sidebar, cx| {
             sidebar.set_active_thread(Some(thread_id), cx)
         });
@@ -429,6 +432,9 @@ impl Shell {
                 AgentViewEvent::OpenMcpSignIn(dialog) => {
                     this.open_mcp_sign_in(dialog.clone(), window, cx)
                 }
+                AgentViewEvent::OpenLogin(dialog) => {
+                    this.open_login_dialog(key, dialog.clone(), window, cx)
+                }
                 AgentViewEvent::OpenAddSecret(dialog) => {
                     this.open_add_secret(dialog.clone(), window, cx)
                 }
@@ -516,6 +522,51 @@ impl Shell {
                 }
             }
             None => window.focus(&self.focus_handle, cx),
+        }
+    }
+
+    /// What had the focus is no longer drawn: a menu's item, or a field that closed. Something
+    /// just focused may only be drawn next, as a tab's view is, so it gets that frame first.
+    pub(super) fn focus_lost(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.checks_focus = true;
+        // It's heard as a frame ends, too late to ask for the next one there.
+        cx.defer_in(window, |_, _, cx| cx.notify());
+    }
+
+    /// As the frame after it's drawn.
+    pub(super) fn check_lost_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.checks_focus) {
+            cx.defer_in(window, |this, window, cx| {
+                let is_kept = window.focused(cx).is_some_and(|focus| {
+                    focus.is_rendered(window) || this.awaits_focus(&focus, cx)
+                });
+                if !is_kept {
+                    this.take_back_focus(window, cx);
+                }
+            });
+        }
+    }
+
+    /// Whether it's the message box of a thread on screen, which draws it once it has loaded.
+    fn awaits_focus(&self, focus: &FocusHandle, cx: &App) -> bool {
+        self.shown_threads(cx).iter().any(|key| {
+            self.open_threads
+                .get(key)
+                .or_else(|| self.panel_views.get(key))
+                .is_some_and(|open_thread| open_thread.view.focus_handle(cx) == *focus)
+        })
+    }
+
+    /// No key would reach anything: the focus goes to the dialog that's open, or to the main
+    /// area.
+    fn take_back_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(shown) = self.shown_modal(cx) {
+            window.focus(&shown.focus_handle, cx);
+        } else if crate::responsive::has_phone_chrome(window) && !self.has_sheet() {
+            // The message box would open the on-screen keyboard.
+            window.focus(&self.focus_handle, cx);
+        } else {
+            self.focus_main(window, cx);
         }
     }
 

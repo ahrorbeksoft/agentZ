@@ -60,6 +60,8 @@ pub(super) struct McpServerForm {
     static_auth_confirmed: bool,
     error: Option<SharedString>,
     saving: Option<Task<()>>,
+    /// Its fields' texts as it was opened.
+    opened_with: Vec<String>,
 }
 
 /// Whose server a row is.
@@ -90,7 +92,7 @@ impl SettingsPage {
                     (None, true) => "Add Remote MCP Server",
                 },
                 "settings-crumb-mcp-servers",
-                |this, _, cx| this.close_mcp_server_form(cx),
+                |this, window, cx| this.leave_form(window, cx),
             ),
             McpServersPage::List => header,
         };

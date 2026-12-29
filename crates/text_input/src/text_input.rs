@@ -445,7 +445,15 @@ impl Render for TextInput {
                 }
                 context
             })
-            .track_focus(&self.focus_handle(cx))
+            .track_focus(&{
+                let focus_handle = self.focus_handle(cx);
+                // Every field in a dialog or a page of controls is one of its stops.
+                if window.is_in_tab_scope() {
+                    focus_handle.tab_stop(true)
+                } else {
+                    focus_handle
+                }
+            })
             .cursor(CursorStyle::IBeam)
             .on_action(cx.listener(Self::backspace))
             .on_action(cx.listener(Self::undo))

@@ -393,6 +393,7 @@ impl SettingsPage {
                     .log_err();
             }),
             check: None,
+            opens_by_itself: false,
         }));
         true
     }

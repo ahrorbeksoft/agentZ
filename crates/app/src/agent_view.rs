@@ -119,7 +119,7 @@ use work_groups::is_work;
 use crate::mention_menu::{Mention, MentionKind, MentionMatch, MentionQuery};
 
 use crate::agent_icons::agent_logo_or;
-use crate::agent_login::{AgentLogin, LoginDialog, LoginLayout};
+use crate::agent_login::{AgentLogin, LoginLayout};
 use crate::attachment_image::{ImageViewer, ViewedImage};
 use crate::confirm_dialog::ConfirmRequest;
 use crate::controls::AgentIcon;
@@ -255,6 +255,8 @@ pub enum AgentViewEvent {
     /// A server's sign-in card's Sign In or Authenticate: the dialog over the thread.
     OpenMcpSignIn(Entity<crate::mcp_sign_in::McpSignInDialog>),
     /// The composer's Secret… or `/secret`: Add a secret over the thread.
+    /// Show the agent's login, in the shell's modal layer.
+    OpenLogin(Entity<crate::agent_login::LoginDialog>),
     OpenAddSecret(Entity<crate::message_secret::AddSecretDialog>),
     /// The header's project was clicked: a new thread in it, as in t3code.
     NewThreadInProject(ProjectId),
@@ -530,7 +532,6 @@ pub struct AgentView {
     /// The agent's login methods, shown in an empty thread while it needs a login.
     login: Entity<AgentLogin>,
     /// The login after a message, opened from the line over the composer.
-    login_dialog: Option<(Entity<LoginDialog>, Subscription)>,
     /// What the agent is asking the user, by ACP's `elicitation/create`.
     elicitation_cards: Vec<Entity<ElicitationCard>>,
     /// The server's open setup cards on this thread.
@@ -889,7 +890,6 @@ impl AgentView {
             shown_terminals: Vec::new(),
             tool_terminals: HashMap::default(),
             login,
-            login_dialog: None,
             elicitation_cards: Vec::new(),
             setup_cards: Vec::new(),
             folded_setup_cards: Vec::new(),

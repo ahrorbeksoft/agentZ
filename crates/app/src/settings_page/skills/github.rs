@@ -104,6 +104,11 @@ impl AddFromGitHubDialog {
         }
     }
 
+    /// Whether something typed in it would be lost with it.
+    pub(crate) fn holds_draft(&self, cx: &App) -> bool {
+        !self.repository.read(cx).text().is_empty()
+    }
+
     /// Typing changed what repository is meant: every choice bound to the previous listing
     /// dies with it — a pending answer is ignored via the epoch — then a fresh debounce.
     fn repository_changed(&mut self, cx: &mut Context<Self>) {

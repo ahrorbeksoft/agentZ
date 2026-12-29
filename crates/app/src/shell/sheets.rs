@@ -76,7 +76,9 @@ impl UsageSheet {
 impl Shell {
     /// Closes the sheets over the thread, which gets the focus.
     pub(super) fn leave_sheets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.settings_page = None;
+        if self.settings_page.take().is_some() {
+            self.drop_settings_dialogs(cx);
+        }
         self.usage_sheet = None;
         self.sheet_previous_focus = None;
         self.focus_main(window, cx);
@@ -215,8 +217,7 @@ impl Shell {
     pub(super) fn replace_sheet(&mut self, cx: &mut Context<Self>) -> bool {
         let had_settings = self.settings_page.take().is_some();
         if had_settings {
-            self.account_dialog = None;
-            self.drop_mcp_sign_in(cx);
+            self.drop_settings_dialogs(cx);
         }
         let had_sheet = self.usage_sheet.take().is_some();
         had_settings || had_sheet

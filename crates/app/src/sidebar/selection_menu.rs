@@ -6,10 +6,12 @@
 use std::rc::Rc;
 
 use gpui::{App, Context, Entity, PromptLevel, WeakEntity, Window};
+use projects::ThreadId;
 use ui::{ContextMenu, ContextMenuEntry, prelude::*};
 
+use super::thread_menu::{count_below, threads_below};
 use super::{Sidebar, SidebarEvent};
-use crate::machines::{Machines, ThreadKey};
+use crate::machines::{MachineId, Machines, ThreadKey};
 use crate::snooze;
 
 /// The threads each entry of the selection's menu acts on.
@@ -120,17 +122,41 @@ impl Sidebar {
                     .is_some()
             })
         });
-        let detail = if removes_checkouts {
-            "The threads and their conversations will be removed, and their worktrees and \
-             pastures too unless they have changes or another thread uses them. This can't be \
-             undone."
-        } else {
-            "The threads and their conversations will be removed. This can't be undone."
+        // By machine, as each has its own threads.
+        let (mut subchats, mut below) = (0, 0);
+        let mut machines: Vec<MachineId> = threads.iter().map(|key| key.machine).collect();
+        machines.sort();
+        machines.dedup();
+        for machine in machines {
+            let Some(store) = self.store(machine, cx) else {
+                continue;
+            };
+            let on_machine: Vec<ThreadId> = threads
+                .iter()
+                .filter(|key| key.machine == machine)
+                .map(|key| key.thread)
+                .collect();
+            let counts = threads_below(store.read(cx), &on_machine);
+            subchats += counts.0;
+            below += counts.1;
+        }
+        let removed = match count_below(subchats, below) {
+            Some(below) => {
+                format!("The threads, their {below} and all their conversations will be removed.")
+            }
+            None => "The threads and their conversations will be removed.".to_string(),
         };
+        let checkouts = if removes_checkouts {
+            " Their worktrees and pastures go too, unless they have changes or another thread \
+             uses them."
+        } else {
+            ""
+        };
+        let detail = format!("{removed}{checkouts} This can't be undone.");
         let answer = window.prompt(
             PromptLevel::Warning,
             &format!("Delete {} threads?", threads.len()),
-            Some(detail),
+            Some(&detail),
             &["Delete", "Cancel"],
             cx,
         );

@@ -64,6 +64,19 @@ impl Render for AccountDialog {
     }
 }
 
+impl AccountDialog {
+    /// Whether Add Account has a login under way, which the user may be in the browser for.
+    pub(crate) fn is_logging_in(&self, cx: &App) -> bool {
+        self.page.upgrade().is_some_and(|page| {
+            page.read(cx)
+                .agent_panel()
+                .and_then(AgentPanel::adding)
+                .and_then(|adding| adding.login.as_ref())
+                .is_some_and(|login| login.read(cx).step(cx) == LoginStep::InProgress)
+        })
+    }
+}
+
 impl SettingsPage {
     /// Add Account opens its dialog, and the server makes the account's folder. The account
     /// arrives with the agent's accounts, which opens its login session, and the dialog logs

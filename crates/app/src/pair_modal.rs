@@ -21,7 +21,6 @@ use crate::dialog_layout::{
     dialog_surface, footer_button, in_sheet, sheet_header, sheet_header_action,
 };
 use crate::discovery::FoundMachine;
-use crate::form_fields::{self, FocusNextField, FocusPreviousField};
 use crate::machines::Machines;
 use crate::pairing;
 use crate::quick_loading::loading_line;
@@ -33,7 +32,6 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("enter", menu::Confirm, Some(KEY_CONTEXT)),
         KeyBinding::new("escape", menu::Cancel, Some(KEY_CONTEXT)),
     ]);
-    form_fields::bind_keys(KEY_CONTEXT, cx);
 }
 
 pub struct PairModal {
@@ -170,15 +168,17 @@ impl PairModal {
         cx.notify();
     }
 
-    fn focus_next_field(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let fields = [&self.address_input, &self.code_input].map(|input| input.focus_handle(cx));
-        form_fields::focus_next_field(&fields, forward, window, cx);
-    }
-
     fn fields(&self, cx: &App) -> (String, String) {
         let address = self.address_input.read(cx).text().trim().to_string();
         let code = pairing::normalize_code(self.code_input.read(cx).text());
         (address, code)
+    }
+
+    /// Whether something typed in it would be lost with it.
+    pub(crate) fn holds_draft(&self, cx: &App) -> bool {
+        [&self.address_input, &self.code_input]
+            .iter()
+            .any(|input| !input.read(cx).text().is_empty())
     }
 
     fn confirm(&mut self, _: &menu::Confirm, _: &mut Window, cx: &mut Context<Self>) {
@@ -349,12 +349,6 @@ impl Render for PairModal {
             .when(sheet, |el| el.flex_1().min_h_0())
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(|_, _: &menu::Cancel, _, cx| cx.emit(DismissEvent)))
-            .on_action(cx.listener(|this, _: &FocusNextField, window, cx| {
-                this.focus_next_field(true, window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &FocusPreviousField, window, cx| {
-                this.focus_next_field(false, window, cx)
-            }))
             .map(|root| {
                 if sheet {
                     root.child(sheet_header(
@@ -437,7 +431,13 @@ mod tests {
             crate::init_for_test(cx);
             init(cx);
         });
-        let (modal, cx) = cx.add_window_view(PairModal::new);
+        let mut modal = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| PairModal::new(window, cx));
+            modal = Some(view.clone());
+            crate::form_fields::ScopeForTest(view.into())
+        });
+        let modal = modal.expect("the dialog");
         cx.run_until_parked();
         cx.simulate_input("devbox1.lan.1lc.uz");
         cx.run_until_parked();
