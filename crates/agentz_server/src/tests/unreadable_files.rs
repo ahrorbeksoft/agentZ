@@ -48,10 +48,7 @@ async fn settings_that_cannot_be_read_are_kept_and_told_of_once() {
     let first = session(client.ok(Request::SubscribeSession).await);
     assert_eq!(first.accounts[&mock].accounts.len(), 1);
     assert_eq!(first.accounts[&mock].last_id, 2);
-    assert_eq!(
-        first.agent_settings[&mock].env.get("KEY"),
-        Some(&"x".to_string())
-    );
+    assert!(first.agent_settings[&mock].env.contains_key("KEY"));
     let mut told: Vec<PathBuf> = first
         .unreadable_files
         .iter()

@@ -140,6 +140,18 @@ script or agent CLI ─► agentz-server call <tool> [json] ─unix socket─►
   of an answer it can't read. Only what isn't a message's outline at all ends the connection:
   the server says why (`ServerMessage::Closing`), and the app shows it and waits half a minute
   before it connects again.
+- **Values stay on the server** (`withheld.rs`, the server's `server/setting_values.rs`, the
+  app's `settings_page/setting_values.rs`): the variables an account, its agent's shared
+  settings or a custom agent runs with and an MCP server's variables and headers may be keys, so
+  every message lists them by name, each value replaced by a stand-in: a digest salted anew at
+  each server start, which tells the app only whether a machine's MCP server is what Shared has
+  (`McpTransport::is_listed_as`). A form of Settings asks for its own values as it opens
+  (`SettingValues`, answered to the app alone, never to an agent's bridge or the CLI). Until they're there
+  a field shows dots, and a stand-in saved back keeps what the server has (`put_back`); one it no
+  longer has is refused. Accounts' keys, login tokens and exits' passwords are in no message about
+  them at all; the app carries one only as it hands it from one machine to another (`ExitGrant`,
+  `SyncedLogin`, `DeviceGrant`), without keeping or logging it but for its own `DeviceGrant`. The server's
+  `tests/withheld_values.rs` looks for one of each in everything an app is sent.
 - **The protocol gate** (`bare.rs`, the server's `connection.rs` and `bare_connection.rs`,
   `agentz_client/src/bare.rs`; t3code's outdated-host path, `design/updates/` topic 9 A):
   `PROTOCOL_VERSION` is raised by hand whenever frames change in a way the other side would
@@ -3917,11 +3929,13 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   which of its threads were seen, the messages that never got through to it and the token that
   lets this device in with it (`machines/removed.rs`), the first two also at the next start,
   for a save that was on its way; switched off, it keeps them. The copy names the machine by
-  its server's id, and one of another machine, whose number is used again, isn't drawn. One that
-  names none is 0.8.3's, whose threads held their agents' start commands, API keys and login
-  tokens included: it goes from the disk as soon as it's read, as does one that can't be read,
-  and a switched-off machine's is read for that alone as the app starts (`clean_unread`). That
-  command (`AgentThread::command`) is the server's alone, never in `ThreadState`.
+  its server's id, and one of another machine, whose number is used again, isn't drawn. It's
+  written without the values of variables and headers, which the app holds of those just typed in
+  Settings, and without the token of the machine's artifact pages. One from before `COPY_FORMAT`,
+  as 0.8.3's, whose threads held their agents' start commands, API keys and login tokens
+  included, goes from the disk as soon as it's read, as does one that can't be read, and a
+  switched-off machine's is read for that alone as the app starts (`clean_unread`). That command
+  (`AgentThread::command`) is the server's alone, never in `ThreadState`.
 - **Steer** (`server/queue_requests.rs`, `AgentThread::steer_message`, `claude_steering.rs`,
   picked in `design/thread/`): a queued message has Steer beside Send Now (`SteerQueuedMessage`), and
   Enter in the focused, empty composer steers the next one. An agent on ACP v2
@@ -6001,8 +6015,9 @@ of an owner-only file holding it, to read inside the command that needs it
   (`catalog/agents.rs`'s `save_error`). An agent's command, with its whole environment, is the
   server's alone (`AgentThread::command`): no client gets it with the thread, terminal logins are
   run by the server, and a handoff carries it beside the thread's state. Settings does show the
-  user's apps the values, in the fields that keep them, and what runs with a setting, a session's
-  agent or MCP server, has them and could print them itself. If what it changes was added or removed meanwhile, or
+  user the values, in the fields that keep them, once their form is opened (Values stay on the
+  server, under Protocol), and what runs with a setting, a session's agent or MCP server, has them
+  and could print them itself. If what it changes was added or removed meanwhile, or
   its account or agent went, nothing is saved and the card closes (`SECRET_SETTING_GONE`,
   `SecretRequest::lost_its_setting`). Declined or closed, the call fails (`user_declined`). It
   waits, outlives its call, a restart and a handoff, and reuses the card of the very same call as
@@ -7447,7 +7462,7 @@ leaves out): what works, how each was tried, and what's left out and why.
   (std's own natively) and the wall clock `projects::clock::now()` (`clock::now()` in the
   app).
 - **Files** (`browser_files.rs`): what picks or saves files on the desktop uses the
-  browser's: a hidden `<input type=file>` picks images to attach, a background picture, a
+  browser's: a hidden `<input type=file>` picks images to attach, a
   skill's folder (`webkitdirectory`) or a project's icon (Choose from This Device…, kept by
   the project's machine in `project-icons/` by `BrowserFilesRequest::ImportProjectIcon`), and
   an artifact's Export… is a download. A browser has no folders of its own, so Add Project

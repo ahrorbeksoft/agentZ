@@ -79,7 +79,7 @@ impl Server {
                 self.set_design_defaults(settings)?;
                 Ok(Response::Ok)
             }
-            request => Err(anyhow!("not a settings request: {request:?}")),
+            _ => Err(anyhow!("not a settings request")),
         }
     }
 }

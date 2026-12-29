@@ -353,12 +353,22 @@ pub fn pairing_link(address: &str, secret: &str) -> String {
 
 /// What lets an app in on a machine's other routes: a token given over a connection already
 /// trusted (SSH, round topic 3 A), with the certificate to pin.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceGrant {
     pub device: DeviceId,
     /// A new token, or `None` when the one the app holds still works.
     pub token: Option<String>,
     pub fingerprint: String,
+}
+
+impl std::fmt::Debug for DeviceGrant {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("DeviceGrant")
+            .field("device", &self.device)
+            .field("fingerprint", &self.fingerprint)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

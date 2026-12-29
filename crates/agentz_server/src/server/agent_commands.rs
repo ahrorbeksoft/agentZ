@@ -52,6 +52,8 @@ impl Server {
         for listing in &mut snapshot.agents {
             listing.accounts = self.account_support(&listing.metadata.id);
         }
+        // Here, so a client's hash of what it has is this one's.
+        snapshot.withhold(&self.stand_ins);
         snapshot
     }
 

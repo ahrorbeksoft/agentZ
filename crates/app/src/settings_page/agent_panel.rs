@@ -90,6 +90,9 @@ pub(super) struct AgentPanel {
     /// once it sets its own.
     pub(super) env_follows: bool,
     pub(super) env_rows: Vec<EnvRow>,
+    /// What the rows said when they were last saved or given their values: only another is
+    /// something to save.
+    pub(super) env_known: BTreeMap<String, String>,
     /// Whose sessions `sessions` are.
     pub(super) sessions_account: Option<AccountId>,
     /// Listed when the Threads tab first opens; `None` before.

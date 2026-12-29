@@ -812,7 +812,7 @@ impl Server {
     }
 
     /// The page of Settings a change shows on, as the user reads it there.
-    fn place_label(&self, place: &SettingsPlace) -> String {
+    pub(super) fn place_label(&self, place: &SettingsPlace) -> String {
         place.label(|agent_id| self.agent_name(agent_id).to_string())
     }
 

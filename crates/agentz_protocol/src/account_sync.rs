@@ -135,7 +135,7 @@ impl LoginSyncSupport {
 }
 
 /// The login a target is sent.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LoginCopy {
     /// Claude's long-lived token, run on the target in its description's variable
     /// (`CLAUDE_CODE_OAUTH_TOKEN`).
@@ -147,15 +147,39 @@ pub enum LoginCopy {
     Key(String),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// Without the login itself: messages are logged where they weren't expected.
+impl std::fmt::Debug for LoginCopy {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Token(_) => formatter.write_str("Token"),
+            Self::Files(files) => {
+                let paths = files.iter().map(|file| &file.path);
+                formatter.write_str("Files")?;
+                formatter.debug_set().entries(paths).finish()
+            }
+            Self::Key(_) => formatter.write_str("Key"),
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncedFile {
     pub path: String,
     pub contents: String,
 }
 
+impl std::fmt::Debug for SyncedFile {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SyncedFile")
+            .field("path", &self.path)
+            .finish_non_exhaustive()
+    }
+}
+
 /// How a target's server reaches the source's for the latest login while the app is closed:
 /// its network listener, checked as an app checks it, with the token it was given.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullAccess {
     pub token: String,
     /// The SHA-256 of the source's certificate, pinned.
@@ -163,6 +187,16 @@ pub struct PullAccess {
     /// `host:port`, in the order they're tried. Empty while the source listens on neither
     /// this network nor Tailscale.
     pub addresses: Vec<String>,
+}
+
+impl std::fmt::Debug for PullAccess {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("PullAccess")
+            .field("fingerprint", &self.fingerprint)
+            .field("addresses", &self.addresses)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A source account's login, for one target.

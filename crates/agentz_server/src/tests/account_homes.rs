@@ -51,7 +51,8 @@ async fn new_accounts_copy_another_accounts_settings() {
     let mut client = server.connect().await;
     client.ok(Request::SubscribeSession).await;
     let project_id = client.add_project(server.project_dir.path()).await;
-    let proxy = BTreeMap::from([("HTTPS_PROXY".to_string(), "http://proxy:3128".to_string())]);
+    let proxy = [("HTTPS_PROXY".to_string(), "http://proxy:3128".to_string())];
+    let of = |account| ValuesOf::Account(AgentId::new("mock"), Some(account));
     let add = async |client: &mut TestClient| match client
         .ok(Request::AddAccount(AgentId::new("mock")))
         .await
@@ -89,13 +90,14 @@ async fn new_accounts_copy_another_accounts_settings() {
         .await;
     let (from, settings) = settings_of(&client, work).expect("account");
     assert_eq!(from, SettingsSource::Account(first));
-    assert_eq!(settings.env, proxy);
+    assert_eq!(client.setting_values(of(work)).await, proxy);
     assert!(settings.default_config_options.is_empty());
     let shared = client
         .accounts("mock")
         .shared
         .expect("the accounts share settings");
-    assert_eq!(shared.env, proxy);
+    let shared_values = ValuesOf::SharedAccounts(mock.clone());
+    assert_eq!(client.setting_values(shared_values).await, proxy);
     assert_eq!(shared.default_config_options.len(), 2);
     assert!(sets_own(
         &client,
@@ -185,7 +187,7 @@ async fn new_accounts_copy_another_accounts_settings() {
         .await;
     let (from, settings) = settings_of(&client, side).expect("account");
     assert_eq!(from, SettingsSource::Account(work));
-    assert_eq!(settings.env, proxy);
+    assert_eq!(client.setting_values(of(side)).await, proxy);
     assert_eq!(
         settings.default_config_options.keys().collect::<Vec<_>>(),
         ["effort"]

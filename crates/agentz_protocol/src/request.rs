@@ -842,6 +842,9 @@ pub enum Request {
         thread_id: ThreadId,
         path: PathBuf,
     },
+    /// The variables or headers a form of Settings shows, with their values, which come with
+    /// nothing else ([`crate::withheld`]): [`crate::Response::SettingValues`].
+    SettingValues(crate::withheld::ValuesOf),
     /// Adds one of agentZ's MCP servers, or with `replacing`, changes the one of that name.
     /// Sessions opened from then on get it.
     SaveMcpServer {

@@ -47,6 +47,7 @@ pub mod thread;
 pub mod title_generation;
 mod tool_calls;
 pub mod usage_stats;
+pub mod withheld;
 pub mod workspace;
 
 pub use framing::{

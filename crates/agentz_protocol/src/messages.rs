@@ -259,6 +259,8 @@ pub enum Response {
     ProjectSkills(ProjectSkills),
     /// The skills [`RepoRequest::List`] found in the repository.
     RepoSkills(crate::skills::RepoSkills),
+    /// [`Request::SettingValues`]' answer.
+    SettingValues(crate::withheld::Values),
     /// The files of the skill [`Request::ReadSkill`] named.
     SkillFiles(Vec<crate::skills::SkillFile>),
     /// [`Request::McpSignIn`]'s answer to `Start`: the page to open in the browser.

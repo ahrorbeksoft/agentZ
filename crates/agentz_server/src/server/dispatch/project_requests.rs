@@ -163,7 +163,7 @@ impl Server {
                 self.switch_agent(thread_id, agent_id, account, config_options)?;
                 Ok(Response::Ok)
             }
-            request => Err(anyhow!("not a project request: {request:?}")),
+            _ => Err(anyhow!("not a project request")),
         }
     }
 }

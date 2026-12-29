@@ -43,7 +43,11 @@ async fn custom_agents_are_saved_after_they_start() {
     assert_eq!(listing.version().as_ref(), "1.2.3");
     let command = listing.custom_command.clone().expect("a custom agent");
     assert_eq!(command.path, mock.path);
-    assert_eq!(command.env, mock.env);
+    let variables = ValuesOf::CustomAgent(agent_id.clone());
+    assert_eq!(
+        client.setting_values(variables).await,
+        [("TOKEN".to_string(), "secret".to_string())]
+    );
     let stored = crate::load_custom_agents(server.data_dir.path());
     assert_eq!(stored[&agent_id].name.as_ref(), "Mock Agent");
 
@@ -136,7 +140,7 @@ async fn a_custom_agents_form_variables_reach_its_sessions() {
             Response::Session(session) => session
                 .agent_settings
                 .get(&agent_id)
-                .map(|settings| settings.env.clone())
+                .map(|settings| settings.env.keys().cloned().collect::<Vec<_>>())
                 .unwrap_or_default(),
             response => panic!("unexpected response: {response:?}"),
         };
@@ -148,7 +152,7 @@ async fn a_custom_agents_form_variables_reach_its_sessions() {
             change: AgentSettingsChange::SetEnv(left.clone()),
         })
         .await;
-    assert_eq!(settings_env(&mut client).await, left);
+    assert_eq!(settings_env(&mut client).await, ["HTTP_PROXY"]);
 
     // The form sends the variables of both places, on every save.
     let mut with_both = command.clone();

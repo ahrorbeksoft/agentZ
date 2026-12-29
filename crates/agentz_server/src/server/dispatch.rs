@@ -333,7 +333,7 @@ impl Server {
             Request::UpdateAgentSettings {
                 agent_id,
                 account,
-                change,
+                mut change,
             } => {
                 if let Some(id) = account {
                     self.accounts
@@ -341,6 +341,7 @@ impl Server {
                         .account(id)
                         .context("there's no such account")?;
                 }
+                self.complete_settings_change(&agent_id, account, false, &mut change)?;
                 match change {
                     // An account's own, never Shared's.
                     change @ (AgentSettingsChange::SetLoginMethod(_)
@@ -392,6 +393,7 @@ impl Server {
                 archived,
             } => self.import_agent_sessions(agent_id, account, sessions, archived),
             Request::Ping => Ok(Response::Ok),
+            Request::SettingValues(of) => self.setting_values(client, of),
             Request::ServerStatus => Ok(Response::ServerStatus(self.server_status())),
             Request::TerminalShells => Ok(Response::TerminalShells(self.terminal_shells())),
             Request::Shutdown => {

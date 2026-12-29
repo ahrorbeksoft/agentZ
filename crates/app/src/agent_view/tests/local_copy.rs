@@ -29,7 +29,6 @@ fn open_kept(
 ) {
     let copy = MachineCopy {
         machine_id: Some("machine".into()),
-        session: None,
         threads: vec![Arc::new(ThreadCopy {
             connection: ConnectionId::Thread(ThreadId(2)),
             copy: 30,
@@ -42,6 +41,7 @@ fn open_kept(
             elided: Vec::new(),
             outline: Vec::new(),
         })],
+        ..MachineCopy::default()
     };
     let client = cx.update(|cx| {
         crate::init_for_test(cx);

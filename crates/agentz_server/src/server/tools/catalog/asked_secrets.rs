@@ -12,9 +12,9 @@
 //! agent that doesn't start may print its variables (nor is such text told for a later change
 //! of the same agent, `agents.rs`'s `save_error`).
 //!
-//! What isn't kept from them: Settings, whose fields show them to the user's apps as any
-//! value there, and what runs with the setting, a session's agent or MCP server, which is
-//! given them and can print them itself.
+//! What isn't kept from them: Settings, whose fields show them to the user as any value there
+//! (`server/setting_values.rs`), and what runs with the setting, a session's agent or MCP
+//! server, which is given them and can print them itself.
 
 use std::collections::BTreeMap;
 

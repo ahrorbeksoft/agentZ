@@ -10,7 +10,7 @@
 //! browser IndexedDB, only while what the browser writes outlives the tab (Remember me,
 //! `browser_data.rs`). Delete local data deletes it there. A removed machine's goes with it
 //! (`machines/removed.rs`), and a copy that names another machine than the one now saved under
-//! its number is never drawn. Nor is one from 0.8.3, which names none, and it goes from the disk
+//! its number is never drawn. Nor is one from before [`COPY_FORMAT`], and it goes from the disk
 //! as soon as it's read, switched-off machines' too ([`clean_unread`]).
 //!
 //! What's drawn from it reads as not up to date the way a machine connecting always has
@@ -24,6 +24,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use agentz_protocol::thread::{ElidedBody, ThreadView, TurnOutline};
+use agentz_protocol::withheld::StandIns;
 use agentz_protocol::{ConnectionId, ProjectsRevision, SessionSnapshot};
 use anyhow::{Context as _, Result};
 use gpui::{App, AppContext as _, AsyncApp, Context, Task, WeakEntity};
@@ -44,9 +45,17 @@ const SAVE_AFTER: Duration = Duration::from_secs(2);
 /// since the server only knows a copy's last few updates.
 const SAVE_EVERY: Duration = Duration::from_secs(30);
 
+/// Written with every copy. 0.8.3's copies, which have none, held the start command of each
+/// thread's agent, its API key or login token included, and the values set in Settings.
+/// Raise it when a copy must no longer hold something.
+const COPY_FORMAT: u32 = 1;
+
 /// What's kept of a machine. Cloning it is cheap, to write it off the UI thread.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct MachineCopy {
+    /// [`COPY_FORMAT`], or nothing in one from before it.
+    #[serde(default)]
+    pub(crate) format: u32,
     /// The id its server reports, to tell it from another machine saved under its number.
     #[serde(default)]
     pub(crate) machine_id: Option<String>,
@@ -80,13 +89,25 @@ impl ThreadCopy {
     }
 }
 
+impl Default for MachineCopy {
+    fn default() -> Self {
+        Self {
+            format: COPY_FORMAT,
+            machine_id: None,
+            session: None,
+            threads: Vec::new(),
+        }
+    }
+}
+
 impl MachineCopy {
-    /// Takes in a copy as it was written. An error for one that names no machine: 0.8.3 wrote
-    /// those, with the start command of each thread's agent in them, API keys and login tokens
-    /// included.
+    /// Takes in a copy as it was written. An error for one of another [`COPY_FORMAT`].
     fn from_json(json: &[u8]) -> Result<Self> {
         let copy: Self = serde_json::from_slice(json).context("reading a machine's copy")?;
-        anyhow::ensure!(copy.machine_id.is_some(), "a machine's copy is from before");
+        anyhow::ensure!(
+            copy.format == COPY_FORMAT,
+            "a machine's copy is from before"
+        );
         Ok(copy)
     }
 
@@ -134,9 +155,17 @@ impl MachineCopy {
             .retain(|thread| thread.connection != connection);
     }
 
-    /// As written: JSON, without the oldest threads past [`MOST_BYTES`].
+    /// As written: JSON, without the values of variables and headers, which the app holds of
+    /// those just typed, and without the oldest threads past [`MOST_BYTES`].
     pub(crate) fn to_json(&self) -> Result<String> {
-        self.to_json_within(MOST_BYTES)
+        let mut copy = self.clone();
+        if let Some(session) = &mut copy.session {
+            let session = Arc::make_mut(session);
+            session.withhold(&StandIns::blank());
+            // The key to the machine's artifact pages, which it gives again as it connects.
+            session.artifacts.pages = None;
+        }
+        copy.to_json_within(MOST_BYTES)
     }
 
     fn to_json_within(&self, most_bytes: usize) -> Result<String> {
@@ -660,8 +689,8 @@ mod tests {
         assert_eq!(written.threads, copy.threads[..written.threads.len()]);
     }
 
-    /// 0.8.3's copies held each thread's start command, API key included. They name no machine,
-    /// and go from the disk as they're read, as does one that can't be read.
+    /// 0.8.3's copies held each thread's start command, API key included. They go from the disk as
+    /// they're read, as does one that can't be read.
     #[test]
     fn a_copy_from_before_goes_as_its_read() {
         let mut copy = MachineCopy {
@@ -673,7 +702,7 @@ mod tests {
         assert_eq!(MachineCopy::from_json(json.as_bytes()).expect("read"), copy);
 
         let mut before: serde_json::Value = serde_json::from_str(&json).expect("read");
-        before.as_object_mut().expect("a copy").remove("machine_id");
+        before.as_object_mut().expect("a copy").remove("format");
         before["threads"][0]["view"]["state"]["command"] = serde_json::json!({
             "path": "/usr/bin/agent", "args": [], "env": {"AGENT_API_KEY": "sk-secret"},
         });
@@ -681,7 +710,7 @@ mod tests {
         assert!(MachineCopy::from_json(&json.as_bytes()[..json.len() / 2]).is_err());
 
         // Whatever a copy held that this version doesn't know isn't written again.
-        before["machine_id"] = "id".into();
+        before["format"] = COPY_FORMAT.into();
         let read = MachineCopy::from_json(before.to_string().as_bytes()).expect("read");
         assert!(!read.to_json().expect("written").contains("sk-secret"));
     }
@@ -852,6 +881,52 @@ mod tests {
         cx.executor().advance_clock(SAVE_AFTER * 2);
         cx.run_until_parked();
         assert_eq!(written().len(), 6, "and not again");
+    }
+
+    /// What's typed in Settings shows at once, so the app holds it. The disk gets the names
+    /// alone.
+    #[gpui::test]
+    fn no_value_is_written(cx: &mut TestAppContext) {
+        use agentz_protocol::accounts::AccountId;
+        use agentz_protocol::agents::AgentId;
+
+        let client = cx.update(|cx| {
+            crate::init_for_test(cx);
+            ServerClient::new_for_test(MachineId::Remote(4244), "devbox".into(), cx)
+        });
+        let session: SessionSnapshot = serde_json::from_value(serde_json::json!({
+            "projects": ProjectsSnapshot::default(),
+            "agent_settings": {"mock": {"env": {"LEFTOVER": "value-leftover"}}},
+            "accounts": {"mock": {"accounts": [{"id": 1}], "last_id": 1}},
+            "mcp_servers": [{"name": "linear", "enabled": true, "transport": {"Remote": {
+                "url": "https://example.com/mcp", "headers": [["Authorization", "value-header"]],
+            }}}],
+            "artifacts": {
+                "artifacts": [],
+                "pages": {"address": "127.0.0.1:1", "token": "value-pages"},
+            },
+        }))
+        .expect("a session");
+        let json = client.update(cx, |client, cx| {
+            client.note_projects_revision_for_test();
+            client.set_accounts(session.accounts.clone(), cx);
+            client.keep_session(&session, cx);
+            let agent_id = AgentId::new("mock");
+            client.update_account_settings(
+                &agent_id,
+                Some(AccountId(1)),
+                |settings| {
+                    settings.env.insert("TYPED".into(), "value-typed".into());
+                },
+                cx,
+            );
+            client.take_in_session(cx);
+            client.local_copy.copy.to_json().expect("written")
+        });
+        for name in ["LEFTOVER", "TYPED", "Authorization"] {
+            assert!(json.contains(name), "{name} is kept");
+        }
+        assert!(!json.contains("value-"), "{json}");
     }
 
     /// A session resumed has only the threads that changed. It's kept once the app's copy

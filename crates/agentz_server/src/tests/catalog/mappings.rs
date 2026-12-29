@@ -865,12 +865,13 @@ async fn an_mcp_servers_environment_is_edited_by_name() {
     let Response::Session(session) = client.ok(Request::SubscribeSession).await else {
         panic!("expected a session snapshot");
     };
+    let edited = github(&[("GITHUB_TOKEN", "secret"), ("LOG", "debug")]).transport;
+    let listed = &session.mcp_servers;
     assert!(
-        session
-            .mcp_servers
-            .contains(&github(&[("GITHUB_TOKEN", "secret"), ("LOG", "debug")])),
-        "{:?}",
-        session.mcp_servers
+        listed
+            .iter()
+            .any(|server| edited.is_listed_as(&server.transport)),
+        "{listed:?}"
     );
 }
 

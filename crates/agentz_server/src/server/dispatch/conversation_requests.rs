@@ -174,7 +174,7 @@ impl Server {
                 }
                 Ok(Response::Ok)
             }
-            request => Err(anyhow!("not a conversation request: {request:?}")),
+            _ => Err(anyhow!("not a conversation request")),
         }
     }
 }

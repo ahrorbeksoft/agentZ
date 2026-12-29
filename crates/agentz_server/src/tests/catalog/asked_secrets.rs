@@ -225,9 +225,9 @@ async fn environments_take_typed_secrets() {
         accounts.with_shared(Some(AccountId(1)), own).env
     };
     user.wait_until(|user| environment(user).len() == 3).await;
-    let entries: Vec<(String, String)> = environment(&user).into_iter().collect();
+    let kept = ValuesOf::Account(AgentId::new("mock"), Some(AccountId(1)));
     assert_eq!(
-        entries,
+        user.setting_values(kept).await,
         pairs(&[
             ("FIRST_TOKEN", VALUE),
             ("MODE", "fast"),

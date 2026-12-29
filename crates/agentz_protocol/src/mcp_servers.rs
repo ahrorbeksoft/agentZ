@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::accounts::AgentAccount;
 use crate::mcp_sign_in::McpSignInStatus;
+use crate::withheld::Values;
 
 /// The name of the server agentZ gives every thread for its own tools.
 pub const AGENTZ_SERVER_NAME: &str = "agentz";
@@ -92,7 +93,7 @@ pub struct McpServer {
     pub missing_environment: Vec<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum McpTransport {
     /// A program each agent starts for its session (ACP's stdio server).
     Local {
@@ -118,6 +119,29 @@ pub enum McpTransport {
     /// always listed, first, and can be switched off and kept off accounts, but not configured
     /// or removed.
     Agentz,
+}
+
+/// Without the values of its variables and headers: giving a machine Shared's servers is logged
+/// when it fails.
+impl std::fmt::Debug for McpTransport {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let names = Values(self.entries().to_vec());
+        match self {
+            Self::Local { command, args, .. } => formatter
+                .debug_struct("Local")
+                .field("command", command)
+                .field("args", args)
+                .field("env", &names)
+                .finish(),
+            Self::Remote { url, oauth, .. } => formatter
+                .debug_struct("Remote")
+                .field("url", url)
+                .field("headers", &names)
+                .field("oauth", oauth)
+                .finish(),
+            Self::Agentz => formatter.write_str("Agentz"),
+        }
+    }
 }
 
 /// The edit an `agentz_mcp_server_save` describes, before the destination merges it over

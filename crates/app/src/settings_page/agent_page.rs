@@ -489,6 +489,7 @@ impl SettingsPage {
             models_filter,
             env_view: AccountView::Account(account),
             env_follows: env_follows(&accounts, AccountView::Account(account)),
+            env_known: super::agent_env::env_of(&env_rows, cx),
             env_rows,
             sessions_account: account,
             sessions: None,
