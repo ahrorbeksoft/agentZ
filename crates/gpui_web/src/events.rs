@@ -168,6 +168,7 @@ impl WebWindowInner {
             self.register_composition_end(),
             self.register_focus(),
             self.register_blur(),
+            self.register_mirror_blur(),
             self.register_pointer_enter(),
         ];
         handles.extend(self.register_selection_change());
@@ -175,6 +176,7 @@ impl WebWindowInner {
         handles.extend(self.register_appearance_change());
         handles.extend(self.register_fullscreen_change());
         handles.extend(self.register_viewport_changes());
+        handles.extend(self.register_graphics_loss());
 
         WebEventListeners { _handles: handles }
     }
@@ -433,14 +435,51 @@ impl WebWindowInner {
     ///
     /// The canvas holds its height while armed, so that a keyboard covers it
     /// rather than resizing it on browsers that shrink the page.
-    pub(crate) fn set_virtual_keyboard_enabled(&self, enabled: bool) {
+    pub(crate) fn set_virtual_keyboard_enabled(self: &Rc<Self>, enabled: bool) {
         self.ime_mirror.set_virtual_keyboard_enabled(enabled);
         let mut viewport = self.viewport.borrow_mut();
         if enabled {
             viewport.hold_canvas_height(&self.browser_window, &self.canvas);
         } else {
             viewport.release_canvas_height();
+            drop(viewport);
+            self.fit_window_once_released();
         }
+    }
+
+    /// Looks at the viewport again once the canvas's hold has ended for good: a browser that
+    /// says nothing as its keyboard goes would leave the window short.
+    fn fit_window_once_released(self: &Rc<Self>) {
+        let this = Rc::downgrade(self);
+        let callback = Closure::once_into_js(move || {
+            if let Some(this) = this.upgrade() {
+                this.notify_viewport_changed();
+            }
+        });
+        if let Err(error) = self
+            .browser_window
+            .set_timeout_with_callback_and_timeout_and_arguments_0(
+                callback.unchecked_ref(),
+                crate::viewport::KEYBOARD_CLOSE_TIMEOUT_MS as i32 + 50,
+            )
+        {
+            log::warn!("failed to wait for the keyboard to close: {error:?}");
+        }
+    }
+
+    /// The keyboard's own Done, or anything else in the page that takes the focus, leaves the
+    /// text without a keyboard. A page that loses the focus whole keeps its focused element.
+    fn register_mirror_blur(self: &Rc<Self>) -> EventListenerHandle {
+        let this = Rc::clone(self);
+        self.listen_input("blur", move |_: JsValue| {
+            if this.touch_input
+                && !this.suppress_focus_status_events.get()
+                && !this.ime_mirror.is_focused()
+                && this.ime_mirror.virtual_keyboard_enabled()
+            {
+                this.set_virtual_keyboard_enabled(false);
+            }
+        })
     }
 
     /// The browser or OS took over the pointer (native scrolling, a system

@@ -31,6 +31,10 @@ pub struct WgpuContext {
 pub struct DeviceErrorState {
     lost: AtomicBool,
     last_error: Mutex<(u64, Option<String>)>,
+    /// Tells the browser's window of a loss: an idle page draws nothing, so it would never
+    /// find out from a frame.
+    #[cfg(target_family = "wasm")]
+    lost_sender: Mutex<Option<futures::channel::oneshot::Sender<()>>>,
 }
 
 impl DeviceErrorState {
@@ -42,6 +46,11 @@ impl DeviceErrorState {
                 log::error!("wgpu device lost: reason={reason:?}, message={message}");
                 if reason != wgpu::DeviceLostReason::Destroyed {
                     errors.lost.store(true, Ordering::Relaxed);
+                    #[cfg(target_family = "wasm")]
+                    if let Some(sender) = errors.lost_sender.lock().take() {
+                        // Nobody listens once the window has moved to another device.
+                        sender.send(()).ok();
+                    }
                 }
             }
         });
@@ -55,6 +64,18 @@ impl DeviceErrorState {
     /// Returns true if the GPU device was lost (e.g., due to driver crash, suspend/resume).
     pub fn device_lost(&self) -> bool {
         self.lost.load(Ordering::Relaxed)
+    }
+
+    /// Resolves once the device is lost, and is cancelled when nothing uses the device anymore.
+    #[cfg(target_family = "wasm")]
+    pub fn when_lost(&self) -> futures::channel::oneshot::Receiver<()> {
+        let (sender, receiver) = futures::channel::oneshot::channel();
+        if self.device_lost() {
+            sender.send(()).ok();
+        } else {
+            *self.lost_sender.lock() = Some(sender);
+        }
+        receiver
     }
 
     fn record(&self, error: String) {

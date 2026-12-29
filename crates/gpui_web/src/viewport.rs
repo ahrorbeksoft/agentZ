@@ -11,7 +11,12 @@ pub(crate) struct WebViewport {
     safe_area_probes: [web_sys::HtmlElement; 4],
     pub(crate) visible_bounds: Bounds<Pixels>,
     pub(crate) insets: WindowInsets,
+    /// The height at the canvas's bottom that the software keyboard covers. The window ends
+    /// above it (`WebWindowInner::fit_window`).
+    pub(crate) covered_height: Pixels,
     held_layout: Option<HeldLayout>,
+    /// How far down the canvas is moved, to stay with a visual viewport the browser scrolled.
+    moved_down: f64,
 }
 
 /// The layout viewport as it was before a software keyboard could open.
@@ -31,6 +36,9 @@ struct HeldLayout {
     height: f64,
     /// The inline canvas height to restore on release.
     canvas_height: String,
+    /// The visual viewport's offset before the keyboard. iOS 26 leaves it at 24 px once a
+    /// keyboard has been up, with nothing scrolled (WebKit bug 297779).
+    stale_offset: f64,
     /// When set, the hold ends once the layout is back at its held height,
     /// or at this `Date.now()` time if it never gets there.
     release_deadline: Option<f64>,
@@ -39,7 +47,7 @@ struct HeldLayout {
 /// How long a released hold waits for the closing keyboard to give the
 /// layout its height back. Only reached when something other than the
 /// keyboard shortened the layout, which would otherwise hold forever.
-const KEYBOARD_CLOSE_TIMEOUT_MS: f64 = 1000.;
+pub(crate) const KEYBOARD_CLOSE_TIMEOUT_MS: f64 = 1000.;
 
 impl WebViewport {
     pub(crate) fn new(document: &web_sys::Document) -> anyhow::Result<Self> {
@@ -49,7 +57,9 @@ impl WebViewport {
             safe_area_probes: [top?, right?, bottom?, left?],
             visible_bounds: Bounds::default(),
             insets: WindowInsets::default(),
+            covered_height: px(0.),
             held_layout: None,
+            moved_down: 0.,
         };
         let body = document
             .body()
@@ -100,6 +110,7 @@ impl WebViewport {
                 layout_height = held.height;
             }
         }
+        self.follow_visual_viewport(window, canvas);
         let canvas_bounds = canvas.get_bounding_client_rect();
         let (left, top, width, height) = match window.visual_viewport() {
             Some(viewport) => (
@@ -121,25 +132,68 @@ impl WebViewport {
             point(px(x as f32), px(y as f32)),
             size(px((right - x) as f32), px((bottom - y) as f32)),
         );
+        // Only while a keyboard may be up: iOS at times goes on reporting a shorter visual
+        // viewport once it's gone.
+        let covered_height = if self.held_layout.is_some() && is_unzoomed(window) {
+            // By the heights alone: the offset may be stale (`HeldLayout::stale_offset`), and
+            // the canvas follows a real one.
+            px((canvas_bounds.height() - height).max(0.) as f32)
+        } else {
+            px(0.)
+        };
 
         let [top, right, bottom, left] = self
             .safe_area_probes
             .each_ref()
             .map(|probe| probe.get_bounding_client_rect().height());
+        // A keyboard covers the home bar's space too.
+        let bottom = (canvas_bounds.bottom() - self.moved_down - layout_height + bottom).max(0.);
+        let bottom = (px(bottom as f32) - covered_height).max(px(0.));
         let safe_area = Edges {
-            top: px((top - canvas_bounds.top()).max(0.) as f32),
+            top: px((top - canvas_bounds.top() + self.moved_down).max(0.) as f32),
             right: px((canvas_bounds.right() - layout_width + right).max(0.) as f32),
-            bottom: px((canvas_bounds.bottom() - layout_height + bottom).max(0.) as f32),
+            bottom,
             left: px((left - canvas_bounds.left()).max(0.) as f32),
         };
         let insets = WindowInsets {
-            safe_area,
+            safe_area: safe_area.clone(),
             ..WindowInsets::default()
         };
-        let changed = self.visible_bounds != visible_bounds || self.insets != insets;
+        let changed = self.visible_bounds != visible_bounds
+            || self.insets != insets
+            || self.covered_height != covered_height;
         self.visible_bounds = visible_bounds;
         self.insets = insets;
+        self.covered_height = covered_height;
+        SAFE_AREA.set(safe_area);
         Ok(changed)
+    }
+
+    /// Moves the canvas down with the visual viewport when the browser scrolls that, as Safari
+    /// may to show the focused text: the window's top would go off the screen.
+    fn follow_visual_viewport(
+        &mut self,
+        window: &web_sys::Window,
+        canvas: &web_sys::HtmlCanvasElement,
+    ) {
+        let offset = match (window.visual_viewport(), &self.held_layout) {
+            (Some(viewport), Some(held)) if is_unzoomed(window) => {
+                (viewport.offset_top() - held.stale_offset).max(0.)
+            }
+            _ => 0.,
+        };
+        if (offset - self.moved_down).abs() < 0.5 {
+            return;
+        }
+        let transform = if offset == 0. {
+            "none".to_string()
+        } else {
+            format!("translateY({offset}px)")
+        };
+        match canvas.style().set_property("transform", &transform) {
+            Ok(()) => self.moved_down = offset,
+            Err(error) => log::warn!("Failed to move the canvas: {error:?}"),
+        }
     }
 
     /// Keeps the canvas at its current height while a software keyboard may
@@ -176,6 +230,9 @@ impl WebViewport {
             width: root.client_width() as f64,
             height: root.client_height() as f64,
             canvas_height,
+            stale_offset: window
+                .visual_viewport()
+                .map_or(0., |viewport| viewport.offset_top()),
             release_deadline: None,
         });
     }
@@ -235,6 +292,24 @@ impl Drop for WebViewport {
             probe.remove();
         }
     }
+}
+
+thread_local! {
+    /// The page's one window's safe area, as last sampled.
+    static SAFE_AREA: std::cell::RefCell<Edges<Pixels>> = std::cell::RefCell::default();
+}
+
+/// The safe area of the page's window: what the notch, the home bar and rounded corners take
+/// of it, without what a software keyboard covers already.
+pub fn safe_area() -> Edges<Pixels> {
+    SAFE_AREA.with_borrow(Clone::clone)
+}
+
+/// Whether the page isn't pinch zoomed, when the visual viewport says nothing of a keyboard.
+fn is_unzoomed(window: &web_sys::Window) -> bool {
+    window
+        .visual_viewport()
+        .is_none_or(|viewport| (viewport.scale() - 1.).abs() < 0.001)
 }
 
 fn safe_area_probe(

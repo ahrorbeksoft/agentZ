@@ -462,6 +462,7 @@ impl Platform for WebPlatform {
             handle,
             params,
             context,
+            self.wgpu_context.clone(),
             canvas,
             prepared_window.surface,
             self.browser_window.clone(),
