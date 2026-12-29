@@ -177,6 +177,30 @@ impl Server {
     }
 }
 
+impl Server {
+    pub(super) fn thread_changes(
+        &mut self,
+        client: ClientId,
+        id: u64,
+        thread_id: ThreadId,
+        scope: DiffScope,
+    ) {
+        let Some(checkpoints) = self.checkpoints(thread_id) else {
+            return self.respond(client, id, Err(anyhow::anyhow!("no such thread")));
+        };
+        self.spawn_then(
+            async move { checkpoints.count_changes(scope).await },
+            move |server, counted| {
+                let answer = counted.map(|counted| Response::ThreadChanges {
+                    changes: counted.changes,
+                    base_ref: counted.base_ref,
+                });
+                server.respond(client, id, answer)
+            },
+        );
+    }
+}
+
 /// The thread's changes in the scope, with the patch parsed into files.
 async fn thread_diff(
     checkpoints: &Checkpoints,

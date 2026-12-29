@@ -22,7 +22,10 @@ impl AgentView {
             self.hovered_file = None;
             self.turn_rail_hover = Default::default();
             if let Some(inspector) = &self.inspector {
-                inspector.update(cx, |inspector, cx| inspector.clear_hover_card(cx));
+                inspector.update(cx, |inspector, cx| {
+                    inspector.clear_hover_card(cx);
+                    inspector.set_shown(false, cx);
+                });
             }
         }
         self.thread

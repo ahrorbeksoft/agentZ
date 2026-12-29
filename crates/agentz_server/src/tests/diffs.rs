@@ -91,6 +91,23 @@ async fn thread_branches_commits_and_diff_against_the_base() {
             ("new.txt", FileChange::Added, 1, 0),
         ]
     );
+    // The panel's row counts them without the patch.
+    assert_eq!(
+        client
+            .ok(Request::ThreadChanges {
+                thread_id: thread,
+                scope: DiffScope::AgainstBase,
+            })
+            .await,
+        Response::ThreadChanges {
+            changes: projects::TaskChanges {
+                files: 2,
+                additions: 2,
+                deletions: 0,
+            },
+            base_ref: Some("main".into()),
+        }
+    );
 
     let Response::GitCommitted { sha, pushed } = client
         .ok(Request::GitCommit {

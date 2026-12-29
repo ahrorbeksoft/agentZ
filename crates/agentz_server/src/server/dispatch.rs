@@ -111,6 +111,11 @@ impl Server {
             Input::Request {
                 client,
                 id,
+                request: Request::ThreadChanges { thread_id, scope },
+            } => self.thread_changes(client, id, thread_id, scope),
+            Input::Request {
+                client,
+                id,
                 request: Request::SubscribeThread(connection),
             } => self.subscribe_thread(client, id, connection),
             Input::Request {
@@ -263,6 +268,7 @@ impl Server {
                 id,
                 request:
                     request @ (Request::AddAttachment { .. }
+                    | Request::CopyAttachment { .. }
                     | Request::Attachment { .. }
                     | Request::ImageFile { .. }
                     | Request::UploadFile { .. }),
@@ -685,6 +691,7 @@ impl Server {
             | Request::SendQueuedMessageNow { .. }
             | Request::ClearQueue(_)) => self.queue_request(request),
             Request::AddAttachment { .. }
+            | Request::CopyAttachment { .. }
             | Request::Attachment { .. }
             | Request::ImageFile { .. }
             | Request::UploadFile { .. } => Err(anyhow!("attachments are handled separately")),
@@ -1038,6 +1045,7 @@ impl Server {
             // later.
             Request::CallTool { .. } => Err(anyhow!("tool calls are handled separately")),
             Request::ThreadDiff { .. }
+            | Request::ThreadChanges { .. }
             | Request::FileChanges { .. }
             | Request::RestoreCheckpoint { .. }
             | Request::UndoRevert { .. } => Err(anyhow!("diffs are handled separately")),

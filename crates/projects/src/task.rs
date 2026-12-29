@@ -85,7 +85,8 @@ pub(crate) fn never_started(state_path: &Path) -> Result<Vec<ThreadId>> {
         .collect())
 }
 
-/// The files a task's thread changed over its turns, as its changes panel counts them.
+/// The files and lines a thread changed, as its changes panel counts them: a task's over its
+/// turns.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskChanges {
     pub files: u32,

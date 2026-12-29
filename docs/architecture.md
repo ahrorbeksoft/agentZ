@@ -2836,8 +2836,9 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   Stop (`thread_inspector/push.rs`; t3code 2becd9857, `design/upstream-features/`, topic 8 A):
   Stop (`Request::StopGitPush`) ends git's push, the commit stays, a push the remote already took
   isn't undone, and the outcome says "Committed a1b2c3d; push stopped"; "Changes vs origin/main"
-  with the lines added and removed (`DiffScope::AgainstBase`, asked again as each turn ends),
-  which opens the diff panel at that scope (`AgentViewEvent::OpenChangesAgainstBase`,
+  with the lines added and removed (`DiffScope::AgainstBase`, counted by
+  `Request::ThreadChanges` and again as each turn ends, while the row shows;
+  `ThreadInspector::set_shown`), which opens the diff panel at that scope (`AgentViewEvent::OpenChangesAgainstBase`,
   `DiffPanel::set_scope`), or with the diff panel open hides it (`ToggleDiff`); and t3code's
   lineage (`ThreadRelationshipsControl` and `ThreadSubagentsPanel`; `thread_inspector/lineage.rs`,
   `thread_inspector/lineage_tree.rs`; `design/composer-subthreads`, topic 7 A), only when there is
@@ -3235,9 +3236,9 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   `CopiedMention`: the prompt part, and the machine and thread it was copied in), so pasting
   in a composer brings the chips back (`AgentView::paste_copied_chips`) and pasting anywhere
   else is the text. A sent message's Copy button does it for its images. An image copied in
-  another thread is fetched from it and kept for this one (`Request::Attachment`, then
-  `Request::AddAttachment`, as a pasted image is); a file or thread of another machine pastes
-  as its text. The metadata lives only as long as the clipboard's text is what was copied
+  another thread is kept for this one too (`Request::CopyAttachment`; one of another machine is
+  fetched and sent there, `Request::Attachment`, then `Request::AddAttachment`, as a pasted
+  image is); a file or thread of another machine pastes as its text. The metadata lives only as long as the clipboard's text is what was copied
   (GPUI's clipboard keeps it that way on every platform). Paste as Plain
   Text pastes only text. A chat's @ lists Projects, every project's Threads and its own Files
   (see Chats). Artifacts come first (after a chat's Projects; see Artifacts).
@@ -5984,7 +5985,9 @@ t3code's checkpoints (`apps/server/src/checkpointing/`).
   its base (`git::base_ref`), which unlike Branch changes may be the remote copy of the branch
   checked out (`main` against `origin/main`), then its upstream, then the local default
   branch. `ThreadDiff::added`/`removed` count every scope's lines, by `git diff --numstat` when
-  the patch was cut short.
+  the patch was cut short. What shows only the counts (this row, a terminal thread's button, a
+  running subthread's row) asks for them alone (`Request::ThreadChanges`); an ended
+  subthread's are its task's (`Task::changes`).
 - **Branches and commits** (`git_actions.rs`, `server/git_requests.rs`; t3code's branch
   selector and Commit menu): `ListBranches` (local branches, the most recently committed to
   first), `SwitchBranch` (`git checkout`, or `-b` to create; the thread's branch is read again
