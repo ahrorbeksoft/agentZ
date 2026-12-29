@@ -2,24 +2,10 @@
 //! or belongs to a thread is refused without harm, an app that goes wrong is held back, and
 //! what it did is kept without what it typed.
 
-use std::path::Path;
-
 use super::*;
 
 fn launch(project: ProjectId, request: &str) -> Value {
     json!({"project": project.0, "agentId": "mock", "prompt": "hello", "clientRequestId": request})
-}
-
-fn git(folder: &Path, arguments: &[&str]) {
-    let status = std::process::Command::new("git")
-        .args(["-c", "user.name=T", "-c", "user.email=t@example.com"])
-        .args(arguments)
-        .current_dir(folder)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .expect("git runs");
-    assert!(status.success(), "git {arguments:?}");
 }
 
 async fn activity_log(server: &TestServer) -> String {
@@ -99,8 +85,7 @@ async fn the_same_request_twice_is_done_once() {
         return;
     };
     let folder = server.project_dir.path();
-    git(folder, &["init", "-q", "-b", "main"]);
-    git(folder, &["commit", "-q", "--allow-empty", "-m", "one"]);
+    make_repository(folder, &[("README.md", "one\n")]).await;
     let (client, project_id) = with_project(&server).await;
     let app = App::works(&server);
 
@@ -156,7 +141,7 @@ async fn what_asks_the_user_is_refused_before_a_card() {
         return;
     };
     let folder = server.project_dir.path();
-    git(folder, &["init", "-q", "-b", "main"]);
+    make_repository(folder, &[("README.md", "one\n")]).await;
     let (mut client, project_id) = with_project(&server).await;
     let thread = client.create_thread_in(project_id).await;
     prompt_and_wait(&mut client, thread, "hello").await;

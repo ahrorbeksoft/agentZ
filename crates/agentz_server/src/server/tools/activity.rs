@@ -170,7 +170,7 @@ mod tests {
                 id,
                 at: SystemTime::UNIX_EPOCH,
                 thread_id: Some(ThreadId(1)),
-            app: None,
+                app: None,
                 thread_title: String::new(),
                 agent: "mock".to_string(),
                 tool: "agentz_skill_create".to_string(),

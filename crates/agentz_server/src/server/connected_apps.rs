@@ -303,10 +303,6 @@ impl Server {
 
     /// Where the call's answer goes when it's to run: `None` when the same request was made
     /// already, and `answer` has or will get what that one does.
-    #[expect(
-        clippy::result_large_err,
-        reason = "the answer is given back with the failure"
-    )]
     fn kept_request(
         &mut self,
         call: &AppCall,

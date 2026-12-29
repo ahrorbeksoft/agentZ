@@ -291,7 +291,7 @@ test("a machine's answer is passed on, and what isn't one of its own is no answe
     const silent = { text: "macbook didn't answer.", isError: true };
     for (const [why, answer, says] of [
       ["a redirect", () => new Response(null, { status: 302, headers: { Location: "https://evil.example/" } }), silent],
-      ["Cloudflare's page", () => new Response("error code: 1033", { status: 530 }), silent],
+      ["asleep", () => new Response("error code: 1033", { status: 530 }), { text: "macbook is offline.", isError: true }],
       ["a page", () => new Response("<p>hi", { status: 200 }), silent],
       ["another shape", () => Response.json({ content: [{ type: "image" }], isError: false }), silent],
       ["too much", () => mac.says("a".repeat(2 << 20)), silent],
@@ -374,7 +374,7 @@ test("what every machine answers the same goes to one that's there", async () =>
     await world.link("off-1234", "studio", { apps: 0 });
     const mac = await world.link("mac-1234", "macbook", { answer: () => new Response("", { status: 530 }) });
     const box = await world.link("box-1234", "devbox1", { answer: () => new Response("", { status: 530 }) });
-    assert.match((await call(env, token, "agentz_tool_search", { query: "skill" })).text, /didn't answer/);
+    assert.match((await call(env, token, "agentz_tool_search", { query: "skill" })).text, /is offline/);
     assert.deepEqual(calls.map((sent) => sent.to).sort(), ["box-1234", "mac-1234"]);
     box.answer = () => box.says({ tools: [] });
     assert.equal((await call(env, token, "agentz_tool_search", { query: "skill" })).isError, false);

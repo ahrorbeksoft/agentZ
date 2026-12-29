@@ -380,6 +380,8 @@ async function send(
       signal: AbortSignal.timeout(timeout),
     });
     status = response.status;
+    // Cloudflare's own, at once, while no tunnel of the machine's is up: it's asleep or off.
+    if (status === 530) return { unreached: `${machine.machine} is offline.` };
     // A 403 with a page is Cloudflare's bot check on the zone, never the machine's switch.
     if (status === 403 && response.headers.get("Content-Type")?.startsWith("text/html")) {
       return { unreached: `Cloudflare stopped the call before it got to ${machine.machine}.` };
