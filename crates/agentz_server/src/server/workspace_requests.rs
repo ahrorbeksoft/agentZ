@@ -9,8 +9,8 @@ use agentz_protocol::accounts::{AccountChoice, AccountId};
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::terminal::{TerminalCommand, TerminalKey};
 use agentz_protocol::thread::{
-    ContextUsage, Entry, FailedMessage, PendingHandoff, ThreadState, ThreadView, fork_handoff,
-    handoff_budget, merge_handoff, session_handoff, subchat_handoff,
+    ContextUsage, EditMark, Entry, FailedMessage, PendingHandoff, ReplacedPart, ThreadState,
+    ThreadView, fork_handoff, handoff_budget, merge_handoff, session_handoff, subchat_handoff,
 };
 use agentz_protocol::workspace::{WorkspaceChoice, WorkspaceRemoval};
 use agentz_protocol::{ConnectionId, PromptPart, Request, Response};
@@ -596,6 +596,18 @@ impl Server {
                 ..ThreadState::default()
             },
         };
+        // Only that an agent rewrote a message: what edits replaced stays with the source.
+        let edits: Vec<ReplacedPart> = running
+            .state
+            .edits
+            .iter()
+            .filter(|mark| mark.entry < end)
+            .filter_map(EditMark::for_a_fork)
+            .map(|mark| ReplacedPart {
+                mark,
+                entries: Vec::new(),
+            })
+            .collect();
         let agent_name = self.agent_name(&agent_id).to_string();
         let choice = thread
             .workspace
@@ -648,7 +660,7 @@ impl Server {
             // A fork starts on the account's defaults.
             choices: None,
             usage: None,
-            edits: &[],
+            edits: &edits,
             // The fork's session is told them itself.
             instructions: None,
             // Its secrets' files are the source thread's.
