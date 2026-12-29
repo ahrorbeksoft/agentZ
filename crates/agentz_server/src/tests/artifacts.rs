@@ -36,6 +36,11 @@ pub(super) async fn page_request(
         .expect("an answer in time")
         .expect("read");
     let response = String::from_utf8_lossy(&response).into_owned();
+    // What an agent made is framed in these pages, whose addresses hold the token.
+    assert!(
+        response.contains("\r\nreferrer-policy: no-referrer\r\n"),
+        "{response}"
+    );
     let status = response
         .split_whitespace()
         .nth(1)
@@ -46,6 +51,117 @@ pub(super) async fn page_request(
         .map(|(_, body)| body.to_string())
         .unwrap_or_default();
     (status, body)
+}
+
+/// Raw lines to the pages server, answered line by line, as an event stream is.
+async fn page_lines(
+    address: &str,
+    request: &str,
+) -> tokio::io::Lines<tokio::io::BufReader<tokio::net::TcpStream>> {
+    use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _};
+
+    let mut stream = tokio::net::TcpStream::connect(address)
+        .await
+        .expect("the pages server");
+    stream.write_all(request.as_bytes()).await.expect("write");
+    tokio::io::BufReader::new(stream).lines()
+}
+
+/// A page open on another machine's artifact hears what the app passes on of it, and its
+/// stream starts with the theme, which may have changed while the page was hidden.
+#[tokio::test(flavor = "multi_thread")]
+async fn open_pages_hear_of_other_machines() {
+    use agentz_protocol::artifacts::ArtifactId;
+    use agentz_protocol::{PeerMachine, Peers};
+
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let Response::Session(session) = client.ok(Request::SubscribeSession).await else {
+        panic!("expected a session snapshot");
+    };
+    let pages = session.artifacts.pages.clone().expect("a pages server");
+    let (address, token) = (pages.address.as_str(), &pages.token);
+    let request = format!("GET /events?t={token} HTTP/1.1\r\nhost: {address}\r\n\r\n");
+    let mut lines = page_lines(address, &request).await;
+    let mut next = async || {
+        loop {
+            let line = tokio::time::timeout(TIMEOUT, lines.next_line()).await;
+            let line = line.expect("an event").expect("reads").expect("a line");
+            if let Some(event) = line.strip_prefix("data: ") {
+                break serde_json::from_str::<Value>(event).expect("an event");
+            }
+        }
+    };
+    assert_eq!(next().await["type"], json!("theme"));
+
+    let peers = |online| {
+        Request::SetPeers(Peers {
+            this_machine: "This Mac".into(),
+            is_remote: false,
+            machines: vec![PeerMachine {
+                name: "devbox".into(),
+                online,
+            }],
+            checkouts: Vec::new(),
+        })
+    };
+    client.ok(peers(true)).await;
+    assert_eq!(next().await, json!({"type": "machines"}));
+    // The same machines again are no news.
+    client.ok(peers(true)).await;
+    client
+        .ok(Request::PeerArtifacts {
+            machine: "devbox".into(),
+            changed: vec![ArtifactId("plan".into())],
+            deleted: vec![ArtifactId("old".into())],
+        })
+        .await;
+    assert_eq!(
+        next().await,
+        json!({"type": "artifact", "machine": "devbox", "id": "plan"})
+    );
+    assert_eq!(
+        next().await,
+        json!({"type": "deleted", "machine": "devbox", "id": "old"})
+    );
+
+    // A page keeps what it shows while a machine is away, and gives up on what's deleted.
+    client.ok(peers(false)).await;
+    let ask = |machine: &str| format!("/api/artifact/plan?machine={machine}&t={token}");
+    assert_eq!(
+        page_request(address, "GET", &ask("devbox"), "").await.0,
+        503
+    );
+    assert_eq!(page_request(address, "GET", &ask(""), "").await.0, 404);
+}
+
+/// What an agent made runs in an origin of its own, which picks and submits nothing even with
+/// the token.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_framed_page_cant_post() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let Response::Session(session) = client.ok(Request::SubscribeSession).await else {
+        panic!("expected a session snapshot");
+    };
+    let pages = session.artifacts.pages.clone().expect("a pages server");
+    let (address, token) = (pages.address.as_str(), &pages.token);
+    let post = async |origin: &str| {
+        let request = format!(
+            "POST /api/show-thread?t={token} HTTP/1.1\r\nhost: {address}\r\norigin: {origin}\r\n\
+             content-length: 2\r\n\r\n{{}}"
+        );
+        let mut lines = page_lines(address, &request).await;
+        let status = lines.next_line().await.expect("reads");
+        status.expect("a status line")
+    };
+    assert_eq!(post("null").await, "HTTP/1.1 403 Forbidden");
+    // The pages are reached by other names too: `tailscale serve`'s and the relay's.
+    assert_eq!(post("https://mac.tail4c2e.ts.net").await, "HTTP/1.1 200 OK");
 }
 
 /// The picture behind the app's window is served to agentZ's own pages, and only the one the

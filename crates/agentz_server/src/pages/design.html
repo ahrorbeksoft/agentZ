@@ -159,6 +159,8 @@ let saving = 0;
 let saveError = '';
 let saveQueue = Promise.resolve();
 let reloadWanted = false;
+// How often something was typed or picked, to tell an answer asked for before.
+let edits = 0;
 const commentTimers = new Map();
 
 const urlFor = (v) => artifactUrl(DATA.machine, DATA.id, v);
@@ -571,6 +573,7 @@ function setComment(index, key, text) {
   if (text.trim()) entry.comments[key] = text;
   else delete entry.comments[key];
   renderNav();
+  edits++;
   clearTimeout(commentTimers.get(index));
   commentTimers.set(index, setTimeout(() => save(index), 500));
   renderSaved();
@@ -584,6 +587,7 @@ function flushComment(index) {
 function save(index) {
   clearTimeout(commentTimers.get(index));
   commentTimers.delete(index);
+  edits++;
   saving++;
   renderSaved();
   const entry = topicPicks(index);
@@ -795,17 +799,20 @@ window.addEventListener('keydown', (event) => {
   event.preventDefault();
 });
 
-function gone(text) {
-  document.body.replaceChildren(h('div', { class: 'message', text }));
-}
-
 async function reload() {
+  const asked = edits;
   let reply;
   try {
     reply = await getJson('/api/design/' + encodeURIComponent(DATA.id), { machine: DATA.machine, v: version });
   } catch (error) {
-    return gone(error.message || 'This design couldn’t be loaded.');
+    if (error.gone) gone(error.message);
+    else showFailure((design ? 'Couldn’t refresh: ' : 'Couldn’t load: ') + error.message, refreshDesign);
+    return;
   }
+  showFailure(null);
+  // Typed or picked meanwhile: the answer is from before, and what's saved next would go back
+  // to it.
+  if (edits !== asked) return refreshDesign();
   const before = { version, latest, design: JSON.stringify(design) };
   listing = reply.listing;
   latest = listing.artifact.versions.length;
@@ -828,13 +835,22 @@ async function reload() {
   if (before.latest && latest > before.latest && before.version === before.latest) showUpdate(latest, urlFor);
 }
 
-listenEvents((event) => {
-  if (event.type === 'theme') return;
-  if ((event.machine || null) !== (DATA.machine || null) || event.id !== DATA.id) return;
-  if (event.type === 'deleted') return gone('This design was deleted.');
+// Reads the design again, once what's typed and picked is saved.
+function refreshDesign() {
   if (busy()) reloadWanted = true;
   else reload();
-});
+}
+
+listenEvents((event) => {
+  if (event.type === 'theme') return;
+  if (event.type === 'machines') {
+    if (DATA.machine) refreshDesign();
+    return;
+  }
+  if ((event.machine || null) !== (DATA.machine || null) || event.id !== DATA.id) return;
+  if (event.type === 'deleted') return gone('This design was deleted.');
+  refreshDesign();
+}, refreshDesign);
 reload();
 </script>
 </body>

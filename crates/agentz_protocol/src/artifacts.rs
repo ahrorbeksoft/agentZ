@@ -697,6 +697,9 @@ pub enum ArtifactRequest {
         id: ArtifactId,
         version: u32,
         name: String,
+        /// Only a small copy of the picture's top, as the artifacts page's cards show it.
+        #[serde(default)]
+        thumbnail: bool,
     },
     /// A design's version with its picks: [`ArtifactReply::Design`].
     Design {
@@ -735,6 +738,22 @@ pub enum ArtifactRequest {
     Unknown(serde_json::Value),
 }
 
+impl ArtifactRequest {
+    /// The one artifact it's about.
+    pub fn artifact(&self) -> Option<&ArtifactId> {
+        match self {
+            Self::Listing(id)
+            | Self::Read { id, .. }
+            | Self::File { id, .. }
+            | Self::Design { id, .. }
+            | Self::SetPicks { id, .. }
+            | Self::Submit { id, .. }
+            | Self::Text { id, .. } => Some(id),
+            Self::List | Self::Search(_) | Self::ProjectIcon(_) | Self::Unknown(_) => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ArtifactReply {
     List(Vec<ArtifactListing>),
@@ -764,6 +783,9 @@ pub enum ArtifactReply {
         name: String,
         data: String,
     },
+    /// There's no artifact of that id, as when it was deleted: unlike an error, which may
+    /// pass, it won't be there later.
+    Gone,
     /// From a newer version.
     #[serde(untagged)]
     Unknown(serde_json::Value),

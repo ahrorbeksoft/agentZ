@@ -176,7 +176,7 @@ function thumb(item) {
   const pictures = all.slice(0, all.length === 3 ? 2 : 4);
   if (!pictures.length) return h('div', { class: 'blank' }, icon('board', 22));
   const size = pictures.length === 1 ? ' one' : pictures.length === 2 ? ' two' : '';
-  return h('div', { class: 'mosaic' + size }, pictures.map((name) => h('img', { src: fileUrl(item.machine, artifact.id, artifact.versions.length, name, artifact.frame_key), loading: 'lazy', alt: '' })));
+  return h('div', { class: 'mosaic' + size }, pictures.map((name) => h('img', { src: fileUrl(item.machine, artifact.id, artifact.versions.length, name, artifact.frame_key, { small: true }), loading: 'lazy', alt: '' })));
 }
 
 // The line the search found, with its words marked.
@@ -309,7 +309,13 @@ function setWords(text) {
 }
 
 async function load() {
-  try { machines = await getJson('/api/artifacts'); } catch (_) { machines = []; }
+  try {
+    machines = await getJson('/api/artifacts');
+  } catch (error) {
+    showFailure((loaded ? 'Couldn’t refresh: ' : 'Couldn’t load: ') + error.message, load);
+    return;
+  }
+  showFailure(null);
   loaded = true;
   renderSide();
   renderMain();
@@ -323,7 +329,13 @@ window.addEventListener('keydown', (event) => {
   }
 });
 
+// Several changes at once are read once.
 let reloadTimer = null;
+function refreshSoon() {
+  clearTimeout(reloadTimer);
+  reloadTimer = setTimeout(() => { load(); if (words.trim()) setWords(words); }, 300);
+}
+
 listenEvents((event) => {
   if (event.type === 'theme') {
     if (event.chats !== chats) {
@@ -333,9 +345,8 @@ listenEvents((event) => {
     }
     return;
   }
-  clearTimeout(reloadTimer);
-  reloadTimer = setTimeout(() => { load(); if (words.trim()) setWords(words); }, 300);
-});
+  refreshSoon();
+}, refreshSoon);
 renderBar();
 renderSide();
 renderMain();

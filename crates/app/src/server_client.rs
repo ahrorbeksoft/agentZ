@@ -13,7 +13,7 @@ use agentz_client::ssh::{Ssh, UploadProgress};
 use agentz_protocol::accounts::{AgentAccount, AgentAccounts};
 use agentz_protocol::agents::{AgentId, AgentSettings, InstallState};
 use agentz_protocol::artifacts::{
-    Artifact, ArtifactRequest, Artifacts, DesignDefaults, DesignSettings, PageTheme,
+    Artifact, ArtifactId, ArtifactRequest, Artifacts, DesignDefaults, DesignSettings, PageTheme,
 };
 use agentz_protocol::instructions::Instructions;
 use agentz_protocol::mcp_servers::McpServer;
@@ -170,6 +170,11 @@ pub enum ServerClientEvent {
     },
     /// An agent published an artifact or a new version of one while the app was connected.
     ArtifactPublished(Artifact),
+    /// Artifacts were published again or picked in, or deleted, while the app was connected.
+    ArtifactsChanged {
+        changed: Vec<ArtifactId>,
+        deleted: Vec<ArtifactId>,
+    },
     /// A catalog tool needs what only the app can do (`design/agent-control-everything`).
     AppCall {
         call_id: u64,

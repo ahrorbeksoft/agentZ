@@ -638,7 +638,7 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 | `workspace-cleanup.json` | server | The cleanup rules (Settings › Storage › Cleaning up), the last run's report, deleted threads' workspaces still there, and the workspaces a cleanup removed with the commit each was at |
 | `worktrees/`, `pastures/` | server | Threads' workspaces, `<repo>/<branch>` |
 | `chats/<date>-<first words>-<id>/` | server | Each chat's folder, made with its first message and removed with the chat |
-| `artifacts/<id>/` | server | An artifact: `meta.json` (title, kind, versions, its thread and project), `pages/<version>.md` (a document) or `.json` (a design), each version's files (`files/<version>/`: a document's downloads, a design's pictures and pages), and a design's picks (`picks/<version>.json`) |
+| `artifacts/<id>/` | server | An artifact: `meta.json` (title, kind, versions, its thread and project), `pages/<version>.md` (a document) or `.json` (a design), each version's files (`files/<version>/`: a document's downloads, a design's pictures and pages), small copies of a design's pictures for the artifacts page (`thumbnails/<version>/`, made as they first show), and a design's picks (`picks/<version>.json`) |
 | `secrets/files/<32 hex>`, `secrets/index.json` | server | Secrets the user gave in a `request_secret` card (or an agent passed as `value`, or the user added to a message), one owner-only file a value in a `0700` folder, deleted after 24 hours or sooner; the index (no values) names each file's thread and request (Secret requests) |
 | `artifacts/server.json`, `artifacts/theme.json`, `artifacts/design-defaults.json` | server | The pages server's port and token, kept so links keep working, the app's theme for pages, and the design defaults from Settings |
 | `node/` | server | Downloaded Node.js, when the machine has none new enough |
@@ -5090,7 +5090,8 @@ Claude Code's artifacts, kept on each machine, as picked in `design/artifacts/` 
   small HTTP server on `127.0.0.1`, with the port and a token kept in `artifacts/server.json`.
   Links (`ArtifactPages::link`, `home_link`) carry the token. What an agent made (a
   document's rendered Markdown, a version's files) is served only with the artifact's own
-  `frame_key` and a sandboxing CSP, so its scripts can't reach the token. The pages are
+  `frame_key` and a sandboxing CSP, so its scripts can't reach the token: no reply lets a page
+  send its address as a referrer, and a POST from an opaque origin is refused. The pages are
   agentZ's own, in the app's theme (`shared.css`, `shared.js`):
   - `/` (`home.html`, `?p=` opens a project's place): the bar (agentZ's mark, Artifacts, a
     search over titles and text, `/api/search`), places on the left with counts (All
@@ -5119,13 +5120,18 @@ Claude Code's artifacts, kept on each machine, as picked in `design/artifacts/` 
     note, ⌘↩) in the bar; Decided afterwards,
     and a banner on a new version saying what changed and what was dropped. An earlier
     version is read-only. Keys 1–9 pick (or want), ←→ change topics.
-  - Open pages hear of republishes (a bar to show the new version), picks, deletions and
-    theme changes over `/events`.
+  - Open pages hear of republishes (a bar to show the new version), picks, deletions, other
+    machines coming and going and theme changes over `/events` (`pages/events.rs`), but only
+    while they're shown: a browser opens six connections to one address for all its tabs, and
+    each stream holds one. Shown again, or with the server back, a page reads again what it
+    missed. A read that failed keeps what the page shows under a line that says why, and is
+    tried again (`showFailure`); only a deleted artifact (`ArtifactReply::Gone`, a 404) ends it.
 - **Another machine's artifacts** are served by this Mac's pages server too, through the app:
   the server asks for them by machine name (`Event::RelayArtifact`), the app asks that
   machine (`Request::Artifact`, `Machines::relay_artifact`) and answers
   (`Request::ArtifactRelayed`). Links to them are `/m/<machine>/a/<id>`. Picks and Submit go
-  the same way, and the home page lists every machine's.
+  the same way, and the home page lists every machine's. What changes in them the app passes on
+  as it hears it (`Request::PeerArtifacts`, `Machines::tell_pages`), for the pages open on them.
 - **In a browser** (`network/pages_proxy.rs`, `Machines::artifact_link` on wasm): the web app
   can't reach a machine's `127.0.0.1`, so a machine with Browsers on serves its pages on its
   network listener too: any HTTP request there but the WebSocket at `/connect` is passed to

@@ -8,7 +8,10 @@ use agentz_protocol::artifacts::{
     ListingIcon,
 };
 use agentz_protocol::attachments::MAX_ATTACHMENT_SIZE;
-use agentz_protocol::{ConnectionId, Event, PeerMachine, PromptPart, Request, ServerMessage};
+use agentz_protocol::{
+    ConnectionId, Event, PeerMachine, Peers, PromptPart, Request, ServerMessage,
+};
+use anyhow::Context as _;
 use base64::Engine as _;
 use futures::channel::oneshot;
 use projects::{MONOGRAM_COLORS, Project, ProjectIcon, ProjectId, monogram, monogram_text};
@@ -17,7 +20,11 @@ use util::ResultExt as _;
 use crate::artifacts::{design_text, submit_summary};
 use crate::pages::{self, PageAsk, PageEvent};
 
-use super::Server;
+use super::{ClientId, Server};
+
+fn file_reply(bytes: Vec<u8>) -> ArtifactReply {
+    ArtifactReply::File(base64::engine::general_purpose::STANDARD.encode(bytes))
+}
 
 impl Server {
     /// The artifacts snapshot session subscribers get.
@@ -31,20 +38,51 @@ impl Server {
     /// What the pages server asked, answered now or relayed to the machine it names.
     pub(super) fn answer_page_ask(&mut self, ask: PageAsk) {
         match ask.machine {
-            None => {
-                let reply = self.artifact_request(ask.request);
+            None => self.answer_artifact_request(ask.request, |_, reply| {
                 ask.answer.send(reply).ok();
-            }
+            }),
             Some(machine) => self.relay_artifact(machine, ask.request, ask.answer),
         }
     }
 
     /// This machine's answer to a pages request: the app's `Request::Artifact` lands here too.
-    pub(super) fn artifact_request(
+    /// A picture's small copy is made off the server's task first.
+    pub(super) fn answer_artifact_request(
         &mut self,
         request: ArtifactRequest,
-    ) -> Result<ArtifactReply, String> {
+        answer: impl FnOnce(&mut Server, Result<ArtifactReply, String>) + Send + 'static,
+    ) {
+        if let ArtifactRequest::File {
+            id,
+            version,
+            name,
+            thumbnail: true,
+        } = &request
+            && self.artifacts.get(id).is_some()
+        {
+            let thumbnail = self.artifacts.thumbnail(id, *version, name);
+            return self.spawn_then(
+                async move {
+                    let made = tokio::task::spawn_blocking(move || thumbnail?.read()).await;
+                    made.context("making a small copy")?
+                },
+                |server, made: anyhow::Result<Vec<u8>>| {
+                    answer(server, made.map(file_reply).map_err(|e| format!("{e:#}")))
+                },
+            );
+        }
+        let reply = self.artifact_request(request);
+        answer(self, reply);
+    }
+
+    fn artifact_request(&mut self, request: ArtifactRequest) -> Result<ArtifactReply, String> {
         let error = |error: anyhow::Error| format!("{error:#}");
+        if request
+            .artifact()
+            .is_some_and(|id| self.artifacts.get(id).is_none())
+        {
+            return Ok(ArtifactReply::Gone);
+        }
         match request {
             ArtifactRequest::List => Ok(ArtifactReply::List(
                 self.artifacts
@@ -68,15 +106,13 @@ impl Server {
                     source,
                 })
             }
-            ArtifactRequest::File { id, version, name } => {
-                let bytes = self
-                    .artifacts
-                    .read_file(&id, version, &name)
-                    .map_err(error)?;
-                Ok(ArtifactReply::File(
-                    base64::engine::general_purpose::STANDARD.encode(bytes),
-                ))
-            }
+            ArtifactRequest::File {
+                id, version, name, ..
+            } => self
+                .artifacts
+                .read_file(&id, version, &name)
+                .map(file_reply)
+                .map_err(error),
             ArtifactRequest::Design { id, version } => {
                 let artifact = self.artifact(&id)?;
                 let version = version.unwrap_or_else(|| artifact.latest());
@@ -328,6 +364,44 @@ impl Server {
         }
     }
 
+    /// The app's other machines and what it calls this one, by the client that sent them
+    /// (`Request::SetPeers`). Pages of those machines' artifacts hear when one comes or goes.
+    pub(super) fn set_peers(&mut self, client: ClientId, peers: Peers) {
+        let before = self.relays.machines();
+        self.relays.set_peers(client, peers);
+        if let Some(pages) = &self.pages
+            && self.relays.machines() != before
+        {
+            pages.broadcast(PageEvent::Machines);
+        }
+    }
+
+    /// Another machine's artifacts changed (`Request::PeerArtifacts`): the pages this server
+    /// serves of them hear it, as they do of its own.
+    pub(super) fn peer_artifacts_changed(
+        &self,
+        machine: String,
+        changed: Vec<ArtifactId>,
+        deleted: Vec<ArtifactId>,
+    ) {
+        let Some(pages) = &self.pages else {
+            return;
+        };
+        let machine = Some(machine);
+        for id in changed {
+            pages.broadcast(PageEvent::Artifact {
+                machine: machine.clone(),
+                id,
+            });
+        }
+        for id in deleted {
+            pages.broadcast(PageEvent::Deleted {
+                machine: machine.clone(),
+                id,
+            });
+        }
+    }
+
     /// A page's link to its thread was clicked: the clients show it.
     pub(crate) fn tell_clients(&self, event: Event) {
         if let Event::ShowThread { .. } = event {
@@ -361,9 +435,9 @@ impl Server {
     ) {
         // The app's name for this very machine answers locally.
         if self.relays.is_this_machine(&machine) {
-            let reply = self.artifact_request(request);
-            answer.send(reply).ok();
-            return;
+            return self.answer_artifact_request(request, |_, reply| {
+                answer.send(reply).ok();
+            });
         }
         if !self.relays.machine_online(&machine) {
             answer

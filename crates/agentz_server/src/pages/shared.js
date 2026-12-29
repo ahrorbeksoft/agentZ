@@ -92,9 +92,11 @@ function query(params) {
 
 const api = (path, params = {}) => path + query({ t: DATA.token, ...params });
 
+// Fails with an error whose `gone` says there's nothing there to ask for again.
 async function getJson(path, params) {
-  const answer = await fetch(api(path, params));
-  if (!answer.ok) throw new Error((await answer.text()) || answer.statusText);
+  let answer;
+  try { answer = await fetch(api(path, params)); } catch (_) { throw new Error('agentZ’s server isn’t answering.'); }
+  if (!answer.ok) throw Object.assign(new Error((await answer.text()) || answer.statusText), { gone: answer.status === 404 });
   return answer.json();
 }
 
@@ -112,7 +114,8 @@ async function postJson(path, body) {
 
 const artifactBase = (machine, id) => (machine ? '/m/' + encodeURIComponent(machine) : '') + '/a/' + encodeURIComponent(id);
 const artifactUrl = (machine, id, version) => artifactBase(machine, id) + query({ t: DATA.token, v: version });
-const fileUrl = (machine, id, version, name, key) => artifactBase(machine, id) + '/files/' + version + '/' + encodeURIComponent(name) + query({ key });
+// With `small`, a small copy of the top of a picture.
+const fileUrl = (machine, id, version, name, key, { small } = {}) => artifactBase(machine, id) + '/files/' + version + '/' + encodeURIComponent(name) + query({ key, small: small ? 1 : null });
 const homeUrl = (project) => '/' + query({ t: DATA.token, p: project });
 
 let closing = null;
@@ -147,15 +150,65 @@ function applyTheme(theme) {
   root.style.setProperty('--picture', theme.picture ? `url("${theme.picture}")` : 'none');
 }
 
-// Publishes, picks, deletions and theme changes, as the server tells them.
-function listenEvents(handler) {
-  const events = new EventSource(api('/events'));
-  events.onmessage = (message) => {
-    let event;
-    try { event = JSON.parse(message.data); } catch (_) { return; }
-    if (event.type === 'theme') applyTheme(event);
-    handler(event);
+// Publishes, picks, deletions, other machines and theme changes, as the server tells them,
+// while the page is shown: a browser opens only six connections to the server for all its tabs
+// together, and each stream holds one, so six open pages would leave none to load or save
+// with. `refresh` runs as the stream opens again, for what the page missed.
+let events = null;
+let over = false;
+function listenEvents(handler, refresh) {
+  let missed = document.hidden;
+  const listen = () => {
+    if (over || events || document.hidden) return;
+    events = new EventSource(api('/events'));
+    events.onopen = () => {
+      if (missed) refresh();
+      missed = true;
+    };
+    // It tries again by itself while the server is away, but not once something else answered
+    // in the server's place.
+    events.onerror = () => {
+      if (events && events.readyState === EventSource.CLOSED) {
+        events = null;
+        setTimeout(listen, 5000);
+      }
+    };
+    events.onmessage = (message) => {
+      let event;
+      try { event = JSON.parse(message.data); } catch (_) { return; }
+      if (event.type === 'theme') applyTheme(event);
+      handler(event);
+    };
   };
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) closeEvents();
+    else listen();
+  });
+  listen();
+}
+function closeEvents() {
+  if (events) events.close();
+  events = null;
+}
+
+// The artifact was deleted: the page says so and stays that way.
+function gone(text) {
+  over = true;
+  closeEvents();
+  clearTimeout(trying);
+  document.body.replaceChildren(h('div', { class: 'message', text }));
+}
+
+// A line under the bar while the page couldn't be read again, or for the first time. What it
+// shows stays, and it's tried again: as something changes, as the stream opens, and in a while.
+let trying = null;
+function showFailure(text, again) {
+  clearTimeout(trying);
+  const line = $('failure');
+  if (!text) { if (line) line.remove(); return; }
+  if (line) line.textContent = text;
+  else $('bar').after(h('div', { class: 'versionbar', id: 'failure', text }));
+  trying = setTimeout(() => { if (!document.hidden) again(); }, 10000);
 }
 
 const KINDS = { document: { icon: 'file', label: 'Document' }, design: { icon: 'board', label: 'Design' } };

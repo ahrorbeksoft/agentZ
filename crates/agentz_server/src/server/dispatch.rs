@@ -302,6 +302,16 @@ impl Server {
             Input::Request {
                 client,
                 id,
+                request: Request::Artifact(request),
+            } => self.answer_artifact_request(request, move |server, reply| {
+                let reply = reply
+                    .map(Response::Artifact)
+                    .map_err(|error| anyhow!(error));
+                server.respond(client, id, reply)
+            }),
+            Input::Request {
+                client,
+                id,
                 request: Request::Network(request),
             } => self.network_request(client, id, request),
             Input::Request {
@@ -1033,9 +1043,18 @@ impl Server {
                 // The peers list is the app's relay registry: only it registers, so no
                 // other kind can make itself the relay calls land on.
                 anyhow::ensure!(self.client_is_app(client), "only the app sends its peers");
-                self.relays.set_peers(client, peers);
+                self.set_peers(client, peers);
                 // A project just combined shows how it stands without waiting for the next read.
                 self.refresh_copy_statuses();
+                Ok(Response::Ok)
+            }
+            Request::PeerArtifacts {
+                machine,
+                changed,
+                deleted,
+            } => {
+                anyhow::ensure!(self.client_is_app(client), "only the app sends its peers'");
+                self.peer_artifacts_changed(machine, changed, deleted);
                 Ok(Response::Ok)
             }
             Request::RelayToolResult { relay_id, result } => {
@@ -1078,10 +1097,7 @@ impl Server {
                 Err(anyhow!("workspace requests are handled separately"))
             }
             Request::BrowseDirectories { .. } => Err(anyhow!("browsing is handled separately")),
-            Request::Artifact(request) => self
-                .artifact_request(request)
-                .map(Response::Artifact)
-                .map_err(|error| anyhow!(error)),
+            Request::Artifact(_) => Err(anyhow!("artifact requests are handled separately")),
             Request::DeleteArtifact(id) => {
                 self.delete_artifact(id)?;
                 Ok(Response::Ok)

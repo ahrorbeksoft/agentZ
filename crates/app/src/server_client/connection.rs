@@ -12,7 +12,7 @@ use std::time::Duration;
 use agentz_client::Connection;
 use agentz_client::routes::{Route, RouteKind};
 use agentz_protocol::agents::RegistrySnapshot;
-use agentz_protocol::artifacts::Artifact;
+use agentz_protocol::artifacts::{Artifact, ArtifactId};
 use agentz_protocol::{Event, ProjectsRevision, Request, Response, SessionSnapshot};
 use anyhow::{Context as _, Result};
 use futures::channel::{mpsc, oneshot};
@@ -292,7 +292,23 @@ impl ServerClient {
                     })
                     .cloned()
                     .collect();
+                // A design's picks count too, which only its page shows.
+                let before = &self.artifacts.artifacts;
+                let changed: Vec<ArtifactId> = artifacts
+                    .artifacts
+                    .iter()
+                    .filter(|artifact| !before.contains(artifact))
+                    .map(|artifact| artifact.id.clone())
+                    .collect();
+                let deleted: Vec<ArtifactId> = before
+                    .iter()
+                    .filter(|known| artifacts.artifacts.iter().all(|now| now.id != known.id))
+                    .map(|artifact| artifact.id.clone())
+                    .collect();
                 self.set_artifacts(artifacts, cx);
+                if !changed.is_empty() || !deleted.is_empty() {
+                    cx.emit(ServerClientEvent::ArtifactsChanged { changed, deleted });
+                }
                 for artifact in published {
                     cx.emit(ServerClientEvent::ArtifactPublished(artifact));
                 }

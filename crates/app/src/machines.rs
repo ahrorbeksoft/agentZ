@@ -565,6 +565,9 @@ impl Machines {
                             }))
                         }
                     }
+                    ServerClientEvent::ArtifactsChanged { changed, deleted } => {
+                        this.tell_pages(machine, changed.clone(), deleted.clone(), cx)
+                    }
                     ServerClientEvent::ArtifactPublished(artifact) => {
                         cx.emit(MachinesEvent::ArtifactPublished(machine, artifact.clone()))
                     }

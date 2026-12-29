@@ -1,8 +1,9 @@
 //! The machine's artifacts (design/artifacts, design/artifacts-2): each in `artifacts/<id>/`
 //! in the data folder, with a `meta.json` ([`Artifact`]), one `pages/<version>.md|json` per
 //! publish (a document's Markdown, or the [`Design`]), the version's files in
-//! `files/<version>/` (a document's downloads, a design's pictures and pages), and a design's
-//! picks in `picks/<version>.json`. Deleting the thread that published one keeps it; deleting
+//! `files/<version>/` (a document's downloads, a design's pictures and pages), small copies of
+//! a design's pictures in `thumbnails/<version>/`, and a design's picks in
+//! `picks/<version>.json`. Deleting the thread that published one keeps it; deleting
 //! the artifact removes the folder.
 
 use std::io::Write as _;
@@ -24,12 +25,14 @@ mod pages_config;
 mod search;
 #[cfg(test)]
 mod tests;
+mod thumbnail;
 mod writes;
 
 pub(crate) use design_text::{design_state, design_text, submit_summary};
 use designs::{carry_over, check_design, clean_picks};
 pub(crate) use pages_config::{PagesConfig, load_theme};
 use search::{preview_of_design, preview_of_document};
+use thumbnail::Thumbnail;
 use writes::ArtifactWrites;
 
 const MAX_TITLE_CHARS: usize = 256;
@@ -420,6 +423,16 @@ impl ArtifactStore {
         self.writes.flush();
         let path = self.file_path(id, version, name)?;
         std::fs::read(&path).with_context(|| format!("reading {}", path.display()))
+    }
+
+    /// A small copy of a version's picture, made once ([`Thumbnail::read`]).
+    pub fn thumbnail(&self, id: &ArtifactId, version: u32, name: &str) -> Result<Thumbnail> {
+        self.writes.flush();
+        Ok(Thumbnail {
+            picture: self.file_path(id, version, name)?,
+            folder: self.folder.join(&id.0).join("thumbnails"),
+            version,
+        })
     }
 
     /// Where a file of a version is kept.

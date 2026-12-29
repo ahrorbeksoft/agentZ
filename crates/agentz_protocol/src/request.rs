@@ -957,6 +957,14 @@ pub enum Request {
     /// so agents here can work there: their tool calls naming a machine are relayed through
     /// this client ([`Event::RelayToolCall`]). Replaces what the client sent before.
     SetPeers(Peers),
+    /// What changed in the artifacts of one of the app's other machines, by its name in
+    /// [`Request::SetPeers`], for the pages this server serves of them: published again or
+    /// picked in, and deleted.
+    PeerArtifacts {
+        machine: String,
+        changed: Vec<crate::artifacts::ArtifactId>,
+        deleted: Vec<crate::artifacts::ArtifactId>,
+    },
     /// The machine's icon, or `None` for the detected one. Reaches session subscribers as
     /// [`Event::MachineIcon`].
     SetMachineIcon(Option<MachineKind>),
