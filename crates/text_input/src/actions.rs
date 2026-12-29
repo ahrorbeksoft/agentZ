@@ -521,6 +521,9 @@ impl TextInput {
     }
 
     fn paste_clipboard(&mut self, plain: bool, _: &mut Window, cx: &mut Context<Self>) {
+        if self.locked {
+            return;
+        }
         if let Some(item) = cx.read_from_clipboard() {
             if self.handles_paste {
                 cx.emit(TextInputEvent::Paste { item, plain });

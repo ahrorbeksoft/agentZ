@@ -16,9 +16,10 @@ use ui::{
 
 use crate::agent_view::TOOLBAR_HEIGHT;
 use crate::controls::text_field;
+use crate::find_bar::{find_close, find_steps};
 use crate::quick_loading::{loading_line, shown_once_slow};
 
-use super::find::{FIND_KEY_CONTEXT, FindMode};
+use super::find::{CloseFind, FIND_KEY_CONTEXT, FindMode, FindNext, FindPrevious};
 use super::media::MEDIA_KEY_CONTEXT;
 use super::{
     AddToPrompt, Content, CopyLines, FileViewer, Find, GoToLine, KEY_CONTEXT, TogglePreview,
@@ -386,33 +387,24 @@ impl FileViewer {
     fn render_find(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let find = self.find.as_ref()?;
         let focus = find.query.focus_handle(cx);
-        let query = find.query.read(cx).plain_text();
         let has_matches = !find.matches.is_empty();
-        let is_text = find.mode == FindMode::Text;
-        let is_missing = is_text && !query.is_empty() && !has_matches;
-        let count = match find.mode {
-            FindMode::Line => format!("of {}", self.line_count()),
-            FindMode::Text => find.count(&query),
+        let query = find.query.read(cx).plain_text();
+        let end = match find.mode {
+            FindMode::Line => h_flex().flex_none().gap_2().child(
+                Label::new(format!("of {}", self.line_count()))
+                    .size(LabelSize::Small)
+                    .color(Color::Muted),
+            ),
+            FindMode::Text => find_steps(
+                "file-viewer-find",
+                find.count(&query),
+                has_matches,
+                &FindPrevious,
+                &FindNext,
+                &focus,
+            ),
         };
-        // A click acts as the key would in the field.
-        let button = |id: &'static str,
-                      icon: IconName,
-                      tooltip: &'static str,
-                      action: &'static dyn Action,
-                      is_enabled: bool| {
-            let clicked = focus.clone();
-            let focus = focus.clone();
-            IconButton::new(id, icon)
-                .shape(ui::IconButtonShape::Square)
-                .icon_size(IconSize::Small)
-                .disabled(!is_enabled)
-                .tooltip(move |_, cx| Tooltip::for_action_in(tooltip, action, &focus, cx))
-                .on_click(move |_, window, cx| {
-                    window.focus(&clicked, cx);
-                    window.dispatch_action(action.boxed_clone(), cx);
-                })
-        };
-        let colors = cx.theme().colors();
+        let found_nothing = find.mode == FindMode::Text && !query.is_empty() && !has_matches;
         Some(
             h_flex()
                 .debug_selector(|| "file-viewer-find".into())
@@ -425,49 +417,14 @@ impl FileViewer {
                 .p_1p5()
                 .gap_2()
                 .border_b_1()
-                .border_color(colors.border)
+                .border_color(cx.theme().colors().border)
                 .child(
-                    text_field(&find.query, is_missing, window, cx)
+                    text_field(&find.query, found_nothing, window, cx)
                         .debug_selector(|| "file-viewer-find-field".into())
                         .flex_1()
                         .min_w_0(),
                 )
-                .child(
-                    h_flex()
-                        .flex_none()
-                        .gap_1()
-                        .when(is_text, |this| {
-                            this.child(button(
-                                "file-viewer-find-previous",
-                                IconName::ChevronLeft,
-                                "Previous Match",
-                                &super::find::FindPrevious,
-                                has_matches,
-                            ))
-                            .child(button(
-                                "file-viewer-find-next",
-                                IconName::ChevronRight,
-                                "Next Match",
-                                &super::find::FindNext,
-                                has_matches,
-                            ))
-                        })
-                        .child(
-                            // Kept while it says nothing, so the field keeps its width.
-                            div().ml_1().min_w(rems(2.5)).child(
-                                Label::new(count)
-                                    .size(LabelSize::Small)
-                                    .when(!has_matches, |count| count.color(Color::Muted)),
-                            ),
-                        )
-                        .child(button(
-                            "file-viewer-find-close",
-                            IconName::Close,
-                            "Close Search",
-                            &super::find::CloseFind,
-                            true,
-                        )),
-                )
+                .child(end.child(find_close("file-viewer-find", &CloseFind, &focus)))
                 .into_any_element(),
         )
     }

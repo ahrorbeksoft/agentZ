@@ -403,6 +403,7 @@ impl AgentThread {
                 .collect(),
         };
         if self.choices.as_ref() != Some(&choices) {
+            self.note_plan_mode(&choices);
             self.choices = Some(choices);
             // It's kept with the transcript.
             self.conversation_revision += 1;

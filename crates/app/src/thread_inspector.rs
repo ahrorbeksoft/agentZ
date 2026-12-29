@@ -68,9 +68,10 @@ pub(crate) fn foot_column_width(width: Rems, rem_size: Pixels) -> Pixels {
 const BRANCH_ROW_HEIGHT: Pixels = px(24.);
 /// The branches the menu lists at most before it scrolls.
 const BRANCH_LIST_HEIGHT: Pixels = px(176.);
-/// The foot's labels' width (56 px at the default text size), so its bars line up; a longer
-/// label widens its column rather than being cut.
-pub(crate) const METER_LABEL_WIDTH: Rems = rems(3.5);
+/// The foot's labels' width (68 px at the default text size), which "Weekly limit" fits, so
+/// every block's bars start at one place; a longer label widens its column rather than being
+/// cut.
+pub(crate) const METER_LABEL_WIDTH: Rems = rems(4.25);
 /// The foot's values' width (36 px at the default text size), just "100%", so its bars end at
 /// one place without a wide gap before a short value (the user's word of December 12, 2026).
 /// "Used up", "Reading…" or Memory's "94% + 3.1 GB" is wider, and its bar gives way.
@@ -95,19 +96,14 @@ pub fn init(cx: &mut App) {
 }
 
 pub enum ThreadInspectorEvent {
-    /// Show a thread of the lineage full screen: the parent, or a subthread of another branch
-    /// of the tree.
+    /// Show a thread of the lineage in the thread's place: the parent, or a subthread of
+    /// another branch of the tree.
     OpenThread(ThreadId),
     /// Open one of this thread's subthreads or subchats where the shell opens things,
     /// or with `other_place` (⌘-click) in the thread's place.
     OpenSubthread { thread: ThreadId, other_place: bool },
     /// The subthread's Stop.
     StopSubthread(ThreadId),
-    /// `/btw`'s question that no subchat was made for, and why.
-    SubchatFailed {
-        question: String,
-        reason: SharedString,
-    },
     /// The changes row: show the diff panel against the base branch.
     OpenChangesAgainstBase,
 }
@@ -154,8 +150,6 @@ pub struct ThreadInspector {
     busy: Option<Task<()>>,
     /// Commit & Push's push, after its commit, until it's done or stopped.
     pushing: Option<push::Pushing>,
-    creating_subchat: Option<Task<()>>,
-    subchat_error: Option<SharedString>,
     /// The servers whose Stop is on its way, by process.
     stopping_servers: HashSet<u32>,
     /// Why the last Stop of a server failed.
@@ -211,8 +205,6 @@ impl ThreadInspector {
             outcome: None,
             busy: None,
             pushing: None,
-            creating_subchat: None,
-            subchat_error: None,
             stopping_servers: HashSet::default(),
             server_error: None,
             shown_rows: HashMap::default(),

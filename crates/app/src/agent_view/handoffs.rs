@@ -15,6 +15,7 @@ use crate::agent_icons::agent_logo_or;
 use crate::controls::account_fill_color;
 use crate::settings_page::account_entry;
 
+use super::divider_line::{divider_icon, divider_label, divider_line, divider_words};
 use super::{AgentView, with_scrollbar};
 
 impl AgentView {
@@ -48,30 +49,16 @@ impl AgentView {
             .collect()
     }
 
-    /// t3code's divider where the thread went on with another agent or account: Context
-    /// handoff, from → to, before the first message the new one got with what it hadn't seen.
     /// t3code's model switch divider, over the message whose turn went on with another model
     /// or effort of the same agent: only what changed, "Sonnet 5.5 → Opus 5.5" or
     /// "High → Low".
     pub(super) fn render_model_switch_divider(&self, index: usize, cx: &App) -> Option<AnyElement> {
         let ModelSwitch { from, to } = self.thread.read(cx).model_switch(index)?;
         let label = model_switch_label(&from, &to)?;
-        let border = cx.theme().colors().border;
-        let line = || div().flex_1().min_w_4().h_px().bg(border);
         Some(
-            h_flex()
+            divider_line(div().flex_none().child(divider_label(label)), cx)
                 .debug_selector(move || format!("model-switch-divider-{index}"))
-                .w_full()
-                .px_5()
                 .pt_3()
-                .gap_3()
-                .child(line())
-                .child(
-                    div()
-                        .flex_none()
-                        .child(Label::new(label).size(LabelSize::Small).color(Color::Muted)),
-                )
-                .child(line())
                 .into_any_element(),
         )
     }
@@ -85,24 +72,14 @@ impl AgentView {
         let Some(label) = model_switch_label(&change.from, &change.to) else {
             return div().into_any_element();
         };
-        let border = cx.theme().colors().border;
-        let line = || div().flex_1().min_w_4().h_px().bg(border);
-        h_flex()
+        divider_line(div().flex_none().child(divider_label(label)), cx)
             .debug_selector(move || format!("turn-model-change-{entry}"))
-            .w_full()
-            .px_5()
-            .py_1p5()
-            .gap_3()
-            .child(line())
-            .child(
-                div()
-                    .flex_none()
-                    .child(Label::new(label).size(LabelSize::Small).color(Color::Muted)),
-            )
-            .child(line())
+            .py_2()
             .into_any_element()
     }
 
+    /// t3code's divider where the thread went on with another agent or account: Context
+    /// handoff, from → to, before the first message the new one got with what it hadn't seen.
     fn render_switch_divider(
         &self,
         index: usize,
@@ -130,40 +107,15 @@ impl AgentView {
                     agent_logo_or(&agent_id, IconName::Sparkle, Color::Muted, cx)
                         .size(IconSize::XSmall),
                 )
-                .child(Label::new(name).size(LabelSize::Small).color(Color::Muted))
+                .child(divider_label(name))
         };
-        let border = cx.theme().colors().border;
-        let line = || div().flex_1().min_w_4().h_px().bg(border);
-        h_flex()
+        let words = divider_words(IconName::ArrowRightLeft, "Context handoff")
+            .child(side(from))
+            .child(divider_icon(IconName::ArrowRight))
+            .child(side(to));
+        divider_line(words, cx)
             .debug_selector(move || format!("handoff-divider-{index}"))
-            .w_full()
-            .px_5()
             .pt_3()
-            .gap_3()
-            .child(line())
-            .child(
-                h_flex()
-                    .flex_none()
-                    .gap_1p5()
-                    .child(
-                        Icon::new(IconName::ArrowRightLeft)
-                            .size(IconSize::XSmall)
-                            .color(Color::Muted),
-                    )
-                    .child(
-                        Label::new("Context handoff")
-                            .size(LabelSize::Small)
-                            .color(Color::Muted),
-                    )
-                    .child(side(from))
-                    .child(
-                        Icon::new(IconName::ArrowRight)
-                            .size(IconSize::XSmall)
-                            .color(Color::Muted),
-                    )
-                    .child(side(to)),
-            )
-            .child(line())
             .into_any_element()
     }
 

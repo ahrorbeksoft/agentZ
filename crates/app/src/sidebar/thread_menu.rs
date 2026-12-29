@@ -313,9 +313,7 @@ impl Sidebar {
                     is_offline,
                     on_sidebar(&entry_sidebar, move |sidebar, _, cx| {
                         if let Some(store) = sidebar.store(key.machine, cx) {
-                            store
-                                .read(cx)
-                                .set_unsent_text(key.thread, None, Vec::new(), cx);
+                            store.update(cx, |store, cx| store.discard_draft(key.thread, cx));
                         }
                     }),
                 ))

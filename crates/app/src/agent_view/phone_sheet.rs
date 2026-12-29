@@ -101,13 +101,7 @@ impl AgentView {
             PhoneSheet::ThreadSettings { .. } => ("Thread settings", true),
             PhoneSheet::Add => ("Add", false),
             PhoneSheet::ThreadMenu => ("Thread", false),
-            PhoneSheet::MessageActions { entry } => {
-                if self.message_actions_title(entry, cx) == "Message" {
-                    ("Message", false)
-                } else {
-                    ("Response", false)
-                }
-            }
+            PhoneSheet::MessageActions { entry } => (self.message_actions_title(entry, cx), false),
         };
         let content = match sheet {
             PhoneSheet::ThreadSettings { picker } => self

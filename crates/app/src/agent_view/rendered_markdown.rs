@@ -342,8 +342,6 @@ pub(super) fn as_streaming_code_block(text: &str) -> Cow<'_, str> {
     Cow::Owned(format!("{fence}\n{text}"))
 }
 
-/// Whether the text is a single fenced code block: its first line opens one, and the first line
-/// to close it is its last.
 /// The longest run of backticks in `text`. A long thread's tool outputs add up to megabytes,
 /// all fenced as its view opens, so this jumps from backtick to backtick rather than looking
 /// at every character.
@@ -361,6 +359,8 @@ fn longest_backtick_run(text: &str) -> usize {
     longest
 }
 
+/// Whether the text is a single fenced code block: its first line opens one, and the first line
+/// to close it is its last.
 fn is_code_block(text: &str) -> bool {
     let text = text.trim();
     // Most output doesn't open a fence: it's answered without going through its lines.
@@ -435,5 +435,7 @@ pub(super) fn prose_style(window: &Window, cx: &App) -> MarkdownStyle {
     let mut style = MarkdownStyle::themed(MarkdownFont::Agent, window, cx);
     style.base_text_style.font_size = rems_from_px(13_f32).into();
     style.base_text_style.line_height = rems_from_px(20_f32).into();
+    style.strong.font_weight = Some(FontWeight::SEMIBOLD);
+    style.heading.text.font_weight = Some(FontWeight::SEMIBOLD);
     style
 }

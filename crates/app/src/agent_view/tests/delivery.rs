@@ -566,3 +566,40 @@ fn a_message_not_sent_goes_back_in_the_composer(cx: &mut TestAppContext) {
         before()
     );
 }
+
+/// Taken back, a message that didn't get through neither joins the sent one being edited nor
+/// drops a picture still on its way to the composer.
+#[gpui::test]
+fn a_message_taken_back_leaves_the_composer_whole(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let send = |text: &str, cx: &mut VisualTestContext| {
+        thread.update(cx, |thread, cx| {
+            thread.set_entries_for_test(before(), cx);
+            thread.send(PromptPart::text(text), cx);
+        });
+        cx.run_until_parked();
+    };
+    send("Deploy it", cx);
+    view.update_in(cx, |view, window, cx| {
+        view.edit_message(0, window, cx);
+        assert!(view.editing.is_some());
+        let edited = view.composer.read(cx).plain_text();
+        view.edit_message(2, window, cx);
+        assert_eq!(view.composer.read(cx).plain_text(), edited);
+        view.cancel_edit(cx);
+        assert_eq!(view.composer.read(cx).plain_text(), "Deploy it");
+        view.composer
+            .update(cx, |composer, cx| composer.set_text("", cx));
+    });
+
+    send("Tag it", cx);
+    view.update_in(cx, |view, window, cx| {
+        let preview = text_input::ChipPreview::Text("shot.png".into());
+        let chip = view.insert_pending_chip(None, "Image", IconName::Image, preview, cx);
+        view.uploads.insert(chip, Task::ready(()));
+        view.edit_message(2, window, cx);
+        assert!(view.composer.read(cx).plain_text().starts_with("Tag it"));
+        assert!(view.has_pending_uploads(cx));
+    });
+}

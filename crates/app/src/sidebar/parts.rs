@@ -115,7 +115,7 @@ pub(crate) fn thread_agent_icon(
     let icon = match &thread.agent_id {
         Some(agent_id) => agent_logo_or(
             &AgentId::new(agent_id.clone()),
-            IconName::Terminal,
+            IconName::Sparkle,
             color,
             cx,
         ),

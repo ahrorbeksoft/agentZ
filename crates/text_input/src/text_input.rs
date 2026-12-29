@@ -335,6 +335,8 @@ pub struct TextInput {
     goal_x: Option<Pixels>,
     menu_open: bool,
     handles_paste: bool,
+    /// The user can't change the text now ([`TextInput::set_locked`]).
+    locked: bool,
     /// The edit menu a right-click or long press opened, while it's up.
     edit_menu: Option<EditMenu>,
     /// What a software keyboard's confirm key advertises ([`TextInput::input_action`]).

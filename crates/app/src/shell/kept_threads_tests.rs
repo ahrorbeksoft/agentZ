@@ -316,6 +316,155 @@ fn a_draft_made_again_with_another_agent_shows_no_loading(cx: &mut TestAppContex
     assert_eq!(text, "fix the header");
 }
 
+/// A draft made again after the user went to another thread doesn't bring them back: the new
+/// one waits hidden in its place, with what was typed, saved.
+#[gpui::test]
+fn a_draft_made_again_behind_another_thread_stays_there(cx: &mut TestAppContext) {
+    let (store, _) = init_for_drafts(cx);
+    cx.update(install_mock_agent);
+    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
+    store.update(cx, |store, cx| {
+        store.set_snapshot(
+            ProjectsSnapshot {
+                projects: vec![demo_project(1, "/tmp/demo")],
+                threads: vec![
+                    thread_record(5, false, Some("session")),
+                    thread_record(8, true, None),
+                    thread_record(10, true, None),
+                ],
+                ..Default::default()
+            },
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    let client = cx.update(|_, cx| Machines::local(cx));
+    answer_subscriptions(&client, Rc::new(Cell::new(true)), Rc::default(), cx);
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open_thread(local_thread(8), window, cx)
+    });
+    cx.run_until_parked();
+    cx.simulate_input("fix the header");
+    let draft = shell
+        .read_with(cx, |shell, _| shell.agent_view(local_thread(8)))
+        .expect("the draft's view");
+
+    draft.update(cx, |view, cx| {
+        view.change_new_thread_agent_for_test(AgentId::new("other"), cx)
+    });
+    // Before the server has answered.
+    assert!(!sent(cx).contains(&Request::DeleteThread(ThreadId(8))));
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open_thread(local_thread(5), window, cx)
+    });
+    cx.run_until_parked();
+
+    assert!(sent(cx).contains(&Request::DeleteThread(ThreadId(8))));
+    shell.read_with(cx, |shell, cx| {
+        assert_eq!(shell.active_thread, Some(local_thread(5)));
+        assert_eq!(shell.is_kept(local_thread(10), cx), Some(true));
+        let view = shell.agent_view(local_thread(10)).expect("the new draft");
+        assert_eq!(view.read(cx).composer_text_for_test(cx), "fix the header");
+    });
+    assert!(sent(cx).iter().any(|request| matches!(
+        request,
+        Request::SetUnsentText { thread_id: ThreadId(10), text: Some(text), .. }
+            if text == "fix the header"
+    )));
+}
+
+/// A draft the user deletes stays deleted, though what was typed last wasn't saved yet.
+#[gpui::test]
+fn a_deleted_draft_is_not_made_again(cx: &mut TestAppContext) {
+    let (store, _) = init_for_drafts(cx);
+    cx.update(install_mock_agent);
+    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
+    store.update(cx, |store, cx| {
+        store.set_snapshot(
+            ProjectsSnapshot {
+                projects: vec![demo_project(1, "/tmp/demo")],
+                threads: vec![thread_record(8, true, None), thread_record(10, true, None)],
+                ..Default::default()
+            },
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    let client = cx.update(|_, cx| Machines::local(cx));
+    answer_subscriptions(&client, Rc::new(Cell::new(true)), Rc::default(), cx);
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open_thread(local_thread(8), window, cx)
+    });
+    cx.run_until_parked();
+    cx.simulate_input("fix the header");
+    store.update(cx, |store, cx| store.delete_thread(ThreadId(8), cx));
+    cx.run_until_parked();
+    assert!(sent(cx).contains(&Request::DeleteThread(ThreadId(8))));
+    // The new draft the shell shows in its place is an empty one.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    cx.run_until_parked();
+    shell.read_with(cx, |shell, _| {
+        assert!(shell.agent_view(local_thread(8)).is_none(), "its view goes")
+    });
+    assert!(!sent(cx).iter().any(|request| matches!(
+        request,
+        Request::SetUnsentText { thread_id, text: Some(_), .. } if *thread_id != ThreadId(8)
+    )));
+}
+
+/// A draft its server removed while the machine was away, typed in meanwhile, is made again
+/// there with the text, in its place.
+#[gpui::test]
+fn a_draft_removed_while_typed_in_offline_is_made_again(cx: &mut TestAppContext) {
+    use crate::server_client::MachineStatus;
+
+    let (store, _) = init_for_drafts(cx);
+    cx.update(install_mock_agent);
+    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
+    let show = |threads: Vec<projects::Thread>, cx: &mut VisualTestContext| {
+        store.update(cx, |store, cx| {
+            store.set_snapshot(
+                ProjectsSnapshot {
+                    projects: vec![demo_project(1, "/tmp/demo")],
+                    threads,
+                    ..Default::default()
+                },
+                cx,
+            )
+        });
+        cx.run_until_parked();
+    };
+    show(vec![thread_record(8, true, None)], cx);
+    let client = cx.update(|_, cx| Machines::local(cx));
+    answer_subscriptions(&client, Rc::new(Cell::new(false)), Rc::default(), cx);
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open_thread(local_thread(8), window, cx)
+    });
+    cx.run_until_parked();
+    let set_status = |status: MachineStatus, cx: &mut VisualTestContext| {
+        client.update(cx, |client, cx| client.set_status_for_test(status, cx));
+        cx.run_until_parked();
+    };
+    set_status(MachineStatus::Reconnecting("timed out".into()), cx);
+    let draft = shell
+        .read_with(cx, |shell, _| shell.agent_view(local_thread(8)))
+        .expect("the draft's view");
+    draft.update(cx, |view, cx| view.type_for_test("fix the header", cx));
+    cx.run_until_parked();
+    drop(draft);
+
+    set_status(MachineStatus::Online, cx);
+    // 8 is gone; 10 is what the server makes, which its snapshot says before it answers.
+    show(vec![thread_record(10, true, None)], cx);
+    shell.read_with(cx, |shell, cx| {
+        assert_eq!(shell.active_thread, Some(local_thread(10)));
+        let view = shell.agent_view(local_thread(10)).expect("the new draft");
+        assert_eq!(view.read(cx).composer_text_for_test(cx), "fix the header");
+        assert!(shell.agent_view(local_thread(8)).is_none());
+    });
+}
+
 /// Another agent picked while dictating into a draft: the dictation goes on in the draft made
 /// in its place, which gets the last words and sends once they're in.
 #[gpui::test]

@@ -517,7 +517,6 @@ impl ImageViewer {
         );
     }
 
-    /// The image's name, where it is among the others, and its zoom.
     /// The source of the image shown.
     pub(super) fn shown_source(&self) -> Option<ImageSource> {
         self.images
@@ -525,6 +524,7 @@ impl ImageViewer {
             .map(|image| image.source.clone())
     }
 
+    /// The image's name, where it is among the others, and its zoom.
     pub(crate) fn caption(&self) -> String {
         let Some(image) = self.images.get(self.index) else {
             return String::new();

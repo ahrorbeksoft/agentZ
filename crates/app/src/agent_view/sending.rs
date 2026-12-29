@@ -85,26 +85,50 @@ impl AgentView {
         assert!(self.run_own_command(name, cx), "/{name} is offered");
     }
 
-    /// Agent commands matching a `/name` being typed at the start of the message.
-    pub(super) fn matching_commands(&self, cx: &App) -> Vec<acp::AvailableCommand> {
+    /// The `/name` being typed at the start of the message, folded for search, while its menu
+    /// isn't dismissed.
+    fn command_query(&self, cx: &App) -> Option<String> {
         let text = self.composer.read(cx).text();
         if self.command_menu_dismissed_for.as_ref() == Some(text) {
-            return Vec::new();
+            return None;
         }
-        let Some(query) = text.strip_prefix('/') else {
+        let query = text.strip_prefix('/')?;
+        (!query.contains(char::is_whitespace)).then(|| fold_search_text(query))
+    }
+
+    /// The commands matching a `/name` being typed at the start of the message: agentZ's own,
+    /// then the agent's.
+    pub(super) fn matching_commands(&self, cx: &App) -> Vec<acp::AvailableCommand> {
+        let Some(query) = self.command_query(cx) else {
             return Vec::new();
         };
-        if query.contains(char::is_whitespace) {
-            return Vec::new();
-        }
-        let query = fold_search_text(query);
-        let commands = self.thread.read(cx).available_commands();
-        self.own_commands(cx)
-            .into_iter()
-            .chain(commands.iter().cloned())
-            .filter(|command| command.name.search_starts_with(&query))
-            .take(8)
-            .collect()
+        let matches = |command: &acp::AvailableCommand| command.name.search_starts_with(&query);
+        let mut commands = self.own_commands(cx);
+        commands.retain(matches);
+        commands.extend(
+            self.thread
+                .read(cx)
+                .available_commands()
+                .iter()
+                .filter(|command| matches(command))
+                .cloned(),
+        );
+        commands
+    }
+
+    /// Whether [`Self::matching_commands`] has any, asked a few times a frame: an agent can
+    /// have a hundred commands, which aren't copied for it.
+    pub(super) fn has_matching_commands(&self, cx: &App) -> bool {
+        let Some(query) = self.command_query(cx) else {
+            return false;
+        };
+        let matches = |command: &acp::AvailableCommand| command.name.search_starts_with(&query);
+        self.thread
+            .read(cx)
+            .available_commands()
+            .iter()
+            .any(matches)
+            || self.own_commands(cx).iter().any(matches)
     }
 
     /// `/btw <question>`: the question, when the message is agentZ's `/btw` (an empty one for
@@ -116,24 +140,6 @@ impl AgentView {
         }
         self.is_own_command(BTW_COMMAND, cx)
             .then(|| rest.trim().to_string())
-    }
-
-    /// No subchat was made for `/btw`'s question: it's back in the composer to send again,
-    /// unless something else was typed there since, when the error names it.
-    pub(super) fn btw_failed(
-        &mut self,
-        question: &str,
-        reason: &gpui::SharedString,
-        cx: &mut Context<Self>,
-    ) {
-        if self.composer.read(cx).plain_text().trim().is_empty() {
-            let text = format!("/{BTW_COMMAND} {question}");
-            self.composer
-                .update(cx, |composer, cx| composer.set_text(text, cx));
-            self.attachment_failed(reason.to_string(), cx);
-        } else {
-            self.attachment_failed(format!("{reason}\n\nThe question: {question}"), cx);
-        }
     }
 
     pub(super) fn select_next_command(
@@ -283,6 +289,11 @@ impl AgentView {
     }
 
     pub(crate) fn send_message(&mut self, cx: &mut Context<Self>) {
+        // This thread is about to go: the message goes from the one made in its place.
+        if self.replacing.is_some() {
+            self.send_once_remade(cx);
+            return;
+        }
         // While the machine switches routes, Send waits for it (`design/connections`, 6 A).
         if self.client.read(cx).is_switching() {
             self.send_when_connected = true;
@@ -303,8 +314,15 @@ impl AgentView {
                 .min(commands.len().saturating_sub(1)),
         ) {
             let name = command.name.clone();
-            self.accept_command(&name, cx);
-            return;
+            // As in Zed, one typed in full that takes no words is sent. agentZ's own run or
+            // take their words in `accept_command`.
+            let is_whole = command.input.is_none()
+                && self.composer.read(cx).text().strip_prefix('/') == Some(name.as_str())
+                && !self.is_own_command(&name, cx);
+            if !is_whole {
+                self.accept_command(&name, cx);
+                return;
+            }
         }
         let text = self.composer.read(cx).plain_text();
         if text.trim().is_empty() {
@@ -313,16 +331,14 @@ impl AgentView {
         // `/btw` asks in a subchat beside the thread, which keeps working
         // (`design/thread-panel-2`, topic 6 A): the subchat opens with the question sent.
         if let Some(question) = self.btw_question(&text, cx) {
-            let prompt = (!question.is_empty()).then_some(question);
-            let is_asked = self.inspector.as_ref().is_some_and(|inspector| {
-                inspector.update(cx, |inspector, cx| inspector.new_subchat(prompt, cx))
-            });
-            // Another subchat is still being made: the question waits here.
-            if is_asked {
-                self.attachment_error = None;
-                self.composer
-                    .update(cx, |composer, cx| composer.set_text("", cx));
+            // One is still being made: the question stays until it can be asked.
+            if self.creating_subchat.is_some() {
+                return;
             }
+            let asked = self.held_draft(cx);
+            self.composer
+                .update(cx, |composer, cx| composer.set_text("", cx));
+            self.new_subchat((!question.is_empty()).then_some(question), Some(asked), cx);
             return;
         }
         // `/fork` or `/secret` typed out, or completed and sent.
@@ -426,7 +442,7 @@ impl AgentView {
             cx.notify();
             return;
         }
-        if !self.matching_commands(cx).is_empty() {
+        if self.has_matching_commands(cx) {
             self.command_menu_dismissed_for = Some(self.composer.read(cx).text().clone());
             cx.notify();
             return;

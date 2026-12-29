@@ -22,9 +22,6 @@ use super::format::one_line;
 use super::work_groups::work_row_color;
 
 impl AgentView {
-    /// The branch the thread works on, marked as a worktree or pasture's. It's the first to
-    /// give way when the header is narrow: it truncates, then shows only its icon, with its
-    /// name in the tooltip.
     /// The artifacts this thread published, for its header's pill, newest first.
     fn thread_artifacts(&self, cx: &App) -> Vec<Artifact> {
         let key = ThreadKey {
@@ -34,6 +31,9 @@ impl AgentView {
         Machines::global(cx).read(cx).artifacts_for_thread(&key, cx)
     }
 
+    /// Claude Code's ⧉ pill, before the branch (`design/artifacts-2`, topic 3A): the artifact,
+    /// opening it, or with several their count, opening a list of only this thread's, each
+    /// with a design's state.
     pub(super) fn render_artifacts_pill(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let artifacts = self.thread_artifacts(cx);
         let first = artifacts.first()?;
@@ -148,7 +148,10 @@ impl AgentView {
             .unwrap_or_default();
         let is_newest = !later.iter().any(|entry| match entry {
             Entry::ToolCall(later) => {
-                later.text.iter().any(|text| text.contains(&id.0))
+                // The titles first: the calls after it may have printed megabytes, and this
+                // is asked on every frame the card is drawn.
+                tool_calls::may_publish(later)
+                    && later.text.iter().any(|text| text.contains(&id.0))
                     && tool_calls::published_artifact(later)
                         .is_some_and(|(later_id, _)| later_id == id)
             }
@@ -276,7 +279,6 @@ impl AgentView {
                 .my_1()
                 .p_2()
                 .gap_2p5()
-                .w_full()
                 .max_w(px(520.))
                 .rounded_md()
                 .border_1()
@@ -337,7 +339,7 @@ impl AgentView {
     }
 
     /// The card's Export…: one version's file, saved where the user picks.
-    fn export_artifact(
+    pub(super) fn export_artifact(
         &mut self,
         id: ArtifactId,
         version: u32,
@@ -366,13 +368,14 @@ impl AgentView {
         // A browser saves it as a download, where the browser keeps its downloads.
         #[cfg(target_family = "wasm")]
         {
-            cx.spawn(async move |_, _| match response.await {
-                Ok(Response::Artifact(ArtifactReply::Page { source, .. })) => {
+            cx.spawn(async move |this, cx| {
+                let exported = page_source(response.await).and_then(|source| {
                     crate::browser_files::download(&name, source.as_bytes(), "text/plain")
-                        .log_err();
+                });
+                if let Err(error) = exported {
+                    this.update(cx, |this, cx| this.export_failed(&error, cx))
+                        .ok();
                 }
-                Ok(response) => log::error!("exporting an artifact got {response:?}"),
-                Err(error) => log::error!("exporting an artifact: {error:#}"),
             })
             .detach();
         }
@@ -380,27 +383,30 @@ impl AgentView {
         {
             let folder = dirs::home_dir().unwrap_or_default();
             let path = cx.prompt_for_new_path(&folder, Some(&name));
-            cx.spawn(async move |_, cx| {
-                let Some(path) = path.await.ok().and_then(|path| path.log_err()).flatten() else {
-                    return;
+            cx.spawn(async move |this, cx| {
+                let exported = match path.await {
+                    Ok(Ok(Some(path))) => match page_source(response.await) {
+                        Ok(source) => cx
+                            .background_spawn(async move { std::fs::write(&path, source) })
+                            .await
+                            .map_err(anyhow::Error::from),
+                        Err(error) => Err(error),
+                    },
+                    Ok(Err(error)) => Err(error),
+                    // The user closed the dialog.
+                    Ok(Ok(None)) | Err(_) => Ok(()),
                 };
-                let source = match response.await {
-                    Ok(Response::Artifact(ArtifactReply::Page { source, .. })) => source,
-                    Ok(response) => {
-                        log::error!("exporting an artifact got {response:?}");
-                        return;
-                    }
-                    Err(error) => {
-                        log::error!("exporting an artifact: {error:#}");
-                        return;
-                    }
-                };
-                cx.background_spawn(async move { std::fs::write(&path, source) })
-                    .await
-                    .log_err();
+                if let Err(error) = exported {
+                    this.update(cx, |this, cx| this.export_failed(&error, cx))
+                        .ok();
+                }
             })
             .detach();
         }
+    }
+
+    fn export_failed(&mut self, error: &anyhow::Error, cx: &mut Context<Self>) {
+        self.attachment_failed(format!("Couldn't export the artifact: {error:#}"), cx);
     }
 
     /// A narrow header's ⋯ with the artifacts pill's artifacts, newest first, each opening.
@@ -458,10 +464,14 @@ impl AgentView {
     }
 }
 
-/// Whether an entry is the agent's work between messages, which t3code groups: tool calls and
-/// thoughts. The plan's marker draws nothing, so it doesn't split a run. A subagent's row stands
-/// on its own, so several at once show side by side, and so does a tool call that changed the
-/// agent's mode, with the line marking the change under it.
+/// The source of the page an artifact's read answered with.
+fn page_source(response: anyhow::Result<Response>) -> anyhow::Result<String> {
+    match response? {
+        Response::Artifact(ArtifactReply::Page { source, .. }) => Ok(source),
+        response => Err(anyhow::anyhow!("unexpected response: {response:?}")),
+    }
+}
+
 /// One of the thread's artifacts in its pill's list: its kind, title, and a design's state or
 /// when it was published.
 fn render_thread_artifact_row(artifact: &Artifact, cx: &App) -> AnyElement {

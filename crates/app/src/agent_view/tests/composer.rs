@@ -13,17 +13,100 @@ fn unsent_text_comes_back_and_goes_when_discarded(cx: &mut TestAppContext) {
     assert!(view.read_with(cx, |view, cx| view.is_draft(cx)));
     assert!(!view.read_with(cx, |view, cx| view.is_untouched_draft(cx)));
 
-    // Another window's save leaves this composer alone; a discard empties it.
+    // Another window's save leaves this composer alone, and so does that text going, as when
+    // it's sent there: this one's is kept again.
+    let requests = record_requests(&view, cx);
     let store = view.read_with(cx, |view, _| view.store.clone());
-    store.update(cx, |store, cx| {
-        store.set_snapshot(snapshot(Some("Fix the login page")), cx)
-    });
-    cx.run_until_parked();
+    let show = |text: Option<&str>, cx: &mut VisualTestContext| {
+        store.update(cx, |store, cx| store.set_snapshot(snapshot(text), cx));
+        cx.run_until_parked();
+    };
+    show(Some("Fix the login page"), cx);
     assert_eq!(composer_text(cx), "Fix the login");
-    store.update(cx, |store, cx| store.set_snapshot(snapshot(None), cx));
+    show(None, cx);
+    assert_eq!(composer_text(cx), "Fix the login");
+    cx.executor().advance_clock(UNSENT_TEXT_SAVE_DELAY * 2);
     cx.run_until_parked();
+    assert!(requests.borrow().contains(&Request::SetUnsentText {
+        thread_id: ThreadId(3),
+        text: Some("Fix the login".into()),
+        mentions: Vec::new(),
+    }));
+
+    // Discarding the text this composer saved empties it.
+    show(Some("Fix the login"), cx);
+    show(None, cx);
     assert_eq!(composer_text(cx), "");
     assert!(view.read_with(cx, |view, cx| view.is_untouched_draft(cx)));
+}
+
+/// A draft discarded in this app stays so, though what was typed last wasn't saved yet.
+#[gpui::test]
+fn a_discarded_draft_takes_what_was_typed_last(cx: &mut TestAppContext) {
+    let (view, cx) = open(3, false, cx);
+    let requests = record_requests(&view, cx);
+    view.update(cx, |view, cx| view.type_for_test("Fix the login page", cx));
+    let store = view.read_with(cx, |view, _| view.store.clone());
+    store.update(cx, |store, cx| store.discard_draft(ThreadId(3), cx));
+    cx.run_until_parked();
+    store.update(cx, |store, cx| store.set_snapshot(snapshot(None), cx));
+    cx.executor().advance_clock(UNSENT_TEXT_SAVE_DELAY * 2);
+    cx.run_until_parked();
+    let text = view.read_with(cx, |view, cx| view.composer.read(cx).text().to_string());
+    assert_eq!(text, "");
+    let saved: Vec<Option<String>> = requests
+        .borrow()
+        .iter()
+        .filter_map(|request| match request {
+            Request::SetUnsentText { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(saved, [None]);
+}
+
+/// What's typed while the machine is gone, or just before it went, is saved once it's back.
+#[gpui::test]
+fn text_typed_offline_is_saved_once_back(cx: &mut TestAppContext) {
+    use crate::server_client::MachineStatus;
+
+    let (view, cx) = open(1, false, cx);
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    let type_text = |text: &'static str, cx: &mut VisualTestContext| {
+        view.update(cx, |view, cx| view.type_for_test(text, cx));
+        cx.executor().advance_clock(UNSENT_TEXT_SAVE_DELAY * 2);
+        cx.run_until_parked();
+    };
+    let go = |status: MachineStatus, cx: &mut VisualTestContext| {
+        client.update(cx, |client, cx| client.set_status_for_test(status, cx));
+        cx.run_until_parked();
+        cx.executor().advance_clock(UNSENT_TEXT_SAVE_DELAY * 2);
+        cx.run_until_parked();
+    };
+    let saved = |requests: &RefCell<Vec<Request>>| {
+        requests
+            .borrow()
+            .iter()
+            .filter_map(|request| match request {
+                Request::SetUnsentText { text, .. } => text.clone(),
+                _ => None,
+            })
+            .collect::<Vec<String>>()
+    };
+
+    // On its way as the machine drops: the save fails.
+    type_text("half a", cx);
+    go(MachineStatus::Reconnecting("timed out".into()), cx);
+    let requests = record_requests(&view, cx);
+    go(MachineStatus::Online, cx);
+    assert_eq!(saved(&requests), ["half a"]);
+
+    // Typed while it's gone: nothing is sent until it's back.
+    go(MachineStatus::Reconnecting("timed out".into()), cx);
+    type_text("half a thought", cx);
+    assert_eq!(saved(&requests), ["half a"]);
+    go(MachineStatus::Online, cx);
+    assert_eq!(saved(&requests), ["half a", "half a thought"]);
 }
 
 /// Renaming in the header follows the cursor past the field's end, as a browser's field
@@ -698,6 +781,13 @@ fn a_long_command_menu_scrolls_within_the_window(cx: &mut TestAppContext) {
     assert!(menu.top() >= px(0.), "{menu:?}");
     assert!(menu.right() <= composer.right(), "{menu:?} in {composer:?}");
     assert!(menu.bottom() <= composer.top(), "above the composer");
+    let agents_own = view.read_with(cx, |view, cx| {
+        view.matching_commands(cx)
+            .iter()
+            .filter(|command| command.name.starts_with("command-"))
+            .count()
+    });
+    assert_eq!(agents_own, 30, "every command is in it");
     let offset = |cx: &mut VisualTestContext| {
         view.read_with(cx, |view, _| view.command_menu_scroll.offset().y)
     };
@@ -757,4 +847,163 @@ fn escape_takes_the_headers_rename_back(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(renames(cx).last().map(String::as_str), Some("Kept"));
     assert!(view_has_focus(cx));
+}
+
+/// Enter sends a command typed in full that takes no words, as Zed does. One that takes some,
+/// or isn't whole yet, is completed for them.
+#[gpui::test]
+fn enter_sends_a_whole_command_that_takes_no_words(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let (thread, client) = view.read_with(cx, |view, _| (view.thread.clone(), view.client.clone()));
+    let commands: Vec<acp::AvailableCommand> = serde_json::from_value(serde_json::json!([
+        {"name": "review", "description": "Review the changes"},
+        {"name": "compact", "description": "Compact the conversation",
+         "input": {"hint": "what to keep"}},
+    ]))
+    .expect("commands");
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(
+            |state| {
+                state.status = ConnectionStatus::Ready;
+                state.available_commands = commands;
+            },
+            cx,
+        )
+    });
+    let focus = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+    let prompts = |cx: &mut VisualTestContext| -> Vec<Vec<PromptPart>> {
+        sent(&client, cx)
+            .into_iter()
+            .filter_map(|request| match request {
+                Request::Prompt { prompt, .. } => Some(prompt),
+                _ => None,
+            })
+            .collect()
+    };
+    for (typed, completed) in [("/compact", "/compact "), ("/rev", "/review ")] {
+        view.update(cx, |view, cx| {
+            view.composer
+                .update(cx, |composer, cx| composer.set_text(typed, cx))
+        });
+        cx.run_until_parked();
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        let text = view.read_with(cx, |view, cx| view.composer.read(cx).text().to_string());
+        assert_eq!(text, completed);
+        assert!(prompts(cx).is_empty());
+    }
+
+    view.update(cx, |view, cx| {
+        view.composer
+            .update(cx, |composer, cx| composer.set_text("/review", cx))
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(prompts(cx), [PromptPart::text("/review")]);
+}
+
+/// A press on the composer's own ground, beside its buttons, leaves the keys in its text, and
+/// brings them there from elsewhere in the thread.
+#[gpui::test]
+fn a_press_on_the_composers_footer_types_in_it(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let focus = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+    cx.simulate_input("hello");
+    cx.run_until_parked();
+    let controls = cx
+        .debug_bounds("composer-controls")
+        .expect("the composer's buttons");
+    // The buttons keep to the right of what their row gives them.
+    let ground = gpui::point(controls.left() + px(12.), controls.center().y);
+    cx.simulate_click(ground, gpui::Modifiers::none());
+    cx.simulate_input(" more");
+    let typed = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, cx| view.composer.read(cx).text().to_string())
+    };
+    assert_eq!(typed(cx), "hello more");
+
+    let thread_focus = view.read_with(cx, |view, _| view.focus_handle.clone());
+    cx.update(|window, cx| window.focus(&thread_focus, cx));
+    cx.run_until_parked();
+    cx.simulate_click(ground, gpui::Modifiers::none());
+    cx.simulate_input("!");
+    assert_eq!(typed(cx), "hello more!");
+}
+
+/// Each new @ lists the folder again, over the last listing until the new one is here, so a
+/// file the agent just wrote is found. A listing that failed isn't kept, and one a moment old
+/// serves the next @.
+#[gpui::test]
+fn a_new_at_finds_the_files_written_since(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    let files: Rc<std::cell::RefCell<Option<Vec<&'static str>>>> = Rc::default();
+    client.update(cx, |client, _| {
+        let files = files.clone();
+        client.answer_for_test(move |request| match request {
+            Request::ListFiles(_) => files.borrow().as_ref().map(|files| {
+                Response::Files(agentz_protocol::FileListing {
+                    root: "/tmp/demo".into(),
+                    entries: files
+                        .iter()
+                        .map(|path| agentz_protocol::FileEntry {
+                            path: path.to_string(),
+                            is_dir: false,
+                        })
+                        .collect(),
+                })
+            }),
+            _ => None,
+        })
+    });
+    let focus = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+    let listings = |cx: &mut VisualTestContext| {
+        sent(&client, cx)
+            .iter()
+            .filter(|request| matches!(request, Request::ListFiles(_)))
+            .count()
+    };
+    let find = |query: &str, cx: &mut VisualTestContext| -> Vec<String> {
+        view.update(cx, |view, cx| {
+            view.composer
+                .update(cx, |composer, cx| composer.set_text("", cx))
+        });
+        cx.run_until_parked();
+        cx.simulate_input(query);
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| {
+            view.mention_matches
+                .iter()
+                .map(|found| found.label.to_string())
+                .collect()
+        })
+    };
+
+    // The machine doesn't answer: asked once for the whole query.
+    assert!(find("@total", cx).is_empty());
+    assert_eq!(listings(cx), 1);
+    *files.borrow_mut() = Some(vec!["src/total.ts"]);
+    assert_eq!(find("@total", cx), ["total.ts"]);
+    assert_eq!(listings(cx), 2);
+
+    *files.borrow_mut() = Some(vec!["src/total.ts", "src/total_test.ts"]);
+    assert_eq!(find("@total_t", cx), Vec::<String>::new());
+    assert_eq!(listings(cx), 2);
+    view.update(cx, |view, _| {
+        view.files_listed_at = Some(crate::clock::now() - Duration::from_secs(60))
+    });
+    assert_eq!(find("@total_t", cx), ["total_test.ts"]);
+    assert_eq!(listings(cx), 3);
+
+    // One that fails now leaves the last.
+    *files.borrow_mut() = None;
+    view.update(cx, |view, _| {
+        view.files_listed_at = Some(crate::clock::now() - Duration::from_secs(60))
+    });
+    assert_eq!(find("@total_t", cx), ["total_test.ts"]);
+    assert_eq!(listings(cx), 4);
 }

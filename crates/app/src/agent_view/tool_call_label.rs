@@ -1,6 +1,8 @@
 //! How a tool call reads in a line: its kind and the sentence that names what it does, with
 //! what's styled in it.
 
+use std::borrow::Cow;
+use std::cmp::Reverse;
 use std::ops::Range;
 use std::path::PathBuf;
 
@@ -248,8 +250,15 @@ impl AgentView {
                             }
                         }
                     } else if let [diff] = tool_call.diffs.as_slice() {
+                        // What came of the file (design/tool-calls-2, topic 3 A): one with no
+                        // text before is new.
+                        let (order, past) = match (&tool_call.kind, &diff.old_text) {
+                            (acp::ToolKind::Delete, _) => ("Delete", "Deleted"),
+                            (_, None) => ("Create", "Created"),
+                            (_, Some(_)) => ("Edit", "Edited"),
+                        };
                         (
-                            Some(if denied { "Edit" } else { "Edited" }),
+                            Some(if denied { order } else { past }),
                             Some(relative(&diff.path.display().to_string())),
                         )
                     } else if tool_call.diffs.len() > 1 {
@@ -262,17 +271,25 @@ impl AgentView {
                             )),
                         )
                     } else {
-                        (None, Some(relative(&tool_call.title)))
+                        (None, Some(relative(&past_title(tool_call))))
                     };
                     let subject = one_line(&subject.unwrap_or_default());
                     let mut parts: Vec<LabelPart> = verb
                         .map(|verb| LabelPart::Words(verb.to_string()))
                         .into_iter()
                         .collect();
-                    parts.push(match verb {
-                        Some(_) => LabelPart::Code(subject),
-                        None => LabelPart::Name(subject),
-                    });
+                    match verb {
+                        Some(_) => parts.push(LabelPart::Code(subject)),
+                        None => {
+                            let paths = tool_call
+                                .locations
+                                .iter()
+                                .chain(tool_call.diffs.iter().map(|diff| &diff.path))
+                                .map(|path| one_line(&relative(&path.to_string_lossy())))
+                                .collect::<Vec<_>>();
+                            parts.extend(title_parts(&subject, &paths));
+                        }
+                    }
                     ActionLabel {
                         parts,
                         detail: None,
@@ -366,6 +383,73 @@ fn command_label(
         detail: (!detail.is_empty()).then(|| detail.join(" ")),
         outcome: None,
     })
+}
+
+/// The title of a call that deleted or moved a file as what it did, as the rows around it read,
+/// where it starts with the kind's own word ("Delete src/cart.ts"). Any other is as given.
+fn past_title(tool_call: &ToolCall) -> Cow<'_, str> {
+    let title = tool_call.title.as_str();
+    let (order, past) = match tool_call.kind {
+        acp::ToolKind::Delete => ("Delete ", "Deleted "),
+        acp::ToolKind::Move => ("Move ", "Moved "),
+        _ => return Cow::Borrowed(title),
+    };
+    match title.trim_start().strip_prefix(order) {
+        Some(rest) if CallState::of_call(tool_call) == CallState::Done => {
+            Cow::Owned(format!("{past}{rest}"))
+        }
+        _ => Cow::Borrowed(title),
+    }
+}
+
+/// The longest words around a path in a title that never shrink, so a narrow row shortens the
+/// path instead ("Read", "(1 - 120)").
+const SHORT_WORDS: usize = 16;
+
+/// An agent's title with the call's own `paths`, as the row shows them, in the code font where
+/// it names them, as the other rows' paths are.
+fn title_parts(title: &str, paths: &[String]) -> Vec<LabelPart> {
+    let words = |text: &str| {
+        let text = text.trim();
+        (!text.is_empty()).then(|| {
+            if text.chars().count() <= SHORT_WORDS {
+                LabelPart::Words(text.to_string())
+            } else {
+                LabelPart::Name(text.to_string())
+            }
+        })
+    };
+    let mut parts = Vec::new();
+    let mut rest = title;
+    // The first path named in what's left, the longest of those that start there.
+    while let Some((start, path)) = paths
+        .iter()
+        .filter_map(|path| Some((find_whole(rest, path)?, path)))
+        .min_by_key(|(start, path)| (*start, Reverse(path.len())))
+    {
+        parts.extend(words(&rest[..start]));
+        parts.push(LabelPart::Code(path.clone()));
+        rest = &rest[start + path.len()..];
+    }
+    if parts.is_empty() {
+        return vec![LabelPart::Name(title.to_string())];
+    }
+    parts.extend(words(rest));
+    parts
+}
+
+/// Where `path` stands in `text` by itself, between spaces or its ends: not in a longer path,
+/// nor in the punctuation of the agent's own sentence.
+fn find_whole(text: &str, path: &str) -> Option<usize> {
+    if path.is_empty() {
+        return None;
+    }
+    text.match_indices(path)
+        .map(|(start, _)| start)
+        .find(|&start| {
+            let ends_word = |rest: &str| rest.is_empty() || rest.starts_with(' ');
+            (start == 0 || text[..start].ends_with(' ')) && ends_word(&text[start + path.len()..])
+        })
 }
 
 /// The verbs agentZ puts before a command, which an agent's own title may start with.

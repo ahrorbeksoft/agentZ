@@ -228,48 +228,15 @@ impl AgentView {
                             .log_err();
                         }
                     };
-                    menu = menu
-                        .header("Where it works")
-                        .item(
-                            ContextMenuEntry::new("Local checkout")
-                                .icon(IconName::Folder)
-                                .icon_color(Color::Muted)
-                                .toggleable(
-                                    IconPosition::End,
-                                    current.is_none() && planned.is_none(),
-                                )
-                                .handler(choose(WorkspaceChoice::Checkout)),
-                        )
-                        .item(
-                            ContextMenuEntry::new("New worktree")
-                                .icon(workspace_icon(WorkspaceKind::Worktree))
-                                .icon_color(Color::Muted)
-                                .toggleable(
-                                    IconPosition::End,
-                                    planned == Some(WorkspaceKind::Worktree),
-                                )
-                                .disabled(!is_repository)
-                                .handler(choose(WorkspaceChoice::New {
-                                    kind: WorkspaceKind::Worktree,
-                                    base: None,
-                                    branch: None,
-                                })),
-                        )
-                        .item(
-                            ContextMenuEntry::new("New pasture")
-                                .icon(workspace_icon(WorkspaceKind::Pasture))
-                                .icon_color(Color::Muted)
-                                .toggleable(
-                                    IconPosition::End,
-                                    planned == Some(WorkspaceKind::Pasture),
-                                )
-                                .disabled(!is_repository || pasture_unsupported)
-                                .handler(choose(WorkspaceChoice::New {
-                                    kind: WorkspaceKind::Pasture,
-                                    base: None,
-                                    branch: None,
-                                })),
-                        );
+                    menu = where_it_works(
+                        menu,
+                        "Local checkout",
+                        current.is_none() && planned.is_none(),
+                        planned,
+                        is_repository,
+                        is_repository && !pasture_unsupported,
+                        &choose,
+                    );
                     if !existing.is_empty() {
                         menu = menu.separator().header("Existing");
                         for (path, kind, branch) in &existing {
@@ -358,46 +325,15 @@ impl AgentView {
                             .log_err();
                         }
                     };
-                    menu.header("Where it works")
-                        .item(
-                            ContextMenuEntry::new("Current checkout")
-                                .icon(IconName::Folder)
-                                .icon_color(Color::Muted)
-                                .toggleable(
-                                    IconPosition::End,
-                                    in_starting_folder && planned.is_none(),
-                                )
-                                .handler(choose(WorkspaceChoice::Checkout)),
-                        )
-                        .item(
-                            ContextMenuEntry::new("New worktree")
-                                .icon(workspace_icon(WorkspaceKind::Worktree))
-                                .icon_color(Color::Muted)
-                                .toggleable(
-                                    IconPosition::End,
-                                    planned == Some(WorkspaceKind::Worktree),
-                                )
-                                .handler(choose(WorkspaceChoice::New {
-                                    kind: WorkspaceKind::Worktree,
-                                    base: None,
-                                    branch: None,
-                                })),
-                        )
-                        .item(
-                            ContextMenuEntry::new("New pasture")
-                                .icon(workspace_icon(WorkspaceKind::Pasture))
-                                .icon_color(Color::Muted)
-                                .toggleable(
-                                    IconPosition::End,
-                                    planned == Some(WorkspaceKind::Pasture),
-                                )
-                                .disabled(pasture_unsupported)
-                                .handler(choose(WorkspaceChoice::New {
-                                    kind: WorkspaceKind::Pasture,
-                                    base: None,
-                                    branch: None,
-                                })),
-                        )
+                    where_it_works(
+                        menu,
+                        "Current checkout",
+                        in_starting_folder && planned.is_none(),
+                        planned,
+                        true,
+                        !pasture_unsupported,
+                        choose,
+                    )
                 }))
             })
             .trigger_with_tooltip(chip, Tooltip::text(tooltip))
@@ -411,157 +347,38 @@ impl AgentView {
             .into_any_element()
     }
 
-    /// The machine the new thread runs on, with the project's checkouts on other machines to
-    /// move it to. Shown only when there are other machines, and not in a tab beside another
-    /// thread.
-    pub(super) fn render_machine_picker(
+    /// The new thread's machine: a menu of those it can move to, or its name where there's no
+    /// other.
+    pub(super) fn render_machine_choice(
         &self,
         style: ChipStyle,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let machines = Machines::global(cx).read(cx);
-        if !machines.has_remotes() || self.is_panel_tab {
-            return None;
-        }
-        let store = self.store.read(cx);
-        let machine = store.machine();
-        let project_id = store.thread(self.thread_id)?.project_id;
-        let agent_id = self.agent_id.clone()?;
-        let members = machines
-            .group_of(machine, project_id, cx)
-            .map(|group| group.members)
-            .unwrap_or_default();
-        let icon = Icon::new(machines.machine_icon(machine, cx));
-        let label = machines.label(machine, cx);
-        if members.len() < 2 {
-            return Some(static_chip("new-thread-machine", icon, label, style).into_any_element());
-        }
-        let current = ProjectKey {
-            machine,
-            project: project_id,
-        };
-        // Each copy of the project, how it stands in git, and whether the thread can move there.
-        let rows: Vec<(ProjectKey, CopyRow)> = members
-            .iter()
-            .map(|(member_machine, project)| {
-                let client = machines.client(*member_machine, cx);
-                let (unusable, uses_agent) = agent_on_machine(client.as_ref(), &agent_id, cx);
-                let key = ProjectKey {
-                    machine: *member_machine,
-                    project: project.id,
-                };
-                let folder = match member_machine {
-                    MachineId::Local => compact_path(&project.path),
-                    _ => project.path.display().to_string(),
-                };
-                let status = client.and_then(|client| {
-                    client
-                        .read(cx)
-                        .projects()
-                        .read(cx)
-                        .copy_status(project.id)
-                        .cloned()
-                });
-                let row = CopyRow {
-                    machine_icon: machines.machine_icon(*member_machine, cx),
-                    machine: machines.label(*member_machine, cx),
-                    route_mark: machines.route_mark(*member_machine, cx),
-                    folder: folder.into(),
-                    status,
-                    unusable,
-                    uses_agent,
-                    is_current: key == current,
-                };
-                (key, row)
-            })
-            .collect();
-        let chip = picker_chip("new-thread-machine-trigger", icon, label, style, true, cx);
-        let view = cx.weak_entity();
-        Some(
-            PopoverMenu::new("new-thread-machine")
-                .menu(move |window, cx| {
-                    let view = view.clone();
-                    let rows = rows.clone();
-                    Some(ContextMenu::build(window, cx, move |mut menu, _, _| {
-                        let first = rows.first().and_then(|(_, row)| row.status.clone());
-                        for (project, row) in &rows {
-                            let view = view.clone();
-                            let project = *project;
-                            let is_usable = row.unusable.is_none();
-                            let aside = row.status.clone().map(|status| {
-                                let row = row.clone();
-                                DocumentationAside::new(
-                                    DocumentationSide::Right,
-                                    Rc::new(move |_| {
-                                        render_copy_aside(&row, &status, crate::clock::now())
-                                    }),
-                                )
-                            });
-                            let row = row.clone();
-                            let first = first.clone();
-                            menu = menu
-                                .item(ContextMenuItem::custom_entry(
-                                    move |_, cx| render_copy_row(&row, first.as_ref(), cx),
-                                    move |_, cx| {
-                                        view.update(cx, |view, cx| {
-                                            view.change_new_thread_machine(project, cx)
-                                        })
-                                        .log_err();
-                                    },
-                                    aside,
-                                ))
-                                .selectable(is_usable);
-                        }
-                        menu
-                    }))
-                })
-                .trigger_with_tooltip(chip, Tooltip::text("Machine"))
-                .full_width(style == ChipStyle::PanelRow)
-                .anchor(gpui::Anchor::TopLeft)
-                .offset(gpui::point(px(0.), px(4.)))
-                .into_any_element(),
-        )
-        .map(|menu| {
-            div()
-                .debug_selector(|| "new-thread-machine-picker".into())
-                .when(style == ChipStyle::PanelRow, |this| this.w_full())
-                .child(menu)
-                .into_any_element()
-        })
+    ) -> AnyElement {
+        self.render_machine_picker(style, cx)
+            .unwrap_or_else(|| self.render_machine_label("new-thread-machine", style, cx))
     }
 
-    /// A chat's machine: any machine, as a chat starts on this one and can move before its
-    /// first message.
-    pub(super) fn render_chat_machine_picker(
+    /// The machine the new thread runs on, with the others it can move to: those with a
+    /// checkout of the project, or any for a chat, which starts on this one. Shown only when
+    /// there are any, and not in a tab beside another thread.
+    fn render_machine_picker(
         &self,
         style: ChipStyle,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let machines = Machines::global(cx).read(cx);
-        if !machines.has_remotes() || self.is_panel_tab {
+        if !machines.has_remotes() || self.is_panel_tab || self.in_workspaces(cx) {
+            return None;
+        }
+        let rows = if self.is_chat(cx) {
+            self.chat_machine_rows(cx)?
+        } else {
+            self.project_copy_rows(cx)?
+        };
+        if rows.len() < 2 {
             return None;
         }
         let machine = self.store.read(cx).machine();
-        let agent_id = self.agent_id.clone()?;
-        let rows: Vec<(MachineId, CopyRow)> = machines
-            .clients()
-            .iter()
-            .map(|client| {
-                let member_machine = client.read(cx).machine();
-                let (unusable, uses_agent) = agent_on_machine(Some(client), &agent_id, cx);
-                let row = CopyRow {
-                    machine_icon: machines.machine_icon(member_machine, cx),
-                    machine: machines.label(member_machine, cx),
-                    route_mark: machines.route_mark(member_machine, cx),
-                    folder: SharedString::default(),
-                    status: None,
-                    unusable,
-                    uses_agent,
-                    is_current: member_machine == machine,
-                };
-                (member_machine, row)
-            })
-            .collect();
         let chip = picker_chip(
             "new-thread-machine-trigger",
             Icon::new(machines.machine_icon(machine, cx)),
@@ -576,25 +393,36 @@ impl AgentView {
                 let view = view.clone();
                 let rows = rows.clone();
                 Some(ContextMenu::build(window, cx, move |mut menu, _, _| {
-                    for (machine, row) in &rows {
+                    let first = rows.first().and_then(|(_, row)| row.status.clone());
+                    for (project, row) in &rows {
                         let view = view.clone();
-                        let chats = ProjectKey {
-                            machine: *machine,
-                            project: ProjectId::CHATS,
-                        };
+                        let project = *project;
                         let is_usable = row.unusable.is_none();
+                        let is_current = row.is_current;
+                        let aside = row.status.clone().map(|status| {
+                            let row = row.clone();
+                            DocumentationAside::new(
+                                DocumentationSide::Right,
+                                Rc::new(move |_| {
+                                    render_copy_aside(&row, &status, crate::clock::now())
+                                }),
+                            )
+                        });
                         let row = row.clone();
+                        let first = first.clone();
                         menu = menu
-                            .custom_entry(
-                                move |_, cx| render_copy_row(&row, None, cx),
+                            .item(ContextMenuItem::custom_entry(
+                                move |_, cx| render_copy_row(&row, first.as_ref(), cx),
                                 move |_, cx| {
                                     view.update(cx, |view, cx| {
-                                        view.change_new_thread_machine(chats, cx)
+                                        view.change_new_thread_machine(project, cx)
                                     })
                                     .log_err();
                                 },
-                            )
-                            .selectable(is_usable);
+                                aside,
+                            ))
+                            .selectable(is_usable)
+                            .toggled(is_current);
                     }
                     menu
                 }))
@@ -611,6 +439,125 @@ impl AgentView {
                 .into_any_element(),
         )
     }
+
+    /// Each copy of the thread's project, how it stands in git, and whether the thread can move
+    /// there.
+    fn project_copy_rows(&self, cx: &App) -> Option<Vec<(ProjectKey, CopyRow)>> {
+        let machines = Machines::global(cx).read(cx);
+        let current = self.current_project(cx)?;
+        let agent_id = self.agent_id.as_ref()?;
+        let group = machines.group_of(current.machine, current.project, cx)?;
+        let rows = group
+            .members
+            .iter()
+            .map(|(machine, project)| {
+                let client = machines.client(*machine, cx);
+                let (unusable, uses_agent) = agent_on_machine(client.as_ref(), agent_id, cx);
+                let key = ProjectKey {
+                    machine: *machine,
+                    project: project.id,
+                };
+                let folder = match machine {
+                    MachineId::Local => compact_path(&project.path),
+                    _ => project.path.display().to_string(),
+                };
+                let status = client.and_then(|client| {
+                    client
+                        .read(cx)
+                        .projects()
+                        .read(cx)
+                        .copy_status(project.id)
+                        .cloned()
+                });
+                let row = CopyRow {
+                    machine_icon: machines.machine_icon(*machine, cx),
+                    machine: machines.label(*machine, cx),
+                    route_mark: machines.route_mark(*machine, cx),
+                    folder: folder.into(),
+                    status,
+                    unusable,
+                    uses_agent,
+                    is_current: key == current,
+                };
+                (key, row)
+            })
+            .collect();
+        Some(rows)
+    }
+
+    /// Every machine, for a chat, which has no folder to say.
+    fn chat_machine_rows(&self, cx: &App) -> Option<Vec<(ProjectKey, CopyRow)>> {
+        let machines = Machines::global(cx).read(cx);
+        let current = self.store.read(cx).machine();
+        let agent_id = self.agent_id.as_ref()?;
+        let rows = machines
+            .clients()
+            .iter()
+            .map(|client| {
+                let machine = client.read(cx).machine();
+                let (unusable, uses_agent) = agent_on_machine(Some(client), agent_id, cx);
+                let row = CopyRow {
+                    machine_icon: machines.machine_icon(machine, cx),
+                    machine: machines.label(machine, cx),
+                    route_mark: machines.route_mark(machine, cx),
+                    folder: SharedString::default(),
+                    status: None,
+                    unusable,
+                    uses_agent,
+                    is_current: machine == current,
+                };
+                let chats = ProjectKey {
+                    machine,
+                    project: ProjectId::CHATS,
+                };
+                (chats, row)
+            })
+            .collect();
+        Some(rows)
+    }
+}
+
+/// "Where It Works" of a new thread's menu: the folder as it is, called `checkout`, a new
+/// worktree or a new pasture, the picked one ticked.
+fn where_it_works<Handler: Fn(&mut Window, &mut App) + 'static>(
+    menu: ContextMenu,
+    checkout: &'static str,
+    in_checkout: bool,
+    planned: Option<WorkspaceKind>,
+    can_make_worktree: bool,
+    can_make_pasture: bool,
+    choose: impl Fn(WorkspaceChoice) -> Handler,
+) -> ContextMenu {
+    let new_workspace = |label: &'static str, kind: WorkspaceKind, can_make: bool| {
+        ContextMenuEntry::new(label)
+            .icon(workspace_icon(kind))
+            .icon_color(Color::Muted)
+            .toggleable(IconPosition::End, planned == Some(kind))
+            .disabled(!can_make)
+            .handler(choose(WorkspaceChoice::New {
+                kind,
+                base: None,
+                branch: None,
+            }))
+    };
+    menu.header("Where It Works")
+        .item(
+            ContextMenuEntry::new(checkout)
+                .icon(IconName::Folder)
+                .icon_color(Color::Muted)
+                .toggleable(IconPosition::End, in_checkout)
+                .handler(choose(WorkspaceChoice::Checkout)),
+        )
+        .item(new_workspace(
+            "New worktree",
+            WorkspaceKind::Worktree,
+            can_make_worktree,
+        ))
+        .item(new_workspace(
+            "New pasture",
+            WorkspaceKind::Pasture,
+            can_make_pasture,
+        ))
 }
 
 /// A Workspaces thread's folder where a project thread's title bar has its project. It isn't a

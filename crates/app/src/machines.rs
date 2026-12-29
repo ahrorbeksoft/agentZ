@@ -638,6 +638,8 @@ impl Machines {
                         undo.clone(),
                     )),
                     ProjectStoreEvent::Refused => cx.emit(MachinesEvent::Refused(machine)),
+                    // Its views' to follow.
+                    ProjectStoreEvent::Deleting(_) | ProjectStoreEvent::DraftDiscarded(_) => {}
                 }),
             ],
         );

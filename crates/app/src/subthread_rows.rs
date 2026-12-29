@@ -58,7 +58,7 @@ pub(crate) fn thread_agent_icon(thread: &projects::Thread, cx: &App) -> Icon {
     match thread.agent_id.as_ref() {
         Some(agent_id) => agent_logo_or(
             &AgentId::new(agent_id.clone()),
-            IconName::Bot,
+            IconName::Sparkle,
             Color::Muted,
             cx,
         ),

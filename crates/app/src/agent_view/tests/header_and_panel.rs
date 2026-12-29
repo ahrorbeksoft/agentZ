@@ -513,7 +513,7 @@ fn a_side_panel_composer_keeps_its_model_and_buttons_on_one_line(cx: &mut TestAp
     .expect("options");
     thread.update(cx, |thread, cx| {
         thread.set_entries_for_test(vec![Entry::UserMessage("Fix the login".into())], cx);
-        thread.update_state_for_test(|state| state.config_options = options, cx);
+        thread.update_state_for_test(|state| state.config_options = options.clone(), cx);
     });
     let resize = |width: f32, cx: &mut VisualTestContext| {
         cx.simulate_resize(gpui::size(px(width), px(700.)));
@@ -551,8 +551,30 @@ fn a_side_panel_composer_keeps_its_model_and_buttons_on_one_line(cx: &mut TestAp
     );
     assert!(footer.contains(&stop.center()), "{footer:?} {stop:?}");
 
+    // Where the controls may wrap, they stay on the chip's line while they fit there.
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(
+            |state| {
+                state
+                    .config_options
+                    .retain(|option| &*option.id.0 == "model")
+            },
+            cx,
+        )
+    });
+    resize(350., cx);
+    let chip = bounds_of("who-answers", cx);
+    let stop = bounds_of("send-box", cx);
+    assert!(
+        (chip.center().y - stop.center().y).abs() < px(1.),
+        "{chip:?} {stop:?}"
+    );
+
     // Under a small pane's width even the shortened chip can't leave the buttons room,
     // so they wrap to a line of their own, still at the right.
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(|state| state.config_options = options, cx)
+    });
     resize(240., cx);
     let footer = bounds_of("composer-footer", cx);
     let chip = bounds_of("who-answers", cx);
@@ -968,7 +990,7 @@ fn the_details_card_has_the_threads_place_and_lineage(cx: &mut TestAppContext) {
         Request::GitCommit { message, push: false, .. } if message == "Fix the login"
     )));
 
-    // ⌘-click opens the lineage's threads full screen, and `/btw` opens a subchat with the
+    // ⌘-click opens the lineage's threads in the thread's place, and `/btw` opens a subchat with the
     // question as a tab beside the thread (`design/panels`, topic 6 C), leaving the composer
     // empty.
     let opened = opened_threads(&view, cx);
@@ -1010,7 +1032,7 @@ fn the_details_card_has_the_threads_place_and_lineage(cx: &mut TestAppContext) {
     cx.run_until_parked();
     view.read_with(cx, |view, cx| {
         assert_eq!(view.composer.read(cx).plain_text(), "/btw and why now?");
-        assert!(view.attachment_error.is_some());
+        assert!(view.continue_error.is_some());
     });
 
     // The header's button hides it, and the conversation takes the room.
@@ -1022,7 +1044,7 @@ fn the_details_card_has_the_threads_place_and_lineage(cx: &mut TestAppContext) {
     assert!(wider.size.width > conversation.size.width);
 }
 
-/// A subchat opens full screen with t3code's breadcrumb: its parent, which a click goes back
+/// A subchat in the thread's place has t3code's breadcrumb: its parent, which a click goes back
 /// to, then its own title marked Subchat; it keeps its composer.
 #[gpui::test]
 fn a_subchats_breadcrumb_goes_back_to_its_parent(cx: &mut TestAppContext) {

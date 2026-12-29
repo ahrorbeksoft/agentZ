@@ -12,11 +12,11 @@ use gpui::{AnyElement, FontWeight, canvas};
 use ui::{Chip, HighlightedLabel, Tooltip, prelude::*};
 
 use crate::agent_icons::agent_logo_or;
+use crate::agent_view::PickFavorite;
 use crate::agent_view::subthreads::working_tooltip;
 use crate::app_settings::AppSettingsStore;
 use crate::controls::{AgentIcon, account_color};
 use crate::quick_loading::loading_line;
-use crate::settings_page::shortcut_text;
 use crate::status_marks::render_working_dot;
 
 use super::data::{FavoriteEntry, SearchMatch};
@@ -54,11 +54,14 @@ pub(super) fn secondary_size() -> LabelSize {
     LabelSize::Custom(sized(11.))
 }
 
-/// ⌘1–⌘9 as plain muted text (topic 5 B).
-fn key_hint(label: SharedString) -> impl IntoElement {
-    div()
-        .flex_none()
-        .child(Label::new(label).size(secondary_size()).color(Color::Muted))
+/// The key of the favorite at `index`, ⌘1–⌘9 on a Mac, as plain muted text (topic 5 B).
+fn favorite_key(index: usize, focus: &FocusHandle, cx: &App) -> impl IntoElement + use<> {
+    div().flex_none().child(
+        ui::KeyBinding::for_action_in(&PickFavorite(index), focus, cx)
+            .style(ui::KeyBindingStyle::Label)
+            .size(sized(11.))
+            .color(Color::Muted),
+    )
 }
 
 /// The one check that marks every chosen thing: model, Effort level and flyout choice.
@@ -174,7 +177,6 @@ impl ModelPicker {
             .then(|| self.render_rail_terminal(cx));
         let colors = cx.theme().colors();
         let fav_count = self.favorites.len();
-        let is_mac = cx.platform_info().is_mac();
         let fav_active = !self.search_active(cx) && self.active_tab == PickerTab::Favorites;
 
         let favorites_tab =
@@ -218,11 +220,11 @@ impl ModelPicker {
                         Color::Muted
                     }),
                 )
-                .tooltip(Tooltip::text(format!(
-                    "Favorites ({}–{})",
-                    shortcut_text("1", is_mac),
-                    shortcut_text("9", is_mac)
-                )))
+                .tooltip(Tooltip::for_action_title_in(
+                    "Favorites",
+                    &PickFavorite(0),
+                    &self.search.focus_handle(cx),
+                ))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.select_tab(PickerTab::Favorites, window, cx)
                 }));
@@ -498,9 +500,7 @@ impl ModelPicker {
             })
             .child(self.star_button(target_index, model.clone(), true, false, cx))
             .when(index < 9, |row| {
-                row.child(key_hint(
-                    shortcut_text(&(index + 1).to_string(), cx.platform_info().is_mac()).into(),
-                ))
+                row.child(favorite_key(index, &self.search.focus_handle(cx), cx))
             })
             .tooltip(Tooltip::text(format!(
                 "{} · {}",

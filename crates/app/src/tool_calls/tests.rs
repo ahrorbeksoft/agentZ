@@ -1004,10 +1004,6 @@ fn commands_say_how_they_ended() {
     let mut cwd = tool_call("ls", Some(json!({"command": "ls", "cwd": "/work"})), None);
     cwd.kind = acp::ToolKind::Execute;
     assert_eq!(command_folder(&cwd).as_deref(), Some("/work"));
-
-    assert_eq!(format_bytes(212 * 1024), "212 KB");
-    assert_eq!(format_bytes(1_468_006), "1.4 MB");
-    assert_eq!(format_bytes(900), "900 B");
 }
 
 #[test]

@@ -3,7 +3,7 @@
 //! plans the agent proposes, the plan section's steps and each tool call's line. Matches are
 //! painted in the theme's search colors, as Zed's are.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
@@ -91,6 +91,12 @@ pub(crate) struct ThreadFind {
     pub scroll_to_line: Rc<Cell<Option<Pixels>>>,
     /// The plan section's step to scroll to once it's laid out.
     pub scroll_to_plan_item: Cell<Option<usize>>,
+    /// Whether it was opened at the conversation's end, which stays in view as the bar takes
+    /// its room: the list follows the end until the bar has been drawn once.
+    pub opened_at_end: bool,
+    /// The words of ended commands' and files' lines, by their entry, with its revision: each
+    /// takes a parse of what the call was sent, and a long thread has thousands.
+    pub call_lines: RefCell<HashMap<usize, (u64, Vec<SharedString>)>>,
     pub _subscription: Subscription,
 }
 
@@ -106,9 +112,11 @@ impl ThreadFind {
             error: None,
             highlighted: Vec::new(),
             unparsed: HashSet::default(),
+            call_lines: RefCell::default(),
             rescan: None,
             scroll_to_line: Rc::default(),
             scroll_to_plan_item: Cell::new(None),
+            opened_at_end: false,
             _subscription: subscription,
         }
     }

@@ -12,16 +12,16 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, Context, DismissEvent, DragMoveEvent, Entity, Focusable as _,
-    MouseDownEvent, Pixels, Point, Render, Subscription, Window, anchored, canvas, deferred, point,
-    px,
+    AbsoluteLength, AnyElement, App, Bounds, Context, DismissEvent, DragMoveEvent, Entity,
+    Focusable as _, MouseDownEvent, Pixels, Point, Render, Subscription, Window, anchored, canvas,
+    deferred, point, px,
 };
 use ui::{ScrollAxes, prelude::*};
 
 use super::blocks::{self, BlockGroup, BlockInputs, PANEL_BLOCKS, PanelBlock, Part, Place};
 use crate::agent_view::{AgentView, with_scrollbar};
 use crate::app_settings::AppSettingsStore;
-use crate::thread_inspector::rows;
+use crate::thread_inspector::{METER_ROW_HEIGHT, rows};
 use menu::BlocksMenu;
 pub(crate) use menu::MENU_KEY_CONTEXT;
 
@@ -31,8 +31,6 @@ const GUTTER: Pixels = px(10.);
 /// The width of a block's first row's icon, with the row's padding before it and half a gap
 /// after: what drags the block from there.
 const ICON_HANDLE_WIDTH: Pixels = px(31.);
-/// The meters' rows, where a grip centers on a meter's first.
-const METER_ROW_HEIGHT: Rems = rems(1.75);
 /// Between the menu and the panel's left edge, beside which it opens.
 const MENU_GAP: Pixels = px(4.);
 /// What the blocks that take the room left keep of it in a docked panel: a heading and two rows.
@@ -224,17 +222,19 @@ impl AgentView {
             id,
             label: block.label,
         };
+        // The block's first row's, where the grip centers.
+        let grip_height: AbsoluteLength = if block.is_meter {
+            METER_ROW_HEIGHT.into()
+        } else {
+            rows::ROW_HEIGHT.into()
+        };
         let grip = div()
             .id(("panel-block-grip", id_index(id)))
             .debug_selector(move || format!("panel-block-grip-{id}"))
             .absolute()
             .top_0()
             .left(-GUTTER)
-            .h(if block.is_meter {
-                METER_ROW_HEIGHT
-            } else {
-                rows::ROW_HEIGHT
-            })
+            .h(grip_height)
             .w(GUTTER)
             .flex()
             .items_center()
@@ -254,9 +254,9 @@ impl AgentView {
                     .color(Color::Custom(cx.theme().colors().text_muted.opacity(0.7))),
             )
             .on_drag(dragged.clone(), drag_view);
-        // The icon a block's first row leads with drags it too. It takes the press, so letting
-        // go where it started doesn't click the row (and open the editor), but not the
-        // pointer, so the row still lights under it.
+        // The icon a block's first row leads with drags it too. It takes neither the pointer nor
+        // the press, so the row still lights and clicks under it; once a drag starts GPUI drops
+        // the row's press, so letting go where it started doesn't click it.
         let icon_handle = block.leads_with_icon.then(|| {
             div()
                 .id(("panel-block-icon-handle", id_index(id)))
@@ -267,7 +267,6 @@ impl AgentView {
                 .h(rows::ROW_HEIGHT)
                 .w(ICON_HANDLE_WIDTH)
                 .cursor_grab()
-                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_drag(dragged, drag_view)
         });
         div()

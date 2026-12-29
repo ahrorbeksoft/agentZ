@@ -79,6 +79,12 @@ fn questions_ask_one_at_a_time(cx: &mut TestAppContext) {
         cx.debug_bounds("tool-call-row-1").is_none(),
         "the card is the questions' one title"
     );
+    for live in ["work-live-1", "thinking-live"] {
+        assert!(
+            cx.debug_bounds(live).is_none(),
+            "{live}: the agent waits for the user"
+        );
+    }
     assert!(cx.debug_bounds("elicitation-step-1").is_some());
     assert!(cx.debug_bounds("elicitation-back-1").is_none());
     assert!(
@@ -154,6 +160,36 @@ fn elicitation_answers(client: &Entity<ServerClient>, cx: &mut VisualTestContext
         .iter()
         .filter(|request| matches!(request, Request::RespondToElicitation { .. }))
         .count()
+}
+
+/// While a form waits, the running turn doesn't say the agent is thinking: it waits for the
+/// user. Answered, it thinks again.
+#[gpui::test]
+fn a_waiting_form_stands_for_the_thinking_row(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    show_elicitation(
+        &thread,
+        serde_json::json!({
+            "mode": "form",
+            "sessionId": "session",
+            "message": "Details for the issue",
+            "requestedSchema": {
+                "type": "object",
+                "properties": {"title": {"type": "string", "title": "Title"}},
+            },
+        }),
+        cx,
+    );
+    thread.update(cx, |thread, cx| thread.set_working_for_test(true, cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("elicitation-card-1").is_some());
+    assert!(cx.debug_bounds("thinking-live").is_none());
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(|state| state.elicitations.clear(), cx)
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("thinking-live").is_some());
 }
 
 /// A required field's label ends in a red *, Submit does nothing until each is filled,

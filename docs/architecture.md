@@ -959,7 +959,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   desktop chrome (`desktop_chrome_for_test` in tests), including the older narrow settings.
 - **One icon for each thing** (`design/consistency`, topic 6), at whatever size a place draws
   it, and one thing for each icon: two round bubbles are a chat (`IconName::Chat`), one bubble
-  a thread (`Thread`), the robot a subthread (`Bot`), the bare ± the changes (`Diff`), the
+  a thread (`Thread`), the robot a subthread (`Bot`), the sparkle an agent without a logo
+  (`Sparkle`), the bare ± the changes (`Diff`), the
   globe a web page or a local server (`ToolWeb`), the outlined prompt a terminal (`Terminal`,
   whose drawing here isn't Zed's solid one), two folders a pasture and the forked arrows a
   worktree (`project_info::workspace_icon`; in a menu before the words, with a check at the end
@@ -2369,7 +2370,8 @@ touch device), the shell shows its own chrome and the thread view its compact la
   the width with 14 px margins, messages at 15/22 px, work rows 36 px with the chevron always
   out. The composer rests as a 40 px pill and grows into a card whose pickers are bottom
   sheets (a dimmed scrim, grabber, title and Done); the thread's ⋯ sheet carries pin, rename,
-  regenerate title, review changes, archive and delete. On touch, replies get a footer of
+  regenerate title, review changes (not a chat's, which has no folder), reload agent, a fork's
+  merge back, archive and delete, and Thread settings a Devin pairing's sidekick. On touch, replies get a footer of
   44 px copy/more buttons and a long press on a bubble or reply opens the message's sheet
   (copy, edit, resend, fork) instead of the hover bar, and code blocks always show their Copy;
   a tap on a tool row still toggles it.
@@ -2742,7 +2744,9 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   Changes file header's View File open the file as a tab too, and a phone opens them with the
   system. ⌘⇧E (`agentz::BrowseFiles`, `Shell::browse_files`, `AgentView::browse_files`) shows
   the open thread's Files with its field focused, bringing the panel out and the thread out from
-  under what covers it.
+  under what covers it. The field starts empty, or with what's typed selected while the files are
+  in sight; floating over the conversation, the panel closes once a file is picked, and Escape
+  clears the search before it closes it.
 - **An opened file's page** (`file_viewer/text.rs`, `lines.rs`, `colors.rs`; `code_highlight`;
   `checkpoints/file_changes.rs`): the text is held whole with each line's place, and wrapped
   into rows for the panel's width as it's laid out (`gpui::container_query`), so nothing jumps
@@ -2843,7 +2847,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   one, as t3code's newest minimap groups its marks (`strip_count`, `strip_of`); the pointer
   still picks single turns. Under the mouse, the strips widen
   around the turn there and a card previews it (the message and the agent's last reply in it);
-  a click goes to it, as do Previous turn and Next turn above and below, seen only under the
+  a click goes to it, as do Previous Turn and Next Turn above and below, seen only under the
   mouse. A gutter narrower than 48 pixels shows the rail only under the mouse, one too narrow
   for the buttons leaves them out, and one with no room hides it. The rail is drawn again once
   the rows laid out after a jump put other turns in view.
@@ -2858,8 +2862,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   `design/thread-search/`): ⌘F (Ctrl-F on Linux; a focused terminal keeps its own) opens a
   strip under the header: "Search this thread…" with Zed's Match Case Sensitivity, Match Whole
   Words and Use Regular Expressions in the box (⌥⌘C, ⌥⌘W, ⌥⌘X; Alt-C, Alt-W, Alt-R on Linux),
-  then ‹ ›, the count and ×, and an invalid expression's error under them. Pressed again, it
-  selects the query. It searches what shows: the user's messages (not a task's notices, nor
+  then ‹ ›, the count and × (`find_bar.rs`, which an opened file's and a terminal's bars end
+  in too), and an invalid expression's error under them. Pressed again, it selects the query. It searches what shows: the user's messages (not a task's notices, nor
   an image's link), the agent's messages and the plans it proposes, without what Markdown
   doesn't draw (`Markdown::non_rendered_source_ranges`, so not a link's address; a message
   still parsing is searched again once parsed), each tool call's line as drawn
@@ -2867,9 +2871,10 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   theme's search colors, the current one in its active color (Markdown's search highlights,
   `StyledText` in lines and steps). Enter and ⇧Enter, or ⌘G and ⌘⇧G (F3 and Shift-F3) from
   anywhere in the thread, go between them, wrapping. Going to one opens what holds it (the
-  turn's work group, a proposed plan's card, the plan section) and scrolls it 96 px below the
-  top (`MATCH_TOP_OFFSET`; a line asks the list itself once it's laid out). While find is
-  open the conversation doesn't follow the end, and the thread is searched again at most every
+  turn's work group, a folded message, which scrolls to it in its own box, a proposed plan's
+  card, the plan section) and scrolls it 96 px below the top (`MATCH_TOP_OFFSET`; a line asks the list itself once it's laid out). While find is
+  open the conversation doesn't follow the end (opened there, it stays there as the bar takes
+  its room, `ThreadFind::opened_at_end`), and the thread is searched again at most every
   150 ms as it changes, keeping the current match. Esc, in the bar or in the composer (before
   it would stop the turn), closes it and puts the cursor in the composer; the conversation
   follows the end again once scrolled there. Find belongs to the view, so opening another
@@ -2900,7 +2905,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   underneath it. While its session loads the replayed messages, tool calls and plan are dropped. The session opens
   with plain requests, as Zed's (`agent_thread::open_session`): `session/load` when the agent
   advertises `loadSession`, else `session/resume` with no replay
-  (`SessionRestore::ResumedWithoutHistory`), and `session/new` when neither works, or
+  (`SessionRestore::ResumedWithoutHistory`, whose banner shows only where agentZ kept none of
+  the conversation), and `session/new` when neither works, or
   `session/fork`. What the agent sends the session goes through the connection's handlers, in
   one order with the wire's markers.
   Reload Agent keeps the conversation too. Deleting the thread deletes its transcript. A save reads
@@ -2963,7 +2969,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
 - **Session notices and compaction** (`AgentThread::{apply_compaction_update,
   append_compaction_summary, cancel_compactions, dismiss_notice}`, `ThreadState::notices`,
   `Entry::Compaction`, `Request::DismissNotice`, `agent_view/notices.rs`'s
-  `render_session_notices`, `agent_view/messages.rs`'s `render_compaction` and
+  `render_session_notices`, `agent_view/compactions.rs` and
   `agent_view/thread_panel/context.rs`; Zed's `SessionNotice` and context compaction
   entry, [#65414](https://github.com/zed-industries/zed/pull/65414); design round
   `design/session-notices/`): agentZ tells agents it takes ACP's notices and compaction
@@ -2972,9 +2978,9 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   agentZ doesn't know has Info's icon. × ("Dismiss Notice") removes it on the server and tells the agent
   nothing; notices aren't saved, and a thread in the background keeps its notices until it's
   opened, with nothing on its card. A compaction is an entry where its first update came,
-  patched by later ones and its summary's pieces: a divider around a small button, "Compacting
-  Context…" with a spinner (the "Working for…" row hides meanwhile), then "Context Compacted",
-  "Compaction Failed" or "Compaction Canceled" (a stopped turn cancels it). One the agent
+  patched by later ones and its summary's pieces: a line between messages (below), "Compacting
+  context…" with a spinner (the "Working for…" row hides meanwhile), then "Context compacted",
+  "Compaction failed" with the red × or "Compaction canceled" (a stopped turn cancels it). One the agent
   starts by itself while idle, as Claude Agent does an hour after its last request before its
   prompt cache expires (`/compact`, "[idle-compaction] firing" in its log), is quiet, as t3code
   keeps its own (`isSilentRunForShell`): until its work of its own shows more than a
@@ -2982,13 +2988,26 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   (no `WorkingChanged`), so its card stays as it was and nothing says it finished, and the
   compaction joins the turn before it. It reads "Compacting before the cache expires…", then
   "Auto-compacted before cache expiry" (`Compaction::idle`). One that fails is a turn. With a summary or an
-  error, the button opens it in place in a bordered box, the summary rendered like a tool's
-  output and the error in red, with a bar at its foot that closes it; opening it stops the
+  error, a click on the line opens it under the line in a bordered card, the error in red; one
+  taller than the view ends in Show Less, so it closes from its end too. Opening it stops the
   conversation following the end. When the agent has a `compact` command, a click on the
   panel's context bar opens a menu with Compact Context, which
   sends `/compact` (a click alone compacted too easily by accident); otherwise it only has
   its tooltip. `agentz_thread_read` reports compactions with the
   activity.
+- **The lines between messages** (`agent_view/divider_line.rs`; `design/december-29`, topic
+  12.3): what changed between two messages is words between two 1 px lines, one look for all of
+  them: an edit, a handoff, another model, a fork merged back, an agent's update, a plan's mode
+  change and a compaction. 12 px muted words like a sentence, a 12 px icon before them, › or ⌄
+  last where it opens, by a click anywhere on the line or by the keyboard. Those that go to
+  another thread (forks, "Subthread of") are pills on the same line.
+- **Formulas** (`crates/markdown/src/formulas.rs`, `MarkdownOptions::formulas`;
+  `design/december-29`, topic 12.2): in what an agent writes (replies, thoughts, plans and
+  compaction summaries), `$…$` and `\(…\)` draw as inline code, and `$$…$$` or `\[…\]` with
+  their lines to themselves as a code block, exactly as typed, without the signs. Which `$` are a
+  formula's is decided before the Markdown is parsed, as pulldown-cmark's own rule takes prices
+  and shell names for one: the parser reads a copy, byte for byte as long, that holds only the
+  paired signs, and every range is read from the real text.
 - **Requests in Bypass permissions** (`AgentThread::{set_approves_in_bypass,
   approval_without_asking,is_bypassing}` in `agent_thread/src/{permissions,modes}.rs`,
   `claude_steering/permissions.rs`; t3code's `ClaudeAdapter.ts`): Claude Code allows by itself
@@ -3086,7 +3105,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   Chats, Context window, Usage limits and Machine load, each with its
   id (kept in the settings, never renamed), its name and icon (in the menu), its group, whether it
   takes the room left, whether it's a meter (28 px rows, starting in Bottom), whether its first
-  row leads with an icon, whether it shows by default, and the `AgentView` method that draws it (a
+  row leads with an icon, and the `AgentView` method that draws it (a
   new block is one line there). The panel has three parts, drawn top to bottom
   (`design/thread-panel-3`, topics 3 A and 4 B): Top; Lineage and Chats, which always take the
   room left between Top and Bottom and scroll there with a scrollbar (`thread-panel-lineage`), and
@@ -3102,7 +3121,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   Terminals scroll past 190 px. Each section has a 10 px gutter at its left (t3code's `px-2`),
   where each block has a grip clear of its rows, clear until the block is hovered (t3code's
   `opacity-0`), that drags it, as does the icon its first row leads with (the user's ask of
-  December 9, 2026: it takes the press, so letting go where it started doesn't click the row)
+  December 9, 2026: it leaves the row its hover and its click, and a drag let go where it started doesn't click it)
   (`DraggedBlock`, drawn under the pointer as a raised row with its name); an accent line
   marks where it lands, and the drop saves it
   (`blocks::drop_place`, `blocks::drop_block`). Within a part it lands below a block when it moves
@@ -3231,7 +3250,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   (`ThreadDetailsMachineLoad.tsx`; `agent_view/thread_panel/machine_load.rs`,
   `AgentView::render_machine_load_block`; `design/december-26`, topics 9 C and 10 A): CPU "36%",
   Memory "72%" and Disk "54%" for the thread's machine, as high as the other meters, muted labels
-  at their label width (`METER_LABEL_WIDTH`, 3.5 rem), muted bars on the usage's 3 px track
+  at their label width (`METER_LABEL_WIDTH`, 4.25 rem, which "Weekly limit" fits), muted bars on the usage's 3 px track
   (`rows::BAR_HEIGHT`, `rows::bar_track`), values in the rows' text color
   (`thread_inspector/rows.rs`, as its hover fill) at least as wide as the usage's
   (`USAGE_VALUE_WIDTH`), so the bars start and end with its. With swap in use Memory reads
@@ -3243,8 +3262,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   `METER_ERROR`), the row's number being that same average; Memory's, its swap with it, while the
   system says memory is short; and the disk's with little room left. The foot's rows are
   sized in rems (`METER_ROW_HEIGHT`, 1.75 rem), each value fits its text, never cut, and
-  the bars take what's left. The amounts are in the tooltips (bytes as t3code's `formatBytes`,
-  `machine_load/storage.rs`): the CPU count; the memory used and available and the swap used, under
+  the bars take what's left. The amounts are in the tooltips (sizes as everywhere in the app,
+  `sizes::format_size`: "3.1 GB", "25 GB"): the CPU count; the memory used and available and the swap used, under
   a line that agents wait for memory while it's short; and the disk's free space with its warning
   and, with several disks or one that isn't the gauge's, each disk (`summarizeHostStorage`). The
   machine's server samples it (`agentz_server/src/machine_load.rs`, t3code's `HostResources.ts`)
@@ -3296,7 +3315,9 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   no model; no tooltip, and the
   chip's own rounded box takes the hover, as the button's smaller rounding showed behind its
   corners), a quiet violet-tinted
-  `Plan ×` pill only while in Plan mode (1-click exit back to the last non-Plan mode; in
+  `Plan ×` pill only while in Plan mode (1-click exit back to the mode before it, which the
+  server keeps too, `Thread::mode_before_plan`, else the account's default, else one that asks,
+  never one that approves everything; in
   everyday default modes Mode stays inside the picker), and any other non-mode session
   settings. The footer's right holds the 30 px circular mic (`render_dictation_control` in
   `agent_view/dictation.rs`; `design/december-26`, topic 15 B: an outline as round as Send, a
@@ -3317,10 +3338,11 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   editor-colored thread (topic 2). The editor rests two lines tall (`TextInput::min_lines`,
   t3code's `min-h-[2lh]`), and says "Message the agent…" in every state of a thread, as
   t3code's one placeholder (a login it needs is asked for over the composer), or "Message
-  the subthread…" in one (topic 9 A). Every control in the footer (who answers and the
-  agent's other choices) has t3code's one neutral `ComposerControl` style
-  (`ComposerControl.tsx`): no lines between them, muted icons, and a muted label that
-  brightens to the text under the pointer (`composer::control_label`). The chip's model,
+  the subthread…" in one (topic 9 A). The footer's controls have t3code's one neutral
+  `ComposerControl` style (`ComposerControl.tsx`): no lines between them, muted icons, and
+  a muted label that brightens to the text under the pointer (`composer::control_label`).
+  Who answers differs in one thing (the user's pick of December 29, 2026): the model's name is in the
+  full text color, for every model, and only its settings are muted. The chip's model,
   effort and settings are one label truncating from its end (`ButtonLike::flex_shrink`
   through `PopoverMenu::shrinkable_trigger`), so a narrow composer shortens the effort
   before the model, and a panel tab's footer stays one line while the buttons
@@ -3399,7 +3421,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   (`Request::SwitchAgent`) or makes a draft again with it, which opens the picker again on the
   new draft from its first frame (`NewThreadScreen::open_model_menu`, with where the chip was:
   `ui::PopoverMenuHandle::show_on_first_layout` opens it as the new chip is laid out, where
-  opening it after drawing left one frame without it). Opening another agent's tab changes nothing: only a model clicked there switches the composer, and its default model shows no ✓ or highlight (the picker opens on the composer's own tab, its model highlighted). Its settings column shows dimmed there, the composer's own tile carries an accent ring (a dot there means a thread is working) (Escape closes the picker from any tab). It reads what it
+  opening it after drawing left one frame without it). Opening another agent's tab changes nothing: only a model clicked there switches the composer, and its default model shows no ✓ or highlight (the picker opens on the composer's own tab, its model highlighted). Its settings column says "For new threads" there, as what's set in it is what that agent's new threads start with, the composer's own tile carries an accent ring (a dot there means a thread is working) (Escape closes the picker from any tab). It reads what it
   offers again (`model_picker/reads.rs`): the server starts it once on that account when it's
   known logged in, or when login is unknown and no models are known yet, with no prompt
   (`Request::OpenLoginSession`, as Settings' agent page does), learns its options and stops it;
@@ -3517,7 +3539,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   `server/prompt_requests.rs`; Zed's mentions
   with t3code's menu, picked in `design/composer/`): @ lists matches at once, under Files and
   Threads: the thread folder's files and folders (`Request::ListFiles`, gitignored ones left
-  out, fuzzy-matched in the app) and the project's other threads. This menu and the slash
+  out, fuzzy-matched in the app, listed again at a new @ once the last listing is 10 seconds
+  old) and the project's other threads. This menu and the slash
   menu are drawn over everything around the composer (deferred, taking the mouse), no wider
   than the composer and at most about Zed's dozen rows tall, scrolling to the selected row
   (`MenuScroll`). A pick becomes a chip, an
@@ -3530,7 +3553,9 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   cursor, as picking it from the @ menu does (Where a held thread can go). Its own thread is
   offered nothing there, and does nothing. Pasting an image, or pasting or
   dropping an image file (one copied in Finder too), makes an Image chip, for agents that take
-  images (ACP's prompt capabilities): the image goes to the thread's server at once
+  images (ACP's prompt capabilities) or are still starting (`AgentView::may_take_images`); for
+  one that takes none, a pasted image goes to its machine as a file, `pasted-image.png`. A file
+  is read off the main thread, and its size checked first. The image goes to the thread's server at once
   (`Request::AddAttachment`, up to 32 MB), and a message waits for its chips' uploads
   (`AgentView::send_after_uploads`); one that fails drops its chip and says why above the
   composer. Other copied files become mentions. Pasted text of 32 KiB or more (t3code's
@@ -3559,14 +3584,16 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   starting its agent and waiting up to 30 seconds for it to load. As Zed sends them, a file is embedded for agents
   that take embedded context and a link otherwise, a folder is a link, a thread is embedded or
   plain text, and an image (`PromptPart::Image`, by its attachment id, read from the thread's
-  store) goes only to agents that take images. The user's message shows each mention as Zed
+  store) goes as one to agents that take images, and to others as a link to its file. The user's message shows each mention as Zed
   writes one, `[@name](uri)`, also when an agent replays it; an image is
   `[@Image](agentz://attachment/<id>)`, and images an agent shows or replays are kept too. A
   sent message draws that link as the composer's chip (see Images).
 - **Timeline** (`agent_view/timeline.rs`, `agent_view/work_groups.rs`, `agent_view/work_group_steps.rs`, `agent_view/tool_call.rs`; t3code's `MessagesTimeline`, picked in `design/thread/`): a
   tool call is one compact row: its kind's icon, then "Ran"/"Running" and the command in the
-  code font, "Edited" and the path (or "Edited N files") with +added −removed, or the agent's
-  title with the thread folder stripped, always on one line (`one_line`: newlines and runs of
+  code font, "Edited" ("Created" for a file with no text before) and the path (or "Edited N
+  files") with +added −removed, a zero left out, or the agent's
+  title with the thread folder stripped, its own paths in the code font (`title_parts`) and a
+  "Delete …" or "Move …" that's done in the past tense (`past_title`), always on one line (`one_line`: newlines and runs of
   spaces become one space, as t3code's truncated rows show a multi-line command, and a
   command's `\`-newline continuations too); its words shimmer while it runs, and Pending
   Approval's icon stands at its end while it waits for the user's choice; "Failed" when it fails
@@ -3637,7 +3664,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   such message or the turn's end, `TurnTime::ended_at`; "Continued" without times), which
   opens on its own (t3code's `steerSegments`). A turn the
   agent refused (ACP's stop reason `refusal`) or stopped at its output limit (`max_tokens`)
-  ends with a row of its own after its reply (`Row::TurnEnd`, `agent_view/turn_marks.rs`;
+  ends with a row of its own after its reply, over the reply's footer as a failure's box is
+  (`Row::TurnEnd`, `agent_view/turn_marks.rs`;
   `design/planned-ui` topic 11 B): a red cross and "Claude Agent refused to respond", Zed's
   description on hover ("… refused to respond to this prompt. This can happen when …"), or a
   warning and "Stopped at the output limit". It's the turn's record (`TurnOutcome::Refused`,
@@ -3646,7 +3674,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   turns, below); a handoff marks such a reply `status="refused"` or `"truncated"`. Thoughts
   show only with Settings › Threads' "Show thinking" (off by default; off, the timeline treats
   them as the plan's marker, drawing no row). A thought is then a row as a tool call's: the
-  brain and "Thought" ("Thinking" while it thinks), opening to the whole thought. Tool calls get t3code's
+  brain and "Thought" ("Thinking" while it thinks), opening to the whole thought by its height,
+  as a tool call does. Tool calls get t3code's
   icons by what they did (`tool_call_icon`: an eye for reads, a pen for edits, a terminal,
   a magnifier, a globe, a wrench for others), the time they started on hover and a red ✕ when
   they failed. Over a message whose turn went on with another modelOver a message whose turn went on with another model
@@ -3660,7 +3689,11 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   `title_bar_background` (the user's ask of December 10, 2026), and its tool cards as Zed's: the border, the
   editor color inside, headers unfilled (topic 6). The
   user's message is a bubble on the right with its time ("09:07", "Sat
-  23:30"), Edit from Here (below) and Copy on hover. On a dark theme the bubble is the sidebar's selected row
+  23:30"), Edit from Here (below) and Copy on hover. One of the user's own taller than 16 lines shows its
+  first 12, fading out, with Show Full Message and Show Less under them
+  (`agent_view/long_messages.rs`; `design/december-29`, topic 12.1): its text is laid out by
+  itself first, at the width it's about to get, so its row has its final height the first time
+  the list measures it. Find and Go To open the one their match is in. On a dark theme the bubble is the sidebar's selected row
   (`ghost_element_selected`) made solid over the thread (`user_message_background`), as t3code's
   sent messages since #25323.
   On a light theme, which #25323 left alone, it's `element_background` (`design/theme-colors`
@@ -3677,8 +3710,11 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   in its turn, after that work at the turn's end, as Zed places a turn's controls after its
   last entry (`timeline::Row::ReplyFooter`): Copy, Fork from This Response
   (below), Reply to This Response (`reply_to`: the reply goes with the next message as a chip
-  naming its first words), Start a Subchat, and Read Aloud (`read_aloud`: the system's voice,
-  `say` on macOS and `spd-say` on Linux, until it ends or is clicked again), then the time the
+  naming its first words), Start a Subchat, and Read Aloud (`agent_view/read_aloud.rs`: the
+  system's voice, one at a time in the app: `say` on macOS, `spd-say` on Linux, where stopping
+  takes an `spd-say --stop` as the daemon speaks on without its client, and .NET's speech
+  through PowerShell on Windows; until it ends, is clicked again or its thread is left, and one
+  that fails says why over the composer), then the time the
   turn ended (hovering the timestamp shows the turn's model and effort in a tooltip; neither
   running turn headers nor reply footers print the model inline, `design/model-picker-2` topic 6 A). Both times come from the server (`ThreadState::sent_times` by entry, `finished_turns`
   by each turn's entries, with who answered it), so they survive reopening the thread;
@@ -3778,7 +3814,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   "…" row for those left out between two. Diffs have the new file's line
   numbers in a gutter when the agent says where each hunk starts (`FileDiff::start_line`, from
   its locations). A command opens to `$ command` (a script numbered in a gutter), its output
-  without the agent's fences and "Exit code" lines, what later calls read from it or typed
+  without the agent's fences and "Exit code" lines and as a terminal would leave it on the screen
+  (`tool_calls/terminal_text.rs`: progress lines as last drawn, no color codes), what later calls read from it or typed
   into it, any images, and a foot with the exit code when it failed and Stop while it runs
   in agentZ's terminal (`agent_view/tool_call_block.rs`, `design/tool-calls-4` command-output
   B); its block is edged in red when it failed. A plan to approve (a `switch_mode` call with text) shows open, as
@@ -3786,7 +3823,9 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   plan", and the change of mode it made (`ToolCall::mode_switch`, noted by
   `AgentThread::note_mode_switch`) is a line under it, "Plan → Default". A call the turn's
   stop cut off is "Stopped" (`ToolCall::stopped`, set for every call still running when a
-  turn is stopped, as Zed cancels them). An image a tool gave back has its name, size in
+  turn is stopped, as Zed cancels them). One its agent never said it started, shown only to ask
+  permission, ends with its turn (`AgentThread::end_pending_tool_calls`): done, or failed once
+  denied. An image a tool gave back has its name, size in
   pixels and on disk dim under it ("cart.png · 1280 × 800 · 212 KB", `ToolCall::image_sizes`,
   read from the image's header when it's kept). While it loads it holds the room it will take,
   that size fitted as it draws (or a 16:9 slot when it isn't known), and one that can't load
@@ -3986,8 +4025,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   mentions and the conversation a continued thread brings) without showing it twice. A message
   the agent asked for a login at (Claude Agent asks at the prompt), one sent while it needs a
   login, and one waiting for a session that asks for one fail so
-  (`FailedMessage::NeedsLogin`), and Retry works once the agent is ready, after the login;
-  logging in doesn't send it by itself. A turn that ends with an error
+  (`FailedMessage::NeedsLogin`). While the login is needed the mark has Log In, which opens its
+  dialog, in Retry's place, and the message goes by itself once the agent takes messages again. A turn that ends with an error
   (`FailedMessage::TurnFailed`) has the mark too if the message got no reply at all; one that
   got any has its Retry in the box ending it instead (Failed turns). Claude Agent and Codex
   retry a lost connection themselves, and the prompt fails once they
@@ -4018,12 +4057,15 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   `ExpandableText`; design round `design/next-ideas/`, 11 A): the thread's error (the agent
   couldn't start, a switch or attachment didn't work; a failed turn has its box, Failed turns) is the
   notice next to the message (Notices over the composer), red-tinted, with Copy, which copies
-  the whole text, and Dismiss, which hides it for this view until the error changes. An error carrying a JSON payload with `error.message`
+  the whole text, and Dismiss, which clears it, so the error behind it shows and the same one shows again
+  if it happens again; why the agent couldn't start is hidden until it's tried again. An error carrying a JSON payload with `error.message`
   (Anthropic's, OpenAI's, Google's APIs) shows that message with its HTTP status, from the
   payload's `code` or the words before it: "Overloaded · 529" for "API Error: 529 {…}" and its
-  stack trace (t3code's `getThreadErrorBannerMessage`). Text shown as its message, with line
-  breaks, or longer than 180 characters is cut at three lines with an ellipsis, with "Show
-  full error" under it, which opens the whole text (scrolling past 8 rem in the callout, as
+  stack trace (t3code's `getThreadErrorBannerMessage`). An ACP error's data, which
+  `agent_thread` puts after its words ("Quota exceeded ({…})"), is left out, or shown in their
+  place when it has a `message` or `details`. Text shown as its message, or that takes more
+  than three lines (its own, or by 60 characters each), is cut at three with an ellipsis, with
+  "Show Full Error" under it, which opens the whole text (scrolling past 8 rem in the callout, as
   before) and becomes "Show Less" (`AgentView::expanded_error`, by the error's text, so a new
   error comes in cut).
 - **Work after a turn** (`AgentThread::{agent_state_reported, start_own_work, end_own_work}`):
@@ -4251,7 +4293,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   ⌘⇧O (⌘O is Add Project; also File ▸ Open in Editor, the shortcut sheet and the command
   palette). "Open in <editor>" with the last used editor's icon opens the thread's folder there
   with one click; its key and a chevron follow, which lists, in groups, that editor with the
-  key, the others, then Show in Finder ("Show in Files" on Linux) and Copy Path. With none
+  key, the others, then Show in Finder ("Show in File Manager" on Linux) and Copy Path. With none
   found the row is "Open In…", which opens the menu as its chevron does: "No editor found"
   (disabled) over Show in Finder and Copy Path. A chat has none (its folder is never shown). The server on a machine finds the editors
   installed on it (`Request::ListEditors`: `EDITORS` is t3code's table, Cursor, VS Code and its
@@ -4371,7 +4413,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   and where Fork is (not in a subthread), and in a `/btw` subchat too, whose fork is a thread
   of its own. An agent's own `/fork` wins, as with `/btw` (t3code hides the agent's instead).
   t3code's pill dividers link the two where they part: Forked from conversation in the fork,
-  Conversation fork in the source (one for each fork from there), each opening the other.
+  Conversation fork in the source (one for each fork from there), each opening the other, under
+  the footer of the reply that was forked.
   The fork's header pill (above) has Merge Back, between the fork's turns: what happened in
   the fork since it was forked (`HandoffSource::Merge`, which tells the agent the fork's file
   changes are in the folder already) waits in the source for its next message, in place of
@@ -4391,7 +4434,10 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   the composer, its mentions as chips (`message_prompt`), under a chip, "Editing your message
   from 09:45 · replaces 2 messages" with ×; everything from the message on is covered with the
   thread's color at 80%, as Zed covers what its edit replaces, and a click there, ×, or Esc
-  cancels, giving the composer back what was typed before. When turns changed files since the
+  cancels, giving the composer back what was typed before, as sending the edit does; that stays
+  the thread's unsent text meanwhile, and nothing is typed while the edit is on its way. It
+  can't begin while the composer has an attachment on its way, and a rewrite whose message goes
+  from the thread stays if nothing was typed before. When turns changed files since the
   message, an unticked box under the chip, "Put back the 3 files changed since", whose count
   lists them, puts them back before sending. When the live session advertised an ACP rewind
   cursor right before the message (`agent_thread/src/cursors.rs`, Zed's 7de85334; on ACP v2
@@ -4429,8 +4475,10 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   (`HandoffSource::Subchat`). In the app, `/btw <question>` in a thread's composer (t3code's
   `/side` and `/btw`; listed in its slash menu with agentZ's `/fork`, `/secret` and
   `/terminal`, unless the agent has its own `/btw`) starts one with the question sent, which opens
-  full screen as a subthread does (`AgentView::btw_question`, `ThreadInspector::new_subchat`;
-  `design/thread-panel-2`, topics 5 and 6).
+  where a subthread does (`AgentView::btw_question`, `AgentView::new_subchat`, also in
+  a tab of the tabbed panel;
+  `design/thread-panel-2`, topics 5 and 6); if it can't be started, the question comes back
+  before what's been typed since.
 - **Model switches** (`agentz_protocol::thread::model_switch`, `ThreadView::model_switch`,
   t3code's `modelSwitchSince`; `design/composer-subthreads`, topic 5 A): every turn records
   the model and effort it started on (`TurnTime::started_on`) and the user's changes while it
@@ -4481,9 +4529,10 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   conversation, the stopped turn included (`design/agent-switching/`, 9 B). "Continue at
   16:10" waits for the reset (below), and once the thread waits, the body says
   so and Don't Continue cancels it. Usage ↗ opens the agent's usage page. Closed, it stays
-  closed until the next turn, and the box says it instead. For an account with pools, the title names the pool ("… limit
+  closed until the next turn, after a restart of the app too (`PanelLayouts::closed_limit_notice`),
+  and the box says it instead. For an account with pools, the title names the pool ("… limit
   on standard models"). An account with limit resets gets Use Reset, which asks
-  as the card's does, then sends the last message again too.
+  as the card's does, then sends the last message again too, as Retry does.
 - **Continue at reset** (`server/limit_waits.rs`, `Thread::continues_at`,
   `Request::ContinueAtReset`, `AtLimit`, `SettingsPage::render_at_limit`; t3code's "Resume
   at reset", accounts topic 11): each account's card has "When a limit is reached", Stop (the
@@ -4555,9 +4604,17 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   else replaces the draft with a new one, and the old one leaves the store at once
   (`ProjectStore::delete_thread`), so its row doesn't flash in the thread list until the
   server answers. The composer goes with it (`AgentView::carried_draft`, a `ComposerDraft`
-  in `AgentViewEvent::Replaced`): its images are copied to the new thread first, as the old
-  one's are deleted with it (`AgentView::copy_composer_images`), with the marks not yet drawn
-  on them, and its mentions stay chips, a file's or thread's as its text on another machine.
+  in `AgentViewEvent::Replaced`; `agent_view/remaking.rs`): a dictation into it goes on in the new
+  thread's (`CarriedDictation`), and it waits for the attachments still on their way here, then its images and the files sent for it (a large paste;
+  `Request::ReadUploadedFile`) are copied to the new thread, as the old one's are deleted with
+  it, with the marks not yet drawn on the images. Its other mentions stay chips, a file's or
+  thread's as its text on another machine. Send pressed meanwhile sends from the new thread.
+  Whatever fails leaves the draft as it was, saying why, and to another machine it goes only once
+  its text is saved there (`delete_once_saved`). The new thread shows where the old one
+  was (`Shell::replace_draft`): hidden if the user went to another thread meanwhile, who isn't
+  brought back. A new worktree or pasture stays planned in another project or on another
+  machine, and is fitted to that repository once it's read (`fit_carried_plan`). A terminal
+  has no composer, so a draft with something typed stays, as a draft row, beside it.
   The agent picker's chip has the agent's icon on the draft's account's color, and an agent
   with more than one account has them in its submenu, as a sent thread's (Switching agents),
   with what's left of the window the usage setting picks (`usage_limits::shown_window`), "Logged
@@ -4572,13 +4629,19 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   list. What's typed in any thread's composer is kept on its machine (`Request::SetUnsentText`,
   half a second after typing pauses, and as the view closes) and comes back when it's opened,
   with its chips (`Thread::unsent_mentions`: files, folders, threads and uploaded images by
-  their place in the text), as t3code keeps composer drafts; a discard from elsewhere empties the composer
-  (`AgentView::follow_discarded_unsent_text`). The shell keeps the view of any thread it moves
+  their place in the text), as t3code keeps composer drafts; Discard Draft in this app empties the
+  composer at once, words not saved yet included (`ProjectStore::discard_draft`); a discard from
+  elsewhere of the text this composer saved empties it too
+  (`AgentView::follow_discarded_unsent_text`), and another's text going, as when it's sent from
+  another device, doesn't. What couldn't be saved while the
+  machine was gone is saved once it's back (`save_once_back_online`). The shell keeps the view of any thread it moves
   away from hidden, saving what's typed, and tells the server it's no longer open there (Kept
   threads; other views keep threads open; its queue stays on the server), so the server can
   stop idle agents; it deletes a draft with nothing typed once no
   client has had it open for 3 seconds (60 after it's made, or found at start, for a far
-  client to open it). Quitting counts as leaving; Settings doesn't. A draft with
+  client to open it, and 10 minutes if its client's connection ended with it open, as a sleeping
+  computer's does; quitting looks the same). Settings isn't leaving. A draft it removed with text
+  only the app has is made again there (`AgentView::rescue_draft`). A draft with
   text stays, as a draft row in the sidebar. The first message makes it a thread
   (`ThreadEvent::FirstPrompt`). A continuation is a draft too: a message queued for a login
   keeps it, and dropping the context makes it an ordinary draft.
@@ -4596,7 +4659,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   set_view_kept}`, `server/thread_watching.rs`): switching threads is instant, as in t3code.
   Leaving a thread keeps its view hidden, with its rows, parsed markdown and scroll position,
   for the 8 threads left most recently (`KEPT_THREADS`); older ones close, except
-  one with a secret typed in its card, which is nowhere else. A thread has one view, which
+  one with a secret typed in its card, or a draft its machine doesn't have yet (unsaved, or
+  with an attachment on its way), which are nowhere else. A thread has one view, which
   moves between its own place, a tab of another thread's side panel and hidden
   (`Shell::view_in_main`, `view_in_tab`, `keep_tab_views`), so what's typed in one is there in
   the next: two would each have a draft. A kept view saves
@@ -5184,7 +5248,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   field) go one at a time, with "1 of 2" and Back: a choice of one goes on to the next, several
   take Next, and the last one's button is Submit. A choice's " (Recommended)" is a tag, and
   Other is a folded "Other…" line. While the card asks them, the tool call that asks has no
-  row (`AgentView::is_asking_questions`). A page's card is titled with the agent's message on
+  row (`AgentView::is_asking_questions`), nor a live line, and while any card of the thread's own
+  waits the running turn shows no "Thinking" (`AgentView::thinks`). A page's card is titled with the agent's message on
   one line, then its host large with a lock (a warning for non-ASCII hosts), the whole
   address behind Show Address, and Copy link, Decline and "Open <host>". An opened page stays
   as "Waiting for you to finish in your browser" until the agent sends
@@ -5519,7 +5584,7 @@ Claude Code's artifacts, kept on each machine, as picked in `design/artifacts/` 
   document: Checkout benchmarks · v1". The header has a pill before the branch
   (`render_artifacts_pill`, `design/artifacts-2` topic 3): one artifact is its title and opens
   it; several are "2 artifacts", a menu of only this thread's, each with a design's state.
-  Export… saves the source where the user picks.
+  Export… saves the source where the user picks, and says over the composer when it couldn't.
 - **The Artifacts button** (`Shell::render_artifacts_button`, `artifacts_list.rs`;
   `design/artifacts-2` topics 1 and 2): after the project picker, once anything has been
   published, "Artifacts" and the count: the picked project's, chats' under Chats, or every
@@ -6239,7 +6304,7 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   runs this subagent itself, so it takes no messages. Message its parent instead.", Stop while
   it runs if its agent lets it be stopped, and Open
   Parent. A task running on another machine stays bar-less without a composer.
-  Ctrl-− (Zed's Go Back, on macOS too) runs `agent::OpenParentThread` anywhere in the subthread or
+  Zed's Go Back (Ctrl-− on macOS, Ctrl-Alt-− elsewhere, where Ctrl-− makes the text smaller) runs `agent::OpenParentThread` anywhere in the subthread or
   subchat, which the command palette lists there, and the parent's crumb shows it in its tooltip.
 - **On another machine** (`Machines::working_thread`, `Machines::root_thread`): a task
   delegated to another machine is a row like any other, with the machine after its model.
@@ -6389,8 +6454,8 @@ t3code's checkpoints (`apps/server/src/checkpointing/`).
   checkpointed in the folder its shell is in, with turns read by agent detection: the baseline
   once the agent is seen or starts working, then a turn each time working ends. The thread
   counts as done only once that checkpoint is taken, so the diff panel reloads with it. One
-  queue takes them in order. Its header's changes button shows the lines changed, as an agent
-  thread's does (`agent_view::render_changes_button`).
+  queue takes them in order. Its header's changes button shows the lines changed
+  (`agent_view::render_changes_button`).
 - **Terminal threads' activity** (`server/terminal_requests.rs`): a shell's output counts, at most every
   10 seconds, but not a redraw within a second of a resize or focus change (opening a thread
   does both). An agent CLI's activity is its turns, since its screen also changes while it only
@@ -6597,7 +6662,8 @@ Zed's `terminal` and `terminal_view`, t3code's drawer, herdr's surface interest.
   lowercase ignores case), returning the 1,024 matches nearest the prompt and the total
   (`Request::FindInTerminal`); the element highlights them in `search_match_background`, and
   the one shown is the selection (`TerminalInput::ShowMatch`, which scrolls to it). The count
-  reads "n/total", and nothing before something is typed; Enter and Shift-Enter step through, wrapping; Escape closes. It searches
+  reads "n/total", and nothing before something is typed, and the bar ends as a thread's does
+  (`find_bar.rs`); Enter and Shift-Enter step through, wrapping; Escape closes. It searches
   again as the output moves, one search at a time, and keeps the selected match. The bar sits
   outside the terminal's key context so its keys don't reach the shell.
 - **The menu** (`terminal_view/menu.rs`): a right click opens Copy, Paste, Select All and Clear,

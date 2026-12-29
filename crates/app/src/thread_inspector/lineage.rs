@@ -4,11 +4,9 @@
 
 use std::time::SystemTime;
 
-use agentz_protocol::{Request, Response};
 use gpui::{AnyElement, App, Context, anchored, deferred, px};
 use projects::{Thread, ThreadId};
 use ui::{ContextMenu, ContextMenuEntry, prelude::*, right_click_menu};
-use util::ResultExt as _;
 
 use super::{LINEAGE_INITIAL_ROWS, LINEAGE_PAGE_ROWS, ThreadInspector, ThreadInspectorEvent, rows};
 use crate::agent_icons::AgentLogo;
@@ -22,61 +20,6 @@ use crate::subthread_state::SubthreadState;
 use crate::times::format_relative_time;
 
 impl ThreadInspector {
-    /// A subchat (t3code's side chat): a conversation beside this thread, which opens full
-    /// screen, as a subthread does. `/btw` gives it its first message, which it sends. False
-    /// while another is still being made, which one at a time is enough of.
-    pub fn new_subchat(&mut self, prompt: Option<String>, cx: &mut Context<Self>) -> bool {
-        if self.creating_subchat.is_some() {
-            return false;
-        }
-        self.subchat_error = None;
-        let request = self.client.read(cx).request(Request::ForkSubchat {
-            thread_id: self.thread_id,
-            prompt: prompt.clone(),
-            draft: None,
-        });
-        self.creating_subchat = Some(cx.spawn(async move |this, cx| {
-            let result = request.await;
-            this.update(cx, |this, cx| {
-                this.creating_subchat = None;
-                match result {
-                    Ok(Response::ThreadCreated(subchat)) => {
-                        cx.emit(ThreadInspectorEvent::OpenSubthread {
-                            thread: subchat,
-                            other_place: false,
-                        })
-                    }
-                    Ok(response) => {
-                        log::error!("unexpected answer to a subchat: {response:?}");
-                        this.subchat_failed(prompt, "Couldn't start a subchat".into(), cx);
-                    }
-                    Err(error) => {
-                        let reason = format!("Couldn't start a subchat: {error:#}");
-                        this.subchat_failed(prompt, reason.into(), cx);
-                    }
-                }
-                cx.notify();
-            })
-            .log_err();
-        }));
-        cx.notify();
-        true
-    }
-
-    /// The question goes back to the composer it came from, with the reason; without one, the
-    /// panel's Chats say it.
-    fn subchat_failed(
-        &mut self,
-        question: Option<String>,
-        reason: SharedString,
-        cx: &mut Context<Self>,
-    ) {
-        match question {
-            Some(question) => cx.emit(ThreadInspectorEvent::SubchatFailed { question, reason }),
-            None => self.subchat_error = Some(reason),
-        }
-    }
-
     /// t3code's lineage (`ThreadRelationshipsControl`): the parent, which a click goes back
     /// to, and the subchats, which have a block of their own, "Chats". The subthreads' groups
     /// are in `lineage_tree.rs`.
@@ -117,11 +60,10 @@ impl ThreadInspector {
         )
     }
 
-    /// The subchats' block, "Chats", and why the last one couldn't start.
+    /// The subchats' block, "Chats".
     pub(crate) fn render_chats_block(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let chats = self.lineage_rows(cx).chats;
-        let error = self.subchat_error.clone();
-        if chats.is_empty() && error.is_none() {
+        if chats.is_empty() {
             return None;
         }
         let working = chats
@@ -131,17 +73,8 @@ impl ThreadInspector {
         Some(
             v_flex()
                 .debug_selector(|| "inspector-chats".into())
-                .when(!chats.is_empty(), |block| {
-                    block.child(lineage_heading(counted_heading("Chats", working)))
-                })
+                .child(lineage_heading(counted_heading("Chats", working)))
                 .children(self.render_lineage_group(LineageGroup::Chats, chats, cx))
-                .children(error.map(|error| {
-                    div().px(rows::ROW_PADDING).pb_1().child(
-                        Label::new(error)
-                            .size(LabelSize::XSmall)
-                            .color(Color::Error),
-                    )
-                }))
                 .into_any_element(),
         )
     }

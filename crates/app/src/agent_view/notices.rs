@@ -30,6 +30,15 @@ mod error_text;
 
 use error_text::{ERROR_LINES, can_expand, json_error_message};
 
+/// Where an error over the composer comes from, which its × clears.
+enum ErrorSource {
+    /// Why the agent couldn't start. It's the thread's status, so closed, it's only hidden.
+    Start(SharedString),
+    Continue,
+    Replace,
+    Attachment,
+}
+
 impl AgentView {
     /// Every notice over the composer, the top one first. `has_rows` is whether the thread has
     /// a conversation: without one the login is in its place.
@@ -165,8 +174,8 @@ impl AgentView {
     }
 
     /// Messages' "Not Delivered" under the user's last message when it didn't get through, with
-    /// Retry, which sends it once the agent is ready for it: after a login, when it asked for
-    /// one (Zed's `retry_button`). One that got some of its reply has its Retry in the box
+    /// Retry, which sends it once the agent is ready for it (Zed's `retry_button`), or Log In
+    /// while it needs a login first. One that got some of its reply has its Retry in the box
     /// ending it (`failed_turns.rs`).
     pub(super) fn render_not_sent(&self, index: usize, cx: &Context<Self>) -> Option<AnyElement> {
         let thread = self.thread.read(cx);
@@ -178,7 +187,29 @@ impl AgentView {
         if last_message != index || self.failed_mid_reply(cx) {
             return None;
         }
-        let can_retry = self.can_retry_message(cx);
+        let link = |id: &'static str, label: &'static str| {
+            Button::new(id, label)
+                .style(ButtonStyle::Transparent)
+                .label_size(LabelSize::XSmall)
+                .color(Color::Accent)
+        };
+        // Nothing sends it before the login, after which it goes by itself.
+        let action = if self.needs_login(cx) {
+            div().debug_selector(|| "log-in-to-send".into()).child(
+                link("log-in-to-send", "Log In").on_click(cx.listener(
+                    |this, _: &ClickEvent, window, cx| this.open_login_dialog(window, cx),
+                )),
+            )
+        } else {
+            div().debug_selector(|| "retry-message".into()).child(
+                link("retry-message", retry_label)
+                    .disabled(!self.can_retry_message(cx))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.thread
+                            .update(cx, |thread, cx| thread.retry_message(cx));
+                    })),
+            )
+        };
         Some(
             h_flex()
                 .debug_selector(|| "message-not-sent".into())
@@ -190,19 +221,7 @@ impl AgentView {
                         .color(Color::Error),
                 )
                 .child(Label::new("·").size(LabelSize::XSmall).color(Color::Muted))
-                .child(
-                    div().debug_selector(|| "retry-message".into()).child(
-                        Button::new("retry-message", retry_label)
-                            .style(ButtonStyle::Transparent)
-                            .label_size(LabelSize::XSmall)
-                            .color(Color::Accent)
-                            .disabled(!can_retry)
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                this.thread
-                                    .update(cx, |thread, cx| thread.retry_message(cx));
-                            })),
-                    ),
-                )
+                .child(action)
                 .into_any_element(),
         )
     }
@@ -510,27 +529,31 @@ impl AgentView {
         // stopped in the middle of it too.
         let start_error = match self.thread.read(cx).status() {
             ConnectionStatus::Failed(error)
-                if !self.agent_stopped_mid_turn(cx) && self.waits_for_account(cx).is_none() =>
+                if !self.agent_stopped_mid_turn(cx)
+                    && self.waits_for_account(cx).is_none()
+                    && self.dismissed_start_error.as_ref() != Some(error) =>
             {
                 Some(error.clone())
             }
             _ => None,
         };
-        let (title, description): (SharedString, Option<SharedString>) =
+        let (source, title, description): (ErrorSource, SharedString, Option<SharedString>) =
             if let Some(error) = start_error {
                 (
+                    ErrorSource::Start(error.clone()),
                     format!("{} couldn't start", self.agent_name(cx)).into(),
                     Some(error),
                 )
             } else if let Some(error) = &self.continue_error {
-                (error.clone(), None)
+                (ErrorSource::Continue, error.clone(), None)
             } else if let Some(error) = &self.replace_error {
                 (
+                    ErrorSource::Replace,
                     "Couldn't start the thread that way".into(),
                     Some(error.clone()),
                 )
             } else if let Some(error) = &self.attachment_error {
-                (error.clone(), None)
+                (ErrorSource::Attachment, error.clone(), None)
             } else {
                 return None;
             };
@@ -539,16 +562,17 @@ impl AgentView {
             || title.clone(),
             |description| format!("{title}\n{description}").into(),
         );
-        if self.dismissed_errors.contains(&key) {
-            return None;
-        }
         let expanded = self.expanded_error.as_ref() == Some(&key);
-        let description = description.map(|description| {
-            self.render_error_text(description, key.clone(), expanded, None, cx)
-        });
-        // × removes it and the composer is plain again.
+        let description = description
+            .map(|description| self.render_error_text(description, key, expanded, None, cx));
+        // × removes it, and what it stood before shows: another error, or the plain composer.
         let dismiss = cx.listener(move |this, _: &ClickEvent, _, cx| {
-            this.dismissed_errors.insert(key.clone());
+            match &source {
+                ErrorSource::Start(error) => this.dismissed_start_error = Some(error.clone()),
+                ErrorSource::Continue => this.continue_error = None,
+                ErrorSource::Replace => this.replace_error = None,
+                ErrorSource::Attachment => this.attachment_error = None,
+            }
             cx.notify();
         });
         Some(
@@ -565,8 +589,7 @@ impl AgentView {
     }
 
     /// An error's text, as t3code's error banner shows it: a JSON error by its message
-    /// ("Overloaded · 529"), and text with line breaks or longer than three lines cut at three,
-    /// with "Show Full Error", which opens the rest ("Show Less" closes it). Opened, a long
+    /// ("Overloaded · 529"), and text longer than three lines cut at three, with "Show Full Error", which opens the rest ("Show Less" closes it). Opened, a long
     /// error scrolls in the callout's box, as it did whole. In a failed turn's box, that
     /// turn's record is `failed_turn`.
     pub(super) fn render_error_text(
@@ -607,6 +630,8 @@ impl AgentView {
                 this.child(
                     div()
                         .mt_1()
+                        // The button's own padding, so its words start where the error's do.
+                        .ml_neg_1()
                         .debug_selector(|| "toggle-full-error".into())
                         .child(
                             Button::new(
@@ -639,9 +664,10 @@ impl AgentView {
     }
 }
 
-/// Whether an error's text is cut until it's opened.
+/// Whether an error's text takes lines of its own rather than standing beside a title: it's
+/// shown shorter, cut until it's opened, or has line breaks.
 pub(super) fn is_long_error(text: &str) -> bool {
-    json_error_message(text).is_some() || can_expand(text, text)
+    text.trim().contains('\n') || json_error_message(text).is_some() || can_expand(text, text)
 }
 
 fn without_full_stop(text: &str) -> &str {

@@ -27,6 +27,7 @@ mod artifacts;
 mod attachments;
 mod background_tasks_section;
 mod checkout_pickers;
+mod compactions;
 mod composer;
 mod composer_notices;
 mod conversation;
@@ -34,6 +35,7 @@ mod delegation;
 mod delivery;
 mod described_calls;
 mod dictation;
+mod divider_line;
 mod drafts;
 mod entries;
 mod failed_turns;
@@ -49,6 +51,7 @@ mod keeping;
 mod key_bindings;
 mod layout;
 mod limit_notice;
+mod long_messages;
 mod mcp_sign_in;
 mod mentions;
 mod message_edits;
@@ -74,7 +77,9 @@ mod open_subthread;
 mod open_terminal;
 mod prompt_history;
 mod prompt_suggestion;
+mod read_aloud;
 mod read_lines;
+mod remaking;
 mod rendered_markdown;
 mod reply_footer;
 mod secret_requests;
@@ -130,7 +135,8 @@ use crate::elicitation_card::{ElicitationCard, sync_elicitation_cards};
 use crate::image_markup::MarkedImage;
 use crate::machines::ThreadKey;
 use crate::model_picker::ModelPicker;
-use crate::project_store::ProjectStore;
+use crate::panel_layouts::PanelLayouts;
+use crate::project_store::{ProjectStore, ProjectStoreEvent};
 use crate::registry_store::AgentRegistryStore;
 use crate::server_client::ServerClient;
 use crate::terminal_drawer::TerminalDrawer;
@@ -238,11 +244,9 @@ enum ImagePlace {
     /// An image the turn's work viewed, under its work group's line, by its place there.
     Viewed(usize),
 }
-/// The [`MarkdownKey`] part holding a tool call's raw input.
-const RAW_INPUT_PART: usize = usize::MAX;
 /// The [`MarkdownKey`] part holding what the agent sent of a tool call, once the user asked
 /// to see it.
-const SENT_PART: usize = usize::MAX - 1;
+const SENT_PART: usize = usize::MAX;
 
 pub enum AgentViewEvent {
     Unarchive,
@@ -263,8 +267,8 @@ pub enum AgentViewEvent {
     /// The header's project was clicked: a new thread in it, as in t3code.
     NewThreadInProject(ProjectId),
     /// The new thread was made again with another agent, account, checkout or machine, or as
-    /// a terminal: show `thread` in its place, with `draft` in its composer. This one is
-    /// deleted right after.
+    /// a terminal: show `thread` in its place, with `draft` in its composer, or say it couldn't
+    /// be shown (`keep_unreplaced`). This one is deleted right after, unless it's to stay.
     Replaced {
         thread: ThreadKey,
         draft: ComposerDraft,
@@ -426,10 +430,10 @@ pub struct AgentView {
     opened_groups: HashSet<usize>,
     /// Where each opened run's steps are scrolled, by its first step: they scroll past 18 rem.
     group_scrolls: RefCell<HashMap<usize, work_group_steps::StepsScroll>>,
-    /// The reply just copied from a touch layout, while its button says so.
-    copied_reply: Option<(usize, Task<()>)>,
     /// The reply being read aloud, and the speech reading it.
-    reading_aloud: Option<(usize, Task<()>)>,
+    reading_aloud: Option<(usize, read_aloud::Reading)>,
+    /// The reply copied from a touch screen's footer, which shows a check until the task ends.
+    copied_reply: Option<(usize, Task<()>)>,
     /// Whether the rows were laid out with the thinking row wanted ([`Self::thinks`]).
     laid_out_thinking: bool,
     /// Whether the conversation was scrolled to its end when it was last drawn, for the
@@ -465,6 +469,12 @@ pub struct AgentView {
     revealed_compaction_followed_tail: Rc<Cell<bool>>,
     /// The messages from other agents opened from their folded line.
     expanded_messages: HashSet<usize>,
+    /// How tall texts are that show less than all of them, from laying them out by themselves.
+    measured_texts: RefCell<HashMap<MarkdownKey, long_messages::MeasuredText>>,
+    /// The conversation's width as it's being laid out, before its rows are.
+    row_width: Rc<Cell<Pixels>>,
+    /// Where the folded messages Find opened are scrolled, by entry: they scroll past 384 px.
+    found_message_scrolls: HashMap<usize, ScrollHandle>,
     plan_expanded: bool,
     /// The find bar, while it's open.
     find: Option<ThreadFind>,
@@ -499,6 +509,8 @@ pub struct AgentView {
     mention_dismissed_at: Option<usize>,
     /// The thread folder's files, for @, once asked for.
     files: Option<agentz_protocol::FileListing>,
+    /// When `files` came: a new @ asks again once they're no longer fresh.
+    files_listed_at: Option<SystemTime>,
     files_loading: bool,
     /// The files arrived, or the kind changed, since the matches were found.
     files_changed: bool,
@@ -593,6 +605,8 @@ pub struct AgentView {
     continue_error: Option<SharedString>,
     /// Fork from This Response, while the fork is being made.
     forking: Option<Task<()>>,
+    /// A new subchat, while it's being made.
+    creating_subchat: Option<Task<()>>,
     /// The user's message being edited in the composer (Edit from Here).
     editing: Option<message_edits::EditingMessage>,
     /// The queued message in the composer to edit, which keeps its place in the queue until
@@ -617,8 +631,9 @@ pub struct AgentView {
     background_work_details: background_tasks_section::BackgroundWorkDetails,
     /// The made-skill notices' Add to agentZ requests on their way, by the skill's path.
     adopting_skills: HashSet<PathBuf>,
-    /// Error callouts the user closed, by their text, until the view itself is gone.
-    dismissed_errors: HashSet<SharedString>,
+    /// Why the agent couldn't start, once the user closed the callout saying so, until it's
+    /// tried again. The other errors are gone once they're closed.
+    dismissed_start_error: Option<SharedString>,
     /// The error callout opened to its full text, by its text.
     expanded_error: Option<SharedString>,
     /// The project's repository, for the new thread screen's checkout picker. Asked for the
@@ -629,11 +644,23 @@ pub struct AgentView {
     replacing: Option<SharedString>,
     /// Why the new thread couldn't be made again with what was picked.
     replace_error: Option<SharedString>,
+    remaking: remaking::Remaking,
     _replacing: Task<()>,
+    /// The draft's new worktree or pasture was planned in another project or on another
+    /// machine, and hasn't been fitted to this one's repository yet.
+    has_carried_plan: bool,
     /// What the server was last told is typed in the composer (t3code's composer draft).
     saved_unsent: UnsentDraft,
     /// The server's copy as last seen, to notice when it's discarded elsewhere.
     observed_unsent_text: Option<String>,
+    /// The saves of it not answered yet.
+    saves_in_flight: usize,
+    /// The thread as its server last had it while it was a draft, to make it again if it's
+    /// removed there with text only this view has (`rescue_draft`), and whether that was tried.
+    draft_record: Option<projects::Thread>,
+    was_rescued: bool,
+    /// Whether the machine was connected when last seen, to notice when it's back.
+    was_online: bool,
     _save_unsent_text: Task<()>,
     _subscriptions: Vec<Subscription>,
     _elapsed_refresh: Task<()>,
@@ -679,8 +706,15 @@ impl AgentView {
                 this.apply_rename(cx)
             }),
             cx.observe(&thread, |this, thread, cx| {
-                if thread.read(cx).is_working() {
+                if !matches!(
+                    thread.read(cx).status(),
+                    agentz_protocol::thread::ConnectionStatus::Failed(_)
+                ) {
+                    this.dismissed_start_error = None;
+                }
+                if thread.read(cx).is_working() && this.limit_notice_dismissed {
                     this.limit_notice_dismissed = false;
+                    PanelLayouts::set_closed_limit_notice(this.thread_key(cx), None, cx);
                 }
                 if !thread.read(cx).config_options().is_empty()
                     && this
@@ -702,6 +736,18 @@ impl AgentView {
                 this.schedule_find_rescan(cx);
                 cx.notify();
             }),
+            cx.subscribe(
+                &store,
+                |this, _, event: &ProjectStoreEvent, cx| match event {
+                    ProjectStoreEvent::DraftDiscarded(id) if *id == this.thread_id => {
+                        this.discard_unsent_text(cx)
+                    }
+                    ProjectStoreEvent::Deleting(id) if *id == this.thread_id => {
+                        this.forget_draft_record()
+                    }
+                    _ => {}
+                },
+            ),
             // The agent's display name and icon come from the registry, which may load later.
             cx.observe(&registry, |_, _, cx| cx.notify()),
             cx.observe(&store, |this, _, cx| {
@@ -712,11 +758,13 @@ impl AgentView {
                 this.load_subthread_changes(cx);
                 this.sync_delegated_cards(cx);
                 this.follow_discarded_unsent_text(cx);
+                this.note_draft_record(cx);
                 cx.notify();
             }),
             // Whether messages can be sent follows the machine's connection.
             cx.observe(&client, |this, client, cx| {
                 this.load_subthread_changes(cx);
+                this.save_once_back_online(cx);
                 this.ask_for_named_files(cx);
                 if this.send_when_connected {
                     if client.read(cx).is_online() {
@@ -737,7 +785,7 @@ impl AgentView {
         ];
         // What's typed is saved as the view closes, when the user leaves the thread.
         cx.on_release(|this, cx| {
-            this.save_unsent_text_now(cx);
+            this.save_unsent_text_on_close(cx);
             let kept = this.is_kept;
             this.thread
                 .update(cx, |thread, cx| thread.remove_view(kept, cx));
@@ -753,6 +801,7 @@ impl AgentView {
                     this.command_menu_index = 0;
                     this.command_menu_scroll.reset();
                     this.save_unsent_text(cx);
+                    this.note_arrivals(cx);
                     this.dictation_draft_changed(cx);
                     cx.notify();
                 }
@@ -846,8 +895,8 @@ impl AgentView {
             moving_contents: HashMap::default(),
             opened_groups: HashSet::default(),
             group_scrolls: RefCell::default(),
-            copied_reply: None,
             reading_aloud: None,
+            copied_reply: None,
             laid_out_thinking: false,
             drawn_at_end: true,
             inspector: None,
@@ -867,6 +916,9 @@ impl AgentView {
             revealed_compaction: Rc::default(),
             revealed_compaction_followed_tail: Rc::default(),
             expanded_messages: HashSet::default(),
+            measured_texts: RefCell::default(),
+            row_width: Rc::default(),
+            found_message_scrolls: HashMap::default(),
             plan_expanded: false,
             find: None,
             mentions: HashMap::default(),
@@ -886,6 +938,7 @@ impl AgentView {
             mention_menu_scroll: Default::default(),
             mention_dismissed_at: None,
             files: None,
+            files_listed_at: None,
             named_files: Default::default(),
             files_loading: false,
             files_changed: false,
@@ -930,6 +983,7 @@ impl AgentView {
             synced_fork_rows: Vec::new(),
             continue_error: None,
             forking: None,
+            creating_subchat: None,
             editing: None,
             editing_queued: None,
             replaced_messages: HashMap::default(),
@@ -942,15 +996,21 @@ impl AgentView {
             failed_turns: Default::default(),
             background_work_details: Default::default(),
             adopting_skills: HashSet::default(),
-            dismissed_errors: HashSet::default(),
+            dismissed_start_error: None,
             expanded_error: None,
             draft_git: None,
             _draft_git_load: None,
             replacing: None,
             replace_error: None,
+            remaking: Default::default(),
             _replacing: Task::ready(()),
+            has_carried_plan: false,
             saved_unsent: UnsentDraft::default(),
             observed_unsent_text: None,
+            saves_in_flight: 0,
+            draft_record: None,
+            was_rescued: false,
+            was_online: false,
             _save_unsent_text: Task::ready(()),
             _subscriptions: subscriptions,
             _elapsed_refresh: elapsed_refresh,
@@ -981,6 +1041,8 @@ impl AgentView {
             let prompt = unsent_prompt(text, &shown.mentions);
             this.restore_prompt(&prompt, cx);
         }
+        this.was_online = this.client.read(cx).is_online();
+        this.note_draft_record(cx);
         this.observed_unsent_text = unsent.text.clone();
         this.saved_unsent = unsent;
         crate::updates::register_composer(cx.weak_entity(), cx);
@@ -997,7 +1059,7 @@ impl AgentView {
     /// The agent's logo in its own color, or else in `color`.
     fn agent_icon(&self, color: Color, cx: &App) -> Icon {
         match &self.agent_id {
-            Some(agent_id) => agent_logo_or(agent_id, IconName::Terminal, color, cx),
+            Some(agent_id) => agent_logo_or(agent_id, IconName::Sparkle, color, cx),
             None => Icon::new(IconName::Terminal).color(color),
         }
     }

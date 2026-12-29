@@ -5,11 +5,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use agentz_protocol::attachments::{AttachmentId, MAX_ATTACHMENT_SIZE};
+use agentz_protocol::thread::ConnectionStatus;
 use agentz_protocol::{PromptPart, Request, Response};
 use anyhow::Context as _;
 #[cfg(target_family = "wasm")]
 use gpui::Focusable as _;
-use gpui::{ClipboardEntry, ClipboardItem, Context, ImageSource};
+use gpui::{App, ClipboardEntry, ClipboardItem, Context, ImageSource, Task};
 use projects::ThreadId;
 use text_input::{ChipId, ChipPreview, CopiedChip};
 use ui::prelude::*;
@@ -44,24 +45,46 @@ pub(super) fn image_format(path: &Path) -> Option<gpui::ImageFormat> {
     })
 }
 
-fn ensure_fits(size: u64) -> anyhow::Result<()> {
-    anyhow::ensure!(
-        size <= MAX_ATTACHMENT_SIZE as u64,
-        "it's larger than {} MB",
-        MAX_ATTACHMENT_SIZE >> 20
-    );
-    Ok(())
+/// A file's bytes, unless it's larger than a message takes, which is told without reading it
+/// whole: its size first, then no more than that much of one that grows or doesn't say.
+fn read_attachment(path: &Path) -> anyhow::Result<Vec<u8>> {
+    use std::io::Read as _;
+
+    let file = std::fs::File::open(path)?;
+    let limit = MAX_ATTACHMENT_SIZE as u64;
+    let mut bytes = Vec::new();
+    if file.metadata()?.len() <= limit {
+        file.take(limit + 1).read_to_end(&mut bytes)?;
+        if bytes.len() <= MAX_ATTACHMENT_SIZE {
+            return Ok(bytes);
+        }
+    }
+    Err(too_large())
+}
+
+fn too_large() -> anyhow::Error {
+    anyhow::anyhow!("it's larger than {} MB", MAX_ATTACHMENT_SIZE >> 20)
 }
 
 impl AgentView {
+    /// Whether a picture goes in the message as an image: the agent takes them, or is still
+    /// starting and hasn't said. One that then takes none gets it as a file.
+    pub(super) fn may_take_images(&self, cx: &App) -> bool {
+        let thread = self.thread.read(cx);
+        thread.supports_images() || thread.status() == &ConnectionStatus::Connecting
+    }
+
     /// Zed's paste: images become Image chips and copied files mentions, unless pasted as
-    /// plain text.
+    /// plain text. For an agent that takes no images, a pasted one goes as a file.
     pub(super) fn paste_into_composer(
         &mut self,
         item: &ClipboardItem,
         plain: bool,
         cx: &mut Context<Self>,
     ) {
+        if self.is_sending_edit() {
+            return;
+        }
         let paths: Vec<PathBuf> = item
             .entries()
             .iter()
@@ -98,11 +121,36 @@ impl AgentView {
         for path in paths {
             self.mention_path(path, cx);
         }
-        if self.thread.read(cx).supports_images() {
-            for image in images {
+        for image in images {
+            if self.may_take_images(cx) {
                 self.insert_image(image.format, image.bytes, cx);
+            } else {
+                let label = self.unused_file_name("pasted-image", image.format.extension(), cx);
+                self.send_as_file(label, image.bytes, cx);
             }
         }
+    }
+
+    /// Sends bytes this device has to the thread's machine as a file the message mentions.
+    fn send_as_file(&mut self, label: String, bytes: Vec<u8>, cx: &mut Context<Self>) {
+        let preview = ChipPreview::Text(label.clone().into());
+        let failure = format!("Couldn't send {label} to the thread's machine");
+        self.upload(label, preview, failure, move || Ok(bytes), cx);
+    }
+
+    /// `<stem>.<extension>`, or with `-2`, `-3`… beside others in the composer.
+    fn unused_file_name(&self, stem: &str, extension: &str, cx: &App) -> String {
+        let names: Vec<String> = self
+            .composer
+            .read(cx)
+            .chips()
+            .iter()
+            .map(|chip| chip.copy_text.trim_start_matches('@').to_lowercase())
+            .collect();
+        std::iter::once(format!("{stem}.{extension}"))
+            .chain((2..).map(|sequence| format!("{stem}-{sequence}.{extension}")))
+            .find(|name| !names.contains(name))
+            .unwrap_or_default()
     }
 
     /// Zed's PasteRaw, Cmd-Shift-V: the clipboard's text typed in, however long, as Paste as
@@ -129,17 +177,7 @@ impl AgentView {
     /// t3code's large paste: the text goes to the thread's machine as a file, `pasted-text.txt`
     /// (`-2`, `-3`… beside others in the composer), which the message mentions.
     fn attach_pasted_text(&mut self, text: String, cx: &mut Context<Self>) {
-        let names: Vec<String> = self
-            .composer
-            .read(cx)
-            .chips()
-            .iter()
-            .map(|chip| chip.copy_text.trim_start_matches('@').to_lowercase())
-            .collect();
-        let label = std::iter::once("pasted-text.txt".to_string())
-            .chain((2..).map(|sequence| format!("pasted-text-{sequence}.txt")))
-            .find(|name| !names.contains(name))
-            .unwrap_or_default();
+        let label = self.unused_file_name("pasted-text", "txt", cx);
         let preview = ChipPreview::Text(label.clone().into());
         self.upload(
             label,
@@ -188,7 +226,7 @@ impl AgentView {
                 PromptPart::Path(_) | PromptPart::Thread(_) | PromptPart::Secret { .. } => {
                     copied.machine == machine
                 }
-                PromptPart::Image(_) => self.thread.read(cx).supports_images(),
+                PromptPart::Image(_) => self.may_take_images(cx),
                 PromptPart::Conversation { .. } | PromptPart::Text(_) => true,
             });
         let Some(copied) = copied else {
@@ -249,21 +287,13 @@ impl AgentView {
     /// anything else a mention of it. Another machine's thread can't see this Mac's files, so a
     /// file goes to that machine first. A folder can't, so it goes as its path.
     pub(super) fn mention_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if self.is_sending_edit() {
+            return;
+        }
         if let Some(format) = image_format(&path)
-            && self.thread.read(cx).supports_images()
+            && self.may_take_images(cx)
         {
-            let is_too_large =
-                std::fs::metadata(&path).is_ok_and(|file| file.len() > MAX_ATTACHMENT_SIZE as u64);
-            if is_too_large {
-                self.image_too_large(cx);
-                return;
-            }
-            match std::fs::read(&path) {
-                Ok(bytes) => self.insert_image(format, bytes, cx),
-                Err(error) => {
-                    self.attachment_failed(format!("Couldn't read {}: {error}", path.display()), cx)
-                }
-            }
+            self.insert_image_file(format, path, cx);
             return;
         }
         let label = path
@@ -300,20 +330,14 @@ impl AgentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let supports_images = self.thread.read(cx).supports_images();
+        if self.is_sending_edit() {
+            return;
+        }
+        let takes_images = self.may_take_images(cx);
         for file in files {
             match image_format(Path::new(&file.path)) {
-                Some(format) if supports_images => self.insert_image(format, file.bytes, cx),
-                _ => {
-                    let bytes = file.bytes;
-                    self.upload(
-                        file.path.clone(),
-                        ChipPreview::Text(file.path.clone().into()),
-                        format!("Couldn't send {} to the thread's machine", file.path),
-                        move || Ok(bytes),
-                        cx,
-                    );
-                }
+                Some(format) if takes_images => self.insert_image(format, file.bytes, cx),
+                _ => self.send_as_file(file.path, file.bytes, cx),
             }
         }
         window.focus(&self.composer.focus_handle(cx), cx);
@@ -339,10 +363,68 @@ impl AgentView {
         let image = Arc::new(gpui::Image::from_bytes(format, bytes));
         let preview = ChipPreview::Image(ImageSource::Image(image.clone()));
         let chip = self.insert_pending_chip(None, "Image", IconName::Image, preview, cx);
+        self.upload_image(chip, Task::ready(Ok(image)), cx);
+    }
+
+    /// An image file of this Mac, as [`Self::insert_image`] has its bytes. It's read off the
+    /// main thread, where one on a network drive would hold the window up, so its chip shows
+    /// its path until then.
+    fn insert_image_file(
+        &mut self,
+        format: gpui::ImageFormat,
+        path: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        match std::fs::metadata(&path) {
+            Ok(metadata) if metadata.len() > MAX_ATTACHMENT_SIZE as u64 => {
+                self.image_too_large(cx);
+                return;
+            }
+            Ok(_) => {}
+            Err(error) => {
+                self.attachment_failed(format!("Couldn't read {}: {error}", path.display()), cx);
+                return;
+            }
+        }
+        let preview = ChipPreview::Text(compact_path(&path).into());
+        let chip = self.insert_pending_chip(None, "Image", IconName::Image, preview, cx);
+        let read = cx.background_spawn(async move {
+            let bytes = read_attachment(&path)?;
+            anyhow::Ok(Arc::new(gpui::Image::from_bytes(format, bytes)))
+        });
+        let image = cx.spawn(async move |this, cx| {
+            let image = read.await?;
+            this.update(cx, |this, cx| {
+                let preview = ChipPreview::Image(ImageSource::Image(image.clone()));
+                this.composer.update(cx, |composer, cx| {
+                    composer.set_chip_look(chip, IconName::Image.path().into(), preview, cx)
+                });
+            })?;
+            anyhow::Ok(image)
+        });
+        self.upload_image(chip, image, cx);
+    }
+
+    fn image_too_large(&mut self, cx: &mut Context<Self>) {
+        self.attachment_failed(
+            format!("The image is larger than {} MB.", MAX_ATTACHMENT_SIZE >> 20),
+            cx,
+        );
+    }
+
+    /// Has the thread's server keep the image, once it's read, for `chip` to mention.
+    fn upload_image(
+        &mut self,
+        chip: ChipId,
+        image: Task<anyhow::Result<Arc<gpui::Image>>>,
+        cx: &mut Context<Self>,
+    ) {
         let client = self.client.clone();
         let thread_id = self.thread_id;
         let upload = cx.spawn(async move |this, cx| {
             let result = async {
+                let image = image.await?;
+                let mime_type = image.format.mime_type().to_string();
                 let data = cx
                     .background_spawn(async move { encode_base64(&image.bytes) })
                     .await;
@@ -351,7 +433,7 @@ impl AgentView {
                     .read_with(cx, |client, _| {
                         client.request(Request::AddAttachment {
                             thread_id,
-                            mime_type: mime_type.to_string(),
+                            mime_type,
                             data,
                         })
                     })
@@ -370,28 +452,11 @@ impl AgentView {
         self.uploads.insert(chip, upload);
     }
 
-    fn image_too_large(&mut self, cx: &mut Context<Self>) {
-        self.attachment_failed(
-            format!("The image is larger than {} MB.", MAX_ATTACHMENT_SIZE >> 20),
-            cx,
-        );
-    }
-
     /// Sends a file of this Mac to the thread's machine, and mentions where it's kept there.
     fn upload_file(&mut self, path: PathBuf, label: String, cx: &mut Context<Self>) {
         let preview = ChipPreview::Text(compact_path(&path).into());
         let failure = format!("Couldn't send {} to the thread's machine", path.display());
-        self.upload(
-            label,
-            preview,
-            failure,
-            move || {
-                // Before it's all read.
-                ensure_fits(std::fs::metadata(&path)?.len())?;
-                Ok(std::fs::read(&path)?)
-            },
-            cx,
-        );
+        self.upload(label, preview, failure, move || read_attachment(&path), cx);
     }
 
     /// Keeps the bytes `read` gives on the thread's machine as a file named `label`, and
@@ -412,7 +477,10 @@ impl AgentView {
                 let data = cx
                     .background_spawn(async move {
                         let bytes = read()?;
-                        ensure_fits(bytes.len() as u64)?;
+                        // Pasted text has no file whose size was looked at.
+                        if bytes.len() > MAX_ATTACHMENT_SIZE {
+                            return Err(too_large());
+                        }
                         anyhow::Ok(encode_base64(&bytes))
                     })
                     .await?;
@@ -473,6 +541,7 @@ impl AgentView {
             Ok(mention) => {
                 self.set_mention(chip, mention, cx);
                 self.save_unsent_text(cx);
+                self.note_arrivals(cx);
                 if self.send_after_uploads && self.uploads.is_empty() {
                     self.send_after_uploads = false;
                     self.send_message(cx);
@@ -480,6 +549,15 @@ impl AgentView {
             }
             Err(error) => {
                 self.send_after_uploads = false;
+                let is_in_message = self
+                    .composer
+                    .read(cx)
+                    .chips()
+                    .iter()
+                    .any(|shown| shown.id == chip);
+                if is_in_message {
+                    self.stop_remaking(cx);
+                }
                 self.composer
                     .update(cx, |composer, cx| composer.remove_chip(chip, cx));
                 self.attachment_failed(format!("{failure}: {error:#}"), cx);
@@ -498,10 +576,7 @@ impl AgentView {
 
     pub(crate) fn attachment_failed(&mut self, error: String, cx: &mut Context<Self>) {
         log::error!("{error}");
-        let error = SharedString::from(error);
-        // Dismissed before, it's news again: the user tried again.
-        self.dismissed_errors.remove(&error);
-        self.attachment_error = Some(error);
+        self.attachment_error = Some(error.into());
         cx.notify();
     }
 }

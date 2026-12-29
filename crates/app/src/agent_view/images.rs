@@ -25,6 +25,7 @@ use crate::image_markup::{
     Mark, MarkedImage, MarkupEvent, draw_marks, marked_image, remember_marked_image,
 };
 use crate::mention_menu::Mention;
+use crate::sizes::format_size;
 use crate::status_marks::render_failed_icon;
 use crate::tool_calls;
 
@@ -261,7 +262,7 @@ impl AgentView {
             let mut parts: Vec<String> = file_name.iter().map(ToString::to_string).collect();
             if let Some(size) = size {
                 parts.push(format!("{} × {}", size.width, size.height));
-                parts.push(tool_calls::format_bytes(size.bytes));
+                parts.push(format_size(size.bytes));
             }
             (!parts.is_empty()).then(|| parts.join(" · "))
         };
@@ -629,6 +630,7 @@ impl AgentView {
             Ok(id) => {
                 remember_marked_image(self.attachment_image(id.clone(), cx), marked, cx);
                 self.set_mention(chip, Mention::Image(id), cx);
+                self.note_arrivals(cx);
                 if self.send_after_uploads && self.uploads.is_empty() {
                     self.send_after_uploads = false;
                     self.send_message(cx);
@@ -637,6 +639,7 @@ impl AgentView {
             Err(error) => {
                 self.send_after_uploads = false;
                 self.marked_chips.insert(chip, marked);
+                self.stop_remaking(cx);
                 self.attachment_failed(format!("Couldn't mark up the image: {error:#}"), cx);
             }
         }

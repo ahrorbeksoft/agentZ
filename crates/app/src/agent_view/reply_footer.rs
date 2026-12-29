@@ -1,4 +1,7 @@
-//! A finished reply's footer, as t3code has it: its time, copy, reply and read aloud.
+//! A finished reply's footer, as t3code has it: its time, copy, reply and read aloud
+//! (`read_aloud.rs` speaks it).
+
+use std::time::Duration;
 
 use std::time::Duration;
 
@@ -21,8 +24,8 @@ use super::timeline::Row;
 /// How much of a reply a Reply chip names.
 const REPLY_CHIP_CHARACTERS: usize = 48;
 
-/// How long a copied reply's button says so, as `CopyButton`'s does.
-const COPIED_SHOWN: Duration = Duration::from_secs(2);
+/// How long a touch screen's Copy shows that it copied, as `CopyButton` does.
+const COPIED_DURATION: Duration = Duration::from_secs(2);
 
 impl AgentView {
     /// Whether the agent's message at `index` has a footer: it's the latest reply, or the last
@@ -209,6 +212,7 @@ impl AgentView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let copy_text = copy_text.to_string();
+        // With no hover or tooltip, the icon alone says it copied, as the desktop's does.
         let is_copied = self
             .copied_reply
             .as_ref()
@@ -232,20 +236,11 @@ impl AgentView {
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
                         cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_text.clone()));
-                        let shown = cx.spawn(async move |this, cx| {
-                            cx.background_executor().timer(COPIED_SHOWN).await;
-                            this.update(cx, |this, cx| {
-                                this.copied_reply = None;
-                                cx.notify();
-                            })
-                            .ok();
-                        });
-                        this.copied_reply = Some((index, shown));
-                        cx.notify();
+                        this.show_reply_copied(index, cx);
                     }))
                     .child(if is_copied {
                         div()
-                            .debug_selector(move || format!("reply-copied-{index}"))
+                            .debug_selector(move || format!("copied-reply-{index}"))
                             .child(
                                 Icon::new(IconName::Check)
                                     .size(IconSize::Small)
@@ -296,6 +291,20 @@ impl AgentView {
             .into_any_element()
     }
 
+    /// Has the touch footer of the reply at `index` show a check for a moment.
+    fn show_reply_copied(&mut self, index: usize, cx: &mut Context<Self>) {
+        let shown = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(COPIED_DURATION).await;
+            this.update(cx, |this, cx| {
+                this.copied_reply = None;
+                cx.notify();
+            })
+            .log_err();
+        });
+        self.copied_reply = Some((index, shown));
+        cx.notify();
+    }
+
     /// t3code's Reply to This Response: the reply goes with the next message as context, as a
     /// chip in the composer naming its first words.
     pub(super) fn reply_to(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -322,84 +331,4 @@ impl AgentView {
         );
         window.focus(&self.composer.focus_handle(cx), cx);
     }
-
-    /// t3code's Read Aloud: the reply spoken by the system's voice (`say` on macOS, Speech
-    /// Dispatcher's `spd-say` on Linux), until it ends or is clicked again.
-    pub(super) fn read_aloud(&mut self, index: usize, cx: &mut Context<Self>) {
-        // Dropping the reading kills its speech.
-        if let Some((reading, _)) = self.reading_aloud.take()
-            && reading == index
-        {
-            cx.notify();
-            return;
-        }
-        let Some(Entry::AgentMessage(text)) = self.thread.read(cx).entries().get(index) else {
-            return;
-        };
-        let speech = speak(spoken_text(text));
-        let task = cx.spawn(async move |this, cx| {
-            if let Err(error) = speech.await {
-                log::error!("couldn't read the reply aloud: {error:#}");
-            }
-            this.update(cx, |this, cx| {
-                if this
-                    .reading_aloud
-                    .as_ref()
-                    .is_some_and(|(reading, _)| *reading == index)
-                {
-                    this.reading_aloud = None;
-                    cx.notify();
-                }
-            })
-            .log_err();
-        });
-        self.reading_aloud = Some((index, task));
-        cx.notify();
-    }
-}
-
-/// Reads `words` aloud with the system's voice; dropping the future stops it.
-#[cfg(not(target_family = "wasm"))]
-fn speak(words: String) -> impl Future<Output = anyhow::Result<()>> + 'static {
-    let mut command = if cfg!(target_os = "macos") {
-        smol::process::Command::new("/usr/bin/say")
-    } else {
-        let mut command = smol::process::Command::new("spd-say");
-        // Waits while it speaks, so stopping it ends the speech.
-        command.arg("--wait");
-        command
-    };
-    command
-        .arg("--")
-        .arg(words)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .kill_on_drop(true);
-    let speech = command.spawn();
-    async move {
-        speech?.status().await?;
-        Ok(())
-    }
-}
-
-/// Reads `words` aloud with the browser's voice; dropping the future stops it.
-#[cfg(target_family = "wasm")]
-fn speak(words: String) -> impl Future<Output = anyhow::Result<()>> + 'static {
-    crate::web_media::speak(words)
-}
-
-/// A reply as a voice reads it: its words, without markdown's markers, code fences or
-/// images.
-fn spoken_text(text: &str) -> String {
-    without_image_links(text)
-        .lines()
-        .filter(|line| !line.trim_start().starts_with("```"))
-        .map(|line| {
-            line.trim_start_matches(['#', '>', '-', '*', ' '])
-                .replace("**", "")
-                .replace('`', "")
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
 }

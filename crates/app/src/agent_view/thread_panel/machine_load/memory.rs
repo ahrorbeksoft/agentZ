@@ -3,7 +3,8 @@
 
 use agentz_protocol::machine_load::MachineLoad;
 
-use super::storage::{format_bytes, percent_of};
+use super::storage::percent_of;
+use crate::sizes::format_size;
 
 /// Where a full memory ends on the bar once swap goes on after it, so the rest of the bar has
 /// room for swap up to 43% of the memory; more fills it. Both are to one scale.
@@ -60,21 +61,21 @@ fn used_memory(load: &MachineLoad) -> u64 {
         .saturating_sub(load.available_memory_bytes)
 }
 
-/// The amounts, which only the tooltip has: "24.0 GB of 62.0 GB used", "38.0 GB available" and
-/// "3.10 GB of swap used".
+/// The amounts, which only the tooltip has: "24 GB of 62 GB used", "38 GB available" and
+/// "3.1 GB of swap used".
 pub(super) fn memory_amounts(load: &MachineLoad) -> Vec<String> {
     let mut amounts = vec![
         format!(
             "{} of {} used",
-            format_bytes(used_memory(load)),
-            format_bytes(load.total_memory_bytes)
+            format_size(used_memory(load)),
+            format_size(load.total_memory_bytes)
         ),
-        format!("{} available", format_bytes(load.available_memory_bytes)),
+        format!("{} available", format_size(load.available_memory_bytes)),
     ];
     if load.used_swap_bytes > 0 {
         amounts.push(format!(
             "{} of swap used",
-            format_bytes(load.used_swap_bytes)
+            format_size(load.used_swap_bytes)
         ));
     }
     amounts

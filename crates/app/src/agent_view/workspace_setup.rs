@@ -11,6 +11,7 @@ use crate::quick_loading::loading_line;
 use crate::status_marks::{StepState, render_step_icon};
 use crate::times::format_duration;
 
+use super::entries::WrittenBy;
 use super::format::one_line;
 use super::rendered_markdown::chat_style;
 use super::{AgentView, MarkdownKey};
@@ -26,7 +27,7 @@ impl AgentView {
     pub(super) fn sync_setup_message(&mut self, cx: &mut Context<Self>) -> Option<MarkdownKey> {
         let message = self.thread.read(cx).workspace_setup()?.message.clone();
         let key = self.setup_message_key(cx);
-        self.sync_markdown_as(key, &message, true, cx);
+        self.sync_markdown_as(key, &message, WrittenBy::User, cx);
         Some(key)
     }
 
@@ -35,7 +36,7 @@ impl AgentView {
     /// fails or the user stopped it.
     pub(super) fn render_workspace_setup(
         &self,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let Some(setup) = self.thread.read(cx).workspace_setup().cloned() else {
@@ -44,14 +45,14 @@ impl AgentView {
         // As its entry draws it, so nothing moves once that takes its place.
         let key = self.setup_message_key(cx);
         let style = self.message_style(chat_style(window, cx), true);
-        let text = div().children(self.markdown(key, style, cx));
+        let text = div().children(self.markdown(key, style.clone(), cx));
         let message = v_flex()
             .when(self.is_phone(), |this| this.py(px(6.)))
             .when(!self.is_phone(), |this| this.pt_3().pb_1())
             .px_5()
             .w_full()
             .items_end()
-            .child(self.user_bubble(key.0, text, cx));
+            .child(self.own_bubble(key.0, text, style, window, cx));
         if setup.remake {
             return vec![
                 message.into_any_element(),

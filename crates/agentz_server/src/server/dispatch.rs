@@ -289,7 +289,8 @@ impl Server {
                     | Request::CopyAttachment { .. }
                     | Request::Attachment { .. }
                     | Request::ImageFile { .. }
-                    | Request::UploadFile { .. }),
+                    | Request::UploadFile { .. }
+                    | Request::ReadUploadedFile { .. }),
             } => self.attachment_request(client, id, request),
             Input::Request {
                 client,
@@ -425,6 +426,8 @@ impl Server {
                 self.send(client, ServerMessage::Response { id, result });
             }
             Input::Disconnected(client) => {
+                // Before its copies are kept, which takes them from what it had open.
+                self.keep_dropped_drafts(client);
                 self.keep_copies(client);
                 self.clients.remove(&client);
                 self.network.client_gone(client);
@@ -727,7 +730,10 @@ impl Server {
             | Request::CopyAttachment { .. }
             | Request::Attachment { .. }
             | Request::ImageFile { .. }
-            | Request::UploadFile { .. } => Err(anyhow!("attachments are handled separately")),
+            | Request::UploadFile { .. }
+            | Request::ReadUploadedFile { .. } => {
+                Err(anyhow!("attachments are handled separately"))
+            }
             Request::RespondToPermission {
                 connection,
                 tool_call_id,
