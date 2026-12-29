@@ -17,3 +17,6 @@
   and files, and Reduce motion following the system. The other seven ideas weren't picked: not built.
 - **Capitals (3c C)** hold for all titles and labels in the app, not only the login's: written like a
   sentence. Buttons and menu items keep theirs.
+- **Moving a thread (14.1 to 14.4): A everywhere.** A dialog first; it waits for the user's message once it's
+  there; the rest as drawn; and an agent may ask for it ("move this to my server") with a card the user accepts,
+  built after the rest. `move-thread.md` is the plan.
