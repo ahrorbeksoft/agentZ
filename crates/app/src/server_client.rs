@@ -176,6 +176,8 @@ pub enum ServerClientEvent {
         call: agentz_protocol::setup::AppCall,
         from: agentz_protocol::setup::ToolOrigin,
     },
+    /// The title the user asked for didn't come, and why.
+    TitleFailed(String),
     /// The server's activity log changed ([`Event::ActivityChanged`]).
     ActivityChanged,
     /// Where the machine's server said it listens, to keep as its routes

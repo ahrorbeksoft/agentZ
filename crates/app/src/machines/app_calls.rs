@@ -101,7 +101,7 @@ impl Machines {
                         let machine = MachineId::Remote(profile.id);
                         json!({
                             "id": profile.id,
-                            "name": self.label(machine, cx),
+                            "name": profile.display_label(),
                             "label": profile.label,
                             "target": ssh_target_public(&profile.target),
                             "enabled": profile.enabled,
@@ -757,11 +757,23 @@ impl Machines {
 
     /// Its profile's id — what `MachineCall` edits and removes key on.
     fn profile_id_named(&self, name: &str, cx: &App) -> Result<u64> {
-        match self.machine_named(name, cx) {
-            Some(MachineId::Remote(id)) => Ok(id),
-            Some(MachineId::Local) => bail!("this computer has no machine profile to change"),
-            None => Err(anyhow!("there's no machine {name}")),
+        let machine = self.machine_named(name, cx);
+        if let Some(MachineId::Remote(id)) = machine {
+            return Ok(id);
         }
+        // One switched off has no client, only its profile.
+        let settings = AppSettingsStore::global(cx).read(cx).settings();
+        if let Some(profile) = settings
+            .machines
+            .iter()
+            .find(|profile| profile.display_label() == name)
+        {
+            return Ok(profile.id);
+        }
+        if machine.is_some() {
+            bail!("this computer has no machine profile to change");
+        }
+        bail!("there's no machine {name}")
     }
 
     /// The machine's id and name as `AccountSyncRequest` wants them: the id its server
@@ -872,6 +884,32 @@ mod tests {
             ssh_target_public("ssh://ahror:s3cret@devbox:2222"),
             "devbox:2222"
         );
+    }
+
+    /// A machine an agent switched off is still found by the name the list gives it.
+    #[gpui::test]
+    fn a_machine_switched_off_is_found_by_its_name(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            crate::init_for_test(cx);
+            let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
+            crate::machines::init_for_test(vec![client], cx);
+            let mut devbox = 0;
+            AppSettingsStore::global(cx).update(cx, |store, cx| {
+                store.update(
+                    |settings| {
+                        devbox = settings.add_machine("devbox".into(), "ana@10.0.0.2".into());
+                        for profile in &mut settings.machines {
+                            profile.enabled = false;
+                        }
+                    },
+                    cx,
+                )
+            });
+            let machines = Machines::global(cx).read(cx);
+            assert_eq!(machines.profile_id_named("devbox", cx).ok(), Some(devbox));
+            assert!(machines.profile_id_named("This Mac", cx).is_err());
+            assert!(machines.profile_id_named("nothing", cx).is_err());
+        });
     }
 
     /// A failed call answers `is_error` with its message, a success its value.

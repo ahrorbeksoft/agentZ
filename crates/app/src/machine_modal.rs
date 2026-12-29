@@ -80,13 +80,10 @@ impl MachineModal {
         let target_input =
             cx.new(|cx| TextInput::new("user@host, or a Host from ~/.ssh/config", cx));
         let label_input = cx.new(|cx| TextInput::new("Name (optional)", cx));
-        let mode = if let Some(profile) = editing {
+        if let Some(profile) = editing {
             target_input.update(cx, |input, cx| input.set_text(profile.target.clone(), cx));
             label_input.update(cx, |input, cx| input.set_text(profile.label.clone(), cx));
-            AddMode::Ssh
-        } else {
-            AddMode::Ssh
-        };
+        }
         let mut subscriptions = vec![
             cx.subscribe(&address_input, |this, input, event: &TextInputEvent, cx| {
                 this.error = None;
@@ -117,7 +114,7 @@ impl MachineModal {
         window.focus(&target_input.focus_handle(cx), cx);
         let mut modal = Self {
             editing: editing.map(|profile| profile.id),
-            mode,
+            mode: AddMode::Ssh,
             app_settings: AppSettingsStore::global(cx),
             address_input,
             code_input,

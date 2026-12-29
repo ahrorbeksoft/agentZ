@@ -484,11 +484,24 @@ impl Shell {
                         this.go_to(Place::Thread(*thread), window, cx);
                         this.show_own_thread(cx);
                     }
+                    MachinesEvent::TitleFailed(reason) => {
+                        // Its one answer changes nothing, so nobody waits for it.
+                        drop(window.prompt(
+                            gpui::PromptLevel::Critical,
+                            "Couldn't title the thread",
+                            Some(reason),
+                            &["OK"],
+                            cx,
+                        ))
+                    }
                     MachinesEvent::ArtifactPublished(machine, artifact) => {
                         this.open_published_artifact(*machine, artifact, window, cx)
                     }
                 },
             ),
+            cx.observe_window_bounds(window, |_, window, cx| {
+                crate::main_window::remember_place(window, cx)
+            }),
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
                     crate::dictation::window_activated(cx);
@@ -685,19 +698,6 @@ impl Shell {
         let is_signed_in = crate::user_account::UserAccountStore::try_global(cx)
             .is_some_and(|account| account.read(cx).is_signed_in());
         let get_started = Section::new("Get Started")
-            .when(!is_signed_in, |section| {
-                section.button(SectionButton::new(
-                    "Sign In…",
-                    IconName::Person,
-                    cx.listener(|this, _, window, cx| {
-                        this.open_user_account_modal(
-                            crate::user_account_modal::UserAccountModalMode::SignIn,
-                            window,
-                            cx,
-                        )
-                    }),
-                ))
-            })
             .when(has_machine, |section| {
                 section.button(SectionButton::for_action(
                     "Open Folder…",
@@ -712,6 +712,20 @@ impl Shell {
                     "Install an Agent…",
                     IconName::Sparkle,
                     cx.listener(|this, _, window, cx| this.open_agent_settings(window, cx)),
+                ))
+            })
+            // After what gets a thread going; with no machine it's still the first.
+            .when(!is_signed_in, |section| {
+                section.button(SectionButton::new(
+                    "Sign In…",
+                    IconName::Person,
+                    cx.listener(|this, _, window, cx| {
+                        this.open_user_account_modal(
+                            crate::user_account_modal::UserAccountModalMode::SignIn,
+                            window,
+                            cx,
+                        )
+                    }),
                 ))
             })
             .button(SectionButton::new(

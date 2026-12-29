@@ -423,10 +423,11 @@ fn start_probe(
 ) -> Fuse<LocalBoxFuture<'static, Probe>> {
     let (plan, first) = this
         .update(cx, |this, cx| {
-            (
-                this.connection_plan().with_relay_access(cx),
-                this.first_requests(cx),
-            )
+            let plan = this.connection_plan().with_relay_access(cx);
+            // Only a move to a route above needs them, and they're the whole registry hashed.
+            let can_move_up = plan.routes.first().is_some_and(|route| route != in_use);
+            let first = can_move_up.then(|| this.first_requests(cx));
+            (plan, first.unwrap_or_default())
         })
         .unwrap_or_default();
     let ping = connection.request(Request::Ping);
