@@ -70,6 +70,8 @@ use std::{
 use uuid::Uuid;
 
 pub(crate) mod a11y;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) mod cached_views_check;
 mod image_atlas;
 mod native_view;
 mod prompts;
@@ -4236,6 +4238,10 @@ impl Window {
         if self.platform_window.prepare_frame() {
             self.refresh();
         }
+        #[cfg(any(test, feature = "test-support"))]
+        if cached_views_check::caches_nothing() {
+            self.refreshing = true;
+        }
         self.focus_generation_before_draw = self.focus_generation;
         self.invalidate_entities();
         cx.entities.clear_accessed();
@@ -4554,12 +4560,10 @@ impl Window {
         #[cfg(feature = "profiler")]
         let request_layout_start = Instant::now();
         let root = self.root.as_ref().unwrap().clone();
-        let mut root_element = if std::env::var_os("GPUI_CACHE_ROOT").is_some() {
-            root.cached(crate::StyleRefinement::default().size_full())
-                .into_any_element()
-        } else {
-            root.into_any_element()
-        };
+        #[cfg(not(any(test, feature = "test-support")))]
+        let mut root_element = root.into_any_element();
+        #[cfg(any(test, feature = "test-support"))]
+        let mut root_element = cached_views_check::root_element(root);
         let root_layout_id = root_element.request_layout(self, cx);
         #[cfg(feature = "profiler")]
         let prepaint_start = Instant::now();
@@ -4916,29 +4920,6 @@ impl Window {
     /// ones rendered: too late for the refresh that asks for, so they're drawn again.
     pub(crate) fn moved_focus_while_drawing(&self) -> bool {
         self.focus_generation != self.focus_generation_before_draw
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn check_cached_views(&mut self, cx: &mut App) {
-        // An animation draws the next frame by itself.
-        let pending = self.next_frame_callbacks.borrow().len();
-        let shown = self.painted_frame();
-        let renders = self.view_renders.clone();
-        self.refreshing = true;
-        self.draw(cx).clear(cx);
-        self.view_renders = renders;
-        self.checked_generation = self.rendered_frame.generation;
-        let fresh = self.painted_frame();
-        let old: Vec<_> = shown.iter().filter(|item| !fresh.contains(item)).take(8).collect();
-        let missing: Vec<_> = fresh.iter().filter(|item| !shown.contains(item)).take(8).collect();
-        if !old.is_empty() || !missing.is_empty() {
-            eprintln!(
-                "STALE{} in {:?}: {}",
-                if pending > 0 { "+" } else { "" },
-                std::thread::current().name().unwrap_or_default(),
-                format!("was {old:?} now {missing:?}").replace('\n', " "),
-            );
-        }
     }
 
     /// How many times a view was rendered in this window, rather than drawn from its cache.

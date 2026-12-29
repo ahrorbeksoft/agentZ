@@ -753,20 +753,6 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   shortcuts are `secondary-…` (Cmd on macOS, Ctrl on Linux). In a terminal, Zed's Linux keys:
   Ctrl-Shift-C/V/A/F, Ctrl-Shift-L to clear, and the Ctrl keys the shortcuts take elsewhere
   (Ctrl-B, -D, -E, -J, -N, -O, -P, -Q, -W) go to the shell.
-- **Drawing only what changed** (`view_part.rs`, `ViewPart`, `still`): every change in the window
-  renders the shell and the open thread's view again, the cursor's blink too, but their big
-  still parts are drawn from what they last drew, as Zed draws its docks and panes: the title
-  bar, the sidebar, the thread's toolbar, its conversation and its docked panel, the side
-  panel's tabs, what has the thread's place, and the sheets. A part is drawn again once anything
-  it read is notified, at another place, size or text size, and on every refresh of the window
-  (a theme, a setting, focus, the window's size or activity, a drag, a menu). So what one shows
-  has to come from an entity that's notified as it changes; what its owner sets as the window is
-  drawn, with no notify, is its input (`Surroundings`), and the whole window is drawn every 30
-  seconds for the times it shows (`CLOCK_INTERVAL`). `shell/still_parts_tests.rs` makes each
-  kind of change and compares the frame with one that draws everything: add yours there. An
-  unoptimized build's frame, layout and paint alone, for 80 threads beside a long one: 21 ms with
-  everything drawn; 5 ms for a blink or a letter, 13 ms for a step of scrolling and 17 ms for a
-  streamed chunk (`shell/frame_cost_tests.rs`, `what_a_frame_costs`).
 - **Window frame** (`window_decorations.rs`, `Shell::render_title_bar`; Zed's
   `client_side_decorations` and `platform_title_bar`): the window asks for client-side
   decorations and the desktop entry's app id (`dev.agentz.agentZ`). Where the desktop leaves the
@@ -910,6 +896,25 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   be reached or runs an older server, by its own icon with a dot: accent for an update,
   warning for attention, dim while it reconnects. Its tooltip says which and why, and a click
   opens Settings › Machines.
+- **Drawing only what changed** (`view_part.rs`, `ViewPart`, `still`): every change in the window
+  renders the shell and the open thread's view again, the cursor's blink too, but their big
+  still parts are drawn from what they last drew, as Zed draws its docks and panes: the title
+  bar, the sidebar, the thread's toolbar, its conversation and its docked panel, the side
+  panel's tabs, what has the thread's place, and the sheets. A part is drawn again once anything
+  it read is notified, at another place, size or text size, and on every refresh of the window
+  (a theme, a setting, focus, the window's size or activity, a drag, a menu). So what one shows
+  has to come from an entity that's notified as it changes; what its owner sets as the window is
+  drawn, with no notify, is its input (`Surroundings`), and the whole window is drawn every 30
+  seconds for the times it shows (`CLOCK_INTERVAL`). `shell/still_parts_tests.rs` makes each
+  kind of change and compares the frame with one that draws everything: add yours there. Every
+  other test looks for what stays old too, once it's run with `GPUI_CHECK_CACHED_VIEWS=1`
+  (`cargo test -p app --bin agentz <module>:: -- --nocapture`), which prints `STALE` where a
+  window at rest isn't what drawing everything gives (`gpui`'s `window/cached_views_check.rs`,
+  in tests only, says what to leave out): run it on the modules you changed. An
+  unoptimized build's frame, layout and paint alone, for 80 threads beside a long one: 21 ms with
+  everything drawn; 5 ms for a blink or a letter, 13 ms for a step of scrolling and 17 ms for a
+  streamed chunk; with an edit of 1,500 lines or a run of 100 steps open 12 and 15 ms, where
+  making all their rows took 122 and 49 (`shell/frame_cost_tests.rs`, `what_a_frame_costs`).
 - **Dialogs fit their window** (`dialog_layout.rs`, `shell/modal_layer.rs`; `design/mobile-view`
   topic 13 A): every dialog's width comes from one helper (`dialog_width` /
   `dialog_surface`), its preferred width clamped to the window less a 12 px margin each side,

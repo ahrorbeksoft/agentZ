@@ -12,6 +12,14 @@ use gpui::{
 };
 use ui::v_flex;
 
+/// Whether a test measures what making every row takes.
+fn makes_all() -> bool {
+    #[cfg(test)]
+    return !crate::view_part::IS_ON.get();
+    #[cfg(not(test))]
+    false
+}
+
 type RenderRow = Box<dyn Fn(usize, &mut Window, &mut App) -> AnyElement>;
 
 /// `count` rows of `row_height`, each made by `render_row` while it's in view.
@@ -82,7 +90,7 @@ impl Element for KnownRow {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        if !window.content_mask().bounds.intersects(&bounds) {
+        if !window.content_mask().bounds.intersects(&bounds) && !makes_all() {
             return None;
         }
         // In a column, for the row to be as wide as it would be among the others.
@@ -170,12 +178,16 @@ impl Element for FixedRows {
         cx: &mut App,
     ) -> Self::PrepaintState {
         let mask = window.content_mask().bounds;
-        let rows = rows_between(
-            mask.top() - bounds.top(),
-            mask.bottom() - bounds.top(),
-            self.row_height,
-            self.count,
-        );
+        let rows = if makes_all() {
+            0..self.count
+        } else {
+            rows_between(
+                mask.top() - bounds.top(),
+                mask.bottom() - bounds.top(),
+                self.row_height,
+                self.count,
+            )
+        };
         let space = size(
             AvailableSpace::Definite(bounds.size.width),
             AvailableSpace::Definite(self.row_height),

@@ -8,7 +8,10 @@ use agentz_protocol::Request;
 use agentz_protocol::terminal::TerminalInput;
 use agentz_protocol::thread::{Entry, SetupCard, SetupKind};
 use agentz_protocol::workspace::{SetupStepState, WorkspaceSetup};
-use gpui::{EntityId, Modifiers, MouseButton, TestAppContext, VisualTestContext, point};
+use gpui::{
+    EntityId, Modifiers, MouseButton, TestAppContext, TouchEvent, TouchId, TouchPhase,
+    VisualTestContext, point,
+};
 use projects::{ThreadId, Unreadable, UnreadableFile, WorkspaceKind};
 
 use super::frame_cost_tests::{open_full, views};
@@ -31,13 +34,7 @@ struct Drawn {
 impl Drawn {
     fn open(cx: &mut TestAppContext) -> (Self, &mut VisualTestContext) {
         let (shell, cx) = open_full(cx);
-        // A scrollbar fades by the computer's clock, so it would look different in each frame.
-        cx.update(|_, cx| {
-            let store = AppSettingsStore::global(cx);
-            store.update(cx, |store, cx| {
-                store.update(|settings| settings.reduce_motion = ReduceMotion::On, cx)
-            });
-        });
+        reduce_motion(cx);
         cx.simulate_resize(gpui::size(px(2200.), px(1000.)));
         click("toggle-side-panel", cx);
         assert!(cx.debug_bounds("thread-inspector").is_some());
@@ -91,6 +88,16 @@ impl Drawn {
         assert_nothing_old_shows(what, cx);
         drawn
     }
+}
+
+/// A scrollbar fades by the computer's clock, so it would look different in each frame.
+fn reduce_motion(cx: &mut VisualTestContext) {
+    cx.update(|_, cx| {
+        let store = AppSettingsStore::global(cx);
+        store.update(cx, |store, cx| {
+            store.update(|settings| settings.reduce_motion = ReduceMotion::On, cx)
+        });
+    });
 }
 
 /// What shows is what drawing everything shows.
@@ -291,15 +298,15 @@ fn the_sidebars_sections_and_notices_are_drawn(cx: &mut TestAppContext) {
             true,
             &|cx| click("snoozed-shelf-toggle", cx),
         ),
-        ("a pin", format!("pin-mark-{}", pinned.0).leak(), true, &|cx| {
-            store.update(cx, |store, cx| store.pin_thread(pinned, None, cx))
-        }),
         (
-            "a wake",
-            card_of(snoozed.0),
+            "a pin",
+            format!("pin-mark-{}", pinned.0).leak(),
             true,
-            &|cx| store.update(cx, |store, cx| store.wake_thread(snoozed, cx)),
+            &|cx| store.update(cx, |store, cx| store.pin_thread(pinned, None, cx)),
         ),
+        ("a wake", card_of(snoozed.0), true, &|cx| {
+            store.update(cx, |store, cx| store.wake_thread(snoozed, cx))
+        }),
         ("a refused change", "refusal-notice", true, &|cx| {
             client.update(cx, |client, cx| {
                 client.set_status_for_test(MachineStatus::Connecting, cx)
@@ -573,4 +580,106 @@ fn focus_moved_as_the_window_is_drawn_shows(cx: &mut TestAppContext) {
         })
         .collect();
     assert_eq!(typed, [b"l".to_vec()]);
+}
+
+/// A long message cut to its first lines opens and closes, and the open thread is snoozed,
+/// wakes, and is archived, which leaves it its message box.
+#[gpui::test]
+fn a_long_message_and_what_becomes_of_the_open_thread_are_drawn(cx: &mut TestAppContext) {
+    let (drawn, cx) = Drawn::open(cx);
+    let agent_view = view(&drawn.shell, cx);
+    let thread = agent_view.read_with(cx, |view, _| view.thread_for_test());
+    let store = cx.update(|_, cx| Machines::local(cx).read(cx).projects().clone());
+    let open = ThreadId(5);
+    let later = crate::clock::now() + Duration::from_secs(60 * 60);
+    let of_the_message: [(&str, Change); 3] = [
+        ("a long message", &|cx| {
+            thread.update(cx, |thread, cx| {
+                thread.update_state_for_test(|state| state.finished_turns.clear(), cx);
+                thread.set_entries_for_test(
+                    vec![
+                        Entry::UserMessage("One more line of it.\n\n".repeat(30)),
+                        Entry::AgentMessage("Done.".into()),
+                    ],
+                    cx,
+                )
+            })
+        }),
+        ("all of it", &|cx| click("show-full-message-0", cx)),
+        ("less of it", &|cx| click("show-full-message-0", cx)),
+    ];
+    for (what, change) in of_the_message {
+        assert!(
+            drawn.after(what, cx, change).contains(&"conversation"),
+            "{what}"
+        );
+    }
+    let of_the_thread: [(&str, Change); 4] = [
+        ("a snooze", &|cx| {
+            store.update(cx, |store, cx| {
+                store.snooze_thread(open, later, cx).expect("a snooze")
+            })
+        }),
+        ("a wake", &|cx| {
+            store.update(cx, |store, cx| store.wake_thread(open, cx))
+        }),
+        ("archiving", &|cx| {
+            store.update(cx, |store, cx| store.archive_thread(open, cx))
+        }),
+        ("taking it back", &|cx| {
+            store.update(cx, |store, cx| store.unarchive_thread(open, cx))
+        }),
+    ];
+    for (what, change) in of_the_thread {
+        assert!(drawn.after(what, cx, change).contains(&"sidebar"), "{what}");
+    }
+}
+
+/// On a phone the list of threads is the kept part: a row a finger rests on lights up until it
+/// moves, the list pulled down shows its spinner, and a row says how its thread is called.
+#[gpui::test]
+fn a_phones_list_is_drawn(cx: &mut TestAppContext) {
+    let (shell, cx) = open_full(cx);
+    reduce_motion(cx);
+    cx.simulate_resize(gpui::size(px(390.), px(844.)));
+    shell.update_in(cx, |shell, window, cx| shell.mobile_back(window, cx));
+    cx.run_until_parked();
+    let store = cx.update(|_, cx| Machines::local(cx).read(cx).projects().clone());
+    let row = (100..180)
+        .filter_map(|thread| cx.debug_bounds(format!("phone-row-local-{thread}").leak()))
+        .find(|row| (px(200.)..px(600.)).contains(&row.center().y))
+        .expect("a row in view");
+    let touch = |phase, y: f32, cx: &mut VisualTestContext| {
+        cx.simulate_event(TouchEvent {
+            id: TouchId(1),
+            phase,
+            position: row.center() + point(px(0.), px(y)),
+            predicted_position: None,
+            force: None,
+        });
+        cx.executor().advance_clock(Duration::from_millis(60));
+        cx.run_until_parked();
+    };
+    let painted = |cx: &mut VisualTestContext| cx.update(|window, _| window.painted_frame());
+    assert_nothing_old_shows("the list", cx);
+    let at_rest = painted(cx);
+    touch(TouchPhase::Started, 0., cx);
+    assert_ne!(painted(cx), at_rest, "the row is pressed");
+    assert_nothing_old_shows("a finger resting", cx);
+    for y in [30., 80., 160.] {
+        touch(TouchPhase::Moved, y, cx);
+        assert_nothing_old_shows("a pull", cx);
+    }
+    assert!(cx.debug_bounds("phone-pull-band").is_some());
+    touch(TouchPhase::Ended, 160., cx);
+    assert_nothing_old_shows("the pull let go", cx);
+    store.update(cx, |store, cx| {
+        let mut snapshot = store.snapshot();
+        for thread in &mut snapshot.threads {
+            thread.title = format!("Renamed {}", thread.id.0);
+        }
+        store.set_snapshot(snapshot, cx);
+    });
+    cx.run_until_parked();
+    assert_nothing_old_shows("a rename", cx);
 }

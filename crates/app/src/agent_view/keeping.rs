@@ -74,6 +74,29 @@ impl AgentView {
             .update(cx, |thread, cx| thread.set_entries_for_test(messages, cx));
     }
 
+    /// Opens every folded turn and run, for tests of the rows folded in them.
+    #[cfg(test)]
+    pub(crate) fn open_work_for_test(&mut self, cx: &mut Context<Self>) {
+        use super::Row;
+        loop {
+            let mut has_closed = false;
+            for row in self.rows.clone() {
+                has_closed |= match row {
+                    Row::TurnHead(head) => !head.is_open && self.opened_turns.insert(head.start),
+                    Row::Group(group) => {
+                        !group.is_open && self.opened_groups.insert(group.entries.start)
+                    }
+                    _ => false,
+                };
+            }
+            if !has_closed {
+                break;
+            }
+            self.lay_out_rows(&[], cx);
+        }
+        cx.notify();
+    }
+
     #[cfg(test)]
     pub(crate) fn scroll_to_for_test(&self, item: usize, cx: &mut Context<Self>) {
         self.list_state.scroll_to(gpui::ListOffset {

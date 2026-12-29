@@ -204,34 +204,8 @@ fn open_in(
     (view, cx)
 }
 
-/// Opens every folded turn and run, for tests of the rows folded in them.
 fn open_work(view: &Entity<AgentView>, cx: &mut VisualTestContext) {
-    view.update(cx, |view, cx| {
-        loop {
-            let closed: Vec<Row> = view
-                .rows
-                .iter()
-                .filter(|row| match row {
-                    Row::TurnHead(head) => !head.is_open,
-                    Row::Group(group) => !group.is_open,
-                    _ => false,
-                })
-                .cloned()
-                .collect();
-            if closed.is_empty() {
-                break;
-            }
-            for row in closed {
-                match row {
-                    Row::TurnHead(head) => view.opened_turns.insert(head.start),
-                    Row::Group(group) => view.opened_groups.insert(group.entries.start),
-                    _ => false,
-                };
-            }
-            view.lay_out_rows(&[], cx);
-        }
-        cx.notify();
-    });
+    view.update(cx, |view, cx| view.open_work_for_test(cx));
     cx.run_until_parked();
 }
 

@@ -2472,23 +2472,8 @@ impl App {
                 }
 
                 #[cfg(any(test, feature = "test-support"))]
-                if matches!(self.mode, GpuiMode::Test { .. })
-                    && self.pending_effects.is_empty()
-                    && std::env::var_os("GPUI_CHECK_CACHED_VIEWS").is_some()
-                {
-                    let windows: Vec<_> = self
-                        .windows
-                        .values()
-                        .filter_map(|window| {
-                            let window = window.as_deref()?;
-                            (window.checked_generation != window.rendered_frame.generation)
-                                .then_some(window.handle)
-                        })
-                        .collect();
-                    for window in windows {
-                        self.update_window(window, |_, window, cx| window.check_cached_views(cx))
-                            .unwrap();
-                    }
+                if self.pending_effects.is_empty() {
+                    crate::window::cached_views_check::check_windows(self);
                 }
 
                 if self.pending_effects.is_empty() {

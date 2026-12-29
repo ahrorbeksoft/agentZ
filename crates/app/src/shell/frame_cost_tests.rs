@@ -10,7 +10,7 @@ use agentz_protocol::thread::{Entry, FileDiff, ToolCall, TurnTime};
 use gpui::{AssetSource as _, EntityId, TestAppContext, VisualTestContext, point};
 use projects::{ProjectsSnapshot, Thread};
 
-use super::full_place::tests::{bounds, open_five, view};
+use super::full_place::tests::{bounds, click, open_five, view};
 use super::modal_tests::demo_project;
 use super::panel_tests::set_panel;
 use super::*;
@@ -21,43 +21,48 @@ const REPLY: &str = "The totals went wrong because `round` ran **before** the ta
 ```ts\nconst total = round(sum + tax);\n```\n\nThe tests pass, and the page shows the right \
 total for every currency that has no cents.";
 
-/// A turn: a message, some work and a reply.
-fn turn(index: usize) -> Vec<Entry> {
-    let call = |name: &str, title: String, kind, text: Vec<String>, diffs| {
-        Entry::ToolCall(ToolCall {
-            text: text.into_iter().map(Into::into).collect(),
-            diffs,
-            ..ToolCall::new(
-                acp::ToolCallId::new(format!("{name}-{index}")),
-                title,
-                kind,
-                acp::ToolCallStatus::Completed,
-            )
-        })
-    };
-    let run = call(
-        "run",
-        "`npm test`".into(),
-        acp::ToolKind::Execute,
-        vec!["PASS src/total.test.ts\n".repeat(12)],
-        Vec::new(),
-    );
-    let edit = call(
-        "edit",
-        "Edit src/total.ts".into(),
-        acp::ToolKind::Edit,
-        Vec::new(),
-        vec![FileDiff {
+fn finished_call(id: String, title: &str, kind: acp::ToolKind) -> ToolCall {
+    ToolCall::new(
+        acp::ToolCallId::new(id),
+        title.into(),
+        kind,
+        acp::ToolCallStatus::Completed,
+    )
+}
+
+fn command(index: usize) -> Entry {
+    Entry::ToolCall(ToolCall {
+        text: vec!["PASS src/total.test.ts\n".repeat(12).into()],
+        ..finished_call(format!("run-{index}"), "`npm test`", acp::ToolKind::Execute)
+    })
+}
+
+fn edit(index: usize, old_text: Option<String>, new_text: String) -> Entry {
+    Entry::ToolCall(ToolCall {
+        diffs: vec![FileDiff {
             path: "/tmp/demo/src/total.ts".into(),
-            old_text: Some("const total = round(sum);\n".into()),
-            new_text: "const total = round(sum + tax);\n".into(),
+            old_text,
+            new_text,
             start_line: Some(4),
         }],
-    );
+        ..finished_call(
+            format!("edit-{index}"),
+            "Edit src/total.ts",
+            acp::ToolKind::Edit,
+        )
+    })
+}
+
+/// A turn: a message, some work and a reply.
+fn turn(index: usize) -> Vec<Entry> {
     vec![
         Entry::UserMessage(format!("Message {index}: why is the total off by one?")),
-        run,
-        edit,
+        command(index),
+        edit(
+            index,
+            Some("const total = round(sum);\n".into()),
+            "const total = round(sum + tax);\n".into(),
+        ),
         Entry::AgentMessage(REPLY.into()),
     ]
 }
@@ -200,8 +205,46 @@ fn cpu_time() -> Duration {
     Duration::from_nanos(ran.expect("Linux says how long a thread ran"))
 }
 
+/// What a frame of the conversation costs with a turn's long work opened in it: a file of 1,500
+/// lines written, or a run of 100 commands.
+fn cost_of_opened_work(shell: &Entity<Shell>, cx: &mut VisualTestContext) {
+    let written: String = (0..1_500)
+        .map(|line| format!("const line{line} = round(sum + tax);\n"))
+        .collect();
+    let works = [
+        ("an edit of 1,500 lines", vec![edit(0, None, written)]),
+        ("a run of 100 steps", (0..100).map(command).collect()),
+    ];
+    let agent_view = view(shell, cx);
+    let thread = agent_view.read_with(cx, |view, _| view.thread_for_test());
+    for (what, work) in works {
+        let steps = work.len();
+        thread.update(cx, |thread, cx| {
+            let mut entries = vec![Entry::UserMessage("Go".into())];
+            entries.extend(work);
+            entries.push(Entry::AgentMessage("Done".into()));
+            thread.update_state_for_test(|state| state.finished_turns.clear(), cx);
+            thread.set_entries_for_test(entries, cx);
+        });
+        cx.run_until_parked();
+        agent_view.update(cx, |view, cx| view.open_work_for_test(cx));
+        cx.run_until_parked();
+        if steps == 1 {
+            if cx.debug_bounds("tool-diff-lines-1-0").is_none() {
+                click("tool-call-row-1", cx);
+            }
+            assert!(cx.debug_bounds("tool-diff-lines-1-0").is_some());
+        } else {
+            assert!(cx.debug_bounds("work-group-steps-1").is_some());
+        }
+        cost(what, 20, shell, cx, |_, cx| {
+            thread.update(cx, |_, cx| cx.notify())
+        });
+    }
+}
+
 /// The window's cost for what it does most: the cursor's blink, a letter typed, a streamed
-/// chunk, a step of scrolling and the working line's shimmer.
+/// chunk, a step of scrolling and the working line's shimmer, and with long work opened.
 #[test]
 #[ignore = "measures how long frames take; run it by itself with --nocapture"]
 fn what_a_frame_costs() {
@@ -277,5 +320,10 @@ fn what_a_frame_costs() {
                 ..Default::default()
             })
         });
+    }
+    for keeps_parts in [false, true] {
+        crate::view_part::IS_ON.set(keeps_parts);
+        println!("-- opened work, all of it made: {}", !keeps_parts);
+        cost_of_opened_work(&shell, cx);
     }
 }

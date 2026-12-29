@@ -33,7 +33,7 @@ pub(crate) fn still<V: Render>(view: &Entity<V>) -> AnyElement {
 
 #[cfg(test)]
 thread_local! {
-    /// Off, every frame draws everything, to compare with.
+    /// Off, every frame draws everything, the rows out of view too, to compare with.
     pub(crate) static IS_ON: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
 }
 
