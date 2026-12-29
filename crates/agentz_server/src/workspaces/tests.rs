@@ -4,7 +4,6 @@
 
 use agentz_protocol::workspace::WorkspaceRemoval;
 
-use super::branches::local_branches;
 use super::checkouts::parse_worktree_branches;
 use super::*;
 
@@ -146,10 +145,107 @@ async fn workspaces_start_from_a_branch_a_tag_shares_its_name_with() {
     assert_eq!(run(&workspace.path, &["rev-parse", "HEAD"]).await, release);
 
     // A pasture's copy is put on its branch the same way.
-    switch_copy(&repo, "agentz/copy", "release", false)
+    switch_copy(&repo, Switch::New("agentz/copy"), "release")
         .await
         .expect("switches");
     assert_eq!(run(&repo, &["rev-parse", "HEAD"]).await, release);
+
+    // So is one brought up to date with the project's.
+    let pasture = root.path().join("pasture");
+    let (repo_arg, pasture_arg) = (repo.to_string_lossy(), pasture.to_string_lossy());
+    run(
+        root.path(),
+        &["clone", "-q", "-b", "main", &repo_arg, &pasture_arg],
+    )
+    .await;
+    sync(&repo, &pasture, "release", false)
+        .await
+        .expect("syncs");
+    assert_eq!(run(&pasture, &["rev-parse", "HEAD"]).await, release);
+    // A name is never read as an option, one of which has git run a command.
+    let ran = root.path().join("ran");
+    let option = format!("--upload-pack=touch {}; git-upload-pack", ran.display());
+    assert!(sync(&repo, &pasture, &option, false).await.is_err());
+    assert!(!ran.exists());
+
+    let listed = local_branches(&repo).await.expect("lists");
+    assert!(listed.contains(&"release".to_string()), "{listed:?}");
+    assert!(!listed.contains(&"heads/release".to_string()));
+}
+
+/// A hook that fails once the files are there costs the workspace nothing, and a failure that
+/// leaves no workspace leaves no branch either, so the same name can be tried again.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_failing_hook_or_filter_leaves_nothing_in_the_way() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let root = tempfile::tempdir().expect("temp dir");
+    let repo = repository(root.path()).await;
+    let data_dir = root.path().join("data");
+    // What a pasture brings of the project's own edits doesn't fit its base, so it's switched in
+    // two tries.
+    run(&repo, &["checkout", "-q", "-b", "base"]).await;
+    std::fs::write(repo.join("README.md"), "# Theirs\n").expect("write");
+    run(&repo, &["commit", "-q", "-a", "-m", "theirs"]).await;
+    run(&repo, &["checkout", "-q", "main"]).await;
+    std::fs::write(repo.join("README.md"), "# Mine\n").expect("write");
+    let hook = repo.join(".git/hooks/post-checkout");
+    std::fs::create_dir_all(repo.join(".git/hooks")).expect("create");
+    std::fs::write(&hook, "#!/bin/sh\necho no git-lfs >&2\nexit 2\n").expect("write");
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).expect("a hook");
+    let new = |kind: WorkspaceKind| NewWorkspace {
+        kind,
+        repo: repo.clone(),
+        data_dir: data_dir.clone(),
+        base: Some("base".into()),
+        branch: Some(format!("hook/{}", kind.label().to_lowercase())),
+        submodules: false,
+    };
+    for kind in [WorkspaceKind::Worktree, WorkspaceKind::Pasture] {
+        let workspace = create(new(kind)).await.expect("only the hook failed");
+        assert_eq!(
+            current_branch(&workspace.path).await.expect("a branch"),
+            workspace.branch
+        );
+        let readme = workspace.path.join("README.md");
+        assert_eq!(
+            std::fs::read_to_string(&readme).expect("read"),
+            "# Theirs\n"
+        );
+        let was = CheckedOut::of(&workspace.path).await;
+        remove(&repo, &workspace, true).await.expect("removes");
+        recreate(&repo, &workspace, &was)
+            .await
+            .expect("only the hook failed");
+        assert_eq!(
+            std::fs::read_to_string(&readme).expect("read"),
+            "# Theirs\n"
+        );
+    }
+
+    std::fs::remove_file(&hook).expect("removed");
+    std::fs::write(repo.join(".gitattributes"), "*.asset filter=broken\n").expect("write");
+    std::fs::write(repo.join("big.asset"), "big\n").expect("write");
+    run(&repo, &["add", "-A"]).await;
+    run(&repo, &["commit", "-q", "-m", "asset"]).await;
+    run(&repo, &["config", "filter.broken.required", "true"]).await;
+    run(&repo, &["config", "filter.broken.smudge", "false"]).await;
+    let branch = || NewWorkspace {
+        base: None,
+        branch: Some("filter".into()),
+        ..new(WorkspaceKind::Worktree)
+    };
+    assert!(create(branch()).await.is_err());
+    assert!(
+        !local_branches(&repo)
+            .await
+            .expect("lists")
+            .contains(&"filter".to_string())
+    );
+    run(&repo, &["config", "filter.broken.smudge", "cat"]).await;
+    let workspace = create(branch()).await.expect("the same name again");
+    assert!(workspace.path.join("big.asset").exists());
 }
 
 #[tokio::test]
@@ -178,9 +274,12 @@ async fn removed_workspaces_are_made_again_on_their_branch() {
         assert_eq!(removal, WorkspaceRemoval::Removed);
         assert!(!workspace.path.exists());
 
-        recreate(&repo, &workspace, Some(&head))
-            .await
-            .expect("made again");
+        // As noted before the branch was: it's the workspace's own.
+        let was = CheckedOut {
+            head: Some(head.clone()),
+            ..Default::default()
+        };
+        recreate(&repo, &workspace, &was).await.expect("made again");
         assert_eq!(
             current_branch(&workspace.path).await.expect("branch"),
             workspace.branch
@@ -198,8 +297,53 @@ async fn removed_workspaces_are_made_again_on_their_branch() {
             }
         }
         assert!(
-            recreate(&repo, &workspace, None).await.is_err(),
+            recreate(&repo, &workspace, &was).await.is_err(),
             "it's there already"
         );
     }
+}
+
+/// An agent can switch branches in its workspace, whose work is on that one then: made again,
+/// it goes on there, or at its commit when git can't check that branch out twice.
+#[tokio::test]
+async fn removed_workspaces_come_back_to_what_was_checked_out() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let repo = repository(root.path()).await;
+    let workspace = create(NewWorkspace {
+        kind: WorkspaceKind::Worktree,
+        repo: repo.clone(),
+        data_dir: root.path().join("data"),
+        base: None,
+        branch: Some("agentz/fix".into()),
+        submodules: false,
+    })
+    .await
+    .expect("creates");
+    let path = &workspace.path;
+    run(path, &["checkout", "-q", "-b", "feature/real"]).await;
+    std::fs::write(path.join("work.txt"), "work\n").expect("write");
+    run(path, &["add", "-A"]).await;
+    run(path, &["commit", "-q", "-m", "work"]).await;
+    let head = head_commit(path).await;
+
+    let was = CheckedOut::of(path).await;
+    remove(&repo, &workspace, true).await.expect("removes");
+    let on = recreate(&repo, &workspace, &was).await.expect("made again");
+    assert_eq!(on.as_deref(), Some("feature/real"));
+    assert_eq!(current_branch(path).await.expect("branch"), on);
+    assert!(path.join("work.txt").exists());
+
+    // The user took the branch over in the project's own folder.
+    remove(&repo, &workspace, true).await.expect("removes");
+    run(&repo, &["checkout", "-q", "feature/real"]).await;
+    let on = recreate(&repo, &workspace, &was).await.expect("made again");
+    assert_eq!(on, None);
+    assert_eq!(head_commit(path).await, head);
+
+    let was = CheckedOut::of(path).await;
+    assert!(was.is_detached);
+    remove(&repo, &workspace, true).await.expect("removes");
+    let on = recreate(&repo, &workspace, &was).await.expect("made again");
+    assert_eq!(on, None);
+    assert_eq!(head_commit(path).await, head);
 }

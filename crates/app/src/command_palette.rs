@@ -14,6 +14,7 @@ use crate::controls::{nothing_listed, picker_note};
 use crate::dialog_layout::{
     DialogFrame, PICKER_LIST_HEIGHT, PICKER_WIDTH, dialog_surface, picker_search_row,
 };
+use crate::shortcut_sheet::command_titles;
 
 const KEY_CONTEXT: &str = "CommandPalette";
 
@@ -44,7 +45,8 @@ pub fn init(cx: &mut App) {
 struct Command {
     name: SharedString,
     action: Box<dyn Action>,
-    search_terms: &'static [&'static str],
+    /// What finds it besides its name, folded as a query is.
+    search_terms: Vec<String>,
 }
 
 pub struct CommandPalette {
@@ -70,6 +72,7 @@ impl Focusable for CommandPalette {
 impl CommandPalette {
     /// Opened while `previous_focus` still has focus, so its actions are the available ones.
     pub fn new(previous_focus: FocusHandle, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let titles = command_titles(cx);
         let mut commands: Vec<Command> = window
             .available_actions(cx)
             .into_iter()
@@ -79,7 +82,7 @@ impl CommandPalette {
             })
             .map(|action| Command {
                 name: humanize_action_name(action.name()).into(),
-                search_terms: search_terms(action.name()),
+                search_terms: search_terms(action.name(), &titles),
                 action,
             })
             .collect();
@@ -235,18 +238,30 @@ impl Render for CommandPalette {
     }
 }
 
-fn search_terms(action_name: &str) -> &'static [&'static str] {
-    SEARCH_TERMS
+/// A command's own search terms, and what the shortcut sheet calls it ("Change Model" for
+/// "agent: toggle model selector").
+fn search_terms(action_name: &str, titles: &[(&'static str, &'static str)]) -> Vec<String> {
+    let own = SEARCH_TERMS
         .iter()
-        .find(|(name, _)| *name == action_name)
-        .map(|(_, terms)| *terms)
-        .unwrap_or_default()
+        .filter(|(name, _)| *name == action_name)
+        .flat_map(|(_, terms)| terms.iter());
+    titles
+        .iter()
+        .filter(|(name, _)| *name == action_name)
+        .map(|(_, title)| title)
+        .chain(own)
+        .map(|term| fold_query(term))
+        .collect()
+}
+
+fn fold_query(text: &str) -> String {
+    normalize_action_query(&fold_search_text(text))
 }
 
 /// The commands `typed` finds, by index, with where their names matched. As Zed's palette sorts
 /// them, the closest come first, since Enter runs the first; those as close stay in order.
 fn matching_commands(typed: &str, commands: &[Command]) -> Vec<(usize, Vec<usize>)> {
-    let query = SearchQuery::new(&normalize_action_query(&fold_search_text(typed)));
+    let query = SearchQuery::new(&fold_query(typed));
     let mut matches: Vec<(usize, MatchRank, Vec<usize>)> = commands
         .iter()
         .enumerate()
@@ -372,7 +387,7 @@ mod tests {
             .map(|name| Command {
                 name: humanize_action_name(name).into(),
                 action: Box::new(menu::Confirm),
-                search_terms: super::search_terms(name),
+                search_terms: super::search_terms(name, &[]),
             })
             .collect()
     }
@@ -418,6 +433,50 @@ mod tests {
         let positions = |query: &str| matching_commands(query, &commands)[0].1.clone();
         assert!(positions("messages").is_empty());
         assert_eq!(positions("find"), [7, 8, 9, 10]);
+    }
+
+    /// Typing what the shortcut sheet calls a command finds it, for every one the palette can
+    /// list.
+    #[gpui::test]
+    fn a_command_is_found_by_what_the_shortcut_sheet_calls_it(cx: &mut gpui::TestAppContext) {
+        let titles = cx.update(|cx| {
+            crate::init_for_test(cx);
+            crate::shortcut_sheet::command_titles(cx)
+        });
+        let mut names: Vec<&str> = titles
+            .iter()
+            .map(|(name, _)| *name)
+            .filter(|name| {
+                let namespace = name.split("::").next().unwrap_or_default();
+                !super::HIDDEN_NAMESPACES.contains(&namespace)
+            })
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        let commands: Vec<Command> = names
+            .iter()
+            .map(|name| Command {
+                name: humanize_action_name(name).into(),
+                action: Box::new(menu::Confirm),
+                search_terms: super::search_terms(name, &titles),
+            })
+            .collect();
+        for (title, name) in [
+            ("Change Model", "agent: toggle model selector"),
+            ("Paste as Plain Text", "agent: paste raw"),
+            ("Switch Project…", "agentz: toggle project switcher"),
+            ("Toggle Changes", "agentz: toggle diff"),
+        ] {
+            assert_eq!(found(title, &commands)[0], name);
+        }
+        for (name, title) in &titles {
+            if names.contains(name) {
+                assert!(
+                    found(title, &commands).contains(&humanize_action_name(name)),
+                    "{title} finds {name}"
+                );
+            }
+        }
     }
 
     #[test]

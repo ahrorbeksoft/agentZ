@@ -64,7 +64,7 @@ mod storage_reads;
 mod subagents;
 mod subthread_limit;
 mod terminal_requests;
-mod terminal_shells;
+pub(crate) mod terminal_shells;
 mod thread_changes;
 mod thread_copies;
 mod thread_frames;
@@ -110,6 +110,7 @@ use tokio::task::JoinSet;
 use crate::accounts::AccountStore;
 use crate::agent_settings::AgentSettingsStore;
 use crate::artifacts::ArtifactStore;
+use crate::folder_git::{FolderGit, GitDirHead};
 use crate::keep_awake::KeepAwake;
 use crate::pages::{self, Pages};
 use crate::repositories::RepositoryChecks;
@@ -362,6 +363,8 @@ pub(crate) struct Server {
     repository_checks: RepositoryChecks,
     /// The folders whose branches were last read, so a new one is read at once.
     git_head_folders: BTreeSet<PathBuf>,
+    /// The saved revision of the projects at which there was no new one.
+    git_head_folders_checked: Option<u64>,
     reading_git_heads: bool,
     /// The projects whose folders were last looked in for an icon, with the icon file chosen
     /// for each then, so a new project or a new choice is looked at at once.
@@ -372,6 +375,8 @@ pub(crate) struct Server {
     reading_copy_statuses: bool,
     /// The folders terminal threads are in are being read in git.
     reading_terminal_folders: bool,
+    /// What git last said of each of those folders, and what the folder had checked out then.
+    terminal_folder_gits: BTreeMap<PathBuf, (GitDirHead, FolderGit)>,
     /// A read of the local servers threads started is running.
     scanning_local_servers: bool,
     /// When one last ended.

@@ -188,7 +188,6 @@ fn identity() -> RepositoryIdentity {
         remote_name: "upstream".into(),
         remote_url: "https://github.com/t3tools/t3code.git".into(),
         display_name: Some("T3 Code".into()),
-        owner: Some("t3tools".into()),
         name: Some("t3code".into()),
     }
 }

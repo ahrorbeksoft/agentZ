@@ -6,6 +6,7 @@
 //! files can go back to the checkpoint the message's turn started from.
 
 use agentz_protocol::agents::AgentId;
+use agentz_protocol::diff::RestoreAvailability;
 use agentz_protocol::thread::{
     Entry, HandoffSource, PendingHandoff, ThreadState, ThreadView, edit_handoff, handoff_budget,
 };
@@ -14,16 +15,28 @@ use anyhow::{Context as _, Result, anyhow};
 use projects::{ThreadCreator, ThreadId};
 use util::ResultExt as _;
 
+use crate::checkpoints::Checkpoints;
 use crate::continuations;
 use crate::transcripts;
 
 use super::workspace_requests::new_session_window;
 use super::{ClientId, Server};
 
+/// An edit on its way.
+struct Edit {
+    client: ClientId,
+    id: u64,
+    thread_id: ThreadId,
+    entry: usize,
+    prompt: Vec<PromptPart>,
+    /// The agent that wrote the new message, when not the user: it's marked as that agent's, like
+    /// any message it sends.
+    from: Option<ThreadCreator>,
+}
+
 impl Server {
-    /// [`agentz_protocol::Request::EditMessage`]: with `put_files_back`, the files go back
-    /// first, and the edit is made once they have. `from` is the agent that wrote the new
-    /// message, when not the user: it's marked as that agent's, like any message it sends.
+    /// [`agentz_protocol::Request::EditMessage`]: with `put_files_back`, the files go back once
+    /// it's sure that the edit is made, before its message is sent.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn edit_message(
         &mut self,
@@ -38,17 +51,28 @@ impl Server {
         if let Err(error) = self.check_edit(thread_id, entry) {
             return self.respond(client, id, Err(error));
         }
+        let edit = Edit {
+            client,
+            id,
+            thread_id,
+            entry,
+            prompt,
+            from,
+        };
         if !put_files_back {
-            return self.start_edit_from(client, id, thread_id, entry, prompt, from);
+            return self.start_edit_from(edit, None);
         }
-        let checkpoints = match self.restorable_checkpoints(thread_id) {
+        let checkpoints = match self.checkpoints_for_restore(thread_id) {
             Ok(checkpoints) => checkpoints,
             Err(error) => return self.respond(client, id, Err(error)),
         };
         self.spawn_then(
-            async move { checkpoints.restore_message(entry).await },
-            move |server, restored| match restored {
-                Ok(()) => server.start_edit_from(client, id, thread_id, entry, prompt, from),
+            async move {
+                checkpoints.ensure_message_restores(entry).await?;
+                anyhow::Ok(checkpoints)
+            },
+            move |server, checkpoints| match checkpoints {
+                Ok(checkpoints) => server.start_edit_from(edit, Some(checkpoints)),
                 Err(error) => server.respond(client, id, Err(error)),
             },
         );
@@ -62,7 +86,11 @@ impl Server {
         thread_id: ThreadId,
         entry: usize,
     ) {
-        let Ok(checkpoints) = self.restorable_checkpoints(thread_id) else {
+        let checkpoints = match self.restore_availability(thread_id) {
+            RestoreAvailability::Available => self.checkpoints(thread_id),
+            _ => None,
+        };
+        let Some(checkpoints) = checkpoints else {
             return self.respond(client, id, Ok(Response::ChangedFiles(Vec::new())));
         };
         self.spawn_then(
@@ -148,32 +176,13 @@ impl Server {
         Ok(())
     }
 
-    /// The thread's checkpoints, where its files may go back to one.
-    fn restorable_checkpoints(
-        &self,
-        thread_id: ThreadId,
-    ) -> Result<crate::checkpoints::Checkpoints> {
-        if let agentz_protocol::diff::RestoreAvailability::Unavailable(reason) =
-            self.restore_availability(thread_id)
-        {
-            return Err(anyhow!(reason));
-        }
-        self.checkpoints(thread_id).context("no such thread")
-    }
-
-    /// When the live session advertised a rewind cursor before `entry`, rewinds that same
-    /// session (`session/rewind`) and sends `prompt` once `session_rewound` and the response
+    /// When the live session advertised a rewind cursor before the message, rewinds that same
+    /// session (`session/rewind`) and sends the edit once `session_rewound` and the response
     /// arrive; if the agent refuses, leaves the conversation intact for the client to keep its
-    /// draft. Otherwise falls back to starting a new session with a handoff.
-    fn start_edit_from(
-        &mut self,
-        client: ClientId,
-        id: u64,
-        thread_id: ThreadId,
-        entry: usize,
-        prompt: Vec<PromptPart>,
-        from: Option<ThreadCreator>,
-    ) {
+    /// draft. Otherwise falls back to starting a new session with a handoff. With `files`, the
+    /// thread's checkpoints, the files go back once the agent has, or before the new session.
+    fn start_edit_from(&mut self, edit: Edit, files: Option<Checkpoints>) {
+        let (client, id, thread_id, entry) = (edit.client, edit.id, edit.thread_id, edit.entry);
         if let Err(error) = self.check_edit(thread_id, entry) {
             return self.respond(client, id, Err(error));
         }
@@ -195,15 +204,70 @@ impl Server {
                     }
                     Err(error) => return self.respond(client, id, Err(error)),
                 };
-            self.spawn_then(rewind, move |server, result| {
-                let answer =
-                    result.and_then(|()| server.finish_rewind_edit(thread_id, entry, prompt, from));
-                server.respond(client, id, answer);
+            self.spawn_then(rewind, move |server, result| match (result, files) {
+                (Ok(()), Some(files)) => server.put_files_back_after_rewind(edit, files),
+                (result, _) => {
+                    let answer = result.and_then(|()| {
+                        server.finish_rewind_edit(thread_id, entry, edit.prompt, edit.from)
+                    });
+                    server.respond(client, id, answer);
+                }
             });
             return;
         }
-        let result = self.replace_from(thread_id, entry, prompt, from);
-        self.respond(client, id, result);
+        let Some(files) = files else {
+            let result = self.replace_from(thread_id, entry, edit.prompt, edit.from);
+            return self.respond(client, id, result);
+        };
+        self.spawn_then(
+            async move {
+                files.restore_message(entry).await?;
+                anyhow::Ok(files)
+            },
+            move |server, files| {
+                let files = match files {
+                    Ok(files) => files,
+                    Err(error) => return server.respond(client, id, Err(error)),
+                };
+                // A turn may have started since, which the edit then can't be made over.
+                match server.check_edit(thread_id, entry) {
+                    Ok(()) => {
+                        let result = server.replace_from(thread_id, entry, edit.prompt, edit.from);
+                        server.respond(client, id, result);
+                    }
+                    Err(refusal) => server.spawn_then(
+                        async move { files.undo_restore(true).await },
+                        move |server, undone| {
+                            undone.log_err();
+                            server.respond(client, id, Err(refusal));
+                        },
+                    ),
+                }
+            },
+        );
+    }
+
+    fn put_files_back_after_rewind(&mut self, edit: Edit, files: Checkpoints) {
+        let entry = edit.entry;
+        self.spawn_then(
+            async move { files.restore_message(entry).await },
+            move |server, restored| {
+                let answer = match restored {
+                    Ok(()) => {
+                        server.finish_rewind_edit(edit.thread_id, entry, edit.prompt, edit.from)
+                    }
+                    Err(error) => {
+                        // The next message goes on from there all the same.
+                        server.note_rewind(edit.thread_id, entry).log_err();
+                        Err(error.context(
+                            "the conversation went back, but the files couldn't. Send the \
+                             message to go on without them",
+                        ))
+                    }
+                };
+                server.respond(edit.client, edit.id, answer);
+            },
+        );
     }
 
     fn finish_rewind_edit(
@@ -213,6 +277,12 @@ impl Server {
         prompt: Vec<PromptPart>,
         from: Option<ThreadCreator>,
     ) -> Result<Response> {
+        self.note_rewind(thread_id, entry)?;
+        self.prompt_from(ConnectionId::Thread(thread_id), prompt, None, None, from)
+    }
+
+    /// Notes that the thread's session went back to before the message at `entry`.
+    fn note_rewind(&mut self, thread_id: ThreadId, entry: usize) -> Result<()> {
         let forked_from = self
             .projects
             .thread(thread_id)
@@ -231,7 +301,7 @@ impl Server {
         }
         // Started again, the agent could load the session as it was before the rewind.
         self.agent_connections.forget(thread_id);
-        self.prompt_from(ConnectionId::Thread(thread_id), prompt, None, None, from)
+        Ok(())
     }
 
     /// Cuts the conversation before the message at `entry`, opens a new session told what
@@ -243,8 +313,6 @@ impl Server {
         prompt: Vec<PromptPart>,
         from: Option<ThreadCreator>,
     ) -> Result<Response> {
-        // The files went back meanwhile, but a turn may have started since.
-        self.check_edit(thread_id, entry)?;
         let thread = self
             .projects
             .thread(thread_id)

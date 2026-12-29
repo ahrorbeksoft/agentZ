@@ -110,7 +110,7 @@ fn found() -> Vec<TerminalShell> {
 /// Git for Windows' `bin\bash.exe`, which sets up its environment, as opposed to
 /// `System32\bash.exe`, WSL's, which a `bash` on `PATH` often is.
 #[cfg(windows)]
-fn git_bash() -> Option<PathBuf> {
+pub(crate) fn git_bash() -> Option<PathBuf> {
     let mut roots: Vec<PathBuf> = ["ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"]
         .into_iter()
         .filter_map(std::env::var_os)

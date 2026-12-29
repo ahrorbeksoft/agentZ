@@ -1,9 +1,11 @@
-//! Undoing a revert: the toast that offers it for ten seconds, and the request that puts the
-//! pre-revert checkpoint back while the server still keeps it.
+//! Reverting and undoing it: the request for either and what comes of it, and the toast that
+//! offers the undo for ten seconds.
 
 use std::time::Duration;
 
+use agentz_protocol::diff::ThreadDiff;
 use agentz_protocol::{Request, Response};
+use anyhow::Result;
 use gpui::{AnyElement, Context, PromptLevel, Task, Window};
 use scheduler::Instant;
 use ui::{Tooltip, prelude::*};
@@ -24,11 +26,23 @@ pub(super) struct UndoNotice {
     _expiry: Task<()>,
 }
 
+/// What a revert or its undo has for the user, but for the toast.
+enum RevertProblem {
+    /// Files changed since the revert, which its undo would throw away.
+    ChangedSince,
+    Failed(String),
+}
+
 impl DiffPanel {
-    /// Whether the server still keeps the last revert's pre-revert checkpoint, and this thread
-    /// hasn't started its next turn since.
+    /// Whether the panel offers Undo Revert, in the toast or in the header after it. Its key
+    /// works only then: pressed much later with nothing saying so, it would bring back what the
+    /// user took away long ago.
     pub fn can_undo_revert(&self) -> bool {
-        !self.undo_revert_dropped && self.diff.as_ref().is_some_and(|diff| diff.undo_revert)
+        self.undo_notice.is_some()
+            || self
+                .diff
+                .as_ref()
+                .is_some_and(|diff| self.shows_undo_revert(diff))
     }
 
     pub fn has_undo_notice(&self) -> bool {
@@ -105,47 +119,117 @@ impl DiffPanel {
             return false;
         }
         self.undo_notice = None;
+        self.send_undo(false, window, cx);
+        true
+    }
+
+    fn send_undo(&mut self, discard_changes: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let request = Request::UndoRevert {
+            thread_id: self.thread_id,
+            scope: self.scope,
+            discard_changes,
+        };
+        self.send_revert(request, None, window, cx);
+    }
+
+    /// Sends a revert, whose undo the toast then offers as `undo_label`, or without one a
+    /// revert's undo.
+    pub(super) fn send_revert(
+        &mut self,
+        request: Request,
+        undo_label: Option<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let failure_title = match undo_label {
+            Some(_) => "Couldn't revert",
+            None => "Couldn't undo the revert",
+        };
+        let request = self.client.read(cx).request(request);
+        self.is_reverting = true;
         self.loading = true;
         cx.notify();
-        let scope = self.scope;
-        let thread_id = self.thread_id;
-        let client = self.client.clone();
-        let request = client
-            .read(cx)
-            .request(Request::UndoRevert { thread_id, scope });
-        self._load = cx.spawn_in(window, async move |this, cx| {
+        self._revert = cx.spawn_in(window, async move |this, cx| {
             let response = request.await;
-            let failure = this
-                .update(cx, |this, cx| {
-                    this.loaded();
-                    cx.notify();
-                    match response {
-                        Ok(Response::ThreadDiff(diff)) => {
-                            this.set_diff(diff);
-                            None
-                        }
-                        Ok(response) => Some(format!("Unexpected response: {response:?}")),
-                        Err(error) => Some(format!("{error:#}")),
-                    }
-                })
+            let problem = this
+                .update(cx, |this, cx| this.reverted(response, undo_label, cx))
                 .ok()
                 .flatten();
-            if let Some(failure) = failure {
-                let answer = cx.update(|window, cx| {
-                    window.prompt(
-                        PromptLevel::Critical,
-                        "Couldn't undo the revert",
-                        Some(&failure),
-                        &["OK"],
-                        cx,
-                    )
-                });
-                if let Ok(answer) = answer {
-                    answer.await.ok();
-                }
+            let (level, title, detail, answers): (_, _, _, &[&str]) = match &problem {
+                None => return,
+                Some(RevertProblem::ChangedSince) => (
+                    PromptLevel::Warning,
+                    "Undo the revert?",
+                    "Files changed since the revert. Undoing it discards those changes.",
+                    &["Undo Revert", "Cancel"],
+                ),
+                Some(RevertProblem::Failed(failure)) => (
+                    PromptLevel::Critical,
+                    failure_title,
+                    failure.as_str(),
+                    &["OK"],
+                ),
+            };
+            let answer =
+                cx.update(|window, cx| window.prompt(level, title, Some(detail), answers, cx));
+            let Ok(answer) = answer else {
+                return;
+            };
+            if answer.await == Ok(0) && matches!(problem, Some(RevertProblem::ChangedSince)) {
+                this.update_in(cx, |this, window, cx| this.send_undo(true, window, cx))
+                    .ok();
             }
         });
-        true
+    }
+
+    /// Shows what the thread changed once a revert or its undo is done.
+    fn reverted(
+        &mut self,
+        response: Result<Response>,
+        undo_label: Option<SharedString>,
+        cx: &mut Context<Self>,
+    ) -> Option<RevertProblem> {
+        self.is_reverting = false;
+        self.loaded();
+        cx.notify();
+        let load = std::mem::take(&mut self.load_after_revert);
+        let problem = match response {
+            Ok(Response::ThreadDiff(diff)) => {
+                self.revert_done(diff, load, undo_label, cx);
+                None
+            }
+            Ok(Response::ChangedFiles(_)) => Some(RevertProblem::ChangedSince),
+            Ok(response) => Some(RevertProblem::Failed(format!(
+                "Unexpected response: {response:?}"
+            ))),
+            Err(error) => Some(RevertProblem::Failed(format!("{error:#}"))),
+        };
+        // One that failed can have changed what there is to undo.
+        if load || matches!(problem, Some(RevertProblem::Failed(_))) {
+            self.reload(cx);
+        }
+        problem
+    }
+
+    fn revert_done(
+        &mut self,
+        diff: ThreadDiff,
+        is_stale: bool,
+        undo_label: Option<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        let undo_available = diff.undo_revert;
+        if !is_stale {
+            self.set_diff(diff);
+        }
+        if let Some(label) = undo_label
+            && undo_available
+        {
+            // The server just wrote the undo refs, even when a turn was already running: they
+            // last until the next one starts.
+            self.undo_revert_dropped = false;
+            self.offer_revert_undo(label, cx);
+        }
     }
 
     /// The toast in the diff panel's bottom centre: "Reverted the latest turn · 1 file", with

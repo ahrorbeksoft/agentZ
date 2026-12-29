@@ -470,6 +470,27 @@ fn long_line_numbers_do_not_wrap(cx: &mut gpui::TestAppContext) {
     }
 }
 
+/// A later file's header keeps off the file above it, and its own lines off its foot.
+#[gpui::test]
+fn every_files_lines_start_as_far_under_its_header(cx: &mut gpui::TestAppContext) {
+    let diff = ready_diff(&patch_for(&["a.txt", "b.txt"]), false);
+    let client = test_client(cx);
+    client.update(cx, |client, _| {
+        client.answer_for_test(move |request| match request {
+            Request::ThreadDiff { .. } => Some(Response::ThreadDiff(diff.clone())),
+            _ => None,
+        });
+    });
+    let (_, cx) = cx.add_window_view(|_, cx| DiffPanel::new(client.clone(), ThreadId(2), cx));
+    cx.run_until_parked();
+    let mut under = |header, line| {
+        let header = cx.debug_bounds(header).expect("the header's button");
+        cx.debug_bounds(line).expect("a line").top() - header.bottom()
+    };
+    let first = under("diff-file-view-0", "diff-number-0-0");
+    assert_eq!(under("diff-file-view-1", "diff-number-1-0"), first);
+}
+
 /// A load fails while the machine is away, so Changes loads again once it's back.
 #[gpui::test]
 fn changes_load_again_once_the_machine_is_back(cx: &mut gpui::TestAppContext) {
@@ -777,5 +798,128 @@ fn revert_is_immediate_and_undo_outlives_the_toast(cx: &mut gpui::TestAppContext
         3,
         "the header's key still undoes after the toast"
     );
+    assert!(cx.debug_bounds("diff-header-undo-revert").is_none());
+}
+
+/// A thread whose latest turn was reverted by a click, its server answering as `answer` says
+/// in place of the revert's and the diff's.
+fn reverted_panel(
+    answer: impl Fn(&Request) -> Option<Response> + 'static,
+    cx: &mut gpui::TestAppContext,
+) -> (
+    Entity<ServerClient>,
+    Entity<DiffPanel>,
+    &mut gpui::VisualTestContext,
+) {
+    let before = ready_diff(&patch_for(&["a.txt"]), false);
+    let client = test_client(cx);
+    client.update(cx, |client, _| {
+        client.answer_for_test(move |request| {
+            answer(request).or_else(|| match request {
+                Request::ThreadDiff { .. } => Some(Response::ThreadDiff(before.clone())),
+                Request::RestoreCheckpoint { .. } => {
+                    Some(Response::ThreadDiff(ready_diff("", true)))
+                }
+                _ => None,
+            })
+        });
+    });
+    let panel = cx.update(|cx| cx.new(|cx| DiffPanel::new(client.clone(), ThreadId(2), cx)));
+    let harness_panel = panel.clone();
+    let (_, cx) = cx.add_window_view(move |_, _| DiffPanelHarness {
+        panel: harness_panel,
+    });
+    cx.run_until_parked();
+    panel.update_in(cx, |panel, window, cx| {
+        window.focus(&panel.focus_handle(cx), cx);
+        panel.restore(window, cx);
+    });
+    (client, panel, cx)
+}
+
+/// Picking another scope while a revert runs doesn't lose its answer, and loads that scope only
+/// once it's done: before, the server could answer with what's being reverted.
+#[gpui::test]
+fn a_scope_picked_during_a_revert_waits_for_it(cx: &mut gpui::TestAppContext) {
+    let (client, panel, cx) = reverted_panel(|_| None, cx);
+    let loads = |cx: &mut gpui::VisualTestContext| {
+        let sent = client.read_with(cx, |client, _| client.sent_for_test());
+        sent.into_iter()
+            .filter_map(|request| match request {
+                Request::ThreadDiff { scope, .. } => Some(scope),
+                _ => None,
+            })
+            .collect::<Vec<DiffScope>>()
+    };
+    let drawn = std::rc::Rc::new(std::cell::Cell::new(false));
+    let _drawn = cx.update(|_, cx| {
+        let drawn = drawn.clone();
+        cx.observe(&panel, move |_, _| drawn.set(true))
+    });
+    panel.update(cx, |panel, cx| panel.set_scope(DiffScope::All, cx));
+    assert!(drawn.get(), "its header names the scope at once");
+    assert_eq!(
+        loads(cx),
+        [DiffScope::LatestTurn],
+        "the revert is on its way"
+    );
+    cx.run_until_parked();
+    assert_eq!(loads(cx), [DiffScope::LatestTurn, DiffScope::All]);
+    assert!(cx.debug_bounds("diff-undo-notice").is_some());
+}
+
+/// Files changed since a revert are in no checkpoint, so undoing it asks before it discards
+/// them, and its key does nothing where the panel doesn't offer it.
+#[gpui::test]
+fn undoing_a_revert_asks_before_discarding_changes(cx: &mut gpui::TestAppContext) {
+    let (client, panel, cx) = reverted_panel(
+        |request| match request {
+            Request::ThreadDiff { .. } => Some(Response::ThreadDiff(ready_diff("", true))),
+            Request::UndoRevert {
+                discard_changes, ..
+            } => Some(if *discard_changes {
+                Response::ThreadDiff(ready_diff(&patch_for(&["a.txt"]), false))
+            } else {
+                Response::ChangedFiles(vec!["mine.txt".into()])
+            }),
+            _ => None,
+        },
+        cx,
+    );
+    cx.run_until_parked();
+    let undos = |cx: &mut gpui::VisualTestContext| {
+        client.read_with(cx, |client, _| {
+            client
+                .sent_for_test()
+                .iter()
+                .filter_map(|request| match request {
+                    Request::UndoRevert {
+                        discard_changes, ..
+                    } => Some(*discard_changes),
+                    _ => None,
+                })
+                .collect::<Vec<bool>>()
+        })
+    };
+    cx.executor()
+        .advance_clock(crate::diff_panel::undo::UNDO_REVERT_DURATION);
+    cx.run_until_parked();
+    panel.update(cx, |panel, cx| panel.set_scope(DiffScope::WorkingTree, cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("secondary-z");
+    cx.run_until_parked();
+    assert!(undos(cx).is_empty(), "nothing on screen offers it");
+
+    panel.update(cx, |panel, cx| panel.set_scope(DiffScope::LatestTurn, cx));
+    cx.run_until_parked();
+    for answer in ["Cancel", "Undo Revert"] {
+        cx.simulate_keystrokes("secondary-z");
+        cx.run_until_parked();
+        assert!(cx.has_pending_prompt());
+        cx.simulate_prompt_answer(answer);
+        cx.run_until_parked();
+    }
+    assert_eq!(undos(cx), [false, false, true]);
+    assert!(!cx.has_pending_prompt());
     assert!(cx.debug_bounds("diff-header-undo-revert").is_none());
 }

@@ -4,6 +4,7 @@
 
 use std::time::Duration;
 
+use agentz_protocol::diff::{DiffStatus, RestoreAvailability, ThreadDiff};
 use agentz_protocol::terminal::{TerminalExit, TerminalFrame};
 use agentz_protocol::{Request, Response};
 use gpui::{Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point};
@@ -1114,4 +1115,58 @@ fn a_phone_keeps_only_what_it_draws(cx: &mut TestAppContext) {
     assert!(!is_shown("diff-panel", cx));
     to_phone(cx);
     assert!(!is_shown("diff-panel", cx));
+}
+
+/// Undo Revert's key works from the whole window while Changes shows it, but not under Settings
+/// or behind another tab, where nothing says what it would bring back.
+#[gpui::test]
+fn undo_reverts_key_works_while_changes_shows_it(cx: &mut TestAppContext) {
+    let (shell, cx) = open_five(cx);
+    let client = cx.update(|_, cx| Machines::local(cx));
+    client.update(cx, |client, _| {
+        client.answer_for_test(|request| match request {
+            Request::ThreadDiff { .. } | Request::UndoRevert { .. } => {
+                Some(Response::ThreadDiff(ThreadDiff {
+                    status: DiffStatus::Ready,
+                    turns: 1,
+                    files: Vec::new(),
+                    truncated: false,
+                    restore: RestoreAvailability::Available,
+                    finished_turns: Vec::new(),
+                    base_ref: None,
+                    added: 0,
+                    removed: 0,
+                    undo_revert: true,
+                }))
+            }
+            _ => None,
+        });
+    });
+    let undos = |cx: &mut VisualTestContext| {
+        let sent = client.read_with(cx, |client, _| client.sent_for_test());
+        sent.iter()
+            .filter(|request| matches!(request, Request::UndoRevert { .. }))
+            .count()
+    };
+    let press_undo = |cx: &mut VisualTestContext| {
+        shell.update_in(cx, |shell, window, cx| {
+            window.focus(&shell.focus_handle, cx)
+        });
+        press(UndoRevert, cx);
+    };
+    press_undo(cx);
+    assert_eq!(undos(cx), 0, "Changes is closed");
+    press(ToggleSidePanel, cx);
+    assert_eq!(drawn_tabs(&shell, cx), [[PanelTab::Changes]]);
+    press_undo(cx);
+    assert_eq!(undos(cx), 1);
+
+    press(crate::OpenSettings, cx);
+    press_undo(cx);
+    assert_eq!(undos(cx), 1, "under Settings");
+    shell.update_in(cx, |shell, window, cx| shell.close_settings(window, cx));
+    cx.run_until_parked();
+    open_file(&shell, PAY, cx);
+    press_undo(cx);
+    assert_eq!(undos(cx), 1, "behind a file");
 }

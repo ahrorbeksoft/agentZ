@@ -669,7 +669,6 @@ mod view_tests {
                     remote_name: "origin".into(),
                     remote_url: "https://github.com/ahrorbeksoft/agentZ.git".into(),
                     display_name: None,
-                    owner: Some("ahrorbeksoft".into()),
                     name: Some("agentZ".into()),
                 });
                 let projects = client.read(cx).projects().clone();

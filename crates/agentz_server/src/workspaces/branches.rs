@@ -8,11 +8,13 @@ use agentz_protocol::workspace::remote_branch;
 use anyhow::{Result, anyhow};
 
 use super::short_id;
-use crate::git::{NO_HOOKS, git};
+use crate::git::{NO_HOOKS, git, ref_exists};
 
 const BRANCH_PREFIX: &str = "agentz/";
 /// A fetch that hangs (a remote that's down, a login it waits for) gives up after this.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long another fetch gets to be done with the ref both move.
+const FETCH_AGAIN_AFTER: Duration = Duration::from_millis(100);
 /// t3code's limit for a branch name made from a title.
 const MAX_TITLE_BRANCH_CHARS: usize = 64;
 
@@ -42,13 +44,77 @@ async fn fetch_for_itself(folder: &Path, what: &[&str]) -> Result<()> {
     fetch(folder, &args).await
 }
 
+/// Tries once more when what stopped it has likely passed ([`has_likely_passed`]).
 async fn fetch(folder: &Path, args: &[&str]) -> Result<()> {
-    // Nobody can answer a login prompt for the server.
-    let fetching = git(folder, args, &[("GIT_TERMINAL_PROMPT", "0")]);
+    // Nobody can answer a login prompt for the server, and its failures are told apart by git's
+    // own words.
+    let env = [("GIT_TERMINAL_PROMPT", "0"), ("LC_ALL", "C")];
+    let fetching = async {
+        match git(folder, args, &env).await {
+            Err(error) if has_likely_passed(&error.to_string()) => {
+                log::info!("fetching in {} again: {error:#}", folder.display());
+                tokio::time::sleep(FETCH_AGAIN_AFTER).await;
+                git(folder, args, &env).await
+            }
+            fetched => fetched,
+        }
+    };
     tokio::time::timeout(FETCH_TIMEOUT, fetching)
         .await
         .map_err(|_| anyhow!("the fetch took too long"))??;
     Ok(())
+}
+
+/// Whether a fetch failed by something the next one needn't meet (t3code's `isRefLockFailure`,
+/// `isHttpTransferFailure` and `isSshConnectionDrop`): another fetch moved the same ref, as when
+/// several threads start from origin's branch at once, or the connection dropped. Not a host
+/// that isn't found or refuses, nor a login that fails.
+fn has_likely_passed(error: &str) -> bool {
+    /// What curl says of a connection lost halfway, whose words vary with its TLS library.
+    const HTTP_DROPS: [&str; 14] = [
+        "Operation too slow",
+        "Recv failure",
+        "Send failure",
+        "reset",
+        "closed",
+        "EOF",
+        "eof",
+        "Empty reply",
+        "partial file",
+        "bytes missing",
+        "framing layer",
+        "SSL_ERROR_SYSCALL",
+        "non-properly terminated",
+        "receive handshake",
+    ];
+    /// These name the host, which could have such a word in it.
+    const NEVER_CONNECTED: [&str; 3] =
+        ["Could not resolve", "Failed to connect", "Couldn't connect"];
+    const SSH_DROPS: [&str; 6] = [
+        "Connection closed by ",
+        "Connection reset by ",
+        "closed by remote host",
+        "Read from remote host ",
+        "client_loop: send disconnect",
+        "client_loop: ssh_packet_write_poll",
+    ];
+    let has_any = |line: &str, words: &[&str]| words.iter().any(|word| line.contains(word));
+    error.lines().any(|line| {
+        let http = line
+            .split_once("unable to access '")
+            .and_then(|(_, rest)| rest.split_once("': "))
+            .map(|(_, message)| message);
+        match http {
+            Some(message) => !has_any(message, &NEVER_CONNECTED) && has_any(message, &HTTP_DROPS),
+            None => {
+                line.contains("cannot lock ref")
+                    || (line.contains("Unable to create '") && line.contains(".lock'"))
+                    || line.contains("failed: incorrect old value provided")
+                    || line.contains("RPC failed; curl ")
+                    || has_any(line, &SSH_DROPS)
+            }
+        }
+    })
 }
 
 /// Renames a workspace's branch `from` to `to`, unless `to` is taken in it or (for a pasture's
@@ -66,16 +132,8 @@ pub(crate) async fn rename_branch(
     {
         return Ok(false);
     }
-    let reference = format!("refs/heads/{to}");
     for folder in [workspace, repo] {
-        let taken = git(
-            folder,
-            &["rev-parse", "--verify", "--quiet", &reference],
-            &[],
-        )
-        .await
-        .is_ok();
-        if taken {
+        if has_branch(folder, to).await {
             return Ok(false);
         }
     }
@@ -139,17 +197,18 @@ pub(super) async fn origin_branches(repo: &Path) -> Result<Vec<String>> {
     Ok(branches_under(repo, "refs/remotes/origin")
         .await?
         .into_iter()
-        .filter(|name| name != "origin/HEAD" && name != "origin")
+        .filter(|name| name != "origin/HEAD")
         .collect())
 }
 
+/// By name, as git's own short names turn into `heads/v1` where a tag is called `v1` too.
 async fn branches_under(repo: &Path, prefix: &str) -> Result<Vec<String>> {
     let output = git(
         repo,
         &[
             "for-each-ref",
             "--sort=-committerdate",
-            "--format=%(refname:short)",
+            "--format=%(refname:strip=2)",
             prefix,
         ],
         &[],
@@ -180,11 +239,7 @@ pub(crate) async fn origin_default(repo: &Path) -> Option<String> {
         return Some(branch);
     }
     for name in ["main", "master"] {
-        let reference = format!("refs/remotes/origin/{name}");
-        if git(repo, &["rev-parse", "--verify", "--quiet", &reference], &[])
-            .await
-            .is_ok()
-        {
+        if ref_exists(repo, &format!("refs/remotes/origin/{name}")).await {
             return Some(name.to_string());
         }
     }
@@ -224,4 +279,34 @@ pub(crate) async fn current_branch(folder: &Path) -> Result<Option<String>> {
     let output = git(folder, &["branch", "--show-current"], &[]).await?;
     let branch = output.trim();
     Ok((!branch.is_empty()).then(|| branch.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::has_likely_passed;
+
+    #[test]
+    fn only_what_passes_by_itself_is_fetched_again() {
+        for error in [
+            "git fetch failed: error: cannot lock ref 'refs/remotes/origin/main': is at 1 but \
+             expected 2",
+            "git fetch failed: fatal: Unable to create '/a/.git/refs/x.lock': File exists.",
+            "git fetch failed: error: fetching ref refs/remotes/origin/main failed: incorrect old \
+             value provided",
+            "git fetch failed: fatal: unable to access 'https://example.com/a.git/': Recv \
+             failure: Connection reset by peer",
+            "git fetch failed: kex_exchange_identification: Connection closed by remote host",
+        ] {
+            assert!(has_likely_passed(error), "{error}");
+        }
+        for error in [
+            "git fetch failed: fatal: couldn't find remote ref refs/heads/missing",
+            "git fetch failed: fatal: Authentication failed for 'https://example.com/a.git/'",
+            "git fetch failed: fatal: unable to access 'https://closed.example.com/a.git/': Could \
+             not resolve host: closed.example.com",
+            "git fetch failed: git@example.com: Permission denied (publickey).",
+        ] {
+            assert!(!has_likely_passed(error), "{error}");
+        }
+    }
 }

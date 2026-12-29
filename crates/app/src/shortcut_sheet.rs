@@ -181,9 +181,23 @@ impl ShortcutSheet {
 /// A group's title, and its rows: what each does, and its action, or a range's first and last.
 type Entries = (&'static str, Vec<(&'static str, Vec<Box<dyn Action>>)>);
 
-/// Every command the sheet names where `context_stack` is, whether or not a key there runs it.
-fn sheet_entries(context_stack: &[KeyContext], favorites: usize, cx: &App) -> Vec<Entries> {
-    let has = |context: &str| context_stack.iter().any(|entry| entry.contains(context));
+/// What the sheet calls each command, wherever it's named, for the command palette to find it
+/// by.
+pub(crate) fn command_titles(cx: &App) -> Vec<(&'static str, &'static str)> {
+    sheet_entries(|_| true, 0, cx)
+        .into_iter()
+        .flat_map(|(_, entries)| entries)
+        .flat_map(|(title, actions)| {
+            actions
+                .into_iter()
+                .map(move |action| (action.name(), title))
+        })
+        .collect()
+}
+
+/// Every command the sheet names in the key contexts there are (`has`), whether or not a key
+/// there runs it.
+fn sheet_entries(has: impl Fn(&str) -> bool, favorites: usize, cx: &App) -> Vec<Entries> {
     let entry = |label: &'static str, action: &dyn Action| (label, vec![action.boxed_clone()]);
     let range = |first: PickFavorite, last: PickFavorite| -> Vec<Box<dyn Action>> {
         if first == last {
@@ -404,7 +418,8 @@ fn sheet_entries(context_stack: &[KeyContext], favorites: usize, cx: &App) -> Ve
 
 /// The groups that apply where `context_stack` is: what's focused first.
 fn shortcut_groups(context_stack: &[KeyContext], favorites: usize, cx: &App) -> Vec<ShortcutGroup> {
-    sheet_entries(context_stack, favorites, cx)
+    let has = |context: &str| context_stack.iter().any(|entry| entry.contains(context));
+    sheet_entries(has, favorites, cx)
         .into_iter()
         .map(|(title, entries)| ShortcutGroup {
             title,
@@ -803,28 +818,12 @@ mod tests {
     /// Whatever agentZ binds a key to is named somewhere in the sheet, or left out by name.
     #[gpui::test]
     fn every_command_with_a_key_is_listed(cx: &mut TestAppContext) {
-        let everywhere = stack(&[
-            "Shell",
-            "AgentThread",
-            "AgentThreadFind",
-            "AgentComposer",
-            "DiffPanel",
-            "FileViewer",
-            "FileViewerFind",
-            "FileViewerMedia",
-            "ImageViewer",
-            "SidebarSearch",
-            "SidePanel",
-            "TerminalThread",
-            "TerminalFind",
-            "Terminal",
-        ]);
         cx.update(|cx| {
             crate::init_for_test(cx);
             init(cx);
             agent_view::init(cx);
             sidebar::init(cx);
-            let listed: Vec<&str> = sheet_entries(&everywhere, 9, cx)
+            let listed: Vec<&str> = sheet_entries(|_| true, 9, cx)
                 .iter()
                 .flat_map(|(_, entries)| entries)
                 .flat_map(|(_, actions)| actions)

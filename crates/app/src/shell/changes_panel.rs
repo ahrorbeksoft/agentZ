@@ -57,6 +57,14 @@ impl Shell {
         }
     }
 
+    /// The Changes panel while it can be seen, where it says what its key would undo.
+    pub(super) fn changes_in_sight(&self, cx: &App) -> Option<&Entity<DiffPanel>> {
+        let (_, tabs) = self.shown_panel(cx)?;
+        self.diff_panel
+            .as_ref()
+            .filter(|_| self.settings_page.is_none() && tabs.shows(&PanelTab::Changes))
+    }
+
     /// A thread's Changes, shown or as they were left.
     pub(super) fn changes_panel_of(&self, key: ThreadKey, cx: &App) -> Option<Entity<DiffPanel>> {
         self.diff_panel

@@ -123,6 +123,12 @@ pub struct DiffPanel {
     /// The changed files' list, beside the changes in the thread's place.
     file_list_scroll: UniformListScrollHandle,
     _load: Task<()>,
+    /// A revert or its undo is on its way: a load answered meanwhile would show changes it's
+    /// taking away, so loads wait for it.
+    is_reverting: bool,
+    load_after_revert: bool,
+    /// The revert's or its undo's answer, and what it asks or tells the user.
+    _revert: Task<()>,
     /// Asks again every few seconds while a scope shows the folder as it is.
     _live_refresh: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -194,6 +200,9 @@ impl DiffPanel {
             list_state: ListState::new(0, ListAlignment::Top, px(400.)),
             file_list_scroll: UniformListScrollHandle::new(),
             _load: Task::ready(()),
+            is_reverting: false,
+            load_after_revert: false,
+            _revert: Task::ready(()),
             _live_refresh: None,
             _subscriptions: subscriptions,
         };
@@ -241,7 +250,8 @@ impl DiffPanel {
         }
     }
 
-    /// Whether the server can say what changed; the panel says so where it can't.
+    /// Whether to ask what changed now: not where the server can't say, which the panel says, nor
+    /// while a revert runs, which loads again once it's done.
     fn can_load(&mut self, cx: &mut Context<Self>) -> bool {
         let client = self.client.read(cx);
         let can_load =
@@ -249,8 +259,15 @@ impl DiffPanel {
         if !can_load {
             self.error = Some("This agentz-server can't show changes; update it.".into());
             cx.notify();
+            return false;
         }
-        can_load
+        if self.is_reverting {
+            self.load_after_revert = true;
+            // Another scope can have been picked, whose name the header shows meanwhile.
+            cx.notify();
+            return false;
+        }
+        true
     }
 
     fn request_diff(

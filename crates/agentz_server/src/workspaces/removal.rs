@@ -19,7 +19,7 @@ use projects::{Workspace, WorkspaceKind};
 use util::ResultExt as _;
 
 use super::losses::{Loss, losses};
-use super::{current_branch, folder_name, remove_folder, short_id};
+use super::{CheckedOut, folder_name, remove_folder, short_id};
 use crate::git::git;
 
 /// A workspace's folder while it's deleted.
@@ -120,7 +120,11 @@ pub(crate) async fn delete(repo: &Path, workspace: &Workspace) -> Result<()> {
 /// Whether a workspace a server stopped in the middle of making again ([`super::recreate`]) is
 /// whole after all: another thread may work there by now. What's only part of one is cleared,
 /// to be made anew.
-pub(crate) async fn is_whole_or_cleared(repo: &Path, workspace: &Workspace) -> Result<bool> {
+pub(crate) async fn is_whole_or_cleared(
+    repo: &Path,
+    workspace: &Workspace,
+    was: &CheckedOut,
+) -> Result<bool> {
     let path = &workspace.path;
     if path.exists() {
         let is_whole = match workspace.kind {
@@ -132,10 +136,15 @@ pub(crate) async fn is_whole_or_cleared(repo: &Path, workspace: &Workspace) -> R
                 let index = git(path, &["rev-parse", "--git-path", "index"], &[]).await?;
                 path.join(index.trim()).exists()
             }
-            // The copy gets its branch once it's whole.
-            WorkspaceKind::Pasture => current_branch(path)
-                .await
-                .is_ok_and(|branch| branch == workspace.branch),
+            // The copy goes to what was checked out once it's whole.
+            WorkspaceKind::Pasture => {
+                let now = CheckedOut::of(path).await;
+                if was.is_detached {
+                    now.is_detached && now.head == was.head
+                } else {
+                    now.branch.as_ref() == was.branch.as_ref().or(workspace.branch.as_ref())
+                }
+            }
         };
         if is_whole {
             return Ok(true);

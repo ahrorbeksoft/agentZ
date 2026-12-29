@@ -66,13 +66,12 @@ pub(super) fn render_row(
                 FileChange::Renamed => ("Renamed", Color::Custom(diff_colors.modified)),
                 FileChange::Modified => ("", Color::Muted),
             };
-            h_flex()
+            let header = h_flex()
                 .id(("diff-file", index))
                 .w_full()
                 .px_2()
                 .py_1()
                 .gap_1p5()
-                .mt(if index == 0 { px(0.) } else { px(6.) })
                 .border_y_1()
                 .border_color(if is_current {
                     colors.border_focused.opacity(0.25)
@@ -214,7 +213,13 @@ pub(super) fn render_row(
                                     .ok();
                             }),
                         ),
-                )
+                );
+            // Room inside the row, as the list leaves out a row's margin: the next row lay over
+            // the header's foot.
+            div()
+                .w_full()
+                .when(index > 0, |row| row.pt(px(6.)))
+                .child(header)
                 .into_any_element()
         }
         Row::Hunk { file, hunk } => {
