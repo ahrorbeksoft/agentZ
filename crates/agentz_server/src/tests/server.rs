@@ -1,47 +1,67 @@
-//! The server itself: protocol versions, its state file, the machine's editors and icon,
+//! The server itself: its state file, the machine's icon,
 //! keeping the machine awake, and shutting down.
 
 use super::*;
 
-/// Clients of other protocol versions are in `updates.rs`: they can only update the server.
+/// A client of the same protocol that knows more requests hears that this server doesn't, and
+/// its connection goes on: ended, it connected and asked the same again without end.
 #[tokio::test(flavor = "multi_thread")]
-async fn welcomes_clients_of_its_protocol() {
-    let Some(server) = TestServer::start() else {
-        return;
-    };
-    let client = server.connect().await;
-    assert_eq!(client.welcome.error, None);
-    assert_eq!(client.welcome.pid, std::process::id());
-    assert!(!client.welcome.machine.id.is_empty());
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn lists_the_editors_installed_and_refuses_one_it_doesnt_know() {
+async fn a_request_it_doesnt_know_fails_alone() {
     let Some(server) = TestServer::start() else {
         return;
     };
     let mut client = server.connect().await;
-    match client.ok(Request::ListEditors).await {
-        Response::Editors(installed) => {
-            for id in installed {
-                assert!(agentz_protocol::editors::find(&id).is_some(), "{id}");
-            }
-        }
-        response => panic!("unexpected response: {response:?}"),
+    for request in [
+        serde_json::json!({ "BrewCoffee": { "cups": 2 } }),
+        serde_json::json!("BrewCoffee"),
+    ] {
+        let message = serde_json::json!({ "Request": { "id": 900, "request": request } });
+        write_message(&mut client.writer, &message)
+            .await
+            .expect("sent");
+        let answer = tokio::time::timeout(TIMEOUT, client.next_message())
+            .await
+            .expect("an answer in time");
+        let ServerMessage::Response {
+            id: 900,
+            result: Err(error),
+        } = answer
+        else {
+            panic!("unexpected message: {answer:?}");
+        };
+        assert_eq!(
+            error.message,
+            "this server doesn't know BrewCoffee; update it"
+        );
     }
-    let error = client
-        .request(Request::OpenInEditor {
-            editor: "notepad".into(),
-            path: server.project_dir.path().to_path_buf(),
-            line: None,
-        })
+    client.ok(Request::Ping).await;
+}
+
+/// What isn't even a message's outline ends the connection, which says why first.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_it_cant_read_at_all_closes_with_a_reason() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    write_message(&mut client.writer, &serde_json::json!({ "Hum": 1 }))
         .await
-        .expect_err("an editor agentZ doesn't know");
+        .expect("sent");
+    // Sent meanwhile and never read, it doesn't take the reason along.
+    write_message(&mut client.writer, &serde_json::json!({ "Hum": 2 }))
+        .await
+        .expect("sent");
+    let closing = tokio::time::timeout(TIMEOUT, client.next_message())
+        .await
+        .expect("the reason in time");
     assert!(
-        error.message.contains("unknown editor"),
-        "{}",
-        error.message
+        matches!(&closing, ServerMessage::Closing { reason } if reason.contains("couldn't read")),
+        "{closing:?}"
     );
+    let ended = tokio::time::timeout(TIMEOUT, read_message::<ServerMessage>(&mut client.reader))
+        .await
+        .expect("ends in time");
+    assert!(matches!(ended, Ok(None)), "{ended:?}");
 }
 
 /// A state file it can't read stops the server, which would otherwise start with no threads
@@ -182,18 +202,6 @@ async fn shuts_down_on_request() {
     let Some(server) = TestServer::start() else {
         return;
     };
-    let mut client = server.connect().await;
-    write_message(
-        &mut client.writer,
-        &serde_json::json!({"Request": {"id": 1, "request": {"FromTheFuture": {"x": 1}}}}),
-    )
-    .await
-    .expect("an unknown request");
-    let closed: Option<ServerMessage> = read_message(&mut client.reader).await.expect("read");
-    assert_eq!(
-        closed, None,
-        "a frame the protocol doesn't know ends its connection"
-    );
     let mut client = server.connect().await;
     client.ok(Request::Ping).await;
     client.ok(Request::Shutdown).await;

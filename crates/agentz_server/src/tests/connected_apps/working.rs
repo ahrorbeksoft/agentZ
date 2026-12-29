@@ -493,6 +493,54 @@ async fn no_mode_comes_along_with_copied_settings() {
     }
 }
 
+/// Another account for new threads is an app's to pick, unless they'd never ask there.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_account_that_never_asks_becomes_the_default() {
+    let data_dir = tempfile::tempdir().expect("temp dir");
+    std::fs::create_dir_all(data_dir.path().join("agents")).expect("agents folder");
+    std::fs::write(
+        data_dir.path().join("agents/accounts.json"),
+        r#"{"mock": {"accounts": [{"id": 1}, {"id": 2}], "last_id": 2}}"#,
+    )
+    .expect("two accounts");
+    let project_dir = tempfile::tempdir().expect("temp dir");
+    let Some(server) = TestServer::start_with(data_dir, project_dir) else {
+        return;
+    };
+    let (mut client, _) = with_project(&server).await;
+    let app = App::works(&server);
+    let pick = || {
+        let account = json!({"agentId": "mock", "account": 2});
+        json!({"name": "agentz_account_make_default", "arguments": account})
+    };
+    let never_asks = "bypassPermissions";
+    let mode = |mode: &str| {
+        AgentSettingsChange::SetDefaultMode(Some(acp::SessionModeId::new(mode.to_string())))
+    };
+    let option = |mode: &str| AgentSettingsChange::SetDefaultConfigOption {
+        config_id: "mode".into(),
+        value: Some(acp::SessionConfigOptionValue::value_id(mode.to_string())),
+    };
+    for (change, is_asked) in [
+        (mode("plan"), false),
+        (mode(never_asks), true),
+        (mode("plan"), false),
+        (option(never_asks), true),
+        (option("plan"), false),
+    ] {
+        client
+            .ok(Request::UpdateAgentSettings {
+                agent_id: AgentId::new("mock"),
+                account: Some(AccountId(2)),
+                change: change.clone(),
+            })
+            .await;
+        let answer = app.call("agentz_tool_call", pick()).await;
+        assert_eq!(answer.is_error, is_asked, "{change:?}: {}", answer.text);
+        assert!(!is_asked || answer.text.contains("asks the user in a card"));
+    }
+}
+
 static LOGGED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
 /// Notes what the server logs of apps' calls, for the test below.

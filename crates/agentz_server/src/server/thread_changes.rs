@@ -186,21 +186,6 @@ impl Server {
             config_options: thread.config_options().to_vec(),
             modes: thread.modes().cloned(),
         });
-        // Known once it has started.
-        let mcp_capabilities = thread
-            .command()
-            .is_some()
-            .then_some(&thread.state.capabilities.mcp_capabilities)
-            .filter(|capabilities| {
-                agent_id.as_ref().is_none_or(|agent_id| {
-                    self.agent_settings
-                        .all()
-                        .get(agent_id)
-                        .and_then(|settings| settings.mcp_capabilities.as_ref())
-                        != Some(*capabilities)
-                })
-            })
-            .cloned();
         let logged_in = thread.state.logged_in;
         let turn_failed = thread.turn_error().is_some();
         // Read once here: the events only say when it's news.
@@ -303,6 +288,9 @@ impl Server {
                             settings.last_mode = Some(mode)
                         });
                     }
+                }
+                (ConnectionId::Thread(thread_id), AgentThreadEvent::ModeBeforePlan(mode)) => {
+                    self.projects.set_mode_before_plan(thread_id, mode)
                 }
                 // What agentZ logged in, until the agent is logged out or in again elsewhere.
                 (_, AgentThreadEvent::LoggedIn(method)) => {
@@ -429,12 +417,6 @@ impl Server {
         // Remembered so clients can name the model of threads that aren't open.
         if let (ConnectionId::Thread(thread_id), Some(model)) = (connection, model) {
             self.projects.set_thread_model(thread_id, model);
-        }
-        // The same for every account, so it's kept in the agent's own settings.
-        if let (Some(agent_id), Some(capabilities)) = (&agent_id, mcp_capabilities) {
-            self.agent_settings.update(agent_id, |settings| {
-                settings.mcp_capabilities = Some(capabilities)
-            });
         }
         // And so the account's settings can list its options without starting it.
         if let Some(agent_id) = &agent_id

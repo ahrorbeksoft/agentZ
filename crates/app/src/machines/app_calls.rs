@@ -9,7 +9,7 @@ use agentz_protocol::mcp_servers::mcp_summary;
 use agentz_protocol::setup::{AppCall, MachineCall, SharedCall, SyncCall, ThreadCall};
 use agentz_protocol::{Request, ToolResult};
 use anyhow::{Context as _, Result, anyhow, bail};
-use gpui::{App, Context, Entity};
+use gpui::{App, AsyncApp, Context, Entity};
 use serde_json::{Value, json};
 use util::ResultExt as _;
 
@@ -92,22 +92,7 @@ impl Machines {
     ) {
         match call {
             MachineCall::List => {
-                let settings = AppSettingsStore::global(cx).read(cx).settings().clone();
-                let machines: Vec<Value> = settings
-                    .machines
-                    .iter()
-                    .map(|profile| {
-                        let machine = MachineId::Remote(profile.id);
-                        json!({
-                            "id": profile.id,
-                            "name": self.label(machine, cx),
-                            "label": profile.label,
-                            "target": ssh_target_public(&profile.target),
-                            "enabled": profile.enabled,
-                            "online": self.client(machine, cx).is_some_and(|client| client.read(cx).is_online()),
-                        })
-                    })
-                    .collect();
+                let machines = self.listed_machines(cx);
                 answer(source, call_id, Ok(json!({"machines": machines})), cx);
             }
             MachineCall::Add {
@@ -212,14 +197,10 @@ impl Machines {
                     Err(error) => return answer(source, call_id, Err(error), cx),
                 };
                 let set = boot_service::set(host, on, cx);
-                let source = source.clone();
-                cx.spawn(async move |_, cx| {
-                    let result = set
-                        .await
-                        .map(|status| json!({"keepRunning": status.installed}));
-                    answer_task(&source, call_id, result, cx);
-                })
-                .detach();
+                answer_when(source, call_id, cx, async move |_| {
+                    set.await
+                        .map(|status| json!({"keepRunning": status.installed}))
+                });
             }
             MachineCall::UpdateServer { machine } => {
                 let client = match self.client_named(&machine, cx) {
@@ -227,12 +208,9 @@ impl Machines {
                     Err(error) => return answer(source, call_id, Err(error), cx),
                 };
                 let update = client.read(cx).update_server(false, cx);
-                let source = source.clone();
-                cx.spawn(async move |_, cx| {
-                    let result = update.await.map(|_| json!({"updated": machine}));
-                    answer_task(&source, call_id, result, cx);
-                })
-                .detach();
+                answer_when(source, call_id, cx, async move |_| {
+                    update.await.map(|_| json!({"updated": machine}))
+                });
             }
             MachineCall::UpdateAll => {
                 let updates: Vec<(String, _)> = self
@@ -249,8 +227,7 @@ impl Machines {
                         )
                     })
                     .collect();
-                let source = source.clone();
-                cx.spawn(async move |_, cx| {
+                answer_when(source, call_id, cx, async move |_| {
                     let mut updated = Vec::new();
                     let mut failed = Vec::new();
                     for (name, update) in updates {
@@ -259,14 +236,12 @@ impl Machines {
                             Err(error) => failed.push(format!("{name}: {error:#}")),
                         }
                     }
-                    let result = if failed.is_empty() {
+                    if failed.is_empty() {
                         Ok(json!({"updated": updated}))
                     } else {
                         Err(anyhow!("{}", failed.join("; ")))
-                    };
-                    answer_task(&source, call_id, result, cx);
-                })
-                .detach();
+                    }
+                });
             }
             MachineCall::Restart { machine } => {
                 let result = self.client_named(&machine, cx).map(|client| {
@@ -332,35 +307,28 @@ impl Machines {
                 body,
             } => {
                 let task = shared_settings::skill_files::create(&name, &description, &body, cx);
-                let source = source.clone();
-                cx.spawn(async move |_, cx| {
-                    let result = task.await.map(|skill| {
+                answer_when(source, call_id, cx, async move |cx| {
+                    task.await.map(|skill| {
                         let name = skill.name.clone();
                         cx.update(|cx| update_shared(|shared| shared.put_skill(skill), cx));
                         json!({"created": name})
-                    });
-                    answer_task(&source, call_id, result, cx);
-                })
-                .detach();
+                    })
+                });
             }
             SharedCall::AddSkill { files } => {
                 let task = shared_settings::skill_files::add(files, cx);
-                let source = source.clone();
-                cx.spawn(async move |_, cx| {
-                    let result = task.await.map(|skill| {
+                answer_when(source, call_id, cx, async move |cx| {
+                    task.await.map(|skill| {
                         let name = skill.name.clone();
                         cx.update(|cx| update_shared(|shared| shared.put_skill(skill), cx));
                         json!({"added": name})
-                    });
-                    answer_task(&source, call_id, result, cx);
-                })
-                .detach();
+                    })
+                });
             }
             SharedCall::DeleteSkill { name } => {
                 let task = shared_settings::skill_files::delete(name.clone(), cx);
-                let source = source.clone();
-                cx.spawn(async move |_, cx| {
-                    let result = task.await.map(|()| {
+                answer_when(source, call_id, cx, async move |cx| {
+                    task.await.map(|()| {
                         let deleted = name.clone();
                         cx.update(|cx| {
                             update_shared(
@@ -369,10 +337,8 @@ impl Machines {
                             )
                         });
                         json!({"deleted": deleted})
-                    });
-                    answer_task(&source, call_id, result, cx);
-                })
-                .detach();
+                    })
+                });
             }
             call => {
                 let result = self.shared_call_sync(call, cx);
@@ -402,6 +368,7 @@ impl Machines {
                             .mcp_servers
                             .retain(|known| known.name != replacing && known.name != server.name);
                         shared.mcp_servers.push(server);
+                        shared.forget_mcp_answers();
                     },
                     cx,
                 );
@@ -410,7 +377,10 @@ impl Machines {
             SharedCall::DeleteMcpServer { name } => {
                 let deleted = name.clone();
                 update_shared(
-                    move |shared| shared.mcp_servers.retain(|server| server.name != name),
+                    move |shared| {
+                        shared.mcp_servers.retain(|server| server.name != name);
+                        shared.forget_mcp_answers();
+                    },
                     cx,
                 );
                 Ok(json!({"deleted": deleted}))
@@ -458,7 +428,13 @@ impl Machines {
                 update_shared(move |shared| shared.set_own(machine, section, !on), cx);
                 Ok(json!({"useShared": on}))
             }
-            _ => Err(anyhow!("the call isn't one of Shared's")),
+            SharedCall::ListSkills
+            | SharedCall::ListMcpServers
+            | SharedCall::GetTitleGeneration
+            | SharedCall::GetCleanupRules
+            | SharedCall::CreateSkill { .. }
+            | SharedCall::AddSkill { .. }
+            | SharedCall::DeleteSkill { .. } => Err(anyhow!("the call needs more than an update")),
         }
     }
 
@@ -495,28 +471,29 @@ impl Machines {
                     Ok(synced) => synced,
                     Err(error) => return answer(source, call_id, Err(error), cx),
                 };
-                let source = source.clone();
-                cx.spawn(async move |this, cx| {
-                    let result = synced.await.map_err(|error| anyhow!("{error:#}")).map(|_| {
+                let this = cx.weak_entity();
+                let account_source = source.clone();
+                answer_when(source, call_id, cx, async move |cx| {
+                    synced.await.map(|_| {
                         // The login the new target is owed goes as soon as the
                         // account's next event syncs it; nudge it now when both are
                         // connected.
                         cx.update(|cx| {
                             this.update(cx, |this, cx| {
                                 if let (Some(source_id), Some(target)) = (
-                                    source.read(cx).machine_id(),
+                                    account_source.read(cx).machine_id(),
                                     this.machine_named(&machine, cx),
                                 ) {
-                                    this.push_login_now(&source_id, &agent_id, account, target, cx);
+                                    drop(this.push_login_now(
+                                        &source_id, &agent_id, account, target, cx,
+                                    ));
                                 }
                             })
                             .log_err();
                         });
                         json!({"syncing": machine})
-                    });
-                    answer_task(&source, call_id, result, cx);
-                })
-                .detach();
+                    })
+                });
             }
             SyncCall::RemoveTarget {
                 agent_id,
@@ -536,15 +513,9 @@ impl Machines {
                     Ok(removed) => removed,
                     Err(error) => return answer(source, call_id, Err(error), cx),
                 };
-                let source = source.clone();
-                cx.spawn(async move |_, cx| {
-                    let result = removed
-                        .await
-                        .map(|_| json!({"removed": machine}))
-                        .map_err(|error| anyhow!("{error:#}"));
-                    answer_task(&source, call_id, result, cx);
-                })
-                .detach();
+                answer_when(source, call_id, cx, async move |_| {
+                    removed.await.map(|_| json!({"removed": machine}))
+                });
             }
             SyncCall::SetRoute {
                 agent_id,
@@ -566,15 +537,9 @@ impl Machines {
                     Ok(routed) => routed,
                     Err(error) => return answer(source, call_id, Err(error), cx),
                 };
-                let source = source.clone();
-                cx.spawn(async move |_, cx| {
-                    let result = routed
-                        .await
-                        .map(|_| json!({"route": on}))
-                        .map_err(|error| anyhow!("{error:#}"));
-                    answer_task(&source, call_id, result, cx);
-                })
-                .detach();
+                answer_when(source, call_id, cx, async move |_| {
+                    routed.await.map(|_| json!({"route": on}))
+                });
             }
             SyncCall::SyncNow {
                 agent_id,
@@ -585,32 +550,70 @@ impl Machines {
                     let Some(source_id) = source.read(cx).machine_id() else {
                         bail!("the account's machine isn't connected");
                     };
-                    let targets: Vec<MachineId> = match &machine {
-                        Some(machine) => {
-                            vec![
-                                self.machine_named(machine, cx)
-                                    .ok_or_else(|| anyhow!("there's no machine {machine}"))?,
-                            ]
+                    let accounts = source.read(cx).agent_accounts(&agent_id);
+                    let targets = accounts
+                        .and_then(|accounts| accounts.account(account))
+                        .map(|found| found.sync_targets.clone())
+                        .ok_or_else(|| anyhow!("there's no such account"))?;
+                    let only = match &machine {
+                        Some(name) => Some(self.machine_id_named(name, cx)?.0),
+                        None => None,
+                    };
+                    if let Some(only) = &only
+                        && !targets.iter().any(|target| target.machine_id == *only)
+                    {
+                        let name = machine.as_deref().unwrap_or_default();
+                        bail!("the account doesn't sync to {name}");
+                    }
+                    let mut pushes = Vec::new();
+                    let mut away = Vec::new();
+                    for target in targets {
+                        if only.as_ref().is_some_and(|only| target.machine_id != *only) {
+                            continue;
                         }
-                        None => self
+                        let connected = self
                             .clients()
                             .iter()
-                            .filter(|client| client.read(cx).machine() != source.read(cx).machine())
-                            .map(|client| client.read(cx).machine())
-                            .collect(),
-                    };
-                    let mut pushed = Vec::new();
-                    for target in targets {
-                        if self.push_login_now(&source_id, &agent_id, account, target, cx) {
-                            pushed.push(self.label(target, cx).to_string());
+                            .map(|client| client.read(cx))
+                            .find(|client| {
+                                client.is_online()
+                                    && client.machine_id().as_deref() == Some(&target.machine_id)
+                            })
+                            .map(|client| client.machine());
+                        let push = connected.and_then(|machine| {
+                            self.push_login_now(&source_id, &agent_id, account, machine, cx)
+                        });
+                        match push {
+                            Some(push) => pushes.push((target.machine_name, push)),
+                            None => away.push(target.machine_name),
                         }
                     }
-                    if pushed.is_empty() {
-                        bail!("nothing pushed: the machines aren't connected");
-                    }
-                    Ok(json!({"synced": pushed}))
+                    Ok((pushes, away))
                 })();
-                answer(source, call_id, result, cx);
+                let (pushes, away) = match result {
+                    Ok(started) => started,
+                    Err(error) => return answer(source, call_id, Err(error), cx),
+                };
+                answer_when(source, call_id, cx, async move |_| {
+                    let mut synced = Vec::new();
+                    let mut failed: Vec<String> = away
+                        .into_iter()
+                        .map(|name| format!("{name} isn't connected"))
+                        .collect();
+                    for (name, push) in pushes {
+                        match push.await {
+                            Ok(Ok(())) => synced.push(name),
+                            Ok(Err(error)) => failed.push(format!("{name}: {error}")),
+                            // Another push of the login took its place.
+                            Err(_) => failed.push(format!("{name}: it was sent again meanwhile")),
+                        }
+                    }
+                    if synced.is_empty() && !failed.is_empty() {
+                        Err(anyhow!("{}", failed.join("; ")))
+                    } else {
+                        Ok(json!({"synced": synced, "notSynced": failed}))
+                    }
+                });
             }
             SyncCall::SetExit {
                 agent_id,
@@ -630,12 +633,9 @@ impl Machines {
                     },
                     None => super::network_exits::exit_direct(source, agent_id, account, cx),
                 };
-                let source = source.clone();
-                cx.spawn(async move |_, cx| {
-                    let result = task.await.map(|_| json!({"exit": exit}));
-                    answer_task(&source, call_id, result, cx);
-                })
-                .detach();
+                answer_when(source, call_id, cx, async move |_| {
+                    task.await.map(|_| json!({"exit": exit}))
+                });
             }
             SyncCall::RevokeMachine { machine } => {
                 let result = (|| {
@@ -660,15 +660,9 @@ impl Machines {
                 })();
                 match result {
                     Ok((machine, revoked)) => {
-                        let source = source.clone();
-                        cx.spawn(async move |_, cx| {
-                            let result = revoked
-                                .await
-                                .map(|_| json!({"revoked": machine}))
-                                .map_err(|error| anyhow!("{error:#}"));
-                            answer_task(&source, call_id, result, cx);
-                        })
-                        .detach();
+                        answer_when(source, call_id, cx, async move |_| {
+                            revoked.await.map(|_| json!({"revoked": machine}))
+                        });
                     }
                     Err(error) => answer(source, call_id, Err(error), cx),
                 }
@@ -705,31 +699,46 @@ impl Machines {
             Ok(request) => request,
             Err(error) => return answer(source, call_id, Err(error), cx),
         };
-        let source = source.clone();
-        cx.spawn(async move |_, cx| {
-            let result = match request.await {
-                Ok(agentz_protocol::Response::ToolResult(result)) => {
-                    if result.is_error {
-                        Err(anyhow!(
-                            "{}",
-                            result
-                                .value
-                                .get("message")
-                                .and_then(Value::as_str)
-                                .unwrap_or("the call failed")
-                        ))
-                    } else {
-                        Ok(result.value)
-                    }
+        answer_when(source, call_id, cx, async move |_| match request.await {
+            Ok(agentz_protocol::Response::ToolResult(result)) => {
+                if result.is_error {
+                    Err(anyhow!(
+                        "{}",
+                        result
+                            .value
+                            .get("message")
+                            .and_then(Value::as_str)
+                            .unwrap_or("the call failed")
+                    ))
+                } else {
+                    Ok(result.value)
                 }
-                Ok(_) => Err(anyhow!(
-                    "the machine answered something that isn't a tool result"
-                )),
-                Err(error) => Err(anyhow!("{error:#}")),
-            };
-            answer_task(&source, call_id, result, cx);
-        })
-        .detach();
+            }
+            Ok(_) => Err(anyhow!(
+                "the machine answered something that isn't a tool result"
+            )),
+            Err(error) => Err(error),
+        });
+    }
+
+    /// The saved machines, those switched off too, by the names calls take.
+    fn listed_machines(&self, cx: &App) -> Vec<Value> {
+        let settings = AppSettingsStore::global(cx).read(cx).settings();
+        settings
+            .machines
+            .iter()
+            .map(|profile| {
+                let client = self.client(MachineId::Remote(profile.id), cx);
+                json!({
+                    "id": profile.id,
+                    "name": profile.display_label(),
+                    "label": profile.label,
+                    "target": ssh_target_public(&profile.target),
+                    "enabled": profile.enabled,
+                    "online": client.is_some_and(|client| client.read(cx).is_online()),
+                })
+            })
+            .collect()
     }
 
     /// The machine `name` calls by its label — a [`MachineCall`]'s subject.
@@ -743,11 +752,23 @@ impl Machines {
 
     /// Its profile's id — what `MachineCall` edits and removes key on.
     fn profile_id_named(&self, name: &str, cx: &App) -> Result<u64> {
-        match self.machine_named(name, cx) {
-            Some(MachineId::Remote(id)) => Ok(id),
-            Some(MachineId::Local) => bail!("this computer has no machine profile to change"),
-            None => Err(anyhow!("there's no machine {name}")),
+        let machine = self.machine_named(name, cx);
+        if let Some(MachineId::Remote(id)) = machine {
+            return Ok(id);
         }
+        // One switched off has no client, only its profile.
+        let settings = AppSettingsStore::global(cx).read(cx).settings();
+        if let Some(profile) = settings
+            .machines
+            .iter()
+            .find(|profile| profile.display_label() == name)
+        {
+            return Ok(profile.id);
+        }
+        if machine.is_some() {
+            bail!("this computer has no machine profile to change");
+        }
+        bail!("there's no machine {name}")
     }
 
     /// The machine's id and name as `AccountSyncRequest` wants them: the id its server
@@ -766,7 +787,7 @@ impl Machines {
     fn service_host_named(&self, name: &str, cx: &App) -> Result<ServiceHost> {
         match self.machine_named(name, cx) {
             Some(MachineId::Local) => Ok(ServiceHost::Local),
-            Some(machine @ MachineId::Remote(id)) => {
+            Some(MachineId::Remote(id)) => {
                 let settings = AppSettingsStore::global(cx).read(cx);
                 let profile = settings
                     .settings()
@@ -774,7 +795,6 @@ impl Machines {
                     .iter()
                     .find(|profile| profile.id == id)
                     .ok_or_else(|| anyhow!("there's no machine {name}"))?;
-                let _ = machine;
                 if profile.target.is_empty() {
                     bail!("{name} was found on the network; keep running needs an SSH target");
                 }
@@ -807,14 +827,19 @@ fn answer(source: &Entity<ServerClient>, call_id: u64, result: Result<Value>, cx
     );
 }
 
-/// [`answer`] from a task, which has no `&App` of its own.
-fn answer_task(
+/// Answers the call once `work` is done.
+fn answer_when(
     source: &Entity<ServerClient>,
     call_id: u64,
-    result: Result<Value>,
-    cx: &mut gpui::AsyncApp,
+    cx: &App,
+    work: impl AsyncFnOnce(&mut AsyncApp) -> Result<Value> + 'static,
 ) {
-    cx.update(|cx| answer(source, call_id, result, cx));
+    let source = source.clone();
+    cx.spawn(async move |cx| {
+        let result = work(cx).await;
+        cx.update(|cx| answer(&source, call_id, result, cx));
+    })
+    .detach();
 }
 
 fn tool_result(result: Result<Value>) -> ToolResult {
@@ -858,6 +883,33 @@ mod tests {
             ssh_target_public("ssh://ahror:s3cret@devbox:2222"),
             "devbox:2222"
         );
+    }
+
+    /// A machine an agent switched off is still found by the name the list gives it.
+    #[gpui::test]
+    fn a_machine_switched_off_is_found_by_its_name(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            crate::init_for_test(cx);
+            let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
+            crate::machines::init_for_test(vec![client], cx);
+            let mut devbox = 0;
+            AppSettingsStore::global(cx).update(cx, |store, cx| {
+                store.update(
+                    |settings| {
+                        devbox = settings.add_machine("devbox".into(), "ana@10.0.0.2".into());
+                        for profile in &mut settings.machines {
+                            profile.enabled = false;
+                        }
+                    },
+                    cx,
+                )
+            });
+            let machines = Machines::global(cx).read(cx);
+            assert_eq!(machines.profile_id_named("devbox", cx).ok(), Some(devbox));
+            assert!(machines.profile_id_named("This Mac", cx).is_err());
+            assert!(machines.profile_id_named("nothing", cx).is_err());
+            assert_eq!(machines.listed_machines(cx)[0]["name"], json!("devbox"));
+        });
     }
 
     /// A failed call answers `is_error` with its message, a success its value.

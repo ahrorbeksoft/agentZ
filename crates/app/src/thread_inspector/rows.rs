@@ -9,7 +9,7 @@ use ui::prelude::*;
 use crate::controls::fold_arrow;
 
 /// t3code's `h-8`.
-pub(crate) const ROW_HEIGHT: Pixels = px(32.);
+pub(crate) const ROW_HEIGHT: Rems = rems(2.);
 /// t3code's `px-2.5` and `gap-2.5`, between a row's edge, its icon and its label.
 pub(crate) const ROW_PADDING: Pixels = px(10.);
 /// t3code's `text-[13px]`.

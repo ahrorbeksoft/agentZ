@@ -142,7 +142,7 @@ async fn a_paused_account_isnt_read_or_picked_but_keeps_its_threads() {
     .expect("use more elsewhere");
     client.prompt_and_wait(on_side, "again").await;
     assert_eq!(account_of(&client, on_side), Some(side));
-    tokio::time::sleep(Duration::from_secs(2)).await;
+    client.settle(Duration::from_secs(2)).await;
     assert_eq!(used(&client, side), Some(10.0));
 
     // The tools leave it out, or name it paused.

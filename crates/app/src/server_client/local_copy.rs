@@ -26,9 +26,7 @@ use std::time::Duration;
 use agentz_protocol::thread::{ElidedBody, ThreadView, TurnOutline};
 use agentz_protocol::{ConnectionId, ProjectsRevision, SessionSnapshot};
 use anyhow::{Context as _, Result};
-#[cfg(not(target_family = "wasm"))]
-use gpui::AppContext as _;
-use gpui::{App, AsyncApp, Context, Task, WeakEntity};
+use gpui::{App, AppContext as _, AsyncApp, Context, Task, WeakEntity};
 use serde::{Deserialize, Serialize};
 use util::ResultExt as _;
 
@@ -86,8 +84,8 @@ impl MachineCopy {
     /// Takes in a copy as it was written. An error for one that names no machine: 0.8.3 wrote
     /// those, with the start command of each thread's agent in them, API keys and login tokens
     /// included.
-    fn from_json(json: &str) -> Result<Self> {
-        let copy: Self = serde_json::from_str(json).context("reading a machine's copy")?;
+    fn from_json(json: &[u8]) -> Result<Self> {
+        let copy: Self = serde_json::from_slice(json).context("reading a machine's copy")?;
         anyhow::ensure!(copy.machine_id.is_some(), "a machine's copy is from before");
         Ok(copy)
     }
@@ -201,19 +199,22 @@ fn path(machine: MachineId) -> std::path::PathBuf {
 }
 
 #[cfg(not(target_family = "wasm"))]
-async fn read(machine: MachineId, cx: &mut AsyncApp) -> Result<Option<String>> {
+async fn read(machine: MachineId, cx: &mut AsyncApp) -> Result<Option<MachineCopy>> {
     cx.background_spawn(async move {
         crate::storage::read(&path(machine))?
-            .map(String::from_utf8)
+            .map(|json| MachineCopy::from_json(&json))
             .transpose()
-            .context("reading a machine's copy")
     })
     .await
 }
 
 #[cfg(target_family = "wasm")]
-async fn read(machine: MachineId, _: &mut AsyncApp) -> Result<Option<String>> {
-    indexed_db::read(&machine.slug()).await
+async fn read(machine: MachineId, cx: &mut AsyncApp) -> Result<Option<MachineCopy>> {
+    let Some(json) = indexed_db::read(&machine.slug()).await? else {
+        return Ok(None);
+    };
+    cx.background_spawn(async move { MachineCopy::from_json(json.as_bytes()).map(Some) })
+        .await
 }
 
 #[cfg(all(not(target_family = "wasm"), not(test)))]
@@ -251,16 +252,8 @@ async fn write(machine: MachineId, copy: MachineCopy, cx: &mut AsyncApp) -> Resu
 /// The machine's copy, `None` when there's none to draw. One that can't be read goes from the
 /// disk now, rather than once its machine answers and it's written again, which may be never.
 async fn read_copy(machine: MachineId, cx: &mut AsyncApp) -> Option<MachineCopy> {
-    let json = match read(machine, cx).await {
-        Ok(json) => Ok(json?),
-        Err(error) => Err(error),
-    };
-    let copy = cx
-        .background_executor()
-        .spawn(async move { json.and_then(|json| MachineCopy::from_json(&json)) })
-        .await;
-    match copy {
-        Ok(copy) => Some(copy),
+    match read(machine, cx).await {
+        Ok(copy) => copy,
         Err(error) => {
             log::warn!("{}'s copy goes: {error:#}", machine.slug());
             cx.update(|cx| delete_kept(machine, false, cx)).await;
@@ -518,6 +511,21 @@ impl ServerClient {
         }));
     }
 
+    /// Writes what waits to be written at once, as a page goes to the background: a phone may
+    /// end it there, and its next start draws from the copy.
+    #[cfg_attr(not(any(test, target_family = "wasm")), allow(dead_code))]
+    pub(crate) fn write_local_copy_now(&mut self, cx: &mut Context<Self>) {
+        if self.local_copy.save.take().is_none() || !keeps_on_disk(self.machine) {
+            return;
+        }
+        self.take_in_threads(cx);
+        self.take_in_session(cx);
+        let machine = self.machine;
+        let copy = self.local_copy.copy.clone();
+        cx.spawn(async move |_, cx| write(machine, copy, cx).await.log_err())
+            .detach();
+    }
+
     /// Takes the open threads that changed into the copy, as they are now. Kept in memory for
     /// every machine, a thread opened again resumes from it.
     fn take_in_threads(&mut self, cx: &mut Context<Self>) {
@@ -662,19 +670,19 @@ mod tests {
         };
         copy.keep_thread(thread(7));
         let json = copy.to_json().expect("written");
-        assert_eq!(MachineCopy::from_json(&json).expect("read"), copy);
+        assert_eq!(MachineCopy::from_json(json.as_bytes()).expect("read"), copy);
 
         let mut before: serde_json::Value = serde_json::from_str(&json).expect("read");
         before.as_object_mut().expect("a copy").remove("machine_id");
         before["threads"][0]["view"]["state"]["command"] = serde_json::json!({
             "path": "/usr/bin/agent", "args": [], "env": {"AGENT_API_KEY": "sk-secret"},
         });
-        assert!(MachineCopy::from_json(&before.to_string()).is_err());
-        assert!(MachineCopy::from_json(&json[..json.len() / 2]).is_err());
+        assert!(MachineCopy::from_json(before.to_string().as_bytes()).is_err());
+        assert!(MachineCopy::from_json(&json.as_bytes()[..json.len() / 2]).is_err());
 
         // Whatever a copy held that this version doesn't know isn't written again.
         before["machine_id"] = "id".into();
-        let read = MachineCopy::from_json(&before.to_string()).expect("read");
+        let read = MachineCopy::from_json(before.to_string().as_bytes()).expect("read");
         assert!(!read.to_json().expect("written").contains("sk-secret"));
     }
 
@@ -832,6 +840,18 @@ mod tests {
         cx.executor().advance_clock(SAVE_AFTER * 2);
         cx.run_until_parked();
         assert_eq!(written().len(), 5, "as they end");
+
+        // A page going to the background doesn't wait, and has nothing to write twice.
+        client.update(cx, |client, cx| {
+            client.local_copy_changed(cx);
+            client.write_local_copy_now(cx);
+            client.write_local_copy_now(cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(written().len(), 6, "written at once");
+        cx.executor().advance_clock(SAVE_AFTER * 2);
+        cx.run_until_parked();
+        assert_eq!(written().len(), 6, "and not again");
     }
 
     /// A session resumed has only the threads that changed. It's kept once the app's copy

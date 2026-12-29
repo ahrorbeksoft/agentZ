@@ -15,6 +15,7 @@ const KEPT = new Set([
   "/apple-touch-icon.png",
   "/icon-192.png",
   "/icon-512.png",
+  "/icon-maskable-512.png",
   "/manifest.webmanifest",
   "/dictation-worker.js",
 ]);

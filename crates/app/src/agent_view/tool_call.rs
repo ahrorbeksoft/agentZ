@@ -12,6 +12,7 @@ use markdown::{MarkdownFont, MarkdownStyle};
 use ui::{ScrollAxes, prelude::*};
 
 use crate::animated_height::{Motion, animated_height};
+use crate::privacy;
 use crate::project_store::ThreadStatus;
 use crate::quick_loading::loading_line;
 use crate::status_marks::render_status_icon;
@@ -22,7 +23,7 @@ use crate::tool_calls::{
     self, CallState, Described, OwnPart, OwnResult, OwnTool, SpanStyle, ThreadLine, ToolCallKind,
 };
 
-use super::format::{diff_stat, one_line};
+use super::format::{diff_stat, one_line, row_diff_stat};
 use super::messages::render_mode_switch;
 use super::permissions::render_answer_line;
 use super::tool_call_block::{self, LaterUse};
@@ -115,7 +116,7 @@ impl AgentView {
         let has_output = tool_call
             .text
             .iter()
-            .any(|text| !commands::output(text).trim().is_empty())
+            .any(|text| !commands::shown_output(text).trim().is_empty())
             || !later.outputs.is_empty()
             || !later.typed.is_empty();
         let has_terminal = !terminals.is_empty();
@@ -132,6 +133,16 @@ impl AgentView {
             }
             _ => false,
         };
+        // A command run on another machine says it printed nothing as the agent's own do.
+        let no_output = no_output
+            || says_nothing_back
+                && matches!(
+                    &kind,
+                    ToolCallKind::Own {
+                        tool: tool_calls::OwnTool::CommandRun,
+                        ..
+                    }
+                );
         // A call with nothing to show has no chevron (design/tool-calls-4, topic 7).
         let has_content = shows_sent
             || shows_lines
@@ -267,7 +278,7 @@ impl AgentView {
             }
             _ => None,
         };
-        let stat = (added + removed > 0).then(|| diff_stat(added, removed).into_any_element());
+        let stat = (added + removed > 0).then(|| row_diff_stat(added, removed).into_any_element());
         let status = (!is_running && denied).then_some(("Denied", Color::Muted));
         let marks = if is_running || denied {
             Vec::new()
@@ -356,7 +367,7 @@ impl AgentView {
                         .text_color(colors.text_placeholder)
                         .child(format!("· {}", one_line(&words))),
                     OwnResult::Changes { added, removed } => {
-                        element.child(diff_stat(added as usize, removed as usize))
+                        element.child(row_diff_stat(added as usize, removed as usize))
                     }
                 })
             })
@@ -512,10 +523,6 @@ impl AgentView {
             .into_any_element()
     }
 
-    /// What an opened tool call shows in its card, each part reaching the card's edges: an
-    /// edit's diffs, a new or deleted file's lines, a search's matches, a web search's pages, a
-    /// command's terminal, or else what the tool sent back, as printed; agentZ's own tools
-    /// in words.
     /// An opened call's output while its body is fetched.
     fn render_body_loading(&self, index: usize) -> AnyElement {
         h_flex()
@@ -540,6 +547,10 @@ impl AgentView {
         }
     }
 
+    /// What an opened tool call shows in its card, each part reaching the card's edges: an
+    /// edit's diffs, a new or deleted file's lines, a search's matches, a web search's pages, a
+    /// command's terminal, or else what the tool sent back, as printed; agentZ's own tools
+    /// in words.
     fn render_tool_output(
         &self,
         index: usize,
@@ -709,12 +720,21 @@ impl AgentView {
             .text_size(rems_from_px(12_f32))
             .line_height(rems_from_px(20_f32))
             .text_color(work_row_color(cx))
-            .children(parts.into_iter().map(|part| {
+            .children(parts.into_iter().enumerate().map(|(line, part)| {
                 match part {
                     OwnPart::Line(spans) => h_flex()
                         .min_w_0()
                         .gap_1()
-                        .children(spans.into_iter().map(span))
+                        .children(spans.into_iter().enumerate().map(|(at, words)| {
+                            let text = words.text.clone();
+                            // An account can go by its email.
+                            privacy::blur_if_email(
+                                format!("tool-call-{index}-{line}-{at}"),
+                                &text,
+                                span(words),
+                                cx,
+                            )
+                        }))
                         .into_any_element(),
                     OwnPart::Thread(line) => thread(line).into_any_element(),
                     OwnPart::Printed(text) => div()
@@ -793,9 +813,8 @@ pub(super) fn is_plan(tool_call: &ToolCall) -> bool {
     matches!(tool_call.kind, acp::ToolKind::SwitchMode) && !tool_call.text.is_empty()
 }
 
-/// A tool call's icon: a read's or an edit's file's own type's icon, as Zed's edit cards show;
-/// otherwise t3code's by its ACP kind (an eye for a read, a pen on a square for an edit), and
-/// the agentZ mark for agentZ's tools.
+/// A tool call's icon: t3code's by its ACP kind (an eye for a read, a pen on a square for an
+/// edit), and the agentZ mark for agentZ's tools.
 fn tool_call_icon(tool_call: &ToolCall, kind: &ToolCallKind, cx: &App) -> Icon {
     // t3code's icons by what a call did (`workEntryIconName`).
     let icon = match kind {
@@ -860,13 +879,13 @@ fn is_abbreviated_command_title(title: &str) -> bool {
         .is_some_and(|rest| !rest.is_empty() && !rest.contains(char::is_whitespace))
 }
 
-/// The tool call as its row names it: once answered, one that asked questions names them
-/// ("Asked: Approach"), and an approved plan says so.
 /// Names a tool call's details opening or closing ([`AgentView::note_toggle`]).
 pub(super) fn tool_call_motion_key(tool_call_id: &acp::ToolCallId) -> SharedString {
     format!("tool-call-{tool_call_id}").into()
 }
 
+/// The tool call as its row names it: once answered, one that asked questions names them
+/// ("Asked: Approach"), and an approved plan says so.
 pub(super) fn named_tool_call(tool_call: &ToolCall, needs_confirmation: bool) -> Cow<'_, ToolCall> {
     let denied =
         !tool_call.is_running() && tool_call.answer.as_ref().is_some_and(ToolAnswer::is_denied);

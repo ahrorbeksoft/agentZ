@@ -196,6 +196,46 @@ fn a_sent_message_shows_at_once_and_lands_in_place(cx: &mut TestAppContext) {
     assert_eq!(thread.read_with(cx, |thread, _| thread.entries().len()), 3);
 }
 
+/// One the connection dropped with goes again once the server is back, with its id, so the
+/// server takes it once whatever became of the first.
+#[gpui::test]
+fn a_message_the_connection_took_goes_again_with_the_next(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let (thread, client) = view.read_with(cx, |view, _| (view.thread.clone(), view.client.clone()));
+    thread.update(cx, |thread, cx| thread.set_entries_for_test(before(), cx));
+    // Not connected: every request fails.
+    thread.update(cx, |thread, cx| {
+        thread.send(PromptPart::text("Run the tests"), cx)
+    });
+    cx.run_until_parked();
+    assert!(shown("message-delivery-not-sent-2", cx));
+    let id = sent_message_id(&client, cx);
+    let prompts = |cx: &mut VisualTestContext| {
+        sent(&client, cx)
+            .iter()
+            .filter(|request| {
+                matches!(request, Request::Prompt { message_id, .. } if *message_id == Some(id))
+            })
+            .count()
+    };
+    assert_eq!(prompts(cx), 1);
+
+    client.update(cx, |client, _| {
+        client.answer_for_test(|request| match request {
+            Request::SubscribeThread(_) => Some(Response::ThreadResumed { copy: 1 }),
+            Request::Prompt { .. } => Some(Response::Ok),
+            _ => None,
+        })
+    });
+    thread.update(cx, |thread, cx| thread.reconnected(cx));
+    cx.run_until_parked();
+    assert_eq!(prompts(cx), 2);
+    // Sent, it stays sent.
+    thread.update(cx, |thread, cx| thread.reconnected(cx));
+    cx.run_until_parked();
+    assert_eq!(prompts(cx), 2);
+}
+
 /// A message the server took but holds (its files are read first, or the agent is busy)
 /// reads "Not read yet" until it's in the conversation and read.
 #[gpui::test]
@@ -525,4 +565,41 @@ fn a_message_not_sent_goes_back_in_the_composer(cx: &mut TestAppContext) {
         thread.read_with(cx, |thread, _| thread.entries().to_vec()),
         before()
     );
+}
+
+/// Taken back, a message that didn't get through neither joins the sent one being edited nor
+/// drops a picture still on its way to the composer.
+#[gpui::test]
+fn a_message_taken_back_leaves_the_composer_whole(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let send = |text: &str, cx: &mut VisualTestContext| {
+        thread.update(cx, |thread, cx| {
+            thread.set_entries_for_test(before(), cx);
+            thread.send(PromptPart::text(text), cx);
+        });
+        cx.run_until_parked();
+    };
+    send("Deploy it", cx);
+    view.update_in(cx, |view, window, cx| {
+        view.edit_message(0, window, cx);
+        assert!(view.editing.is_some());
+        let edited = view.composer.read(cx).plain_text();
+        view.edit_message(2, window, cx);
+        assert_eq!(view.composer.read(cx).plain_text(), edited);
+        view.cancel_edit(cx);
+        assert_eq!(view.composer.read(cx).plain_text(), "Deploy it");
+        view.composer
+            .update(cx, |composer, cx| composer.set_text("", cx));
+    });
+
+    send("Tag it", cx);
+    view.update_in(cx, |view, window, cx| {
+        let preview = text_input::ChipPreview::Text("shot.png".into());
+        let chip = view.insert_pending_chip(None, "Image", IconName::Image, preview, cx);
+        view.uploads.insert(chip, Task::ready(()));
+        view.edit_message(2, window, cx);
+        assert!(view.composer.read(cx).plain_text().starts_with("Tag it"));
+        assert!(view.has_pending_uploads(cx));
+    });
 }

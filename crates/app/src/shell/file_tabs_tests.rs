@@ -69,6 +69,62 @@ fn cmd_shift_e_shows_the_threads_files(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("file-row-pay.ts").is_none());
 }
 
+/// Floating over a narrow thread, the files start with an empty search each time they open;
+/// Escape clears what's typed before it closes them, and a click outside or a file picked there
+/// closes them too, after which the panel opens on the details.
+#[gpui::test]
+fn the_floating_files_start_empty_and_close(cx: &mut TestAppContext) {
+    let (shell, cx) = open_shell(cx);
+    answer_files(&shell, cx);
+    cx.simulate_resize(gpui::size(px(900.), px(800.)));
+    open(&shell, 5, cx);
+    assert!(cx.debug_bounds("thread-inspector").is_none());
+    let browse = |cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes(crate::platform_keys("cmd-shift-e", "ctrl-shift-e"));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("file-explorer").is_some());
+    };
+    let search = |text: &str, cx: &mut VisualTestContext| {
+        cx.simulate_input(text);
+        cx.run_until_parked();
+        cx.debug_bounds("file-row-pay.ts").is_some()
+    };
+
+    browse(cx);
+    assert!(!search("nothing", cx));
+    // Again while they show: what's typed next takes its place.
+    browse(cx);
+    assert!(search("pay", cx));
+    assert!(!search("nothing", cx));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("file-row-pay.ts").is_some(), "cleared");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("thread-inspector").is_none(), "closed");
+
+    browse(cx);
+    assert!(!search("nothing", cx));
+    let composer = cx.debug_bounds("composer-card").expect("the composer");
+    cx.simulate_click(
+        gpui::point(composer.left() + px(20.), composer.top() + px(20.)),
+        Modifiers::none(),
+    );
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("thread-inspector").is_none());
+    browse(cx);
+    assert!(cx.debug_bounds("file-row-pay.ts").is_some(), "a new search");
+
+    click("file-row-pay.ts", cx);
+    assert!(cx.debug_bounds("full-place").is_some());
+    click("full-place-back", cx);
+    assert!(cx.debug_bounds("full-place").is_none());
+    assert!(cx.debug_bounds("thread-inspector").is_none());
+    click("thread-header-details", cx);
+    assert!(cx.debug_bounds("thread-inspector").is_some());
+    assert!(cx.debug_bounds("file-explorer").is_none());
+}
+
 /// Files opens the explorer in the thread panel, and Details goes back; a file picked there
 /// opens as a tab, whose lines ⌘L mentions in the thread's composer.
 #[gpui::test]

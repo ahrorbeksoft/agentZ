@@ -144,6 +144,7 @@ impl WebWindowInner {
             self.register_composition_end(),
             self.register_focus(),
             self.register_blur(),
+            self.register_mirror_blur(),
             self.register_pointer_enter(),
         ];
         handles.extend(self.register_selection_change());
@@ -151,6 +152,7 @@ impl WebWindowInner {
         handles.extend(self.register_appearance_change());
         handles.extend(self.register_fullscreen_change());
         handles.extend(self.register_viewport_changes());
+        handles.extend(self.register_graphics_loss());
 
         WebEventListeners { _handles: handles }
     }
@@ -220,8 +222,6 @@ impl WebWindowInner {
 
             let pointer_type = event.pointer_type();
             let position = pointer_position_in_element(&event);
-            this.gesture_start_visual_viewport_height
-                .set(this.visual_viewport_height());
 
             // Capture the pointer so drags that leave the canvas keep
             // delivering pointermove/pointerup here; otherwise a release
@@ -327,22 +327,17 @@ impl WebWindowInner {
                     force: None,
                 }));
 
-                // A keyboard opening or closing mid-gesture reflows the
-                // layout, so the release position no longer refers to the
-                // content the user aimed at. Do not summon the keyboard
-                // from that stale position, or from pans and flings.
-                let viewport_stable = this.gesture_start_visual_viewport_height.get()
-                    == this.visual_viewport_height();
                 // A consumed tap may navigate to an editor under this same
                 // coordinate. Do not reinterpret that navigation as editing.
                 // Controls that intend typing can explicitly request a keyboard.
                 if completes_tap
-                    && viewport_stable
                     && dispatch_result.is_some_and(|result| !result.default_prevented)
                     && this.pointer_targets_text_input(position)
                 {
                     this.show_virtual_keyboard();
                 }
+                // What a keyboard changed while the finger was down waited for it.
+                this.fit_window();
                 this.schedule_ime_mirror_sync();
                 return;
             }
@@ -368,14 +363,6 @@ impl WebWindowInner {
 
             this.schedule_ime_mirror_sync();
         })
-    }
-
-    /// The visual viewport's current height in layout pixels, or zero when
-    /// the API is unavailable.
-    fn visual_viewport_height(&self) -> f64 {
-        self.browser_window
-            .visual_viewport()
-            .map_or(0.0, |viewport| viewport.height() * viewport.scale())
     }
 
     /// Infers that a keyboard the mirror asked for is no longer on screen.
@@ -409,14 +396,53 @@ impl WebWindowInner {
     ///
     /// The canvas holds its height while armed, so that a keyboard covers it
     /// rather than resizing it on browsers that shrink the page.
-    pub(crate) fn set_virtual_keyboard_enabled(&self, enabled: bool) {
+    pub(crate) fn set_virtual_keyboard_enabled(self: &Rc<Self>, enabled: bool) {
         self.ime_mirror.set_virtual_keyboard_enabled(enabled);
         let mut viewport = self.viewport.borrow_mut();
         if enabled {
             viewport.hold_canvas_height(&self.browser_window, &self.canvas);
         } else {
-            viewport.release_canvas_height();
+            let was_held = viewport.release_canvas_height();
+            drop(viewport);
+            if was_held {
+                self.fit_window_once_released();
+            }
         }
+    }
+
+    /// Looks at the viewport again once the canvas's hold has ended for good: a browser that
+    /// says nothing as its keyboard goes would leave the window short.
+    fn fit_window_once_released(self: &Rc<Self>) {
+        let this = Rc::downgrade(self);
+        let callback = Closure::once_into_js(move || {
+            if let Some(this) = this.upgrade() {
+                this.notify_viewport_changed();
+            }
+        });
+        if let Err(error) = self
+            .browser_window
+            .set_timeout_with_callback_and_timeout_and_arguments_0(
+                callback.unchecked_ref(),
+                crate::viewport::KEYBOARD_CLOSE_TIMEOUT_MS as i32 + 50,
+            )
+        {
+            log::warn!("failed to wait for the keyboard to close: {error:?}");
+        }
+    }
+
+    /// The keyboard's own Done, or anything else in the page that takes the focus, leaves the
+    /// text without a keyboard. A page that loses the focus whole keeps its focused element.
+    fn register_mirror_blur(self: &Rc<Self>) -> EventListenerHandle {
+        let this = Rc::clone(self);
+        self.listen_input("blur", move |_: JsValue| {
+            if this.touch_input
+                && !this.suppress_focus_status_events.get()
+                && !this.ime_mirror.is_focused()
+                && this.ime_mirror.virtual_keyboard_enabled()
+            {
+                this.set_virtual_keyboard_enabled(false);
+            }
+        })
     }
 
     /// The browser or OS took over the pointer (native scrolling, a system
@@ -442,6 +468,7 @@ impl WebWindowInner {
                     predicted_position: None,
                     force: None,
                 }));
+                this.fit_window();
             } else {
                 this.pressed_button.set(None);
             }
@@ -568,6 +595,7 @@ impl WebWindowInner {
                         > f64::from(GestureTuning::default().touch_slop)
                 {
                     this.touch_tap_candidate.set(None);
+                    this.fit_window();
                 }
                 this.dispatch_input(PlatformInput::Touch(TouchEvent {
                     id: touch_id,

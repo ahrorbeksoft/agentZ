@@ -3,16 +3,53 @@
 
 use super::*;
 
-/// Gives the mock agent an agentZ account before the server starts.
-pub(super) fn add_an_account_before_start(data_dir: &Path) -> AccountId {
-    let agents = data_dir.join("agents");
-    std::fs::create_dir_all(&agents).expect("create agents");
-    std::fs::write(
-        agents.join("accounts.json"),
-        json!({"mock": {"accounts": [{"id": 1}], "last_id": 1}}).to_string(),
+mod quota;
+
+/// Every test server's own account of the mock's.
+const WORK: AccountId = AccountId(1);
+
+/// A server whose mock's accounts are read with the mock's `--usage`.
+fn start_with_reader(data_dir: tempfile::TempDir, command: AgentCommand) -> Option<TestServer> {
+    let description = crate::AgentDescription {
+        reader: Some(mock_usage_reader(&command)),
+        ..mock_accounts()
+    };
+    TestServer::start_with_description(
+        data_dir,
+        tempfile::tempdir().expect("temp dir"),
+        command,
+        description,
     )
-    .expect("write accounts.json");
-    AccountId(1)
+}
+
+/// How much of the account's first window the server last said is used.
+fn used(client: &TestClient, account: AccountId) -> Option<f64> {
+    let read = client.accounts("mock").status(Some(account))?.clone();
+    Some(read.status.windows.first()?.used_percent)
+}
+
+fn continues_at(client: &TestClient, thread: ThreadId) -> Option<SystemTime> {
+    client.project_thread(thread)?.continues_at
+}
+
+async fn create_thread_on(
+    client: &mut TestClient,
+    project_id: ProjectId,
+    account: AccountId,
+) -> ThreadId {
+    let Response::ThreadCreated(thread_id) = client
+        .ok(Request::CreateThread {
+            project_id,
+            agent_id: AgentId::new("mock"),
+            workspace: Default::default(),
+            account: AccountChoice::Account(account),
+            config_options: Vec::new(),
+        })
+        .await
+    else {
+        panic!("expected a thread");
+    };
+    thread_id
 }
 
 /// Where the agent's sessions open while it's logged out, as Claude's do, its status command
@@ -42,7 +79,7 @@ async fn status_commands_check_logins_where_sessions_open_logged_out() {
         }),
         ..mock_accounts()
     };
-    let work = add_an_account_before_start(data_dir.path());
+    let work = WORK;
     let Some(server) = TestServer::start_with_description(
         data_dir,
         tempfile::tempdir().expect("temp dir"),
@@ -109,36 +146,19 @@ async fn accounts_read_their_identity_and_limits() {
         "MOCK_LOGIN_FILE".into(),
         external_login.to_string_lossy().into_owned(),
     );
-    let description = crate::AgentDescription {
-        reader: Some(mock_usage_reader(&command)),
-        ..mock_accounts()
-    };
-    let work = add_an_account_before_start(data_dir.path());
+    let work = WORK;
     let home = account_home(data_dir.path(), work);
     std::fs::write(home.join("login"), "").expect("log in the account");
-    let Some(server) = TestServer::start_with_description(
-        data_dir,
-        tempfile::tempdir().expect("temp dir"),
-        command,
-        description,
-    ) else {
+    let Some(server) = start_with_reader(data_dir, command) else {
         return;
     };
     let mock = AgentId::new("mock");
     let mut client = server.connect().await;
-    let used = |client: &TestClient, account| {
-        client.accounts("mock").status(account).and_then(|read| {
-            read.status
-                .windows
-                .first()
-                .map(|window| window.used_percent)
-        })
-    };
 
     // An app opened, so every account is read.
     client.ok(Request::SubscribeSession).await;
     client
-        .wait_until(|client| used(client, Some(work)) == Some(0.0))
+        .wait_until(|client| used(client, work) == Some(0.0))
         .await;
     let read = client
         .accounts("mock")
@@ -151,19 +171,7 @@ async fn accounts_read_their_identity_and_limits() {
     assert_eq!(client.account_logged_in(Some(work)), Some(true));
 
     let project_id = client.add_project(server.project_dir.path()).await;
-    let Response::ThreadCreated(thread_id) = client
-        .ok(Request::CreateThread {
-            project_id,
-            agent_id: mock.clone(),
-            workspace: Default::default(),
-            account: AccountChoice::Account(work),
-
-            config_options: Vec::new(),
-        })
-        .await
-    else {
-        panic!("expected a thread");
-    };
+    let thread_id = create_thread_on(&mut client, project_id, work).await;
     let connection = ConnectionId::Thread(thread_id);
     client.subscribe_thread(connection).await;
     client
@@ -174,7 +182,7 @@ async fn accounts_read_their_identity_and_limits() {
         })
         .await;
     client
-        .wait_until(|client| used(client, Some(work)) == Some(10.0))
+        .wait_until(|client| used(client, work) == Some(10.0))
         .await;
 
     std::fs::write(home.join("usage"), "55").expect("use more elsewhere");
@@ -185,7 +193,7 @@ async fn accounts_read_their_identity_and_limits() {
         })
         .await;
     client
-        .wait_until(|client| used(client, Some(work)) == Some(55.0))
+        .wait_until(|client| used(client, work) == Some(55.0))
         .await;
 
     std::fs::remove_file(home.join("login")).expect("log out elsewhere");
@@ -198,7 +206,7 @@ async fn accounts_read_their_identity_and_limits() {
     client
         .wait_until(|client| client.account_logged_in(Some(work)) == Some(false))
         .await;
-    assert_eq!(used(&client, Some(work)), Some(55.0));
+    assert_eq!(used(&client, work), Some(55.0));
     assert!(
         client
             .request(Request::RefreshUsage {
@@ -224,23 +232,14 @@ async fn an_account_logged_in_twice_is_not_added() {
         "MOCK_LOGIN_FILE".into(),
         external_login.to_string_lossy().into_owned(),
     );
-    let description = crate::AgentDescription {
-        reader: Some(mock_usage_reader(&command)),
-        ..mock_accounts()
-    };
-    let first = add_an_account_before_start(data_dir.path());
+    let first = WORK;
     let first_home = data_dir
         .path()
         .join("accounts/mock")
         .join(first.to_string());
     std::fs::create_dir_all(&first_home).expect("create the account's home");
     std::fs::write(first_home.join("login"), "").expect("log in the account");
-    let Some(server) = TestServer::start_with_description(
-        data_dir,
-        tempfile::tempdir().expect("temp dir"),
-        command,
-        description,
-    ) else {
+    let Some(server) = start_with_reader(data_dir, command) else {
         return;
     };
     let mock = AgentId::new("mock");
@@ -332,16 +331,7 @@ async fn a_failed_read_says_why_until_one_works() {
     let Some(command) = mock_agent() else {
         return;
     };
-    let description = crate::AgentDescription {
-        reader: Some(mock_usage_reader(&command)),
-        ..mock_accounts()
-    };
-    let Some(server) = TestServer::start_with_description(
-        tempfile::tempdir().expect("temp dir"),
-        tempfile::tempdir().expect("temp dir"),
-        command,
-        description,
-    ) else {
+    let Some(server) = start_with_reader(tempfile::tempdir().expect("temp dir"), command) else {
         return;
     };
     let mock = AgentId::new("mock");
@@ -406,10 +396,6 @@ async fn an_account_listed_before_is_never_removed_as_a_duplicate() {
         "MOCK_LOGIN_FILE".into(),
         external_login.to_string_lossy().into_owned(),
     );
-    let description = crate::AgentDescription {
-        reader: Some(mock_usage_reader(&command)),
-        ..mock_accounts()
-    };
     std::fs::create_dir_all(data_dir.path().join("agents")).expect("create agents");
     std::fs::write(
         data_dir.path().join("agents/accounts.json"),
@@ -427,12 +413,7 @@ async fn an_account_listed_before_is_never_removed_as_a_duplicate() {
         std::fs::create_dir_all(&home).expect("create the account's home");
         std::fs::write(home.join("login"), "").expect("log in the account");
     }
-    let Some(server) = TestServer::start_with_description(
-        data_dir,
-        tempfile::tempdir().expect("temp dir"),
-        command,
-        description,
-    ) else {
+    let Some(server) = start_with_reader(data_dir, command) else {
         return;
     };
     let mut client = server.connect().await;
@@ -462,31 +443,14 @@ async fn accounts_are_read_again_at_their_reset() {
         return;
     };
     let data_dir = tempfile::tempdir().expect("temp dir");
-    let description = crate::AgentDescription {
-        reader: Some(mock_usage_reader(&command)),
-        ..mock_accounts()
-    };
-    let work = add_an_account_before_start(data_dir.path());
+    let work = WORK;
     let home = account_home(data_dir.path(), work);
     std::fs::write(home.join("login"), "").expect("log in the account");
     std::fs::write(home.join("usage"), "40").expect("use some of the window");
-    let Some(server) = TestServer::start_with_description(
-        data_dir,
-        tempfile::tempdir().expect("temp dir"),
-        command,
-        description,
-    ) else {
+    let Some(server) = start_with_reader(data_dir, command) else {
         return;
     };
     let mut client = server.connect().await;
-    let used = |client: &TestClient| {
-        client.accounts("mock").status(Some(work)).and_then(|read| {
-            read.status
-                .windows
-                .first()
-                .map(|window| window.used_percent)
-        })
-    };
     // After the first read, which comes as the app opens. It's read again 5 seconds after.
     let resets_at = SystemTime::now() + Duration::from_secs(3);
     let seconds = resets_at
@@ -496,9 +460,13 @@ async fn accounts_are_read_again_at_their_reset() {
     std::fs::write(home.join("resets_at"), seconds.to_string()).expect("set the reset");
 
     client.ok(Request::SubscribeSession).await;
-    client.wait_until(|client| used(client) == Some(40.0)).await;
+    client
+        .wait_until(|client| used(client, work) == Some(40.0))
+        .await;
     // Without another read, it would say 40% until the refresh 5 minutes on.
-    client.wait_until(|client| used(client) == Some(0.0)).await;
+    client
+        .wait_until(|client| used(client, work) == Some(0.0))
+        .await;
     let read_at = client
         .accounts("mock")
         .status(Some(work))
@@ -521,7 +489,7 @@ async fn agents_that_arent_polled_are_read_when_asked_and_at_resets() {
         no_usage_polling: true,
         ..mock_accounts()
     };
-    let work = add_an_account_before_start(data_dir.path());
+    let work = WORK;
     let home = account_home(data_dir.path(), work);
     std::fs::write(home.join("login"), "").expect("log in the account");
     std::fs::write(home.join("usage"), "40").expect("use some of the window");
@@ -653,20 +621,11 @@ async fn limit_resets_are_used_through_the_reader() {
         return;
     };
     let data_dir = tempfile::tempdir().expect("temp dir");
-    let description = crate::AgentDescription {
-        reader: Some(mock_usage_reader(&command)),
-        ..mock_accounts()
-    };
-    let work = add_an_account_before_start(data_dir.path());
+    let work = WORK;
     let home = account_home(data_dir.path(), work);
     std::fs::write(home.join("usage"), "100").expect("use the account up");
     std::fs::write(home.join("limit_resets"), "2").expect("grant resets");
-    let Some(server) = TestServer::start_with_description(
-        data_dir,
-        tempfile::tempdir().expect("temp dir"),
-        command,
-        description,
-    ) else {
+    let Some(server) = start_with_reader(data_dir, command) else {
         return;
     };
     let mock = AgentId::new("mock");
@@ -677,20 +636,12 @@ async fn limit_resets_are_used_through_the_reader() {
             .status(Some(work))
             .and_then(|read| read.status.limit_resets)
     };
-    let used = |client: &TestClient, account| {
-        client.accounts("mock").status(account).and_then(|read| {
-            read.status
-                .windows
-                .first()
-                .map(|window| window.used_percent)
-        })
-    };
     client.ok(Request::SubscribeSession).await;
     client.wait_until(|client| resets(client).is_some()).await;
     let granted = resets(&client).expect("resets");
     assert_eq!(granted.available, 2);
     assert!(granted.next_expires_at.is_some());
-    assert_eq!(used(&client, Some(work)), Some(100.0));
+    assert_eq!(used(&client, work), Some(100.0));
 
     client
         .ok(Request::UseLimitReset {
@@ -698,7 +649,7 @@ async fn limit_resets_are_used_through_the_reader() {
             account: Some(work),
         })
         .await;
-    assert_eq!(used(&client, Some(work)), Some(0.0));
+    assert_eq!(used(&client, work), Some(0.0));
     assert_eq!(resets(&client).map(|resets| resets.available), Some(1));
 
     // Short of a limit, Codex has nothing to reset, and the reset stays.
@@ -743,45 +694,19 @@ async fn threads_stopped_by_a_limit_continue_at_the_reset() {
         return;
     };
     let data_dir = tempfile::tempdir().expect("temp dir");
-    let description = crate::AgentDescription {
-        reader: Some(mock_usage_reader(&command)),
-        ..mock_accounts()
-    };
-    let work = add_an_account_before_start(data_dir.path());
+    let work = WORK;
     let home = account_home(data_dir.path(), work);
     std::fs::write(home.join("usage"), "100").expect("use the account up");
-    let Some(server) = TestServer::start_with_description(
-        data_dir,
-        tempfile::tempdir().expect("temp dir"),
-        command,
-        description,
-    ) else {
+    let Some(server) = start_with_reader(data_dir, command) else {
         return;
     };
     let mock = AgentId::new("mock");
     let mut client = server.connect().await;
     client.ok(Request::SubscribeSession).await;
     let project_id = client.add_project(server.project_dir.path()).await;
-    let Response::ThreadCreated(thread_id) = client
-        .ok(Request::CreateThread {
-            project_id,
-            agent_id: mock.clone(),
-            workspace: Default::default(),
-            account: AccountChoice::Account(work),
-
-            config_options: Vec::new(),
-        })
-        .await
-    else {
-        panic!("expected a thread");
-    };
+    let thread_id = create_thread_on(&mut client, project_id, work).await;
     let connection = ConnectionId::Thread(thread_id);
     client.subscribe_thread(connection).await;
-    let continues_at = |client: &TestClient| {
-        client
-            .project_thread(thread_id)
-            .and_then(|thread| thread.continues_at)
-    };
     let used_up = |client: &TestClient| {
         client
             .accounts("mock")
@@ -802,7 +727,7 @@ async fn threads_stopped_by_a_limit_continue_at_the_reset() {
             thread.turn_error().is_some() && !thread.is_working() && used_up(client)
         })
         .await;
-    assert_eq!(continues_at(&client), None);
+    assert_eq!(continues_at(&client, thread_id), None);
 
     // The notice's button, then its cancel.
     client
@@ -812,7 +737,7 @@ async fn threads_stopped_by_a_limit_continue_at_the_reset() {
         })
         .await;
     client
-        .wait_until(|client| continues_at(client).is_some())
+        .wait_until(|client| continues_at(client, thread_id).is_some())
         .await;
     client
         .ok(Request::ContinueAtReset {
@@ -821,7 +746,7 @@ async fn threads_stopped_by_a_limit_continue_at_the_reset() {
         })
         .await;
     client
-        .wait_until(|client| continues_at(client).is_none())
+        .wait_until(|client| continues_at(client, thread_id).is_none())
         .await;
 
     client
@@ -845,10 +770,10 @@ async fn threads_stopped_by_a_limit_continue_at_the_reset() {
         })
         .await;
     client
-        .wait_until(|client| continues_at(client).is_some())
+        .wait_until(|client| continues_at(client, thread_id).is_some())
         .await;
     assert_eq!(
-        continues_at(&client),
+        continues_at(&client, thread_id),
         Some(SystemTime::UNIX_EPOCH + Duration::from_secs(resets_at))
     );
     client
@@ -861,7 +786,7 @@ async fn threads_stopped_by_a_limit_continue_at_the_reset() {
         client.user_messages(thread_id),
         ["hello", "again", "Continue."]
     );
-    assert_eq!(continues_at(&client), None);
+    assert_eq!(continues_at(&client, thread_id), None);
 }
 
 /// The agent going on by itself while the thread waits for the reset, as Claude Agent does
@@ -872,43 +797,17 @@ async fn a_thread_waiting_for_the_reset_still_continues_after_the_agent_goes_on_
         return;
     };
     let data_dir = tempfile::tempdir().expect("temp dir");
-    let description = crate::AgentDescription {
-        reader: Some(mock_usage_reader(&command)),
-        ..mock_accounts()
-    };
-    let work = add_an_account_before_start(data_dir.path());
+    let work = WORK;
     let home = account_home(data_dir.path(), work);
-    let Some(server) = TestServer::start_with_description(
-        data_dir,
-        tempfile::tempdir().expect("temp dir"),
-        command,
-        description,
-    ) else {
+    let Some(server) = start_with_reader(data_dir, command) else {
         return;
     };
     let mut client = server.connect().await;
     client.ok(Request::SubscribeSession).await;
     let project_id = client.add_project(server.project_dir.path()).await;
-    let Response::ThreadCreated(thread_id) = client
-        .ok(Request::CreateThread {
-            project_id,
-            agent_id: AgentId::new("mock"),
-            workspace: Default::default(),
-            account: AccountChoice::Account(work),
-
-            config_options: Vec::new(),
-        })
-        .await
-    else {
-        panic!("expected a thread");
-    };
+    let thread_id = create_thread_on(&mut client, project_id, work).await;
     let connection = ConnectionId::Thread(thread_id);
     client.subscribe_thread(connection).await;
-    let continues_at = |client: &TestClient| {
-        client
-            .project_thread(thread_id)
-            .and_then(|thread| thread.continues_at)
-    };
 
     // The account runs out as the turn that starts the command ends, with the command running.
     let resets_at = SystemTime::now()
@@ -942,7 +841,7 @@ async fn a_thread_waiting_for_the_reset_still_continues_after_the_agent_goes_on_
         })
         .await;
     client
-        .wait_until(|client| continues_at(client).is_some())
+        .wait_until(|client| continues_at(client, thread_id).is_some())
         .await;
 
     client
@@ -952,7 +851,7 @@ async fn a_thread_waiting_for_the_reset_still_continues_after_the_agent_goes_on_
         })
         .await;
     assert_eq!(
-        continues_at(&client),
+        continues_at(&client, thread_id),
         Some(SystemTime::UNIX_EPOCH + Duration::from_secs(resets_at))
     );
     client
@@ -975,10 +874,6 @@ async fn agents_read_each_accounts_usage() {
         return;
     };
     let data_dir = tempfile::tempdir().expect("temp dir");
-    let description = crate::AgentDescription {
-        reader: Some(mock_usage_reader(&command)),
-        ..mock_accounts()
-    };
     let agents = data_dir.path().join("agents");
     std::fs::create_dir_all(&agents).expect("create agents");
     std::fs::write(
@@ -999,12 +894,7 @@ async fn agents_read_each_accounts_usage() {
         .to_string()
     };
     std::fs::write(personal.join("windows"), windows(100)).expect("use the second up");
-    let Some(server) = TestServer::start_with_description(
-        data_dir,
-        tempfile::tempdir().expect("temp dir"),
-        command,
-        description,
-    ) else {
+    let Some(server) = start_with_reader(data_dir, command) else {
         return;
     };
     let mut client = server.connect().await;
@@ -1094,10 +984,6 @@ async fn failed_reads_hold_back_timed_reads_until_their_wait() {
     };
     let data_dir = tempfile::tempdir().expect("temp dir");
     command.env.insert("MOCK_LOGIN_FILE".into(), "login".into());
-    let description = crate::AgentDescription {
-        reader: Some(mock_usage_reader(&command)),
-        ..mock_accounts()
-    };
     let agents = data_dir.path().join("agents");
     std::fs::create_dir_all(&agents).expect("create agents");
     std::fs::write(
@@ -1110,12 +996,7 @@ async fn failed_reads_hold_back_timed_reads_until_their_wait() {
     let refused_home = account_home(data_dir.path(), refused);
     std::fs::write(failing_home.join("login"), "").expect("log in the account");
     std::fs::write(failing_home.join("usage_fails"), "").expect("make its reads fail");
-    let Some(server) = TestServer::start_with_description(
-        data_dir,
-        tempfile::tempdir().expect("temp dir"),
-        command,
-        description,
-    ) else {
+    let Some(server) = start_with_reader(data_dir, command) else {
         return;
     };
     let mock = AgentId::new("mock");
@@ -1173,119 +1054,4 @@ async fn failed_reads_hold_back_timed_reads_until_their_wait() {
             })
         })
         .await;
-}
-
-/// An agent advertising ACP's `quota` capability updates its account's windows over
-/// `quota/status` and `quota/status_update` without calling the usage reader, preserves the
-/// login identity the reader found, and schedules Continue at Reset from its -32003 reset
-/// time. With `MOCK_QUOTA=empty`, it falls back to the reader.
-#[tokio::test(flavor = "multi_thread")]
-async fn quota_comes_from_the_agent_and_32003_continues_at_reset() {
-    let Some(mut command) = mock_agent() else {
-        return;
-    };
-    let data_dir = tempfile::tempdir().expect("temp dir");
-    let external_login = data_dir.path().join("external-login");
-    std::fs::write(&external_login, "").expect("log in the normal home");
-    command.env.insert(
-        "MOCK_LOGIN_FILE".into(),
-        external_login.to_string_lossy().into_owned(),
-    );
-    command.env.insert("MOCK_QUOTA".into(), "1".into());
-    let description = crate::AgentDescription {
-        reader: Some(mock_usage_reader(&command)),
-        ..mock_accounts()
-    };
-    let work = add_an_account_before_start(data_dir.path());
-    let home = account_home(data_dir.path(), work);
-    std::fs::write(home.join("login"), "").expect("log in the account");
-    let Some(server) = TestServer::start_with_description(
-        data_dir,
-        tempfile::tempdir().expect("temp dir"),
-        command,
-        description,
-    ) else {
-        return;
-    };
-    let mock = AgentId::new("mock");
-    let mut client = server.connect().await;
-    let used = |client: &TestClient| {
-        client.accounts("mock").status(Some(work)).and_then(|read| {
-            read.status
-                .windows
-                .first()
-                .map(|window| window.used_percent)
-        })
-    };
-    client.ok(Request::SubscribeSession).await;
-    client.wait_until(|client| used(client) == Some(0.0)).await;
-
-    // Break the reader after the initial login read; the running agent's quota must take over.
-    std::fs::write(home.join("usage_fails"), "").expect("break reader");
-
-    let project_id = client.add_project(server.project_dir.path()).await;
-    let Response::ThreadCreated(thread_id) = client
-        .ok(Request::CreateThread {
-            project_id,
-            agent_id: mock.clone(),
-            workspace: Default::default(),
-            account: AccountChoice::Account(work),
-            config_options: Vec::new(),
-        })
-        .await
-    else {
-        panic!("expected a thread");
-    };
-    let connection = ConnectionId::Thread(thread_id);
-    client.subscribe_thread(connection).await;
-    client
-        .ok(Request::Prompt {
-            connection,
-            prompt: PromptPart::text("hello"),
-            message_id: None,
-        })
-        .await;
-    client.wait_until(|client| used(client) == Some(10.0)).await;
-    let read = client
-        .accounts("mock")
-        .status(Some(work))
-        .cloned()
-        .expect("a read");
-    assert_eq!(read.status.email.as_deref(), Some("work@example.com"));
-    assert_eq!(read.status.plan.as_deref(), Some("Pro"));
-
-    // At the limit, -32003's reset time schedules Continue at Reset even with the reader broken.
-    client
-        .ok(Request::UpdateAccount {
-            agent_id: mock,
-            account: Some(work),
-            change: AccountChange::SetAtLimit(AtLimit::ContinueAtReset),
-        })
-        .await;
-    let resets_at = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .expect("time")
-        .as_secs()
-        + 3;
-    std::fs::write(home.join("usage"), "100").expect("exhaust usage");
-    std::fs::write(home.join("resets_at"), resets_at.to_string()).expect("set the reset");
-    let continues_at = |client: &TestClient| {
-        client
-            .project_thread(thread_id)
-            .and_then(|thread| thread.continues_at)
-    };
-    client
-        .ok(Request::Prompt {
-            connection,
-            prompt: PromptPart::text("again"),
-            message_id: None,
-        })
-        .await;
-    client
-        .wait_until(|client| continues_at(client).is_some())
-        .await;
-    assert_eq!(
-        continues_at(&client),
-        Some(SystemTime::UNIX_EPOCH + Duration::from_secs(resets_at))
-    );
 }

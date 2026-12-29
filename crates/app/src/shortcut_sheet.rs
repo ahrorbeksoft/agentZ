@@ -77,12 +77,14 @@ gpui::actions!(
 );
 
 pub fn init(cx: &mut App) {
+    // The filter's own up and down would win in the sheet's context alone.
+    let filter = Some("ShortcutSheet > TextInput");
     cx.bind_keys([
         KeyBinding::new("escape", menu::Cancel, Some(KEY_CONTEXT)),
-        KeyBinding::new("up", menu::SelectPrevious, Some(KEY_CONTEXT)),
-        KeyBinding::new("down", menu::SelectNext, Some(KEY_CONTEXT)),
-        KeyBinding::new("pageup", ScrollSheetPageUp, Some(KEY_CONTEXT)),
-        KeyBinding::new("pagedown", ScrollSheetPageDown, Some(KEY_CONTEXT)),
+        KeyBinding::new("up", menu::SelectPrevious, filter),
+        KeyBinding::new("down", menu::SelectNext, filter),
+        KeyBinding::new("pageup", ScrollSheetPageUp, filter),
+        KeyBinding::new("pagedown", ScrollSheetPageDown, filter),
     ]);
 }
 
@@ -231,8 +233,8 @@ fn sheet_entries(has: impl Fn(&str) -> bool, favorites: usize, cx: &App) -> Vec<
         groups.push((
             "Find in Terminal",
             vec![
-                entry("Select Next Match", &SelectNextMatch),
-                entry("Select Previous Match", &SelectPreviousMatch),
+                entry("Next Match", &SelectNextMatch),
+                entry("Previous Match", &SelectPreviousMatch),
                 entry("Close Search", &DismissFind),
             ],
         ));
@@ -337,8 +339,8 @@ fn sheet_entries(has: impl Fn(&str) -> bool, favorites: usize, cx: &App) -> Vec<
         groups.push((
             "Find in Thread",
             vec![
-                entry("Select Next Match", &SelectNextThreadMatch),
-                entry("Select Previous Match", &SelectPreviousThreadMatch),
+                entry("Next Match", &SelectNextThreadMatch),
+                entry("Previous Match", &SelectPreviousThreadMatch),
                 entry("Match Case Sensitivity", &ToggleCaseSensitive),
                 entry("Match Whole Words", &ToggleWholeWord),
                 entry("Use Regular Expressions", &ToggleRegex),

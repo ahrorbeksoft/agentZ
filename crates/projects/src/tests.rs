@@ -94,7 +94,8 @@ fn monogram_colors_are_stable() {
         monogram_color_index("agentZ"),
         monogram_color_index("AGENTZ")
     );
-    assert!(monogram_color_index("anything") < MONOGRAM_COLORS.len());
+    // As t3code's hash colors it.
+    assert_eq!(monogram_color("agentZ").0, "red");
 }
 
 fn archived(store: &ProjectStore) -> Vec<ThreadId> {
@@ -331,13 +332,12 @@ fn subthreads_belong_to_their_parent() {
     assert!(store.snapshot().secret_threads.is_empty());
 }
 
-/// A task saved while tasks had roles still loads.
+/// A task saved before its newer fields were added still loads.
 #[test]
-fn tasks_saved_with_roles_still_load() {
+fn a_task_saved_with_fewer_fields_still_loads() {
     let task: Task = serde_json::from_value(serde_json::json!({
         "parent": 1,
         "prompt": "Look into it",
-        "role": "research",
     }))
     .expect("an old task loads");
     assert_eq!(task.parent, ThreadId(1));

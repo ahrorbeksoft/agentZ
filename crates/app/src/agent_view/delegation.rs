@@ -129,8 +129,10 @@ impl AgentView {
             move || selector
         };
         let open = self.render_open_subthread(format!("{selector}-open"), thread_id, cx);
+        // Their text's own unit, so a larger text size doesn't run the lines into each other.
+        let line_height = rems_from_px(22_f32);
         let first = h_flex()
-            .h(px(22.))
+            .h(line_height)
             .gap(px(9.))
             .child(
                 div()
@@ -154,7 +156,7 @@ impl AgentView {
                     .child(word.render()),
             );
         let second = h_flex()
-            .h(px(22.))
+            .h(line_height)
             .gap_2()
             .child(
                 div()

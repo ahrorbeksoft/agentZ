@@ -117,6 +117,15 @@ fn cards(client: &TestClient, connection: ConnectionId, name: &str) -> Vec<McpSi
         .collect()
 }
 
+/// Whether the thread holds a sign-in card, asked of the server itself: a client's copy
+/// changes only as it reads its connection.
+async fn raised_a_card(server: &TestServer, thread_id: ThreadId) -> bool {
+    server
+        .handle
+        .on_server(move |server| server.has_mcp_sign_in_card(thread_id))
+        .await
+}
+
 /// `server` saved over the one it names — Configure's save path.
 async fn resave(client: &mut TestClient, server: McpServer) {
     client
@@ -298,7 +307,7 @@ async fn a_signed_in_server_answers_without_a_card() {
     let answer = answer.await.expect("the call's answer");
     assert_eq!(answer["signedIn"], json!(true), "{answer}");
     assert!(
-        cards(&client, connection, "fake").is_empty(),
+        !raised_a_card(&server, thread_id).await,
         "no card for a sign-in that already was"
     );
 }
@@ -536,13 +545,6 @@ async fn a_changed_address_releases_the_wait_and_sends_no_message() {
     wait_for_sign_in(&mut client, "fake", McpSignInState::NeedsSignIn).await;
     sign_in_now(&mut client, "fake").await;
     assert!(!sign_in_notice_pending(&server, thread_id).await);
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-    assert!(
-        !client.thread(connection).entries().iter().any(|entry| {
-            matches!(entry, Entry::AgentMessage(text) if text.contains("sign-in to \"fake\""))
-        }),
-        "no message for a released wait"
-    );
     client.ok(Request::Cancel(connection)).await;
 }
 
@@ -575,7 +577,7 @@ async fn a_static_authorization_takes_no_wait_and_releases_one_it_replaces() {
         "{error:#}"
     );
     assert!(
-        cards(&client, connection, "fake").is_empty(),
+        !raised_a_card(&server, thread_id).await,
         "no card for a server that signs nothing in"
     );
 

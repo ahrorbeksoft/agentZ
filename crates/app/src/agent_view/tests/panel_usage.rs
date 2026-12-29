@@ -131,8 +131,9 @@ fn the_panel_shows_the_selected_models_pool(cx: &mut TestAppContext) {
     select_model(&view, ANTIGRAVITY_MODELS, "gemini-3-pro", cx);
     assert_left(0, 78., cx);
     assert_left(1, 34., cx);
-    // Each row has the tick where even spending would be.
-    assert!(cx.debug_bounds("panel-usage-0-tick").is_some());
+    // Only the row that runs out before its reset has the mark where even spending would be.
+    assert!(cx.debug_bounds("panel-usage-0-tick").is_none());
+    assert!(cx.debug_bounds("panel-usage-1-tick").is_some());
 
     click_on("who-answers", cx);
     assert!(
@@ -186,7 +187,7 @@ fn a_models_own_window_shows_only_on_that_model(cx: &mut TestAppContext) {
 fn a_used_up_window_fades_with_its_reset(cx: &mut TestAppContext) {
     let now = crate::clock::now();
     let status = AccountStatus {
-        windows: vec![window("5-hour", 30., now), window("Weekly", 100., now)],
+        windows: vec![window("5-hour", 60., now), window("Weekly", 100., now)],
         limit_resets: Some(LimitResets {
             available: 1,
             next_expires_at: None,
@@ -377,7 +378,7 @@ fn hovering_a_row_projects_its_pace_beside_the_panel(cx: &mut TestAppContext) {
         },
         now,
     )));
-    let (_view, cx) = open_with_usage(accounts, CLAUDE_MODELS, "opus", cx);
+    let (view, cx) = open_with_usage(accounts, CLAUDE_MODELS, "opus", cx);
     let mark = cx
         .debug_bounds("panel-usage-mark")
         .expect("the heading's mark");
@@ -406,6 +407,19 @@ fn hovering_a_row_projects_its_pace_beside_the_panel(cx: &mut TestAppContext) {
         .debug_bounds("panel-usage-tooltip")
         .expect("the row's tooltip");
     assert!(tooltip.right() <= panel.left(), "{tooltip:?} {panel:?}");
+
+    // Leaving the thread drops it, as the row goes with no word of the pointer's leaving.
+    view.update(cx, |view, cx| {
+        view.set_kept(true, cx);
+        view.set_kept(false, cx);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("panel-usage-tooltip").is_none());
+    cx.simulate_mouse_move(gpui::point(px(4.), px(400.)), None, gpui::Modifiers::none());
+    cx.simulate_mouse_move(row.center(), None, gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("panel-usage-tooltip").is_some());
 
     // Off the rows, it goes.
     cx.simulate_mouse_move(gpui::point(px(4.), px(400.)), None, gpui::Modifiers::none());

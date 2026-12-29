@@ -15,7 +15,7 @@ use crate::animated_height::{HEIGHT_DURATION, Motion, animated_height};
 use crate::controls::stop_button;
 use crate::terminal_entity::Terminal;
 use crate::times::format_elapsed;
-use crate::tool_calls::{ToolCallKind, commands};
+use crate::tool_calls::{ToolCallKind, commands, terminal_text};
 
 use super::AgentView;
 
@@ -320,43 +320,20 @@ fn last_line_of(text: &str) -> Option<String> {
     while !text.is_char_boundary(start) {
         start += 1;
     }
-    text[start..].lines().rev().find_map(|line| {
-        let line = line
-            .trim_end_matches('\r')
-            .rsplit('\r')
-            .map(without_escapes)
-            .find(|line| !line.trim().is_empty())?;
-        let line = line.trim();
-        (!line.starts_with("```")).then(|| cut(line))
-    })
+    let tail = &text[start..];
+    let on_screen = terminal_text::on_screen(tail);
+    on_screen
+        .as_deref()
+        .unwrap_or(tail)
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|line| !line.is_empty() && !line.starts_with("```"))
+        .map(cut)
 }
 
 fn cut(line: &str) -> String {
     line.chars().take(LINE_CHARACTERS).collect()
-}
-
-/// The text without its terminal escapes (colors, moves).
-fn without_escapes(text: &str) -> String {
-    let mut plain = String::with_capacity(text.len());
-    let mut characters = text.chars().peekable();
-    while let Some(character) = characters.next() {
-        if character != '\u{1b}' {
-            if !character.is_control() || character == '\t' {
-                plain.push(character);
-            }
-            continue;
-        }
-        if characters.next_if_eq(&'[').is_some() {
-            for character in characters.by_ref() {
-                if ('@'..='~').contains(&character) {
-                    break;
-                }
-            }
-        } else {
-            characters.next();
-        }
-    }
-    plain
 }
 
 #[cfg(test)]

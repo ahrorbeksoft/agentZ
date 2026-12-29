@@ -256,7 +256,8 @@ fn folder(id: u64, path: &str) -> Project {
     }
 }
 
-/// This Mac with two checkouts of one repository and a folder, and Devbox 1 with a third    /// checkout and a folder of its own.
+/// This Mac with two checkouts of one repository and a folder, and Devbox 1 with a third
+/// checkout and a folder of its own.
 pub(super) fn machines_with_copies(
     cx: &mut TestAppContext,
 ) -> (Entity<ServerClient>, Entity<ServerClient>) {

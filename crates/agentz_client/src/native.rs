@@ -132,12 +132,15 @@ impl Connection {
                     .read::<ServerMessage>(&mut reader, &mut on_frame)
                     .await
                 {
-                    Ok(Some(message)) => message.into(),
+                    Ok(Some(message)) => message,
                     Ok(None) => break,
                     Err(error) => {
                         log::warn!("failed to read from the server: {error:#}");
                         break;
                     }
+                };
+                let Some(message) = crate::Incoming::from_server(message) else {
+                    continue;
                 };
                 if incoming.unbounded_send(message).is_err() {
                     break;

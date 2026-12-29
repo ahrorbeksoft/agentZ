@@ -72,6 +72,39 @@ pub fn load_state<T: DeserializeOwned + Default>(path: &Path) -> LoadedState<T> 
     })
 }
 
+/// Reads a file of one JSON value a line as [`load_state`] does a state: a line that can't be
+/// read is left out by itself.
+pub fn load_state_lines<T: DeserializeOwned>(path: &Path) -> Vec<T> {
+    let bytes = match read_file(path) {
+        Ok(bytes) => bytes.unwrap_or_default(),
+        Err(error) => {
+            tell_unreadable(UnreadableFile {
+                file: path.to_path_buf(),
+                kept_as: set_aside(path).log_err(),
+                what: Unreadable::Whole(error.to_string()),
+            });
+            return Vec::new();
+        }
+    };
+    let mut left_out = Vec::new();
+    let values = bytes
+        .split(|byte| *byte == b'\n')
+        .enumerate()
+        .filter(|(_, line)| !line.is_empty())
+        .filter_map(|(index, line)| match serde_json::from_slice(line) {
+            Ok(value) => Some(value),
+            Err(_) => {
+                left_out.push(format!("line {}", index + 1));
+                None
+            }
+        })
+        .collect();
+    if !left_out.is_empty() {
+        keep_copy(path, &bytes, Unreadable::Parts(left_out));
+    }
+    values
+}
+
 /// Reads the state file as [`load_state`] does, but one that's there and can't be opened is an
 /// error, and stays where it is: for a file that's read again at each use, which may do better
 /// the next time.

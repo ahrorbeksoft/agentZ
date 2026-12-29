@@ -97,6 +97,15 @@ pub fn open_and_log(machine: MachineId, path: &Path, cx: &mut App) {
     .detach();
 }
 
+/// What [`reveal`] is called in a menu, by the computer the user is at.
+pub fn reveal_label(cx: &App) -> &'static str {
+    match cx.platform_info().os {
+        gpui::OperatingSystem::Mac => "Show in Finder",
+        gpui::OperatingSystem::Windows => "Show in File Explorer",
+        _ => "Show in Files",
+    }
+}
+
 /// Shows a file or folder in the machine's file manager, where [`can_reveal`].
 pub fn reveal(machine: MachineId, path: &Path, cx: &mut App) {
     let task = if cfg!(target_family = "wasm") {

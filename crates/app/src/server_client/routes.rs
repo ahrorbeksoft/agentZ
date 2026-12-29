@@ -68,6 +68,17 @@ pub(super) struct RouteNote {
     pub(super) tried_at: SystemTime,
 }
 
+impl RouteNote {
+    /// Whether both say the same where they're shown: round trips are in whole milliseconds.
+    fn reads_as(&self, other: &Self) -> bool {
+        let shown = |note: &Self| note.round_trip.map(|round_trip| round_trip.as_millis());
+        self.answers == other.answers
+            && self.reason == other.reason
+            && self.needs_pairing == other.needs_pairing
+            && shown(self) == shown(other)
+    }
+}
+
 /// One change of the route a machine is reached over (topic 10 D).
 #[derive(Clone, Debug, PartialEq)]
 pub struct RouteChange {
@@ -564,17 +575,23 @@ impl ServerClient {
             Some(failure) if !answers => (Some(failure.reason), failure.needs_pairing),
             _ => (None, false),
         };
-        self.routes.statuses.insert(
-            route.clone(),
-            RouteNote {
-                answers,
-                round_trip,
-                reason,
-                needs_pairing,
-                tried_at: crate::clock::now(),
-            },
-        );
-        cx.notify();
+        let note = RouteNote {
+            answers,
+            round_trip,
+            reason,
+            needs_pairing,
+            tried_at: crate::clock::now(),
+        };
+        // A check every half minute that found what the last one did changes nothing shown, and
+        // everything that watches the machines would be drawn again for it.
+        let is_news = self
+            .routes
+            .statuses
+            .insert(route.clone(), note.clone())
+            .is_none_or(|before| !before.reads_as(&note));
+        if is_news {
+            cx.notify();
+        }
     }
 
     /// What the connection is asked to probe, for tests: `true` for Check Now.

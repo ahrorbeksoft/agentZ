@@ -2,6 +2,8 @@
 //! and its legend, Cost | Tokens, the breakdown switch, the dialog and Set price, "Include
 //! work outside agentZ", the chart's hover list, what the foot says is left out and the empty state.
 
+mod nothing_yet;
+
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -364,7 +366,7 @@ fn a_row_opens_its_dialog_and_an_unpriced_model_sets_a_price(cx: &mut TestAppCon
         let closed = closed.clone();
         cx.subscribe(&view, move |_, event, _| match event {
             StatsViewEvent::Close => *closed.borrow_mut() = true,
-            StatsViewEvent::OpenUsage => {}
+            StatsViewEvent::OpenUsage | StatsViewEvent::NewThread => {}
         })
         .detach();
     });

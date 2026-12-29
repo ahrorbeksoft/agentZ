@@ -2,9 +2,11 @@
 //! an app is open, as t3code polls while a client watches, and stops one on request. An idle
 //! agent about to be stopped has them read too: one whose server listens is kept for it.
 
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use agentz_protocol::{ErrorResponse, Response, ServerMessage};
+use anyhow::Context as _;
 use projects::ThreadId;
 use util::ResultExt as _;
 
@@ -88,20 +90,13 @@ impl Server {
 
     /// Reads which servers listen now, unless a read is already running.
     pub(super) fn read_local_servers(&mut self) {
-        let Some(control) = &self.agent_control else {
-            return;
-        };
         if self.scanning_local_servers {
             return;
         }
+        let Some((agents, socket)) = self.servers_to_tell_apart() else {
+            return;
+        };
         self.scanning_local_servers = true;
-        let socket = control.socket.to_string_lossy().into_owned();
-        // An agent handed over from an older server is no longer the server's child, and
-        // agents listen on ports of their own (Claude Agent's for its tools).
-        let agents = self
-            .agents()
-            .filter_map(|thread| thread.agent_pid())
-            .collect();
         self.spawn_then(
             local_servers::scan(std::process::id(), agents, socket),
             |server, servers| {
@@ -115,10 +110,27 @@ impl Server {
         );
     }
 
+    /// What tells the servers threads started from other processes: the agents, which aren't
+    /// servers, and this server's socket. `None` without a socket.
+    fn servers_to_tell_apart(&self) -> Option<(HashSet<u32>, String)> {
+        let socket = self.agent_control.as_ref()?.socket.to_string_lossy();
+        // An agent handed over from an older server is no longer the server's child, and
+        // agents listen on ports of their own (Claude Agent's for its tools).
+        let agents = self
+            .agents()
+            .filter_map(|thread| thread.agent_pid())
+            .collect();
+        Some((agents, socket.into_owned()))
+    }
+
     /// Stops a server a thread started, answering once it's gone, and reads them again.
     pub(super) fn stop_local_server(&mut self, client: ClientId, id: u64, pid: u32) {
+        let told_apart = self.servers_to_tell_apart();
         self.spawn_then(
-            local_servers::stop(pid, std::process::id()),
+            async move {
+                let (agents, socket) = told_apart.context("This server is no longer running.")?;
+                local_servers::stop(pid, std::process::id(), agents, socket).await
+            },
             move |server, result| {
                 let result = result
                     .map(|()| Response::Ok)

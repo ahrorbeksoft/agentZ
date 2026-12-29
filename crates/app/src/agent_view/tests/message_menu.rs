@@ -111,15 +111,14 @@ fn a_long_press_on_a_word_selects_it_and_opens_the_menu(cx: &mut TestAppContext)
     });
     assert!(from_touch, "the menu knows the touch opened it");
 
-    // Tapping Copy puts the selection on the clipboard: the word the press started on or
-    // a part of the text around it.
+    // Tapping Copy puts the selection on the clipboard: the word the press started on.
     let copy = cx.debug_bounds("MENU_ITEM-Copy").expect("Copy is shown");
     cx.simulate_click(copy.center(), gpui::Modifiers::none());
     cx.run_until_parked();
     let copied = cx.read_from_clipboard().and_then(|item| item.text());
     let copied = copied.expect("the selection is copied");
     assert!(
-        "alpha beta gamma delta".contains(&copied) && !copied.is_empty(),
-        "{copied:?} is part of the message"
+        ["alpha", "beta", "gamma", "delta"].contains(&copied.as_str()),
+        "{copied:?} is one word of the message"
     );
 }

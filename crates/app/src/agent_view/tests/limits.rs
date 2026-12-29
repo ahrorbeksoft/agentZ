@@ -73,6 +73,22 @@ fn a_thread_stopped_at_its_accounts_limit_shows_the_limit_notice(cx: &mut TestAp
     cx.simulate_click(dismiss.center(), gpui::Modifiers::none());
     cx.run_until_parked();
     assert!(cx.debug_bounds("limit-notice").is_none());
+    // Also in the view the thread gets after a restart of the app.
+    let reopened = cx.update(|_, cx| {
+        let thread = thread.clone();
+        cx.new(|cx| {
+            AgentView::new(
+                ThreadId(2),
+                thread,
+                "New thread".into(),
+                Some(mock.clone()),
+                cx,
+            )
+        })
+    });
+    assert!(at_limit(&reopened, cx));
+    assert!(!reopened.read_with(cx, |view, cx| view.shows_limit_notice(cx)));
+    drop(reopened);
     for working in [true, false] {
         thread.update(cx, |thread, cx| thread.set_working_for_test(working, cx));
         cx.run_until_parked();
@@ -179,13 +195,13 @@ fn the_limit_notice_continues_at_the_reset(cx: &mut TestAppContext) {
     );
 }
 
-/// t3code's Snooze Until Reset on the limit notice: the thread is snoozed until the limit
-/// resets, and the button gives way to the snoozed thread's notice, whose Wake Now wakes it.
-#[gpui::test]
-fn the_limit_notice_snoozes_until_the_reset(cx: &mut TestAppContext) {
+/// Stops the thread at its account's limit, which resets in two hours.
+pub(super) fn stop_at_the_limit(
+    view: &Entity<AgentView>,
+    cx: &mut VisualTestContext,
+) -> std::time::SystemTime {
     use agentz_protocol::accounts::{AccountStatus, StatusRead};
 
-    let (view, cx) = open(2, false, cx);
     let now = crate::clock::now();
     let resets_at = now + Duration::from_secs(2 * 60 * 60);
     let accounts = first_account(Some(StatusRead {
@@ -209,6 +225,17 @@ fn the_limit_notice_snoozes_until_the_reset(cx: &mut TestAppContext) {
         thread.set_entries_for_test(vec![Entry::UserMessage("Fix the login".into())], cx);
         thread.set_turn_error_for_test("Usage limit reached", cx);
     });
+    cx.run_until_parked();
+    resets_at
+}
+
+/// t3code's Snooze Until Reset on the limit notice: the thread is snoozed until the limit
+/// resets, and the button gives way to the snoozed thread's notice, whose Wake Now wakes it.
+#[gpui::test]
+fn the_limit_notice_snoozes_until_the_reset(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let resets_at = stop_at_the_limit(&view, cx);
+    let client = view.read_with(cx, |view, _| view.client.clone());
     cx.run_until_parked();
     assert!(cx.debug_bounds("snooze-notice").is_none());
 
@@ -692,4 +719,61 @@ fn a_sent_thread_goes_on_with_another_account(cx: &mut TestAppContext) {
         switched(&requests),
         vec![(ThreadId(2), codex, AccountChoice::Account(AccountId(1)))]
     );
+}
+
+/// After a reset, the message that failed goes as Retry sends it, whole and shown once. One the
+/// server didn't keep goes with what it mentions, and one that isn't loaded here is said not to
+/// have gone.
+#[gpui::test]
+fn a_reset_sends_the_whole_message_again(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let (thread, client) = view.read_with(cx, |view, _| (view.thread.clone(), view.client.clone()));
+    let send_again = |cx: &mut VisualTestContext| -> Vec<Request> {
+        let before = sent(&client, cx).len();
+        view.update(cx, |view, cx| view.send_last_message_again(cx));
+        cx.run_until_parked();
+        sent(&client, cx).split_off(before)
+    };
+    let message = vec![Entry::UserMessage(
+        "Fix [@total.ts](file:///tmp/demo/total.ts)".into(),
+    )];
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(message.clone(), cx);
+        thread.set_status_for_test(ConnectionStatus::Ready, cx);
+        thread.set_turn_error_for_test("Usage limit reached", cx);
+    });
+    cx.run_until_parked();
+    let requests = send_again(cx);
+    assert!(
+        requests
+            .iter()
+            .any(|request| matches!(request, Request::RetryMessage(_)))
+    );
+    assert!(
+        !requests
+            .iter()
+            .any(|request| matches!(request, Request::Prompt { .. }))
+    );
+
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(|state| state.failed_message = None, cx);
+        thread.set_entries_for_test(vec![Entry::AgentMessage("Looking".into())], cx);
+    });
+    let requests = send_again(cx);
+    assert!(
+        !requests
+            .iter()
+            .any(|request| matches!(request, Request::Prompt { .. }))
+    );
+    assert!(view.read_with(cx, |view, _| view.continue_error.is_some()));
+
+    thread.update(cx, |thread, cx| thread.set_entries_for_test(message, cx));
+    let requests = send_again(cx);
+    assert!(requests.iter().any(|request| matches!(
+        request,
+        Request::Prompt { prompt, .. } if *prompt == [
+            PromptPart::Text("Fix ".into()),
+            PromptPart::Path("/tmp/demo/total.ts".into()),
+        ]
+    )));
 }

@@ -10,8 +10,11 @@ use ui::{Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use super::agent_env::{EnvRow, new_text_input, new_variable_row};
+use super::kept_forms::{KeptForms, field_texts};
+use super::mistakes::{Mistake, mistake_in, row_field, with_mistake};
 use super::rows::{render_empty_row, render_row, render_section, render_section_with_actions};
 use super::{AgentsPage, SettingsPage};
+use crate::command_args;
 use crate::controls::{ActionButton, ActionStyle, error_line, text_field};
 
 impl SettingsPage {
@@ -22,6 +25,17 @@ impl SettingsPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let agent_id = agent.map(|agent| agent.id().clone());
+        let machine = self.agents_machine;
+        let kept = &mut cx.default_global::<KeptForms>().custom_agent;
+        if let Some((_, form)) =
+            kept.take_if(|(kept_on, form)| *kept_on == machine && form.agent_id == agent_id)
+        {
+            let focus = form.name.focus_handle(cx);
+            self.show_agents_page(AgentsPage::CustomAgent(form), window, cx);
+            window.focus(&focus, cx);
+            return;
+        }
         let command = agent
             .and_then(|agent| agent.custom_command.clone())
             .unwrap_or_default();
@@ -41,18 +55,21 @@ impl SettingsPage {
             .map(|agent| agent.name().to_string())
             .unwrap_or_default();
         let name = new_text_input("My Agent", &name_text, cx);
-        let form = CustomAgentForm {
-            agent_id: agent.map(|agent| agent.id().clone()),
+        let mut form = CustomAgentForm {
+            agent_id,
             name: name.clone(),
             command: new_text_input("/path/to/agent", &path, cx),
-            args: new_text_input("--flag value", &command.args.join(" "), cx),
+            args: new_text_input("--flag value", &command_args::join(&command.args), cx),
             env: env
                 .iter()
                 .map(|(key, value)| new_variable_row(key, value, cx))
                 .collect(),
+            mistake: None,
             error: None,
             saving: None,
+            opened_with: Vec::new(),
         };
+        form.opened_with = field_texts(form.fields(), cx);
         self.show_agents_page(AgentsPage::CustomAgent(form), window, cx);
         window.focus(&name.focus_handle(cx), cx);
     }
@@ -72,8 +89,16 @@ impl SettingsPage {
         }
     }
 
+    /// Cancel, which throws what was changed away.
+    fn cancel_custom_agent_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let AgentsPage::CustomAgent(form) = &mut self.agents_page {
+            form.opened_with = field_texts(form.fields(), cx);
+        }
+        self.close_custom_agent_form(window, cx);
+    }
+
     /// Sends the form to the server, which starts the agent to check it before keeping it.
-    fn save_custom_agent_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn save_custom_agent_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let registry = self.registry(cx);
         let AgentsPage::CustomAgent(form) = &mut self.agents_page else {
             return;
@@ -83,7 +108,8 @@ impl SettingsPage {
         }
         let path = form.command.read(cx).text().trim().to_string();
         if path.is_empty() {
-            form.error = Some("Command is required.".into());
+            form.mistake = Some(Mistake::new(&form.command, "Command is required.", cx));
+            form.error = None;
             cx.notify();
             return;
         }
@@ -97,28 +123,34 @@ impl SettingsPage {
                 .insert(key.clone(), row.value.read(cx).text().to_string())
                 .is_some()
             {
-                form.error = Some(format!("Duplicate environment variable \"{key}\".").into());
+                let message = format!("Duplicate environment variable “{key}”.");
+                form.mistake = Some(Mistake::new(&row.key, message, cx));
+                form.error = None;
                 cx.notify();
                 return;
             }
         }
+        let args = match command_args::split(form.args.read(cx).text()) {
+            Ok(args) => args,
+            Err(error) => {
+                form.mistake = Some(Mistake::new(&form.args, error, cx));
+                form.error = None;
+                cx.notify();
+                return;
+            }
+        };
         let change = CustomAgentChange {
             agent_id: form.agent_id.clone(),
             name: form.name.read(cx).text().trim().to_string(),
             command: AgentCommand {
                 path: path.into(),
-                args: form
-                    .args
-                    .read(cx)
-                    .text()
-                    .split_whitespace()
-                    .map(str::to_string)
-                    .collect(),
+                args,
                 env,
                 env_remove: Vec::new(),
             },
         };
         let save = registry.read(cx).save_custom_agent(change, cx);
+        form.mistake = None;
         form.error = None;
         form.saving = Some(cx.spawn_in(window, async move |this, cx| {
             let saved = save.await;
@@ -128,7 +160,9 @@ impl SettingsPage {
                 };
                 form.saving = None;
                 match saved {
-                    Ok(_) => this.show_agents_page(AgentsPage::Installed, window, cx),
+                    // Back where it was opened from, to see whether it works now, with nothing
+                    // left to keep.
+                    Ok(_) => this.cancel_custom_agent_form(window, cx),
                     Err(error) => {
                         form.error = Some(format!("{error:#}").into());
                         cx.notify();
@@ -151,7 +185,8 @@ impl SettingsPage {
             return Vec::new();
         };
         let field = |input: &Entity<TextInput>, cx: &App| {
-            text_field(input, false, window, cx)
+            let is_wrong = mistake_in(form.mistake.as_ref(), input, cx).is_some();
+            text_field(input, is_wrong, window, cx)
                 .font_buffer(cx)
                 .text_size(rems_from_px(12_f32))
         };
@@ -161,28 +196,19 @@ impl SettingsPage {
                 render_row(
                     "Name",
                     "Optional. Left blank, it's the name the agent gives itself.",
-                    div()
-                        .w(px(320.))
-                        .child(text_field(&form.name, false, window, cx))
-                        .into_any_element(),
+                    row_field(&form.name, form.mistake.as_ref(), false, window, cx),
                     cx,
                 ),
                 render_row(
                     "Command",
-                    "Required. Path to the executable that launches the agent.",
-                    div()
-                        .w(px(320.))
-                        .child(field(&form.command, cx))
-                        .into_any_element(),
+                    "Required. The program to run.",
+                    row_field(&form.command, form.mistake.as_ref(), true, window, cx),
                     cx,
                 ),
                 render_row(
                     "Arguments",
-                    "Space-separated arguments passed to the command.",
-                    div()
-                        .w(px(320.))
-                        .child(field(&form.args, cx))
-                        .into_any_element(),
+                    "What to pass to it, with spaces between. Quote one that has spaces.",
+                    row_field(&form.args, form.mistake.as_ref(), true, window, cx),
                     cx,
                 ),
             ],
@@ -194,9 +220,7 @@ impl SettingsPage {
             .iter()
             .enumerate()
             .map(|(index, row)| {
-                h_flex()
-                    .px_4()
-                    .py_2()
+                let fields = h_flex()
                     .gap_2()
                     .child(div().w(px(180.)).child(field(&row.key, cx)))
                     .child(Label::new("=").color(Color::Muted))
@@ -213,7 +237,11 @@ impl SettingsPage {
                                 }
                                 cx.notify();
                             })),
-                    )
+                    );
+                let message = mistake_in(form.mistake.as_ref(), &row.key, cx);
+                with_mistake(fields, message)
+                    .px_4()
+                    .py_2()
                     .into_any_element()
             })
             .collect();
@@ -241,13 +269,13 @@ impl SettingsPage {
         let environment = v_flex()
             .gap_2()
             .child(render_section_with_actions(
-                "Environment Variables",
+                "Environment variables",
                 variables,
                 add_variable.into_any_element(),
                 cx,
             ))
             .child(
-                Label::new("Environment variables provided to the agent process.")
+                Label::new("Variables it gets when it starts.")
                     .size(LabelSize::Small)
                     .color(Color::Muted),
             )
@@ -266,8 +294,9 @@ impl SettingsPage {
                 div().debug_selector(|| "custom-agent-cancel".into()).child(
                     ActionButton::new("custom-agent-cancel", "Cancel")
                         .style(ActionStyle::Ghost)
+                        .touch_on_phone()
                         .on_click(cx.listener(|this, _, window, cx| {
-                            this.close_custom_agent_form(window, cx)
+                            this.cancel_custom_agent_form(window, cx)
                         })),
                 ),
             )
@@ -279,6 +308,7 @@ impl SettingsPage {
                         if is_saving { "Starting…" } else { "Save" },
                     )
                     .style(ActionStyle::Primary)
+                    .touch_on_phone()
                     .disabled(is_saving)
                     .on_click(
                         cx.listener(|this, _, window, cx| this.save_custom_agent_form(window, cx)),
@@ -299,17 +329,25 @@ pub(super) struct CustomAgentForm {
     pub(super) agent_id: Option<AgentId>,
     pub(super) name: Entity<TextInput>,
     pub(super) command: Entity<TextInput>,
-    /// Split on spaces, as Zed's form does.
+    /// Split as `command_args` does.
     pub(super) args: Entity<TextInput>,
     pub(super) env: Vec<EnvRow>,
+    /// What the form itself can tell is wrong, under its field.
+    pub(super) mistake: Option<Mistake>,
     pub(super) error: Option<SharedString>,
     /// The server is starting the agent to check it.
     saving: Option<Task<()>>,
+    /// Its fields' texts as it was opened.
+    opened_with: Vec<String>,
 }
 
 impl CustomAgentForm {
-    /// Its fields in the order they show, which Tab goes through.
-    pub(super) fn fields(&self) -> Vec<&Entity<TextInput>> {
+    /// Whether anything changed in it would be lost with it.
+    pub(super) fn is_changed(&self, cx: &App) -> bool {
+        self.saving.is_none() && field_texts(self.fields(), cx) != self.opened_with
+    }
+
+    fn fields(&self) -> Vec<&Entity<TextInput>> {
         let mut fields = vec![&self.name, &self.command, &self.args];
         fields.extend(self.env.iter().flat_map(|row| [&row.key, &row.value]));
         fields

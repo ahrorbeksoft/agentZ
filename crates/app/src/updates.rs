@@ -49,7 +49,9 @@ mod tests;
 mod web_check;
 
 pub(crate) use button::{UpdateButton, UpdateButtonEvent};
-pub(crate) use carried_drafts::{CarriedDraft, carried_for, register as register_composer};
+pub(crate) use carried_drafts::{
+    CarriedDraft, carried_for, now as carried_now, register as register_composer,
+};
 pub(crate) use dialog::UpdateDialog;
 pub(crate) use notice::render_updated_notice;
 
@@ -103,9 +105,9 @@ pub(crate) enum AppUpdate {
 }
 
 pub(crate) enum UpdatesEvent {
-    /// A server couldn't hand over to its new binary and keeps running the old one: the
-    /// window asks at once whether to restart it (topic 10 D).
-    HandOffFailed(ConfirmRequest),
+    /// The window asks at once: whether to stop a server's turns or restart it, to update it, or
+    /// to restart one that couldn't hand over and keeps running the old binary (topic 10 D).
+    Ask(ConfirmRequest),
 }
 
 pub(crate) struct Updates {
@@ -142,7 +144,7 @@ pub(crate) struct Updates {
     caught_up_with: Option<catch_up::LocalServer>,
     #[cfg(not(target_family = "wasm"))]
     catch_up_task: Option<Task<()>>,
-    /// Restart to Update was asked for, in a test, where nothing relaunches.
+    /// Update was asked for, in a test, where nothing relaunches.
     #[cfg(test)]
     restarted_for_test: bool,
     /// What the restart in a test carried of the composers.
@@ -191,7 +193,13 @@ pub(crate) fn init(http_client: Arc<dyn HttpClient>, cx: &mut App) {
                 install::remove_previous(&app).await.log_err();
             }));
         }
-        carried_drafts::restore(carried_drafts::take(&install::updates_dir()), cx);
+        let updates_dir = install::updates_dir();
+        carried_drafts::restore(
+            carried_drafts::take(&updates_dir),
+            #[cfg(not(target_family = "wasm"))]
+            updates_dir,
+            cx,
+        );
         #[cfg(not(target_family = "wasm"))]
         if let Some(machines) = crate::machines::Machines::try_global(cx) {
             let local = machines.read(cx).local_client().clone();
@@ -446,6 +454,10 @@ impl Updates {
                 AppUpdate::Downloading { .. } | AppUpdate::Installing { .. }
             );
         if busy {
+            // Its download may still fail, so the next look isn't given up.
+            if !manual {
+                self.schedule_check(CHECK_INTERVAL, cx);
+            }
             return;
         }
         self.manual = manual;
@@ -469,7 +481,8 @@ impl Updates {
                     }
                     this.schedule_check(CHECK_INTERVAL, cx);
                     cx.notify();
-                    this.found(release, &current, manual, cx)
+                    // Check for Updates may have been asked for meanwhile.
+                    this.found(release, &current, this.manual, cx)
                 })
                 .ok()
                 .flatten();
@@ -590,7 +603,7 @@ impl Updates {
         this.update(cx, |this, cx| {
             this.app = match result {
                 Ok(()) => {
-                    log::info!("installed agentZ {version}; it opens on Restart to Update");
+                    log::info!("installed agentZ {version}; it opens on Update");
                     AppUpdate::Ready { version }
                 }
                 Err(error) => {
@@ -635,9 +648,12 @@ impl Updates {
                 Ok(()) => cx.update(|cx| cx.quit()),
                 Err(error) => {
                     log::error!("restarting into the update failed: {error:#}");
-                    // The composers still hold what was carried.
+                    // The composers still hold what was theirs.
                     #[cfg(not(target_family = "wasm"))]
-                    carried_drafts::write(&install::updates_dir(), &[]).log_err();
+                    {
+                        let waiting = cx.update(|cx| carried_drafts::waiting(cx));
+                        carried_drafts::write(&install::updates_dir(), &waiting).log_err();
+                    }
                     this.update(cx, |this, cx| {
                         this.app = AppUpdate::Failed {
                             error: format!("Couldn't restart: {error:#}"),

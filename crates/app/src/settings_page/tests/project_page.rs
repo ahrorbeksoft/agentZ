@@ -346,9 +346,13 @@ fn a_project_icon_is_every_copy_s(cx: &mut TestAppContext) {
     let outside = Some(ProjectIcon::Image {
         path: outside_path.into(),
     });
-    for icon in [&rocket, &inside, &outside] {
+    for (icon, file_on) in [
+        (&rocket, None),
+        (&inside, None),
+        (&outside, Some(MachineId::Local)),
+    ] {
         page.update(cx, |page, cx| {
-            page.set_group_icon(this_mac, icon.clone(), cx)
+            page.set_group_icon(this_mac, icon.clone(), file_on, cx)
         });
     }
     assert_eq!(

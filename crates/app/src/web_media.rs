@@ -1,6 +1,6 @@
 //! Sound and speech in the web app: the page's audio plays the sounds the desktop app plays
 //! with the system's player (`sound.rs`), and its speech synthesis reads replies aloud as
-//! the system's voice does (`agent_view/reply_footer.rs`).
+//! the system's voice does (`agent_view/read_aloud.rs`).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -8,8 +8,10 @@ use std::rc::Rc;
 
 use anyhow::{Context as _, Result, anyhow};
 use futures::channel::oneshot;
+use wasm_bindgen::JsCast as _;
 use wasm_bindgen::closure::Closure;
-use wasm_bindgen::{JsCast as _, JsValue};
+
+use crate::web_storage::js_error;
 
 thread_local! {
     /// Each sound's player, made the first time it plays, by its asset's path.
@@ -109,11 +111,4 @@ fn start_speaking(words: &str) -> Result<(oneshot::Receiver<Result<()>>, Speakin
             _listeners: (on_end, on_error),
         },
     ))
-}
-
-fn js_error(error: JsValue) -> anyhow::Error {
-    anyhow!(
-        "{}",
-        error.as_string().unwrap_or_else(|| format!("{error:?}"))
-    )
 }

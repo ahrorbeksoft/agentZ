@@ -15,7 +15,7 @@ use ui::{ButtonLike, PopoverMenu, prelude::*, utils::capitalize};
 use util::ResultExt as _;
 
 use crate::thread_inspector::{
-    METER_LABEL_WIDTH, METER_ROW_HEIGHT, USAGE_VALUE_WIDTH, foot_column_width,
+    METER_LABEL_WIDTH, METER_ROW_HEIGHT, USAGE_VALUE_WIDTH, foot_column_width, rows,
 };
 use crate::times::format_moment;
 use crate::usage_limits::meter::{MeterState, meter_state, render_meter_bar, reset_lane};
@@ -160,6 +160,7 @@ impl AgentView {
                 .log_err();
             }
         });
+        let row_fill = rows::row_hover(cx);
         let hover_rows =
             v_flex()
                 .absolute()
@@ -206,7 +207,7 @@ impl AgentView {
                                         .full_width(true)
                                         .trigger(
                                             ButtonLike::new(SharedString::from(id.clone()))
-                                                .style(ButtonStyle::Subtle)
+                                                .row(row_fill)
                                                 .height(METER_ROW_HEIGHT.into())
                                                 .full_width(),
                                         )
@@ -291,7 +292,7 @@ fn window_tooltip(window: &LimitWindow, now: SystemTime) -> Vec<SharedString> {
         MeterState::Resetting => "Resetting".to_string(),
         MeterState::UsedUp => "Used up".to_string(),
         MeterState::Left(left) => match pace(window, now) {
-            Some(pace) => capitalize(&pace_note(pace).unwrap_or_else(|| pace_projection(pace))),
+            Some(pace) => pace_note(pace).unwrap_or_else(|| pace_projection(pace)),
             None => format!("{left}% left"),
         },
     };

@@ -18,7 +18,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// What a request that got no answer says, in the sign-in dialog and Settings: the error
 /// itself names an internal address, and goes to the log.
-const UNREACHABLE: &str = "Couldn't reach agentZ's servers. Check your connection and try again.";
+const UNREACHABLE: &str = "Can't reach agent.1lc.uz. Check your connection.";
 
 pub(crate) fn account_base_url() -> String {
     #[cfg(not(target_family = "wasm"))]
@@ -304,6 +304,16 @@ pub(crate) fn is_unauthorized(error: &anyhow::Error) -> bool {
 fn api_error(status: StatusCode, body: &[u8]) -> anyhow::Error {
     let message = match serde_json::from_slice::<ApiErrorBody>(body) {
         Ok(body) if !body.error.is_empty() => body.error,
+        // Its check for bots, which only a page itself could pass.
+        _ if matches!(
+            status,
+            StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS
+        ) && body.trim_ascii_start().starts_with(b"<") =>
+        {
+            "Cloudflare turned this connection away, as it does what it takes for a bot. Try \
+             again in a moment, or from another network."
+                .into()
+        }
         // Cloudflare's own page, when the service itself didn't answer.
         _ => {
             log::warn!(

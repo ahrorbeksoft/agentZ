@@ -3,26 +3,10 @@
 //! pinned certificate stands for that. Frames after the welcome are compressed both ways, and
 //! a refused device still hears why, though its first requests were already on their way.
 
-use agentz_client::network::{Credential, connect_route, probe};
+use agentz_client::network::{Credential, probe};
 use agentz_client::network_ws::connect_relay;
 
 use super::*;
-
-/// A device token for a new device, issued over the server's socket.
-async fn issue_token(client: &mut TestClient) -> String {
-    match network(
-        client,
-        NetworkRequest::IssueDeviceToken {
-            name: "MacBook Pro".into(),
-            current: None,
-        },
-    )
-    .await
-    {
-        NetworkResponse::Granted(grant) => grant.token.expect("a token"),
-        response => panic!("unexpected response: {response:?}"),
-    }
-}
 
 async fn first_answers(connected: NetworkConnection) -> Vec<Response> {
     let NetworkConnection {
@@ -108,22 +92,13 @@ async fn a_tls_route_connects_in_one_flight() {
     let address = format!("127.0.0.1:{port}");
     let (identity, fingerprint) = probe(&address, None).await.expect("it answers");
     let connect = |token: String| {
-        let address = address.clone();
-        let machine_id = identity.machine_id.clone();
-        let fingerprint = fingerprint.clone();
-        async move {
-            connect_route(
-                &tokio::runtime::Handle::current(),
-                &address,
-                &machine_id,
-                &fingerprint,
-                Credential::Token(token),
-                ClientKind::App,
-                "0.0.0-test".into(),
-                vec![Request::SubscribeSession],
-            )
-            .await
-        }
+        connect_by_route(
+            &address,
+            &identity.machine_id,
+            &fingerprint,
+            Credential::Token(token),
+            vec![Request::SubscribeSession],
+        )
     };
 
     let answers = first_answers(connect(token).await.expect("let in")).await;

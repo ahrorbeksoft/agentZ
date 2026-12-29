@@ -87,6 +87,12 @@ pub(crate) struct Skipped {
 }
 
 impl UpdatePlan {
+    /// The machines it updates something on.
+    pub(crate) fn machines(&self) -> impl Iterator<Item = MachineId> {
+        let servers = self.servers.iter().map(|row| row.machine);
+        servers.chain(self.agents.iter().map(|row| row.machine))
+    }
+
     pub(crate) fn new(updates: &Updates, cx: &App) -> Self {
         let ready = updates.ready_version().map(str::to_string);
         // The web app is updated where it's served, so a page of a new version is the update

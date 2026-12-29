@@ -55,83 +55,90 @@ impl SetupCardView {
     ) -> AnyElement {
         let id = self.card.id;
         let body = v_flex().px(px(14.)).pb(px(14.)).gap_2();
-        let body =
-            match self.card.kind.clone() {
-                SetupKind::Confirm { lines, .. } => {
-                    let lines = lines.into_iter().enumerate();
-                    body.children(lines.map(|(index, text)| {
+        let body = match self.card.kind.clone() {
+            SetupKind::Confirm { lines, .. } => {
+                let lines = lines.into_iter().enumerate();
+                body.children(
+                    lines.map(|(index, text)| {
                         line(format!("setup-card-line-{id}-{index}"), text, cx)
-                    }))
-                }
-                SetupKind::Login {
-                    account_name,
-                    session: None,
-                    ..
-                } => {
-                    let text = format!(
-                        "The account {account_name} logs in on {}; agents never see the login.",
-                        self.card.machine
-                    );
-                    body.child(line(format!("setup-card-line-{id}"), text, cx))
-                }
-                SetupKind::Login { error, .. } => body
-                    .children(
-                        self.login
-                            .as_ref()
-                            .map(|login| login.login.clone().into_any_element()),
-                    )
-                    .children(self.render_paste_back(window, cx))
-                    .children(error.map(|error| card_error(id, error.into()))),
-                SetupKind::McpSignIn { url, error, .. } => body
-                    .child(self.render_page(&url, cx))
-                    .children(error.map(|error| card_error(id, error.into()))),
-                SetupKind::Pairing { error, .. } => body
-                    .child(line(
-                        format!("setup-card-line-{id}"),
-                        "A device with its code can use this machine's agents, threads and \
+                    }),
+                )
+            }
+            SetupKind::Login {
+                account_name,
+                session: None,
+                ..
+            } => {
+                let text = format!(
+                    "The account {account_name} logs in on {}; agents never see the login.",
+                    self.card.machine
+                );
+                body.child(line(format!("setup-card-line-{id}"), text, cx))
+            }
+            SetupKind::Login { error, .. } => body
+                .children(
+                    self.login
+                        .as_ref()
+                        .and_then(|login| login.login.read(cx).step_line(cx))
+                        .map(|step| line(format!("setup-card-step-{id}"), step.to_string(), cx)),
+                )
+                .children(
+                    self.login
+                        .as_ref()
+                        .map(|login| login.login.clone().into_any_element()),
+                )
+                .children(self.render_paste_back(window, cx))
+                .children(error.map(|error| card_error(id, error.into()))),
+            SetupKind::McpSignIn { url, error, .. } => body
+                .child(self.render_page(&url, cx))
+                .children(error.map(|error| card_error(id, error.into()))),
+            SetupKind::Pairing { error, .. } => body
+                .child(line(
+                    format!("setup-card-line-{id}"),
+                    "A device with its code can use this machine's agents, threads and \
                      terminals until you revoke it in Settings › Sharing.",
-                        cx,
-                    ))
-                    .children(self.offer.as_ref().map(|offer| {
-                        v_flex()
-                            .debug_selector(move || format!("setup-card-code-{id}"))
-                            .pt_1()
-                            .gap_2()
-                            .child(code_boxes(&offer.spaced_code(), cx))
-                            .children(offer.only_here.as_ref().map(|why| {
-                                // The computer by its name: the card may show on another.
-                                let text = format!(
-                                    "Only a browser on {} can use this code: {why}",
-                                    self.card.machine
-                                );
-                                div()
-                                    .debug_selector(move || format!("setup-card-only-here-{id}"))
-                                    .child(line(format!("setup-card-only-here-{id}"), text, cx))
-                            }))
-                            .child(
-                                h_flex()
-                                    .gap_1()
-                                    .child(
-                                        div().min_w_0().child(
-                                            Label::new(offer.link.clone())
-                                                .size(LabelSize::Small)
-                                                .color(Color::Muted)
-                                                .truncate(),
-                                        ),
-                                    )
-                                    .child(
-                                        CopyButton::new(
-                                            ("setup-card-copy-link", id),
-                                            offer.link.clone(),
-                                        )
-                                        .icon_size(IconSize::XSmall)
-                                        .tooltip_label("Copy Link"),
+                    cx,
+                ))
+                .children(self.offer.as_ref().map(|offer| {
+                    v_flex()
+                        .debug_selector(move || format!("setup-card-code-{id}"))
+                        .pt_1()
+                        .gap_2()
+                        .child(code_boxes(&offer.spaced_code(), cx))
+                        .children(offer.only_here.as_ref().map(|why| {
+                            // The computer by its name: the card may show on another.
+                            let text = format!(
+                                "Only a browser on {} can use this code: {why}",
+                                self.card.machine
+                            );
+                            div()
+                                .debug_selector(move || format!("setup-card-only-here-{id}"))
+                                .child(line(format!("setup-card-only-here-{id}"), text, cx))
+                        }))
+                        .child(
+                            h_flex()
+                                .gap_1()
+                                .child(
+                                    div().min_w_0().child(
+                                        Label::new(offer.link.clone())
+                                            .size(LabelSize::Small)
+                                            .color(Color::Muted)
+                                            .truncate(),
                                     ),
-                            )
-                            .into_any_element()
-                    }))
-                    .children(error.map(|error| card_error(id, error.into()))),
-            };
+                                )
+                                .child(
+                                    CopyButton::new(
+                                        ("setup-card-copy-link", id),
+                                        offer.link.clone(),
+                                    )
+                                    .icon_size(IconSize::XSmall)
+                                    .tooltip_label("Copy Link"),
+                                ),
+                        )
+                        .into_any_element()
+                }))
+                .children(error.map(|error| card_error(id, error.into()))),
+        };
         // What the user said that led here, dim, so a request they didn't make stands out.
         body.when(!self.card.because.is_empty(), |body| {
             body.child(

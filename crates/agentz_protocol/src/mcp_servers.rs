@@ -404,19 +404,26 @@ impl McpServer {
         }
     }
 
-    /// Zed's checks of its form, in its words. `others` are the names of the other servers.
-    pub fn validate<'a>(&self, others: impl IntoIterator<Item = &'a str>) -> Result<(), String> {
+    /// Zed's checks of its form. `others` are the names of the other servers.
+    pub fn validate<'a>(
+        &self,
+        others: impl IntoIterator<Item = &'a str>,
+    ) -> Result<(), ServerProblem> {
+        let problem = |part: ServerPart, message: String| Err(ServerProblem { part, message });
         let name = self.name.trim();
         if name.is_empty() {
-            return Err("Server name is required.".into());
+            return problem(ServerPart::Name, "Server name is required.".into());
         }
         if name == AGENTZ_SERVER_NAME || others.into_iter().any(|other| other == name) {
-            return Err(format!("A server named \"{name}\" already exists."));
+            return problem(
+                ServerPart::Name,
+                format!("A server named \"{name}\" already exists."),
+            );
         }
         match &self.transport {
             McpTransport::Local { command, env, .. } => {
                 if command.trim().is_empty() {
-                    return Err("Command is required.".into());
+                    return problem(ServerPart::Command, "Command is required.".into());
                 }
                 no_duplicates(env, "environment variable")
             }
@@ -426,28 +433,57 @@ impl McpServer {
                 oauth,
             } => {
                 if url.trim().is_empty() {
-                    return Err("URL is required.".into());
+                    return problem(ServerPart::Url, "URL is required.".into());
                 }
                 if let Err(error) = url::Url::parse(url) {
-                    return Err(format!("Invalid URL: {error}"));
+                    return problem(ServerPart::Url, format!("Invalid URL: {error}"));
                 }
                 if oauth
                     .as_ref()
                     .is_some_and(|oauth| oauth.client_id.trim().is_empty())
                 {
-                    return Err("OAuth client ID is required.".into());
+                    return problem(ServerPart::Client, "OAuth client ID is required.".into());
                 }
                 no_duplicates(headers, "header")
             }
-            McpTransport::Agentz => Err("agentZ's own server can't be configured.".into()),
+            McpTransport::Agentz => problem(
+                ServerPart::Name,
+                "agentZ's own server can't be configured.".into(),
+            ),
         }
     }
 }
 
-fn no_duplicates(pairs: &[(String, String)], label: &str) -> Result<(), String> {
+/// What a server can't be kept with, and where in its form that is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServerProblem {
+    pub part: ServerPart,
+    pub message: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ServerPart {
+    Name,
+    Command,
+    Url,
+    Client,
+    /// The variable or header at the index.
+    Pair(usize),
+}
+
+impl std::fmt::Display for ServerProblem {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+
+fn no_duplicates(pairs: &[(String, String)], label: &str) -> Result<(), ServerProblem> {
     for (index, (key, _)) in pairs.iter().enumerate() {
         if pairs[..index].iter().any(|(other, _)| other == key) {
-            return Err(format!("Duplicate {label} \"{key}\"."));
+            return Err(ServerProblem {
+                part: ServerPart::Pair(index),
+                message: format!("Duplicate {label} \"{key}\"."),
+            });
         }
     }
     Ok(())
@@ -624,41 +660,57 @@ mod tests {
         assert_eq!(local("github", "npx", &[]).validate([]), Ok(()));
         assert_eq!(local("github", "npx", &[]).detail(), "npx -y server-github");
         assert_eq!(
-            local(" ", "npx", &[]).validate([]),
+            local(" ", "npx", &[])
+                .validate([])
+                .map_err(|problem| problem.message),
             Err("Server name is required.".into())
         );
         assert_eq!(
-            local("github", "  ", &[]).validate([]),
+            local("github", "  ", &[])
+                .validate([])
+                .map_err(|problem| problem.message),
             Err("Command is required.".into())
         );
         assert_eq!(
-            local("github", "npx", &[]).validate(["linear", "github"]),
+            local("github", "npx", &[])
+                .validate(["linear", "github"])
+                .map_err(|problem| problem.message),
             Err("A server named \"github\" already exists.".into())
         );
         assert_eq!(
-            local("agentz", "npx", &[]).validate([]),
+            local("agentz", "npx", &[])
+                .validate([])
+                .map_err(|problem| problem.message),
             Err("A server named \"agentz\" already exists.".into())
         );
         assert_eq!(
-            local("github", "npx", &[("FOO", "1"), ("FOO", "2")]).validate([]),
+            local("github", "npx", &[("FOO", "1"), ("FOO", "2")])
+                .validate([])
+                .map_err(|problem| problem.message),
             Err("Duplicate environment variable \"FOO\".".into())
         );
         assert_eq!(
             remote("https://mcp.linear.app/mcp", &[]).validate([]),
             Ok(())
         );
-        assert_eq!(remote("", &[]).validate([]), Err("URL is required.".into()));
+        assert_eq!(
+            remote("", &[])
+                .validate([])
+                .map_err(|problem| problem.message),
+            Err("URL is required.".into())
+        );
         assert!(
             remote("mcp.linear.app", &[])
                 .validate([])
-                .is_err_and(|error| error.starts_with("Invalid URL"))
+                .is_err_and(|error| error.message.starts_with("Invalid URL"))
         );
         assert_eq!(
             remote(
                 "https://mcp.linear.app/mcp",
                 &[("Authorization", "a"), ("Authorization", "b")]
             )
-            .validate([]),
+            .validate([])
+            .map_err(|problem| problem.message),
             Err("Duplicate header \"Authorization\".".into())
         );
     }

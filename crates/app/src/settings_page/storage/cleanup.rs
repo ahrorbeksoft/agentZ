@@ -18,6 +18,7 @@ use super::{SIZE_WIDTH, format_size, render_tag};
 use crate::controls::fold_arrow;
 use crate::machines::MachineId;
 use crate::server_client::ServerClient;
+use crate::settings_page::rows::row_button;
 use crate::settings_page::rows::{SettingsSelect as _, StepperButton, render_stepper};
 use crate::shared_settings::SharedSection;
 use crate::times::format_ago;
@@ -105,10 +106,10 @@ impl SettingsPage {
     ) -> AnyElement {
         let rules = cleanup.rules.clone();
         let colors = cx.theme().colors().clone();
-        let has_remotes = self.machines.read(cx).has_remotes();
+        let has_multiple = self.has_multiple_machines(cx);
         let follows = !self.sets_own(machine, SharedSection::CleanupRules, cx);
         let mut rows = Vec::new();
-        if has_remotes {
+        if has_multiple {
             let shared = self
                 .shared_settings(cx)
                 .cleanup_rules
@@ -121,7 +122,7 @@ impl SettingsPage {
                 cx,
             ));
         }
-        if !has_remotes || !follows {
+        if !has_multiple || !follows {
             let client = client.clone();
             let store = self.app_settings.clone();
             // With only this Mac, its rules are Shared's while it follows them.
@@ -161,7 +162,7 @@ impl SettingsPage {
             div()
                 .debug_selector(|| "cleanup-now".into())
                 .child(
-                    Button::new(
+                    row_button(
                         "cleanup-now",
                         if is_running {
                             "Cleaning Up…"
@@ -169,9 +170,6 @@ impl SettingsPage {
                             "Clean Up Now"
                         },
                     )
-                    .style(ButtonStyle::Outlined)
-                    .size(ButtonSize::Compact)
-                    .label_size(LabelSize::Small)
                     .disabled(is_running || !rules.any())
                     .on_click(
                         cx.listener(move |this, _, _, cx| this.clean_up_now(machine, &client, cx)),
@@ -456,8 +454,8 @@ impl SettingsPage {
             render_row_with_note(
                 "Clean build output of idle pastures",
                 self.cleanup_set_on(CleanupRule::BuildOutput, &rules, on_shared, cx),
-                "Deletes target, .build, DerivedData and .turbo in a pasture whose thread has \
-                 been idle this long, keeping the pasture.",
+                "Deletes what builds left behind (target, .build, DerivedData, .turbo) in a \
+                 pasture whose thread has been idle this long.",
                 div()
                     .debug_selector(|| "cleanup-build-output".into())
                     .child(
@@ -561,11 +559,11 @@ fn render_cleanup_entry(entry: &CleanupEntry, cx: &App) -> AnyElement {
                 .child(Label::new(name).truncate())
                 .child(
                     Label::new(detail)
-                        .size(LabelSize::XSmall)
+                        .size(LabelSize::Small)
                         .color(if is_failed {
                             Color::Error
                         } else {
-                            Color::Placeholder
+                            Color::Muted
                         })
                         .when(!is_failed, |label| label.truncate()),
                 ),
@@ -581,7 +579,6 @@ fn render_cleanup_entry(entry: &CleanupEntry, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// A line under the last run's results.
 /// What "Use shared settings" means for cleanup: "2 of 5 rules on".
 fn cleanup_summary(rules: &CleanupRules) -> String {
     match CleanupRule::ALL
@@ -594,6 +591,7 @@ fn cleanup_summary(rules: &CleanupRules) -> String {
     }
 }
 
+/// A line under the last run's results.
 fn render_cleanup_note(text: String) -> AnyElement {
     div()
         .pl_8()

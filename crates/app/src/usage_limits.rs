@@ -1,16 +1,21 @@
-//! An account's limits as t3code's `LimitWindows` shows them: a row per window with its name
-//! and what's left, a bar of what's left with a hairline where even spending would be, and when
-//! it resets. The bar is colored by pace, as OpenUsage's meters are: whether the window lasts
-//! until its reset at the rate it's been used. Also the cell tables show a window in, and the
-//! usage popover the panel's rows and the composer's gauge open, whose rows draw `meter`'s
-//! bars as the panel's do. `model_limits` says which of an account's limits a model
-//! spends.
+//! An account's limits, drawn as one meter in two sizes everywhere (`design/december-29`,
+//! topic 7a). `full_meter` is the full one: a card with the window's name, what's left, its
+//! bar, its pace and when it resets, in Usage, the account's dialog and the account just
+//! added. The small one is just the number and the time: the list of accounts' cell here, the
+//! thread panel's rows, and `popover`'s, which those rows and the composer's gauge open. The
+//! bar (`meter`), its number and its warning share one tone, by whether the window lasts until
+//! its reset at the rate it's been used, as OpenUsage's meters judge it. `model_limits` has
+//! the tones, and says which of an account's limits a model spends.
 
+#[cfg(test)]
+mod drawn_tests;
+mod full_meter;
 pub(crate) mod meter;
 pub(crate) mod model_limits;
 mod popover;
 pub(crate) mod refresh;
 
+pub(crate) use full_meter::{METER_GAP, render_full_meters};
 pub(crate) use popover::{LimitResetAction, UsagePopover};
 
 use std::time::SystemTime;
@@ -19,23 +24,23 @@ use agentz_protocol::accounts::{
     AccountStatus, ExtraUsage, LimitResets, LimitWindow, used_up_window,
 };
 pub(crate) use agentz_protocol::accounts::{Pace, pace};
-use gpui::{AnyElement, App, ClickEvent, FontWeight, relative};
-use ui::{Tooltip, prelude::*, utils::capitalize};
+use gpui::{AnyElement, AnyView, App, ClickEvent, FontWeight};
+use ui::{Tooltip, prelude::*};
 
 use crate::app_settings::UsageWindow;
 use crate::times::{format_moment, format_span};
-use meter::{MIN_FILL, reset_lane};
+use meter::{render_limit_bar, reset_lane};
 use model_limits::{tightest, usage_tone};
 
 /// At or under this much left, a bar turns red (critically low).
 pub(crate) const CRITICAL_PERCENT: u8 = 10;
 /// At or under this much left, a bar whose pace isn't known turns yellow.
 pub(crate) const LOW_PERCENT: u8 = 15;
-const LABEL_WIDTH: Pixels = px(140.);
-const RESET_WIDTH: Pixels = px(116.);
+/// The narrowest a full meter is in an account's dialog, before the next goes under it.
+const LEAST_METER_WIDTH: Pixels = px(160.);
 
-/// What the row says beside its reset: `~4% spare` when it will be close, `runs out in 9h 12m`
-/// when it won't last. Nothing while it's on course.
+/// A window's warning: `~4% spare` when it will be close, `Runs out in 9h 12m` when it won't
+/// last. Nothing while it's on course.
 pub(crate) fn pace_note(pace: Pace) -> Option<String> {
     match pace {
         Pace::OnCourse { .. } => None,
@@ -43,10 +48,10 @@ pub(crate) fn pace_note(pace: Pace) -> Option<String> {
         Pace::RunsOut {
             runs_out_in: Some(runs_out_in),
             ..
-        } => Some(format!("runs out in {}", format_span(runs_out_in))),
+        } => Some(format!("Runs out in {}", format_span(runs_out_in))),
         Pace::RunsOut {
             runs_out_in: None, ..
-        } => Some("runs out at the reset".to_string()),
+        } => Some("Runs out at reset".to_string()),
     }
 }
 
@@ -95,103 +100,27 @@ pub(crate) fn windows_with_pool_labels(status: &AccountStatus) -> Vec<LimitWindo
     windows
 }
 
-/// The windows, one row each. `key` tells the account's rows apart in tests.
+/// The account's windows as full meters, for its dialog and the account just added. `key` tells
+/// the account's meters apart in tests.
 pub(crate) fn render_limit_windows(
     key: &str,
     windows: &[LimitWindow],
     now: SystemTime,
     cx: &App,
 ) -> AnyElement {
-    v_flex()
-        .gap(px(9.))
-        .children(
-            windows
-                .iter()
-                .enumerate()
-                .map(|(index, window)| render_window(key, index, window, now, cx)),
-        )
-        .into_any_element()
-}
-
-fn render_window(
-    key: &str,
-    index: usize,
-    window: &LimitWindow,
-    now: SystemTime,
-    cx: &App,
-) -> AnyElement {
-    let left = window.left_percent();
-    // Past the reset, the last read's percentage is out of date until the read at the reset.
-    let left_label = if is_resetting(window, now) {
-        None
-    } else if left == 0 {
-        Some(Label::new("Used up").color(Color::Error))
-    } else {
-        Some(Label::new(format!("{left}% left")).color(usage_tone(window, now).text_color()))
-    };
-    let note = pace(window, now).and_then(|pace| render_pace_note(key, index, pace));
-    let selector = format!("limit-{key}-window-{index}");
-    h_flex()
-        .debug_selector(move || selector)
-        .gap(px(14.))
-        .child(
-            h_flex()
-                .w(LABEL_WIDTH)
-                .flex_none()
-                .gap_2()
-                .child(
-                    div().flex_1().min_w_0().child(
-                        Label::new(window.label.clone())
-                            .size(LabelSize::Small)
-                            .color(Color::Muted)
-                            .truncate(),
-                    ),
-                )
-                .children(
-                    left_label.map(|label| label.size(LabelSize::Small).weight(FontWeight::MEDIUM)),
-                ),
-        )
-        .child(render_bar(key, index, window, now, px(6.), cx))
-        .child(
-            v_flex()
-                .w(RESET_WIDTH)
-                .flex_none()
-                .items_end()
-                .child(
-                    Label::new(format_resets_in(window, now).unwrap_or_default())
-                        .size(LabelSize::Small)
-                        .color(Color::Muted),
-                )
-                .children(note),
-        )
-        .into_any_element()
-}
-
-/// `~4% spare` in yellow, or the flame and `runs out in 9h 12m` in red.
-pub(super) fn render_pace_note(key: &str, index: usize, pace: Pace) -> Option<AnyElement> {
-    let note = pace_note(pace)?;
-    let color = match pace {
-        Pace::RunsOut { .. } => Color::Error,
-        _ => Color::Warning,
-    };
-    let selector = format!("limit-{key}-pace-{index}");
-    Some(
-        h_flex()
-            .debug_selector(move || selector)
-            .gap_0p5()
-            .when(matches!(pace, Pace::RunsOut { .. }), |note| {
-                note.child(
-                    Icon::new(IconName::Flame)
-                        .size(IconSize::XSmall)
-                        .color(color),
-                )
-            })
-            .child(Label::new(note).size(LabelSize::XSmall).color(color))
-            .into_any_element(),
+    render_full_meters(
+        &format!("limit-{key}"),
+        key,
+        windows,
+        LEAST_METER_WIDTH,
+        false,
+        now,
+        cx,
     )
+    .into_any_element()
 }
 
-/// A window in a table (Settings › Usage): what's left and when it resets, over a thin bar.
+/// The small meter in the list of accounts: what's left and when it resets, over a thin bar.
 /// `key` and `index` name its bar in tests, as a row's.
 pub(crate) fn render_limit_cell(
     key: &str,
@@ -202,7 +131,7 @@ pub(crate) fn render_limit_cell(
 ) -> AnyElement {
     let left = window.left_percent();
     let (text, color) = if is_resetting(window, now) {
-        ("resetting".to_string(), Color::Muted)
+        ("Resetting".to_string(), Color::Muted)
     } else if left == 0 {
         ("Used up".to_string(), Color::Error)
     } else {
@@ -360,10 +289,8 @@ pub(crate) fn limit_resets_summary(resets: LimitResets, now: SystemTime) -> Stri
     }
 }
 
-/// The fill is what's left, colored by pace; the hairline is the share of the window still to
-/// come, where spending evenly would have left the fill. The tooltip has the exact figures, the
-/// pace and the time. Past the reset it's empty until the next read.
-pub(crate) fn render_bar(
+/// The list of accounts' bar: `meter`'s, with a little room around it to hover its tooltip.
+fn render_bar(
     key: &str,
     index: usize,
     window: &LimitWindow,
@@ -371,16 +298,27 @@ pub(crate) fn render_bar(
     height: Pixels,
     cx: &App,
 ) -> AnyElement {
+    h_flex()
+        .id(SharedString::from(format!("limit-{key}-hover-{index}")))
+        .w_full()
+        .h(height * 2.)
+        .child(render_limit_bar(key, index, window, now, height, cx))
+        .tooltip(limit_tooltip(window, now))
+        .into_any_element()
+}
+
+/// A meter's exact figures, its pace and its reset's time, and what the mark on its bar is
+/// while it has one.
+pub(crate) fn limit_tooltip(
+    window: &LimitWindow,
+    now: SystemTime,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + use<> {
     let resetting = is_resetting(window, now);
-    let left = if resetting { 0 } else { window.left_percent() };
-    let time_left = window.time_left(now).filter(|_| !resetting);
-    // The panel's meters' colors and track, so a bar reads the same everywhere.
-    let fill = usage_tone(window, now).hsla(cx);
-    let track = crate::thread_inspector::rows::bar_track(cx);
     let summary = if resetting {
         "Resetting".to_string()
     } else {
-        match time_left {
+        let left = window.left_percent();
+        match window.time_left(now) {
             Some(share) => format!(
                 "{left}% left · {}% of the window left",
                 (share * 100.).round() as u8
@@ -389,9 +327,10 @@ pub(crate) fn render_bar(
         }
     };
     let projection = pace(window, now).map(|pace| match pace_note(pace) {
-        Some(note) => format!("{} · {}", capitalize(&note), pace_projection(pace)),
-        None => capitalize(&pace_projection(pace)),
+        Some(note) => format!("{note} · {}", pace_projection(pace)),
+        None => pace_projection(pace),
     });
+    let has_mark = meter::tick(window, now).is_some();
     let resets = window.resets_at.map(|resets_at| {
         let mut text = format!("Resets {}", format_moment(resets_at, now));
         if let Some(resets_in) = format_resets_in(window, now).filter(|_| !resetting) {
@@ -399,81 +338,31 @@ pub(crate) fn render_bar(
         }
         text
     });
-    let has_hairline = time_left.is_some();
-    let bar_selector = format!("limit-{key}-bar-{index}");
-    let hairline_selector = format!("limit-{key}-hairline-{index}");
-    div()
-        .id(SharedString::from(bar_selector.clone()))
-        .debug_selector(move || bar_selector)
-        .flex_1()
-        .min_w_0()
-        .h(height * 2.)
-        .flex()
-        .items_center()
-        .relative()
-        .child(
-            div()
-                .relative()
-                .w_full()
-                .h(height)
-                .rounded_full()
-                .bg(track)
-                .when(left > 0, |track| {
-                    track.child(
-                        div()
-                            .absolute()
-                            .left_0()
-                            .top_0()
-                            .bottom_0()
-                            .min_w(MIN_FILL)
-                            .w(relative(f32::from(left) / 100.))
-                            .rounded_full()
-                            .bg(fill),
-                    )
-                }),
-        )
-        .when_some(time_left, |bar, share| {
-            bar.child(
-                div()
-                    .debug_selector(move || hairline_selector)
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .left(relative(share as f32))
-                    .w(px(1.))
-                    .bg(crate::thread_inspector::rows::bar_tick(cx)),
+    let notes: Vec<SharedString> = projection
+        .into_iter()
+        .chain(has_mark.then(|| "The line is where even spending would be.".to_string()))
+        .chain(resets)
+        .map(SharedString::from)
+        .collect();
+    let summary = SharedString::from(summary);
+    Tooltip::element(move |_, _| {
+        v_flex()
+            .gap_0p5()
+            .child(Label::new(summary.clone()).size(LabelSize::Small))
+            .children(
+                notes
+                    .iter()
+                    .cloned()
+                    .map(|note| Label::new(note).size(LabelSize::Small).color(Color::Muted)),
             )
-        })
-        .tooltip(Tooltip::element(move |_, _| {
-            v_flex()
-                .gap_0p5()
-                .child(Label::new(summary.clone()).size(LabelSize::Small))
-                .children(projection.clone().map(|projection| {
-                    Label::new(projection)
-                        .size(LabelSize::Small)
-                        .color(Color::Muted)
-                }))
-                .when(has_hairline, |tooltip| {
-                    tooltip.child(
-                        Label::new("The line is where even spending would be.")
-                            .size(LabelSize::Small)
-                            .color(Color::Muted),
-                    )
-                })
-                .children(resets.clone().map(|resets| {
-                    Label::new(resets)
-                        .size(LabelSize::Small)
-                        .color(Color::Muted)
-                }))
-                .into_any_element()
-        }))
-        .into_any_element()
+            .into_any_element()
+    })
 }
 
-/// The window the gauge and the pickers show, as the setting says. The current session is the
-/// shortest window, whatever it's called, but a window that's used up stops the account until it
-/// resets, so it shows in its place, however much the session has left. Without any window's
-/// length, the session can't be told, and the tightest shows.
+/// The window the gauge shows, as the setting says. "5-hour" is the shortest window, whatever its
+/// length, but a window that's used up stops the account until it resets, so it shows in its
+/// place, however much the shortest has left. Without any window's length, the shortest can't be
+/// told, and the tightest shows.
 pub(crate) fn shown_window(
     windows: &[LimitWindow],
     which: UsageWindow,
@@ -709,7 +598,7 @@ mod tests {
         };
         assert_eq!(
             pace_note(in_nine_hours).as_deref(),
-            Some("runs out in 9h 12m")
+            Some("Runs out in 9h 12m")
         );
         let in_seconds = Pace::RunsOut {
             runs_out_in: Some(Duration::from_secs(20)),
@@ -717,10 +606,10 @@ mod tests {
         };
         assert_eq!(
             pace_note(in_seconds).as_deref(),
-            Some("runs out in under 1m")
+            Some("Runs out in under 1m")
         );
 
-        // Landing at the limit with under 1% spare is red, with no time.
+        // Landing at the limit with under 1% spare runs out too, with no time.
         let at_the_limit = pace_of(49.8, 5).expect("a pace");
         assert!(matches!(
             at_the_limit,
@@ -731,7 +620,7 @@ mod tests {
         ));
         assert_eq!(
             pace_note(at_the_limit).as_deref(),
-            Some("runs out at the reset")
+            Some("Runs out at reset")
         );
         assert_eq!(pace_projection(at_the_limit), "~100% used at reset");
 

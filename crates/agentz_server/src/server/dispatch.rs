@@ -114,6 +114,8 @@ impl Server {
             Input::PageAsk(ask) => self.answer_page_ask(ask),
             Input::Run(then) => then(self),
             Input::Disconnected(client) => {
+                // Before its copies are kept, which takes them from what it had open.
+                self.keep_dropped_drafts(client);
                 self.keep_copies(client);
                 self.clients.remove(&client);
                 self.network.client_gone(client);
@@ -425,7 +427,6 @@ impl Server {
                 Ok(Response::Ok)
             }
             request @ (Request::StartTerminal(_)
-            | Request::SubscribeTerminal(_)
             | Request::UnsubscribeTerminal(_)
             | Request::TerminalInput { .. }
             | Request::TerminalSelectionText(_)
@@ -468,6 +469,8 @@ impl Server {
             | Request::Attachment { .. }
             | Request::ImageFile { .. }
             | Request::UploadFile { .. }
+            | Request::ReadUploadedFile { .. }
+            | Request::SubscribeTerminal(_)
             | Request::Authenticate { .. }
             | Request::AnswerSecretRequest { .. }
             | Request::SaveCustomAgent(_)
@@ -476,6 +479,7 @@ impl Server {
             | Request::ListAgentSessions { .. }
             | Request::UseLimitReset { .. }
             | Request::ListFiles(_)
+            | Request::ExistingFiles(_)
             | Request::FileStatuses(_)
             | Request::MentionedThread(_)
             | Request::ThreadMarkdown(_)

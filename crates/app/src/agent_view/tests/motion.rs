@@ -1,8 +1,6 @@
 //! Tests of what opens and closes in the conversation moving its height over 200 ms
 //! (`animated_height`, `agent_view/motion.rs`), and snapping under Reduce motion.
 
-use std::time::Duration;
-
 use super::*;
 
 fn a_command_and_its_reply(cx: &mut TestAppContext) -> (Entity<AgentView>, &mut VisualTestContext) {
@@ -75,6 +73,49 @@ fn a_tool_calls_details_slide_what_is_under_them(cx: &mut TestAppContext) {
     );
     assert_eq!(reply_top(cx), closed);
     assert!(cx.debug_bounds("tool-call-output-1").is_none());
+}
+
+/// A thought opens and closes as a tool call does.
+#[gpui::test]
+fn a_thought_slides_what_is_under_it(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    show_thinking(cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![
+                Entry::UserMessage("Total it".into()),
+                Entry::AgentThought("Sum first.\n\nThen round once.\n\nThen test it.".into()),
+                Entry::AgentMessage("Done.".into()),
+            ],
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    open_work(&view, cx);
+    let closed = reply_top(cx);
+
+    click_now("thinking-row-1", cx);
+    after(Duration::from_millis(50), cx);
+    let early = reply_top(cx);
+    after(Duration::from_millis(250), cx);
+    let opened = reply_top(cx);
+    assert!(
+        closed < early && early < opened,
+        "the reply slides down: {closed:?} → {early:?} → {opened:?}"
+    );
+
+    click_now("thinking-row-1", cx);
+    after(Duration::from_millis(50), cx);
+    assert!(
+        cx.debug_bounds("thinking-content-1").is_some(),
+        "the thought stays while it shrinks"
+    );
+    let closing = reply_top(cx);
+    after(Duration::from_millis(250), cx);
+    assert!(closed < closing && closing < opened, "{closing:?}");
+    assert_eq!(reply_top(cx), closed);
+    assert!(cx.debug_bounds("thinking-content-1").is_none());
 }
 
 /// A turn's folded work keeps its rows while they shrink, and drops them once they're gone.

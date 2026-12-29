@@ -12,7 +12,7 @@ use ui::prelude::*;
 
 use crate::agent_icons::agent_logo_or;
 use crate::machines::Machines;
-use crate::markdown_text::markdown_text;
+use crate::markdown_text::{first_line, last_line};
 use crate::server_client::ServerClient;
 use crate::status_marks::CornerMark;
 
@@ -21,7 +21,7 @@ use crate::status_marks::CornerMark;
 /// came last. Its prompt and its thoughts don't count.
 pub(crate) fn latest_line(entries: &[Entry]) -> Option<SharedString> {
     entries.iter().rev().find_map(|entry| match entry {
-        Entry::AgentMessage(text) => last_line(&markdown_text(text)),
+        Entry::AgentMessage(text) => last_line(text).map(Into::into),
         Entry::ToolCall(tool_call) => {
             let title = one_line(&tool_call.title);
             (!title.is_empty()).then(|| title.into())
@@ -34,18 +34,7 @@ pub(crate) fn latest_line(entries: &[Entry]) -> Option<SharedString> {
 /// of its summary.
 pub(crate) fn result_line(task: &projects::Task) -> Option<SharedString> {
     let summary = task.outcome.as_ref()?.summary.as_deref()?;
-    markdown_text(summary)
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .map(|line| SharedString::from(line.to_string()))
-}
-
-fn last_line(text: &str) -> Option<SharedString> {
-    text.lines()
-        .map(str::trim)
-        .rfind(|line| !line.is_empty())
-        .map(|line| SharedString::from(line.to_string()))
+    first_line(summary).map(Into::into)
 }
 
 fn one_line(text: &str) -> String {
@@ -69,7 +58,7 @@ pub(crate) fn thread_agent_icon(thread: &projects::Thread, cx: &App) -> Icon {
     match thread.agent_id.as_ref() {
         Some(agent_id) => agent_logo_or(
             &AgentId::new(agent_id.clone()),
-            IconName::Bot,
+            IconName::Sparkle,
             Color::Muted,
             cx,
         ),

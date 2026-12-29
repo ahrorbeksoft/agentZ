@@ -49,6 +49,9 @@ type StackSafe<T> = stacksafe::StackSafe<T>;
 type StackSafe<T> = T;
 
 const DRAG_THRESHOLD: f64 = 2.;
+/// The key context of a control Tab reaches in a [`crate::tab_scope`], in which the app unbinds
+/// Enter and Space, so they click it whatever they do around it.
+pub const TAB_SCOPE_STOP_CONTEXT: &str = "TabScopeStop";
 const DEFAULT_TOOLTIP_SHOW_DELAY: Duration = Duration::from_millis(500);
 const HOVERABLE_TOOLTIP_HIDE_DELAY: Duration = Duration::from_millis(500);
 
@@ -833,6 +836,12 @@ pub trait InteractiveElement: Sized {
         self.interactivity().focusable = true;
         self.interactivity().tab_index = Some(index);
         self.interactivity().tab_stop = true;
+        self
+    }
+
+    /// Keeps this element out of the [`crate::tab_scope`] it's in: Tab passes it by.
+    fn skip_tab_scope(mut self) -> Self {
+        self.interactivity().skips_tab_scope = true;
         self
     }
 
@@ -2287,6 +2296,11 @@ pub struct Interactivity {
     pub(crate) tab_index: Option<isize>,
     pub(crate) tab_group: bool,
     pub(crate) tab_stop: bool,
+    pub(crate) skips_tab_scope: bool,
+    /// The focus style of the scope this is a stop of.
+    pub(crate) tab_scope_style: Option<Rc<StyleRefinement>>,
+    /// Whether its scope made it a stop, so pressing it doesn't focus it.
+    pub(crate) is_scope_stop: bool,
 
     pub(crate) a11y_action_listeners:
         Vec<(accesskit::Action, crate::window::a11y::A11yActionListener)>,
@@ -2343,6 +2357,21 @@ impl Interactivity {
                     }
                     if let Some(clicked_state) = element_state.clicked_state.as_ref() {
                         *clicked_state.borrow_mut() = ElementClickedState::default();
+                    }
+                }
+
+                if let Some(focus_style) = window.tab_scope.clone()
+                    && element_state.is_some()
+                    && !self.click_listeners.is_empty()
+                    && !self.skips_tab_scope
+                {
+                    if !self.focusable {
+                        self.focusable = true;
+                        self.tab_stop = true;
+                        self.is_scope_stop = true;
+                    }
+                    if self.tab_stop {
+                        self.tab_scope_style = Some(focus_style);
                     }
                 }
 
@@ -2421,6 +2450,9 @@ impl Interactivity {
 
         if let Some(focus_handle) = self.tracked_focus_handle.as_ref() {
             window.set_focus_handle(focus_handle, cx);
+            if window.reveals_focus && focus_handle.is_focused(window) {
+                window.request_autoscroll(bounds);
+            }
 
             if window.a11y.is_active() {
                 if let Some(global_id) = global_id {
@@ -2507,12 +2539,38 @@ impl Interactivity {
                             let result = window.with_element_opacity(style.opacity, |window| {
                                 f(&style, scroll_offset, hitbox, window, cx)
                             });
+                            self.reveal_focus(bounds, &style, window);
                             (result, element_state)
                         },
                     )
                 })
             },
         )
+    }
+
+    /// Scrolls to the control Tab just reached. One in view already is left to what scrolls
+    /// around this.
+    fn reveal_focus(&self, bounds: Bounds<Pixels>, style: &Style, window: &mut Window) {
+        if !window.reveals_focus || style.overflow.y != Overflow::Scroll {
+            return;
+        }
+        let Some(scroll_offset) = self.scroll_offset.as_ref() else {
+            return;
+        };
+        let Some(target) = window.take_autoscroll() else {
+            return;
+        };
+        let distance = if target.top() < bounds.top() {
+            bounds.top() - target.top()
+        } else if target.bottom() > bounds.bottom() {
+            // One taller than the view shows from its top.
+            (bounds.bottom() - target.bottom()).max(bounds.top() - target.top())
+        } else {
+            window.request_autoscroll(target);
+            return;
+        };
+        scroll_offset.borrow_mut().y += PrecisePixels::from(distance);
+        window.request_animation_frame();
     }
 
     fn should_insert_hitbox(&self, style: &Style, window: &Window, cx: &App) -> bool {
@@ -2898,12 +2956,15 @@ impl Interactivity {
         // This behavior can be suppressed by using `cx.prevent_default()`.
         if let Some(focus_handle) = self.tracked_focus_handle.clone() {
             let hitbox = hitbox.clone();
+            let is_scope_stop = self.is_scope_stop;
             window.on_mouse_event(move |_: &MouseDownEvent, phase, window, cx| {
                 if phase == DispatchPhase::Bubble
                     && hitbox.is_hovered(window)
                     && !window.default_prevented()
                 {
-                    window.focus(&focus_handle, cx);
+                    if !is_scope_stop {
+                        window.focus(&focus_handle, cx);
+                    }
                     // If there is a parent that is also focusable, prevent it
                     // from transferring focus because we already did so.
                     window.prevent_default();
@@ -3425,7 +3486,13 @@ impl Interactivity {
         let key_up_listeners = mem::take(&mut self.key_up_listeners);
         let modifiers_changed_listeners = mem::take(&mut self.modifiers_changed_listeners);
         let action_listeners = mem::take(&mut self.action_listeners);
-        if let Some(context) = self.key_context.clone() {
+        let mut key_context = self.key_context.clone();
+        if self.tab_scope_style.is_some() {
+            key_context
+                .get_or_insert_with(KeyContext::default)
+                .add(TAB_SCOPE_STOP_CONTEXT);
+        }
+        if let Some(context) = key_context {
             window.set_key_context(context);
         }
 
@@ -3621,6 +3688,13 @@ impl Interactivity {
             {
                 style.refine(focus_visible_style);
             }
+
+            if let Some(scope_style) = self.tab_scope_style.as_ref()
+                && focus_handle.is_focused(window)
+                && window.last_input_was_keyboard()
+            {
+                style.refine(scope_style);
+            }
         }
 
         if !cx.has_active_drag() {
@@ -3665,6 +3739,24 @@ impl Interactivity {
                 if is_hovered {
                     style.refine(hover_style);
                 }
+            }
+        }
+
+        // A finger has no hover and is down only for a moment before its tap is known to be one,
+        // so what it's on looks pressed meanwhile, or hovered if it has no look for that.
+        if let Some(hitbox) = hitbox
+            && window.is_touch_pressing()
+        {
+            if let Some(group_hover) = self.group_hover_style.as_ref()
+                && GroupHitboxes::get(&group_hover.group, cx)
+                    .is_some_and(|group| group.is_hovered(window))
+            {
+                style.refine(&group_hover.style);
+            }
+            if let Some(pressed) = self.active_style.as_ref().or(self.hover_style.as_ref())
+                && hitbox.is_hovered(window)
+            {
+                style.refine(pressed);
             }
         }
 
@@ -7213,6 +7305,131 @@ mod tests {
             assert_eq!(handle.max_offset(), point(px(300.), px(300.)));
             assert_eq!(handle.offset(), expected.map(px));
         }
+    }
+
+    #[gpui::test]
+    fn a_tap_beside_what_glides_counts(cx: &mut TestAppContext) {
+        struct View(Rc<RefCell<Vec<&'static str>>>, ScrollHandle);
+
+        impl Render for View {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let clicked = |name| {
+                    let clicks = self.0.clone();
+                    move |_: &ClickEvent, _: &mut Window, _: &mut App| {
+                        clicks.borrow_mut().push(name)
+                    }
+                };
+                div()
+                    .size_full()
+                    .child(
+                        div()
+                            .id("list")
+                            .h(px(300.))
+                            .overflow_y_scroll()
+                            .track_scroll(&self.1)
+                            .child(div().id("row").h(px(9000.)).on_click(clicked("row"))),
+                    )
+                    .child(div().id("box").h(px(50.)).on_click(clicked("box")))
+            }
+        }
+
+        let clicks = Rc::new(RefCell::new(Vec::new()));
+        let scroll = ScrollHandle::new();
+        let (_, cx) = cx.add_window_view({
+            let (clicks, scroll) = (clicks.clone(), scroll.clone());
+            |_, _| View(clicks, scroll)
+        });
+        cx.simulate_resize(size(px(200.), px(350.)));
+        cx.run_until_parked();
+        let mut id = 0;
+        let mut touch = |phase, y: f32| {
+            if phase == TouchPhase::Started {
+                id += 1;
+            }
+            cx.simulate_event(crate::TouchEvent {
+                id: crate::TouchId(id),
+                phase,
+                position: point(px(10.), px(y)),
+                predicted_position: None,
+                force: None,
+            });
+            // The recognizer reads the finger's speed by the real clock.
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        for (y, expected) in [(320., vec!["box"]), (150., vec!["box"])] {
+            touch(TouchPhase::Started, 280.);
+            for y in [240., 200., 150., 100.] {
+                touch(TouchPhase::Moved, y);
+            }
+            touch(TouchPhase::Ended, 100.);
+            touch(TouchPhase::Started, y);
+            touch(TouchPhase::Ended, y);
+            assert_eq!(*clicks.borrow(), expected, "tapped at {y}");
+        }
+        assert!(scroll.offset().y < px(-100.), "it scrolled");
+    }
+
+    #[gpui::test]
+    fn a_finger_shows_what_it_presses_until_it_moves_or_lifts(cx: &mut TestAppContext) {
+        struct View(Rc<Cell<usize>>);
+
+        impl Render for View {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let quads = self.0.clone();
+                div().size_full().child(
+                    div()
+                        .id("row")
+                        .size(px(50.))
+                        .hover(|style| style.bg(crate::rgb(0xff0000)))
+                        .child(canvas(
+                            |_, _, _| {},
+                            move |_, _, window, _| {
+                                // The row's background is the only quad there is.
+                                quads.set(window.next_frame.scene.quads.len());
+                            },
+                        )),
+                )
+            }
+        }
+
+        let quads = Rc::new(Cell::new(0));
+        let (_, cx) = cx.add_window_view({
+            let quads = quads.clone();
+            |_, _| View(quads)
+        });
+        let touch = |cx: &mut crate::VisualTestContext, id, phase, y| {
+            cx.simulate_event(crate::TouchEvent {
+                id: crate::TouchId(id),
+                phase,
+                position: point(px(10.), px(y)),
+                predicted_position: None,
+                force: None,
+            });
+            cx.run_until_parked();
+        };
+        let wait = |cx: &mut crate::VisualTestContext| {
+            cx.executor().advance_clock(Duration::from_millis(60));
+            cx.run_until_parked();
+        };
+        let is_pressed = || quads.get() > 0;
+
+        touch(cx, 1, TouchPhase::Started, 10.);
+        assert!(!is_pressed(), "a scroll may start here");
+        wait(cx);
+        assert!(is_pressed());
+        touch(cx, 1, TouchPhase::Ended, 10.);
+        assert!(!is_pressed());
+
+        touch(cx, 2, TouchPhase::Started, 10.);
+        wait(cx);
+        touch(cx, 2, TouchPhase::Moved, 30.);
+        assert!(!is_pressed(), "the finger scrolls");
+        touch(cx, 2, TouchPhase::Ended, 30.);
+
+        touch(cx, 3, TouchPhase::Started, 10.);
+        touch(cx, 3, TouchPhase::Moved, 30.);
+        wait(cx);
+        assert!(!is_pressed(), "it scrolled before it pressed");
     }
 
     #[gpui::test]

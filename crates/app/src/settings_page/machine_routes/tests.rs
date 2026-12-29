@@ -494,3 +494,58 @@ fn the_route_mark_follows_the_route_in_use(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(cx.debug_bounds("route-mark-This Mac").is_none());
 }
+
+/// On a phone the buttons leave a machine's route no room beside them, so it has the row's
+/// width under them, and a longer one wraps.
+#[gpui::test]
+fn a_route_is_whole_on_a_phone(cx: &mut TestAppContext) {
+    let (_, devbox) = cx.update(|cx| machines(None, cx));
+    let use_route = |host: &str, cx: &mut VisualTestContext| {
+        let route = Route::new(RouteKind::Tailscale, &format!("{host}:7400"), host);
+        devbox.update(cx, |client, cx| {
+            client.set_routes_for_test(
+                vec![FoundRoute {
+                    route: route.clone(),
+                    fingerprint: "ab".repeat(32),
+                }],
+                Some(route.clone()),
+                vec![(route, true, Some(Duration::from_millis(3)))],
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        cx.debug_bounds("machine-route-remote-1")
+            .expect("the route")
+    };
+    let (page, cx) = open_machines(cx);
+    cx.simulate_resize(gpui::size(px(390.), px(1200.)));
+    page.update(cx, |page, cx| {
+        page.mobile_detail_open = true;
+        cx.notify();
+    });
+    let one_line = use_route("devbox1.tail7f203f.ts.net", cx);
+    let row = cx
+        .debug_bounds("machine-row-remote-1")
+        .expect("the machine's row");
+    assert!(one_line.top() >= row.bottom(), "{one_line:?} under {row:?}");
+    let long = use_route(
+        "a-computer-with-a-name-longer-than-any-phone-is-wide.tail7f203f.ts.net",
+        cx,
+    );
+    assert!(long.size.height > one_line.size.height * 1.5, "{long:?}");
+    assert!(long.right() <= row.right(), "{long:?} in {row:?}");
+
+    // Why it can't connect wraps too.
+    devbox.update(cx, |client, cx| {
+        client.set_offline_for_test(
+            "running ssh: a reason that takes a good many more words than a phone's line has",
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    let status = cx
+        .debug_bounds("machine-status-remote-1")
+        .expect("the status");
+    assert!(status.right() <= row.right(), "{status:?} in {row:?}");
+    assert!(status.size.height > px(30.), "more than a line: {status:?}");
+}

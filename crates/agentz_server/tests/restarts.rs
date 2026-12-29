@@ -9,11 +9,13 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use agentz_client::Connection;
 use agentz_protocol::agents::AgentId;
-use agentz_protocol::thread::{Entry, ThreadView};
-use agentz_protocol::{ClientKind, ConnectionId, Event, PromptPart, Request, Response};
-use futures::StreamExt as _;
+use agentz_protocol::thread::Entry;
+use agentz_protocol::{ConnectionId, PromptPart, Request, Response};
+
+#[path = "support/client.rs"]
+mod client;
+use client::{connect_app, wait_for_thread};
 
 #[path = "support/processes.rs"]
 mod processes;
@@ -25,50 +27,12 @@ const CONTINUE_PROMPT: &str = "Continue where you left off. Your last turn was c
     repeat one that changes state, confirm it did not take effect and is not still running; if \
     you cannot tell, say so instead of repeating it.";
 
-async fn connect_app(
-    socket: &Path,
-) -> anyhow::Result<(Connection, futures::channel::mpsc::UnboundedReceiver<Event>)> {
-    let (connection, mut client_events) = agentz_client::connect_local(
-        &tokio::runtime::Handle::current(),
-        socket,
-        ClientKind::App,
-        "0.0.0-test".into(),
-    )
-    .await?;
-    let (sender, events) = futures::channel::mpsc::unbounded();
-    tokio::spawn(async move {
-        while let Some(event) = client_events.next().await {
-            sender.unbounded_send(event).ok();
-        }
-    });
-    Ok((connection, events))
-}
-
-async fn wait_for_thread(
-    events: &mut futures::channel::mpsc::UnboundedReceiver<Event>,
-    thread: ConnectionId,
-    view: &mut ThreadView,
-    done: impl Fn(&ThreadView) -> bool,
-) {
-    tokio::time::timeout(TIMEOUT, async {
-        while !done(view) {
-            match events.next().await {
-                Some(Event::Thread { connection, update }) if connection == thread => {
-                    view.apply(update)
-                }
-                Some(_) => {}
-                None => panic!("the server closed the connection"),
-            }
-        }
-    })
-    .await
-    .unwrap_or_else(|_| panic!("timed out; the thread shows {:?}", view.entries()));
-}
-
 fn start_server(data_dir: &Path) {
     let status = std::process::Command::new(env!("CARGO_BIN_EXE_agentz-server"))
         .arg("start")
         .env("AGENTZ_DATA_DIR", data_dir)
+        // Never the server of the agent running the tests.
+        .env_remove("AGENTZ_SOCKET")
         .env(agentz_client::tailscale::TAILSCALE_ENV_VAR, "")
         .status()
         .expect("start");

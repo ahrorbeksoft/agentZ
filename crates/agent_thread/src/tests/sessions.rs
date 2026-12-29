@@ -453,7 +453,20 @@ async fn resumes_the_previous_session_when_the_agent_cant_load_it() {
         last_agent_message(&resumed.thread).as_deref(),
         Some("Echo: hello")
     );
+    // With the conversation agentZ kept, its earlier messages show, so nothing says they can't.
+    let kept = Transcript::from(resumed.thread.transcript().expect("the conversation"));
     drop(resumed);
+    let mut kept_resumed = start(command.clone(), session.clone());
+    kept_resumed.update(|thread| thread.restore_transcript(kept.clone()));
+    kept_resumed
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    assert_eq!(kept_resumed.thread.entries(), kept.entries);
+    assert_eq!(
+        kept_resumed.thread.session_restore(),
+        Some(SessionRestore::Loaded)
+    );
+    drop(kept_resumed);
 
     let history_dir = tempfile::tempdir().expect("temp dir");
     let history_file = history_dir

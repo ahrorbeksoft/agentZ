@@ -2,24 +2,25 @@
 //! edited, and saved to the machine or to Shared. Apart from the list it's opened from.
 
 use agentz_protocol::Request;
-use agentz_protocol::skills::{validate_description, validate_name};
+use agentz_protocol::skills::{
+    DescriptionProblem, NameProblem, validate_description, validate_name,
+};
 use gpui::{AnyElement, App, Context, Entity, Focusable, Subscription, Task, Window};
 use text_input::{TextInput, TextInputEvent};
-use ui::{Divider, prelude::*};
+use ui::prelude::*;
 use util::ResultExt as _;
 
+use super::super::kept_forms::KeptForms;
 use super::super::sharing::MachineScope;
-use super::super::{SettingsPage, new_text_input};
+use super::super::{MULTILINE_BODY_KEY_CONTEXT, SettingsPage, new_text_input};
 use super::{SkillsPage, render_error};
-use crate::controls::{
-    ActionButton, ActionStyle, error_line, field_frame, field_label, text_field,
-};
+use crate::controls::{ActionButton, ActionStyle, field_frame, text_field};
+use crate::settings_page::mistakes::with_mistake;
+use crate::settings_page::rows::{render_row, render_section, render_stacked_row};
 use crate::shared_settings::{SharedSection, skill_files};
 
-/// The key context of Create a Skill's body, where Enter starts a new line (bound in
-/// [`super::init`]).
-const SKILL_BODY_KEY_CONTEXT: &str = "SkillBody";
 const BODY_MAX_LINES: usize = 24;
+const DESCRIPTION_MAX_LINES: usize = 6;
 
 pub(in super::super) struct SkillForm {
     /// Where the skill goes: Shared, or the machine it was opened on.
@@ -42,52 +43,46 @@ enum SkillField {
     Body,
 }
 
-impl SkillForm {
-    /// Its fields in the order they show, which Tab goes through, from the body too, as in
-    /// Zed's skill creator.
-    pub(in super::super) fn fields(&self) -> [&Entity<TextInput>; 3] {
-        [&self.name, &self.description, &self.body]
-    }
-
-    /// Zed's checks of a field, as it's edited and on save.
-    fn check(&mut self, field: SkillField, cx: &App) {
-        match field {
-            SkillField::Name => self.name_error = validate_name(self.name.read(cx).text()).err(),
-            SkillField::Description => {
-                self.description_error =
-                    validate_description(self.description.read(cx).text()).err()
-            }
-            SkillField::Body => {
-                self.body_error = self
-                    .body
-                    .read(cx)
-                    .text()
-                    .trim()
-                    .is_empty()
-                    .then_some("Body is required.")
-            }
-        }
-        self.save_error = None;
+fn name_words(problem: NameProblem) -> &'static str {
+    match problem {
+        NameProblem::Empty => "Give it a name.",
+        NameProblem::TooLong => "At most 64 characters.",
+        NameProblem::HyphenAtAnEnd => "Don't start or end with a hyphen.",
+        NameProblem::Characters => "Use only lowercase letters, numbers and hyphens.",
     }
 }
 
-impl SettingsPage {
-    pub(in super::super) fn open_skill_form(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let name = new_text_input("my-new-skill", "", cx);
-        let description = new_text_input(
-            "e.g., Fill the PR description following this template.",
-            "",
-            cx,
-        );
-        let body = cx.new(|cx| TextInput::new("Add skill content…", cx).multi_line(BODY_MAX_LINES));
-        let subscriptions = [
-            (&name, SkillField::Name),
-            (&description, SkillField::Description),
-            (&body, SkillField::Body),
+fn description_words(problem: DescriptionProblem) -> &'static str {
+    match problem {
+        DescriptionProblem::Empty => "Say when to use it.",
+        DescriptionProblem::TooLong => "At most 1024 characters.",
+    }
+}
+
+impl SkillForm {
+    pub(super) fn fields(&self) -> [&Entity<TextInput>; 3] {
+        [&self.name, &self.description, &self.body]
+    }
+
+    /// Whether anything typed in it would be lost with it.
+    pub(in super::super) fn is_changed(&self, cx: &App) -> bool {
+        self.saving.is_none()
+            && self
+                .fields()
+                .iter()
+                .any(|field| !field.read(cx).text().is_empty())
+    }
+
+    /// Lets go of the page it was open on, to be kept until it's opened again.
+    pub(in super::super) fn detach(&mut self) {
+        self._subscriptions.clear();
+    }
+
+    fn attach(&mut self, cx: &mut Context<SettingsPage>) {
+        self._subscriptions = [
+            (&self.name, SkillField::Name),
+            (&self.description, SkillField::Description),
+            (&self.body, SkillField::Body),
         ]
         .into_iter()
         .map(|(input, field)| {
@@ -101,29 +96,73 @@ impl SettingsPage {
             })
         })
         .collect();
-        window.focus(&name.focus_handle(cx), cx);
-        self.skills_page = SkillsPage::Create(SkillForm {
-            scope: self.lists_view(SharedSection::Skills, cx),
-            name,
-            description,
-            body,
+    }
+
+    /// Zed's checks of a field, as it's edited and on save.
+    fn check(&mut self, field: SkillField, cx: &App) {
+        match field {
+            SkillField::Name => {
+                self.name_error = validate_name(self.name.read(cx).text())
+                    .err()
+                    .map(name_words)
+            }
+            SkillField::Description => {
+                self.description_error = validate_description(self.description.read(cx).text())
+                    .err()
+                    .map(description_words)
+            }
+            SkillField::Body => {
+                self.body_error = self
+                    .body
+                    .read(cx)
+                    .text()
+                    .trim()
+                    .is_empty()
+                    .then_some("Write what the agent should do.")
+            }
+        }
+        self.save_error = None;
+    }
+}
+
+impl SettingsPage {
+    pub(in super::super) fn open_skill_form(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let scope = self.lists_view(SharedSection::Skills, cx);
+        let kept = cx.default_global::<KeptForms>().skill.take();
+        let mut form = kept.unwrap_or_else(|| SkillForm {
+            scope,
+            name: new_text_input("my-new-skill", "", cx),
+            description: cx.new(|cx| {
+                TextInput::new("e.g., Fill the PR description following this template.", cx)
+                    .wrapping(DESCRIPTION_MAX_LINES)
+            }),
+            body: cx.new(|cx| TextInput::new("Add skill content…", cx).multi_line(BODY_MAX_LINES)),
             name_error: None,
             description_error: None,
             body_error: None,
             save_error: None,
             saving: None,
-            _subscriptions: subscriptions,
+            _subscriptions: Vec::new(),
         });
+        form.scope = scope;
+        form.attach(cx);
+        window.focus(&form.name.focus_handle(cx), cx);
+        self.skills_page = SkillsPage::Create(form);
         self.skill_error = None;
         cx.notify();
     }
 
-    pub(in super::super) fn close_skill_form(&mut self, cx: &mut Context<Self>) {
+    /// Cancel, which throws what was typed away.
+    fn cancel_skill_form(&mut self, cx: &mut Context<Self>) {
         self.skills_page = SkillsPage::List;
         cx.notify();
     }
 
-    fn save_skill_form(&mut self, cx: &mut Context<Self>) {
+    pub(in super::super) fn save_skill_form(&mut self, cx: &mut Context<Self>) {
         let client = self.agents_client(cx);
         let store = self.app_settings.clone();
         let SkillsPage::Create(form) = &mut self.skills_page else {
@@ -182,74 +221,100 @@ impl SettingsPage {
         cx.notify();
     }
 
-    /// Zed's Create a Skill: the front-matter's name and description, the skill's content, and
-    /// Save Skill.
+    /// Create a Skill as the other forms are: its name, when to use it and what the agent
+    /// should do, then Cancel and Save.
     pub(super) fn render_skill_form(
         &self,
         form: &SkillForm,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let field = |label: &'static str,
-                     input: &Entity<TextInput>,
-                     error: Option<&'static str>,
-                     cx: &App| {
-            v_flex()
-                .gap_1()
-                .child(field_label(label))
-                .child(text_field(input, error.is_some(), window, cx))
-                .children(error.map(error_line))
-        };
-        let front_matter = v_flex()
-            .gap_2()
-            .child(Label::new("Front-matter"))
-            .child(field("Name", &form.name, form.name_error, cx))
-            .child(field(
-                "Description",
+        let words = |error: Option<&'static str>| error.map(SharedString::from);
+        let name = with_mistake(
+            text_field(&form.name, form.name_error.is_some(), window, cx),
+            words(form.name_error),
+        )
+        .w(px(320.))
+        .max_w_full()
+        .into_any_element();
+        let description = with_mistake(
+            text_field(
                 &form.description,
-                form.description_error,
+                form.description_error.is_some(),
+                window,
                 cx,
-            ))
-            .into_any_element();
+            ),
+            words(form.description_error),
+        )
+        .into_any_element();
         let body = form.body.clone();
         let is_body_focused = body.read(cx).focus_handle(cx).is_focused(window);
-        let content = v_flex()
-            .gap_2()
-            .child(Label::new("Skill Content"))
-            .child(
-                div()
-                    .key_context(SKILL_BODY_KEY_CONTEXT)
-                    .debug_selector(|| "skill-body".into())
-                    .child(
-                        field_frame(is_body_focused, form.body_error.is_some(), cx)
-                            .id("skill-body")
-                            .h_auto()
-                            .min_h(px(160.))
-                            .py_1p5()
-                            .items_start()
-                            .cursor_text()
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                if let SkillsPage::Create(form) = &this.skills_page {
-                                    window.focus(&form.body.focus_handle(cx), cx);
-                                }
-                            }))
-                            .child(div().flex_1().min_w_0().child(body)),
-                    ),
-            )
-            .children(form.body_error.map(error_line))
-            .into_any_element();
+        let body = with_mistake(
+            div()
+                .key_context(MULTILINE_BODY_KEY_CONTEXT)
+                .debug_selector(|| "skill-body".into())
+                .child(
+                    field_frame(is_body_focused, form.body_error.is_some(), cx)
+                        .id("skill-body")
+                        .h_auto()
+                        .min_h(px(160.))
+                        .py_1p5()
+                        .items_start()
+                        .cursor_text()
+                        // A press beside the text; Tab goes to the text itself.
+                        .skip_tab_scope()
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            if let SkillsPage::Create(form) = &this.skills_page {
+                                window.focus(&form.body.focus_handle(cx), cx);
+                            }
+                        }))
+                        .child(div().flex_1().min_w_0().child(body)),
+                ),
+            words(form.body_error),
+        )
+        .into_any_element();
+        let section = render_section(
+            "Skill",
+            vec![
+                render_row("Name", "Required. What you and agents call it.", name, cx),
+                render_stacked_row(
+                    "Description",
+                    "Required. Tells an agent when to use the skill.",
+                    "",
+                    description,
+                    None,
+                    cx,
+                ),
+                render_stacked_row(
+                    "Instructions",
+                    "Required. What the agent reads when it uses the skill.",
+                    "",
+                    body,
+                    None,
+                    cx,
+                ),
+            ],
+            cx,
+        );
         let is_saving = form.saving.is_some();
         let footer = h_flex()
             .justify_end()
+            .gap_2()
+            .child(
+                div().debug_selector(|| "skill-cancel".into()).child(
+                    ActionButton::new("skill-cancel", "Cancel")
+                        .style(ActionStyle::Ghost)
+                        .touch_on_phone()
+                        .on_click(cx.listener(|this, _, _, cx| this.cancel_skill_form(cx))),
+                ),
+            )
             .child(
                 div().debug_selector(|| "skill-save".into()).child(
-                    ActionButton::new(
-                        "skill-save",
-                        if is_saving { "Saving…" } else { "Save Skill" },
-                    )
-                    .style(ActionStyle::Primary)
-                    .disabled(is_saving)
-                    .on_click(cx.listener(|this, _, _, cx| this.save_skill_form(cx))),
+                    ActionButton::new("skill-save", if is_saving { "Saving…" } else { "Save" })
+                        .style(ActionStyle::Primary)
+                        .touch_on_phone()
+                        .disabled(is_saving)
+                        .on_click(cx.listener(|this, _, _, cx| this.save_skill_form(cx))),
                 ),
             )
             .into_any_element();
@@ -257,14 +322,9 @@ impl SettingsPage {
             .save_error
             .clone()
             .map(|error| render_error(error, "skill-save-error"));
-        [
-            front_matter,
-            Divider::horizontal().into_any_element(),
-            content,
-        ]
-        .into_iter()
-        .chain(error)
-        .chain([footer])
-        .collect()
+        std::iter::once(section)
+            .chain(error)
+            .chain([footer])
+            .collect()
     }
 }

@@ -67,6 +67,7 @@ impl Server {
                 meta,
             } => self.authenticate(client, id, connection, method_id, meta),
             Request::ListFiles(of) => self.list_files(client, id, of),
+            Request::ExistingFiles(paths) => self.existing_files(client, id, paths),
             Request::FileChanges { thread_id, path } => {
                 self.file_changes(client, id, thread_id, path)
             }
@@ -93,7 +94,9 @@ impl Server {
             | Request::CopyAttachment { .. }
             | Request::Attachment { .. }
             | Request::ImageFile { .. }
-            | Request::UploadFile { .. }) => self.attachment_request(client, id, request),
+            | Request::UploadFile { .. }
+            | Request::ReadUploadedFile { .. }) => self.attachment_request(client, id, request),
+            Request::SubscribeTerminal(key) => self.subscribe_terminal(client, id, key),
             Request::StopLocalServer { pid } => self.stop_local_server(client, id, pid),
             request @ (Request::UsageStats(_) | Request::SetModelPrice { .. }) => {
                 self.usage_stats_request(client, id, request)

@@ -38,7 +38,7 @@ use std::time::Duration;
 
 use agentz_protocol::{
     ClientKind, ClientMessage, ErrorResponse, Event, PROTOCOL_VERSION, Request, Response,
-    ServerMessage, ServerWelcome,
+    ServerMessage, ServerWelcome, UnknownMessage,
 };
 use anyhow::{Result, anyhow, bail};
 use collections::HashMap;
@@ -63,13 +63,29 @@ enum Incoming {
         id: u64,
         result: Result<Response, ErrorResponse>,
     },
+    Closing(String),
 }
 
-impl From<ServerMessage> for Incoming {
-    fn from(message: ServerMessage) -> Self {
+impl Incoming {
+    /// `None` for what a newer server sends that this client doesn't know and nothing waits
+    /// for. An answer it can't read fails its request.
+    fn from_server(message: Result<ServerMessage, UnknownMessage>) -> Option<Self> {
         match message {
-            ServerMessage::Response { id, result } => Incoming::Response { id, result },
-            ServerMessage::Event(event) => Incoming::Event(event),
+            Ok(ServerMessage::Response { id, result }) => Some(Incoming::Response { id, result }),
+            Ok(ServerMessage::Event(event)) => Some(Incoming::Event(event)),
+            Ok(ServerMessage::Closing { reason }) => Some(Incoming::Closing(reason)),
+            Err(UnknownMessage::Response { id }) => {
+                log::warn!("the server's answer isn't one this client knows");
+                let message = "the server runs a newer agentZ; update this app".into();
+                Some(Incoming::Response {
+                    id,
+                    result: Err(ErrorResponse { message }),
+                })
+            }
+            Err(unknown) => {
+                log::warn!("the server sent what this client doesn't know: {unknown:?}");
+                None
+            }
         }
     }
 }
@@ -148,6 +164,8 @@ where
 pub struct Events {
     incoming: mpsc::UnboundedReceiver<Incoming>,
     pending: PendingResponses,
+    /// Why the server ends the connection, when it said.
+    closing_reason: Option<String>,
     /// The task reading the connection, ended with these: nobody hears what it reads any more,
     /// and it holds the stream open. The one writing ends with the last [`Connection`], once
     /// it has sent what was queued.
@@ -168,12 +186,18 @@ impl Events {
             match self.incoming.next().await {
                 Some(Incoming::Event(event)) => return Some(event),
                 Some(Incoming::Response { id, result }) => self.answer(id, result),
+                Some(Incoming::Closing(reason)) => self.closing_reason = Some(reason),
                 None => {
                     self.ended();
                     return None;
                 }
             }
         }
+    }
+
+    /// Why the server ended the connection, when it said, for the user to read.
+    pub fn closing_reason(&self) -> Option<&str> {
+        self.closing_reason.as_deref()
     }
 
     /// Takes in what comes until no request sent over the connection waits for its answer,
@@ -191,7 +215,7 @@ impl Events {
                 return;
             }
             match self.incoming.next().await {
-                Some(Incoming::Event(_)) => {}
+                Some(Incoming::Event(_) | Incoming::Closing(_)) => {}
                 Some(Incoming::Response { id, result }) => self.answer(id, result),
                 None => {
                     self.ended();
@@ -421,6 +445,7 @@ impl Connection {
         let events = Events {
             incoming: parts.incoming,
             pending: pending.clone(),
+            closing_reason: None,
             #[cfg(not(target_family = "wasm"))]
             reading: reading.clone(),
         };
@@ -455,6 +480,9 @@ impl Connection {
         }
         // In a browser the WebSocket's task ends with the messages to send, closing it.
         self.outgoing.close_channel();
+        // A socket whose other end is gone closes only once the browser stops waiting for it,
+        // which can take a minute: what waits for an answer is told now.
+        self.pending.lock().take();
     }
 
     pub fn is_closed(&self) -> bool {
@@ -620,6 +648,23 @@ mod tests {
             assert!(elapsed < Duration::from_secs(1), "{elapsed:?}");
             server.abort();
         }
+    }
+
+    /// What a newer server of the same protocol sends fails alone, not the connection.
+    #[test]
+    fn what_this_client_doesnt_know_fails_alone() {
+        let mut reader = agentz_protocol::MessageReader::new(false);
+        let mut take = |json: &str| {
+            let message = reader.decode(json.as_bytes()).expect("an outline");
+            Incoming::from_server(message.expect("a whole message"))
+        };
+        assert!(take(r#"{"Event":{"Brew":{"cups":2}}}"#).is_none());
+        let answer = take(r#"{"Response":{"id":4,"result":{"Ok":{"Coffee":2}}}}"#);
+        let Some(Incoming::Response { id: 4, result }) = answer else {
+            panic!("no answer to its request");
+        };
+        let error = result.expect_err("an answer it can't read");
+        assert!(error.message.contains("update this app"));
     }
 
     #[tokio::test(flavor = "multi_thread")]

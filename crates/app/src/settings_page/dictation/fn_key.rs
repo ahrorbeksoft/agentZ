@@ -11,6 +11,7 @@ use super::super::defaults::reset_app_setting;
 use super::super::rows::render_row_with_reset_and_details;
 use crate::app_settings::DictationSettings;
 use crate::dictation::fn_key::{self, FnUsage};
+use crate::settings_page::rows::row_button;
 
 impl SettingsPage {
     pub(super) fn render_fn_key_row(
@@ -35,9 +36,7 @@ impl SettingsPage {
                     .color(Color::Warning),
                 )
                 .child(
-                    Button::new("dictation-keyboard-settings", "Open Keyboard Settings")
-                        .style(ButtonStyle::Outlined)
-                        .label_size(LabelSize::Small)
+                    row_button("dictation-keyboard-settings", "Open Keyboard Settings")
                         .on_click(|_, _, cx| fn_key::open_keyboard_settings(cx)),
                 )
                 .into_any_element()

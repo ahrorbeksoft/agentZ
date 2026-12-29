@@ -110,6 +110,10 @@ pub struct Thread {
     /// The model last selected in the thread, as the agent names it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// The mode the thread was in before its Plan mode, while it's in that: leaving Plan goes
+    /// back to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode_before_plan: Option<String>,
     /// When the agent last finished a turn. A client shows the thread as done until it has
     /// displayed this completion.
     #[serde(

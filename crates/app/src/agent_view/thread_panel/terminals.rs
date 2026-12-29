@@ -2,16 +2,13 @@
 //! lists them, and New Terminal. A click goes to the shell's tab, or shows it in the thread's
 //! place (`agent_view/open_terminal.rs`), its row lit while it shows, and × ends it.
 
-use gpui::{AnyElement, Context, Hsla, Pixels, Window};
-use ui::{ScrollAxes, prelude::*};
+use gpui::{AnyElement, Context, Hsla, Window};
+use ui::prelude::*;
 
-use super::super::{AgentView, with_scrollbar};
+use super::super::AgentView;
 use super::BlockInputs;
 use crate::thread_inspector::rows;
 use crate::thread_terminals::{ThreadTerminal, fill_row, thread_terminals};
-
-/// The heading and five rows before it scrolls, as Servers.
-const TERMINALS_MAX_HEIGHT: Pixels = px(190.);
 
 impl AgentView {
     pub(super) fn render_terminals_block(
@@ -28,32 +25,15 @@ impl AgentView {
             .iter()
             .map(|terminal| self.render_terminal_row(terminal, background, cx))
             .collect();
+        let section = (!terminals.is_empty()).then(|| {
+            let rows = v_flex().children(terminals);
+            self.render_listed_section("Terminals", "thread-panel-terminals", rows, window, cx)
+        });
         let hover = rows::row_hover(cx);
         Some(
             v_flex()
                 .debug_selector(|| "panel-terminals".into())
-                .when(!terminals.is_empty(), |block| {
-                    block.child(
-                        h_flex().flex_none().h(px(28.)).px(rows::ROW_PADDING).child(
-                            Label::new("Terminals")
-                                .size(LabelSize::XSmall)
-                                .color(Color::Muted),
-                        ),
-                    )
-                })
-                .child(with_scrollbar(
-                    v_flex()
-                        .id("thread-panel-terminals")
-                        .flex_auto()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .children(terminals),
-                    v_flex().max_h(TERMINALS_MAX_HEIGHT - px(28.)).min_h_0(),
-                    format!("thread-panel-terminals-{}", self.thread_id.0),
-                    ScrollAxes::Vertical,
-                    window,
-                    cx,
-                ))
+                .children(section)
                 // Under the scrolling rows, where it's always at hand.
                 .child(
                     rows::row_frame("panel-terminal-new")

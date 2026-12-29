@@ -23,6 +23,7 @@ use crate::project_info::{render_project_icon, workspace_icon};
 use crate::project_store::ProjectStore;
 use crate::project_switcher::compact_path;
 use crate::settings_page::rows::SettingsSelect as _;
+use crate::settings_page::rows::row_button;
 
 impl SettingsPage {
     pub(super) fn project(&self, key: ProjectKey, cx: &App) -> Option<Project> {
@@ -98,11 +99,16 @@ impl SettingsPage {
     }
 
     /// Gives the project's group the icon. An image inside the project is in every copy; one
-    /// outside it was picked on this Mac, so only this Mac's checkouts take it.
-    pub(super) fn set_group_icon(&self, key: ProjectKey, icon: Option<ProjectIcon>, cx: &mut App) {
-        let is_outside = matches!(&icon, Some(ProjectIcon::Image { path }) if path.is_absolute());
+    /// outside it is on one machine, `file_on`, so only that machine's checkouts take it.
+    pub(super) fn set_group_icon(
+        &self,
+        key: ProjectKey,
+        icon: Option<ProjectIcon>,
+        file_on: Option<MachineId>,
+        cx: &mut App,
+    ) {
         for (member, project) in self.group_members(key, cx) {
-            if project.icon == icon || (is_outside && member.machine != MachineId::Local) {
+            if project.icon == icon || file_on.is_some_and(|machine| member.machine != machine) {
                 continue;
             }
             if let Some(store) = self.machines.read(cx).projects(member.machine, cx) {
@@ -126,8 +132,10 @@ impl SettingsPage {
                 project.icon.as_ref(),
                 &name,
                 move |icon, _, cx| {
-                    page.update(cx, |page, cx| page.set_group_icon(key, Some(icon), cx))
-                        .log_err();
+                    page.update(cx, |page, cx| {
+                        page.set_group_icon(key, Some(icon), None, cx)
+                    })
+                    .log_err();
                 },
                 window,
                 cx,
@@ -167,7 +175,8 @@ impl SettingsPage {
                 name,
                 move |path, _, cx| {
                     page.update(cx, |page, cx| {
-                        page.set_group_icon(key, Some(ProjectIcon::Image { path }), cx)
+                        // One of the project's own files, which every copy has.
+                        page.set_group_icon(key, Some(ProjectIcon::Image { path }), None, cx)
                     })
                     .log_err();
                 },
@@ -193,13 +202,18 @@ impl SettingsPage {
         };
         let picked = crate::browser_files::pick(crate::browser_files::PickOptions {
             accept: Some("image/*"),
-            multiple: false,
-            folder: false,
-            capture: false,
+            max_size: Some(agentz_protocol::attachments::MAX_ATTACHMENT_SIZE),
+            ..Default::default()
         });
         cx.spawn(async move |this, cx| {
-            let Some(file) = picked.await?.and_then(|files| files.into_iter().next()) else {
+            let Some(picked) = picked.await? else {
                 return anyhow::Ok(());
+            };
+            if let Some(reason) = picked.refused.first() {
+                anyhow::bail!(reason.clone());
+            }
+            let Some(file) = picked.files.into_iter().next() else {
+                return Ok(());
             };
             let request = Request::BrowserFiles(BrowserFilesRequest::ImportProjectIcon {
                 name: file.path,
@@ -211,7 +225,13 @@ impl SettingsPage {
                 response => anyhow::bail!("unexpected response: {response:?}"),
             };
             this.update(cx, |this, cx| {
-                this.set_group_icon(key, Some(ProjectIcon::Image { path }), cx)
+                // The machine that keeps the picture is the only one with the file.
+                this.set_group_icon(
+                    key,
+                    Some(ProjectIcon::Image { path }),
+                    Some(key.machine),
+                    cx,
+                )
             })?;
             Ok(())
         })
@@ -238,7 +258,12 @@ impl SettingsPage {
             };
             if let Some(path) = path {
                 this.update(cx, |this, cx| {
-                    this.set_group_icon(key, Some(ProjectIcon::Image { path }), cx)
+                    this.set_group_icon(
+                        key,
+                        Some(ProjectIcon::Image { path }),
+                        Some(MachineId::Local),
+                        cx,
+                    )
                 })
                 .ok();
             }
@@ -417,8 +442,8 @@ impl SettingsPage {
                             ),
                     )
                     .child(
-                        Button::new(("remove-workspace", index), "Remove…")
-                            .style(ButtonStyle::Outlined)
+                        row_button(("remove-workspace", index), "Remove…")
+                            .label_color(Color::Error)
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.confirm_remove_workspace(&workspace, window, cx)
                             })),
@@ -548,34 +573,22 @@ impl SettingsPage {
                         cx,
                     )),
             )
-            .child(
-                div().debug_selector(|| "choose-icon".into()).child(
-                    Button::new("choose-icon", "Choose Icon")
-                        .style(ButtonStyle::Outlined)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.open_icon_picker(shared_key, window, cx)
-                        })),
-                ),
-            )
-            .child(
-                div().debug_selector(|| "choose-icon-file".into()).child(
-                    Button::new("choose-icon-file", "Choose File")
-                        .style(ButtonStyle::Outlined)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.open_image_picker(shared_key, window, cx)
-                        })),
-                ),
-            )
+            .child(div().debug_selector(|| "choose-icon".into()).child(
+                row_button("choose-icon", "Choose Icon").on_click(cx.listener(
+                    move |this, _, window, cx| this.open_icon_picker(shared_key, window, cx),
+                )),
+            ))
+            .child(div().debug_selector(|| "choose-icon-file".into()).child(
+                row_button("choose-icon-file", "Choose File").on_click(cx.listener(
+                    move |this, _, window, cx| this.open_image_picker(shared_key, window, cx),
+                )),
+            ))
             .when(has_icon, |this| {
-                this.child(
-                    div().debug_selector(|| "reset-icon".into()).child(
-                        Button::new("reset-icon", "Reset")
-                            .style(ButtonStyle::Subtle)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.set_group_icon(shared_key, None, cx)
-                            })),
-                    ),
-                )
+                this.child(div().debug_selector(|| "reset-icon".into()).child(
+                    row_button("reset-icon", "Reset").on_click(cx.listener(
+                        move |this, _, _, cx| this.set_group_icon(shared_key, None, None, cx),
+                    )),
+                ))
             });
         let machine_label = self.machines.read(cx).label(key.machine, cx);
         let mut copy_rows = vec![render_row(
@@ -590,7 +603,7 @@ impl SettingsPage {
         let remove_button = div()
             .debug_selector(|| "remove-project".into())
             .child(
-                Button::new(
+                row_button(
                     "remove-project",
                     if is_combined {
                         "Remove…"
@@ -598,13 +611,7 @@ impl SettingsPage {
                         "Remove Project"
                     },
                 )
-                .style(ButtonStyle::Outlined)
-                .color(Color::Error)
-                .start_icon(
-                    Icon::new(IconName::Trash)
-                        .size(IconSize::Small)
-                        .color(Color::Error),
-                )
+                .label_color(Color::Error)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.confirm_remove_project(key, name.clone(), window, cx)
                 })),
@@ -614,7 +621,7 @@ impl SettingsPage {
             render_row(
                 format!("Remove from {machine_label}"),
                 format!(
-                    "Removes this copy and its threads from agentZ. {} Files on disk are not \
+                    "Removes this copy and its threads from agentZ. {} Nothing on disk is \
                      touched.",
                     kept_copies(key, &copies, cx)
                 ),
@@ -624,7 +631,7 @@ impl SettingsPage {
         } else {
             render_row(
                 "Remove project",
-                "Removes the project and its threads from agentZ. Files on disk are not touched.",
+                "Removes the project and its threads from agentZ. Nothing on disk is touched.",
                 remove_button,
                 cx,
             )
@@ -635,8 +642,11 @@ impl SettingsPage {
                 render_row(
                     "Name",
                     "Shown in the sidebar and thread lists. Leave it empty for the folder name.",
-                    text_field(&self.name_input, false, window, cx)
+                    div()
+                        .debug_selector(|| "project-name".into())
                         .w(px(256.))
+                        .max_w_full()
+                        .child(text_field(&self.name_input, false, window, cx))
                         .into_any_element(),
                     cx,
                 ),

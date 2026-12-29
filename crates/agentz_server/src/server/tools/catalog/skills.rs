@@ -396,7 +396,9 @@ fn mcp_server_save(
         .iter()
         .map(|other| other.name.as_str())
         .filter(|other| Some(*other) != replacing.as_deref());
-    merged.validate(others).map_err(invalid)?;
+    merged
+        .validate(others)
+        .map_err(|problem| invalid(problem.message))?;
     let updating = previous.is_some();
     let action = bare(
         format!("Save the MCP server {name}"),

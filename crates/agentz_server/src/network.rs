@@ -278,7 +278,8 @@ impl Network {
         self.inner.pages_address.lock().clone()
     }
 
-    /// Stops listening and closes every device's connections, as the server stops.
+    /// Stops listening, as the server stops. The devices' connections end with the server's hold
+    /// on its clients, once they've had their last answers.
     /// `tailscale serve` stays on for the server that takes over.
     pub(crate) fn stop(&self) {
         let mut state = self.inner.state.lock();
@@ -286,7 +287,6 @@ impl Network {
             listening.accept.abort();
         }
         state.announcement = None;
-        state.connections.clear();
         drop(state);
         self.close_account_access();
         self.stop_exit();

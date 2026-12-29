@@ -384,7 +384,7 @@ fn build_mermaid_theme(cx: &Context<Markdown>) -> mermaid_render::MermaidTheme {
 
 fn parse_mermaid_info(info: &str) -> Option<u32> {
     let mut parts = info.split_whitespace();
-    if parts.next()? != "mermaid" {
+    if !parts.next()?.eq_ignore_ascii_case("mermaid") {
         return None;
     }
 
@@ -417,10 +417,14 @@ pub(crate) fn extract_mermaid_diagrams(
             },
             CodeBlockKind::FencedSrc(path_range) => {
                 let path = Path::new(path_range.path.as_ref());
-                match path.extension().and_then(|ext| ext.to_str()) {
-                    Some("mermaid" | "mmd") => 100,
-                    _ => continue,
+                let is_diagram = path.extension().is_some_and(|extension| {
+                    extension.eq_ignore_ascii_case("mermaid")
+                        || extension.eq_ignore_ascii_case("mmd")
+                });
+                if !is_diagram {
+                    continue;
                 }
+                100
             }
             _ => continue,
         };
@@ -1080,6 +1084,7 @@ mod tests {
     fn test_parse_mermaid_info() {
         assert_eq!(parse_mermaid_info("mermaid"), Some(100));
         assert_eq!(parse_mermaid_info("mermaid 150"), Some(150));
+        assert_eq!(parse_mermaid_info("Mermaid 150"), Some(150));
         assert_eq!(parse_mermaid_info("mermaid 5"), Some(10));
         assert_eq!(parse_mermaid_info("mermaid 999"), Some(500));
         assert_eq!(parse_mermaid_info("rust"), None);

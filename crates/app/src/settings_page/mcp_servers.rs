@@ -19,11 +19,14 @@ use util::ResultExt as _;
 
 use super::accounts_menu::{AccountGroup, KeptOffItem, account_groups, render_accounts_menu};
 use super::header::PageHeader;
-use super::rows::{render_empty_row, render_row_title};
-use super::search::wrap_section;
+use super::mistakes::Mistake;
+use super::rows::{render_empty_row, render_row_title, render_section_with_note};
+use super::search::searchable;
 use super::sharing::{MachineScope, count_summary};
-use super::skills::{join_with_and, render_error};
-use super::{EnvRow, SettingsPage, account_tag, on_page, render_section};
+use super::skills::render_error;
+use super::{EnvRow, SettingsPage, SettingsPageEvent, account_tag, on_page};
+use crate::confirm_dialog::ConfirmRequest;
+use crate::names::join_names;
 use crate::shared_settings::SharedSection;
 
 /// What Settings › MCP Servers shows.
@@ -44,22 +47,24 @@ pub(super) struct McpServerForm {
     kept_off: Vec<AgentAccount>,
     name: Entity<TextInput>,
     command: Entity<TextInput>,
-    /// Split on spaces, as Zed's form does.
+    /// Split as `command_args` does.
     args: Entity<TextInput>,
     env: Vec<EnvRow>,
     url: Entity<TextInput>,
     headers: Vec<EnvRow>,
-    /// A configured server's OAuth client (design/mcp-auth): the form has no fields for it
-    /// yet, so an opened server's is kept as it is.
-    oauth: Option<agentz_protocol::mcp_servers::OAuthClient>,
-    /// The client the user registered with the issuer, which `ClientNeeded` shows (topic 7):
-    /// its ID is kept with the server, the secret only handed to Start.
+    /// The client the user registered with the issuer, shown once the server asks for one
+    /// (topic 7): its ID is kept with the server, the secret only handed to Start.
     client_id: Entity<TextInput>,
     client_secret: Entity<TextInput>,
     /// The "Log out …? Its header will be used instead." answer's been given once.
     static_auth_confirmed: bool,
+    /// What the form itself can tell is wrong, under its field.
+    mistake: Option<Mistake>,
+    /// Why the server couldn't keep it.
     error: Option<SharedString>,
     saving: Option<Task<()>>,
+    /// Its fields' texts as it was opened.
+    opened_with: Vec<String>,
 }
 
 /// Whose server a row is.
@@ -85,12 +90,12 @@ impl SettingsPage {
         let header = match &self.mcp_servers_page {
             McpServersPage::Form(form) => header.sub_page(
                 match (&form.replacing, form.remote) {
-                    (Some(_), _) => "Configure MCP Server",
-                    (None, false) => "Add Local MCP Server",
-                    (None, true) => "Add Remote MCP Server",
+                    (Some(_), _) => "Configure MCP server",
+                    (None, false) => "Add local MCP server",
+                    (None, true) => "Add remote MCP server",
                 },
                 "settings-crumb-mcp-servers",
-                |this, _, cx| this.close_mcp_server_form(cx),
+                |this, window, cx| this.leave_form(window, cx),
             ),
             McpServersPage::List => header,
         };
@@ -101,7 +106,7 @@ impl SettingsPage {
             McpServersPage::List => Some(self.render_scope_picker(
                 "mcp-servers-machine",
                 self.lists_view(SharedSection::McpServers, cx),
-                |this, scope, cx| this.show_lists(scope, cx),
+                |this, scope, cx| this.show_scope(scope, cx),
                 window,
                 cx,
             )),
@@ -154,7 +159,7 @@ impl SettingsPage {
                     agents
                         .iter()
                         .find(|other| other.id == *agent.id())
-                        .is_some_and(|agent| agent.gets())
+                        .is_some_and(|agent| !agent.ignores_servers())
                 },
             );
             rows.extend(servers.iter().enumerate().map(|(index, server)| {
@@ -163,12 +168,13 @@ impl SettingsPage {
                 } else {
                     ServerRow::Own
                 };
-                self.render_mcp_server_row(index, server, &agents, &groups, row, cx)
+                self.render_mcp_server_row(index, server, &agents, &groups, row, Vec::new(), cx)
             }));
         }
-        let list = render_section(
-            "Every agent and account gets these in agentZ threads.",
+        let list = render_section_with_note(
+            "MCP servers",
             rows,
+            "Every agent and account gets these in agentZ threads.",
             cx,
         );
         let error = self
@@ -187,30 +193,31 @@ impl SettingsPage {
             )]
         } else {
             let no_groups = Rc::default();
+            let conflicts = self.conflicts(SharedSection::McpServers, cx);
             servers
                 .iter()
                 .enumerate()
                 .map(|(index, server)| {
                     let row = ServerRow::Shared;
-                    self.render_mcp_server_row(index, server, &[], &no_groups, row, cx)
+                    let questions = self.render_conflicts(
+                        SharedSection::McpServers,
+                        index,
+                        &server.name,
+                        &conflicts,
+                        cx,
+                    );
+                    self.render_mcp_server_row(index, server, &[], &no_groups, row, questions, cx)
                 })
                 .collect()
         };
-        let section = render_section(
-            "Every machine that uses shared settings gives these to every agent and account.",
-            rows,
-            cx,
-        );
-        let list = wrap_section(section, |section| {
-            v_flex()
-                .gap_2()
-                .child(section)
-                .children(
-                    self.own_note(SharedSection::McpServers, cx)
-                        .map(|note| Label::new(note).size(LabelSize::Small).color(Color::Muted)),
-                )
-                .into_any_element()
-        });
+        let mut note =
+            "Every machine that uses shared settings gives these to every agent and account."
+                .to_string();
+        if let Some(own) = self.own_note(SharedSection::McpServers, cx) {
+            note.push(' ');
+            note.push_str(&own);
+        }
+        let list = render_section_with_note("MCP servers", rows, note, cx);
         let error = self
             .mcp_server_error
             .clone()
@@ -250,7 +257,7 @@ impl SettingsPage {
         );
     }
 
-    /// The installed agents, with what each said it takes when it last started.
+    /// The installed agents.
     fn mcp_agents(&self, cx: &App) -> Vec<McpAgent> {
         self.registry(cx)
             .read(cx)
@@ -266,7 +273,8 @@ impl SettingsPage {
 
     /// Zed's row: the name, Local or Remote, the command or URL, and the agents that don't get
     /// it; then configure, delete and its switch. One Shared gave the machine is changed there,
-    /// and Shared's have no accounts, which are each machine's.
+    /// and Shared's have no accounts, which are each machine's; `questions` are the ones about
+    /// machines with one of their own of its name.
     fn render_mcp_server_row(
         &self,
         index: usize,
@@ -274,6 +282,7 @@ impl SettingsPage {
         agents: &[McpAgent],
         groups: &Rc<Vec<AccountGroup>>,
         row: ServerRow,
+        questions: Vec<AnyElement>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let accounts_menu = if row == ServerRow::Shared {
@@ -309,7 +318,7 @@ impl SettingsPage {
             action: sign_in_action,
             tooltip: sign_in_tooltip,
         } = sign_in;
-        h_flex()
+        let element = h_flex()
             .debug_selector(move || selector)
             .px_4()
             .py_3()
@@ -322,8 +331,13 @@ impl SettingsPage {
                     .gap_0p5()
                     .child(
                         h_flex()
+                            .min_w_0()
                             .gap_2()
-                            .child(render_row_title(server.name.clone()))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .child(render_row_title(server.name.clone()).truncate()),
+                            )
                             .child(account_tag(
                                 if server.is_agentz() {
                                     "Built-in"
@@ -355,7 +369,7 @@ impl SettingsPage {
                                 .truncate(),
                         ),
                     )
-                    .children(not_given_notes(agents).into_iter().map(|note| {
+                    .children(not_given_note(agents).map(|note| {
                         Label::new(note)
                             .size(LabelSize::XSmall)
                             .color(Color::Placeholder)
@@ -376,7 +390,8 @@ impl SettingsPage {
                                 lines.tooltip(Tooltip::text(tooltip))
                             })
                             .children(sign_in_lines),
-                    ),
+                    )
+                    .children(questions),
             )
             .child(
                 h_flex()
@@ -421,21 +436,11 @@ impl SettingsPage {
                                         .tooltip(Tooltip::text("Uninstall MCP Server"))
                                         .on_click(
                                             cx.listener(move |this, _, _, cx| {
-                                                if row == ServerRow::Shared {
-                                                    this.change_shared_mcp_server(
-                                                        &name,
-                                                        |servers, index| {
-                                                            servers.remove(index);
-                                                        },
-                                                        cx,
-                                                    );
-                                                } else {
-                                                    this.send_mcp_server_request(
-                                                        Request::DeleteMcpServer(name.clone()),
-                                                        "Couldn't delete the server",
-                                                        cx,
-                                                    )
-                                                }
+                                                this.confirm_delete_mcp_server(
+                                                    &name,
+                                                    row == ServerRow::Shared,
+                                                    cx,
+                                                )
                                             }),
                                         )
                                     }),
@@ -469,7 +474,37 @@ impl SettingsPage {
                             ),
                     ),
             )
-            .into_any_element()
+            .into_any_element();
+        searchable(&[&server.name, &server.detail()], element, cx)
+    }
+
+    /// Asks before a server goes, its settings and sign-in with it, since nothing brings them
+    /// back.
+    fn confirm_delete_mcp_server(&mut self, name: &str, is_shared: bool, cx: &mut Context<Self>) {
+        let page = cx.weak_entity();
+        let deleted = name.to_string();
+        let request = ConfirmRequest::delete_mcp_server(name, is_shared, move |_, cx| {
+            let name = deleted.clone();
+            page.update(cx, |page, cx| {
+                if is_shared {
+                    page.update_shared(
+                        |shared| {
+                            shared.mcp_servers.retain(|server| server.name != name);
+                            shared.forget_mcp_answers();
+                        },
+                        cx,
+                    );
+                } else {
+                    page.send_mcp_server_request(
+                        Request::DeleteMcpServer(name),
+                        "Couldn't delete the server",
+                        cx,
+                    )
+                }
+            })
+            .log_err();
+        });
+        cx.emit(SettingsPageEvent::Confirm(request));
     }
 
     fn render_add_mcp_server_menu(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -563,38 +598,26 @@ impl McpAgent {
     fn ignores_servers(&self) -> bool {
         IGNORES_MCP_SERVERS.contains(&self.id.0.as_ref())
     }
-
-    /// Whether it's given the server: it doesn't ignore ACP's servers — local-only agents
-    /// take a remote one through agentZ's bridge (design/mcp-auth topic 13).
-    fn gets(&self) -> bool {
-        !self.ignores_servers()
-    }
 }
 
-/// Which agents don't get the server, and why: those that ignore ACP's MCP servers.
-/// Agents that haven't started yet aren't named.
-fn not_given_notes(agents: &[McpAgent]) -> Vec<String> {
-    let names = |which: &dyn Fn(&McpAgent) -> bool| -> Vec<String> {
-        agents
-            .iter()
-            .filter(|agent| which(agent))
-            .map(|agent| agent.name.clone())
-            .collect()
+/// Which agents don't get the server: those that ignore ACP's MCP servers. The rest take a
+/// remote one too, through agentZ's bridge if they only run local ones (design/mcp-auth topic
+/// 13).
+fn not_given_note(agents: &[McpAgent]) -> Option<String> {
+    let ignoring: Vec<&str> = agents
+        .iter()
+        .filter(|agent| agent.ignores_servers())
+        .map(|agent| agent.name.as_str())
+        .collect();
+    let verb = match ignoring.len() {
+        0 => return None,
+        1 => "ignores",
+        _ => "ignore",
     };
-    let mut notes = Vec::new();
-    let ignoring = names(&McpAgent::ignores_servers);
-    if !ignoring.is_empty() {
-        let verb = if ignoring.len() == 1 {
-            "ignores"
-        } else {
-            "ignore"
-        };
-        notes.push(format!(
-            "Not given to {}, which {verb} the MCP servers agentZ gives agents.",
-            join_with_and(ignoring)
-        ));
-    }
-    notes
+    Some(format!(
+        "Not given to {}, which {verb} the MCP servers agentZ gives agents.",
+        join_names(&ignoring)
+    ))
 }
 
 #[cfg(test)]

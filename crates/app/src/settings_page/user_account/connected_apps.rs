@@ -7,10 +7,11 @@ use ui::{Tooltip, prelude::*};
 
 use super::super::rows::{
     render_row_description, render_row_title, render_section, render_section_with_actions,
+    row_button,
 };
 use super::super::{SettingsPage, SettingsPageEvent};
 use super::unix_seconds_ago;
-use crate::controls::{ActionButton, error_line, icon_tile};
+use crate::controls::{error_line, icon_tile};
 use crate::user_account::{ConnectedApp, UserAccountStore};
 
 /// What agentZ calls an app on the user's own computer in place of a website.
@@ -111,9 +112,18 @@ impl SettingsPage {
             div()
                 .debug_selector(|| "connect-an-app".into())
                 .child(
-                    ActionButton::new("connect-an-app", "Connect an App…").on_click(
-                        cx.listener(|_, _, _, cx| cx.emit(SettingsPageEvent::ConnectApp)),
-                    ),
+                    Button::new("connect-an-app", "Connect an App…")
+                        .style(ButtonStyle::Subtle)
+                        .label_size(LabelSize::Small)
+                        .color(Color::Muted)
+                        .start_icon(
+                            Icon::new(IconName::Plus)
+                                .size(IconSize::XSmall)
+                                .color(Color::Muted),
+                        )
+                        .on_click(
+                            cx.listener(|_, _, _, cx| cx.emit(SettingsPageEvent::ConnectApp)),
+                        ),
                 )
                 .into_any_element(),
             cx,
@@ -182,13 +192,13 @@ fn render_app(
                 .flex_none()
                 .debug_selector(move || format!("remove-connected-app-{index}"))
                 .child(
-                    ActionButton::new(("remove-connected-app", index), "Remove")
-                        .label_color(cx.theme().status().error)
-                        .on_click(move |_, _, cx| {
+                    row_button(("remove-connected-app", index), "Remove").on_click(
+                        move |_, _, cx| {
                             store.update(cx, |store, cx| {
                                 store.remove_connected_app(app.id.clone(), cx)
                             });
-                        }),
+                        },
+                    ),
                 ),
         )
         .into_any_element()

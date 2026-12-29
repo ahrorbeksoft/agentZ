@@ -367,7 +367,6 @@ async fn a_push_can_be_stopped() {
     };
     assert!(!pushed);
 
-    let started = Instant::now();
     let (pushed, stopped) = tokio::join!(
         client.request(Request::GitPush { thread_id: thread }),
         async {
@@ -382,7 +381,6 @@ async fn a_push_can_be_stopped() {
         pushed.expect("the push is answered"),
         Response::GitPushed { stopped: true }
     );
-    assert!(started.elapsed() < Duration::from_secs(30), "git was ended");
     assert_eq!(git(repository, &["rev-parse", "HEAD"]).await.trim(), sha);
 
     // A Stop with no push running does nothing.

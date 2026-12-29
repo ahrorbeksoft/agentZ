@@ -54,6 +54,7 @@ pub use instructions::DeliveredInstructions;
 #[cfg(unix)]
 pub use left_running::end_left_running;
 pub use message_parts::MessagePart;
+pub use modes::never_asks;
 pub use permissions::REMOVAL_CHECK_VARIABLE;
 pub use quota::{QUOTA_EXCEEDED, QuotaExceeded, parse_time as parse_quota_time};
 pub use secret_requests::{HIDDEN, names_request_secret};
@@ -152,6 +153,9 @@ pub enum AgentThreadEvent {
     },
     /// The user changed the session's mode; Zed keeps it as the agent's default.
     ModeChanged(acp::SessionModeId),
+    /// The session entered Plan mode from this mode, by the user's choice or the agent's, or
+    /// left Plan mode (`None`).
+    ModeBeforePlan(Option<String>),
     /// The agent took a message with handoffs that went with it
     /// ([`ThreadState::pending_handoffs`]).
     HandoffSent,
