@@ -22,6 +22,7 @@ use util::ResultExt as _;
 use crate::machines::{Machines, ThreadKey};
 use crate::server_client::ServerClient;
 
+use crate::confirm_dialog::CONFIRM_WIDTH;
 use crate::controls::field_label;
 use crate::dialog_layout::{
     DialogFrame, FooterRole, dialog_body, dialog_footer, dialog_heading, dialog_input,
@@ -361,7 +362,7 @@ impl Render for CustomSnoozeModal {
             }
             menu
         });
-        dialog_surface(DialogFrame::Card, rems(22.), window, cx)
+        dialog_surface(DialogFrame::Card, CONFIRM_WIDTH, window, cx)
             .key_context(KEY_CONTEXT)
             .debug_selector(|| "custom-snooze-modal".into())
             .on_action(cx.listener(Self::confirm))

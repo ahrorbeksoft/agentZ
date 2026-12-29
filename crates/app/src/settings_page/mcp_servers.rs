@@ -19,7 +19,7 @@ use util::ResultExt as _;
 
 use super::accounts_menu::{KeptOffItem, account_groups, render_accounts_menu};
 use super::header::PageHeader;
-use super::rows::render_row_title;
+use super::rows::{render_empty_row, render_row_title};
 use super::search::wrap_section;
 use super::sharing::{MachineScope, count_summary};
 use super::skills::{join_with_and, render_error};
@@ -554,15 +554,9 @@ impl SettingsPage {
 
 /// What a list without servers says.
 fn render_no_servers(message: &'static str) -> AnyElement {
-    h_flex()
+    div()
         .debug_selector(|| "mcp-servers-empty".into())
-        .p_4()
-        .justify_center()
-        .child(
-            Label::new(message)
-                .size(LabelSize::Small)
-                .color(Color::Muted),
-        )
+        .child(render_empty_row(message))
         .into_any_element()
 }
 

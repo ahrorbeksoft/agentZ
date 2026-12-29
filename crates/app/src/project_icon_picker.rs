@@ -23,8 +23,8 @@ use unicode_segmentation::UnicodeSegmentation as _;
 
 use crate::controls::{field_label, key_hint};
 use crate::dialog_layout::{
-    DialogFrame, FooterRole, dialog_body, dialog_footer, dialog_heading, dialog_input,
-    dialog_surface, footer_button,
+    DialogFrame, FooterRole, PICKER_WIDTH, dialog_body, dialog_footer, dialog_heading,
+    dialog_input, dialog_surface, footer_button,
 };
 use crate::project_info::{
     MONOGRAM_COLORS, automatic_monogram, monogram_swatch, monogram_text, named_color,
@@ -883,7 +883,7 @@ impl Render for ProjectImagePicker {
                 .child(key_hint(key, cx))
                 .child(Label::new(label).size(LabelSize::Small).color(Color::Muted))
         };
-        dialog_surface(DialogFrame::Picker, rems(34.), window, cx)
+        dialog_surface(DialogFrame::Picker, PICKER_WIDTH, window, cx)
             .key_context(IMAGE_PICKER_KEY_CONTEXT)
             .debug_selector(|| "project-image-picker".into())
             .on_action(cx.listener(Self::select_next))

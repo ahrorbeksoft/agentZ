@@ -304,16 +304,14 @@ fn dialogs_keep_their_width_on_desktop(cx: &mut TestAppContext) {
     assert!(shell_window.cx.debug_bounds("sheet-header").is_none());
     shell_window.dismiss();
 
-    // New Thread: rems(36.).
+    // The pickers are one width, New Thread and the command palette here.
     shell_window.open_new_thread();
     let modal = shell_window.bounds("new-thread-modal");
     assert_eq!(modal.size.width, rems(36.).to_pixels(rem_size));
     shell_window.dismiss();
-
-    // Command palette: rems(38.).
     shell_window.open_palette();
     let palette = shell_window.bounds("command-palette");
-    assert_eq!(palette.size.width, rems(38.).to_pixels(rem_size));
+    assert_eq!(palette.size.width, rems(36.).to_pixels(rem_size));
     shell_window.dismiss();
 
     // Confirm: 380 px, centered.

@@ -14,7 +14,8 @@ use text_input::{TextInput, TextInputEvent};
 use ui::{ListItem, ListItemSpacing, Tooltip, WithScrollbar as _, prelude::*};
 
 use crate::dialog_layout::{
-    DialogFrame, dialog_surface, in_sheet, sheet_header, sheet_header_action, sheet_search_field,
+    DialogFrame, PICKER_WIDTH, dialog_surface, in_sheet, sheet_header, sheet_header_action,
+    sheet_search_field,
 };
 use crate::machines::{MachineId, Machines, ProjectKey};
 use crate::quick_loading::loading_line;
@@ -590,7 +591,7 @@ impl Render for AddProjectModal {
             )
             .vertical_scrollbar_for(&self.scroll_handle, window, cx);
 
-        dialog_surface(DialogFrame::Picker, rems(36.), window, cx)
+        dialog_surface(DialogFrame::Picker, PICKER_WIDTH, window, cx)
             .key_context(KEY_CONTEXT)
             .debug_selector(|| "add-project-modal".into())
             .map(|root| {

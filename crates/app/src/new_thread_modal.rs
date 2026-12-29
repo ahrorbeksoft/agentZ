@@ -11,7 +11,7 @@ use text_input::{TextInput, TextInputEvent};
 use ui::{ListItem, ListItemSpacing, WithScrollbar as _, prelude::*};
 
 use crate::dialog_layout::{
-    DialogFrame, dialog_surface, in_sheet, sheet_header, sheet_search_field,
+    DialogFrame, PICKER_WIDTH, dialog_surface, in_sheet, sheet_header, sheet_search_field,
 };
 use crate::project_info::render_project_icon;
 use crate::project_switcher::compact_path;
@@ -300,7 +300,7 @@ impl Render for NewThreadModal {
             )
             .vertical_scrollbar_for(&self.scroll_handle, window, cx);
 
-        dialog_surface(DialogFrame::Picker, rems(36.), window, cx)
+        dialog_surface(DialogFrame::Picker, PICKER_WIDTH, window, cx)
             .key_context(KEY_CONTEXT)
             .debug_selector(|| "new-thread-modal".into())
             .map(|root| {
@@ -332,7 +332,7 @@ impl Render for NewThreadModal {
                     root.child(
                         h_flex()
                             .px_3()
-                            .py_2p5()
+                            .py_2()
                             .gap_3()
                             .border_b_1()
                             .border_color(divider)

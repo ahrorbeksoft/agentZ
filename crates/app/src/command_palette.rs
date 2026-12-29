@@ -10,7 +10,7 @@ use search_folding::{fold_search_text, fuzzy_match};
 use text_input::{TextInput, TextInputEvent};
 use ui::{HighlightedLabel, ListItem, ListItemSpacing, WithScrollbar as _, prelude::*};
 
-use crate::dialog_layout::{DialogFrame, dialog_surface};
+use crate::dialog_layout::{DialogFrame, PICKER_WIDTH, dialog_surface};
 
 const KEY_CONTEXT: &str = "CommandPalette";
 
@@ -174,7 +174,6 @@ impl CommandPalette {
                     h_flex()
                         .debug_selector(|| format!("command-{}", command.name))
                         .w_full()
-                        .py_px()
                         .justify_between()
                         .gap_2()
                         .child(
@@ -206,7 +205,7 @@ impl Render for CommandPalette {
             .filter_map(|index| self.render_match(index, touch_layout, cx))
             .collect();
 
-        dialog_surface(DialogFrame::Picker, rems(38.), window, cx)
+        dialog_surface(DialogFrame::Picker, PICKER_WIDTH, window, cx)
             .key_context(KEY_CONTEXT)
             .debug_selector(|| "command-palette".into())
             .on_action(cx.listener(Self::select_next))

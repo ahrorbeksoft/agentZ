@@ -19,7 +19,7 @@ use crate::agent_view::{
     SelectPreviousThreadMatch, SendNextQueuedMessage, ToggleCaseSensitive, ToggleModelSelector,
     ToggleRegex, ToggleWholeWord,
 };
-use crate::dialog_layout::{DialogFrame, dialog_surface};
+use crate::dialog_layout::{DialogFrame, PICKER_WIDTH, dialog_surface};
 use crate::terminal_thread_view::{self, CloseTerminal};
 use crate::terminal_view::{
     self, Clear, DismissFind, Find, ScrollLineDown, ScrollLineUp, ScrollPageDown, ScrollPageUp,
@@ -333,7 +333,7 @@ impl Render for ShortcutSheet {
                             h_flex()
                                 .debug_selector(|| format!("shortcut-{}", shortcut.label))
                                 .px_2()
-                                .py_0p5()
+                                .py_1()
                                 .gap_4()
                                 .justify_between()
                                 .child(div().min_w_0().child(Label::new(shortcut.label)))
@@ -343,7 +343,7 @@ impl Render for ShortcutSheet {
                 })
                 .collect::<Vec<_>>();
 
-        dialog_surface(DialogFrame::Picker, rems(30.), window, cx)
+        dialog_surface(DialogFrame::Picker, PICKER_WIDTH, window, cx)
             .key_context(KEY_CONTEXT)
             .debug_selector(|| "shortcut-sheet".into())
             .max_h(rems(34.))
@@ -352,7 +352,7 @@ impl Render for ShortcutSheet {
                 h_flex()
                     .flex_none()
                     .px_3()
-                    .py_2p5()
+                    .py_2()
                     .gap_3()
                     .border_b_1()
                     .border_color(divider)

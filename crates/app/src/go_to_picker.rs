@@ -17,7 +17,7 @@ use ui::{
 };
 
 use crate::controls::AgentIcon;
-use crate::dialog_layout::{DialogFrame, dialog_surface};
+use crate::dialog_layout::{DialogFrame, PICKER_WIDTH, dialog_surface};
 use crate::machines::{Machines, ThreadKey};
 use crate::quick_loading::loading_line;
 use crate::sidebar::thread_agent_icon;
@@ -313,7 +313,7 @@ impl Render for GoToPicker {
         }
         let is_searching = self.messages.waiting > 0;
 
-        dialog_surface(DialogFrame::Picker, rems(34.), window, cx)
+        dialog_surface(DialogFrame::Picker, PICKER_WIDTH, window, cx)
             .key_context(KEY_CONTEXT)
             .debug_selector(|| "go-to-picker".into())
             .on_action(cx.listener(Self::select_next))

@@ -10,7 +10,7 @@
 
 use gpui::{
     AbsoluteLength, AnyElement, AnyView, App, BoxShadow, ClickEvent, Entity, FontWeight, Pixels,
-    SharedString, Window, div, px,
+    Rems, SharedString, Window, div, px, rems,
 };
 use text_input::TextInput;
 use ui::prelude::*;
@@ -22,6 +22,9 @@ use crate::controls::{
 use crate::responsive::SafeAreaInsets;
 use crate::theme_colors::dialog_footer_fill;
 
+/// How wide the window's pickers are (New Thread, Add Project, Go To, the commands, the
+/// shortcuts, a project's image), so going from one to another nothing jumps.
+pub(crate) const PICKER_WIDTH: Rems = rems(36.);
 /// The gap a dialog keeps from the window's edges when the window is narrower than it.
 pub(crate) const DIALOG_MARGIN: Pixels = px(12.);
 /// The dimmed app left showing above a sheet.
