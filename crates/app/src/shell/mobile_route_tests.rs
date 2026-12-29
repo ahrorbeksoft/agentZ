@@ -86,7 +86,7 @@ fn phone_never_opens_a_blank_draft(cx: &mut TestAppContext) {
     assert!(created.borrow().is_empty());
     shell.update(cx, |shell, _| {
         assert_eq!(shell.active_thread, None);
-        assert!(shell._starting_draft.is_none());
+        assert!(shell.starting_draft.is_none());
     });
     assert!(cx.debug_bounds("mobile-home").is_some());
 

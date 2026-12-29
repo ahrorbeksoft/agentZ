@@ -74,6 +74,7 @@ impl MachineModal {
             .map(|route| route.address.clone())
             .unwrap_or_default();
         self.pairing.found = Some(found);
+        self.filled_address = address.clone();
         self.address_input
             .update(cx, |input, cx| input.set_text(address, cx));
         self.error = None;

@@ -125,7 +125,7 @@ impl SettingsPage {
                         .w(px(250.))
                         .px_1()
                         .child(
-                            Label::new("Machines with Agent HTTPS Exit on in their Sharing.")
+                            Label::new("Machines with Agent HTTPS exit on in their Sharing.")
                                 .size(LabelSize::XSmall)
                                 .color(Color::Muted),
                         )

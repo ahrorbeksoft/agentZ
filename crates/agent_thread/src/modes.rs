@@ -435,6 +435,11 @@ const BYPASS_MODES: [&str; 4] = [
     "full-access",
 ];
 
+/// Whether an agent in this mode does everything without asking, or agentZ answers for the user.
+pub fn never_asks(mode: &str) -> bool {
+    mode == YOLO_MODE || BYPASS_MODES.contains(&mode)
+}
+
 pub(crate) const CLAUDES_BYPASS_MODE: &str = "bypassPermissions";
 
 /// The session's mode: its mode selector's, or the current one of its modes for an agent that

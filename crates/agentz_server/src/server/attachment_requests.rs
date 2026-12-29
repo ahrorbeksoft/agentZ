@@ -9,6 +9,7 @@ use agentz_protocol::attachments::{self, AttachmentData, AttachmentId, MAX_ATTAC
 use agentz_protocol::{Request, Response};
 use anyhow::{Context as _, Result, anyhow};
 use base64::Engine as _;
+use image::ImageDecoder as _;
 use util::ResultExt as _;
 
 use super::{ClientId, Server};
@@ -152,7 +153,18 @@ fn read_image_file(path: &str, thread_folder: Option<&Path>) -> Result<Attachmen
 
 /// A PNG of the image scaled to fit [`THUMBNAIL_SIZE`], unless it fits already.
 fn make_thumbnail(bytes: &[u8]) -> Result<Option<Vec<u8>>> {
-    let image = image::load_from_memory(bytes).context("decoding the image")?;
+    let mut decoder = image::ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .context("reading the image")?
+        .into_decoder()
+        .context("decoding the image")?;
+    // The app turns a photo upright by its EXIF tag, which the thumbnail has no more. A tag
+    // that can't be read turns nothing.
+    let orientation = decoder
+        .orientation()
+        .unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut image = image::DynamicImage::from_decoder(decoder).context("decoding the image")?;
+    image.apply_orientation(orientation);
     if image.width() <= THUMBNAIL_SIZE && image.height() <= THUMBNAIL_SIZE {
         return Ok(None);
     }
@@ -175,6 +187,27 @@ mod tests {
             .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
             .expect("encoded");
         png
+    }
+
+    /// A JPEG whose EXIF tag says to turn it a quarter to show it, as a phone keeps a photo.
+    fn photo_on_its_side(width: u32, height: u32) -> Vec<u8> {
+        let image = image::RgbImage::from_pixel(width, height, image::Rgb([200, 30, 30]));
+        let mut jpeg = Vec::new();
+        image
+            .write_to(&mut Cursor::new(&mut jpeg), image::ImageFormat::Jpeg)
+            .expect("encoded");
+        let exif = b"\xff\xe1\x00\x22Exif\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0";
+        jpeg.splice(2..2, exif.iter().copied());
+        jpeg
+    }
+
+    #[test]
+    fn a_photos_thumbnail_is_upright() {
+        let thumbnail = make_thumbnail(&photo_on_its_side(1600, 800))
+            .expect("made")
+            .expect("smaller");
+        let scaled = image::load_from_memory(&thumbnail).expect("a PNG");
+        assert_eq!((scaled.width(), scaled.height()), (320, 640));
     }
 
     #[test]

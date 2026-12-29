@@ -28,13 +28,20 @@ fn the_title_menu_copies_and_opens_the_thread_as_markdown(cx: &mut TestAppContex
     assert_eq!(copied.as_deref(), Some(markdown));
 
     let title = view.read_with(cx, |view, cx| view.header_title(cx));
-    let path = crate::thread_markdown::markdown_path(&std::env::temp_dir(), &title, ThreadId(2));
+    let path = crate::thread_markdown::exports_dir()
+        .join(crate::thread_markdown::markdown_name(&title, ThreadId(2)));
     std::fs::remove_file(&path).ok();
     open_menu(cx);
     click_on("MENU_ITEM-Open as Markdown", cx);
     let written = std::fs::read_to_string(&path).expect("the thread's file");
     std::fs::remove_file(&path).ok();
     assert_eq!(written, markdown);
+
+    // Out of reach, it says so.
+    client.update(cx, |client, _| client.answer_for_test(|_| None));
+    open_menu(cx);
+    click_on("MENU_ITEM-Copy as Markdown", cx);
+    assert!(cx.has_pending_prompt());
 }
 
 /// Reload Agent, as Settings names it, starts the open thread's agent again.

@@ -293,6 +293,8 @@ fn opaque_frame(
         .id("window-backdrop")
         .relative()
         .size_full()
+        // The border is see-through, and the window behind it isn't.
+        .bg(cx.theme().colors().title_bar_background)
         .border_color(cx.theme().colors().border)
         .when(!tiling.top, |div| {
             div.border_t(theme::CLIENT_SIDE_DECORATION_BORDER)

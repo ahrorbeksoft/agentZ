@@ -216,6 +216,8 @@ impl Server {
         let source = source(arguments)?;
         let text = self.terminal_text(&key, &source);
         let mut result = self.terminal_summary(&key);
+        // For the call's row, which is given the text cut short.
+        result["lines"] = json!(text.trim_end().lines().count());
         result["text"] = json!(text);
         Ok(Step::Done(result))
     }
@@ -467,7 +469,7 @@ pub(super) fn definitions() -> Vec<Value> {
         json!({
             "name": "agentz_terminal_read",
             "title": "Read an agentZ terminal",
-            "description": "Read a terminal's text, with its status, command and folder. Starts a drawer or terminal thread that isn't running yet.",
+            "description": "Read a terminal's text and how many lines it has, with its status, command and folder. Starts a drawer or terminal thread that isn't running yet.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

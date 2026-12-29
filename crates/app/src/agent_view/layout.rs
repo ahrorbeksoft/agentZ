@@ -219,7 +219,7 @@ impl AgentView {
                                 // The login's card takes the empty thread's middle. After a message,
                                 // a line over the composer opens it in a dialog.
                                 .when(needs_login && !has_rows, |this| {
-                                    this.child(
+                                    this.child(crate::form_fields::keyboard_scope(
                                         v_flex()
                                             .debug_selector(|| "thread-login".into())
                                             .w_full()
@@ -229,8 +229,30 @@ impl AgentView {
                                             .items_center()
                                             .flex_1()
                                             .justify_center()
-                                            .child(self.login.clone()),
-                                    )
+                                            .child(
+                                                div()
+                                                    .w_full()
+                                                    .key_context(
+                                                        crate::agent_login::DIALOG_KEY_CONTEXT,
+                                                    )
+                                                    .track_focus(&self.login_focus)
+                                                    // Escape gives the keys back to the message
+                                                    // box.
+                                                    .on_action(cx.listener(
+                                                        |this, _: &menu::Cancel, window, cx| {
+                                                            window.focus(
+                                                                &gpui::Focusable::focus_handle(
+                                                                    &this.composer,
+                                                                    cx,
+                                                                ),
+                                                                cx,
+                                                            )
+                                                        },
+                                                    ))
+                                                    .child(self.login.clone()),
+                                            ),
+                                        cx,
+                                    ))
                                 }),
                         )
                         .children(self.render_request_elicitations(cx))
@@ -318,7 +340,6 @@ impl AgentView {
             .children(self.render_file_hover(cx))
             .children(self.render_image_viewer())
             .children(self.render_phone_sheet(window, cx))
-            .children(self.render_login_dialog())
             .into_any_element()
     }
 

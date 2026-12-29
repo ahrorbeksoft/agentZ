@@ -2,11 +2,13 @@
 //! app marked "restarts last" and each server with its versions, the machines skipped with
 //! why, and what t3code can't say: nothing stops, unless a server restarts.
 
+use std::collections::HashSet;
+
 use gpui::{
     App, Context, DismissEvent, EventEmitter, FocusHandle, Focusable, KeyBinding, Subscription,
     Window,
 };
-use ui::prelude::*;
+use ui::{Tooltip, prelude::*};
 
 use super::Updates;
 use super::plan::{AppPlan, UpdatePlan};
@@ -15,11 +17,13 @@ use crate::dialog_layout::{
     DialogFrame, FooterRole, dialog_body, dialog_footer, dialog_line, dialog_surface, dialog_title,
     footer_button, footer_note,
 };
+use crate::machines::{MachineId, Machines};
 use crate::server_client::VERSION;
 
 const KEY_CONTEXT: &str = "UpdateDialog";
-const MACHINE_COLUMN: Pixels = px(130.);
 const VERSION_COLUMN: Pixels = px(130.);
+/// As wide as the longest note, "agent, updates first".
+const NOTE_COLUMN: Pixels = px(136.);
 
 pub(crate) fn init(cx: &mut App) {
     cx.bind_keys([
@@ -39,8 +43,10 @@ struct Row {
 pub(crate) struct UpdateDialog {
     focus_handle: FocusHandle,
     plan: UpdatePlan,
+    /// The machines it lists something of, those away for now too.
+    listed: HashSet<MachineId>,
     shows_skipped: bool,
-    _subscription: Subscription,
+    _subscriptions: [Subscription; 2],
 }
 
 impl EventEmitter<DismissEvent> for UpdateDialog {}
@@ -59,19 +65,36 @@ impl UpdateDialog {
         let updates = Updates::global(cx);
         updates.update(cx, |updates, cx| updates.check_web(cx));
         let plan = UpdatePlan::new(updates.read(cx), cx);
-        let subscription = cx.observe(&updates, |this, updates, cx| {
-            this.plan = UpdatePlan::new(updates.read(cx), cx);
-            cx.notify();
-        });
+        let subscriptions = [
+            cx.observe(&updates, |this, _, cx| this.follow_plan(cx)),
+            cx.observe(&Machines::global(cx), |this, _, cx| this.follow_plan(cx)),
+        ];
         Self {
             focus_handle,
+            listed: plan.machines().collect(),
             plan,
             shows_skipped: false,
-            _subscription: subscription,
+            _subscriptions: subscriptions,
         }
     }
 
-    fn confirm(&mut self, _: &menu::Confirm, window: &mut Window, cx: &mut Context<Self>) {
+    /// Lists what's left to update, and goes once that's nothing: updated elsewhere meanwhile.
+    /// A machine whose connection drops for a moment is waited for.
+    fn follow_plan(&mut self, cx: &mut Context<Self>) {
+        self.plan = UpdatePlan::new(Updates::global(cx).read(cx), cx);
+        self.listed.extend(self.plan.machines());
+        let machines = Machines::global(cx).read(cx);
+        self.listed.retain(|machine| {
+            !machines.is_online(*machine, cx)
+                || self.plan.machines().any(|listed| listed == *machine)
+        });
+        if !self.plan.can_update() && self.plan.web_reload.is_none() && self.listed.is_empty() {
+            cx.emit(DismissEvent);
+        }
+        cx.notify();
+    }
+
+    fn confirm(&mut self, _: &menu::Confirm, _: &mut Window, cx: &mut Context<Self>) {
         if self.plan.web_reload.is_some() {
             Updates::global(cx).read(cx).hard_reload_web();
             cx.emit(DismissEvent);
@@ -81,8 +104,7 @@ impl UpdateDialog {
             return;
         }
         let plan = self.plan.clone();
-        let handle = window.window_handle();
-        Updates::global(cx).update(cx, |updates, cx| updates.start_update(plan, handle, cx));
+        Updates::global(cx).update(cx, |updates, cx| updates.start_update(plan, cx));
         cx.emit(DismissEvent);
     }
 
@@ -218,17 +240,21 @@ impl Render for UpdateDialog {
             .border_b_1()
             .border_color(border)
             .child(
-                div().w(MACHINE_COLUMN).child(
+                div().flex_1().child(
                     Label::new("Machine")
                         .size(LabelSize::XSmall)
                         .color(Color::Muted),
                 ),
             )
             .child(
-                div().w(VERSION_COLUMN).child(
-                    Label::new("agentZ")
-                        .size(LabelSize::XSmall)
-                        .color(Color::Muted),
+                div().w(VERSION_COLUMN + NOTE_COLUMN).child(
+                    Label::new(if self.plan.agents.is_empty() {
+                        "agentZ"
+                    } else {
+                        "Version"
+                    })
+                    .size(LabelSize::XSmall)
+                    .color(Color::Muted),
                 ),
             );
         let rows =
@@ -239,15 +265,19 @@ impl Render for UpdateDialog {
                     .border_color(border)
                     .child(
                         div()
-                            .w(MACHINE_COLUMN)
+                            .id(SharedString::from(format!("update-row-{}", row.label)))
+                            .flex_1()
+                            .min_w_0()
+                            .pr_2()
+                            .tooltip(Tooltip::text(row.label.clone()))
                             .child(Label::new(row.label).size(LabelSize::Small).truncate()),
                     )
-                    .child(div().w(VERSION_COLUMN).child(render_versions(
+                    .child(div().w(VERSION_COLUMN).flex_none().child(render_versions(
                         row.from.as_deref(),
                         &row.to,
                         cx,
                     )))
-                    .child(h_flex().flex_1().justify_end().children(
+                    .child(h_flex().w(NOTE_COLUMN).flex_none().justify_end().children(
                         row.note.map(|note| {
                             Label::new(note).size(LabelSize::Small).color(Color::Muted)
                         }),

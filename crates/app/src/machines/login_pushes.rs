@@ -13,8 +13,8 @@ use agentz_protocol::accounts::AccountId;
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::{Request, Response};
 use anyhow::{Result, anyhow};
+use futures::channel::oneshot;
 use gpui::{Context, Entity, Task};
-use util::ResultExt as _;
 
 use super::{MachineId, Machines, network_exits};
 use crate::server_client::ServerClient;
@@ -104,11 +104,12 @@ impl Machines {
             }
         }
         for (key, revision, source, target) in due {
-            self.start_login_push(key, revision, source, target, cx);
+            drop(self.start_login_push(key, revision, source, target, cx));
         }
     }
 
-    /// Sync Now on a synced account, with its source connected: sends its login again.
+    /// Sync Now on a synced account, with its source connected: sends its login again. Tells
+    /// how that went once it's done; `None` when it can't be sent.
     pub fn push_login_now(
         &mut self,
         source_machine_id: &str,
@@ -116,17 +117,15 @@ impl Machines {
         account: AccountId,
         target: MachineId,
         cx: &mut Context<Self>,
-    ) -> bool {
+    ) -> Option<oneshot::Receiver<Result<(), String>>> {
         let source = self.clients.iter().find(|client| {
             let client = client.read(cx);
             client.is_online() && client.machine_id().as_deref() == Some(source_machine_id)
         });
         let (Some(source), Some(target_client)) = (source.cloned(), self.client(target, cx)) else {
-            return false;
+            return None;
         };
-        let Some(target_id) = target_client.read(cx).machine_id() else {
-            return false;
-        };
+        let target_id = target_client.read(cx).machine_id()?;
         let key = LoginPushKey {
             source: source_machine_id.to_string(),
             agent_id: agent_id.clone(),
@@ -134,8 +133,7 @@ impl Machines {
             target: target_id,
         };
         let revision = self.login_pushes.get(&key).map_or(0, |push| push.revision);
-        self.start_login_push(key, revision, source, target_client, cx);
-        true
+        Some(self.start_login_push(key, revision, source, target_client, cx))
     }
 
     fn start_login_push(
@@ -145,7 +143,8 @@ impl Machines {
         source: Entity<ServerClient>,
         target: Entity<ServerClient>,
         cx: &mut Context<Self>,
-    ) {
+    ) -> oneshot::Receiver<Result<(), String>> {
+        let (finished, done) = oneshot::channel();
         // Whether this push adds the account there.
         let adds = target
             .read(cx)
@@ -187,7 +186,12 @@ impl Machines {
                 Ok(())
             }
             .await;
-            pushed.log_err();
+            let pushed = pushed.map_err(|error| {
+                log::error!("syncing a login: {error:#}");
+                format!("{error:#}")
+            });
+            // Nobody waits for one the app sent by itself.
+            finished.send(pushed).ok();
         });
         self.login_pushes.insert(
             key,
@@ -196,5 +200,6 @@ impl Machines {
                 _task: task,
             },
         );
+        done
     }
 }

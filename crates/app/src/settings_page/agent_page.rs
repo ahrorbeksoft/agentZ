@@ -446,7 +446,7 @@ impl SettingsPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.agents_page = page;
+        self.leave_agents_page(page, cx);
         if let AgentsPage::Registry = self.agents_page {
             self.agent_search
                 .update(cx, |search, cx| search.set_text(String::new(), cx));
@@ -765,6 +765,7 @@ impl SettingsPage {
             detail: None,
             confirm_label: verb.into(),
             check: None,
+            opens_by_itself: false,
             cancel_label: "Cancel".into(),
             is_destructive: false,
             on_confirm: Rc::new(move |window, cx| {

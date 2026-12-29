@@ -923,7 +923,20 @@ fn the_details_card_has_the_threads_place_and_lineage(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(cx.debug_bounds("inspector-lineage-card").is_none());
 
-    // The branch's menu lists the branches; picking one switches to it.
+    // The branch's menu lists the branches and has the keys: Escape closes it, and the arrows
+    // go through them, where Enter switches.
+    click_on("inspector-branch", cx);
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("inspector-branch-menu").is_none());
+    click_on("inspector-branch", cx);
+    cx.simulate_keystrokes("down down enter");
+    cx.run_until_parked();
+    assert!(requests.borrow_mut().drain(..).any(|request| matches!(
+        request,
+        Request::SwitchBranch { branch, create: false, .. } if branch == "fix-login"
+    )));
+    // A click picks one too.
     click_on("inspector-branch", cx);
     click_on("inspector-branch-1", cx);
     assert!(requests.borrow().iter().any(|request| matches!(
@@ -971,6 +984,20 @@ fn the_details_card_has_the_threads_place_and_lineage(cx: &mut TestAppContext) {
     assert!(view.read_with(cx, |view, cx| {
         view.composer.read(cx).plain_text().is_empty()
     }));
+
+    // One no subchat could be made for comes back to the composer, with why above it.
+    client.update(cx, |client, _| client.answer_for_test(|_| None));
+    view.update(cx, |view, cx| {
+        view.composer.update(cx, |composer, cx| {
+            composer.set_text("/btw and why now?", cx)
+        });
+        view.send_message(cx);
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |view, cx| {
+        assert_eq!(view.composer.read(cx).plain_text(), "/btw and why now?");
+        assert!(view.attachment_error.is_some());
+    });
 
     // The header's button hides it, and the conversation takes the room.
     click_on("thread-header-details", cx);

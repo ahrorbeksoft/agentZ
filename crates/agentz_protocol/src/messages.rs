@@ -182,6 +182,7 @@ pub enum Response {
     TerminalMatches(TerminalMatches),
     Directories(DirectoryListing),
     Files(FileListing),
+    ExistingFiles(Vec<std::path::PathBuf>),
     FileStatuses(Vec<crate::prompts::FileStatus>),
     AgentIcons(Vec<AgentIcon>),
     MacPermissions(crate::mac_permissions::MacPermissions),

@@ -9,7 +9,7 @@ use serde_json::{Map, Value};
 use super::answer::{cut, is_link, listed, unwrapped, without_scheme};
 use super::row_parts::{ActionLabel, CallState, LabelPart};
 use super::titles::ProxiedMcpCall;
-use super::tool_words::{ToolPhrase, is_verb, words_of};
+use super::tool_words::{ToolPhrase, is_plural, is_verb, words_of};
 use super::{arguments_in, commands, json_in, raw_input, text_in};
 
 pub(super) struct McpCall {
@@ -378,7 +378,7 @@ fn outcome(
             "results".to_string()
         } else {
             key.map(|key| words_of(key).join(" "))
-                .filter(|key| key.ends_with('s'))
+                .filter(|key| is_plural(key))
                 .or_else(|| phrase.plural().map(str::to_string))
                 .unwrap_or_else(|| "items".to_string())
         };
@@ -418,7 +418,14 @@ pub(super) fn count_of(count: usize, many: &str) -> String {
         format!("{stem}y")
     } else if let Some(stem) = many
         .strip_suffix("es")
-        .filter(|stem| stem.ends_with("ch") || stem.ends_with("sh") || stem.ends_with('x'))
+        .filter(|stem| {
+            ["ch", "sh", "ss", "x"]
+                .iter()
+                .any(|end| stem.ends_with(end))
+                || stem.ends_with("status")
+                || stem.ends_with("alias")
+        })
+        .filter(|stem| !stem.ends_with("cach"))
     {
         stem.to_string()
     } else {
@@ -458,10 +465,10 @@ pub(super) fn failure(tool_call: &ToolCall) -> Option<String> {
         "requires authentication",
         "needs authentication",
         "invalid_token",
-        "401",
     ]
     .iter()
     .any(|word| lowered.contains(word))
+        || says_401(&lowered)
     {
         return Some("not signed in".to_string());
     }
@@ -471,6 +478,29 @@ pub(super) fn failure(tool_call: &ToolCall) -> Option<String> {
         .unwrap_or(line)
         .trim_end_matches('.');
     (line.chars().count() <= REASON).then(|| cut(line, REASON))
+}
+
+/// Whether a line gives 401 as its status, and not as part of an issue's or a port's number.
+fn says_401(line: &str) -> bool {
+    line.match_indices("401").any(|(at, found)| {
+        let joins = |character: char| character.is_alphanumeric() || matches!(character, '#' | '-');
+        let (before, after) = (&line[..at], &line[at + found.len()..]);
+        if before.ends_with(joins) || after.starts_with(joins) {
+            return false;
+        }
+        let before = before.trim_end_matches([' ', ':', '=']);
+        let word = before
+            .rsplit(char::is_whitespace)
+            .next()
+            .unwrap_or_default();
+        before.is_empty()
+            || before.ends_with('(')
+            || word == "http"
+            || word.starts_with("http/")
+            || ["status", "code", "error", "returned"]
+                .iter()
+                .any(|said| word.ends_with(said))
+    })
 }
 
 #[cfg(test)]
@@ -626,6 +656,32 @@ mod tests {
     }
 
     #[test]
+    fn one_of_a_list_is_spelled_as_one() {
+        for (many, one) in [
+            ("addresses", "1 address"),
+            ("processes", "1 process"),
+            ("branches", "1 branch"),
+            ("caches", "1 cache"),
+            ("aliases", "1 alias"),
+            ("statuses", "1 status"),
+            ("databases", "1 database"),
+            ("cases", "1 case"),
+            ("pull requests", "1 pull request"),
+            ("queries", "1 query"),
+        ] {
+            assert_eq!(count_of(1, many), one);
+        }
+        // "status" is one already.
+        let checks = call(
+            "ci: get_checks",
+            None,
+            json!({}),
+            r#"{"status": [{"a": 1}]}"#,
+        );
+        assert!(line(&checks).ends_with("1 check"), "{}", line(&checks));
+    }
+
+    #[test]
     fn a_failure_says_why_in_a_few_words() {
         let failed = |text: &str| ToolCall {
             status: acp::ToolCallStatus::Failed,
@@ -640,6 +696,22 @@ mod tests {
             line(&failed("```\nMCP error 401: Unauthorized\n```")),
             "List issues checkout sentry · not signed in"
         );
+        for (said, reason) in [
+            ("Request failed with status code 401", "not signed in"),
+            ("HTTP 401", "not signed in"),
+            ("Issue #1401 not found", "Issue #1401 not found"),
+            (
+                "https://a.dev/issues/401 not found",
+                "https://a.dev/issues/401 not found",
+            ),
+            ("No issue has the number 401", "No issue has the number 401"),
+            ("Request 8f401a2 failed", "Request 8f401a2 failed"),
+        ] {
+            assert_eq!(
+                line(&failed(said)),
+                format!("List issues checkout sentry · {reason}")
+            );
+        }
         assert_eq!(
             line(&failed(r#"{"error": {"message": "Project not found."}}"#)),
             "List issues checkout sentry · Project not found"

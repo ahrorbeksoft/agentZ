@@ -69,7 +69,8 @@ thread_local! {
         RefCell::new(BrowserData::new(PageArea::Local, PageArea::Session));
 }
 
-fn js_error(error: JsValue) -> anyhow::Error {
+/// What a browser's call failed with, for every module of the web app.
+pub(crate) fn js_error(error: JsValue) -> anyhow::Error {
     anyhow!(
         "{}",
         error.as_string().unwrap_or_else(|| format!("{error:?}"))

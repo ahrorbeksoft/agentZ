@@ -14,7 +14,7 @@ use gpui::{
 };
 use ui::{Tooltip, prelude::*};
 
-use super::{AgentsPage, Section, SettingsPage, mcp_servers, skills};
+use super::{AgentsPage, Section, SettingsPage};
 use crate::controls::search_field;
 
 /// One bit for each of the query's words.
@@ -387,8 +387,7 @@ impl SettingsPage {
         if !matches!(self.agents_page, AgentsPage::Installed) {
             self.show_agents_page(AgentsPage::Installed, window, cx);
         }
-        self.skills_page = skills::SkillsPage::List;
-        self.mcp_servers_page = mcp_servers::McpServersPage::List;
+        self.leave_forms(cx);
     }
 
     /// Zed's search field atop the sections list, with Clear while it holds a query.
@@ -429,7 +428,7 @@ impl SettingsPage {
             .items_center()
             .justify_center()
             .gap_1()
-            .child(Label::new("No Results"))
+            .child(Label::new("No results"))
             .child(
                 Label::new(format!("No settings match \"{}\"", self.search.query))
                     .size(LabelSize::Small)

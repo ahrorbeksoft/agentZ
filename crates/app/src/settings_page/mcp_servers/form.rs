@@ -8,6 +8,7 @@ use text_input::TextInput;
 use ui::{Tooltip, prelude::*};
 use util::ResultExt as _;
 
+use super::super::kept_forms::{KeptForms, field_texts};
 use super::super::rows::render_empty_row;
 use super::super::sharing::MachineScope;
 use super::super::skills::render_error;
@@ -36,8 +37,7 @@ impl Pairs {
 }
 
 impl McpServerForm {
-    /// Its fields in the order they show, which Tab goes through.
-    pub(in super::super) fn fields(&self) -> Vec<&Entity<TextInput>> {
+    fn fields(&self) -> Vec<&Entity<TextInput>> {
         let mut fields = vec![&self.name];
         let rows = if self.remote {
             fields.push(&self.url);
@@ -51,6 +51,11 @@ impl McpServerForm {
             fields.extend([&self.client_id, &self.client_secret]);
         }
         fields
+    }
+
+    /// Whether anything changed in it would be lost with it.
+    pub(in super::super) fn is_changed(&self, cx: &App) -> bool {
+        self.saving.is_none() && field_texts(self.fields(), cx) != self.opened_with
     }
 
     /// What the form says, as the server keeps it. Rows without a name are left out, as Zed's
@@ -106,6 +111,18 @@ impl SettingsPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let scope = self.lists_view(SharedSection::McpServers, cx);
+        let replacing = server.map(|server| server.name.clone());
+        self.mcp_server_error = None;
+        let kept = &mut cx.default_global::<KeptForms>().mcp_server;
+        if let Some(form) = kept.take_if(|form| {
+            form.remote == remote && form.replacing == replacing && form.scope == scope
+        }) {
+            window.focus(&form.name.focus_handle(cx), cx);
+            self.mcp_servers_page = McpServersPage::Form(form);
+            cx.notify();
+            return;
+        }
         let (command, args, env, url, headers, oauth) = match server.map(|server| &server.transport)
         {
             Some(McpTransport::Local { command, args, env }) => (
@@ -155,10 +172,10 @@ impl SettingsPage {
             input
         });
         window.focus(&name.focus_handle(cx), cx);
-        self.mcp_servers_page = McpServersPage::Form(McpServerForm {
-            scope: self.lists_view(SharedSection::McpServers, cx),
+        let mut form = McpServerForm {
+            scope,
             remote,
-            replacing: server.map(|server| server.name.clone()),
+            replacing,
             enabled: server.is_none_or(|server| server.enabled),
             kept_off: server
                 .map(|server| server.kept_off.clone())
@@ -175,17 +192,20 @@ impl SettingsPage {
             static_auth_confirmed: false,
             error: None,
             saving: None,
-        });
-        self.mcp_server_error = None;
+            opened_with: Vec::new(),
+        };
+        form.opened_with = field_texts(form.fields(), cx);
+        self.mcp_servers_page = McpServersPage::Form(form);
         cx.notify();
     }
 
-    pub(super) fn close_mcp_server_form(&mut self, cx: &mut Context<Self>) {
+    /// Cancel, which throws what was changed away.
+    fn cancel_mcp_server_form(&mut self, cx: &mut Context<Self>) {
         self.mcp_servers_page = McpServersPage::List;
         cx.notify();
     }
 
-    pub(super) fn save_mcp_server_form(&mut self, cx: &mut Context<Self>) {
+    pub(in super::super) fn save_mcp_server_form(&mut self, cx: &mut Context<Self>) {
         let client: Entity<ServerClient> = self.agents_client(cx);
         let (shared, server) = match &mut self.mcp_servers_page {
             McpServersPage::Form(form) if form.saving.is_none() => {
@@ -333,7 +353,7 @@ impl SettingsPage {
             self.render_mcp_pairs(
                 form,
                 Pairs::Env,
-                "Environment Variables",
+                "Environment variables",
                 // The machine's own variables fill `${NAME}` in the pairs (topic 14).
                 "Environment variables provided to the server process. ${NAME} uses the \
                  machine's own environment variable.",
@@ -354,7 +374,7 @@ impl SettingsPage {
                 div().debug_selector(|| "mcp-server-cancel".into()).child(
                     ActionButton::new("mcp-server-cancel", "Cancel")
                         .style(ActionStyle::Ghost)
-                        .on_click(cx.listener(|this, _, _, cx| this.close_mcp_server_form(cx))),
+                        .on_click(cx.listener(|this, _, _, cx| this.cancel_mcp_server_form(cx))),
                 ),
             )
             .child(

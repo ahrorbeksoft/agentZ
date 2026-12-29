@@ -1169,7 +1169,6 @@ impl Server {
         let Some(list) = tools.as_array_mut() else {
             return tools;
         };
-        let is_chat = caller.is_some_and(|caller| caller.is_chat());
         let thread = caller
             .and_then(|caller| caller.thread_id)
             .and_then(|thread_id| self.projects.thread(thread_id));
@@ -1177,10 +1176,7 @@ impl Server {
         let delegates = task.is_none_or(delegation::may_delegate);
         list.retain(|tool| {
             let name = tool["name"].as_str().unwrap_or_default();
-            let is_open_to_chats = CHAT_TOOLS.contains(&name)
-                || matches!(name, catalog::SEARCH_TOOL | catalog::CALL_TOOL);
-            (!is_chat || is_open_to_chats)
-                && (delegates || !matches!(name, "delegate_task" | "delegate_tasks"))
+            delegates || !matches!(name, "delegate_task" | "delegate_tasks")
         });
         if thread.is_some_and(|thread| thread.agent_id.as_deref() == Some("claude-acp")) {
             let changes_agentz =
