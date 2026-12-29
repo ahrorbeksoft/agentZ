@@ -216,7 +216,10 @@ async fn pump(
                     activity.touch();
                     match reader.decode::<ServerMessage>(&body) {
                         Ok(Some(message)) => {
-                            if incoming.unbounded_send(message.into()).is_err() {
+                            let Some(message) = crate::Incoming::from_server(message) else {
+                                continue;
+                            };
+                            if incoming.unbounded_send(message).is_err() {
                                 break;
                             }
                         }

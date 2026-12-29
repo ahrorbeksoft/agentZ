@@ -704,6 +704,9 @@ pub(super) async fn maintain_connection(
                     answer_waiting_then_close(connection, events, cx);
                     continue;
                 }
+                // The server said why it won't go on, which connecting again at once wouldn't
+                // change.
+                let refused = events.closing_reason().map(str::to_string);
                 let connected_for = connected_at.elapsed();
                 // Brief connections don't reset the backoff, so a server that keeps dropping
                 // isn't hammered.
@@ -716,11 +719,18 @@ pub(super) async fn maintain_connection(
                 let asked = this
                     .update(cx, |this, cx| this.dropped(&route, status, cx))
                     .unwrap_or(true);
-                let status = MachineStatus::Reconnecting(status.into());
+                let status = match refused.clone() {
+                    Some(reason) => MachineStatus::Attention {
+                        error: reason.into(),
+                        hint: None,
+                    },
+                    None => MachineStatus::Reconnecting(status.into()),
+                };
                 // A route that flapped is tried last for a while, so the next attempt goes to
                 // the next route; one that keeps flapping with nowhere else to go waits out
                 // the backoff.
                 let at_once = !asked
+                    && refused.is_none()
                     && this
                         .update(cx, |this, cx| {
                             this.note_flap(&route, connected_for, moved_up, cx).at_once
