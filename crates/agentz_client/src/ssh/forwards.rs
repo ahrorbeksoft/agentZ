@@ -119,7 +119,9 @@ impl Ssh {
     }
 
     /// Adds the forward to the shared connection (`ssh -O forward`), which keeps it until it's
-    /// cancelled or the connection ends. Asking for one it has already succeeds.
+    /// cancelled or the connection ends. Asking for one it has already succeeds. `-O` never
+    /// starts a connection, and a machine reached another way (this network, Tailscale, the
+    /// relay) has none ten minutes after the last command over SSH, so one is started first.
     pub async fn forward(&self, forward: &LocalForward) -> Result<()> {
         if self.control_path.is_none() {
             return self
@@ -127,15 +129,42 @@ impl Ssh {
                 .await
                 .with_context(|| format!("forwarding port {} from {}", forward.port, self.target));
         }
-        match self.control("forward", forward).await {
+        // One left from before the network changed would take the port here, and the browser's
+        // request would never arrive there.
+        let has_none = self.prepare_shared_connection().await?;
+        if has_none {
+            self.start_shared_connection().await?;
+        }
+        let mut result = self.control("forward", forward).await;
+        if let Err(error) = &result
+            && !has_none
+            && !is_port_in_use(error)
+        {
+            log::info!(
+                "starting the shared SSH connection to {} again to forward a port: {error:#}",
+                self.target
+            );
+            self.start_shared_connection().await?;
+            result = self.control("forward", forward).await;
+        }
+        match result {
             Ok(()) => Ok(()),
-            // The master couldn't listen on it here.
-            Err(error) if format!("{error}").contains("Port forwarding failed") => {
-                bail!("port {} is in use on this Mac", forward.port)
+            Err(error) if is_port_in_use(&error) => {
+                bail!("port {} is in use on this computer", forward.port)
             }
             Err(error) => Err(error)
                 .with_context(|| format!("forwarding port {} from {}", forward.port, self.target)),
         }
+    }
+
+    /// Runs a command that does nothing, which leaves a master behind it. Not through
+    /// `/bin/sh`: a Windows machine has none.
+    async fn start_shared_connection(&self) -> Result<()> {
+        let output = self.run_output("exit").await?;
+        if !output.status.success() {
+            bail!("{}", failure_message(&output.status, &output.stderr));
+        }
+        Ok(())
     }
 
     pub async fn cancel_forward(&self, forward: &LocalForward) -> Result<()> {
@@ -247,6 +276,11 @@ impl Ssh {
         }
         Ok(())
     }
+}
+
+/// Whether the master couldn't listen on the port here.
+fn is_port_in_use(error: &anyhow::Error) -> bool {
+    format!("{error}").contains("Port forwarding failed")
 }
 
 /// Whether the `ssh -N -L` with this pid listens on the forward's port here yet. On Windows,
