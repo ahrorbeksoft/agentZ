@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use super::checkout_workers::worktree_add;
 use super::losses::forget_paused_operations;
-use super::pastures::{copy_project, pasture_support, switch_copy};
+use super::pastures::{Switch, copy_project, pasture_support, switch_copy};
 use super::{folder_name, free_branch, has_branch, local_branches, origin_default, remove_folder};
 use crate::git::{NO_HOOKS, git};
 
@@ -204,7 +204,7 @@ pub(crate) async fn copy_for_pasture(repo: &Path, path: &Path) -> Result<()> {
 
 /// Puts a pasture's copy on `branch` at `head`.
 pub(crate) async fn put_on_branch(path: &Path, branch: &str, head: &str) -> Result<()> {
-    switch_copy(path, branch, head, true).await
+    switch_copy(path, Switch::Reset(branch), head).await
 }
 
 /// The rest of making a pasture, once its files are in place.

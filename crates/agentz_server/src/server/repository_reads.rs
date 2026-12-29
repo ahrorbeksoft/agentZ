@@ -79,12 +79,21 @@ impl Server {
     /// Reads the branches at once when a project, worktree, pasture or thread works in a folder
     /// that wasn't read yet.
     pub(super) fn refresh_new_git_heads(&mut self) {
+        // This runs after every burst of an agent's output, and a new folder comes only with a
+        // change to what's saved.
+        let revision = self.projects.saved_revision();
+        if self.git_head_folders_checked == Some(revision) {
+            return;
+        }
         let has_new_folder = self
             .projects
             .git_head_folders()
             .any(|folder| !self.git_head_folders.contains(folder));
         if has_new_folder {
+            // Asked again next time: another read may be running, which hasn't this folder.
             self.refresh_git_heads();
+        } else {
+            self.git_head_folders_checked = Some(revision);
         }
     }
 }

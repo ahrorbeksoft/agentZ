@@ -6,8 +6,8 @@ use std::time::SystemTime;
 use anyhow::{Context as _, Result};
 
 use crate::{
-    AccountId, ImportedSession, NEW_THREAD_TITLE, ProjectId, ProjectScope, ProjectStore, Task,
-    TerminalCommand, Thread, ThreadCreator, ThreadId, ThreadSection, order_key,
+    AccountId, ImportedSession, NEW_THREAD_TITLE, ProjectId, ProjectStore, Task, TerminalCommand,
+    Thread, ThreadCreator, ThreadId, ThreadSection, order_key,
 };
 
 impl ProjectStore {
@@ -223,22 +223,6 @@ impl ProjectStore {
         &self.threads
     }
 
-    /// Every thread of the visible projects, archived or not, most recent activity first.
-    /// Archived threads in the current scope, most recently archived first.
-    pub fn archived_threads(&self) -> Vec<&Thread> {
-        let mut threads: Vec<&Thread> = self
-            .threads
-            .iter()
-            .filter(|thread| thread.archived_at.is_some() && thread.task.is_none())
-            .filter(|thread| match self.scope {
-                ProjectScope::All => true,
-                ProjectScope::Project(id) => thread.project_id == id,
-            })
-            .collect();
-        threads.sort_by_key(|thread| std::cmp::Reverse((thread.archived_at, thread.id)));
-        threads
-    }
-
     pub fn archive_thread(&mut self, id: ThreadId) {
         if let Some(thread) = self.threads.iter_mut().find(|thread| thread.id == id)
             && thread.archived_at.is_none()
@@ -261,9 +245,9 @@ impl ProjectStore {
         }
     }
 
-    /// The agent threads in the thread list, neither pinned nor busy, whose last activity was
-    /// before `cutoff`: the ones auto-archive archives. The copy left of one that moved to
-    /// another machine isn't. A snooze counts as activity until it
+    /// The agent threads in the thread list, neither pinned, busy nor waiting for a limit to
+    /// reset, whose last activity was before `cutoff`: the ones auto-archive archives. The copy
+    /// left of one that moved to another machine isn't. A snooze counts as activity until it
     /// ends, as waking a thread does. A thread with no recorded activity or creation time is
     /// never stale.
     pub fn stale_threads(&self, cutoff: SystemTime) -> Vec<ThreadId> {
@@ -280,6 +264,8 @@ impl ProjectStore {
                     && !self.blocked_threads.contains(&thread.id)
                     && !self.awaiting_input_threads.contains(&thread.id)
                     && !self.waiting_threads.contains(&thread.id)
+                    // An archived thread doesn't go on once the limit resets.
+                    && thread.continues_at.is_none()
                     && thread
                         .last_activity_at
                         .or(thread.created_at)
@@ -295,11 +281,14 @@ impl ProjectStore {
             .collect()
     }
 
+    /// Brings the thread back to the list, where auto-archive leaves it as long as a new one:
+    /// its last activity can be from long before it was archived.
     pub fn unarchive_thread(&mut self, id: ThreadId) {
         if let Some(thread) = self.threads.iter_mut().find(|thread| thread.id == id)
             && thread.archived_at.is_some()
         {
             thread.archived_at = None;
+            thread.woke_at = Some(crate::clock::now());
             self.changed();
         }
     }
@@ -333,7 +322,9 @@ impl ProjectStore {
         }
         thread.pinned_at = pinned_at;
         thread.pin_order_key = pin_order_key;
-        thread.archived_at = None;
+        if thread.archived_at.take().is_some() {
+            thread.woke_at = Some(crate::clock::now());
+        }
         self.changed();
         self.wake_thread(id);
         Ok(())
@@ -468,20 +459,7 @@ impl ProjectStore {
         let count_before = self.threads.len();
         self.threads.retain(|thread| !ids.contains(&thread.id));
         if self.threads.len() != count_before {
-            for id in ids {
-                self.working_threads.remove(&id);
-                self.blocked_threads.remove(&id);
-                self.awaiting_input_threads.remove(&id);
-                self.secret_threads.remove(&id);
-                self.waiting_threads.remove(&id);
-                self.busy_since.remove(&id);
-                self.terminal_agents.remove(&id);
-                self.terminal_commands.remove(&id);
-                self.terminal_folders.remove(&id);
-                self.drawer_terminals
-                    .retain(|(thread_id, _), _| *thread_id != id);
-                self.local_servers.remove(&id);
-            }
+            self.forget_reports(ids);
             self.changed();
         }
     }

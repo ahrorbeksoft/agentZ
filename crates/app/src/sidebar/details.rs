@@ -4,13 +4,11 @@
 use std::path::Path;
 
 use agentz_protocol::agents::AgentId;
-use gpui::{AnyElement, App, Context, FontWeight, anchored, deferred};
+use gpui::{AnyElement, App, Context, FontWeight, Window, anchored, deferred};
 use projects::{Project, Thread, WorkspaceKind};
 use ui::prelude::*;
 
-use super::parts::{
-    folder_branch_label, lineage_label, subchat_count, subthread_counts, thread_agent_icon,
-};
+use super::parts::{lineage_label, subchat_count, subthread_states, thread_agent_icon};
 use super::{DETAILS_DELAY, Sidebar, ThreadCheckout};
 use crate::controls::AgentIcon;
 use crate::machines::{MachineId, Machines, ThreadKey, project_at};
@@ -18,12 +16,16 @@ use crate::project_info::{render_project_icon, workspace_icon};
 use crate::project_switcher::compact_path;
 use crate::settings_page::{AccountEntry, account_entry, render_entry_avatar};
 
+/// The widest a details card gets, 336 px, with its margins.
+const DETAILS_ROOM: Pixels = px(350.);
+
 impl Sidebar {
     /// Shows the hovered thread's details after a moment, like t3code's row tooltip.
     pub(super) fn thread_hovered(
         &mut self,
         thread_id: ThreadKey,
         hovered: bool,
+        window: &Window,
         cx: &mut Context<Self>,
     ) {
         if !hovered {
@@ -42,8 +44,13 @@ impl Sidebar {
             return;
         }
         self.hovered_thread = Some(thread_id);
-        // Cards pass under the pointer while one is dragged.
-        if self.details_thread == Some(thread_id) || self.thread_drag.is_some() {
+        // Cards pass under the pointer while one is dragged, and beside an open menu the
+        // details would be a second box.
+        if self.details_thread == Some(thread_id)
+            || self.thread_drag.is_some()
+            || self.has_open_menu()
+            || !self.has_room_for_details(window)
+        {
             return;
         }
         let delay = cx.spawn(async move |this, cx| {
@@ -56,6 +63,29 @@ impl Sidebar {
             .ok();
         });
         self.details_delay = Some((thread_id, delay));
+    }
+
+    /// Whether the details fit beside the sidebar. In a narrow window, where the sidebar lies
+    /// over the thread, they'd be pushed back over the row they're about and its neighbors.
+    fn has_room_for_details(&self, window: &Window) -> bool {
+        self.bounds
+            .get()
+            .is_none_or(|sidebar| window.viewport_size().width - sidebar.right() >= DETAILS_ROOM)
+    }
+
+    /// For the buttons on a row: the details would sit beside the button, so they give way to
+    /// it, and come back as the pointer is on the row again.
+    pub(super) fn hides_details_over(
+        thread_id: ThreadKey,
+        cx: &mut Context<Self>,
+    ) -> impl Fn(&bool, &mut Window, &mut App) + 'static {
+        cx.listener(move |this, hovered, window, cx| {
+            if *hovered {
+                this.hide_details(cx);
+            } else if this.hovered_thread == Some(thread_id) {
+                this.thread_hovered(thread_id, true, window, cx);
+            }
+        })
     }
 
     pub(super) fn hide_details(&mut self, cx: &mut Context<Self>) {
@@ -110,14 +140,22 @@ impl Sidebar {
         // path outside git, and its worktree or pasture only while it's still in there.
         let folder = store.and_then(|store| store.terminal_folder(thread.id));
         let (project, branch, path, checkout) = match (folder, store) {
-            (Some(folder), Some(store)) => (
-                project_at(store.projects(), &folder.path),
-                folder.branch.clone(),
-                (!folder.is_repository)
-                    .then(|| folder_branch_label(folder, None))
-                    .flatten(),
-                checkout.filter(|checkout| folder.path.starts_with(&checkout.folder)),
-            ),
+            (Some(folder), Some(store)) => {
+                let project = project_at(store.projects(), &folder.path);
+                // In no project, only the path says which repository it's in.
+                let path = (!folder.is_repository || project.is_none()).then(|| {
+                    folder
+                        .display_path
+                        .clone()
+                        .unwrap_or_else(|| compact_path(&folder.path))
+                });
+                (
+                    project,
+                    folder.branch.clone(),
+                    path,
+                    checkout.filter(|checkout| folder.path.starts_with(&checkout.folder)),
+                )
+            }
             _ => (
                 project,
                 checkout.as_ref().and_then(ThreadCheckout::branch),
@@ -129,24 +167,27 @@ impl Sidebar {
             title: thread.title.clone().into(),
             project: project.map(|project| (machine, project.clone())),
             machine: (
-                machines.machine_icon(machine, cx),
+                machines.machine_mark(machine, cx),
                 machines.label(machine, cx),
             ),
             branch: branch.map(SharedString::from),
             path: path.map(SharedString::from),
             workspace: checkout.and_then(|checkout| {
-                let workspace = checkout.workspace?;
-                Some((
-                    workspace.kind,
-                    describe_folder(workspace.kind, &checkout.folder),
-                ))
+                // Its own, or the project's own folder when that's a linked worktree.
+                let (kind, folder) = match checkout.workspace {
+                    Some(workspace) => (workspace.kind, checkout.folder),
+                    None => (WorkspaceKind::Worktree, checkout.head?.worktree?),
+                };
+                Some((kind, describe_folder(kind, &folder)))
             }),
             agent,
             account,
             subthreads: store.and_then(|store| {
-                let (count, running) = subthread_counts(store, thread.id);
-                lineage_label(count, running, subchat_count(store, thread.id))
-                    .map(SharedString::from)
+                lineage_label(
+                    &subthread_states(store, thread.id),
+                    subchat_count(store, thread.id),
+                )
+                .map(SharedString::from)
             }),
         }
     }
@@ -159,7 +200,7 @@ pub(crate) struct ThreadDetails {
     /// The machine's icon and name.
     pub(crate) machine: (IconName, SharedString),
     pub(crate) branch: Option<SharedString>,
-    /// Where a terminal is, outside git.
+    /// Where a terminal is, outside git or every project.
     pub(crate) path: Option<SharedString>,
     /// The worktree or pasture it works in, described.
     pub(crate) workspace: Option<(WorkspaceKind, SharedString)>,
@@ -167,7 +208,7 @@ pub(crate) struct ThreadDetails {
     pub(crate) agent: Option<(AgentIcon, SharedString)>,
     /// The account the thread runs on, while its agent has more than one.
     pub(crate) account: Option<AccountEntry>,
-    /// How many subthreads the thread has, and how many of them run.
+    /// How many subthreads the thread has, and what they're doing.
     pub(crate) subthreads: Option<SharedString>,
 }
 
@@ -205,7 +246,8 @@ pub(crate) fn details_card(title: SharedString, rows: Vec<AnyElement>, cx: &App)
                     Label::new(title)
                         .size(LabelSize::Small)
                         .weight(FontWeight::MEDIUM)
-                        .truncate(),
+                        // The one place in the sidebar with room for a long one.
+                        .line_clamp(3),
                 )
                 .child(v_flex().gap_1p5().pl_0p5().children(rows)),
         )
@@ -277,7 +319,7 @@ impl ThreadDetails {
 }
 
 /// "Pasture · ~/.cow/pastures/app-1a2b".
-pub(super) fn describe_folder(kind: WorkspaceKind, folder: &Path) -> SharedString {
+fn describe_folder(kind: WorkspaceKind, folder: &Path) -> SharedString {
     format!("{} · {}", kind.label(), compact_path(folder)).into()
 }
 

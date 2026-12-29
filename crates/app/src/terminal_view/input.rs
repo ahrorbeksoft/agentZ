@@ -3,7 +3,7 @@
 
 use agentz_protocol::terminal::{TerminalInput, TerminalModes, TerminalScroll};
 use agentz_protocol::terminal_keys::{self, Keystroke as TerminalKeystroke};
-use gpui::{Context, KeyDownEvent, Window};
+use gpui::{Context, KeyDownEvent, OperatingSystem, Window};
 
 use super::{
     Clear, Copy, Paste, ScrollLineDown, ScrollLineUp, ScrollPageDown, ScrollPageUp, ScrollToBottom,
@@ -60,7 +60,12 @@ impl TerminalView {
     /// them through [`Self::commit_text`].
     fn process_keystroke(&mut self, keystroke: &TerminalKeystroke, cx: &mut Context<Self>) -> bool {
         let modes = self.modes(cx);
-        match terminal_keys::to_esc_str(keystroke, modes, false) {
+        // Option types characters on a Mac's and an iPad's keyboard, in their browsers too.
+        let alt_as_meta = !matches!(
+            cx.platform_info().os,
+            OperatingSystem::Mac | OperatingSystem::Ios
+        );
+        match terminal_keys::to_esc_str(keystroke, modes, alt_as_meta) {
             Some(esc) => {
                 self.write(esc.into_owned().into_bytes(), cx);
                 true

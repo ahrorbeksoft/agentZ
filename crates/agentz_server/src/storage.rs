@@ -8,10 +8,15 @@ use agentz_protocol::agents::AgentId;
 use agentz_protocol::storage::{
     AgentStorage, CheckoutStorage, NodeStorage, Storage, ThreadStorage,
 };
+use futures::{StreamExt as _, future, stream};
 use projects::{ProjectId, ThreadId, Workspace, WorkspaceKind};
 use util::ResultExt as _;
 
 use crate::workspaces::{self, Loss};
+
+/// Checkouts looked at together: each takes several git commands and a walk through all its
+/// files, and more would only wait for the same disk, which the agents use too.
+const READS_AT_ONCE: usize = 4;
 
 /// What to measure, from the server's state.
 pub(crate) struct StoragePlan {
@@ -56,45 +61,52 @@ pub(crate) async fn measure(plan: StoragePlan) -> Storage {
         .collect();
     let left = blocking(move || left_checkouts(&data_dir, &known)).await;
 
-    let mut checkouts = Vec::new();
-    for checkout in project_checkouts {
-        let path = checkout.workspace.path;
-        // A folder deleted outside agentZ takes no room.
-        if !tokio::fs::try_exists(&path).await.unwrap_or(false) {
-            continue;
-        }
-        let repository = folder_name(&checkout.project_folder);
-        let mut storage = CheckoutStorage {
-            path,
-            kind: checkout.workspace.kind,
-            project_id: Some(checkout.project_id),
-            repository,
-            branch: checkout.workspace.branch,
-            bytes: 0,
-            changed_files: 0,
-            own_work: None,
-            thread_deleted: false,
-            build_bytes: 0,
-        };
-        read_checkout(&mut storage, Some(&checkout.project_folder)).await;
-        checkouts.push(storage);
-    }
-    for (path, kind, repository) in left {
-        let mut storage = CheckoutStorage {
-            path,
-            kind,
-            project_id: None,
-            repository,
-            branch: None,
-            bytes: 0,
-            changed_files: 0,
-            own_work: None,
-            thread_deleted: false,
-            build_bytes: 0,
-        };
-        read_checkout(&mut storage, None).await;
-        checkouts.push(storage);
-    }
+    let checkouts = project_checkouts
+        .into_iter()
+        .map(|checkout| {
+            let storage = CheckoutStorage {
+                path: checkout.workspace.path,
+                kind: checkout.workspace.kind,
+                project_id: Some(checkout.project_id),
+                repository: folder_name(&checkout.project_folder),
+                branch: checkout.workspace.branch,
+                bytes: 0,
+                changed_files: 0,
+                own_work: None,
+                thread_deleted: false,
+                build_bytes: 0,
+            };
+            (storage, Some(checkout.project_folder))
+        })
+        .chain(left.into_iter().map(|(path, kind, repository)| {
+            let storage = CheckoutStorage {
+                path,
+                kind,
+                project_id: None,
+                repository,
+                branch: None,
+                bytes: 0,
+                changed_files: 0,
+                own_work: None,
+                thread_deleted: false,
+                build_bytes: 0,
+            };
+            (storage, None)
+        }));
+    // Several at a time, in the order they're listed in.
+    let checkouts: Vec<CheckoutStorage> = stream::iter(checkouts)
+        .map(|(mut storage, project_folder)| async move {
+            // A folder deleted outside agentZ takes no room.
+            if !tokio::fs::try_exists(&storage.path).await.unwrap_or(false) {
+                return None;
+            }
+            read_checkout(&mut storage, project_folder.as_deref()).await;
+            Some(storage)
+        })
+        .buffered(READS_AT_ONCE)
+        .filter_map(future::ready)
+        .collect()
+        .await;
 
     // Downloaded once per version, so a version measured before keeps its size.
     let node_sizes: Option<NodeStorage> =
@@ -120,6 +132,27 @@ pub(crate) async fn measure(plan: StoragePlan) -> Storage {
         ),
         None => Default::default(),
     };
+    let checkouts: Vec<CheckoutStorage> = stream::iter(checkouts)
+        .map(|mut checkout| {
+            let sizes = checkout_sizes.get(&checkout.path).copied();
+            async move {
+                let (path, kind) = (checkout.path.clone(), checkout.kind);
+                (checkout.bytes, checkout.build_bytes) = match sizes {
+                    Some(sizes) => sizes,
+                    None => {
+                        blocking(move || match kind {
+                            WorkspaceKind::Pasture => pasture_usage(&path),
+                            WorkspaceKind::Worktree => (disk_usage(&path), 0),
+                        })
+                        .await
+                    }
+                };
+                checkout
+            }
+        })
+        .buffered(READS_AT_ONCE)
+        .collect()
+        .await;
     blocking(move || {
         let threads = threads
             .into_iter()
@@ -129,13 +162,6 @@ pub(crate) async fn measure(plan: StoragePlan) -> Storage {
             })
             .filter(|thread| thread.bytes > 0)
             .collect();
-        for checkout in &mut checkouts {
-            (checkout.bytes, checkout.build_bytes) = match checkout_sizes.get(&checkout.path) {
-                Some(sizes) => *sizes,
-                None if checkout.kind == WorkspaceKind::Pasture => pasture_usage(&checkout.path),
-                None => (disk_usage(&checkout.path), 0),
-            };
-        }
         let agents = agents
             .into_iter()
             .map(|(agent_id, folders)| {

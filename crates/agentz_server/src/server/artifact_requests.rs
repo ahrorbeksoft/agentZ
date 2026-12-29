@@ -417,7 +417,7 @@ impl Server {
                 .ok();
             return;
         };
-        let relay_id = self.relays.start_artifact_relay(answer);
+        let relay_id = self.relays.start_artifact_relay(client, answer);
         self.send(
             client,
             ServerMessage::Event(Event::RelayArtifact {

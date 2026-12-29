@@ -120,6 +120,7 @@ pub(super) fn new_sidebar(
     let store = cx.update(|cx| {
         crate::init_for_test(cx);
         let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
+        client.update(cx, |client, cx| client.set_online_for_test(cx));
         let store = client.read(cx).projects().clone();
         crate::machines::init_for_test(vec![client], cx);
         crate::sidebar::init(cx);
@@ -186,7 +187,7 @@ fn the_search_and_a_rename_follow_the_cursor(cx: &mut TestAppContext) {
             machine: MachineId::Local,
             thread: ThreadId(1),
         };
-        sidebar.start_renaming(key, "Thread 1".into(), window, cx)
+        sidebar.start_renaming(key, window, cx)
     });
     cx.run_until_parked();
     let one_line = cx
@@ -1085,12 +1086,11 @@ fn a_parents_card_counts_its_running_subagents(cx: &mut TestAppContext) {
     );
     let badge = bounds(cx, "subagents-badge-1");
     assert!(bounds(cx, "thread-card-1").contains(&badge.center()));
-    let count = cx.update(|_, cx| super::parts::subthread_counts(store.read(cx), ThreadId(1)));
-    assert_eq!(count, (3, 2));
-    assert_eq!(
-        super::parts::working_subagents_label(2),
-        "2 subagents working"
-    );
+    let tooltip = cx.update(|_, cx| {
+        let states = super::parts::subthread_states(store.read(cx), ThreadId(1));
+        super::parts::subthreads_tooltip(&states)
+    });
+    assert_eq!(tooltip.as_deref(), Some("3 subthreads: 2 working"));
 
     show(
         &store,

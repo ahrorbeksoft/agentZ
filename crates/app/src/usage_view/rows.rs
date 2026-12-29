@@ -11,7 +11,7 @@ use std::time::SystemTime;
 use agentz_protocol::accounts::LimitWindow;
 use agentz_protocol::agents::AgentId;
 use gpui::{AnyElement, App, Context, FontWeight, relative};
-use ui::prelude::*;
+use ui::{prelude::*, utils::capitalize};
 
 use super::UsageView;
 use super::accounts::{UsageAccount, UsageAgent};
@@ -26,9 +26,11 @@ use crate::settings_page::{
     render_row_title, render_section_title,
 };
 use crate::theme_colors::soft_card_shadow;
-use crate::times::format_span;
+use crate::usage_limits::meter::MIN_FILL;
 use crate::usage_limits::model_limits::{UsageTone, tone_of, usage_tone};
-use crate::usage_limits::{Pace, format_resets_in, is_resetting, pace, windows_with_pool_labels};
+use crate::usage_limits::{
+    format_resets_in, is_resetting, pace, pace_note, windows_with_pool_labels,
+};
 
 /// Figures that may still change: a read under way, or one from a machine that can't be
 /// reached (topic 17 A of `design/usage-stats`).
@@ -40,19 +42,22 @@ const AVATAR_SIZE: Pixels = px(24.);
 pub(super) const CARD_INSET: Pixels = px(16.);
 const METER_GAP: Pixels = px(8.);
 const METER_HEIGHT: Pixels = px(6.);
+/// A window card's narrowest, with its name and "38% left" whole, before the next goes to a line
+/// of its own.
+const WINDOW_MIN_WIDTH: Pixels = px(148.);
 
 /// The agent's icon as the other sheets draw it.
 pub(super) fn agent_logo(agent: &AgentId, cx: &App) -> Icon {
     agent_logo_or(agent, IconName::Sparkle, Color::Muted, cx)
 }
 
-/// Each of the account's machines, its icon and name.
+/// Each of the account's machines, its icon and name, which is cut short where they don't fit.
 pub(super) fn machine_tags(machines: impl Iterator<Item = MachineId>, cx: &App) -> Vec<AnyElement> {
     let all = Machines::global(cx).read(cx);
     machines
         .map(|machine| {
             h_flex()
-                .flex_none()
+                .min_w_0()
                 .gap_1()
                 .child(
                     Icon::new(all.machine_icon(machine, cx))
@@ -60,9 +65,12 @@ pub(super) fn machine_tags(machines: impl Iterator<Item = MachineId>, cx: &App) 
                         .color(Color::Muted),
                 )
                 .child(
-                    Label::new(all.label(machine, cx))
-                        .size(LabelSize::Small)
-                        .color(Color::Muted),
+                    div().min_w_0().child(
+                        Label::new(all.label(machine, cx))
+                            .size(LabelSize::Small)
+                            .color(Color::Muted)
+                            .truncate(),
+                    ),
                 )
                 .into_any_element()
         })
@@ -189,6 +197,8 @@ impl UsageView {
         let key = format!("usage-{}", account.key);
         let entry = &account.entry;
         let detail = account_detail(account);
+        // A plan alone is a word, and says more than the end of a machine's name.
+        let is_plan_alone = entry.plan.as_ref() == Some(&detail);
         let is_dimmed =
             self.is_reading_account(&agent.id, account) || self.is_unreachable_account(account, cx);
         let status_windows = windows_with_pool_labels(&account.newest_copy().read.status);
@@ -211,6 +221,8 @@ impl UsageView {
             .px(CARD_INSET)
             .py_3()
             .gap_4()
+            // The windows go under the name where not even one fits beside it.
+            .flex_wrap()
             .items_center()
             .border_t_1()
             .border_color(colors.border)
@@ -250,14 +262,24 @@ impl UsageView {
                                     .min_w_0()
                                     .gap_2()
                                     .when(!detail.is_empty(), |row| {
-                                        row.child(div().min_w_0().child(
-                                            crate::privacy::blur_emails_in_text(
-                                                &format!("usage-detail-{key}"),
-                                                detail,
-                                                |part| render_row_description(part).truncate(),
-                                                cx,
-                                            ),
-                                        ))
+                                        let detail_selector = format!("{key}-detail");
+                                        row.child(
+                                            div()
+                                                .debug_selector(move || detail_selector)
+                                                .map(|detail| {
+                                                    if is_plan_alone {
+                                                        detail.flex_none()
+                                                    } else {
+                                                        detail.min_w_0()
+                                                    }
+                                                })
+                                                .child(crate::privacy::blur_emails_in_text(
+                                                    &format!("usage-detail-{key}"),
+                                                    detail,
+                                                    |part| render_row_description(part).truncate(),
+                                                    cx,
+                                                )),
+                                        )
                                     })
                                     .children(machine_tags(account.machines(), cx)),
                             ),
@@ -270,7 +292,7 @@ impl UsageView {
                         move || format!("{key}-windows")
                     })
                     .flex_1()
-                    .min_w_0()
+                    .min_w(WINDOW_MIN_WIDTH + METER_GAP)
                     .mr(-METER_GAP)
                     .flex()
                     .flex_row()
@@ -282,6 +304,7 @@ impl UsageView {
                         div()
                             .flex()
                             .w(relative(1. / columns))
+                            .min_w(WINDOW_MIN_WIDTH + METER_GAP)
                             .pr(METER_GAP)
                             .child(render_window_card(&key, index, window, now, cx))
                     })),
@@ -323,19 +346,10 @@ fn render_window_card(
     let resetting = is_resetting(window, now);
     let left = if resetting { 0 } else { window.left_percent() };
     let tone = usage_tone(window, now);
-    let current_pace = pace(window, now);
-    let runs_out = match current_pace {
-        Some(Pace::RunsOut { runs_out_in, .. }) if !resetting && left > 0 => {
-            Some(match runs_out_in {
-                Some(runs_out_in) => format!("Runs out in {}", format_span(runs_out_in)),
-                None => "Runs out at reset".to_string(),
-            })
-        }
-        Some(Pace::Close { spare, .. }) if !resetting && left > 0 => {
-            Some(format!("~{spare}% spare"))
-        }
-        _ => None,
-    };
+    let runs_out = pace(window, now)
+        .filter(|_| !resetting && left > 0)
+        .and_then(pace_note)
+        .map(|note| capitalize(&note));
     let has_runs_out = runs_out.is_some();
     // The pace is said in its tier's color once it's off course, as the panel's bar is.
     let pace_emphasized = has_runs_out && tone != UsageTone::Healthy;
@@ -377,7 +391,10 @@ fn render_window_card(
     } else {
         "On pace".to_string()
     };
-    let reset_label = format_resets_in(window, now).unwrap_or_default();
+    // Past the reset the card says "Resetting" already.
+    let reset_label = format_resets_in(window, now)
+        .filter(|_| !resetting)
+        .unwrap_or_default();
     let selector = format!("{key}-window-{index}");
     let label_selector = format!("{key}-window-{index}-label");
     let left_selector = format!("{key}-window-{index}-left");
@@ -433,6 +450,7 @@ fn render_window_card(
                     track.child(
                         div()
                             .h_full()
+                            .min_w(MIN_FILL)
                             .w(relative(f32::from(left) / 100.))
                             .rounded_full()
                             .bg(tone.hsla(cx)),

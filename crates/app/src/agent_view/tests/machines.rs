@@ -14,7 +14,6 @@ fn the_machine_picker_lists_each_copy(cx: &mut TestAppContext) {
         remote_name: "origin".into(),
         remote_url: "https://github.com/ahrorbeksoft/fluency.uz.git".into(),
         display_name: Some("ahrorbeksoft/fluency.uz".into()),
-        owner: Some("ahrorbeksoft".into()),
         name: Some("fluency.uz".into()),
     };
     let copy = |path: &str, branch: &str, behind: u32| {

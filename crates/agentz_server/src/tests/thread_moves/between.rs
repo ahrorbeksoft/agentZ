@@ -457,6 +457,7 @@ async fn a_thread_goes_on_on_another_machine() {
         .ok(Request::UndoRevert {
             thread_id: moved,
             scope: DiffScope::All,
+            discard_changes: false,
         })
         .await;
     assert!(folder.join("src/c.rs").exists());
@@ -515,6 +516,7 @@ async fn what_was_reverted_can_be_put_back_after_a_move() {
         .ok(Request::UndoRevert {
             thread_id: moved,
             scope: DiffScope::All,
+            discard_changes: false,
         })
         .await;
     assert!(folder.join("b.txt").exists());

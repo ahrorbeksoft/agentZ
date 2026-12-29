@@ -186,21 +186,24 @@ impl SetupCardView {
         matches!(self.card.kind, SetupKind::Confirm { .. })
     }
 
+    /// Whether Always Allow is among its answers.
+    pub(crate) fn can_always_allow(&self) -> bool {
+        matches!(
+            self.card.kind,
+            SetupKind::Confirm {
+                can_always_allow: true,
+                ..
+            }
+        )
+    }
+
     /// Sends the user's answer; a pairing's Allow comes back with its code.
     pub(crate) fn answer(&mut self, answer: SetupAnswer, cx: &mut Context<Self>) {
         if self.answering {
             return;
         }
         // Zed's Allow Always key on a card that can't be always allowed.
-        if answer == SetupAnswer::AlwaysAllow
-            && !matches!(
-                self.card.kind,
-                SetupKind::Confirm {
-                    can_always_allow: true,
-                    ..
-                }
-            )
-        {
+        if answer == SetupAnswer::AlwaysAllow && !self.can_always_allow() {
             return;
         }
         let Some(response) = self

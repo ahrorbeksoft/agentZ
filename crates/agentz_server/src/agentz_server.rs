@@ -22,6 +22,7 @@ mod editors;
 mod exit_route;
 mod favicons;
 mod folder_git;
+mod folder_links;
 mod git;
 mod git_actions;
 #[cfg(unix)]

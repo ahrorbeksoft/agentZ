@@ -9,13 +9,12 @@ use std::rc::Rc;
 
 use gpui::{AnyElement, App, FontWeight, KeyBinding, Window, actions};
 use serde::{Deserialize, Serialize};
-use ui::{
-    ContextMenu, DropdownMenu, DropdownStyle, ToggleButtonGroup, ToggleButtonGroupStyle,
-    ToggleButtonSimple, Tooltip, prelude::*,
-};
+use ui::{ContextMenu, DropdownMenu, DropdownStyle, ToggleButtonSimple, Tooltip, prelude::*};
 
 use crate::app_settings::AppSettingsStore;
+use crate::controls::choice_switch;
 use crate::machines::{MachineId, Machines};
+use crate::responsive::is_phone;
 use crate::server_client::MachineStatus;
 use crate::settings_page::{
     SETTINGS_CORNER_RADIUS, render_crumb_separator, render_first_crumb, render_header_bar,
@@ -145,7 +144,7 @@ pub(crate) fn machine_items(
             MenuItem {
                 item: machine,
                 name: client.read(cx).label().clone(),
-                icon: Some(Icon::new(machines.machine_icon(machine, cx)).color(Color::Muted)),
+                icon: Some(Icon::new(machines.machine_mark(machine, cx)).color(Color::Muted)),
                 state: state(machine, cx),
             }
         })
@@ -291,19 +290,14 @@ pub(crate) fn render_usage_stats_tabs(
 ) -> AnyElement {
     div()
         .debug_selector(|| "usage-sheet-tabs".into())
-        .child(
-            ToggleButtonGroup::single_row(
-                "usage-sheet-tabs",
-                [
-                    ToggleButtonSimple::new("Limits", on_limits),
-                    ToggleButtonSimple::new("Activity & Cost", on_stats),
-                ],
-            )
-            .style(ToggleButtonGroupStyle::Outlined)
-            .label_size(LabelSize::Small)
-            .auto_width()
-            .selected_index(usize::from(is_stats)),
-        )
+        .child(choice_switch(
+            "usage-sheet-tabs",
+            [
+                ToggleButtonSimple::new("Limits", on_limits),
+                ToggleButtonSimple::new("Activity & Cost", on_stats),
+            ],
+            usize::from(is_stats),
+        ))
         .into_any_element()
 }
 
@@ -339,13 +333,19 @@ pub(crate) fn render_sheet_header(
                 .on_click(on_close),
         )
         .into_any_element();
-    render_header_bar(
-        "usage",
+    // A phone has no room for the sheet's name beside the switch, whose tabs say it.
+    let breadcrumb = if is_phone(window) {
+        vec![machines]
+    } else {
         vec![
             render_first_crumb("Usage"),
             render_crumb_separator(),
             machines,
-        ],
+        ]
+    };
+    render_header_bar(
+        "usage",
+        breadcrumb,
         vec![render_usage_stats_tabs(is_stats, on_limits, on_stats)],
         close,
         cx,

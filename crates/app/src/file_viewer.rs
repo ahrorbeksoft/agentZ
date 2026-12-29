@@ -14,9 +14,9 @@
 //! the pictures and videos.
 
 mod colors;
-mod find;
+pub(crate) mod find;
 mod lines;
-mod media;
+pub(crate) mod media;
 #[cfg(test)]
 mod page_tests;
 mod render;
@@ -61,7 +61,7 @@ const COLORS_WAIT: Duration = Duration::from_millis(150);
 /// The same for a file read again, which shows as it was meanwhile.
 const COLORS_WAIT_AGAIN: Duration = Duration::from_secs(1);
 
-const KEY_CONTEXT: &str = "FileViewer";
+pub(crate) const KEY_CONTEXT: &str = "FileViewer";
 
 gpui::actions!(
     file_viewer,

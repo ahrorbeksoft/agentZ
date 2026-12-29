@@ -227,7 +227,7 @@ impl DiffPanel {
 
     /// The reverted checkpoint belongs to the thread rather than one scope, so every turns
     /// scope's Revert button is the undo one while the server keeps it.
-    fn shows_undo_revert(&self, diff: &ThreadDiff) -> bool {
+    pub(super) fn shows_undo_revert(&self, diff: &ThreadDiff) -> bool {
         diff.undo_revert && !self.undo_revert_dropped && self.scope.is_turns()
     }
 

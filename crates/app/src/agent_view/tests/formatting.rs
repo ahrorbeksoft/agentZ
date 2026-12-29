@@ -61,7 +61,10 @@ fn the_shimmer_holds_still_with_reduced_motion(cx: &mut TestAppContext) {
     cx.update(crate::init_for_test);
     cx.update(|cx| {
         crate::app_settings::AppSettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(|settings| settings.reduce_motion = true, cx)
+            store.update(
+                |settings| settings.reduce_motion = crate::app_settings::ReduceMotion::On,
+                cx,
+            )
         })
     });
     assert!(cx.update(|cx| cx.reduce_motion()));

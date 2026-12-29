@@ -6,7 +6,7 @@ use util::ResultExt as _;
 
 use crate::machines::{MachineId, Machines, ProjectKey};
 use crate::project_info::render_project_icon;
-use crate::{NewChat, OpenFolder};
+use crate::{AddProject, NewChat};
 
 use super::composer::ComposerStyle;
 use super::{AgentView, with_scrollbar};
@@ -289,7 +289,7 @@ impl AgentView {
                         ContextMenuEntry::new("Add Project…")
                             .icon(IconName::FolderOpen)
                             .icon_color(Color::Muted)
-                            .handler(|window, cx| window.dispatch_action(Box::new(OpenFolder), cx)),
+                            .handler(|window, cx| window.dispatch_action(Box::new(AddProject), cx)),
                     )
                 }))
             })

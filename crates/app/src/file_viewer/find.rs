@@ -12,7 +12,7 @@ use text_input::{TextInput, TextInputEvent};
 use super::text::FileText;
 use super::{FileViewer, Find, GoToLine, LineSelection};
 
-pub(super) const FIND_KEY_CONTEXT: &str = "FileViewerFind";
+pub(crate) const FIND_KEY_CONTEXT: &str = "FileViewerFind";
 
 gpui::actions!(
     file_viewer,

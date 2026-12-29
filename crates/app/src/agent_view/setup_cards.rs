@@ -6,10 +6,10 @@
 use std::ops::Range;
 
 use agentz_protocol::thread::SetupAnswer;
-use gpui::{AnyElement, App, Context};
+use gpui::{AnyElement, App, Context, Entity};
 use ui::prelude::*;
 
-use crate::setup_card::{render_setup_outcome, sync_setup_cards};
+use crate::setup_card::{SetupCardView, render_setup_outcome, sync_setup_cards};
 
 use super::AgentView;
 
@@ -66,20 +66,22 @@ impl AgentView {
         answer: SetupAnswer,
         cx: &mut Context<Self>,
     ) -> bool {
-        let subthreads = self
-            .asking_subthreads
-            .values()
-            .flat_map(|asking| asking.setup_cards());
-        let Some(card) = self
-            .setup_cards
-            .iter()
-            .chain(subthreads)
-            .find(|card| card.read(cx).takes_keys())
-            .cloned()
-        else {
+        let Some(card) = self.first_setup_card(cx).cloned() else {
             return false;
         };
         card.update(cx, |card, cx| card.answer(answer, cx));
         true
+    }
+
+    /// The card those keys answer: this thread's first, or else a subthread's.
+    pub(super) fn first_setup_card(&self, cx: &App) -> Option<&Entity<SetupCardView>> {
+        let subthreads = self
+            .asking_subthreads
+            .values()
+            .flat_map(|asking| asking.setup_cards());
+        self.setup_cards
+            .iter()
+            .chain(subthreads)
+            .find(|card| card.read(cx).takes_keys())
     }
 }

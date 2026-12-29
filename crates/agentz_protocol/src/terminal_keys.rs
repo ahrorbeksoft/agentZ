@@ -75,13 +75,16 @@ impl Keystroke {
     }
 }
 
-/// The bytes a key sends: its escape sequence, or else the text it types.
-pub fn key_bytes(keystroke: &Keystroke, mode: Modes, option_as_meta: bool) -> Option<Vec<u8>> {
-    if let Some(esc) = to_esc_str(keystroke, mode, option_as_meta) {
+/// The bytes a key sends: its escape sequence, or else the text it types. `alt_as_meta` says
+/// whether Alt makes an escape sequence of a character, as it does except where Option types
+/// characters, on a Mac's or an iPad's keyboard: the host's, which a browser's build doesn't
+/// know from its target.
+pub fn key_bytes(keystroke: &Keystroke, mode: Modes, alt_as_meta: bool) -> Option<Vec<u8>> {
+    if let Some(esc) = to_esc_str(keystroke, mode, alt_as_meta) {
         return Some(esc.into_owned().into_bytes());
     }
     let modifiers = keystroke.modifiers;
-    if modifiers.control || modifiers.platform || (modifiers.alt && !cfg!(target_os = "macos")) {
+    if modifiers.control || modifiers.platform || (modifiers.alt && alt_as_meta) {
         return None;
     }
     let text = match (&keystroke.key_char, keystroke.key.as_str()) {
@@ -141,7 +144,7 @@ impl TerminalModifiers {
 pub fn to_esc_str(
     keystroke: &Keystroke,
     mode: Modes,
-    option_as_meta: bool,
+    alt_as_meta: bool,
 ) -> Option<Cow<'static, str>> {
     let modifiers = TerminalModifiers::new(keystroke);
 
@@ -305,7 +308,7 @@ pub fn to_esc_str(
     }
 
     // Handling alt keys. These work for single ASCII characters.
-    if (!cfg!(target_os = "macos") || option_as_meta)
+    if alt_as_meta
         && keystroke.modifiers.alt
         && keystroke.key.is_ascii()
         && keystroke.key.len() == 1
@@ -491,6 +494,26 @@ mod test {
                 )
                 .unwrap(),
                 format!("\x1b{}", key)
+            );
+        }
+    }
+
+    /// A German Mac types `@` with Option-L, and any types `∫` with Option-B.
+    #[test]
+    fn option_types_characters_where_alt_is_not_meta() {
+        for (key, typed) in [("l", "@"), ("@", "@"), ("b", "∫")] {
+            let keystroke = Keystroke {
+                key_char: Some(typed.to_string()),
+                ..Keystroke::parse(&format!("alt-{key}")).unwrap()
+            };
+            assert_eq!(to_esc_str(&keystroke, Modes::NONE, false), None);
+            assert_eq!(
+                key_bytes(&keystroke, Modes::NONE, false),
+                Some(typed.as_bytes().to_vec())
+            );
+            assert_eq!(
+                key_bytes(&keystroke, Modes::NONE, true),
+                Some(format!("\x1b{key}").into_bytes())
             );
         }
     }

@@ -16,7 +16,6 @@ use ui::{ListItem, ListSeparator, ListSubHeader, prelude::*};
 use super::{drop_line, id_index};
 use crate::agent_view::thread_panel::blocks::{self, PanelBlock, Part, Place};
 use crate::app_settings::AppSettingsStore;
-use crate::theme_colors::action_colors;
 
 /// The menu's key context, where Escape closes it. "menu" too, as Zed's menus have it, so the
 /// shell leaves Escape to it.
@@ -195,7 +194,7 @@ impl BlocksMenu {
                 .border_1()
                 .border_dashed()
                 .border_color(if is_over {
-                    action_colors(cx).background
+                    colors.border_focused
                 } else {
                     colors.border
                 })

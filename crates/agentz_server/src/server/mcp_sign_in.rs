@@ -263,13 +263,33 @@ impl Server {
                     Some((client, id)),
                 );
             }
-            Err(error) => self.respond(client, id, Err(error)),
+            Err(error) => {
+                self.end_refused_sign_in(name, &error);
+                self.respond(client, id, Err(error));
+            }
+        }
+    }
+
+    /// Ends the attempt under way for `name` when `error` is the authorization server's
+    /// refusal of it, by its `state`; anything else a callback brought leaves it waiting.
+    fn end_refused_sign_in(&mut self, name: &str, error: &anyhow::Error) {
+        let Some(refusal) = error.downcast_ref::<mcp_auth::OAuthRefusal>() else {
+            return;
+        };
+        let refused = self.mcp_auth.pending(name).is_some_and(|pending| {
+            Instant::now() < pending.deadline
+                && refusal.state.as_deref() == Some(pending.state.as_str())
+        });
+        if refused {
+            self.mcp_auth.take_pending(name, None);
+            self.mcp_auth.note(name, Note::Error(refusal.to_string()));
+            self.refresh_sign_in_statuses();
         }
     }
 
     /// A request reached the loopback listener: a stray path or a callback that isn't
-    /// this attempt's gets a failure page and the attempt goes on; the right `state`
-    /// consumes the attempt (one exchange per sign-in) and only a kept grant answers
+    /// this attempt's gets a failure page and the attempt goes on; a refusal of this one
+    /// gets it too and ends the attempt; the right `state` consumes the attempt (one exchange per sign-in) and only a kept grant answers
     /// success.
     fn mcp_sign_in_callback(
         &mut self,
@@ -299,7 +319,10 @@ impl Server {
             Ok((pending, callback)) => {
                 self.finish_sign_in(name, generation, pending, callback, Some(reply), None);
             }
-            Err(_) => answer_callback(reply, 400),
+            Err(error) => {
+                self.end_refused_sign_in(name, &error);
+                answer_callback(reply, 400);
+            }
         }
     }
 

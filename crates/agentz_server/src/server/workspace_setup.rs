@@ -19,12 +19,12 @@ use agentz_protocol::{ConnectionId, PromptPart, Response};
 use anyhow::{Context as _, Result, anyhow};
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
-use projects::{PlannedWorkspace, ThreadId, Workspace};
+use projects::{PlannedWorkspace, ThreadCreator, ThreadId, Workspace};
 use util::ResultExt as _;
 
 use super::Server;
 use crate::continuations;
-use crate::workspaces::{self, NewWorkspace};
+use crate::workspaces::{self, CheckedOut, NewWorkspace};
 
 /// A first message waiting for its thread's workspace.
 pub(super) struct SetupRun {
@@ -32,13 +32,15 @@ pub(super) struct SetupRun {
     folder: PathBuf,
     plan: PlannedWorkspace,
     prompt: Vec<PromptPart>,
+    /// The agent that wrote the message, when not the user.
+    from: Option<ThreadCreator>,
     setup: WorkspaceSetup,
     /// The repository to make it in and what its branch starts from, once known.
     resolved: Option<(PathBuf, String)>,
     made: Option<Workspace>,
     step_started: Instant,
-    /// A removed workspace to make again, with the commit it was at.
-    remake: Option<(Workspace, Option<String>)>,
+    /// A removed workspace to make again, with what it had checked out.
+    remake: Option<(Workspace, CheckedOut)>,
 }
 
 impl Server {
@@ -97,6 +99,7 @@ impl Server {
                 folder,
                 plan,
                 prompt,
+                from: None,
                 setup,
                 resolved: None,
                 made: None,
@@ -177,6 +180,7 @@ impl Server {
         thread_id: ThreadId,
         prompt: Vec<PromptPart>,
         message_id: Option<u64>,
+        from: Option<ThreadCreator>,
     ) -> Result<Option<Vec<PromptPart>>> {
         if !self.workspace_is_gone(thread_id) {
             return Ok(Some(prompt));
@@ -215,14 +219,19 @@ impl Server {
             })
             .map(|project| project.path.clone())
             .context("the workspace's project is gone")?;
+        let was = self.cleanups.removed_at(&workspace.path);
+        let on = match (&was.branch, &was.head) {
+            (Some(branch), _) => branch.clone(),
+            (None, Some(head)) if was.is_detached => head.chars().take(10).collect(),
+            _ => branch,
+        };
         let mut setup = WorkspaceSetup::remake(
             workspace.kind,
-            branch,
+            on,
             prompt_text(&prompt),
             workspaces::has_submodules(&repo),
         );
         setup.message_id = message_id;
-        let head = self.cleanups.removed_head(&workspace.path);
         self.workspace_setups.insert(
             thread_id,
             SetupRun {
@@ -233,11 +242,12 @@ impl Server {
                     branch: workspace.branch.clone(),
                 },
                 prompt,
+                from,
                 setup,
                 resolved: Some((repo, workspace.base.clone().unwrap_or_default())),
                 made: None,
                 step_started: Instant::now(),
-                remake: Some((workspace, head)),
+                remake: Some((workspace, was)),
             },
         );
         self.projects.set_thread_working(thread_id, true);
@@ -355,8 +365,11 @@ impl Server {
             SetupStepKind::CheckOut if run.remake.is_some() => {
                 let remake = run.remake.clone();
                 async move {
-                    let (workspace, head) = remake.context("nothing to make again")?;
-                    workspaces::recreate(&repo, &workspace, head.as_deref()).await?;
+                    let (mut workspace, was) = remake.context("nothing to make again")?;
+                    // On no branch, it keeps the one it was made with.
+                    if let Some(branch) = workspaces::recreate(&repo, &workspace, &was).await? {
+                        workspace.branch = Some(branch);
+                    }
                     Ok(Some(workspace))
                 }
                 .boxed()
@@ -473,13 +486,21 @@ impl Server {
         };
         if let Some((workspace, _)) = run.remake {
             self.forget_removed_workspace(&workspace.path);
+            if let Some(branch) = run.made.and_then(|made| made.branch)
+                && workspace.branch.as_ref() != Some(&branch)
+            {
+                self.projects.set_workspace_branch(&workspace.path, branch);
+                // A branch of the agent's own isn't named after the title.
+                self.branches_to_name.remove(&thread_id);
+            }
             // The agent starts there now, and goes on in its session.
             self.stop_agent(thread_id);
-            self.prompt(
+            self.prompt_from(
                 ConnectionId::Thread(thread_id),
                 run.prompt,
                 None,
                 run.setup.message_id,
+                run.from,
             )
             .log_err();
             return;

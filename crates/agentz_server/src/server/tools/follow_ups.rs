@@ -8,6 +8,7 @@ use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::ConnectionId;
 use agentz_protocol::diff::{DiffScope, DiffStatus};
 use agentz_protocol::thread::ConnectionStatus;
+use futures::channel::oneshot;
 use futures::future::BoxFuture;
 use projects::{TaskChanges, TaskEnd, TaskOutcome, ThreadCreator, ThreadId};
 use serde_json::Value;
@@ -515,6 +516,24 @@ impl Server {
             .and_then(|thread| thread.task.as_ref())
             .is_some_and(|task| task.outcome.is_some());
         !ended && self.task_questions(thread_id).contains(&question)
+    }
+
+    /// [`Server::answer_in_background`], for work that ends with its call: `running` goes with
+    /// the client, whose connection is the call's own for an agent's.
+    pub(super) fn answer_while_called(
+        &mut self,
+        client: ClientId,
+        id: u64,
+        running: oneshot::Sender<()>,
+        work: BoxFuture<'static, Result<Value, Failure>>,
+    ) {
+        // Gone already, it takes `running` with it.
+        if let Some(client) = self.clients.get_mut(&client) {
+            let calls = &mut client.ending_with_it;
+            calls.retain(|call| !call.is_canceled());
+            calls.push(running);
+        }
+        self.answer_in_background(client, id, work);
     }
 
     pub(super) fn answer_in_background(

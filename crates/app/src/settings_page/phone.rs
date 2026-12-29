@@ -10,6 +10,7 @@ use super::nav::{PAGES, ProjectPage, is_listed, settings_nav_id};
 use super::{Section, SettingsPage, SettingsPageEvent};
 use crate::edge_swipe::{EdgeSwipeStep, SETTLE_DURATION, edge_swipe_layer, render_edge_swipe};
 use crate::project_info::render_project_icon;
+use crate::theme_colors::words_on_tint;
 use crate::user_account::UserAccountStore;
 
 impl SettingsPage {
@@ -124,7 +125,7 @@ impl SettingsPage {
                     .px_4()
                     .py_2()
                     .bg(colors.panel_background)
-                    .child(self.render_search_box(cx)),
+                    .child(self.render_search_box(window, cx)),
             )
             .child(
                 div()
@@ -153,7 +154,7 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = cx.theme().colors().clone();
-        let status_colors = cx.theme().status();
+        let accent = colors.border_focused;
         let account = store.read(cx);
         let signed_in = account.is_signed_in();
         let username = account.username().unwrap_or("account").to_string();
@@ -168,9 +169,9 @@ impl SettingsPage {
             div()
                 .size(px(44.))
                 .rounded_full()
-                .bg(status_colors.info.opacity(0.2))
+                .bg(accent.opacity(0.2))
                 .border_1()
-                .border_color(status_colors.info.opacity(0.45))
+                .border_color(accent.opacity(0.45))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -178,7 +179,7 @@ impl SettingsPage {
                     Label::new(initial)
                         .size(LabelSize::Custom(rems_from_px(16_f32)))
                         .weight(FontWeight::SEMIBOLD)
-                        .color(Color::Accent),
+                        .color(Color::Custom(words_on_tint(accent, 0.2, cx))),
                 )
                 .into_any_element()
         } else {

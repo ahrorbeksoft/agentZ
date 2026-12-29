@@ -13,10 +13,9 @@ use util::ResultExt as _;
 
 use super::commits::head_commit;
 use super::plural;
+use crate::folder_git::NO_LOCKS;
 use crate::git::{command, git};
 
-/// Reads mustn't take git's index lock from under the user's own commands.
-const NO_LOCKS: [(&str, &str); 1] = [("GIT_OPTIONAL_LOCKS", "0")];
 /// Commits given to one git command at a time, well within the system's argument limit.
 const COMMITS_PER_COMMAND: usize = 200;
 /// Branches named at most, before "and 2 more".
@@ -255,13 +254,6 @@ pub(crate) async fn losses(repo: &Path, workspace: &Workspace) -> Result<Vec<Los
     Ok(losses)
 }
 
-/// The operation paused in the checkout at `top`: "rebase".
-pub(crate) async fn paused_operation_in(top: &Path) -> Result<Option<&'static str>> {
-    let own = Repository::at(top);
-    let git_dir = own.git_dir().await?;
-    Ok(paused_operation(&own, &git_dir).await)
-}
-
 /// Why a checkout with submodules can't be made again from its own repository alone: one has
 /// changes, or is at a commit no remote has.
 pub(crate) async fn unsent_in_submodules(top: &Path) -> Result<Option<String>> {
@@ -376,6 +368,13 @@ async fn worktrees_from(own: &Repository, kind: WorkspaceKind) -> Result<usize> 
             *worktree != folder && (kind == WorkspaceKind::Pasture || worktree.starts_with(&folder))
         })
         .count())
+}
+
+/// The git operation paused in the folder, if there's one.
+pub(crate) async fn paused_operation_in(folder: &Path) -> Result<Option<&'static str>> {
+    let own = Repository::at(folder);
+    let git_dir = own.git_dir().await?;
+    Ok(paused_operation(&own, &git_dir).await)
 }
 
 /// The operation paused in the repository, a rebase before the pick it stopped at.
@@ -521,18 +520,12 @@ async fn own_commits(repository: &Repository, other: Option<&Repository>) -> Res
         }
         _ => vec!["--remotes".to_string()],
     };
-    let mut unpushed = HashSet::new();
-    for commit in &missing {
-        if stashes.contains(*commit) {
-            continue;
-        }
-        let mut args = vec!["rev-list", "--max-count=1", commit, "--not"];
-        args.extend(remotes.iter().map(String::as_str));
-        let beyond_remotes = repository.git(&args).await?;
-        if !beyond_remotes.trim().is_empty() {
-            unpushed.insert(commit.to_string());
-        }
-    }
+    let own: Vec<&str> = missing
+        .iter()
+        .copied()
+        .filter(|commit| !stashes.contains(*commit))
+        .collect();
+    let unpushed = unpushed_tips(repository, &own, &remotes).await?;
     let stashes = stashes
         .iter()
         .filter(|stash| missing.contains(stash.as_str()))
@@ -545,6 +538,43 @@ async fn own_commits(repository: &Repository, other: Option<&Repository>) -> Res
             .collect(),
         stashes,
     })
+}
+
+/// Which of the commits none of the remotes' branches has, as last fetched. A repository can
+/// have thousands of tags, so they're asked for together.
+async fn unpushed_tips(
+    repository: &Repository,
+    tips: &[&str],
+    remotes: &[String],
+) -> Result<HashSet<String>> {
+    if tips.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let mut args = vec!["rev-parse"];
+    args.extend(remotes.iter().map(String::as_str));
+    // With nothing to leave out, git would print the repository's whole history.
+    if remotes.is_empty() || repository.git(&args).await?.trim().is_empty() {
+        return Ok(tips.iter().map(|tip| tip.to_string()).collect());
+    }
+    let mut unpushed = HashSet::new();
+    for tips in tips.chunks(COMMITS_PER_COMMAND) {
+        let mut args = vec!["rev-list"];
+        args.extend(tips);
+        args.push("--not");
+        args.extend(remotes.iter().map(String::as_str));
+        let beyond: HashSet<String> = repository
+            .git(&args)
+            .await?
+            .split_whitespace()
+            .map(str::to_string)
+            .collect();
+        unpushed.extend(
+            tips.iter()
+                .filter(|tip| beyond.contains(**tip))
+                .map(|tip| tip.to_string()),
+        );
+    }
+    Ok(unpushed)
 }
 
 /// The repository's remotes, by name.
