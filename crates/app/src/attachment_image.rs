@@ -19,7 +19,7 @@ use agentz_protocol::{Request, Response};
 use anyhow::{Context as _, anyhow};
 use base64::Engine as _;
 use gpui::{
-    App, Asset, ImageCacheError, ImageFormat, ImageSource, ImgResourceLoader, KeyBinding,
+    App, Asset, Entity, ImageCacheError, ImageFormat, ImageSource, ImgResourceLoader, KeyBinding,
     RenderImage, Resource, SharedUri, Window,
 };
 use projects::ThreadId;
@@ -30,6 +30,7 @@ use crate::image_assets::{ImageAssetKey, note_image_asset};
 use crate::image_markup::MARKUP_TEXT_KEY_CONTEXT;
 use crate::machines::{MachineId, Machines};
 use crate::quick_loading::loading_ring;
+use crate::server_client::ServerClient;
 
 const VIEWER_KEY_CONTEXT: &str = "ImageViewer";
 /// In the viewer's key context while a label or note is typed on the image, whose field takes
@@ -123,26 +124,31 @@ pub(crate) struct FileImage {
     pub machine: MachineId,
     pub thread_id: ThreadId,
     pub path: String,
+    /// The entry of the conversation that shows it. An agent writes a file again under the
+    /// same name, so each asks for the file anew instead of showing an earlier one's picture.
+    pub entry: usize,
 }
 
 impl FileImage {
     /// A thumbnail sized for conversation strips and hover previews, so full-resolution
     /// screenshots on disk don't fill the decoded image cache.
     pub fn thumbnail(&self) -> ImageSource {
-        image_source(AttachmentRequest {
-            machine: self.machine,
-            thread_id: self.thread_id,
-            image: RequestedImage::File(self.path.clone()),
-            thumbnail: true,
-        })
+        self.source(true)
     }
 
     pub fn original(&self) -> ImageSource {
+        self.source(false)
+    }
+
+    fn source(&self, thumbnail: bool) -> ImageSource {
         image_source(AttachmentRequest {
             machine: self.machine,
             thread_id: self.thread_id,
-            image: RequestedImage::File(self.path.clone()),
-            thumbnail: false,
+            image: RequestedImage::File {
+                path: self.path.clone(),
+                entry: self.entry,
+            },
+            thumbnail,
         })
     }
 }
@@ -156,8 +162,7 @@ fn image_source(request: AttachmentRequest) -> ImageSource {
                 Some(Ok(image))
             }
             Err(failure) => {
-                // Asked for while the machine was offline: asked for again once it's back.
-                if failure.while_offline && is_online(request.machine, cx) {
+                if failure.is_worth_retrying(request.machine, cx) {
                     cx.remove_asset::<AttachmentLoader>(&request);
                 }
                 Some(Err(failure.error))
@@ -250,13 +255,6 @@ pub(crate) fn is_loading(source: &ImageSource, window: &mut Window, cx: &mut App
         ImageSource::Custom(load) => load(window, cx).is_none(),
         _ => false,
     }
-}
-
-pub(crate) fn is_online(machine: MachineId, cx: &App) -> bool {
-    Machines::global(cx)
-        .read(cx)
-        .client(machine, cx)
-        .is_some_and(|client| client.read(cx).is_online())
 }
 
 const IMAGE_LINK_OPENING: &str = "[@Image](";
@@ -387,24 +385,39 @@ pub(crate) struct AttachmentRequest {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum RequestedImage {
     Attachment(AttachmentId),
-    File(String),
+    File { path: String, entry: usize },
 }
 
 impl RequestedImage {
     fn name(&self) -> &str {
         match self {
             RequestedImage::Attachment(id) => id.as_str(),
-            RequestedImage::File(path) => path,
+            RequestedImage::File { path, .. } => path,
         }
     }
 }
 
-/// An image a server couldn't send, and whether its machine was offline when it was asked
-/// for, so it's asked for again once it's back.
+/// An image a server couldn't send, and the connection it was asked for on, `None` while the
+/// machine was offline.
 #[derive(Clone)]
 pub(crate) struct LoadFailure {
     pub error: ImageCacheError,
-    pub while_offline: bool,
+    pub connection: Option<u64>,
+}
+
+impl LoadFailure {
+    pub(crate) fn connection(client: Option<&Entity<ServerClient>>, cx: &App) -> Option<u64> {
+        let client = client?.read(cx);
+        client.is_online().then(|| client.connection_number())
+    }
+
+    /// Whether the machine is back on another connection, so the image is asked for once more:
+    /// the old one may have ended with it on its way.
+    pub(crate) fn is_worth_retrying(&self, machine: MachineId, cx: &App) -> bool {
+        let client = Machines::global(cx).read(cx).client(machine, cx);
+        Self::connection(client.as_ref(), cx)
+            .is_some_and(|connection| self.connection != Some(connection))
+    }
 }
 
 /// Bounds decoded thumbnails in memory, matching the server's attachment thumbnails
@@ -438,18 +451,31 @@ pub(crate) fn decode_image(
     gpui::Image::from_bytes(format, bytes).to_image_data(svg_renderer)
 }
 
+/// The image turned as its EXIF tag says, as GPUI shows it: a phone's photo is often kept on
+/// its side.
+pub(crate) fn decode_upright(
+    reader: image::ImageReader<std::io::Cursor<&[u8]>>,
+) -> anyhow::Result<image::DynamicImage> {
+    use image::ImageDecoder as _;
+
+    let mut decoder = reader.into_decoder().context("creating image decoder")?;
+    // A tag that can't be read turns nothing.
+    let orientation = decoder
+        .orientation()
+        .unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut image = image::DynamicImage::from_decoder(decoder).context("decoding the image")?;
+    image.apply_orientation(orientation);
+    Ok(image)
+}
+
 fn decode_static_thumbnail(
     bytes: &[u8],
     format: image::ImageFormat,
 ) -> anyhow::Result<Arc<RenderImage>> {
-    use image::ImageDecoder as _;
-
-    let mut decoder = image::ImageReader::with_format(std::io::Cursor::new(bytes), format)
-        .into_decoder()
-        .context("creating image decoder")?;
-    let orientation = decoder.orientation().context("reading image orientation")?;
-    let mut image = image::DynamicImage::from_decoder(decoder).context("decoding the image")?;
-    image.apply_orientation(orientation);
+    let mut image = decode_upright(image::ImageReader::with_format(
+        std::io::Cursor::new(bytes),
+        format,
+    ))?;
     if image.width() > THUMBNAIL_MAX_SIZE || image.height() > THUMBNAIL_MAX_SIZE {
         image = image.thumbnail(THUMBNAIL_MAX_SIZE, THUMBNAIL_MAX_SIZE);
     }
@@ -494,9 +520,7 @@ impl Asset for AttachmentLoader {
         cx: &mut App,
     ) -> impl Future<Output = Self::Output> + Send + 'static {
         let client = Machines::global(cx).read(cx).client(source.machine, cx);
-        let while_offline = !client
-            .as_ref()
-            .is_some_and(|client| client.read(cx).is_online());
+        let connection = LoadFailure::connection(client.as_ref(), cx);
         let thumbnail = source.thumbnail;
         let request = match &source.image {
             RequestedImage::Attachment(id) => Request::Attachment {
@@ -504,7 +528,7 @@ impl Asset for AttachmentLoader {
                 id: id.clone(),
                 thumbnail,
             },
-            RequestedImage::File(path) => Request::ImageFile {
+            RequestedImage::File { path, .. } => Request::ImageFile {
                 thread_id: source.thread_id,
                 path: path.clone(),
             },
@@ -532,7 +556,7 @@ impl Asset for AttachmentLoader {
                 );
                 LoadFailure {
                     error: error.into(),
-                    while_offline,
+                    connection,
                 }
             })
         }

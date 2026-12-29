@@ -16,7 +16,7 @@ pub use projects::{MONOGRAM_COLORS, monogram_text};
 use projects::{Project, ProjectIcon, ProjectId, WorkspaceKind, monogram};
 use ui::{StyledImage as _, prelude::*};
 
-use crate::attachment_image::{LoadFailure, is_online};
+use crate::attachment_image::LoadFailure;
 use crate::image_assets::{ImageAssetKey, note_image_asset};
 use crate::machines::{MachineId, Machines};
 
@@ -53,8 +53,7 @@ fn favicon(machine: MachineId, project: ProjectId, cx: &App) -> Option<ImageSour
                 Some(Ok(image))
             }
             Err(failure) => {
-                // Asked for while the machine was offline: asked for again once it's back.
-                if failure.while_offline && is_online(request.machine, cx) {
+                if failure.is_worth_retrying(request.machine, cx) {
                     cx.remove_asset::<RemoteFaviconLoader>(&request);
                 }
                 Some(Err(failure.error))
@@ -83,9 +82,7 @@ impl Asset for RemoteFaviconLoader {
         cx: &mut App,
     ) -> impl Future<Output = Self::Output> + Send + 'static {
         let client = Machines::global(cx).read(cx).client(source.machine, cx);
-        let while_offline = !client
-            .as_ref()
-            .is_some_and(|client| client.read(cx).is_online());
+        let connection = LoadFailure::connection(client.as_ref(), cx);
         let response = client.map(|client| {
             client
                 .read(cx)
@@ -112,7 +109,7 @@ impl Asset for RemoteFaviconLoader {
                 );
                 LoadFailure {
                     error: error.into(),
-                    while_offline,
+                    connection,
                 }
             })
         }

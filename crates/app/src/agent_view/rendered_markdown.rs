@@ -97,6 +97,7 @@ impl AgentView {
                             machine,
                             thread_id,
                             path,
+                            entry: key.0,
                         }
                         .original(),
                     })
