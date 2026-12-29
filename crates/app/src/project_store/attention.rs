@@ -125,6 +125,17 @@ impl ProjectStore {
             } else {
                 continue;
             };
+            // Left snoozed over the user's message, it comes back at its time or once it needs
+            // them, and the answer to that message says neither.
+            let needs_user = matches!(
+                status,
+                ThreadStatus::PendingApproval
+                    | ThreadStatus::AwaitingInput
+                    | ThreadStatus::Failed(_)
+            );
+            if !needs_user && store.is_snooze_kept(thread.id, crate::clock::now()) {
+                continue;
+            }
             cx.emit(ProjectStoreEvent::NeedsAttention(thread.id, status));
         }
     }

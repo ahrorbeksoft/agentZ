@@ -26,7 +26,7 @@ pub use entries::{
     ModeSwitch, PlanContent, PlanItem, QueuedMessage, SessionNotice, ToolAnswer, ToolCall,
     ToolLink,
 };
-pub use file_diff::{DiffLineKind, FileDiff};
+pub use file_diff::{DiffLineKind, FileDiff, HunkLine};
 pub use handoff::{
     HANDOFF_BUDGET, HANDOFF_OPENING, HandoffMark, HandoffSource, PendingHandoff, compacted_handoff,
     edit_handoff, fork_handoff, handoff_budget, mentioned_thread, merge_handoff, session_handoff,
@@ -41,8 +41,8 @@ pub use message_text::{is_slash_command, trim_message_start, trim_message_text};
 pub use model_switch::{ModelChoice, ModelSwitch, TurnModelChange, note_model_change};
 pub use secret_request::{
     SECRET_ANSWER_FAILED, SECRET_NOT_STORED, SECRET_REQUEST_ANSWERED, SECRET_REQUEST_ENDED,
-    SECRET_REQUEST_GONE, SecretAnswer, SecretField, SecretRequest, SecretStatus, SecretValue,
-    is_web_address, secret_answer_error,
+    SECRET_REQUEST_GONE, SECRET_SETTING_GONE, SECRET_SETTING_NOT_SAVED, SecretAnswer, SecretField,
+    SecretRequest, SecretSetting, SecretStatus, SecretValue, is_web_address, secret_answer_error,
 };
 pub use setup_card::{SetupAnswer, SetupCard, SetupKind};
 pub use text_edit::{TextEdit, TextsEdit};

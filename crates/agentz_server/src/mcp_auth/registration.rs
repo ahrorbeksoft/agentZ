@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use anyhow::{Context as _, Result, anyhow, bail};
+use anyhow::{Result, anyhow, bail};
 use futures::AsyncReadExt as _;
 use http_client::{AsyncBody, HttpClient, HttpRequestExt as _, RedirectPolicy, Request};
 use serde::{Deserialize, Serialize};
@@ -140,13 +140,13 @@ pub async fn resolve_client_registration(
         .await
         {
             Ok(registration) => Ok(ResolvedClient::Registration(registration)),
-            Err(_) => match configured {
+            Err(error) => match configured {
                 Some(configured) => {
-                    log::info!("DCR failed; using the configured OAuth client");
+                    log::info!("DCR failed; using the configured OAuth client: {error:#}");
                     Ok(ResolvedClient::Registration(configured))
                 }
                 None => {
-                    log::info!("DCR failed and no client is configured");
+                    log::info!("DCR failed and no client is configured: {error:#}");
                     Ok(ResolvedClient::Needed)
                 }
             },
@@ -244,8 +244,9 @@ pub(crate) async fn perform_dcr(
         .await
         .map_err(|_| anyhow!("the registration response couldn't be read"))?;
 
+    // Without serde's own words, which could quote the client's secret.
     let dcr_response: DcrResponse = serde_json::from_str(&response_body)
-        .context("the registration response isn't valid JSON")?;
+        .map_err(|_| anyhow!("the registration response isn't valid JSON"))?;
 
     Ok(OAuthClientRegistration {
         client_id: dcr_response.client_id,

@@ -71,18 +71,29 @@ impl Enable {
         client: &mut TestClient,
         prepared: Result<Response, ErrorResponse>,
     ) -> Result<RelayLinkGrant, String> {
-        let (link, name, port) = match prepared.map_err(|error| error.message)? {
+        let (link, name, port, apps) = match prepared.map_err(|error| error.message)? {
             Response::Network(NetworkResponse::RelayPrepared(prepared)) => match prepared {
                 RelayPreparation::Linked(grant) => return Ok(grant),
-                RelayPreparation::NeedsTunnel { link, name, port } => (link, name, port),
+                RelayPreparation::NeedsTunnel {
+                    link,
+                    name,
+                    port,
+                    apps,
+                } => (link, name, port, apps),
             },
             response => panic!("unexpected response: {response:?}"),
         };
         let machine_id = client.welcome.machine.id.clone();
         let session = format!("session-of-{}", self.account);
-        let tunnel =
-            crate::network::tunnel_for_an_app(&self.base_url, &session, &machine_id, &name, port)
-                .await;
+        let tunnel = crate::network::tunnel_for_an_app(
+            &self.base_url,
+            &session,
+            &machine_id,
+            &name,
+            port,
+            apps,
+        )
+        .await;
         let request = Request::Network(NetworkRequest::LinkRelay { link, tunnel });
         match client.request(request).await {
             Ok(Response::Network(NetworkResponse::RelayLinked(grant))) => Ok(grant),
@@ -443,4 +454,42 @@ async fn a_long_log_never_stops_cloudflared() {
         assert!(Instant::now() < deadline, "stuck writing its log");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+}
+
+/// Connected means that `cloudflared` has a connection, not that it runs; one with none for a
+/// while is started again, asking for its tunnel anew in case that's gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn it_shows_connected_only_while_cloudflared_is() {
+    let Some((server, mut client, scripts)) = relay_server().await else {
+        return;
+    };
+    let relay = FakeRelay::start().await;
+    let answering = fake::cloudflared_answering_ready(scripts.path());
+    server
+        .handle
+        .on_server(move |server| {
+            server
+                .network_for_test()
+                .use_cloudflared_for_test(answering)
+        })
+        .await;
+    linked(&mut client, enable(&relay, "alex", false)).await;
+    let waiting = status_until(&mut client, |shown| shown.relay.error.is_some()).await;
+    assert_eq!(waiting.relay.state, RelayState::Connecting);
+    status_until(&mut client, |_| relay.ensures() >= 2).await;
+
+    let connected = scripts.path().join("connected");
+    std::fs::write(&connected, "").expect("connects");
+    let shown = status_until(&mut client, |shown| {
+        shown.relay.state == RelayState::Connected
+    })
+    .await;
+    assert_eq!(shown.relay.error, None);
+
+    std::fs::remove_file(&connected).expect("the connection ends");
+    let shown = status_until(&mut client, |shown| {
+        shown.relay.state == RelayState::Connecting
+    })
+    .await;
+    assert!(shown.relay.error.is_some());
 }

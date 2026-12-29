@@ -21,6 +21,7 @@ pub(crate) const HOSTNAME: &str = "t-0123456789ab.1lc.uz";
 pub(crate) struct Seen {
     pub(crate) line: String,
     pub(crate) credential: String,
+    pub(crate) body: String,
 }
 
 #[derive(Default)]
@@ -145,6 +146,10 @@ impl Shared {
         self.state.lock().seen.push(Seen {
             line: line.clone(),
             credential: credential.clone(),
+            body: request
+                .split_once("\r\n\r\n")
+                .map(|(_, body)| body.to_string())
+                .unwrap_or_default(),
         });
         let (status, body) = self.respond(&line, &credential).await;
         let response = format!(
@@ -260,4 +265,28 @@ pub(super) fn cloudflared_running(
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
         .expect("making it runnable");
     path
+}
+
+/// A `cloudflared` that answers `/ready` on its metrics address: 200 while a `connected` file
+/// is in `folder`, else 503.
+pub(super) fn cloudflared_answering_ready(folder: &std::path::Path) -> std::path::PathBuf {
+    let server = folder.join("ready.py");
+    std::fs::write(
+        &server,
+        r#"import http.server, os, sys
+class Ready(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        connected = os.path.join(os.path.dirname(sys.argv[0]), "connected")
+        up = self.path == "/ready" and os.path.exists(connected)
+        self.send_response(200 if up else 503)
+        self.end_headers()
+    def log_message(self, *arguments):
+        pass
+host, port = sys.argv[sys.argv.index("--metrics") + 1].split(":")
+http.server.HTTPServer((host, int(port)), Ready).serve_forever()
+"#,
+    )
+    .expect("writing the fake's server");
+    let commands = format!("exec python3 '{}' \"$@\"", server.display());
+    cloudflared_running(folder, "answers-ready", &commands)
 }

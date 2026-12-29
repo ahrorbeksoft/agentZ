@@ -42,6 +42,8 @@ const MAX_POOLED_NON_ASCII_WIDTHS: usize = 4096;
 pub(crate) struct CharWidthCache {
     ascii: [Option<Pixels>; 128],
     other: FxHashMap<char, Pixels>,
+    /// Widths of the graphemes of several characters, such as an emoji family or a flag.
+    graphemes: FxHashMap<Box<str>, Pixels>,
 }
 
 impl Default for CharWidthCache {
@@ -49,6 +51,7 @@ impl Default for CharWidthCache {
         Self {
             ascii: [None; 128],
             other: FxHashMap::default(),
+            graphemes: FxHashMap::default(),
         }
     }
 }
@@ -76,7 +79,8 @@ impl LineWrapper {
     /// large to keep idle. They're dropped on return, not during measurement, so one long
     /// text keeps its widths while it's measured.
     pub(super) fn into_poolable_widths(self) -> Option<CharWidthCache> {
-        (self.char_widths.other.len() <= MAX_POOLED_NON_ASCII_WIDTHS).then_some(self.char_widths)
+        let non_ascii = self.char_widths.other.len() + self.char_widths.graphemes.len();
+        (non_ascii <= MAX_POOLED_NON_ASCII_WIDTHS).then_some(self.char_widths)
     }
 
     /// Wrap a line of text to the given width with this wrapper's font and font size.
@@ -113,14 +117,10 @@ impl LineWrapper {
             }
         }
         let mut break_indices = Self::break_indices(text).peekable();
-        let mut grapheme_indices = text
-            .grapheme_indices(true)
-            .map(|(index, _)| index)
-            .peekable();
-        let mut width_for_char = move |character| {
-            width_for_char(char_widths, character, text_system, *font_id, *font_size)
-        };
+        let mut grapheme_indices = text.grapheme_indices(true).peekable();
         let mut grapheme_index = 0;
+        // Where the last grapheme measured as a whole ends. Its later characters add no width.
+        let mut measured_end = 0;
         let mut width_before_grapheme = px(0.);
         let mut candidates = fragments
             .iter()
@@ -130,10 +130,11 @@ impl LineWrapper {
                 let ix = index;
                 index += candidate.len_utf8();
                 while grapheme_indices
-                    .next_if(|position| *position < ix)
+                    .next_if(|(position, _)| *position < ix)
                     .is_some()
                 {}
-                let is_grapheme_boundary = grapheme_indices.next_if_eq(&ix).is_some();
+                let grapheme = grapheme_indices.next_if(|(position, _)| *position == ix);
+                let is_grapheme_boundary = grapheme.is_some();
                 if is_grapheme_boundary {
                     grapheme_index = ix;
                     width_before_grapheme = width;
@@ -155,7 +156,23 @@ impl LineWrapper {
                             first_non_whitespace_ix = Some(ix);
                         }
 
-                        width_for_char(c)
+                        match grapheme {
+                            // All ASCII is a line ending, whose newline is skipped above.
+                            Some((_, grapheme))
+                                if grapheme.len() > c.len_utf8() && !grapheme.is_ascii() =>
+                            {
+                                measured_end = ix + grapheme.len();
+                                width_for_grapheme(
+                                    char_widths,
+                                    grapheme,
+                                    text_system,
+                                    *font_id,
+                                    *font_size,
+                                )
+                            }
+                            None if ix < measured_end => px(0.),
+                            _ => width_for_char(char_widths, c, text_system, *font_id, *font_size),
+                        }
                     }
                     WrapBoundaryCandidate::Element {
                         width: element_width,
@@ -179,6 +196,8 @@ impl LineWrapper {
                     } else {
                         width - width_before_grapheme
                     };
+                    let space_width =
+                        width_for_char(char_widths, ' ', text_system, *font_id, *font_size);
 
                     // Compute base indentation from the first non-whitespace character on the line
                     // and retain it for all subsequent wrap rows. If the line begins with leading
@@ -200,11 +219,11 @@ impl LineWrapper {
                         IndentAdjustment::ExtraColumns(extra) => {
                             if let Some(base_indent) = base_indent {
                                 let candidate = base_indent.saturating_add(extra);
-                                let candidate_indent_width = width_for_char(' ') * candidate as f32;
+                                let candidate_indent_width = space_width * candidate as f32;
                                 // Reserve headroom for any carried suffix from an earlier word boundary
                                 // (and at least 2 columns for a full-width character) so the continuation
                                 // line does not immediately exceed wrap width.
-                                let min_headroom = carried_width.max(width_for_char(' ') * 2.0);
+                                let min_headroom = carried_width.max(space_width * 2.0);
                                 if candidate_indent_width + min_headroom > wrap_width {
                                     0
                                 } else {
@@ -228,7 +247,7 @@ impl LineWrapper {
                     }
                     last_candidate_ix = 0;
 
-                    let indent_width = width_for_char(' ') * next_indent as f32;
+                    let indent_width = space_width * next_indent as f32;
                     width += indent_width;
                     width_before_grapheme += indent_width;
 
@@ -286,8 +305,8 @@ impl LineWrapper {
             }
             TruncateFrom::Middle => {
                 let total_width: Pixels = line
-                    .chars()
-                    .map(|character| self.width_for_char(character))
+                    .graphemes(true)
+                    .map(|grapheme| self.width_for_grapheme(grapheme))
                     .sum();
                 if total_width <= truncate_width {
                     return None;
@@ -534,11 +553,15 @@ impl LineWrapper {
         )
     }
 
+    #[inline(always)]
     fn width_for_grapheme(&mut self, grapheme: &str) -> Pixels {
-        grapheme
-            .chars()
-            .map(|character| self.width_for_char(character))
-            .sum()
+        width_for_grapheme(
+            &mut self.char_widths,
+            grapheme,
+            &self.text_system,
+            self.font_id,
+            self.font_size,
+        )
     }
 }
 
@@ -578,6 +601,37 @@ fn width_for_char(
         char_widths.other.insert(c, width);
         width
     }
+}
+
+/// The width of `grapheme` as it's drawn: one of several characters (a flag, an emoji with a
+/// skin tone, a letter with its accent) is shaped whole, since its characters are drawn as one.
+#[inline(always)]
+fn width_for_grapheme(
+    char_widths: &mut CharWidthCache,
+    grapheme: &str,
+    text_system: &TextSystem,
+    font_id: FontId,
+    font_size: Pixels,
+) -> Pixels {
+    let mut characters = grapheme.chars();
+    if let (Some(character), None) = (characters.next(), characters.next()) {
+        return width_for_char(char_widths, character, text_system, font_id, font_size);
+    }
+    // The only one in ASCII is a line ending, which isn't shaped as part of a line.
+    if grapheme.is_ascii() {
+        return grapheme
+            .chars()
+            .map(|character| {
+                width_for_char(char_widths, character, text_system, font_id, font_size)
+            })
+            .sum();
+    }
+    if let Some(cached_width) = char_widths.graphemes.get(grapheme) {
+        return *cached_width;
+    }
+    let width = text_system.layout_text_width(font_id, font_size, grapheme);
+    char_widths.graphemes.insert(grapheme.into(), width);
+    width
 }
 
 fn truncate_runs(
@@ -795,7 +849,10 @@ mod tests {
     fn test_emergency_wrap_exact_boundaries() {
         let mut wrapper = build_wrapper();
         wrapper.char_widths.ascii.fill(Some(px(1.)));
-        wrapper.char_widths.other.insert('\u{301}', px(1.));
+        wrapper
+            .char_widths
+            .graphemes
+            .insert("e\u{301}".into(), px(2.));
 
         for (text, width, adjustment, expected) in [
             (
@@ -836,7 +893,10 @@ mod tests {
     fn test_emergency_wrap_elements_and_graphemes() {
         let mut wrapper = build_wrapper();
         wrapper.char_widths.ascii.fill(Some(px(1.)));
-        wrapper.char_widths.other.insert('\u{301}', px(1.));
+        wrapper
+            .char_widths
+            .graphemes
+            .insert("e\u{301}".into(), px(2.));
 
         for element_length in [1, 3, 32] {
             let fragments = [
@@ -1077,6 +1137,37 @@ mod tests {
     }
 
     #[test]
+    fn test_grapheme_drawn_as_one_glyph_is_measured_once() {
+        let mut wrapper = build_wrapper();
+        wrapper.char_widths.ascii.fill(Some(px(1.)));
+        wrapper.char_widths.other.insert('…', px(1.));
+
+        for cluster in ["👨\u{200d}👩\u{200d}👧", "🇯🇵"] {
+            for character in cluster.chars() {
+                wrapper.char_widths.other.insert(character, px(1.));
+            }
+            wrapper.char_widths.graphemes.insert(cluster.into(), px(1.));
+            let text = format!("ab{cluster}cd");
+
+            for direction in [TruncateFrom::Start, TruncateFrom::End, TruncateFrom::Middle] {
+                assert_eq!(
+                    wrapper.truncation_range(&text, px(5.), "…", direction),
+                    None,
+                    "{text:?}, {direction:?}"
+                );
+            }
+            let fragments = [LineFragment::text(&text)];
+            assert_eq!(
+                wrapper
+                    .wrap_line(&fragments, px(5.), IndentAdjustment::NoIndent)
+                    .next(),
+                None,
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
     fn test_truncation_preserves_graphemes() {
         let mut wrapper = build_wrapper();
         wrapper.char_widths.ascii.fill(Some(px(1.)));
@@ -1090,10 +1181,11 @@ mod tests {
             "👩\u{200d}💻",
             "\u{600}!",
         ] {
-            for character in cluster.chars() {
-                wrapper.char_widths.other.insert(character, px(1.));
-            }
             let cluster_width = cluster.chars().count() as f32;
+            wrapper
+                .char_widths
+                .graphemes
+                .insert(cluster.into(), px(cluster_width));
             for (text, width, direction, expected) in [
                 (format!("x{cluster}yz"), 3., TruncateFrom::End, "x…".into()),
                 (
@@ -1176,7 +1268,10 @@ mod tests {
         let mut wrapper = build_wrapper();
         wrapper.char_widths.ascii.fill(Some(px(1.)));
         wrapper.char_widths.other.insert('…', px(1.));
-        wrapper.char_widths.other.insert('\u{301}', px(1.));
+        wrapper
+            .char_widths
+            .graphemes
+            .insert("e\u{301}".into(), px(2.));
 
         for (text, width, max_lines, expected) in [
             ("xe\u{301}yz", 2., 2, "x…"),

@@ -25,17 +25,16 @@ use util::ResultExt as _;
 #[cfg(not(target_family = "wasm"))]
 use agentz_client::ssh::HeldForward;
 
-use crate::controls::ActionButton;
+use crate::controls::{ActionButton, error_line};
 use crate::dialog_layout::{
     DialogFrame, FooterRole, dialog_body, dialog_footer, dialog_input, dialog_surface,
     dialog_title, footer_button,
 };
 use crate::quick_loading::loading_line;
 use crate::server_client::ServerClient;
+use crate::settings_page::ADD_ACCOUNT_DIALOG_WIDTH;
 
 const KEY_CONTEXT: &str = "McpSignInDialog";
-/// The mock's (`web-app-B`).
-const DIALOG_WIDTH: Pixels = px(470.);
 /// No attempt outlives the server's own expiry, so the dialog doesn't watch longer.
 const WATCH: Duration = Duration::from_secs(11 * 60);
 
@@ -272,7 +271,7 @@ impl McpSignInDialog {
     /// here, the paste field is the way.
     #[cfg(not(target_family = "wasm"))]
     fn listen_for_callback(&mut self, url: &str, cx: &mut Context<Self>) {
-        use crate::loopback_callback::{Callback, listen, send_hits};
+        use crate::loopback_callback::{AnswerPages, Callback, listen, send_hits};
 
         if matches!(
             self.client.read(cx).transport(),
@@ -285,7 +284,12 @@ impl McpSignInDialog {
         };
         match listen(
             &callback,
-            "Signed in. You can close this tab and go back to agentZ.",
+            AnswerPages {
+                theme: crate::shell::artifact_pages::page_theme(cx),
+                worked: format!("Signed in to {}", self.server),
+                failed: "The sign-in didn't work",
+                shows_reason: false,
+            },
         ) {
             Ok((listener, hits)) => {
                 self.callback_listener = Some(listener);
@@ -402,12 +406,10 @@ impl McpSignInDialog {
                 .child(loading_line("Asking for a sign-in page…").label_size(LabelSize::Default))
                 .into_any_element();
         }
-        let error = self.error.clone().map(|error| {
-            Label::new(error)
-                .size(LabelSize::Small)
-                .color(Color::Error)
-                .into_any_element()
-        });
+        let error = self
+            .error
+            .clone()
+            .map(|error| error_line(error).into_any_element());
         let open = self.page.clone().map(|page| {
             div()
                 .debug_selector(|| "mcp-sign-in-open".into())
@@ -456,7 +458,7 @@ impl Focusable for McpSignInDialog {
 impl Render for McpSignInDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let body = self.body(window, cx);
-        dialog_surface(DialogFrame::Card, DIALOG_WIDTH, window, cx)
+        dialog_surface(DialogFrame::Card, ADD_ACCOUNT_DIALOG_WIDTH, window, cx)
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus_handle)
             .debug_selector(|| "mcp-sign-in-dialog".into())

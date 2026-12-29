@@ -103,6 +103,86 @@ fn subthreads_started_together_share_a_card(cx: &mut TestAppContext) {
     assert_eq!(*opened.borrow(), vec![ThreadId(11)]);
 }
 
+/// Opening a thread asked for the whole diff of every subthread it ever had. An ended one's
+/// count comes with its task; the machine is asked of one that runs, and of an ended one the
+/// user messaged since.
+#[gpui::test]
+fn only_what_an_ended_subthreads_task_doesnt_say_is_asked_for(cx: &mut TestAppContext) {
+    fn task(snapshot: &mut ProjectsSnapshot, id: u64) -> &mut projects::Thread {
+        snapshot
+            .threads
+            .iter_mut()
+            .find(|thread| thread.id == ThreadId(id))
+            .expect("the subthread")
+    }
+    let counted = Some(projects::TaskChanges {
+        files: 2,
+        additions: 12,
+        deletions: 3,
+    });
+    let mut snapshot = subthreads_snapshot(&[10]);
+    task(&mut snapshot, 11)
+        .task
+        .as_mut()
+        .expect("a task")
+        .changes = counted;
+    // Without its subthreads yet, for the first ask to find an answer.
+    let (view, cx) = open(2, false, cx);
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    client.update(cx, |client, _| {
+        client.answer_for_test(move |request| match request {
+            Request::ThreadChanges { .. } => Some(Response::ThreadChanges {
+                changes: projects::TaskChanges::default(),
+                base_ref: None,
+            }),
+            _ => None,
+        });
+    });
+    let show = |snapshot: &ProjectsSnapshot, cx: &mut VisualTestContext| -> Vec<u64> {
+        let store = client.read_with(cx, |client, _| client.projects().clone());
+        store.update(cx, |store, cx| store.set_snapshot(snapshot.clone(), cx));
+        cx.run_until_parked();
+        client.read_with(cx, |client, _| {
+            client
+                .sent_for_test()
+                .iter()
+                .filter_map(|request| match request {
+                    Request::ThreadChanges {
+                        thread_id,
+                        scope: DiffScope::All,
+                    } => Some(thread_id.0),
+                    _ => None,
+                })
+                .collect()
+        })
+    };
+    let asked_here = |id: u64, cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, _| {
+            view.subthread_changes.contains_key(&ThreadId(id))
+        })
+    };
+    assert_eq!(show(&snapshot, cx), [10]);
+    assert!(asked_here(10, cx));
+
+    // Its end brings its last count, in place of the one it had while it ran.
+    let outcome = task(&mut snapshot, 11)
+        .task
+        .as_ref()
+        .expect("a task")
+        .outcome
+        .clone();
+    let ended_at = outcome.as_ref().expect("an outcome").ended_at;
+    let running = task(&mut snapshot, 10).task.as_mut().expect("a task");
+    running.outcome = outcome;
+    running.changes = counted;
+    assert_eq!(show(&snapshot, cx), [10]);
+    assert!(!asked_here(10, cx));
+
+    task(&mut snapshot, 11).completed_at = Some(ended_at + Duration::from_secs(60));
+    assert_eq!(show(&snapshot, cx), [10, 11]);
+    assert!(asked_here(11, cx));
+}
+
 /// Thread 2's subthreads 10 (running) and 11 (done), and copies of 10 for each of `more`.
 fn many_subthreads_snapshot(more: std::ops::RangeInclusive<u64>) -> ProjectsSnapshot {
     let mut snapshot = subthreads_snapshot(&[10]);
@@ -462,8 +542,9 @@ fn a_subthread_shows_where_it_belongs(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     view.read_with(cx, |view, cx| {
-        assert_eq!(view.header_thread(cx).1, ThreadId(2));
-        assert_eq!(view.header_title(cx).as_ref(), "Spawn some subthreads");
+        let (_, parent) = view.header_parent(cx).expect("the parent");
+        assert_eq!(parent, ThreadId(2));
+        assert_eq!(view.parent_title(cx).as_ref(), "Spawn some subthreads");
     });
     for selector in [
         "thread-lineage-crumbs",
@@ -479,7 +560,7 @@ fn a_subthread_shows_where_it_belongs(cx: &mut TestAppContext) {
     }
     for selector in [
         "read-only-bar",
-        "subthread-crumb-line",
+        "thread-crumb-line",
         "subthread-mark-Working",
     ] {
         assert!(
@@ -720,4 +801,52 @@ fn a_click_on_stop_stops_the_turn(cx: &mut TestAppContext) {
         "{:?}",
         requests.borrow()
     );
+}
+
+/// A message a connected app sent folds under the name the app gave itself, and a thread one
+/// started says so.
+#[gpui::test]
+fn a_connected_apps_message_names_it(cx: &mut TestAppContext) {
+    let app = |last: u8| -> projects::ConnectedAppId {
+        serde_json::from_value(serde_json::json!(format!(
+            "00000000-0000-0000-0000-00000000000{last}"
+        )))
+        .expect("an app's id")
+    };
+    let (id, other) = (app(7), app(8));
+    let mut snapshot = snapshot(None);
+    snapshot.connected_apps = vec![projects::ConnectedApp {
+        id,
+        name: "Claude Code".into(),
+    }];
+    let (view, cx) = open_in(snapshot, 2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![
+                Entry::UserMessage("Fix it".into()),
+                Entry::UserMessage("Mine".into()),
+            ],
+            cx,
+        );
+        thread.update_state_for_test(
+            |state| state.prompts_from_agents = vec![(0, projects::ThreadCreator::App(id))],
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("folded-message-0").is_some());
+    assert!(cx.debug_bounds("folded-message-1").is_none());
+    view.read_with(cx, |view, cx| {
+        assert_eq!(view.message_sender(0, cx).as_deref(), Some("Claude Code"));
+        let store = view.store.read(cx);
+        assert_eq!(
+            store.describe_creator(projects::ThreadCreator::App(id)),
+            "Claude Code, a connected app"
+        );
+        assert_eq!(
+            store.describe_creator(projects::ThreadCreator::App(other)),
+            "a connected app"
+        );
+    });
 }

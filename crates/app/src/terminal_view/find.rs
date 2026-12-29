@@ -226,7 +226,7 @@ impl TerminalView {
                     step_button(
                         "terminal-find-previous",
                         IconName::ChevronLeft,
-                        "Select Previous Match",
+                        "Previous Match",
                         SelectPreviousMatch.boxed_clone(),
                     )
                     .on_click(cx.listener(|this, _, _, cx| this.step_match(false, cx))),
@@ -235,14 +235,14 @@ impl TerminalView {
                     step_button(
                         "terminal-find-next",
                         IconName::ChevronRight,
-                        "Select Next Match",
+                        "Next Match",
                         SelectNextMatch.boxed_clone(),
                     )
                     .on_click(cx.listener(|this, _, _, cx| this.step_match(true, cx))),
                 )
                 .child(
                     div().min_w(rems_from_px(40_f32)).child(
-                        Label::new(find_bar.count())
+                        Label::new(find_bar.count(cx))
                             .size(LabelSize::Small)
                             .color(if has_match {
                                 Color::Default
@@ -255,12 +255,7 @@ impl TerminalView {
                     IconButton::new("terminal-find-close", IconName::Close)
                         .icon_size(IconSize::Small)
                         .tooltip(move |_, cx| {
-                            Tooltip::for_action_in(
-                                "Close Search Bar",
-                                &DismissFind,
-                                &input_focus,
-                                cx,
-                            )
+                            Tooltip::for_action_in("Close Search", &DismissFind, &input_focus, cx)
                         })
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.dismiss_find(&DismissFind, window, cx)

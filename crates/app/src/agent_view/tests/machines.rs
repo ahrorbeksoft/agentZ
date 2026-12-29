@@ -14,7 +14,6 @@ fn the_machine_picker_lists_each_copy(cx: &mut TestAppContext) {
         remote_name: "origin".into(),
         remote_url: "https://github.com/ahrorbeksoft/fluency.uz.git".into(),
         display_name: Some("ahrorbeksoft/fluency.uz".into()),
-        owner: Some("ahrorbeksoft".into()),
         name: Some("fluency.uz".into()),
     };
     let copy = |path: &str, branch: &str, behind: u32| {
@@ -238,10 +237,9 @@ fn a_task_from_another_machine_shows_its_parent_there(cx: &mut TestAppContext) {
     let (_, devbox) = two_machines(cx);
     let (view, cx) = open_on(&devbox, 7, cx);
     view.read_with(cx, |view, cx| {
-        let (client, parent) = view.header_thread(cx);
+        let (client, parent) = view.header_parent(cx).expect("the parent");
         assert_eq!(client.read(cx).machine(), MachineId::Local);
         assert_eq!(parent, ThreadId(2));
-        assert_eq!(view.header_title(cx).as_ref(), "Spawn some subthreads");
         assert_eq!(view.parent_title(cx).as_ref(), "Spawn some subthreads");
     });
     for selector in ["thread-lineage-crumbs", "thread-header-parent"] {

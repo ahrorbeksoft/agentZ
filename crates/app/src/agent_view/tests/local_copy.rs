@@ -1,8 +1,10 @@
 //! A thread kept in the machine's local copy (`server_client/local_copy.rs`) is drawn at once
 //! as it opens, before the server answers, and resumes from the server's copy it matches.
 
+use std::sync::Arc;
+
 use agentz_protocol::ConnectionId;
-use agentz_protocol::thread::{ThreadState, ThreadUpdate, ThreadView};
+use agentz_protocol::thread::{ThreadState, ThreadUpdate, ThreadView, TurnOutline};
 
 use crate::server_client::local_copy::{MachineCopy, ThreadCopy};
 
@@ -26,7 +28,9 @@ fn open_kept(
     &mut VisualTestContext,
 ) {
     let copy = MachineCopy {
-        threads: vec![ThreadCopy {
+        machine_id: Some("machine".into()),
+        session: None,
+        threads: vec![Arc::new(ThreadCopy {
             connection: ConnectionId::Thread(ThreadId(2)),
             copy: 30,
             revision: 4,
@@ -37,8 +41,7 @@ fn open_kept(
             first_loaded: 0,
             elided: Vec::new(),
             outline: Vec::new(),
-        }],
-        ..MachineCopy::default()
+        })],
     };
     let client = cx.update(|cx| {
         crate::init_for_test(cx);
@@ -216,4 +219,44 @@ fn a_failure_seen_here_is_not_kept(cx: &mut TestAppContext) {
     thread.read_with(cx, |thread, _| {
         assert_eq!(thread.state.status, ThreadState::default().status);
     });
+}
+
+/// What the earlier turns say is asked for apart, with the server's copy as it was, and is kept
+/// too: opened again, the thread doesn't ask for it once more.
+#[gpui::test]
+fn a_kept_thread_keeps_what_its_earlier_turns_say(cx: &mut TestAppContext) {
+    let (view, client, cx) = open_kept(
+        true,
+        |request| match request {
+            Request::ResumeThread { .. } => Some(Response::ThreadResumed { copy: 31 }),
+            Request::ThreadOutline { .. } => Some(Response::ThreadOutline(vec![TurnOutline {
+                entry: 0,
+                message: "Fix the login".into(),
+                reply: None,
+            }])),
+            _ => None,
+        },
+        cx,
+    );
+    cx.run_until_parked();
+    let without_text = TurnOutline {
+        entry: 0,
+        message: String::new(),
+        reply: None,
+    };
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let kept = |cx: &mut VisualTestContext| {
+        cx.executor().advance_clock(Duration::from_secs(5));
+        cx.run_until_parked();
+        client.read_with(cx, |client, _| {
+            let copy = client.local_thread_copy(ConnectionId::Thread(ThreadId(2)));
+            copy.expect("a copy").outline.clone()
+        })
+    };
+    assert!(kept(cx).is_empty(), "as it was resumed");
+    thread.update(cx, |thread, _| {
+        thread.hold_from_for_test(1, vec![without_text], Vec::new());
+    });
+    thread.update(cx, |thread, cx| thread.load_outline(cx));
+    assert_eq!(kept(cx)[0].message, "Fix the login");
 }

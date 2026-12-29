@@ -7,7 +7,6 @@
 use std::time::SystemTime;
 
 use agentz_protocol::accounts::{AccountId, AgentAccounts, LimitWindow, used_up_window};
-use agentz_protocol::agents::InstallState;
 use serde_json::{Value, json};
 
 use super::{Arguments, Outcome, Server, Step, account_key, failure, timestamp, truncate};
@@ -29,7 +28,7 @@ impl Server {
         let agents: Vec<_> = registry
             .agents
             .iter()
-            .filter(|agent| matches!(agent.install_state, InstallState::Installed { .. }))
+            .filter(|agent| agent.install_state.is_installed())
             .filter(|agent| {
                 let default_account = self.accounts.get(agent.id()).new_thread_account();
                 self.runs_on(agent.id(), default_account).is_ok()

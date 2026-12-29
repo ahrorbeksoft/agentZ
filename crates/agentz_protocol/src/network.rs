@@ -56,6 +56,10 @@ pub struct NetworkSettings {
     /// ([`crate::https_exit`]). Off by default.
     #[serde(default)]
     pub https_exit: bool,
+    /// Connected apps: the apps the user let in through their agentZ account may use this
+    /// machine over Cloud Relay. On by default, as each took the account's password.
+    #[serde(default = "default_true")]
+    pub connected_apps: bool,
 }
 
 impl Default for NetworkSettings {
@@ -66,6 +70,7 @@ impl Default for NetworkSettings {
             browsers: false,
             trust_tailscale: true,
             https_exit: false,
+            connected_apps: true,
         }
     }
 }
@@ -75,18 +80,7 @@ fn default_true() -> bool {
 }
 
 impl NetworkSettings {
-    /// Automatic remote access: LAN, Tailscale, browsers (`tailscale serve` when available),
-    /// and trusting the same Tailscale user — on out of the box with no account required.
-    pub fn remote_access_on() -> Self {
-        Self {
-            this_network: true,
-            tailscale: true,
-            browsers: true,
-            trust_tailscale: true,
-            https_exit: false,
-        }
-    }
-
+    /// Automatic remote access: LAN, Tailscale and browsers (`tailscale serve` when available).
     pub fn set_remote_access(&mut self, on: bool) {
         self.this_network = on;
         self.tailscale = on;
@@ -222,8 +216,14 @@ pub struct RelayLinkGrant {
 pub enum RelayPreparation {
     /// It's linked to the account already, with this grant.
     Linked(RelayLinkGrant),
-    /// Its tunnel is to lead to `port` on it, by the name `name`.
-    NeedsTunnel { link: u64, name: String, port: u16 },
+    /// Its tunnel is to lead to `port` on it, by the name `name`. The account is told what the
+    /// machine takes of connected apps, `apps`, as each of its heartbeats does.
+    NeedsTunnel {
+        link: u64,
+        name: String,
+        port: u16,
+        apps: u32,
+    },
 }
 
 /// A machine's tunnel, as the account's Worker answers for it, and what the machine checks
@@ -293,6 +293,22 @@ pub struct TailscaleStatus {
     pub serve_error: Option<String>,
 }
 
+impl TailscaleStatus {
+    /// Why no browser elsewhere reaches the machine: only a page over `tailscale serve`'s
+    /// certificate does. `None` while it serves one.
+    pub fn not_serving(&self) -> Option<&'static str> {
+        if self.serve_url.is_some() {
+            return None;
+        }
+        Some(match self.state {
+            TailscaleState::NotInstalled => "Tailscale isn't installed.",
+            TailscaleState::Stopped => "Tailscale isn't running.",
+            TailscaleState::SignedOut => "Tailscale is signed out.",
+            TailscaleState::Running => "Tailscale isn't serving it yet.",
+        })
+    }
+}
+
 /// A one-time way in, good for [`PAIRING_LIFETIME_MS`]: the code to type, or the link.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PairingOffer {
@@ -305,6 +321,10 @@ pub struct PairingOffer {
     pub address: String,
     /// `https://agent.1lc.uz/pair#<address>/<secret>`.
     pub link: String,
+    /// Why only a browser on this machine itself can use the code: "Tailscale isn't
+    /// installed." `None` when it works from elsewhere.
+    #[serde(default)]
+    pub only_here: Option<String>,
     /// Milliseconds since the Unix epoch.
     pub expires_at: u64,
 }

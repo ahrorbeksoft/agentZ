@@ -203,6 +203,6 @@ impl SettingsPage {
             )
             .child(div().flex_none().child(control))
             .into_any_element();
-        searchable(title(permission), description(permission), row, cx)
+        searchable(&[title(permission), description(permission)], row, cx)
     }
 }

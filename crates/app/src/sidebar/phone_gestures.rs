@@ -4,12 +4,13 @@
 use std::time::Duration;
 
 use gpui::{
-    Anchor, AnyElement, App, Axis, Bounds, Context, DismissEvent, Entity, Focusable as _, Pixels,
-    ScrollEvent, ScrollSource, Subscription, Task, TouchPhase, Window, anchored, black, deferred,
-    div, point, px,
+    Anchor, AnyElement, App, Axis, Bounds, Context, DismissEvent, Entity, Pixels, ScrollEvent,
+    ScrollSource, Subscription, Task, TouchPhase, Window, anchored, black, deferred, div, point,
+    px,
 };
 use projects::Thread;
 use ui::prelude::*;
+use ui::utils::calculate_contrast_ratio;
 use ui::{ContextMenu, rems_from_px};
 
 use super::phone_home::PhoneRow;
@@ -114,10 +115,13 @@ impl Sidebar {
         let width = window.viewport_size().width;
         let key = self.phone_pan_row;
         // As the thread menu, which archives neither a terminal nor a thread in no project.
+        // Nor is there anything to swipe to while its machine is offline.
         let row_is_thread = key.is_some_and(|key| {
-            self.store(key.machine, cx)
-                .and_then(|store| store.read(cx).thread(key.thread))
-                .is_some_and(Thread::can_snooze)
+            !self.machines.read(cx).shows_offline(key.machine, cx)
+                && self
+                    .store(key.machine, cx)
+                    .and_then(|store| store.read(cx).thread(key.thread))
+                    .is_some_and(Thread::can_snooze)
         });
         match step {
             PanStep::Moved => {
@@ -309,6 +313,7 @@ impl Sidebar {
                     icon: IconName,
                     label: &'static str,
                     background: gpui::Hsla| {
+            let text = tile_text(background);
             div()
                 .id(id)
                 .debug_selector(move || selector.into())
@@ -320,13 +325,13 @@ impl Sidebar {
                 .justify_center()
                 .gap_1()
                 .bg(background)
-                .text_color(gpui::white())
+                .text_color(text)
                 .cursor_pointer()
                 .child(Icon::new(icon).size(ui::IconSize::Custom(rems_from_px(16_f32))))
                 .child(
                     Label::new(label)
                         .size(LabelSize::Custom(rems_from_px(11_f32)))
-                        .color(Color::Custom(gpui::white())),
+                        .color(Color::Custom(text)),
                 )
         };
         let snooze = matches!(self.snooze_item(key, cx), Some(SnoozeItem::Snooze(_))).then(|| {
@@ -341,7 +346,7 @@ impl Sidebar {
                 cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                     cx.stop_propagation();
                     this.phone_row_swipe = None;
-                    this.deploy_snooze_menu(key, event.position(), window, cx);
+                    this.open_snooze_menu(key, event.position(), window, cx);
                 }),
             )
             .into_any_element()
@@ -400,22 +405,7 @@ impl Sidebar {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let previous_focus = window.focused(cx);
-        let subscription = cx.subscribe_in(
-            &menu,
-            window,
-            move |this, menu, _: &DismissEvent, window, cx| {
-                if menu.focus_handle(cx).contains_focused(window, cx)
-                    && let Some(previous_focus) = &previous_focus
-                {
-                    window.focus(previous_focus, cx);
-                }
-                this.phone_thread_menu = None;
-                cx.notify();
-            },
-        );
-        window.focus(&menu.focus_handle(cx), cx);
-        self.hide_details(cx);
+        let subscription = self.focus_menu(&menu, |this| this.phone_thread_menu = None, window, cx);
         self.phone_thread_menu = Some(PhoneThreadMenu {
             key: row.key,
             row,
@@ -423,7 +413,6 @@ impl Sidebar {
             row_bounds,
             _subscription: subscription,
         });
-        cx.notify();
     }
 
     /// The scrim, raised row and anchored menu for a long-pressed thread row.
@@ -500,4 +489,16 @@ impl Sidebar {
             .into_any_element();
         Some(raised)
     }
+}
+
+/// White or black, whichever reads better on a swiped row's tile: some themes' warning and info
+/// are too light for white.
+fn tile_text(background: gpui::Hsla) -> gpui::Hsla {
+    [gpui::white(), black()]
+        .into_iter()
+        .max_by(|a, b| {
+            calculate_contrast_ratio(*a, background)
+                .total_cmp(&calculate_contrast_ratio(*b, background))
+        })
+        .unwrap_or_else(black)
 }

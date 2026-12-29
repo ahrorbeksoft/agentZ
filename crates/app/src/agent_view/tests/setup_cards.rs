@@ -71,6 +71,7 @@ fn answer_cards(client: &Entity<ServerClient>, cx: &mut VisualTestContext) -> An
                         secret: "secret".into(),
                         address: "10.0.0.2:7000".into(),
                         link: "https://agent.1lc.uz/pair#10.0.0.2:7000/secret".into(),
+                        only_here: Some("Tailscale isn't installed.".into()),
                         expires_at: 0,
                     }))
                 } else {
@@ -394,5 +395,7 @@ fn a_pairing_shows_its_code_after_allow(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("setup-card-code-5").is_some());
+    // A code only the machine's own browser can use says so.
+    assert!(cx.debug_bounds("setup-card-only-here-5").is_some());
     assert_eq!(*answers.borrow(), vec![(5, SetupAnswer::Allow)]);
 }

@@ -7,13 +7,18 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use agentz_protocol::network::RelayTunnel;
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Result, anyhow};
 use futures::AsyncReadExt as _;
 use http_client::{AsyncBody, HttpClient, HttpRequestExt as _, Method, Request, StatusCode};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::de::{DeserializeOwned, IgnoredAny};
+use serde::{Deserialize, Serialize};
 
 pub(crate) const DEFAULT_ACCOUNT_BASE_URL: &str = "https://agent.1lc.uz";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// What a request that got no answer says, in the sign-in dialog and Settings: the error
+/// itself names an internal address, and goes to the log.
+const UNREACHABLE: &str = "Couldn't reach agentZ's servers. Check your connection and try again.";
 
 pub(crate) fn account_base_url() -> String {
     #[cfg(not(target_family = "wasm"))]
@@ -78,10 +83,9 @@ impl AccountApi {
     }
 
     pub(crate) async fn logout(&self, token: &str) -> Result<()> {
-        let _: OkResponse = self
-            .json_request(Method::POST, "/api/auth/logout", Some(token), None::<&()>)
-            .await?;
-        Ok(())
+        self.json_request(Method::POST, "/api/auth/logout", Some(token), None::<&()>)
+            .await
+            .map(|_: IgnoredAny| ())
     }
 
     pub(crate) async fn list_sessions(&self, token: &str) -> Result<Vec<DeviceSession>> {
@@ -93,10 +97,34 @@ impl AccountApi {
 
     pub(crate) async fn revoke_session(&self, token: &str, session_id: &str) -> Result<()> {
         let path = format!("/api/auth/sessions/{session_id}");
-        let _: OkResponse = self
-            .json_request(Method::DELETE, &path, Some(token), None::<&()>)
-            .await?;
-        Ok(())
+        self.json_request(Method::DELETE, &path, Some(token), None::<&()>)
+            .await
+            .map(|_: IgnoredAny| ())
+    }
+
+    /// The apps let in to the account, or `None` while its server lets none in.
+    pub(crate) async fn list_connected_apps(&self, token: &str) -> Result<Option<ConnectedApps>> {
+        match self
+            .json_request(Method::GET, "/api/apps", Some(token), None::<&()>)
+            .await
+        {
+            Ok(apps) => Ok(Some(apps)),
+            Err(error)
+                if error
+                    .downcast_ref::<ApiError>()
+                    .is_some_and(|error| error.status == StatusCode::NOT_FOUND) =>
+            {
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    pub(crate) async fn remove_connected_app(&self, token: &str, id: &str) -> Result<()> {
+        let path = format!("/api/apps/{id}");
+        self.json_request(Method::DELETE, &path, Some(token), None::<&()>)
+            .await
+            .map(|_: IgnoredAny| ())
     }
 
     pub(crate) async fn change_password(
@@ -108,8 +136,14 @@ impl AccountApi {
             .await
     }
 
-    pub(crate) async fn get_vault(&self, token: &str) -> Result<RemoteVault> {
-        self.json_request(Method::GET, "/api/sync/vault", Some(token), None::<&()>)
+    /// The vault. With `known`, the revision of the one held here, an unchanged vault is
+    /// answered without its contents.
+    pub(crate) async fn get_vault(&self, token: &str, known: Option<u64>) -> Result<RemoteVault> {
+        let path = match known {
+            Some(revision) => format!("/api/sync/vault?known={revision}"),
+            None => "/api/sync/vault".to_string(),
+        };
+        self.json_request(Method::GET, &path, Some(token), None::<&()>)
             .await
     }
 
@@ -120,42 +154,21 @@ impl AccountApi {
         nonce: &str,
         ciphertext: &str,
     ) -> Result<PutVaultResult> {
-        let url = format!("{}/api/sync/vault", self.base_url);
-        let payload = serde_json::to_vec(&PutVaultRequest {
+        let path = "/api/sync/vault";
+        let body = PutVaultRequest {
             expected_revision,
             nonce,
             ciphertext,
-        })?;
-        let request = Request::builder()
-            .method(Method::PUT)
-            .uri(&url)
-            .header("Content-Type", "application/json")
-            .header("Authorization", format!("Bearer {token}"))
-            .header("X-AgentZ-Client", "1")
-            .timeout(REQUEST_TIMEOUT)
-            .body(AsyncBody::from(payload))
-            .context("building PUT /api/sync/vault request")?;
-        let response = self
-            .http
-            .send(request)
-            .await
-            .context("connecting to agent.1lc.uz")?;
-        let status = response.status();
-        let mut body = Vec::new();
-        response.into_body().read_to_end(&mut body).await?;
+        };
+        let (status, bytes) = self
+            .send(Method::PUT, path, Some(token), Some(&body))
+            .await?;
         if status == StatusCode::CONFLICT {
-            let remote: RemoteVault =
-                serde_json::from_slice(&body).context("parsing vault conflict response")?;
-            return Ok(PutVaultResult::Conflict(remote));
+            return parse(path, &bytes).map(PutVaultResult::Conflict);
         }
-        if !status.is_success() {
-            return Err(api_error(status, &body));
-        }
-        let updated: PutVaultUpdated =
-            serde_json::from_slice(&body).context("parsing vault update response")?;
+        let updated: PutVaultUpdated = parse(path, &succeeded(status, bytes)?)?;
         Ok(PutVaultResult::Updated {
             revision: updated.revision,
-            updated_at: updated.updated_at,
         })
     }
 
@@ -180,6 +193,7 @@ impl AccountApi {
         machine_id: &str,
         name: &str,
         port: u16,
+        apps: u32,
     ) -> Result<RelayTunnel> {
         self.json_request(
             Method::POST,
@@ -189,6 +203,7 @@ impl AccountApi {
                 machine_id,
                 name,
                 port,
+                apps,
             }),
         )
         .await
@@ -201,6 +216,17 @@ impl AccountApi {
         token: Option<&str>,
         body: Option<&B>,
     ) -> Result<R> {
+        let (status, bytes) = self.send(method, path, token, body).await?;
+        parse(path, &succeeded(status, bytes)?)
+    }
+
+    async fn send<B: Serialize>(
+        &self,
+        method: Method,
+        path: &str,
+        token: Option<&str>,
+        body: Option<&B>,
+    ) -> Result<(StatusCode, Vec<u8>)> {
         let url = format!("{}{}", self.base_url, path);
         let mut builder = Request::builder()
             .method(method)
@@ -220,19 +246,38 @@ impl AccountApi {
         let request = builder
             .body(async_body)
             .with_context(|| format!("building {path} request"))?;
-        let response = self
-            .http
-            .send(request)
-            .await
-            .with_context(|| format!("reaching {}", self.base_url))?;
-        let status = response.status();
-        let mut bytes = Vec::new();
-        response.into_body().read_to_end(&mut bytes).await?;
-        if !status.is_success() {
-            return Err(api_error(status, &bytes));
-        }
-        serde_json::from_slice(&bytes).with_context(|| format!("parsing {path} response"))
+        let answer = async {
+            let response = self.http.send(request).await?;
+            let status = response.status();
+            let mut bytes = Vec::new();
+            response.into_body().read_to_end(&mut bytes).await?;
+            anyhow::Ok((status, bytes))
+        };
+        answer.await.map_err(|error| {
+            log::warn!("reaching {url}: {error:#}");
+            anyhow!(UNREACHABLE)
+        })
     }
+}
+
+fn succeeded(status: StatusCode, bytes: Vec<u8>) -> Result<Vec<u8>> {
+    if status.is_success() {
+        Ok(bytes)
+    } else {
+        Err(api_error(status, &bytes))
+    }
+}
+
+/// An answer that isn't what the service sends comes from something in between, such as a
+/// café's sign-in page.
+fn parse<R: DeserializeOwned>(path: &str, bytes: &[u8]) -> Result<R> {
+    serde_json::from_slice(bytes).map_err(|error| {
+        log::warn!(
+            "the answer to {path} isn't the account service's: {error}: {}",
+            String::from_utf8_lossy(&bytes[..bytes.len().min(200)])
+        );
+        anyhow!(UNREACHABLE)
+    })
 }
 
 #[derive(Debug)]
@@ -257,17 +302,18 @@ pub(crate) fn is_unauthorized(error: &anyhow::Error) -> bool {
 }
 
 fn api_error(status: StatusCode, body: &[u8]) -> anyhow::Error {
-    let message = if let Ok(err) = serde_json::from_slice::<ApiErrorBody>(body)
-        && !err.error.is_empty()
-    {
-        err.error
-    } else {
-        let text = String::from_utf8_lossy(body);
-        let trimmed = text.trim();
-        if trimmed.is_empty() {
-            format!("server returned HTTP {}", status.as_u16())
-        } else {
-            format!("HTTP {}: {trimmed}", status.as_u16())
+    let message = match serde_json::from_slice::<ApiErrorBody>(body) {
+        Ok(body) if !body.error.is_empty() => body.error,
+        // Cloudflare's own page, when the service itself didn't answer.
+        _ => {
+            log::warn!(
+                "the account service answered HTTP {status}: {}",
+                String::from_utf8_lossy(&body[..body.len().min(200)])
+            );
+            format!(
+                "agentZ's servers have a problem (HTTP {}). Try again in a few minutes.",
+                status.as_u16()
+            )
         }
     };
     anyhow::Error::new(ApiError { status, message })
@@ -276,12 +322,6 @@ fn api_error(status: StatusCode, body: &[u8]) -> anyhow::Error {
 #[derive(Deserialize)]
 struct ApiErrorBody {
     error: String,
-}
-
-#[derive(Deserialize)]
-struct OkResponse {
-    #[allow(dead_code)]
-    ok: bool,
 }
 
 #[derive(Serialize)]
@@ -304,8 +344,7 @@ pub(crate) struct RegisterRequest<'a> {
     pub auth_key: &'a str,
     pub device_name: &'a str,
     pub device_kind: &'a str,
-    /// Remember me: without it the Worker sets no cookie, so nothing of the session
-    /// outlives the tab.
+    /// Remember me: without it the session is short and only reads the account.
     pub remember: bool,
 }
 
@@ -315,8 +354,7 @@ pub(crate) struct LoginRequest<'a> {
     pub auth_key: &'a str,
     pub device_name: &'a str,
     pub device_kind: &'a str,
-    /// Remember me: without it the Worker sets no cookie, so nothing of the session
-    /// outlives the tab.
+    /// Remember me: without it the session is short and only reads the account.
     pub remember: bool,
 }
 
@@ -331,7 +369,6 @@ pub(crate) struct AuthResponse {
     pub user: UserInfo,
     pub session_id: String,
     pub session_token: String,
-    pub vault_revision: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -342,6 +379,32 @@ pub(crate) struct DeviceSession {
     pub created_at: i64,
     pub last_seen_at: i64,
     pub current: bool,
+}
+
+/// The account's connected apps, and the address apps are given.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub(crate) struct ConnectedApps {
+    pub address: String,
+    /// How many machines an app could reach now or once they're awake.
+    pub machines: usize,
+    pub apps: Vec<ConnectedApp>,
+}
+
+/// An app the user let use agentZ through the account.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub(crate) struct ConnectedApp {
+    pub id: String,
+    /// The name it gave itself.
+    pub name: String,
+    /// The website access goes to, or `localhost` for an app on a computer.
+    pub goes_to: String,
+    /// What it may do, in words.
+    pub access: String,
+    /// The browser it was allowed from.
+    pub allowed_on: String,
+    pub created_at: i64,
+    pub last_used_at: Option<i64>,
+    pub last_machine: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -376,7 +439,6 @@ pub(crate) struct RemoteVault {
     pub revision: u64,
     pub nonce: Option<String>,
     pub ciphertext: Option<String>,
-    pub updated_at: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -384,6 +446,8 @@ struct EnsureRelayTunnelRequest<'a> {
     machine_id: &'a str,
     name: &'a str,
     port: u16,
+    /// What the machine takes of connected apps.
+    apps: u32,
 }
 
 #[derive(Serialize)]
@@ -408,10 +472,9 @@ struct PutVaultRequest<'a> {
 #[derive(Deserialize)]
 struct PutVaultUpdated {
     revision: u64,
-    updated_at: i64,
 }
 
 pub(crate) enum PutVaultResult {
-    Updated { revision: u64, updated_at: i64 },
+    Updated { revision: u64 },
     Conflict(RemoteVault),
 }

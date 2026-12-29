@@ -500,8 +500,26 @@ impl CosmicTextSystemState {
                         self.font_ids_by_family_cache.insert(fb_key, loaded.clone());
                         loaded
                     };
-                    let Some(&fb_id) = fb_ids.first() else {
-                        continue;
+                    let fb_id = match fb_ids.first() {
+                        Some(&fb_id) => fb_id,
+                        // A face that can't be a primary font for want of an 'm' (an emoji
+                        // font has none) still serves as a fallback.
+                        None => {
+                            let face = self
+                                .font_system
+                                .db()
+                                .faces()
+                                .find(|face| {
+                                    face.families
+                                        .iter()
+                                        .any(|family| fallback_name.as_str() == family.0)
+                                })
+                                .map(|face| (face.id, face.weight));
+                            let Some((id, weight)) = face else {
+                                continue;
+                            };
+                            self.font_id_for_cosmic_id(id, weight)?
+                        }
                     };
                     let db_id = self.loaded_fonts[fb_id.0].font.id();
                     if let Some(face) = self.font_system.db().face(db_id)
@@ -1637,6 +1655,36 @@ mod tests {
         assert!(!bounds(1)?.is_zero());
         assert!(bounds(3)?.is_zero());
 
+        Ok(())
+    }
+
+    #[test]
+    fn a_fallback_font_needs_no_latin_letters() -> Result<()> {
+        // The fixture with its 'm' moved to U+E123, as an emoji font has no 'm'.
+        let mut font = include_bytes!("../../gpui/test_fonts/GpuiTestColor.ttf").to_vec();
+        let ends_starts_and_deltas = [
+            0x00, 0x41, 0x00, 0x6d, 0xff, 0xff, 0, 0, 0x00, 0x41, 0x00, 0x6d, 0xff, 0xff, 0xff,
+            0xc0, 0xff, 0x96,
+        ];
+        let at = font
+            .windows(ends_starts_and_deltas.len())
+            .position(|bytes| bytes == ends_starts_and_deltas)
+            .context("the fixture's character map")?;
+        for (offset, bytes) in [(2, [0xe1, 0x23]), (10, [0xe1, 0x23]), (16, [0x1e, 0xe0])] {
+            font[at + offset..at + offset + 2].copy_from_slice(&bytes);
+        }
+
+        let text_system = CosmicTextSystem::new_without_system_fonts("Lilex");
+        text_system.add_fonts(vec![Cow::Borrowed(LILEX), Cow::Owned(font)])?;
+        let font_id = text_system.font_id(&Font {
+            fallbacks: Some(FontFallbacks::from_fonts(vec!["GpuiTestColor".into()])),
+            ..gpui::font("Lilex")
+        })?;
+        let state = text_system.0.read();
+        let chain = &state.loaded_font(font_id).user_fallback_chain;
+        assert_eq!(chain.len(), 1);
+        assert_eq!(chain[0].1, "GpuiTestColor");
+        assert!(state.loaded_font(chain[0].0).has_color_glyphs);
         Ok(())
     }
 

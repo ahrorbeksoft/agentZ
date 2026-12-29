@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
-use anyhow::{Context as _, Result};
+use anyhow::Result;
 use gpui::{AppContext as _, Context};
 use projects::ThreadId;
 use util::ResultExt as _;
@@ -17,7 +17,8 @@ impl ProjectStore {
     /// Records that this client displayed the thread's latest completion. A thread that woke
     /// from a snooze is no longer marked once it's seen, as t3code's visit clears it.
     pub fn mark_viewed(&mut self, id: ThreadId, cx: &mut Context<Self>) {
-        if self.store.has_thread_woken(id, crate::clock::now()) {
+        // Offline, the mark stays until it's seen with the machine there to hear it.
+        if self.store.has_thread_woken(id, crate::clock::now()) && self.takes_changes(cx) {
             self.wake_thread(id, cx);
         }
         let Some(completed_at) = self.store.thread(id).and_then(|thread| thread.completed_at)
@@ -73,7 +74,7 @@ impl ProjectStore {
 
 /// Where the machine's read state is kept. Tests keep theirs in memory: the data directory is
 /// the user's own unless `AGENTZ_DATA_DIR` says otherwise.
-pub(super) fn viewed_path(machine: MachineId) -> Option<PathBuf> {
+pub(crate) fn viewed_path(machine: MachineId) -> Option<PathBuf> {
     if cfg!(test) {
         return None;
     }
@@ -83,15 +84,6 @@ pub(super) fn viewed_path(machine: MachineId) -> Option<PathBuf> {
             .join("machines")
             .join(format!("viewed-{}.json", machine.slug())),
     })
-}
-
-pub(super) fn read_viewed(path: &std::path::Path) -> Result<BTreeMap<u64, SystemTime>> {
-    match crate::storage::read(path)? {
-        Some(bytes) => {
-            serde_json::from_slice(&bytes).with_context(|| format!("parsing {}", path.display()))
-        }
-        None => Ok(BTreeMap::new()),
-    }
 }
 
 fn write_viewed(path: &std::path::Path, viewed: &BTreeMap<u64, SystemTime>) -> Result<()> {

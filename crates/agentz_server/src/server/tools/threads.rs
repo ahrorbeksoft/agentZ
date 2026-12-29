@@ -5,29 +5,51 @@
 use std::time::Duration;
 
 use agentz_protocol::ConnectionId;
-use agentz_protocol::agents::{AgentId, InstallState};
+use agentz_protocol::agents::AgentId;
 use agentz_protocol::diff::{DiffScope, DiffStatus, FileChange};
-use agentz_protocol::thread::{ConnectionStatus, Entry};
+use agentz_protocol::thread::{ConnectionStatus, Entry, ThreadView};
 use futures::FutureExt as _;
-use projects::{ProjectId, Thread, ThreadCreator};
+use projects::{ProjectId, Thread, ThreadCreator, ThreadId};
 use serde_json::{Value, json};
 
 use super::tasks::read_only_subagent;
 use super::{
-    Arguments, Caller, DEFAULT_CHARS_PER_ITEM, DEFAULT_LIST_LIMIT, DEFAULT_PATCH_CHARS,
-    DEFAULT_READ_LIMIT, DEFAULT_WAIT, END_TURN_NOTE, FollowUp, LOAD_WAIT, MAX_BATCH_TASKS,
-    MAX_BATCH_THREADS, MAX_CHARS_PER_ITEM, MAX_LAST_MESSAGE_CHARS, MAX_PATCH_CHARS,
-    MAX_PROMPT_CHARS, MAX_TITLE_CHARS, MAX_WAIT, Outcome, Server, Step, account_key, failure,
-    fusion, invalid, last_agent_message, plan_status, text_item, truncate,
+    Arguments, Caller, Continuation, DEFAULT_CHARS_PER_ITEM, DEFAULT_LIST_LIMIT,
+    DEFAULT_PATCH_CHARS, DEFAULT_READ_LIMIT, DEFAULT_WAIT, END_TURN_NOTE, Failure, FollowUp,
+    LOAD_WAIT, MAX_BATCH_TASKS, MAX_BATCH_THREADS, MAX_CHARS_PER_ITEM, MAX_LAST_MESSAGE_CHARS,
+    MAX_PATCH_CHARS, MAX_PROMPT_CHARS, MAX_TITLE_CHARS, MAX_WAIT, Outcome, Server, Step,
+    account_key, created_by, failure, fusion, invalid, last_agent_message, pages, plan_status,
+    text_item, truncate,
 };
+use crate::server::kept_conversations;
 
-/// The most a `agentz_thread_list` page shows, as t3code's: Claude Code saves an MCP result
-/// over about 25,000 tokens to a file instead of showing it. Bytes, not characters, since CJK
-/// text runs near a token a character.
-const MAX_LIST_RESULT_BYTES: usize = 30_000;
+/// The longest text of a thread an app is given: with the rest of the answer around it, it
+/// stays under what apps show (`crate::server::MAX_APP_ANSWER_CHARS`).
+const MAX_APP_TEXT_CHARS: u64 = 40_000;
+/// The most the items of an `agentz_thread_read` page hold together, for the same limit as a
+/// list's page ([`pages`]). More than a list's, as a thread takes many pages and each costs the
+/// agent a request; even all CJK text (3 bytes a character) stays under it.
+const MAX_READ_RESULT_BYTES: usize = 60_000;
+
+/// The items `agentz_thread_read` asks for.
+struct AskedItems {
+    activity: bool,
+    /// The one item asked for, whole.
+    position: Option<usize>,
+    start: usize,
+    limit: usize,
+    max_chars: usize,
+}
 
 impl Server {
     pub(super) fn capabilities(&mut self, caller: Caller) -> Outcome {
+        if caller.app.is_some() {
+            return Ok(Step::Done(json!({
+                "machine": self.machine_details(),
+                "agents": self.advertised_agents(),
+                "maxBatchThreads": crate::server::MAX_APP_THREADS,
+            })));
+        }
         let caller_project = caller.project()?;
         // A thread may belong to no project, and works in its folder then.
         let (project_id, project_name, project_path) = match self.projects.project(caller_project) {
@@ -64,11 +86,79 @@ impl Server {
         let caller_agent_name = caller_agent
             .as_ref()
             .map(|id| self.agent_name(&AgentId::new(id.clone())).to_string());
-        let agents: Vec<Value> = self
-            .registry_snapshot()
+        let agents = self.advertised_agents();
+        let chat = caller.is_chat().then(|| {
+            let projects: Vec<Value> = self
+                .projects
+                .projects()
+                .iter()
+                .map(|project| {
+                    json!({
+                        "projectId": project.id.0,
+                        "name": project.name().to_string(),
+                        "path": project.path,
+                    })
+                })
+                .collect();
+            let changes = if self.chat_may_call(caller, "agentz_thread_launch") {
+                "On this machine it can also start threads in a project (agentz_thread_launch \
+                 and create_threads, with project), and message, rename, pin and archive any \
+                 project's threads by threadId."
+            } else {
+                "It can't start, message or change other threads."
+            };
+            json!({
+                "note": format!(
+                    "This thread is a chat, outside every project, working in a folder of its \
+                     own. It can list and read the threads, diffs and workspaces of every \
+                     project (pass project to agentz_thread_list and agentz_workspace_list; \
+                     pass machine for another machine's), delegate tasks, and run terminals and \
+                     commands in its folder. {changes}"
+                ),
+                "projects": projects,
+            })
+        });
+        Ok(Step::Done(json!({
+            "currentThreadId": caller.thread_id.map(|thread_id| thread_id.0),
+            "projectId": project_id,
+            "projectName": project_name,
+            "projectPath": project_path,
+            "chat": chat,
+            "agentId": caller_agent,
+            "agentName": caller_agent_name,
+            "model": caller_thread.and_then(|thread| thread.model.clone()),
+            "machine": self.machine_details(),
+            "agents": agents,
+            "features": {
+                "threadManagement": true,
+                "batchThreadCreation": true,
+                "maxBatchThreads": MAX_BATCH_THREADS,
+                "maxBatchTasks": MAX_BATCH_TASKS,
+                "incrementalThreadRead": true,
+                "appOwnedSubagents": true,
+                "diffs": true,
+                "workspaces": true,
+                "terminals": true,
+            },
+        })))
+    }
+
+    fn machine_details(&self) -> Value {
+        json!({
+            "id": self.machine.id,
+            "hostname": self.machine.hostname,
+            "os": self.machine.os,
+            "arch": self.machine.arch,
+            "status": "connected",
+        })
+    }
+
+    /// The agents installed here that agentZ runs, with what each and its accounts offer.
+    fn advertised_agents(&self) -> Vec<Value> {
+        self.registry_snapshot()
             .agents
             .iter()
-            .filter(|agent| matches!(agent.install_state, InstallState::Installed { .. }))
+            .filter(|agent| agent.install_state.is_installed())
             // Only those agentZ runs: on an account it keeps.
             .filter_map(|agent| {
                 let default_account = self.accounts.get(agent.id()).new_thread_account();
@@ -121,65 +211,16 @@ impl Server {
                 }
                 entry
             })
-            .collect();
-        let chat = caller.is_chat().then(|| {
-            let projects: Vec<Value> = self
-                .projects
-                .projects()
-                .iter()
-                .map(|project| {
-                    json!({
-                        "projectId": project.id.0,
-                        "name": project.name().to_string(),
-                        "path": project.path,
-                    })
-                })
-                .collect();
-            json!({
-                "note": "This thread is a chat, outside every project, working in a folder of \
-                         its own. It can list and read the threads, diffs and workspaces of \
-                         every project (pass project to agentz_thread_list and \
-                         agentz_workspace_list; pass machine for another machine's), delegate \
-                         tasks, and run terminals and commands in its folder. It can't start, \
-                         message or change other threads.",
-                "projects": projects,
-            })
-        });
-        Ok(Step::Done(json!({
-            "currentThreadId": caller.thread_id.map(|thread_id| thread_id.0),
-            "projectId": project_id,
-            "projectName": project_name,
-            "projectPath": project_path,
-            "chat": chat,
-            "agentId": caller_agent,
-            "agentName": caller_agent_name,
-            "model": caller_thread.and_then(|thread| thread.model.clone()),
-            "machine": {
-                "id": self.machine.id,
-                "hostname": self.machine.hostname,
-                "os": self.machine.os,
-                "arch": self.machine.arch,
-                "status": "connected",
-            },
-            "agents": agents,
-            "features": {
-                "threadManagement": true,
-                "batchThreadCreation": true,
-                "maxBatchThreads": MAX_BATCH_THREADS,
-                "maxBatchTasks": MAX_BATCH_TASKS,
-                "incrementalThreadRead": true,
-                "appOwnedSubagents": true,
-                "diffs": true,
-                "workspaces": true,
-                "terminals": true,
-            },
-        })))
+            .collect()
     }
 
     pub(super) fn thread_list(&self, caller: Caller, arguments: &Arguments) -> Outcome {
         // A chat lists every project's threads, or one project's.
         let project_id = if caller.is_chat() {
             self.chat_project(arguments, false)?
+        } else if caller.app.is_some() {
+            // Every project's, unless the call named one.
+            caller.project_id
         } else {
             Some(caller.project()?)
         };
@@ -228,26 +269,16 @@ impl Server {
             })
             .collect();
         threads.sort_by_key(|thread| std::cmp::Reverse(thread.id));
-        let total = threads.len();
-        let mut page: Vec<Value> = threads
-            .iter()
-            .skip(cursor)
-            .take(limit)
-            .map(|thread| self.thread_summary(caller, thread))
-            .collect();
-        let mut list = json!({
-            "projectId": project_id.map(|project_id| project_id.0),
-            "currentThreadId": caller.thread_id.map(|thread_id| thread_id.0),
-            "threads": [],
-            // The widest cursor the page can end with, for its size.
-            "nextCursor": total,
-            "total": total,
-        });
-        // A page cut short for size resumes at the first thread left out.
-        page.truncate(rows_within_budget(shown_bytes(&list, 0), &page));
-        let next_cursor = (cursor + page.len() < total).then_some(cursor + page.len());
-        list["threads"] = Value::Array(page);
-        list["nextCursor"] = json!(next_cursor);
+        let list = pages::with_page(
+            json!({
+                "projectId": project_id.map(|project_id| project_id.0),
+                "currentThreadId": caller.thread_id.map(|thread_id| thread_id.0),
+            }),
+            "threads",
+            &threads,
+            (cursor, limit),
+            |thread| self.thread_summary(caller, thread),
+        );
         Ok(Step::Done(list))
     }
 
@@ -276,56 +307,104 @@ impl Server {
         let max_chars = arguments
             .number("maxCharsPerItem")?
             .unwrap_or(DEFAULT_CHARS_PER_ITEM)
-            .clamp(1, MAX_CHARS_PER_ITEM) as usize;
+            .clamp(
+                1,
+                match caller.app {
+                    Some(_) => MAX_APP_TEXT_CHARS,
+                    None => MAX_CHARS_PER_ITEM,
+                },
+            ) as usize;
 
-        // The conversation lives with the agent, so a thread that isn't running is started
-        // and read once its session has loaded, as opening it in the app would.
+        let asked = AskedItems {
+            activity,
+            position,
+            start: match position {
+                Some(position) => position,
+                None => after.map_or(0, |after| after as usize + 1),
+            },
+            limit: if position.is_some() { 1 } else { limit },
+            max_chars,
+        };
+
+        let running = self.threads.get(&thread_id);
         if !timed_out {
-            if !self.threads.contains_key(&thread_id) {
-                self.start(thread_id)?;
-                return Ok(Step::Wait(LOAD_WAIT));
-            }
-            if self.threads.get(&thread_id).is_some_and(|thread| {
-                *thread.status() == ConnectionStatus::Connecting
-                    && thread.session_restore().is_none()
-            }) {
+            let is_loading = match running {
+                Some(thread) => kept_conversations::is_loading(thread),
+                // Read as it was kept, or once its agent, started for it, has its session.
+                None => {
+                    if let Some(kept) = self.read_kept_conversation(thread_id) {
+                        return Ok(Step::Then(
+                            async move {
+                                let kept = kept.await;
+                                Box::new(move |server: &mut Server| {
+                                    if let Some(kept) = kept {
+                                        return server.items_page(caller, thread_id, &kept, &asked);
+                                    }
+                                    server.start(thread_id)?;
+                                    Ok(Step::Wait(LOAD_WAIT))
+                                }) as Continuation
+                            }
+                            .boxed(),
+                        ));
+                    }
+                    self.start(thread_id)?;
+                    true
+                }
+            };
+            if is_loading {
                 return Ok(Step::Wait(LOAD_WAIT));
             }
         }
-
-        let thread = self
-            .projects
-            .thread(thread_id)
-            .ok_or_else(|| failure("thread_not_found", "The thread was deleted."))?;
-        let mut detail = self.thread_summary(caller, thread);
-        let Some(agent_thread) = self.threads.get(&thread_id) else {
+        let Some(thread) = self.threads.get(&thread_id) else {
             return Err(failure(
                 "orchestration_error",
                 "The thread's agent stopped.",
             ));
         };
-        let start = match position {
-            Some(position) => {
-                if position >= agent_thread.entries().len() {
-                    return Err(invalid(format!(
-                        "Thread {} has no item at position {position}: it has {}.",
-                        thread_id.0,
-                        agent_thread.entries().len()
-                    )));
-                }
-                position
-            }
-            None => after.map_or(0, |after| after as usize + 1),
-        };
-        let limit = if position.is_some() { 1 } else { limit };
+        self.items_page(caller, thread_id, thread, &asked)
+    }
+
+    /// What `agentz_thread_read` answers: the thread, and a page of its `conversation`.
+    fn items_page(
+        &self,
+        caller: Caller,
+        thread_id: ThreadId,
+        conversation: &ThreadView,
+        asked: &AskedItems,
+    ) -> Outcome {
+        let AskedItems {
+            activity,
+            position,
+            start,
+            limit,
+            max_chars,
+        } = *asked;
+        let thread = self
+            .projects
+            .thread(thread_id)
+            .ok_or_else(|| failure("thread_not_found", "The thread was deleted."))?;
+        let mut detail = self.thread_summary(caller, thread);
+        if let Some(position) = position
+            && position >= conversation.entries().len()
+        {
+            return Err(invalid(format!(
+                "Thread {} has no item at position {position}: it has {}.",
+                thread_id.0,
+                conversation.entries().len()
+            )));
+        }
         let mut items = Vec::new();
+        let mut bytes = 0;
         let mut has_more = false;
-        for (position, entry) in agent_thread.entries().iter().enumerate().skip(start) {
+        for (position, entry) in conversation.entries().iter().enumerate().skip(start) {
             let item = match entry {
                 Entry::UserMessage(text) => {
-                    let from = agent_thread.prompt_sender(position);
+                    let from = conversation.prompt_sender(position);
                     let mut item = text_item(position, "user_message", text, max_chars);
-                    item["createdBy"] = json!(if from.is_some() { "agent" } else { "user" });
+                    item["createdBy"] = json!(created_by(from));
+                    if let Some(app) = self.creating_app(from) {
+                        item["createdByApp"] = json!(app);
+                    }
                     if let Some(ThreadCreator::Thread(thread_id)) = from {
                         item["createdByThreadId"] = json!(thread_id.0);
                     }
@@ -333,7 +412,7 @@ impl Server {
                 }
                 Entry::AgentMessage(text) => text_item(position, "agent_message", text, max_chars),
                 Entry::Plan => {
-                    let plan: Vec<String> = agent_thread
+                    let plan: Vec<String> = conversation
                         .plan()
                         .iter()
                         .map(|item| format!("- [{}] {}", plan_status(&item.status), item.content))
@@ -344,8 +423,13 @@ impl Server {
                     text_item(position, "thought", text, max_chars)
                 }
                 Entry::ToolCall(tool_call) if activity => {
-                    let mut item =
-                        text_item(position, "tool_call", &tool_call.text.join("\n"), max_chars);
+                    // What commands print is where keys and tokens end up.
+                    let mut item = match caller.only_reads() {
+                        true => json!({"position": position, "type": "tool_call"}),
+                        false => {
+                            text_item(position, "tool_call", &tool_call.text.join("\n"), max_chars)
+                        }
+                    };
                     item["title"] = json!(tool_call.title);
                     item["status"] = serde_json::to_value(&tool_call.status).unwrap_or_default();
                     item["kind"] = serde_json::to_value(&tool_call.kind).unwrap_or_default();
@@ -362,17 +446,27 @@ impl Server {
                 | Entry::Compaction(_)
                 | Entry::Unloaded => continue,
             };
-            if items.len() == limit {
+            // Never none, so reading on always moves on.
+            bytes += serde_json::to_string(&item).map_or(0, |item| item.len());
+            if items.len() == limit || (!items.is_empty() && bytes > MAX_READ_RESULT_BYTES) {
                 has_more = true;
                 break;
             }
             items.push(item);
         }
+        if caller.app.is_some() {
+            let fitting = pages::rows_within_budget(pages::shown_bytes(&detail), &items);
+            has_more |= fitting < items.len();
+            items.truncate(fitting);
+        }
         let next_position = items.last().and_then(|item| item["position"].as_u64());
-        detail["itemCount"] = json!(agent_thread.entries().len());
-        detail["pendingApprovalCount"] = json!(agent_thread.pending_approvals());
-        detail["turnError"] = json!(agent_thread.turn_error().map(|error| error.to_string()));
-        if let ConnectionStatus::Failed(error) = agent_thread.status() {
+        detail["itemCount"] = json!(conversation.entries().len());
+        let running = self.threads.get(&thread_id);
+        let approvals = running.map_or(0, |thread| thread.pending_approvals());
+        detail["pendingApprovalCount"] = json!(approvals);
+        let turn_error = running.and_then(|thread| thread.turn_error());
+        detail["turnError"] = json!(turn_error.map(|error| error.to_string()));
+        if let Some(ConnectionStatus::Failed(error)) = running.map(|thread| thread.status()) {
             detail["error"] = json!(error.to_string());
         }
         Ok(Step::Done(json!({
@@ -381,6 +475,35 @@ impl Server {
             "nextPosition": next_position,
             "hasMore": has_more,
         })))
+    }
+
+    /// Starts the thread's agent for a message, or says why it can't take one. `whose` is what
+    /// the caller knows it as: a "thread", or its "task".
+    pub(super) fn ready_for_message(
+        &mut self,
+        thread_id: ThreadId,
+        whose: &str,
+    ) -> Result<(), Failure> {
+        self.start(thread_id)?;
+        let refused = |reason: &str| {
+            Err(failure(
+                "thread_not_sendable",
+                format!("The {whose}'s agent {reason}"),
+            ))
+        };
+        match self.thread_status(thread_id) {
+            "failed" => return refused("failed to start."),
+            "needs_login" => return refused("needs the user to log in."),
+            _ => {}
+        }
+        if self
+            .threads
+            .get(&thread_id)
+            .is_some_and(|thread| thread.lost_history().is_some())
+        {
+            return refused("couldn't load its conversation, and the user decides how it goes on.");
+        }
+        Ok(())
     }
 
     pub(super) fn thread_send(&mut self, caller: Caller, arguments: &Arguments) -> Outcome {
@@ -423,33 +546,7 @@ impl Server {
                 "The thread is a delegated task. Use task_send, task_status or task_cancel.",
             ));
         }
-        self.start(thread_id)?;
-        match self.thread_status(thread_id) {
-            "failed" => {
-                return Err(failure(
-                    "thread_not_sendable",
-                    "The thread's agent failed to start.",
-                ));
-            }
-            "needs_login" => {
-                return Err(failure(
-                    "thread_not_sendable",
-                    "The thread's agent needs the user to log in.",
-                ));
-            }
-            _ => {}
-        }
-        if self
-            .threads
-            .get(&thread_id)
-            .is_some_and(|thread| thread.lost_history().is_some())
-        {
-            return Err(failure(
-                "thread_not_sendable",
-                "The thread's agent couldn't load its conversation, and the user decides how it \
-                 goes on.",
-            ));
-        }
+        self.ready_for_message(thread_id, "thread")?;
         let from = caller.creator();
         let delivery = if !self.is_busy(thread_id) {
             self.leave_dead_connection(thread_id);
@@ -530,22 +627,38 @@ impl Server {
             .number("timeoutMs")?
             .map_or(DEFAULT_WAIT, Duration::from_millis)
             .min(MAX_WAIT);
-        let busy = self.is_busy(thread_id);
-        if busy && !timed_out {
+        if self.is_busy(thread_id) && !timed_out {
             return Ok(Step::Wait(timeout));
         }
-        let (last_message, truncated) = self
-            .threads
-            .get(&thread_id)
-            .and_then(|thread| last_agent_message(thread.entries()))
+        if !self.threads.contains_key(&thread_id)
+            && let Some(kept) = self.read_kept_conversation(thread_id)
+        {
+            return Ok(Step::Then(
+                async move {
+                    let kept = kept.await;
+                    Box::new(move |server: &mut Server| {
+                        Ok(Step::Done(server.waited_result(thread_id, kept.as_ref())))
+                    }) as Continuation
+                }
+                .boxed(),
+            ));
+        }
+        let thread = self.threads.get(&thread_id).map(|thread| &**thread);
+        Ok(Step::Done(self.waited_result(thread_id, thread)))
+    }
+
+    /// What `agentz_thread_wait` answers: how the thread stands and the last its agent said.
+    fn waited_result(&self, thread_id: ThreadId, conversation: Option<&ThreadView>) -> Value {
+        let (last_message, truncated) = conversation
+            .and_then(|conversation| last_agent_message(conversation.entries()))
             .map(|message| truncate(message, MAX_LAST_MESSAGE_CHARS))
             .map_or((None, false), |(message, truncated)| {
                 (Some(message), truncated)
             });
-        Ok(Step::Done(json!({
+        json!({
             "threadId": thread_id.0,
             "status": self.thread_status(thread_id),
-            "timedOut": busy,
+            "timedOut": self.is_busy(thread_id),
             "lastAgentMessage": last_message,
             "lastAgentMessageTruncated": truncated,
             "turnError": self
@@ -553,7 +666,7 @@ impl Server {
                 .get(&thread_id)
                 .and_then(|thread| thread.turn_error())
                 .map(|error| error.to_string()),
-        })))
+        })
     }
 
     pub(super) fn thread_interrupt(&mut self, caller: Caller, arguments: &Arguments) -> Outcome {
@@ -651,7 +764,13 @@ impl Server {
         let max_chars = arguments
             .number("maxChars")?
             .unwrap_or(DEFAULT_PATCH_CHARS)
-            .clamp(1, MAX_PATCH_CHARS) as usize;
+            .clamp(
+                1,
+                match caller.app {
+                    Some(_) => MAX_APP_TEXT_CHARS,
+                    None => MAX_PATCH_CHARS,
+                },
+            ) as usize;
         let checkpoints = self
             .checkpoints(thread_id)
             .ok_or_else(|| failure("thread_not_found", "The thread was deleted."))?;
@@ -709,28 +828,4 @@ impl Server {
             .boxed(),
         ))
     }
-}
-
-/// How many leading rows of a thread list page fit [`MAX_LIST_RESULT_BYTES`] with the rest
-/// of the page (`envelope_bytes`). Never none of a page that has rows, so paging moves on.
-fn rows_within_budget(envelope_bytes: usize, rows: &[Value]) -> usize {
-    let mut bytes = envelope_bytes;
-    let mut count = 0;
-    for row in rows {
-        // A row sits two levels down in the page, after a comma and a line break.
-        bytes += shown_bytes(row, 2) + 2;
-        if count > 0 && bytes > MAX_LIST_RESULT_BYTES {
-            break;
-        }
-        count += 1;
-    }
-    count
-}
-
-/// The bytes of `value` as an agent reads it, `depth` levels down in a result:
-/// `mcp_tools::call_result` pretty-prints it, two spaces a level.
-fn shown_bytes(value: &Value, depth: usize) -> usize {
-    let text = serde_json::to_string_pretty(value).unwrap_or_default();
-    let lines = text.matches('\n').count() + 1;
-    text.len() + lines * depth * 2
 }

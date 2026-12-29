@@ -70,8 +70,24 @@ fn downloads_other_machines_servers_from_the_release() {
         ))
     };
 
-    for _ in 0..2 {
-        let path = download("Linux", "aarch64").expect("downloads");
+    // Two machines want it at once, as after an update, and one later.
+    let platform = || RemotePlatform::from_uname("Linux", "aarch64").expect("parses");
+    let concurrently = |platform| {
+        download_remote_server(
+            http_client.as_ref(),
+            directory.path(),
+            "https://example.com/agentZ",
+            "v9.9.9",
+            platform,
+        )
+    };
+    let (first, second) = smol::block_on(futures::future::join(
+        concurrently(platform()),
+        concurrently(platform()),
+    ));
+    let third = download("Linux", "aarch64");
+    for path in [first, second, third] {
+        let path = path.expect("downloads");
         assert_eq!(std::fs::read(&path).expect("reads it"), server);
     }
     assert_eq!(downloads.load(SeqCst), 1);
@@ -391,5 +407,23 @@ fn a_prefetched_thread_arrives_as_a_window(cx: &mut TestAppContext) {
     // It took the first flight's answer.
     client.read_with(cx, |client, _| {
         assert!(client.prefetched_threads_for_test().is_empty());
+    });
+}
+
+/// A machine that failed keeps saying why while it's tried again, however the next try ends.
+#[gpui::test]
+fn a_machine_tried_again_keeps_its_failure(cx: &mut TestAppContext) {
+    cx.update(crate::init_for_test);
+    let client = cx
+        .update(|cx| ServerClient::new_for_test(crate::machines::MachineId::Local, "m".into(), cx));
+    client.update(cx, |client, cx| {
+        let failed = |error: &str| MachineStatus::Reconnecting(error.to_string().into());
+        client.disconnected(failed("Connection refused"), cx);
+        assert!(!client.is_connecting());
+        client.is_trying = true;
+        assert!(client.is_connecting());
+        assert_eq!(client.status(), &failed("Connection refused"));
+        client.disconnected(failed("No route to host"), cx);
+        assert!(!client.is_connecting(), "the try ended");
     });
 }

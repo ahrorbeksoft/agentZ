@@ -159,7 +159,7 @@ fn a_topic_keeps_its_picks_wherever_it_moves() {
     };
     let carried = |titles: &[&str]| {
         let mut new = design(titles);
-        let picks = carry_over(&old, &old_picks, 1, &mut new, &[], |_| None);
+        let picks = carry_over(&old, &old_picks, 1, &mut new, &[], |_, _| false);
         assert_eq!(picks.dropped, Vec::<String>::new());
         assert_eq!(new.gone, Vec::<String>::new());
         let new_variants: Vec<bool> = new

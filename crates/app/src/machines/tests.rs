@@ -181,6 +181,124 @@ fn machines_that_use_shared_settings_are_given_them(cx: &mut gpui::TestAppContex
     std::fs::remove_dir_all(folder).ok();
 }
 
+/// A shared skill that came with the account has no files on this device, or the ones it had
+/// before another device replaced it. A machine that was given it hands its own over; with none
+/// that can, a machine keeps the earlier one it has.
+#[gpui::test]
+fn a_shared_skill_from_the_account_is_taken_from_a_machine_that_has_it(
+    cx: &mut gpui::TestAppContext,
+) {
+    use agentz_protocol::skills::{Skill, SkillFile};
+    use agentz_protocol::{Request, Response};
+
+    use crate::app_settings::AppSettingsStore;
+    use crate::server_client::{MachineStatus, ServerClient};
+    use crate::shared_settings::{MachineSharing, SharedSkill, create_skill};
+
+    /// When the other device replaced it, in milliseconds since the epoch.
+    const REPLACED: u64 = 1_000_000_000;
+
+    let (has_it, needs_it) = (MachineId::Local, MachineId::Remote(1));
+    let files = vec![SkillFile {
+        path: "SKILL.md".into(),
+        data: "LS0tCm5hbWU6IHJldmlldwpkZXNjcmlwdGlvbjogUmV2aWV3cyBhIGNoYW5nZS4KLS0tClJlYWQgaXQu"
+            .into(),
+        executable: false,
+    }];
+    let clients = cx.update(|cx| {
+        crate::init_for_test(cx);
+        let clients: Vec<_> = [has_it, needs_it]
+            .into_iter()
+            .map(|machine| {
+                let client = ServerClient::new_for_test(machine, machine.slug().into(), cx);
+                client.update(cx, |client, cx| {
+                    let files = files.clone();
+                    client.answer_for_test(move |request| match request {
+                        Request::ReadSkill(_) => Some(Response::SkillFiles(files.clone())),
+                        Request::AddSkill(_) | Request::DeleteSkill(_) => Some(Response::Ok),
+                        _ => None,
+                    });
+                    client.set_skills_for_test(
+                        vec![Skill {
+                            name: "review".into(),
+                            description: String::new(),
+                            path: "/skills/review/SKILL.md".into(),
+                            skipped: Vec::new(),
+                            kept_off: Vec::new(),
+                            source: None,
+                            update: None,
+                        }],
+                        cx,
+                    );
+                    client.set_session_loaded_for_test(cx);
+                });
+                client
+            })
+            .collect();
+        AppSettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(
+                |settings| {
+                    settings.shared.put_skill(SharedSkill {
+                        name: "review".into(),
+                        description: String::new(),
+                        revision: REPLACED,
+                    });
+                    for (machine, given) in [(has_it, REPLACED), (needs_it, 1)] {
+                        *settings.shared.sharing_mut(machine) = MachineSharing {
+                            skills_given: BTreeMap::from([("review".into(), given)]),
+                            ..MachineSharing::following()
+                        };
+                    }
+                },
+                cx,
+            )
+        });
+        clients[0].update(cx, |client, cx| {
+            client.set_status_for_test(MachineStatus::Connecting, cx)
+        });
+        super::init_for_test(clients.clone(), cx);
+        clients
+    });
+    let folder = cx.update(|cx| {
+        AppSettingsStore::global(cx)
+            .read(cx)
+            .shared_skills_folder()
+            .clone()
+    });
+    create_skill(&folder, "review", "Before.", "What it was.").expect("its earlier files");
+    std::fs::File::options()
+        .write(true)
+        .open(folder.join("review/SKILL.md"))
+        .and_then(|file| file.set_modified(std::time::UNIX_EPOCH))
+        .expect("written long ago");
+    let sent = |cx: &mut gpui::TestAppContext| -> Vec<Request> {
+        clients[1].read_with(cx, |client, _| {
+            client
+                .sent_for_test()
+                .into_iter()
+                .filter(|request| matches!(request, Request::AddSkill(_) | Request::DeleteSkill(_)))
+                .collect()
+        })
+    };
+    clients[1].update(cx, |client, cx| client.set_session_loaded_for_test(cx));
+    cx.run_until_parked();
+    assert_eq!(sent(cx), [], "nothing can give it yet");
+
+    clients[0].update(cx, |client, cx| client.set_online_for_test(cx));
+    cx.run_until_parked();
+    assert_eq!(
+        sent(cx),
+        [
+            Request::DeleteSkill("review".into()),
+            Request::AddSkill(files)
+        ]
+    );
+    // Kept here too, for the next machine.
+    let kept = std::fs::read_to_string(folder.join("review/SKILL.md")).expect("its files");
+    assert!(kept.contains("Reviews a change."), "{kept}");
+    std::fs::remove_dir_all(folder).ok();
+}
+
 fn identity() -> RepositoryIdentity {
     RepositoryIdentity {
         canonical_key: "github.com/t3tools/t3code".into(),
@@ -188,7 +306,6 @@ fn identity() -> RepositoryIdentity {
         remote_name: "upstream".into(),
         remote_url: "https://github.com/t3tools/t3code.git".into(),
         display_name: Some("T3 Code".into()),
-        owner: Some("t3tools".into()),
         name: Some("t3code".into()),
     }
 }
@@ -537,4 +654,78 @@ fn a_fresh_client_sends_no_agent_behavior_set_requests_on_connect(cx: &mut gpui:
             "a fresh client pushed default settings to the server on connect: {overwrites:?}"
         );
     }
+}
+
+/// An agent's command on another machine is stopped there when the agent's own machine drops
+/// off, as nobody is left to say its call is gone.
+#[gpui::test]
+fn a_dropped_machines_commands_elsewhere_are_stopped(cx: &mut gpui::TestAppContext) {
+    use agentz_protocol::{PeerMachine, Peers, RELAYED_COMMAND, RelayToolCall, Request};
+
+    use crate::server_client::{MachineStatus, ServerClient, ServerClientEvent};
+
+    let (source, target) = cx.update(|cx| {
+        crate::init_for_test(cx);
+        let source = ServerClient::new_for_test(MachineId::Remote(1), "devbox".into(), cx);
+        let target = ServerClient::new_for_test(MachineId::Remote(2), "builder".into(), cx);
+        for client in [&source, &target] {
+            client.update(cx, |client, cx| {
+                client.hold_unanswered_for_test();
+                client.set_online_for_test(cx);
+            });
+        }
+        super::init_for_test(vec![source.clone(), target.clone()], cx);
+        (source, target)
+    });
+    cx.run_until_parked();
+    source.update(cx, |client, cx| {
+        client.set_peers(
+            Peers {
+                this_machine: "devbox".into(),
+                is_remote: true,
+                machines: vec![PeerMachine {
+                    name: "builder".into(),
+                    online: true,
+                }],
+                checkouts: Vec::new(),
+            },
+            cx,
+        );
+        cx.emit(ServerClientEvent::RelayToolCall(RelayToolCall {
+            relay_id: 1,
+            machine: "builder".into(),
+            path: None,
+            from_chat: false,
+            name: "agentz_command_run".into(),
+            arguments: serde_json::json!({"command": "make", RELAYED_COMMAND: "key-1"}),
+        }));
+    });
+    cx.run_until_parked();
+    let stopped = |cx: &mut gpui::TestAppContext| {
+        target.read_with(cx, |client, _| {
+            client
+                .sent_for_test()
+                .into_iter()
+                .filter(|request| {
+                    matches!(request, Request::StopRelayedCommand { command } if command == "key-1")
+                })
+                .count()
+        })
+    };
+    // Other news of the machine leaves the command running.
+    source.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert_eq!(stopped(cx), 0);
+    assert!(target.read_with(cx, |client, _| {
+        client
+            .sent_for_test()
+            .iter()
+            .any(|request| matches!(request, Request::CallTool { .. }))
+    }));
+
+    source.update(cx, |client, cx| {
+        client.set_status_for_test(MachineStatus::Connecting, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(stopped(cx), 1);
 }

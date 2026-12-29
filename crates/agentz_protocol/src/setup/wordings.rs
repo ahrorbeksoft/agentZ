@@ -598,9 +598,9 @@ pub static CATALOG_WORDINGS: &[(&str, CatalogWording)] = worded![
     ),
     (
         "agentz_thread_restore",
-        "Restore the checkpoint",
-        "Restoring the checkpoint",
-        "Restored the checkpoint",
+        "Revert the changes",
+        "Reverting the changes",
+        "Reverted the changes",
         []
     ),
     (

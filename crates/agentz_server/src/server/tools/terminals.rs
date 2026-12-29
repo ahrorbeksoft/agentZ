@@ -45,8 +45,13 @@ impl Server {
             // A chat's are those it opened, and its own drawer.
             .filter(|thread| match caller.is_chat() {
                 true => self.chat_owns(caller, thread),
+                // An app's are every project's.
                 false => {
-                    caller.project_id == Some(thread.project_id) || is_machine_terminal(thread)
+                    is_machine_terminal(thread)
+                        || match caller.app {
+                            Some(_) => self.projects.project(thread.project_id).is_some(),
+                            None => caller.project_id == Some(thread.project_id),
+                        }
                 }
             })
             .filter_map(|thread| {
@@ -73,6 +78,15 @@ impl Server {
                 return Err(invalid("Pass folder or workspaceStrategy, not both."));
             }
             return self.start_machine_terminal(caller, folder, command);
+        }
+        if caller.app.is_some() {
+            let (folder, project_id) = self.app_folder(caller, arguments)?;
+            let is_root = self
+                .projects
+                .project(project_id)
+                .is_some_and(|project| project.path == folder);
+            let folder = (!is_root).then_some(folder);
+            return self.start_terminal_thread(caller, project_id, folder, command);
         }
         // A chat's terminal is a shell in its folder: chats are only conversations.
         let project_id = match caller.project()? {
@@ -230,13 +244,18 @@ impl Server {
             .number("timeoutMs")?
             .map_or(DEFAULT_TERMINAL_WAIT, Duration::from_millis)
             .min(MAX_WAIT);
-        let text = self.terminal_text(&key, &source);
-        let matched = pattern.is_some_and(|pattern| text.contains(pattern));
         let exited = self
             .terminals
             .running
             .get(&key)
             .is_none_or(|running| running.terminal.exit().is_some());
+        // Tried again after everything the server takes in, from any thread, so the text is
+        // read only for something.
+        if pattern.is_none() && !exited && !timed_out {
+            return Ok(Step::Wait(timeout));
+        }
+        let text = self.terminal_text(&key, &source);
+        let matched = pattern.is_some_and(|pattern| text.contains(pattern));
         if !matched && !exited && !timed_out {
             return Ok(Step::Wait(timeout));
         }

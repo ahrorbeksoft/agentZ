@@ -436,14 +436,18 @@ impl TextSystem {
     // Consider removing this?
     /// Returns the shaped layout width of for the given character, in the given font and size.
     pub fn layout_width(&self, font_id: FontId, font_size: Pixels, ch: char) -> Pixels {
-        let mut buffer = [0; 4];
-        let buffer = ch.encode_utf8(&mut buffer);
+        self.layout_text_width(font_id, font_size, ch.encode_utf8(&mut [0; 4]))
+    }
+
+    /// The width of `text` shaped as one piece, uncached. The characters of a grapheme can
+    /// share one glyph, so their own widths don't add up to its width.
+    fn layout_text_width(&self, font_id: FontId, font_size: Pixels, text: &str) -> Pixels {
         self.platform_text_system
             .layout_line(
-                buffer,
+                text,
                 font_size,
                 &[FontRun {
-                    len: buffer.len(),
+                    len: text.len(),
                     font_id,
                 }],
             )

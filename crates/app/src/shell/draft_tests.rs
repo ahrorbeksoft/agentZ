@@ -72,10 +72,7 @@ pub(super) fn install_mock_agent(cx: &mut App) {
                         icon: None,
                     },
                     supports_current_platform: true,
-                    install_state: InstallState::Installed {
-                        version: "1.0.0".into(),
-                        update_available: false,
-                    },
+                    install_state: InstallState::installed("1.0.0"),
                     custom_command: None,
                     accounts: None,
                 }],
@@ -144,7 +141,7 @@ fn launch_opens_a_draft_in_the_latest_threads_project(cx: &mut TestAppContext) {
     cx.run_until_parked();
     // Nothing until the session says what there is.
     assert!(created.borrow().is_empty());
-    assert!(cx.debug_bounds("welcome-Open Folder…").is_none());
+    assert!(cx.debug_bounds("welcome-Add Project…").is_none());
 
     store.update(cx, |store, cx| {
         store.set_snapshot(demo_snapshot(&[], &[]), cx)
@@ -246,8 +243,8 @@ fn the_welcome_page_shows_until_the_first_project(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     let open_folder = cx
-        .debug_bounds("welcome-Open Folder…")
-        .expect("Open Folder is listed");
+        .debug_bounds("welcome-Add Project…")
+        .expect("Add Project is listed");
     let install = cx
         .debug_bounds("welcome-Install an Agent…")
         .expect("installing an agent is listed");
@@ -267,7 +264,7 @@ fn the_welcome_page_shows_until_the_first_project(cx: &mut TestAppContext) {
     cx.update(|_, cx| install_mock_agent(cx));
     cx.run_until_parked();
     assert!(cx.debug_bounds("welcome-Install an Agent…").is_none());
-    assert!(cx.debug_bounds("welcome-Open Folder…").is_some());
+    assert!(cx.debug_bounds("welcome-Add Project…").is_some());
 
     // The first project opens a draft in it.
     store.update(cx, |store, cx| {
@@ -281,7 +278,7 @@ fn the_welcome_page_shows_until_the_first_project(cx: &mut TestAppContext) {
         )
     });
     cx.run_until_parked();
-    assert!(cx.debug_bounds("welcome-Open Folder…").is_none());
+    assert!(cx.debug_bounds("welcome-Add Project…").is_none());
     assert_eq!(*created.borrow(), [ProjectId(1)]);
     assert_eq!(active_thread(&shell, cx), Some(8));
 }
@@ -356,4 +353,39 @@ fn opening_an_existing_thread_cancels_an_in_flight_draft(cx: &mut TestAppContext
     });
     cx.run_until_parked();
     assert_eq!(active_thread(&shell, cx), Some(5));
+}
+
+/// With a project but no agent on any machine, Welcome shows how to install one: a draft has
+/// nothing to start in.
+#[gpui::test]
+fn the_welcome_page_stays_until_an_agent_is_installed(cx: &mut TestAppContext) {
+    let (store, _) = init_for_drafts(cx);
+    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
+    store.update(cx, |store, cx| {
+        store.set_snapshot(demo_snapshot(&[], &[]), cx)
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("welcome-Install an Agent…").is_some());
+    cx.update(|_, cx| install_mock_agent(cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("welcome-Install an Agent…").is_none());
+    assert_eq!(active_thread(&shell, cx), Some(9));
+}
+
+/// Asked for a thread that's gone, as from an old notification, what's shown stays.
+#[gpui::test]
+fn opening_a_deleted_thread_leaves_settings_open(cx: &mut TestAppContext) {
+    let (store, _) = init_for_drafts(cx);
+    cx.update(install_mock_agent);
+    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
+    store.update(cx, |store, cx| {
+        store.set_snapshot(demo_snapshot(&[7], &[]), cx)
+    });
+    cx.run_until_parked();
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open_settings(&OpenSettings, window, cx);
+        shell.open_thread(local_thread(7), window, cx);
+        assert!(shell.settings_page.is_some());
+        assert_eq!(shell.active_thread, Some(local_thread(9)));
+    });
 }

@@ -215,7 +215,7 @@ async fn sign_in_by_browser_callback() {
     let authorization_url = begin_sign_in(&mut client, &fake, "fake").await;
     let callback = authorize_and_call_back(&authorization_url).await;
     assert_eq!(callback.status, 200);
-    assert!(callback.body.contains("Authorization Successful"));
+    assert!(callback.body.contains("Signed in to fake"));
     wait_for_sign_in(&mut client, "fake", McpSignInState::SignedIn).await;
     let status = sign_in(&client, "fake").expect("a status");
     assert_eq!(status.issuer.as_deref(), Some(fake.url.as_str()));
@@ -331,7 +331,7 @@ async fn callback_rejects_strays_but_the_sign_in_lives() {
         .await
         .expect("stray");
     assert_eq!(stray.status, 404);
-    assert!(stray.body.contains("Authorization Failed"));
+    assert!(stray.body.contains("The sign-in didn&#x27;t work"));
 
     // So is a callback whose state isn't the one this attempt sent out.
     let wrong = raw_get(
@@ -341,7 +341,7 @@ async fn callback_rejects_strays_but_the_sign_in_lives() {
     .await
     .expect("wrong state");
     assert_eq!(wrong.status, 400);
-    assert!(wrong.body.contains("Authorization Failed"));
+    assert!(wrong.body.contains("The sign-in didn&#x27;t work"));
     let status = sign_in(&client, "fake").expect("a status");
     assert_eq!(status.state, McpSignInState::Authenticating);
 
@@ -349,6 +349,58 @@ async fn callback_rejects_strays_but_the_sign_in_lives() {
     let callback = authorize_and_call_back(&authorization_url).await;
     assert_eq!(callback.status, 200);
     wait_for_sign_in(&mut client, "fake", McpSignInState::SignedIn).await;
+}
+
+/// Declining in the browser ends the sign-in and says so, by the listener or a pasted address;
+/// a refusal that isn't this attempt's changes nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_declined_sign_in_ends() {
+    let server = start_server();
+    let fake = FakeOAuth::start(Registration::Dcr).await.expect("fake");
+    let mut client = connect(&server).await;
+    let declined = McpSignInState::Error("OAuth authorization failed: access_denied".into());
+    let refusal = |authorization_url: &Url, state: Option<&str>| {
+        let parameter = |wanted: &str| {
+            authorization_url
+                .query_pairs()
+                .find(|(name, _)| name == wanted)
+                .map(|(_, value)| value.into_owned())
+                .expect("the parameter")
+        };
+        let mut callback = Url::parse(&parameter("redirect_uri")).expect("a redirect_uri");
+        callback
+            .query_pairs_mut()
+            .append_pair("error", "access_denied")
+            .append_pair("state", state.unwrap_or(&parameter("state")));
+        callback
+    };
+
+    let authorization_url = begin_sign_in(&mut client, &fake, "fake").await;
+    let foreign = raw_get(&refusal(&authorization_url, Some("not-the-state")))
+        .await
+        .expect("answered");
+    assert_eq!(foreign.status, 400);
+    client.ok(Request::SubscribeSession).await;
+    let status = sign_in(&client, "fake").expect("a status");
+    assert_eq!(status.state, McpSignInState::Authenticating);
+    let answer = raw_get(&refusal(&authorization_url, None))
+        .await
+        .expect("answered");
+    assert_eq!(answer.status, 400);
+    assert!(answer.body.contains("The sign-in didn&#x27;t work"));
+    wait_for_sign_in(&mut client, "fake", declined.clone()).await;
+
+    let authorization_url = start(&mut client, "fake").await;
+    wait_for_sign_in(&mut client, "fake", McpSignInState::Authenticating).await;
+    let error = client
+        .request(Request::McpSignIn(McpSignInRequest::Complete {
+            server: "fake".into(),
+            callback_url: refusal(&authorization_url, None).into(),
+        }))
+        .await
+        .expect_err("a declined sign-in can't complete");
+    assert!(error.message.contains("access_denied"), "{}", error.message);
+    wait_for_sign_in(&mut client, "fake", declined).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

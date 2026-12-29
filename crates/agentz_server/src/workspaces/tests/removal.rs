@@ -3,7 +3,7 @@
 
 use super::super::removal::set_aside;
 use super::super::*;
-use super::{repository, run};
+use super::{recreate, repository, run};
 use agentz_protocol::workspace::WorkspaceRemoval;
 
 async fn worktree(root: &Path, repo: &Path, branch: &str) -> Workspace {
@@ -32,6 +32,14 @@ async fn pasture(root: &Path, repo: &Path) -> Workspace {
     .expect("creates")
 }
 
+/// A workspace removed at the commit, on its own branch.
+fn at(head: &str) -> CheckedOut {
+    CheckedOut {
+        head: Some(head.to_string()),
+        ..Default::default()
+    }
+}
+
 /// t3code's 45ec281e7: a worktree on a drive that isn't connected looks deleted to git, and
 /// `git worktree prune` for another one would forget it, breaking it for when it's back.
 #[tokio::test]
@@ -48,7 +56,9 @@ async fn only_the_worktree_asked_about_is_forgotten() {
     std::fs::rename(&drive, &unplugged).expect("rename");
 
     std::fs::remove_dir_all(&gone.path).expect("remove");
-    recreate(&repo, &gone, None).await.expect("made again");
+    recreate(&repo, &gone, &CheckedOut::default())
+        .await
+        .expect("made again");
     let removal = remove(&repo, &gone, false).await.expect("removes");
     assert_eq!(removal, WorkspaceRemoval::Removed);
     std::fs::create_dir_all(&gone.path).expect("create");
@@ -66,7 +76,70 @@ async fn only_the_worktree_asked_about_is_forgotten() {
     let holder_arg = holder.to_string_lossy();
     run(&repo, &["worktree", "add", "-q", &holder_arg, "gone"]).await;
     std::fs::remove_dir_all(&holder).expect("remove");
-    recreate(&repo, &gone, None).await.expect("made again");
+    recreate(&repo, &gone, &CheckedOut::default())
+        .await
+        .expect("made again");
+}
+
+/// A server stopped while git made a removed worktree again leaves part of it, locked as git
+/// locks one it's still filling: that's cleared, and the worktree made anew. One that was
+/// finished keeps what's been written there since.
+#[tokio::test]
+async fn half_of_a_worktree_made_again_is_cleared() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let repo = repository(root.path()).await;
+    let workspace = worktree(root.path(), &repo, "work").await;
+    let path = workspace.path.to_string_lossy();
+    run(
+        &repo,
+        &["worktree", "lock", "--reason", "initializing", &path],
+    )
+    .await;
+    let is_whole = is_whole_or_cleared(&repo, &workspace, &CheckedOut::default(), false).await;
+    assert!(is_whole.expect("looks at it"), "locked, but whole");
+    std::fs::remove_file(workspace.path.join("README.md")).expect("remove");
+    let index = run(
+        &workspace.path,
+        &["rev-parse", "--path-format=absolute", "--git-path", "index"],
+    )
+    .await;
+    std::fs::remove_file(index.trim()).expect("remove");
+
+    let is_whole = is_whole_or_cleared(&repo, &workspace, &CheckedOut::default(), false).await;
+    assert!(!is_whole.expect("clears it"));
+    recreate(&repo, &workspace, &CheckedOut::default())
+        .await
+        .expect("made again");
+    assert!(workspace.path.join("README.md").exists());
+
+    std::fs::write(workspace.path.join("newer.txt"), "newer\n").expect("write");
+    let is_whole = is_whole_or_cleared(&repo, &workspace, &CheckedOut::default(), false).await;
+    assert!(is_whole.expect("looks at it"));
+    assert!(workspace.path.join("newer.txt").exists());
+}
+
+/// A pasture made again that's at its branch is whole, unless setup commands were to run in it:
+/// the server may have stopped before they had.
+#[tokio::test]
+async fn a_pasture_whose_setup_commands_may_not_have_run_is_cleared() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let repo = repository(root.path()).await;
+    let pasture = super::super::create(NewWorkspace {
+        kind: WorkspaceKind::Pasture,
+        repo: repo.clone(),
+        data_dir: root.path().join("data"),
+        base: Some("main".into()),
+        branch: Some("work".into()),
+        submodules: false,
+    })
+    .await
+    .expect("a pasture");
+    let was = CheckedOut::of(&pasture.path).await;
+    let is_whole = is_whole_or_cleared(&repo, &pasture, &was, false).await;
+    assert!(is_whole.expect("looks at it"));
+    let is_whole = is_whole_or_cleared(&repo, &pasture, &was, true).await;
+    assert!(!is_whole.expect("clears it"));
+    assert!(!pasture.path.exists());
 }
 
 /// t3code's 0d413237b: git deletes a worktree file by file, so a server stopped meanwhile left
@@ -82,7 +155,9 @@ async fn a_removal_that_stops_halfway_leaves_no_half_checkout() {
     std::fs::remove_file(aside.join("README.md")).expect("remove");
     assert!(!workspace.path.exists());
 
-    recreate(&repo, &workspace, None).await.expect("made again");
+    recreate(&repo, &workspace, &CheckedOut::default())
+        .await
+        .expect("made again");
     assert_eq!(run(&workspace.path, &["status", "--porcelain"]).await, "");
     assert!(workspace.path.join("README.md").exists());
     std::fs::write(workspace.path.join("newer.txt"), "newer\n").expect("write");
@@ -150,7 +225,7 @@ async fn a_pasture_is_made_again_with_what_it_pushed() {
 
     let removal = remove(&repo, &pasture, false).await.expect("removes");
     assert_eq!(removal, WorkspaceRemoval::Removed);
-    recreate(&repo, &pasture, Some(&head))
+    recreate(&repo, &pasture, &at(&head))
         .await
         .expect("made again");
     assert!(pasture.path.join("work.txt").exists());
@@ -191,19 +266,19 @@ async fn a_pasture_comes_back_only_from_a_remote_the_project_has() {
     // Offline, it waits rather than go on without the work.
     let offline = root.path().join("offline.git");
     std::fs::rename(&fork, &offline).expect("rename");
-    recreate(&repo, &pasture, Some(&head))
+    recreate(&repo, &pasture, &at(&head))
         .await
         .expect_err("its commit can't be fetched");
     assert!(!pasture.path.exists());
     std::fs::rename(&offline, &fork).expect("rename");
-    recreate(&repo, &pasture, Some(&head))
+    recreate(&repo, &pasture, &at(&head))
         .await
         .expect("made again");
     assert!(pasture.path.join("work.txt").exists());
 
     // A branch deleted there since, as once it's merged, starts again from its base.
     remove(&repo, &pasture, true).await.expect("removes");
-    recreate(&repo, &pasture, Some(&"1".repeat(40)))
+    recreate(&repo, &pasture, &at(&"1".repeat(40)))
         .await
         .expect("made again");
     assert!(!pasture.path.join("work.txt").exists());

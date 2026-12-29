@@ -91,40 +91,39 @@ pub(crate) async fn write(key: &str, value: String) -> Result<()> {
     written.context("writing a machine's copy")
 }
 
-/// Deletes the copies of any machine but `kept`'s.
-pub(crate) async fn keep_only(kept: &[String]) -> Result<()> {
+/// The keys there's a copy for.
+pub(crate) async fn keys() -> Result<Vec<String>> {
     let database = open().await?;
-    let removed = async {
-        let store = |mode| {
-            database
-                .transaction_with_str_and_mode(STORE, mode)
-                .and_then(|transaction| transaction.object_store(STORE))
-                .map_err(js_error)
-        };
-        let keys = store(IdbTransactionMode::Readonly)?
-            .get_all_keys()
+    let keys = async {
+        let request = database
+            .transaction_with_str(STORE)
+            .and_then(|transaction| transaction.object_store(STORE))
+            .and_then(|store| store.get_all_keys())
             .map_err(js_error)?;
-        let keys = js_sys::Array::from(&finished(&keys).await?);
-        // Its own transaction, asked for everything at once: one is over once nothing is asked
-        // of it, as while waiting for the keys.
-        let store = store(IdbTransactionMode::Readwrite)?;
-        let mut last = None;
-        for key in keys.iter() {
-            let is_kept = key
-                .as_string()
-                .is_some_and(|key| kept.iter().any(|kept| *kept == key));
-            if !is_kept {
-                last = Some(store.delete(&key).map_err(js_error)?);
-            }
-        }
-        match last {
-            Some(last) => finished(&last).await.map(drop),
-            None => Ok(()),
-        }
+        finished(&request).await
     }
     .await;
     database.close();
-    removed.context("deleting the removed machines' copies")
+    Ok(js_sys::Array::from(&keys?)
+        .iter()
+        .filter_map(|key| key.as_string())
+        .collect())
+}
+
+/// Deletes the copy kept for `key`; one that's gone already is done.
+pub(crate) async fn delete(key: &str) -> Result<()> {
+    let database = open().await?;
+    let deleted = async {
+        let request = database
+            .transaction_with_str_and_mode(STORE, IdbTransactionMode::Readwrite)
+            .and_then(|transaction| transaction.object_store(STORE))
+            .and_then(|store| store.delete(&JsValue::from_str(key)))
+            .map_err(js_error)?;
+        finished(&request).await.map(drop)
+    }
+    .await;
+    database.close();
+    deleted.context("deleting a machine's copy")
 }
 
 /// Deletes every machine's copy (Delete local data). Done when it's gone, or when the

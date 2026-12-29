@@ -5,11 +5,17 @@ use std::collections::HashSet;
 use std::fs::{File, Metadata};
 use std::io::{BufRead, BufReader, Read as _, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, UNIX_EPOCH};
 
+use anyhow::{Context as _, Result};
+use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 
 use super::scan::TitleRuns;
 use super::{FNV_OFFSET, TITLE_RUN_MARKER};
+
+/// How long a read waits for the agent's own writes to its database, which are short.
+const BUSY_TIMEOUT: Duration = Duration::from_millis(250);
 
 /// What a file was when it was read: one with the same identity is read from the cache.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,11 +28,7 @@ pub(super) struct FileIdentity {
 
 impl FileIdentity {
     pub fn of(path: &Path, metadata: &Metadata) -> Self {
-        let modified_ms = metadata
-            .modified()
-            .ok()
-            .and_then(|modified| modified.duration_since(std::time::UNIX_EPOCH).ok())
-            .map_or(0, |since| since.as_millis() as i64);
+        let modified_ms = modified_ms(metadata);
         let (device, inode) = device_and_inode(path, metadata);
         Self {
             device,
@@ -40,6 +42,44 @@ impl FileIdentity {
     pub fn same_file(&self, other: &Self) -> bool {
         self.device == other.device && self.inode == other.inode
     }
+}
+
+pub(super) fn modified_ms(metadata: &Metadata) -> i64 {
+    metadata
+        .modified()
+        .ok()
+        .and_then(|modified| modified.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |since| since.as_millis() as i64)
+}
+
+/// A database's file beside it, such as its WAL (`-wal`).
+pub(super) fn beside(database: &Path, suffix: &str) -> PathBuf {
+    let mut path = database.as_os_str().to_os_string();
+    path.push(suffix);
+    path.into()
+}
+
+/// Opens an agent's SQLite database to read it, leaving nothing in its folder. Opening one in
+/// WAL mode makes its `-wal` and `-shm` files, which a read-only connection can't remove
+/// again, so one with no WAL to read is opened as a file that doesn't change. A change during
+/// that read is read by the next scan.
+pub(super) fn open_database(path: &Path) -> Result<Connection> {
+    let has_rows =
+        |suffix| std::fs::metadata(beside(path, suffix)).is_ok_and(|metadata| metadata.len() > 0);
+    let unchanging = (!has_rows("-wal") && !has_rows("-journal"))
+        .then(|| url::Url::from_file_path(path).ok())
+        .flatten();
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let connection = match unchanging {
+        Some(mut uri) => {
+            uri.set_query(Some("immutable=1"));
+            Connection::open_with_flags(uri.as_str(), flags | OpenFlags::SQLITE_OPEN_URI)
+        }
+        None => Connection::open_with_flags(path, flags),
+    };
+    let connection = connection.with_context(|| format!("opening {}", path.display()))?;
+    connection.busy_timeout(BUSY_TIMEOUT)?;
+    Ok(connection)
 }
 
 /// The file's volume and number on it, which stay as it's renamed or grows.

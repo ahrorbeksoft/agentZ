@@ -68,6 +68,8 @@ struct State {
     sse_holds_open: bool,
     /// `/mcp` calls wait to answer, before their head, until this is unset.
     mcp_answers_held: bool,
+    /// `/mcp` calls whose caller closed them while they waited or their stream was held open.
+    mcp_calls_left: usize,
 }
 
 struct CodeGrant {
@@ -124,6 +126,7 @@ impl FakeOAuth {
             sse_split: false,
             sse_holds_open: false,
             mcp_answers_held: false,
+            mcp_calls_left: 0,
         }));
         let release = Arc::new(Notify::new());
         let task = tokio::spawn({
@@ -228,6 +231,11 @@ impl FakeOAuth {
     /// The authed `/mcp` calls it has taken.
     pub(crate) fn mcp_calls(&self) -> usize {
         self.state.lock().expect("state").mcp_calls
+    }
+
+    /// The held `/mcp` calls whose caller closed them.
+    pub(crate) fn mcp_calls_left(&self) -> usize {
+        self.state.lock().expect("state").mcp_calls_left
     }
 
     /// `/mcp` SSE answers write their first event, then hold the stream open until this
@@ -575,8 +583,8 @@ async fn mcp_endpoint(
         guard.last_mcp_headers = headers.clone();
         guard.mcp_answers_held
     };
-    if held {
-        release.notified().await;
+    if held && !released(release, stream, state).await {
+        return Ok(());
     }
     let request: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
     let id = request["id"].clone();
@@ -652,7 +660,7 @@ async fn mcp_endpoint(
         stream.write_all(&bytes[cut.min(bytes.len())..]).await?;
         stream.flush().await?;
         if sse_holds_open {
-            release.notified().await;
+            released(release, stream, state).await;
         }
         return Ok(());
     }
@@ -673,6 +681,22 @@ async fn mcp_endpoint(
         &[("Mcp-Session-Id", format!("session-{}", now_nanos()))],
     )
     .await
+}
+
+/// Waits until the test releases a held call: false, counted, when its caller closes it first.
+async fn released(
+    release: &Notify,
+    stream: &mut tokio::net::TcpStream,
+    state: &Mutex<State>,
+) -> bool {
+    let mut rest = [0u8; 1];
+    tokio::select! {
+        _ = release.notified() => true,
+        _ = stream.read(&mut rest) => {
+            state.lock().expect("state").mcp_calls_left += 1;
+            false
+        }
+    }
 }
 
 /// `GET /mcp`: an SSE stream that stays open until the caller leaves — the relay's

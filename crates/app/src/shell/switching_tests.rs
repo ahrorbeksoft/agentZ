@@ -98,11 +98,20 @@ fn holding_cmd_shows_the_cards_keys(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     let secondary = cx.update(|_, cx| Modifiers::secondary_key(cx));
+    // From the message box, whose own binding of the keys hid which they are.
+    let in_composer = cx.update(|window, _| {
+        window
+            .context_stack()
+            .iter()
+            .any(|context| context.contains(crate::agent_view::KEY_CONTEXT))
+    });
+    assert!(in_composer);
 
     cx.simulate_modifiers_change(secondary);
     cx.executor().advance_clock(JUMP_HINT_DELAY);
     cx.run_until_parked();
-    assert!(cx.debug_bounds("jump-hint-1").is_some());
+    let hint = cx.debug_bounds("jump-hint-1").expect("the card's key");
+    assert!(hint.size.width > px(16.), "a key is in it: {hint:?}");
     assert!(cx.debug_bounds("jump-hint-3").is_some());
     assert!(cx.debug_bounds("jump-hint-4").is_none());
     cx.simulate_modifiers_change(Modifiers::none());
@@ -145,4 +154,54 @@ fn escape_clears_the_selected_cards(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape");
     assert!(!has_selection(cx));
     assert!(cx.debug_bounds("card-selected-5").is_none());
+}
+
+/// With a dialog open, the keys do nothing to what's under it, and a thread opened by something
+/// else opens under it without the focus. A picker gives way to the keys.
+#[gpui::test]
+fn the_keys_leave_what_is_under_a_dialog_alone(cx: &mut TestAppContext) {
+    let (store, _) = init_for_drafts(cx);
+    cx.update(|cx| {
+        install_mock_agent(cx);
+        crate::snooze::init(cx);
+        crate::go_to_picker::init(cx);
+    });
+    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
+    store.update(cx, |store, cx| {
+        store.set_snapshot(demo_snapshot(&[], &[]), cx)
+    });
+    cx.run_until_parked();
+    let thread = |id: u64| ThreadKey {
+        machine: MachineId::Local,
+        thread: projects::ThreadId(id),
+    };
+    let overlay =
+        |cx: &mut gpui::VisualTestContext| shell.read_with(cx, |shell, _| shell.overlay_kind());
+
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open_custom_snooze(vec![thread(5)], window, cx)
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes(secondary!("2"));
+    cx.simulate_keystrokes(secondary!(","));
+    cx.run_until_parked();
+    assert_eq!(active_thread(&shell, cx), Some(9));
+    assert_eq!(overlay(cx), Some(OverlayKind::CustomSnooze));
+    assert!(shell.read_with(cx, |shell, _| !shell.has_sheet()));
+
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open_thread(thread(7), window, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(active_thread(&shell, cx), Some(7));
+    // The dialog has the keys still.
+    cx.simulate_keystrokes("escape");
+    assert_eq!(overlay(cx), None);
+
+    cx.simulate_keystrokes(secondary!("p"));
+    assert_eq!(overlay(cx), Some(OverlayKind::GoTo));
+    cx.simulate_keystrokes(secondary!("2"));
+    cx.run_until_parked();
+    assert_eq!(overlay(cx), None);
+    assert_eq!(active_thread(&shell, cx), Some(5));
 }

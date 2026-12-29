@@ -1,6 +1,6 @@
 //! Stats' model (`design/usage-stats`): every connected machine is asked what its agents
 //! used in the range ([`Request::UsageStats`]), each answer kept as it arrives with the
-//! machine's state for the partial line (round topic 17 A), and the answers are added up by
+//! machine's state for the menu and the foot (round topic 17 A), and the answers are added up by
 //! [`merge`]. A machine still scanning is asked again until it's done.
 
 mod merge;
@@ -49,7 +49,7 @@ fn usage_range(range: StatsRange, today: jiff::civil::Date) -> UsageRange {
     }
 }
 
-/// Where a machine's answer is, for the machine menu's states and the partial line.
+/// Where a machine's answer is, for the machine menu's states and the foot's sentences.
 #[derive(Clone, Debug, PartialEq)]
 pub enum MachineState {
     Asking,
@@ -102,7 +102,7 @@ impl UsageStatsStore {
         &self.machines
     }
 
-    /// The machines whose figures aren't all in: the partial line's.
+    /// The machines whose figures aren't all in, which the foot names.
     pub fn partial(&self) -> impl Iterator<Item = &MachineStats> {
         self.machines
             .iter()
@@ -140,14 +140,7 @@ impl UsageStatsStore {
                 .iter_mut()
                 .find(|stats| stats.machine == machine)
                 .and_then(|stats| stats.answer.take());
-            let state = {
-                let client = client.read(cx);
-                if !client.is_online() {
-                    MachineState::CantBeReached
-                } else {
-                    MachineState::Asking
-                }
-            };
+            let state = first_state(client.read(cx));
             if state == MachineState::Asking {
                 self.ask_machine(client, refresh, cx);
             }
@@ -161,6 +154,54 @@ impl UsageStatsStore {
         cx.notify();
     }
 
+    /// Asks a machine that connected, or connected again, since it was last to be asked, and
+    /// notes one that went away before it had answered. One no longer set up is left out.
+    pub fn machines_changed(&mut self, cx: &mut Context<Self>) {
+        let clients: Vec<Entity<ServerClient>> = Machines::global(cx).read(cx).clients().to_vec();
+        let known_before = self.machines.len();
+        self.machines.retain(|stats| {
+            clients
+                .iter()
+                .any(|client| client.read(cx).machine() == stats.machine)
+        });
+        let mut changed = self.machines.len() != known_before;
+        for client in clients {
+            let machine = client.read(cx).machine();
+            let state = first_state(client.read(cx));
+            let known = self
+                .machines
+                .iter_mut()
+                .find(|stats| stats.machine == machine);
+            let is_stale = match known.as_ref().map(|stats| &stats.state) {
+                None => true,
+                Some(MachineState::CantBeReached) => true,
+                // Not asked again while it stays connected: it would only fail again.
+                Some(
+                    MachineState::Asking | MachineState::Scanning(_) | MachineState::Failed(_),
+                ) => state == MachineState::CantBeReached,
+                Some(MachineState::Answered) => false,
+            };
+            if !is_stale || known.as_ref().is_some_and(|stats| stats.state == state) {
+                continue;
+            }
+            match known {
+                Some(stats) => stats.state = state.clone(),
+                None => self.machines.push(MachineStats {
+                    machine,
+                    state: state.clone(),
+                    answer: None,
+                }),
+            }
+            changed = true;
+            if state == MachineState::Asking {
+                self.ask_machine(client, false, cx);
+            }
+        }
+        if changed {
+            cx.notify();
+        }
+    }
+
     fn ask_machine(&mut self, client: Entity<ServerClient>, refresh: bool, cx: &mut Context<Self>) {
         let query = query(self.range, &self.external, refresh);
         let machine = client.read(cx).machine();
@@ -172,7 +213,12 @@ impl UsageStatsStore {
                 if this.asked != asked {
                     return;
                 }
-                let scanning = this.answered(machine, result);
+                let mut scanning = this.answered(machine, result);
+                // Cut off by the connection, it's asked again once the machine is back.
+                if !client.read(cx).is_online() {
+                    this.lost(machine);
+                    scanning = false;
+                }
                 cx.notify();
                 if scanning {
                     this.ask_again(client, cx);
@@ -207,12 +253,28 @@ impl UsageStatsStore {
         matches!(stats.state, MachineState::Scanning(_))
     }
 
+    /// A request to a machine that has gone away: what failed with it isn't the machine's word.
+    fn lost(&mut self, machine: MachineId) {
+        if let Some(stats) = self
+            .machines
+            .iter_mut()
+            .find(|stats| stats.machine == machine && !stats.state.is_done())
+        {
+            stats.state = MachineState::CantBeReached;
+        }
+    }
+
     fn ask_again(&mut self, client: Entity<ServerClient>, cx: &mut Context<Self>) {
         let asked = self.asked;
         self._asking.push(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SCANNING_ASK_AGAIN).await;
             this.update(cx, |this, cx| {
-                if this.asked == asked {
+                let machine = client.read(cx).machine();
+                // A machine that dropped meanwhile is asked as it comes back.
+                let is_scanning = this.machines.iter().any(|stats| {
+                    stats.machine == machine && matches!(stats.state, MachineState::Scanning(_))
+                });
+                if this.asked == asked && is_scanning {
                     this.ask_machine(client, false, cx);
                 }
             })
@@ -255,6 +317,15 @@ impl UsageStatsStore {
             })
             .collect();
         merge(&answers, filter)
+    }
+}
+
+/// Where a machine stands before it's asked: not connected, or to be asked now.
+fn first_state(client: &ServerClient) -> MachineState {
+    if client.is_online() {
+        MachineState::Asking
+    } else {
+        MachineState::CantBeReached
     }
 }
 

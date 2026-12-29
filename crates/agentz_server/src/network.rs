@@ -1,5 +1,6 @@
-//! Network access (design/network-access, step 1 of its plan): a listener, off by default and
-//! switched per machine in Settings › Sharing, on one port (7400 or the next free one).
+//! Network access (design/network-access, step 1 of its plan): a listener on one port (7400 or
+//! the next free one), always on outside tests; Settings › Sharing switches only the Agent
+//! HTTPS exit and Cloud Relay.
 //!
 //! - **This network** listens on the machine's addresses ([`addresses`]), TLS only, with the
 //!   server's own key ([`identity`]), which an app pins when it pairs.
@@ -24,11 +25,13 @@
 mod account_access;
 pub(crate) mod addresses;
 mod announce;
+mod app_calls;
 mod browser_servers;
 mod exit;
 mod exit_machines;
 mod identity;
 mod listener;
+mod loopback_peer;
 mod pages_proxy;
 mod pairing;
 mod relay;
@@ -144,6 +147,8 @@ struct Inner {
     /// Linking to the relay and unlinking, one at a time: each link replaces the machine's
     /// relay credential.
     relay_linking: Arc<tokio::sync::Mutex<()>>,
+    /// Told when Connected apps is turned on or off, which the next heartbeat says.
+    apps_switched: tokio::sync::Notify,
 }
 
 struct State {
@@ -154,8 +159,11 @@ struct State {
     listening: Vec<Listening>,
     /// Tailscale here, as `tailscale status` last said.
     tailscale: tailscale::TailscaleState,
-    /// The Bonjour announcement, with the port it names, while This network listens.
-    announcement: Option<(u16, agentz_client::bonjour::Registration)>,
+    /// The Bonjour announcement, with the port and addresses it names, while This network
+    /// listens.
+    announcement: Option<((u16, Vec<Ipv4Addr>), agentz_client::bonjour::Registration)>,
+    /// Whether the last try at announcing failed, which is logged once.
+    announcement_failed: bool,
     /// Tests treat connections on 127.0.0.1 as come over Tailscale.
     #[cfg(test)]
     loopback_is_tailnet: bool,
@@ -192,16 +200,8 @@ impl Network {
         inputs: mpsc::UnboundedSender<Input>,
     ) -> Self {
         let folder = data_dir.join("network");
-        let settings = load_settings(&folder)
-            .map_err(|error| log::error!("{error:#}"))
-            .unwrap_or_default();
-        let devices = match Devices::load(&folder) {
-            Ok(devices) => devices,
-            Err(error) => {
-                log::error!("{error:#}");
-                Devices::empty(&folder)
-            }
-        };
+        let settings = load_settings(&folder);
+        let devices = Devices::load(&folder);
         // Tests never run the real CLI: they give theirs.
         let tailscale_cli = if cfg!(test) {
             None
@@ -227,6 +227,7 @@ impl Network {
                     listening: Vec::new(),
                     tailscale: tailscale::TailscaleState::default(),
                     announcement: None,
+                    announcement_failed: false,
                     #[cfg(test)]
                     loopback_is_tailnet: false,
                     error: None,
@@ -244,6 +245,7 @@ impl Network {
                 relay: Mutex::new(relay_runtime),
                 access: Mutex::new(account_access::AccessConnections::default()),
                 relay_linking: Arc::default(),
+                apps_switched: tokio::sync::Notify::new(),
             }),
         }
     }
@@ -299,6 +301,9 @@ impl Network {
             settings.trust_tailscale = true;
         }
         let mut state = self.inner.state.lock();
+        if state.settings.switches.connected_apps != settings.connected_apps {
+            self.inner.apps_switched.notify_one();
+        }
         state.settings.switches = settings;
         state.changed = true;
         save_settings(&self.inner.folder, &state.settings)
@@ -539,25 +544,27 @@ impl Network {
     }
 
     /// Where the device pairing goes: a browser to the tailnet name `tailscale serve` serves,
-    /// while it does (round topic 9 A); with `tailscale` (or Tailscale on without This
+    /// while it does (round topic 9 A), else to this machine's own; with `tailscale` (or Tailscale on without This
     /// network), this machine's tailnet MagicDNS name or IP with the listener's port; else
     /// this network's address, or this machine's own.
     fn pairing_address(&self, browsers: bool, tailscale: bool) -> Result<String> {
         let state = self.inner.state.lock();
         let Some(listening) = state.listening.first() else {
-            bail!(
-                "Network access is off here. Turn on This network, Tailscale or Browsers in \
-                 Settings › Sharing first."
-            );
+            match &state.error {
+                Some(error) => bail!("This machine isn't listening for devices: {error}"),
+                None => bail!("This machine isn't listening for devices yet."),
+            }
         };
         let port = listening.address.port();
         let switches = state.settings.switches;
         let ts_status = state.tailscale.status(state.settings.served);
-        if browsers
-            && switches.browsers
-            && let Some(url) = ts_status.serve_url
-        {
-            return Ok(url.trim_start_matches("https://").to_string());
+        if browsers && switches.browsers {
+            // Without `tailscale serve` only this machine's own browser gets in: the listener's
+            // certificate on this network is one that browsers refuse.
+            return Ok(match ts_status.serve_url {
+                Some(url) => url.trim_start_matches("https://").to_string(),
+                None => format!("{}:{port}", Ipv4Addr::LOCALHOST),
+            });
         }
         let tailnet_host = (ts_status.state == agentz_protocol::network::TailscaleState::Running)
             .then(|| {
@@ -591,7 +598,10 @@ impl Network {
 
     pub(crate) fn create_pairing(&self, browsers: bool, tailscale: bool) -> Result<PairingOffer> {
         let address = self.pairing_address(browsers, tailscale)?;
-        let offer = self.inner.state.lock().offers.create(&address, now())?;
+        let mut offer = self.inner.state.lock().offers.create(&address, now())?;
+        if browsers {
+            offer.only_here = self.status().tailscale.not_serving().map(str::to_string);
+        }
         let network = self.clone();
         self.inner.runtime.spawn(async move {
             tokio::time::sleep(Duration::from_millis(PAIRING_LIFETIME_MS)).await;
@@ -912,20 +922,13 @@ async fn bind(
     ))
 }
 
-fn load_settings(folder: &Path) -> Result<StoredSettings> {
-    let path = folder.join("settings.json");
-    let mut stored = match std::fs::read(&path) {
-        Ok(bytes) => {
-            serde_json::from_slice(&bytes).with_context(|| format!("parsing {}", path.display()))?
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => StoredSettings::default(),
-        Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
-    };
+fn load_settings(folder: &Path) -> StoredSettings {
+    let mut stored: StoredSettings = projects::load_state(&folder.join("settings.json")).state;
     if !cfg!(test) {
         stored.switches.set_remote_access(true);
         stored.switches.trust_tailscale = true;
     }
-    Ok(stored)
+    stored
 }
 
 fn save_settings(folder: &Path, settings: &StoredSettings) -> Result<()> {
@@ -938,14 +941,13 @@ pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
     use std::io::Write as _;
     let folder = path.parent().context("a file in a folder")?;
     std::fs::create_dir_all(folder).with_context(|| format!("creating {}", folder.display()))?;
-    let mut file = tempfile::NamedTempFile::new_in(folder)
-        .with_context(|| format!("writing in {}", folder.display()))?;
-    file.write_all(bytes)
-        .with_context(|| format!("writing {}", path.display()))?;
-    // NamedTempFile is made readable by its owner alone.
-    file.persist(path)
-        .with_context(|| format!("writing {}", path.display()))?;
-    Ok(())
+    // A name of its own, as two may be written at once.
+    let temporary = tempfile::Builder::new()
+        .prefix(".agentz-")
+        .tempfile_in(folder)
+        .with_context(|| format!("writing in {}", folder.display()))?
+        .into_temp_path();
+    projects::write_durably(path, &temporary, |file| file.write_all(bytes))
 }
 
 /// [`now`], for tests writing what a server finds as it starts.

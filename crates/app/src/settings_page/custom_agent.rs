@@ -10,10 +10,9 @@ use ui::{Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use super::agent_env::{EnvRow, new_text_input, new_variable_row};
-use super::rows::{render_row, render_section, render_section_with_actions};
+use super::rows::{render_empty_row, render_row, render_section, render_section_with_actions};
 use super::{AgentsPage, SettingsPage};
-use crate::controls::{ActionButton, ActionStyle, text_field};
-use crate::status_marks::render_failed_icon;
+use crate::controls::{ActionButton, ActionStyle, error_line, text_field};
 
 impl SettingsPage {
     /// Opens Add Custom Agent, or the form for the custom agent given, filled in from it.
@@ -26,7 +25,8 @@ impl SettingsPage {
         let command = agent
             .and_then(|agent| agent.custom_command.clone())
             .unwrap_or_default();
-        // Its own variables, and those its Environment tab added, which win when it starts.
+        // Its command's variables, and those an earlier save left in the agent's own settings,
+        // which reach its sessions once this form is saved.
         let mut env: BTreeMap<String, String> = command.env.into_iter().collect();
         if let Some(agent) = agent {
             env.extend(
@@ -218,13 +218,7 @@ impl SettingsPage {
             })
             .collect();
         if variables.is_empty() {
-            variables.push(
-                div()
-                    .px_4()
-                    .py_3()
-                    .child(Label::new("No variables.").color(Color::Muted))
-                    .into_any_element(),
-            );
+            variables.push(render_empty_row("No variables."));
         }
         let add_variable = Button::new("custom-agent-add-env", "Add Variable")
             .style(ButtonStyle::Subtle)
@@ -260,12 +254,8 @@ impl SettingsPage {
             .into_any_element();
 
         let error = form.error.clone().map(|error| {
-            h_flex()
+            error_line(error)
                 .debug_selector(|| "custom-agent-error".into())
-                .gap_2()
-                .items_start()
-                .child(render_failed_icon())
-                .child(Label::new(error).size(LabelSize::Small).color(Color::Error))
                 .into_any_element()
         });
         let is_saving = form.saving.is_some();

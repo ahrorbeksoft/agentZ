@@ -51,12 +51,15 @@ pub(super) fn relay_http_client() -> ReqwestClient {
         .unwrap_or_else(|_| ReqwestClient::new())
 }
 
+/// `apps` is what the machine takes of connected apps ([`super::Network::apps_version`]), here
+/// and in a heartbeat.
 pub(super) async fn ensure_tunnel(
     base_url: &str,
     credential: &str,
     machine_id: &str,
     name: &str,
     port: u16,
+    apps: u32,
 ) -> std::result::Result<RelayTunnel, RelayApiError> {
     let client = relay_http_client();
     let url = format!("{base_url}/api/relay/tunnels/ensure");
@@ -64,6 +67,7 @@ pub(super) async fn ensure_tunnel(
         "machine_id": machine_id,
         "name": name,
         "port": port,
+        "apps": apps,
     }))
     .context("encoding relay ensure request")?;
     let request = Request::builder()
@@ -107,12 +111,14 @@ pub(super) async fn send_heartbeat(
     machine_id: &str,
     name: &str,
     port: u16,
+    apps: u32,
 ) -> std::result::Result<Beat, HeartbeatError> {
     let client = relay_http_client();
     let url = format!("{base_url}/api/relay/tunnels/{machine_id}/heartbeat");
     let body = serde_json::to_vec(&serde_json::json!({
         "name": name,
         "port": port,
+        "apps": apps,
     }))
     .map_err(|e| HeartbeatError::Transient(e.into()))?;
     let request = Request::builder()
@@ -188,10 +194,13 @@ fn extract_error_message(bytes: &[u8], status: StatusCode) -> String {
     {
         return parsed.error;
     }
-    let text = String::from_utf8_lossy(bytes).trim().to_string();
-    if text.is_empty() {
-        format!("server returned HTTP {}", status.as_u16())
-    } else {
-        format!("HTTP {}: {text}", status.as_u16())
-    }
+    // Cloudflare's own page, when the service itself didn't answer.
+    log::warn!(
+        "the account service answered HTTP {status}: {}",
+        String::from_utf8_lossy(&bytes[..bytes.len().min(200)])
+    );
+    format!(
+        "agentZ's servers have a problem (HTTP {}). Try again in a few minutes.",
+        status.as_u16()
+    )
 }

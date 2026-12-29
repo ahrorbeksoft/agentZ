@@ -19,6 +19,13 @@ use crate::server::{ClientId, Server};
 
 /// A synced account asks its source again at most this often, unless asked to.
 const PULL_INTERVAL: Duration = Duration::from_secs(5 * 60);
+/// How long a thread waits for the source to answer before it starts on the login it has,
+/// when that one is refused or about to end...
+const PULL_WAIT: Duration = Duration::from_secs(15);
+/// ...and while it should still work: long enough for a source that's there, not for one
+/// that's asleep. The answer is kept when it comes, and should the vendor refuse the older
+/// login meanwhile, the source is asked again ([`Server::synced_login_refused`]).
+const PULL_WAIT_WITH_LOGIN: Duration = Duration::from_secs(3);
 
 /// What waits on a pull.
 pub(in crate::server) enum PullWaiter {
@@ -96,6 +103,10 @@ impl Server {
         if let Some(access) = &login.pull {
             accounts::set_pull_access(&home, access)?;
         }
+        // The latest there is, also as the app pushes it: a thread starting next needn't ask.
+        self.account_sync
+            .stored_at
+            .insert((agent_id.clone(), id), Instant::now());
         let now = SystemTime::now();
         self.accounts.update(&agent_id, |accounts| {
             let Some(found) = accounts.account_mut(id) else {
@@ -164,24 +175,29 @@ impl Server {
         if let Ok((description, home)) = self.account_home(agent_id, account) {
             description.login_sync.forget(&home).log_err();
         }
-        self.stop_account_agents(agent_id, account);
+        let reason = self
+            .accounts
+            .get(agent_id)
+            .account(account)
+            .and_then(|found| found.synced_from.as_ref())
+            .map(|from| format!("{} stopped syncing this account.", from.machine_name))
+            .unwrap_or_default();
+        let stopped = self.stop_account_agents(agent_id, account, &reason);
         self.accounts.update(agent_id, |accounts| {
             accounts.set_logged_in(Some(account), false);
             if let Some(found) = accounts.account_mut(account) {
                 found.logs_in_with_key = false;
                 if let Some(from) = &mut found.synced_from {
                     from.stopped = true;
-                    from.error = Some(format!(
-                        "{} stopped syncing this account.",
-                        from.machine_name
-                    ));
+                    from.error = Some(reason);
                 }
             }
         });
+        self.start_watched_again(stopped);
     }
 
-    /// Asks the source's server for the account's login over the network, trying each of its
-    /// addresses. A pull already under way takes `waiter` too.
+    /// Asks the source's server for the account's login over the network, at whichever of its
+    /// addresses answers. A pull already under way takes `waiter` too.
     pub(in crate::server) fn pull_synced_login(
         &mut self,
         agent_id: &AgentId,
@@ -229,26 +245,15 @@ impl Server {
         self.account_sync.pulling.insert(key.clone(), vec![waiter]);
         self.account_sync.pulled_at.insert(key, Instant::now());
         let pulled = async move {
-            let mut errors = Vec::new();
-            for address in &access.addresses {
-                match agentz_client::network::pull_synced_login(
-                    address,
-                    &from.machine_id,
-                    &access.fingerprint,
-                    &access.token,
-                    pull,
-                )
-                .await
-                {
-                    Ok(pulled) => return Ok(pulled),
-                    Err(error) => errors.push(format!("{error:#}")),
-                }
-            }
-            Err(anyhow!(
-                "{} isn't reachable ({})",
-                from.machine_name,
-                errors.join("; ")
-            ))
+            agentz_client::network::pull_synced_login(
+                &access.addresses,
+                &from.machine_id,
+                &access.fingerprint,
+                &access.token,
+                pull,
+            )
+            .await
+            .map_err(|error| anyhow!("{} isn't reachable ({error:#})", from.machine_name))
         };
         let agent_id = agent_id.clone();
         self.spawn_then(pulled, move |server, pulled: Result<PulledLogin>| {
@@ -317,28 +322,54 @@ impl Server {
     }
 
     /// Before the account's agent starts: asks the source for the latest login, unless it
-    /// asked lately or can't. The receiver is told once it's done.
+    /// has it from lately or can't. What to wait for: the answer, though not for long while
+    /// the login held should work.
     pub(in crate::server) fn pull_before_start(
         &mut self,
         agent_id: &AgentId,
         account: AccountId,
-    ) -> Option<oneshot::Receiver<()>> {
+    ) -> Option<impl Future<Output = ()> + Send + use<>> {
         let key = (agent_id.clone(), account);
+        let is_refused = self.accounts.get(agent_id).logged_in(Some(account)) == Some(false);
         let (done, waited) = oneshot::channel();
         if let Some(waiters) = self.account_sync.pulling.get_mut(&key) {
             waiters.push(PullWaiter::Notify(done));
-            return Some(waited);
+        } else {
+            let stored_lately = self
+                .account_sync
+                .stored_at
+                .get(&key)
+                .is_some_and(|at| at.elapsed() < PULL_INTERVAL);
+            if (stored_lately && !is_refused) || !self.pulls_now(agent_id, account) {
+                return None;
+            }
+            self.pull_synced_login(
+                agent_id,
+                account,
+                SyncPull::Latest { renew: false },
+                PullWaiter::Notify(done),
+            );
         }
-        if !self.pulls_now(agent_id, account) {
-            return None;
-        }
-        self.pull_synced_login(
-            agent_id,
-            account,
-            SyncPull::Latest { renew: false },
-            PullWaiter::Notify(done),
-        );
-        Some(waited)
+        let limit = if is_refused || self.codex_copy_nears_end(agent_id, account) {
+            PULL_WAIT
+        } else {
+            PULL_WAIT_WITH_LOGIN
+        };
+        Some(async move {
+            tokio::time::timeout(limit, waited).await.ok();
+        })
+    }
+
+    /// Whether the account's login is a Codex copy near its end, which only its source renews.
+    fn codex_copy_nears_end(&self, agent_id: &AgentId, account: AccountId) -> bool {
+        let Ok((description, home)) = self.account_home(agent_id, account) else {
+            return false;
+        };
+        let Some(path) = description.login_sync.codex_auth() else {
+            return false;
+        };
+        std::fs::read_to_string(home.join(path))
+            .is_ok_and(|auth| CodexLogin::read(&auth).nears_expiry(SystemTime::now()))
     }
 
     /// Whether a synced account may ask its source now: it's synced, the source listens
@@ -388,25 +419,12 @@ impl Server {
 
     /// A target's Codex copies near their end: asks each source for a renewed one.
     pub(super) fn pull_expiring_copies(&mut self) {
-        let now = SystemTime::now();
         let mut expiring = Vec::new();
         for (agent_id, accounts) in self.accounts.all() {
-            let Some(path) = self
-                .account_description(agent_id)
-                .and_then(|description| description.login_sync.codex_auth().map(String::from))
-            else {
-                continue;
-            };
             for found in &accounts.accounts {
-                if found.synced_from.as_ref().is_none_or(|from| from.stopped) {
-                    continue;
-                }
-                let Ok(home) = accounts::home(&self.data_dir, agent_id, found.id) else {
-                    continue;
-                };
-                let nears_end = std::fs::read_to_string(home.join(&path))
-                    .is_ok_and(|auth| CodexLogin::read(&auth).nears_expiry(now));
-                if nears_end {
+                if found.synced_from.as_ref().is_some_and(|from| !from.stopped)
+                    && self.codex_copy_nears_end(agent_id, found.id)
+                {
                     expiring.push((agent_id.clone(), found.id));
                 }
             }
@@ -443,20 +461,20 @@ impl Server {
         };
         let release_exit = self.only_one_through(agent_id, account, &from.machine_id);
         self.runtime.spawn(async move {
-            for address in &access.addresses {
-                let told = agentz_client::network::pull_synced_login(
-                    address,
-                    &from.machine_id,
-                    &access.fingerprint,
-                    &access.token,
-                    SyncPull::Stop { release_exit },
-                )
-                .await;
-                if told.is_ok() {
-                    return;
-                }
+            let told = agentz_client::network::pull_synced_login(
+                &access.addresses,
+                &from.machine_id,
+                &access.fingerprint,
+                &access.token,
+                SyncPull::Stop { release_exit },
+            )
+            .await;
+            if let Err(error) = told {
+                log::info!(
+                    "couldn't tell {} to stop syncing: {error:#}",
+                    from.machine_name
+                );
             }
-            log::info!("couldn't tell {} to stop syncing", from.machine_name);
         });
     }
 

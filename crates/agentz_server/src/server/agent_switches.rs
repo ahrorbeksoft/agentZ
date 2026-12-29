@@ -4,7 +4,7 @@
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::ConnectionId;
 use agentz_protocol::accounts::AccountChoice;
-use agentz_protocol::agents::{AgentId, InstallState};
+use agentz_protocol::agents::AgentId;
 use agentz_protocol::thread::{
     ConnectionStatus, Entry, HandoffSource, PendingHandoff, ThreadAgent, compacted_handoff,
     handoff_budget, switch_handoff,
@@ -52,10 +52,7 @@ impl Server {
         }
         anyhow::ensure!(
             self.custom_agents.contains_key(&agent_id)
-                || matches!(
-                    self.registry.install_state(&agent_id),
-                    InstallState::Installed { .. }
-                ),
+                || self.registry.install_state(&agent_id).is_installed(),
             "{} isn't installed",
             self.agent_name(&agent_id)
         );

@@ -23,10 +23,7 @@ use serde::{Deserialize, Serialize};
 use crate::terminals::TerminalHandoff;
 use crate::workspace_shells::SavedTerminalKey;
 
-const READY: u8 = b'R';
-/// Ready, having taken over the agents too. A server from before agents were handed off answers
-/// [`READY`] and ignores them, so they end with the old server, as they did then.
-const READY_WITH_AGENTS: u8 = b'A';
+const READY: u8 = b'A';
 const COMMIT: u8 = b'C';
 /// The new server loads the state before it's ready, which may take a while on a busy machine.
 const READY_TIMEOUT: Duration = Duration::from_secs(60);
@@ -82,6 +79,9 @@ pub(crate) struct HandedOffThread {
     /// The credential its agent's remote MCP servers relay under (`mcp_proxy`).
     #[serde(default)]
     pub mcp_token: Option<String>,
+    /// The sessions those servers opened under it, which the agent goes on using.
+    #[serde(default)]
+    pub mcp_routes: Vec<crate::mcp_proxy::HandedOffRoute>,
 }
 
 /// An agent's stdin, stdout and stderr.
@@ -119,9 +119,6 @@ pub struct HandedOver {
 /// The new server's side of the handoff, to say when it's ready.
 pub struct Takeover {
     connection: UnixStream,
-    /// What to answer: [`READY_WITH_AGENTS`] only to a server that sent agents, since one from
-    /// before agents were handed off accepts nothing but [`READY`].
-    ready: u8,
 }
 
 /// The old server's side, once the new one is ready.
@@ -161,7 +158,6 @@ pub fn receive(connection: UnixStream) -> Result<(UnixListener, HandedOver, Take
         .iter()
         .map(|_| receive_fd(&connection).context("receiving a terminal"))
         .collect::<Result<Vec<_>>>()?;
-    let ready = ready_answer(&manifest);
     let agent_pipes = manifest
         .agents
         .iter()
@@ -183,7 +179,7 @@ pub fn receive(connection: UnixStream) -> Result<(UnixListener, HandedOver, Take
             ptys,
             agent_pipes,
         },
-        Takeover { connection, ready },
+        Takeover { connection },
     ))
 }
 
@@ -198,7 +194,7 @@ impl Takeover {
             .set_read_timeout(Some(COMMIT_TIMEOUT))
             .context("waiting for the old server")?;
         (&self.connection)
-            .write_all(&[self.ready])
+            .write_all(&[READY])
             .context("telling the old server")?;
         let mut answer = [0u8; 1];
         (&self.connection)
@@ -252,18 +248,10 @@ fn read_manifest(json: &[u8]) -> Result<Manifest> {
     Ok(manifest)
 }
 
-fn ready_answer(manifest: &Manifest) -> u8 {
-    if manifest.agents.is_empty() {
-        READY
-    } else {
-        READY_WITH_AGENTS
-    }
-}
-
 /// Starts `executable` to take over, and sends it the listening sockets, the terminals and the
 /// agents. `manifest.pages` says whether `pages_listener` is sent, and `manifest.exit_listeners`
-/// and `manifest.route` how many of `sockets` are. Returns once it's ready,
-/// with whether it took the agents. A new server that isn't ready is stopped.
+/// and `manifest.route` how many of `sockets` are. Returns once it's ready.
+/// A new server that isn't ready is stopped.
 #[allow(
     clippy::disallowed_methods,
     reason = "runs on a blocking thread, and the new server's stdin must be the socket"
@@ -276,7 +264,7 @@ pub(crate) fn send(
     manifest: &Manifest,
     ptys: Vec<OwnedFd>,
     agent_pipes: Vec<AgentPipes>,
-) -> Result<(Handover, bool)> {
+) -> Result<Handover> {
     let manifest = serde_json::to_vec(manifest).context("encoding the handoff's manifest")?;
     let (connection, theirs) = UnixStream::pair().context("connecting to the new server")?;
     let mut child = std::process::Command::new(executable)
@@ -312,15 +300,10 @@ pub(crate) fn send(
         let mut answer = [0u8; 1];
         (&connection)
             .read_exact(&mut answer)
-            .context("the new server didn't take over; see its log")?;
-        match answer[0] {
-            READY => Ok(false),
-            READY_WITH_AGENTS => Ok(true),
-            answer => bail!("the new server answered {answer:?}"),
-        }
+            .context("the new server didn't take over; see its log")
     })();
     match result {
-        Ok(took_agents) => Ok((Handover { connection }, took_agents)),
+        Ok(()) => Ok(Handover { connection }),
         Err(error) => {
             if child.try_wait().ok().flatten().is_none() {
                 child.kill().ok();
@@ -379,14 +362,6 @@ fn receive_fd(connection: &UnixStream) -> Result<OwnedFd> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A server from before agents were handed off sends none, and takes no other answer.
-    #[test]
-    fn answers_older_servers_as_they_expect() {
-        let older: Manifest =
-            serde_json::from_str(r#"{"terminals": [], "palette": null}"#).expect("parses");
-        assert_eq!(ready_answer(&older), READY);
-    }
 
     /// An agent 0.8.3 hands over can be started again: its command was in what clients saw,
     /// less the credential for agentZ's tools, which came beside it.

@@ -516,6 +516,25 @@ async fn images_are_kept_for_the_thread() {
         client.user_messages(thread_id),
         [format!("see [@Image]({})", id.uri())]
     );
+    // Another thread's message can bring it too, copied here rather than through the client.
+    let other = client.create_thread_in(project_id).await;
+    let copied = client
+        .ok(Request::CopyAttachment {
+            thread_id: other,
+            from: thread_id,
+            id: id.clone(),
+        })
+        .await;
+    assert_eq!(copied, Response::Attachment(id.clone()));
+    let original = Request::Attachment {
+        thread_id: other,
+        id: id.clone(),
+        thumbnail: false,
+    };
+    let Response::AttachmentData(copy) = client.ok(original).await else {
+        panic!("expected the copy");
+    };
+    assert_eq!(copy.data, base64.encode(&png));
     let Response::AttachmentData(thumbnail) = client
         .ok(Request::Attachment {
             thread_id,

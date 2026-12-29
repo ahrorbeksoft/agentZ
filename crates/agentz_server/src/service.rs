@@ -15,22 +15,19 @@ mod systemd;
 pub(crate) use systemd::UNIT;
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use agentz_protocol::server_status::{Launcher, Problem, ServiceManager, ServiceStatus};
 use anyhow::{Context as _, Result, bail};
 
-const VERSION: &str = env!("CARGO_PKG_VERSION");
-const DATA_DIR_ENV_VAR: &str = "AGENTZ_DATA_DIR";
+use crate::service_shared::{DATA_DIR_ENV_VAR, VERSION, name_suffix};
+pub use crate::service_shared::{
+    MAX_LOG_SIZE, STOP_TIMEOUT, binary_version, current_executable, open_log,
+};
+
 /// Left by an asked-for stop, so the launcher exits instead of starting the server again.
 const STOP_MARKER: &str = ".service-stopping";
 /// Where the running launcher notes itself, for `status` and the server's welcome.
 const LAUNCHER_FILE: &str = "launcher.json";
-/// A log over this size is cleared when the server next starts in the background, and cut to its
-/// end while it runs (`Server::trim_log`).
-pub const MAX_LOG_SIZE: u64 = 10 * 1024 * 1024;
-/// How long the server gets to stop its agents and save before the launcher gives up on it.
-pub const STOP_TIMEOUT: Duration = Duration::from_secs(80);
 
 /// The service of one data directory: its name, the binary it runs and the data directory it
 /// names when that isn't the default.
@@ -79,28 +76,6 @@ impl ServiceDefinition {
     }
 }
 
-/// This binary, followed through `~/.local/bin`'s link, so the service names the file itself.
-pub fn current_executable() -> Result<PathBuf> {
-    let executable = std::env::current_exe().context("finding this executable")?;
-    Ok(dunce::canonicalize(&executable).unwrap_or(executable))
-}
-
-/// A data directory as a name's suffix: lowercase letters, digits and dashes.
-fn name_suffix(data_dir: &Path) -> String {
-    let suffix = data_dir
-        .to_string_lossy()
-        .chars()
-        .map(|character| {
-            if character.is_ascii_alphanumeric() {
-                character.to_ascii_lowercase()
-            } else {
-                '-'
-            }
-        })
-        .collect::<String>();
-    suffix.trim_matches('-').to_string()
-}
-
 fn service_folder(data_dir: &Path) -> PathBuf {
     data_dir.join("server")
 }
@@ -146,23 +121,6 @@ pub fn pid_is_alive(pid: u32) -> bool {
         return true;
     }
     std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
-}
-
-/// Opens the server's log for appending, emptied first once it's grown too large.
-pub fn open_log(path: &Path) -> Result<std::fs::File> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .with_context(|| format!("creating {}", parent.display()))?;
-    }
-    // Always appended to, so Settings › Storage's Clear can empty it while the server writes.
-    if std::fs::metadata(path).is_ok_and(|metadata| metadata.len() > MAX_LOG_SIZE) {
-        std::fs::File::create(path).with_context(|| format!("emptying {}", path.display()))?;
-    }
-    std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-        .with_context(|| format!("opening {}", path.display()))
 }
 
 /// The service manager on this system, if agentZ has a service for it.
@@ -328,23 +286,6 @@ fn user_name() -> String {
         .filter(|user| !user.is_empty())
         // SAFETY: getuid can't fail.
         .unwrap_or_else(|| unsafe { libc::getuid() }.to_string())
-}
-
-/// The version of the `agentz-server` at `path`: this one's, or what it prints for
-/// `--version`.
-pub async fn binary_version(path: &Path) -> Option<String> {
-    let this = current_executable().ok();
-    if this.as_deref() == Some(path) {
-        return Some(VERSION.to_string());
-    }
-    let output = child_process::output(tokio::process::Command::new(path).arg("--version"))
-        .await
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&output.stdout);
-    text.split_whitespace().last().map(str::to_string)
 }
 
 /// Runs a service manager's command, failing with what it printed when it fails.

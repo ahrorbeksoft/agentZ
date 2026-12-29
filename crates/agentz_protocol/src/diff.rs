@@ -71,17 +71,6 @@ pub struct ThreadDiff {
     pub version: Option<u64>,
 }
 
-/// What a [`ThreadDiff`] adds up to, for where nothing else of it shows.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct DiffCounts {
-    pub status: DiffStatus,
-    pub files: u32,
-    pub added: u32,
-    pub removed: u32,
-    /// As [`ThreadDiff::base_ref`].
-    pub base_ref: Option<String>,
-}
-
 /// What a thread changed in one file since its first turn started, as the file is now. Lines
 /// are counted from 0.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

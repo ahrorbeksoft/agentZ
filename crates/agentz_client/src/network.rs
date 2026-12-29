@@ -14,16 +14,17 @@ use agentz_protocol::network::{
 };
 use agentz_protocol::{ClientKind, Request, read_message, write_message};
 use anyhow::{Context as _, Result, anyhow, bail};
+use futures::StreamExt as _;
+use futures::stream::FuturesUnordered;
 use parking_lot::Mutex;
 use rustls::DigitallySignedStruct;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::CryptoProvider;
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
-use sha2::{Digest as _, Sha256};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 
-use crate::{Connection, Events, Handshake, ResponseFuture, Started};
+use crate::{Connection, Events, Handshake, ResponseFuture, Started, tcp};
 
 /// How long connecting and the TLS handshake may take.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -115,6 +116,18 @@ pub enum Credential {
     },
 }
 
+impl From<Credential> for NetworkHello {
+    fn from(credential: Credential) -> Self {
+        match credential {
+            Credential::Token(token) => Self::Token(token),
+            Credential::Tailnet { name } => Self::Tailnet {
+                name,
+                kind: DeviceKind::App,
+            },
+        }
+    }
+}
+
 /// Connects over a network route to the machine `machine_id`, whose certificate is
 /// `fingerprint`, sending `first_requests` with the hellos. A route is only a hint (t3code),
 /// and another server may answer at that address: the pinned certificate is what keeps the
@@ -132,13 +145,7 @@ pub async fn connect_route(
     first_requests: Vec<Request>,
 ) -> Result<NetworkConnection> {
     let (stream, fingerprint) = connect_tls(address, Some(fingerprint)).await?;
-    let hello = match credential {
-        Credential::Token(token) => NetworkHello::Token(token),
-        Credential::Tailnet { name } => NetworkHello::Tailnet {
-            name,
-            kind: DeviceKind::App,
-        },
-    };
+    let hello = credential.into();
     let connected = start_as_device(
         runtime,
         stream,
@@ -175,14 +182,7 @@ pub async fn connect_bare_route(
     if identity.machine_id != machine_id {
         bail!("{address} is another machine's server ({})", identity.name);
     }
-    let hello = match credential {
-        Credential::Token(token) => NetworkHello::Token(token),
-        Credential::Tailnet { name } => NetworkHello::Tailnet {
-            name,
-            kind: DeviceKind::App,
-        },
-    };
-    say_hello(&mut stream, &hello).await?;
+    say_hello(&mut stream, &credential.into()).await?;
     crate::bare::BareConnection::new(
         stream,
         client_kind,
@@ -245,7 +245,7 @@ pub async fn connect_tls(
         .or_else(|_| ServerName::try_from("agentz".to_string()))
         .context("naming the server")?;
     let connected = async {
-        let tcp = TcpStream::connect(address)
+        let tcp = tcp::connect(address)
             .await
             .with_context(|| format!("connecting to {address}"))?;
         tcp.set_nodelay(true).ok();
@@ -294,21 +294,46 @@ pub enum PulledLogin {
     Stopped,
 }
 
-/// Asks the source's server at `address` (account sync) for an account's login with the
-/// target's `token`, over TLS pinned to `fingerprint`, once its machine id is checked: the
-/// token never reaches another server that took the address.
+/// A stream to the machine's server at the first of its `addresses` that answers as it, over
+/// TLS pinned to `fingerprint`. They're tried all at once: an address of a network this
+/// machine isn't on is often dropped without an answer, and would hold up the one that works.
+async fn reach(
+    addresses: &[String],
+    machine_id: &str,
+    fingerprint: &str,
+) -> Result<tokio_rustls::client::TlsStream<TcpStream>> {
+    let mut attempts: FuturesUnordered<_> = addresses
+        .iter()
+        .map(|address| async move {
+            let (mut stream, _) = connect_tls(address, Some(fingerprint)).await?;
+            let identity = identify(&mut stream).await?;
+            if identity.machine_id != machine_id {
+                bail!("{address} is another machine's server ({})", identity.name);
+            }
+            Ok(stream)
+        })
+        .collect();
+    let mut errors = Vec::new();
+    while let Some(attempt) = attempts.next().await {
+        match attempt {
+            Ok(stream) => return Ok(stream),
+            Err(error) => errors.push(format!("{error:#}")),
+        }
+    }
+    bail!("{}", errors.join("; "))
+}
+
+/// Asks the source's server (account sync) for an account's login with the target's `token`,
+/// once, at the first of its `addresses` that answers ([`reach`]): the token never reaches
+/// another server that took an address, nor is a renewal asked for twice.
 pub async fn pull_synced_login(
-    address: &str,
+    addresses: &[String],
     machine_id: &str,
     fingerprint: &str,
     token: &str,
     pull: SyncPull,
 ) -> Result<PulledLogin> {
-    let (mut stream, _) = connect_tls(address, Some(fingerprint)).await?;
-    let identity = identify(&mut stream).await?;
-    if identity.machine_id != machine_id {
-        bail!("{address} is another machine's server ({})", identity.name);
-    }
+    let mut stream = reach(addresses, machine_id, fingerprint).await?;
     let hello = NetworkHello::SyncedLogin {
         token: token.to_string(),
         pull,
@@ -331,10 +356,7 @@ pub async fn pull_synced_login(
 
 /// The SHA-256 of a certificate, in hex, as servers report theirs.
 pub fn fingerprint(certificate: &[u8]) -> String {
-    Sha256::digest(certificate)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    agentz_protocol::attachments::content_hash(certificate)
 }
 
 /// Trusts the certificate whose fingerprint was pinned, or, while pairing, the one shown,

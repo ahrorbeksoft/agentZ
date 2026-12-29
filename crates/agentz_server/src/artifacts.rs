@@ -6,6 +6,7 @@
 //! `picks/<version>.json`. Deleting the thread that published one keeps it; deleting
 //! the artifact removes the folder.
 
+use std::collections::HashSet;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -171,6 +172,20 @@ impl ArtifactStore {
             .write(self.folder.clone(), "theme.json".into(), bytes)
     }
 
+    /// Nothing published from now on is written until the closure is called
+    /// ([`ArtifactWrites::held`]).
+    #[cfg(test)]
+    pub(crate) fn hold_writes(&mut self) -> impl FnOnce() + Send + use<> {
+        let (writes, write_what_is_queued) = ArtifactWrites::held();
+        self.writes = writes;
+        write_what_is_queued
+    }
+
+    /// Done once what was published by now is on the disk, where agents read its files.
+    pub fn landed(&self) -> impl Future<Output = ()> + Send + use<> {
+        self.writes.landed()
+    }
+
     /// Waits until every queued artifact write has landed, for a server taking over.
     pub fn flush_writes(&self) {
         self.writes.flush();
@@ -255,8 +270,19 @@ impl ArtifactStore {
                 });
                 let picks = match before {
                     Some((id, version, old, picks)) => {
-                        let old_files = |name: &str| self.read_file(&id, version, name).ok();
-                        carry_over(&old, &picks, version, &mut design, &files, old_files)
+                        // Read only when it's as long: a round's pictures are megabytes each.
+                        let is_same_file = |name: &str, bytes: &[u8]| {
+                            self.get(&id)
+                                .and_then(|artifact| artifact.version(version))
+                                .and_then(|version| {
+                                    version.files.iter().find(|file| file.name == name)
+                                })
+                                .is_some_and(|file| file.bytes == bytes.len() as u64)
+                                && self
+                                    .read_file(&id, version, name)
+                                    .is_ok_and(|old| old == bytes)
+                        };
+                        carry_over(&old, &picks, version, &mut design, &files, is_same_file)
                     }
                     None => DesignPicks::default(),
                 };
@@ -266,8 +292,14 @@ impl ArtifactStore {
             }
         };
         let mut entries = Vec::with_capacity(files.len());
+        let mut names = HashSet::new();
         for (name, bytes) in &files {
             let name = file_name(name)?;
+            // Without case, as macOS and Windows would keep only the last of the two.
+            ensure!(
+                names.insert(name.to_lowercase()),
+                "two files are named {name}"
+            );
             ensure!(
                 bytes.len() as u64 <= MAX_ARTIFACT_SIZE,
                 "{name} is over 16 MiB"

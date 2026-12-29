@@ -290,9 +290,9 @@ fn blur_email(
                     .left(px(-4.))
                     .right(px(-4.))
                     .rounded(px(4.))
-                    .bg(colors.text_accent.opacity(0.10))
+                    .bg(colors.border_focused.opacity(0.10))
                     .border_1()
-                    .border_color(colors.text_accent.opacity(0.32)),
+                    .border_color(colors.border_focused.opacity(0.32)),
             )
             .child(element)
     } else {

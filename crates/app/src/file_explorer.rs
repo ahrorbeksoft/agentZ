@@ -11,7 +11,10 @@ mod render;
 mod tests;
 mod tree;
 
+pub(crate) use render::{LEFT_PADDING, ROW_HEIGHT, render_icon};
+
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use agentz_protocol::{FileListing, FilesOf, GitFileStatus, Request, Response};
 use collections::{HashMap, HashSet};
@@ -19,10 +22,12 @@ use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding,
     Subscription, Task, UniformListScrollHandle,
 };
+use search_folding::{SearchText as _, typed_line};
 use text_input::{TextInput, TextInputEvent};
 use ui::prelude::*;
 use util::ResultExt as _;
 
+use crate::project_store::ProjectStore;
 use crate::server_client::ServerClient;
 use tree::FileTree;
 
@@ -38,8 +43,8 @@ pub fn init(cx: &mut App) {
 }
 
 pub enum FileExplorerEvent {
-    /// A file picked, by its whole path on its machine.
-    Open(PathBuf),
+    /// A file picked, by its whole path on its machine, at the line its search ended with.
+    Open { path: PathBuf, line: Option<u32> },
     /// Escape with nothing typed, or ‹: what it took the place of comes back.
     Back,
 }
@@ -79,6 +84,8 @@ pub struct FileExplorer {
     root: Option<PathBuf>,
     tree: FileTree,
     statuses: HashMap<String, GitFileStatus>,
+    /// Each folder's strongest status inside, which its name is drawn in.
+    folder_statuses: HashMap<String, GitFileStatus>,
     error: Option<SharedString>,
     is_loading: bool,
     expanded: HashSet<String>,
@@ -94,6 +101,14 @@ pub struct FileExplorer {
     scroll: UniformListScrollHandle,
     /// ‹ is before the field: nothing over the explorer goes back.
     has_way_back: bool,
+    /// It's on screen. A hidden one isn't listed again until it's opened, which does.
+    is_shown: bool,
+    /// The folder may have changed since it was listed, out of sight.
+    is_stale: bool,
+    /// Whether the machine was connected when last heard of, to list again once it's back.
+    is_online: bool,
+    /// When the thread last finished a turn, to list again after the next one.
+    completed_at: Option<SystemTime>,
     _load: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
@@ -109,17 +124,38 @@ impl Focusable for FileExplorer {
 impl FileExplorer {
     pub fn new(client: Entity<ServerClient>, files: FilesOf, cx: &mut Context<Self>) -> Self {
         let query = cx.new(|cx| TextInput::new("Find a file…", cx));
-        let subscriptions = vec![cx.subscribe(&query, |this, _, _: &TextInputEvent, cx| {
-            this.selected = None;
-            this.refresh_rows(cx);
-        })];
+        let store = client.read(cx).projects().clone();
+        let completed_at = last_completed_at(&files, store.read(cx));
+        let subscriptions = vec![
+            cx.subscribe(&query, |this, _, _: &TextInputEvent, cx| {
+                this.selected = None;
+                this.refresh_rows(cx);
+            }),
+            cx.observe(&store, |this, store, cx| {
+                let completed_at = last_completed_at(&this.files, store.read(cx));
+                if completed_at != this.completed_at {
+                    this.completed_at = completed_at;
+                    this.reload_in_sight(cx);
+                }
+            }),
+            // A listing fails at once while the machine is away.
+            cx.observe(&client, |this, client, cx| {
+                let was_online =
+                    std::mem::replace(&mut this.is_online, client.read(cx).is_online());
+                if this.is_online && !was_online {
+                    this.reload_in_sight(cx);
+                }
+            }),
+        ];
         let mut this = Self {
+            is_online: client.read(cx).is_online(),
             client,
             files,
             query,
             root: None,
             tree: FileTree::default(),
             statuses: HashMap::default(),
+            folder_statuses: HashMap::default(),
             error: None,
             is_loading: false,
             expanded: HashSet::default(),
@@ -130,6 +166,9 @@ impl FileExplorer {
             is_scrolling_to_file: false,
             scroll: UniformListScrollHandle::new(),
             has_way_back: false,
+            is_shown: true,
+            is_stale: false,
+            completed_at,
             _load: Task::ready(()),
             _subscriptions: subscriptions,
         };
@@ -142,18 +181,43 @@ impl FileExplorer {
         cx.notify();
     }
 
+    pub fn is_shown(&self) -> bool {
+        self.is_shown
+    }
+
+    /// Whether it's in sight. Back in sight, it lists what changed meanwhile.
+    pub fn set_shown(&mut self, is_shown: bool, cx: &mut Context<Self>) {
+        self.is_shown = is_shown;
+        if is_shown && self.is_stale {
+            self.reload(cx);
+        }
+    }
+
+    fn reload_in_sight(&mut self, cx: &mut Context<Self>) {
+        if self.is_shown {
+            self.reload(cx);
+        } else {
+            self.is_stale = true;
+        }
+    }
+
     /// Lists the folder again, with what git says changed.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         let client = self.client.read(cx);
         let files = client.request(Request::ListFiles(self.files.clone()));
         let statuses = client.request(Request::FileStatuses(self.files.clone()));
         self.is_loading = true;
+        self.is_stale = false;
         self._load = cx.spawn(async move |this, cx| {
             let files = files.await;
             // Colors are a nicety: a server that can't say still lists.
             let statuses = statuses.await.log_err();
             this.update(cx, |this, cx| {
                 this.is_loading = false;
+                let selected = this
+                    .selected
+                    .and_then(|selected| this.rows.get(selected))
+                    .map(|row| row.path.clone());
                 match files {
                     Ok(Response::Files(listing)) => this.set_listing(listing),
                     Ok(response) => {
@@ -169,8 +233,12 @@ impl FileExplorer {
                         .into_iter()
                         .map(|status| (status.path, status.status))
                         .collect();
+                    this.folder_statuses = folder_statuses(&this.statuses);
                 }
                 this.refresh_rows(cx);
+                // The rows moved under it, and Enter would open another file.
+                this.selected =
+                    selected.and_then(|path| this.rows.iter().position(|row| row.path == path));
             })
             .log_err();
         });
@@ -222,6 +290,13 @@ impl FileExplorer {
         self.is_scrolling_to_file = false;
         self.revealing = Some(file.to_path_buf());
         self.refresh_rows(cx);
+        // The agent may have just written it.
+        if !self.is_loading
+            && let Some(open) = &self.open_file
+            && !self.tree.has_file(open)
+        {
+            self.reload(cx);
+        }
     }
 
     /// Opens the folders around the file being revealed, once the thread's folder is known.
@@ -269,13 +344,19 @@ impl FileExplorer {
             return;
         };
         self.selected = Some(index);
-        if row.is_dir && self.query_text(cx).trim().is_empty() {
+        let query = self.query_text(cx);
+        let query = query.trim();
+        if row.is_dir && query.is_empty() {
             if !self.expanded.remove(&row.path) {
                 self.expanded.insert(row.path);
             }
             self.refresh_rows(cx);
         } else if let Some(root) = &self.root {
-            cx.emit(FileExplorerEvent::Open(root.join(&row.path)));
+            cx.emit(FileExplorerEvent::Open {
+                path: root.join(&row.path),
+                // A file with a colon in its name was found by it.
+                line: typed_line(query).filter(|_| !row.path.search_contains(query)),
+            });
         }
         cx.notify();
     }
@@ -330,16 +411,12 @@ impl FileExplorer {
 
     /// The color git's view of a row gives its name: a folder takes what changed inside it.
     pub(crate) fn status_color(&self, row: &Row) -> Option<Color> {
-        let status = if row.is_dir {
-            let prefix = format!("{}/", row.path);
-            self.statuses
-                .iter()
-                .filter(|(path, _)| path.starts_with(&prefix))
-                .map(|(_, status)| *status)
-                .max_by_key(|status| status_rank(*status))?
+        let statuses = if row.is_dir {
+            &self.folder_statuses
         } else {
-            *self.statuses.get(&row.path)?
+            &self.statuses
         };
+        let status = *statuses.get(&row.path)?;
         Some(match status {
             GitFileStatus::Modified => Color::Modified,
             GitFileStatus::Added | GitFileStatus::Untracked => Color::Created,
@@ -352,6 +429,34 @@ impl FileExplorer {
     pub(crate) fn rows(&self) -> &[Row] {
         &self.rows
     }
+}
+
+/// When the thread whose files these are last finished a turn.
+fn last_completed_at(files: &FilesOf, store: &ProjectStore) -> Option<SystemTime> {
+    let FilesOf::Thread(thread) = files else {
+        return None;
+    };
+    store.thread(*thread)?.completed_at
+}
+
+/// Each folder's strongest status inside, by what changed in it.
+fn folder_statuses(statuses: &HashMap<String, GitFileStatus>) -> HashMap<String, GitFileStatus> {
+    let mut folders: HashMap<String, GitFileStatus> = HashMap::default();
+    for (path, status) in statuses {
+        let mut path = path.as_str();
+        while let Some((folder, _)) = path.rsplit_once('/') {
+            // The folders around it have one as strong as well.
+            if folders
+                .get(folder)
+                .is_some_and(|known| status_rank(*known) >= status_rank(*status))
+            {
+                break;
+            }
+            folders.insert(folder.to_string(), *status);
+            path = folder;
+        }
+    }
+    folders
 }
 
 /// Which status a folder shows when several changed inside it: a conflict first, then a change,

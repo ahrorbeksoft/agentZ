@@ -1,7 +1,7 @@
 //! The artifact store's tests: publishing, files, deleting and search, with the helpers that
 //! make documents and designs; designs' own are in `tests/designs.rs`.
 
-use agentz_protocol::artifacts::{DesignTopic, DesignVariant};
+use agentz_protocol::artifacts::{DesignTopic, DesignVariant, VariantChange};
 
 use super::*;
 
@@ -42,6 +42,23 @@ fn a_file_name_has_no_path_and_no_line_breaks() {
         "{error:#}"
     );
     assert!(file_name("tab\there.txt").is_err());
+}
+
+/// Two files under one name would be two downloads of the last one.
+#[test]
+fn a_version_has_no_two_files_of_one_name() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let mut store = ArtifactStore::load_for_test(temp.path());
+    let mut publish = document("Report", "See the files.");
+    publish.content = Content::Document {
+        source: "See the files.".into(),
+        files: vec![
+            ("results.csv".into(), b"one".to_vec()),
+            ("Results.csv".into(), b"two".to_vec()),
+        ],
+    };
+    assert!(store.publish(publish).is_err());
+    assert!(store.artifacts().is_empty());
 }
 
 fn variant(name: &str, description: &str) -> DesignVariant {
@@ -187,6 +204,8 @@ fn a_publish_reads_back_before_its_on_the_disk() {
         .expect("publish again")
         .version;
     assert!(!temp.path().join("artifacts").join(&id.0).exists());
+    let topic = &store.read_design(&id, version).expect("the design").topics[0];
+    assert_eq!(topic.variants[0].change, Some(VariantChange::Changed));
     assert_eq!(store.read_picks(&id, version).carried_from, Some(1));
     let read_file = |store: &ArtifactStore, version| store.read_file(&id, version, "Table.png");
     assert_eq!(read_file(&store, 1).expect("v1's"), b"old");

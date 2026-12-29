@@ -133,9 +133,11 @@ pub fn is_narrow_desktop(window: &Window) -> bool {
     is_phone(window) && keeps_desktop_chrome()
 }
 
-/// Whether the sidebar has no room beside the content and opens over it instead.
+/// Whether the sidebar has no room beside the content and opens over it instead: on a touch
+/// tablet held upright, or in a narrow desktop window. A wider desktop window keeps it whatever
+/// its height, as half a screen is often taller than wide.
 pub fn sidebar_is_drawer(window: &Window) -> bool {
-    is_tablet_portrait(window) || is_narrow_desktop(window)
+    (is_tablet_portrait(window) && is_touch_layout(window)) || is_narrow_desktop(window)
 }
 
 /// Whether the device has a coarse (touch) pointer or shows the web app's phone chrome, so we

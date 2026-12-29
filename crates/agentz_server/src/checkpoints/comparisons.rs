@@ -6,10 +6,11 @@
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::path::Path;
 
-use agentz_protocol::diff::{DiffCounts, DiffScope, DiffStatus, FinishedTurn};
+use agentz_protocol::diff::{DiffScope, DiffStatus, FinishedTurn};
 use anyhow::{Context as _, Result};
+use projects::TaskChanges;
 
-use super::{Checkpoints, EMPTY_TREE};
+use super::{Checkpoints, EMPTY_TREE, numstat_totals};
 use crate::git::{base_ref, git, git_limited, is_repository};
 
 /// What a scope compares, and what else its diff says.
@@ -75,6 +76,15 @@ impl Comparison {
         git_limited(cwd, &args, env.as_ref().map_or(&[], |env| env), limit)
             .await
             .map(Some)
+    }
+
+    /// The files and lines that differ, counted by git: a patch cut short misses some. The
+    /// patch and the counts agree on renames and on what's binary.
+    pub(super) async fn count(&self, cwd: &Path) -> Result<TaskChanges> {
+        let numstat = self.diff(cwd, "--numstat", usize::MAX).await?;
+        Ok(numstat.map_or_else(TaskChanges::default, |(numstat, _)| {
+            numstat_totals(&numstat)
+        }))
     }
 }
 
@@ -219,22 +229,6 @@ impl Checkpoints {
         }
         Ok(())
     }
-
-    /// What [`Self::diff`] adds up to, counted by git, without making the patch: a thread's
-    /// header, its subthreads' rows and its inspector show no more of it.
-    pub(crate) async fn counts(&self, scope: DiffScope) -> Result<DiffCounts> {
-        let comparison = self.compare(scope).await?;
-        let numstat = comparison.diff(&self.cwd, "--numstat", usize::MAX).await?;
-        let (numstat, _) = numstat.unwrap_or_default();
-        let (added, removed) = super::numstat_totals(&numstat);
-        Ok(DiffCounts {
-            status: comparison.status,
-            files: numstat.lines().count() as u32,
-            added,
-            removed,
-            base_ref: comparison.base_ref,
-        })
-    }
 }
 
 #[cfg(test)]
@@ -291,8 +285,8 @@ mod tests {
         let checkpoints = checkpoints(folder);
         std::fs::write(folder.join("new.txt"), "one\ntwo\n").expect("written");
         std::fs::write(folder.join("picture.bin"), [0, 159, 146, 150]).expect("written");
-        let counts = checkpoints
-            .counts(DiffScope::WorkingTree)
+        let counted = checkpoints
+            .count_changes(DiffScope::WorkingTree)
             .await
             .expect("counts");
         let diff = checkpoints
@@ -300,10 +294,20 @@ mod tests {
             .await
             .expect("a diff");
         let files = agentz_protocol::diff::parse_patch(&diff.patch);
-        assert_eq!(counts.files as usize, files.len());
-        assert_eq!((counts.files, counts.added, counts.removed), (2, 2, 0));
+        assert_eq!(counted.changes.files as usize, files.len());
+        assert_eq!(
+            counted.changes,
+            TaskChanges {
+                files: 2,
+                additions: 2,
+                deletions: 0,
+            }
+        );
 
-        let none = checkpoints.counts(DiffScope::All).await.expect("counts");
+        let none = checkpoints
+            .count_changes(DiffScope::All)
+            .await
+            .expect("counts");
         assert_eq!(none.status, DiffStatus::NoTurns);
     }
 

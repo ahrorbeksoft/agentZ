@@ -18,6 +18,7 @@ mod build_output;
 mod chats;
 mod checkpoint_requests;
 mod client_updates;
+mod connected_apps;
 mod copy_reads;
 mod custom_agents;
 mod dead_connections;
@@ -27,6 +28,7 @@ mod git_requests;
 #[cfg(unix)]
 mod hand_off;
 mod instructions;
+mod kept_conversations;
 mod key_logins;
 mod limit_waits;
 mod local_server_scans;
@@ -64,7 +66,7 @@ mod storage_reads;
 mod subagents;
 mod subthread_limit;
 mod terminal_requests;
-mod terminal_shells;
+pub(crate) mod terminal_shells;
 mod thread_changes;
 mod thread_copies;
 mod thread_frames;
@@ -110,6 +112,7 @@ use tokio::task::JoinSet;
 use crate::accounts::AccountStore;
 use crate::agent_settings::AgentSettingsStore;
 use crate::artifacts::ArtifactStore;
+use crate::folder_git::{FolderGit, GitDirHead};
 use crate::keep_awake::KeepAwake;
 use crate::pages::{self, Pages};
 use crate::repositories::RepositoryChecks;
@@ -117,7 +120,10 @@ use crate::skills;
 use crate::{AgentControl, CustomAgent};
 use agent_upkeep::OPEN_GRACE;
 use client_updates::send_to;
+use connected_apps::names_thread;
+pub(crate) use connected_apps::{AppCall, MAX_APP_THREADS, MAX_APP_WAIT};
 use terminal_requests::Terminals;
+pub(crate) use tools::AppLevel;
 use tools::{PendingToolCall, ToolResults};
 
 /// The views cut a title to the room they have; this only bounds a long pasted line, so the
@@ -219,6 +225,9 @@ struct Client {
     thread_frames: thread_frames::ThreadFrames,
     /// Each copy in `threads`' id and revision, to resume from (`Request::ResumeThread`).
     copies: HashMap<ConnectionId, thread_copies::CopyLog>,
+    /// Its tool calls whose work ends with the call (`agentz_command_run`): dropped with the
+    /// client, they stop.
+    ending_with_it: Vec<futures::channel::oneshot::Sender<()>>,
 }
 
 impl Client {
@@ -239,6 +248,7 @@ impl Client {
             machine_load: false,
             thread_frames: Default::default(),
             copies: Default::default(),
+            ending_with_it: Vec::new(),
         }
     }
 
@@ -329,8 +339,13 @@ pub(crate) struct Server {
     /// The ids clients gave the messages each thread took, so one sent again goes once.
     message_ids: message_ids::MessageIds,
     pending_mention_reads: Vec<prompt_requests::PendingMentionRead>,
+    /// The conversations those mention whose agents aren't running, read from disk: `None`
+    /// until one is.
+    mentioned_conversations: HashMap<ThreadId, Option<agentz_protocol::thread::ThreadView>>,
     /// First messages waiting for their thread's new worktree or pasture.
     workspace_setups: HashMap<ThreadId, workspace_setup::SetupRun>,
+    /// Where they're kept for the next server.
+    saved_workspace_setups: workspace_setup::SavedSetups,
     /// Threads whose new workspace's branch is renamed after their title once they have one,
     /// with the workspace.
     branches_to_name: HashMap<ThreadId, PathBuf>,
@@ -339,6 +354,8 @@ pub(crate) struct Server {
     /// The messages the user queued for each thread.
     queues: queue_requests::Queues,
     tool_results: ToolResults,
+    /// What it keeps of connected apps' calls.
+    connected_apps: connected_apps::AppCalls,
     /// The setup cards catalog tools raised for the user to answer.
     setup: tools::SetupState,
     /// Catalog calls the app answers for this server (`tools/app_calls.rs`).
@@ -350,12 +367,16 @@ pub(crate) struct Server {
     /// The secret requests by `clientRequestId` (keyed with their thread), so a retry waits
     /// on the same card or gets the same file.
     secret_calls: HashMap<String, (ThreadId, u64)>,
+    /// The secret requests whose answer is being saved into a setting, which can take a while.
+    saving_secrets: collections::HashSet<(ThreadId, u64)>,
     /// Tool calls for other machines, relayed through app clients.
     relays: tools::Relays,
     projects: ProjectStore,
     repository_checks: RepositoryChecks,
     /// The folders whose branches were last read, so a new one is read at once.
     git_head_folders: BTreeSet<PathBuf>,
+    /// The saved revision of the projects at which there was no new one.
+    git_head_folders_checked: Option<u64>,
     reading_git_heads: bool,
     /// The projects whose folders were last looked in for an icon, with the icon file chosen
     /// for each then, so a new project or a new choice is looked at at once.
@@ -366,6 +387,8 @@ pub(crate) struct Server {
     reading_copy_statuses: bool,
     /// The folders terminal threads are in are being read in git.
     reading_terminal_folders: bool,
+    /// What git last said of each of those folders, and what the folder had checked out then.
+    terminal_folder_gits: BTreeMap<PathBuf, (GitDirHead, FolderGit)>,
     /// A read of the local servers threads started is running.
     scanning_local_servers: bool,
     /// When one last ended.
@@ -449,9 +472,9 @@ pub(crate) struct Server {
     /// How threads are titled, and the CLIs found to do it.
     title_generation: TitleGenerationState,
     title_generation_path: Option<std::ffi::OsString>,
-    /// Threads a title was generated for, or is being: once each, and then the agent's own
-    /// titles don't replace it.
-    generated_titles: HashSet<ThreadId>,
+    /// The titles being asked for, and the threads whose title couldn't be generated. Those that
+    /// got one say so themselves ([`projects::Thread::has_generated_title`]).
+    title_tries: HashMap<ThreadId, title_requests::TitleTry>,
     /// Days of inactivity after which threads are archived ([`Self::archive_stale_threads`]).
     auto_archive_days: Option<u32>,
     /// How many delegated tasks a thread runs at once ([`Self::place_under_limit`]); `None`
@@ -461,6 +484,8 @@ pub(crate) struct Server {
     starting_tasks: subthread_limit::StartingTasks,
     /// The catalog tools that change without asking ([`Self::always_allows`]).
     always_allowed_tools: Vec<String>,
+    /// The files that couldn't be read whole at the start, until an app has told the user.
+    unreadable_files: Vec<projects::UnreadableFile>,
     /// Shared's model preferences for each agent, the app's.
     model_preferences: BTreeMap<AgentId, agentz_protocol::models::ModelPreferences>,
     /// Agents are asked for ACP v2 before v1.
@@ -531,11 +556,16 @@ pub(crate) struct Server {
     /// The project-skills reconcile each next one is queued behind, so two never write the
     /// same `info/exclude` at once ([`Self::sync_checkout_skills`]).
     project_skills_tail: Option<futures::future::Shared<futures::future::BoxFuture<'static, ()>>>,
-    /// The repository work each RepoSkills request is queued behind
-    /// ([`repo_skill_requests`]), so applies land on the skills in request order.
+    /// Why each checkout's last reconcile failed, for the project's page to say.
+    project_skills_failures: Arc<parking_lot::Mutex<BTreeMap<PathBuf, String>>>,
+    /// The repository work each Add from GitHub… and skill's Update is queued behind
+    /// ([`repo_skill_requests`]), so they land on the skills in request order.
     repo_skills_tail: Option<futures::channel::oneshot::Receiver<()>>,
     /// When the daily repository check last started, beside `skills-check.json`.
     repo_skills_checked_at: Option<Instant>,
+    /// The commit each skill's source was last found at, with the source then, by the skill's
+    /// name: a check with the source still there has nothing to fetch.
+    repo_skills_looked_at: BTreeMap<String, (agentz_protocol::skills::SkillSource, String)>,
     /// When each draft no client has open is removed, unless something is typed in it (see
     /// [`Self::sweep_drafts`]).
     draft_due: HashMap<ThreadId, Instant>,
@@ -553,14 +583,16 @@ pub(crate) struct Server {
     /// The [`AgentThread::conversation_revision`] each running thread's transcript was last
     /// saved or loaded at.
     saved_transcripts: HashMap<ThreadId, u64>,
+    /// When each running thread's transcript is due to be saved, and how long it was last.
+    transcript_saves: HashMap<ThreadId, agent_upkeep::TranscriptSave>,
     /// Writes and removes transcripts off the event loop, in the order each thread changed.
     transcript_saver: crate::transcripts::TranscriptSaver,
     /// The threads' messages as Go To's search last read them ([`message_searches`]).
     message_index: std::sync::Arc<std::sync::Mutex<crate::message_search::MessageIndex>>,
     /// Writes and removes attachments off the event loop, in the order they changed.
     attachment_writer: AttachmentWriter,
-    /// Transcripts that changed are saved soon.
-    transcript_save_scheduled: bool,
+    /// When the next of [`Self::transcript_saves`] is due.
+    transcript_save_at: Option<Instant>,
     /// What a restart would cut short, and what the last one did ([`restarts`]).
     restarts: restarts::Restarts,
     /// Holds the machine awake while agents work ([`Self::keep_awake`]).

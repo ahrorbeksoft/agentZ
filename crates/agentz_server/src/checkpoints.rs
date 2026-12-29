@@ -9,6 +9,8 @@
 //! - A checkpoint is a commit of the whole tree, made with a private index and stored under
 //!   `refs/agentz/checkpoints/<machine>/<thread>/<turn>`. Branches, the user's index and the
 //!   working tree are never touched.
+//! - What git can't add, such as a repository with no commit yet, is left out of a checkpoint
+//!   and named in it, so that putting files back leaves it alone ([`put_back`]).
 //! - Folders outside a git repository get none. Sparse checkouts are skipped too: rebuilding
 //!   their index could record the files outside the cone as deleted.
 
@@ -18,16 +20,21 @@ use std::time::{Duration, SystemTime};
 use agent_thread::TurnPoint;
 use agentz_protocol::diff::{DiffScope, DiffStatus, FinishedTurn};
 use anyhow::{Context as _, Result};
-use projects::ThreadId;
+use projects::{TaskChanges, ThreadId};
 
-use crate::git::{NO_HOOKS, git, is_repository};
+use crate::git::{NO_HOOKS, git, git_output, git_with_input};
 
 mod comparisons;
 mod file_changes;
 mod messages;
+mod put_back;
+mod refs;
+mod reverts;
 mod turn_starts;
 
 use comparisons::TemporaryObjects;
+use refs::{RefChanges, commit_of};
+pub(crate) use reverts::Undo;
 
 pub(crate) const REF_ROOT: &str = "refs/agentz/checkpoints";
 /// Where each user message's turn started from ([`messages`]).
@@ -50,8 +57,18 @@ const DURABLE_WRITE: [&str; 4] = [
 /// small. Compressing was most of the time a refresh of Changes took, each time again, with
 /// large files no checkpoint has yet.
 const TEMPORARY_WRITE: [&str; 4] = ["-c", "core.looseCompression=0", "-c", "pack.compression=0"];
-/// The private index isn't one the user's hooks are told of (`post-index-change`) either.
-const INDEX_CONFIG: [&str; 4] = ["-c", "core.fsmonitor=false", NO_HOOKS[0], NO_HOOKS[1]];
+/// The private index isn't one the user's hooks are told of (`post-index-change`) either, and
+/// what's done with it stays out of submodules, whose files no checkpoint has.
+const INDEX_CONFIG: [&str; 6] = [
+    "-c",
+    "core.fsmonitor=false",
+    NO_HOOKS[0],
+    NO_HOOKS[1],
+    "-c",
+    "submodule.recurse=false",
+];
+/// The line of a checkpoint's message that lists what git couldn't add to it.
+const LEFT_OUT: &str = "Left out: ";
 const AUTHOR: [(&str, &str); 4] = [
     ("GIT_AUTHOR_NAME", "agentZ"),
     ("GIT_AUTHOR_EMAIL", "agentz@users.noreply.github.com"),
@@ -70,6 +87,8 @@ pub(crate) struct Checkpoints {
     undo_prefix: String,
     /// Whether turns take start checkpoints ([`turn_starts`]).
     turn_starts: bool,
+    /// The thread is alone in a worktree or pasture made for it.
+    own_workspace: bool,
 }
 
 /// A diff between two checkpoints, as git prints it.
@@ -89,6 +108,13 @@ pub(crate) struct RawDiff {
     pub version: Option<u64>,
 }
 
+/// How much a diff changes, without the diff.
+pub(crate) struct ChangeCount {
+    pub status: DiffStatus,
+    pub changes: TaskChanges,
+    pub base_ref: Option<String>,
+}
+
 impl Checkpoints {
     pub(crate) fn new(cwd: PathBuf, machine_id: &str, thread_id: ThreadId) -> Self {
         let machine: String = machine_id
@@ -101,7 +127,14 @@ impl Checkpoints {
             message_prefix: format!("{MESSAGE_REF_ROOT}/{machine}/{}", thread_id.0),
             undo_prefix: format!("{REVERT_UNDO_REF_ROOT}/{machine}/{}", thread_id.0),
             turn_starts: true,
+            own_workspace: false,
         }
+    }
+
+    /// For a thread alone in a worktree or pasture of its own.
+    pub(crate) fn in_own_workspace(mut self) -> Self {
+        self.own_workspace = true;
+        self
     }
 
     /// For turns seen only once they've started, a terminal agent's: a start checkpoint taken
@@ -115,25 +148,6 @@ impl Checkpoints {
         format!("{}/{turn}", self.prefix)
     }
 
-    /// The folder as it was just before the latest revert.
-    fn revert_undo_ref(&self) -> String {
-        format!("{}/pre-revert", self.undo_prefix)
-    }
-
-    /// A reverted turn's own checkpoint, kept to put its diff back too.
-    fn revert_undo_turn_ref(&self, turn: u32) -> String {
-        format!("{}/turns/{turn}", self.undo_prefix)
-    }
-
-    /// A reverted turn's start checkpoint ([`turn_starts`]), kept with its own.
-    fn revert_undo_turn_start_ref(&self, turn: u32) -> String {
-        format!(
-            "{}/turns/{turn}{}",
-            self.undo_prefix,
-            turn_starts::START_SUFFIX
-        )
-    }
-
     /// Takes the baseline before the first turn, a start checkpoint as each later one starts,
     /// and a checkpoint after every turn.
     pub(crate) async fn on_turn(&self, point: TurnPoint) {
@@ -143,165 +157,336 @@ impl Checkpoints {
                 self.cwd.display()
             );
         }
-        if let TurnPoint::Starting {
-            message: Some(entry),
-        } = point
-            && let Err(error) = self.mark_message(entry).await
-        {
-            log::error!(
-                "failed to mark the checkpoint of message {entry} in {}: {error:#}",
-                self.cwd.display()
-            );
-        }
     }
 
+    /// The agent gets a turn's message only after this, so it starts as few git processes as it
+    /// can: what it reads of the repository and of the thread's refs is read once, and the refs
+    /// are written at once.
     async fn try_on_turn(&self, point: TurnPoint) -> Result<()> {
-        if !is_repository(&self.cwd).await {
+        let Ok(repository) = self.repository().await else {
             return Ok(());
-        }
-        if matches!(point, TurnPoint::Starting { .. }) {
-            // A new turn is the point past which the last revert can't be taken back.
-            self.clear_revert_undo().await?;
-        }
-        match (point, self.latest().await?) {
-            (TurnPoint::Starting { .. }, None) => self.capture(&self.turn_ref(0)).await,
-            (TurnPoint::Starting { .. }, Some(latest)) if self.turn_starts => {
-                self.capture_turn_start(latest + 1).await
+        };
+        let refs = self.refs(&[&self.prefix, &self.undo_prefix]).await?;
+        let latest = self.latest_in(&refs);
+        let mut changed = RefChanges::default();
+        let reference = match (point, latest) {
+            (TurnPoint::Starting { .. }, None) => {
+                if self.own_workspace {
+                    self.settle_index().await;
+                }
+                Some(self.turn_ref(0))
             }
-            (TurnPoint::Ended, Some(latest)) => self.capture(&self.turn_ref(latest + 1)).await,
+            (TurnPoint::Starting { .. }, Some(latest)) if self.turn_starts => {
+                self.turn_start_to_take(&refs, latest + 1)
+            }
+            (TurnPoint::Ended, Some(latest)) => Some(self.turn_ref(latest + 1)),
             // Without a baseline (it failed, or the folder wasn't a repository yet) a turn's
             // checkpoint would have nothing to compare with.
-            (TurnPoint::Starting { .. }, Some(_)) | (TurnPoint::Ended, None) => Ok(()),
+            (TurnPoint::Starting { .. }, Some(_)) | (TurnPoint::Ended, None) => None,
+        };
+        let taken = match &reference {
+            Some(reference) => self.take(&repository, reference).await,
+            None => Ok(None),
+        };
+        if let (Some(reference), Ok(Some(commit))) = (&reference, &taken) {
+            changed.set(reference.clone(), commit.clone());
+        }
+        if let TurnPoint::Starting { message } = point {
+            // A new turn is the point past which the last revert can't be taken back.
+            changed.delete_all(&self.under(&refs, &self.undo_prefix));
+            if let Some(latest) = latest
+                && reference.is_some()
+            {
+                // A stale start from a turn that never ended, and was reverted past, can't
+                // stand for this one's.
+                changed.delete_all(&self.after(&refs, latest + 1));
+            }
+            // Where the message's turn started from: the checkpoint just taken, the one it has
+            // from starting before, or the last turn's end where that failed.
+            let taken = taken.as_ref().ok().cloned().flatten();
+            let started_from = taken.or_else(|| {
+                let latest = latest?;
+                commit_of(&refs, &self.turn_start_ref(latest + 1))
+                    .or_else(|| commit_of(&refs, &self.turn_ref(latest)))
+            });
+            if let (Some(entry), Some(commit)) = (message, started_from) {
+                changed.set(self.message_ref(entry), commit);
+            }
+        }
+        self.update_refs(&changed).await?;
+        taken.map(|_| ())
+    }
+
+    /// Has git note the files as they are. In a worktree or pasture just made they're as new
+    /// as its index, or newer, so git can't trust what the index says of them and hashes every
+    /// one at each checkpoint, until something writes the index again. agentZ's own reads never
+    /// do, so a plain `git status` does it once, before the agent works there and may be using
+    /// git itself.
+    async fn settle_index(&self) {
+        let mut status = Vec::from(NO_HOOKS);
+        status.extend(["status", "--porcelain"]);
+        if let Err(error) = git(&self.cwd, &status, &[]).await {
+            log::warn!("failed to read {}'s files: {error:#}", self.cwd.display());
         }
     }
 
     /// The newest checkpoint's turn, or `None` without a baseline.
     pub(crate) async fn latest(&self) -> Result<Option<u32>> {
-        let output = git(
-            &self.cwd,
-            &[
-                "for-each-ref",
-                "--format=%(refname)",
-                &format!("{}/", self.prefix),
-            ],
-            &[],
-        )
-        .await?;
-        Ok(output
-            .lines()
-            .filter_map(|name| name.rsplit('/').next()?.parse::<u32>().ok())
-            .max())
+        Ok(self.latest_in(&self.refs(&[&self.prefix]).await?))
     }
 
-    async fn capture(&self, reference: &str) -> Result<()> {
-        let Some(tree) = self.snapshot_tree().await? else {
-            return Ok(());
+    /// Makes the checkpoint `reference` will name. `None` for a sparse checkout.
+    async fn take(&self, repository: &Repository, reference: &str) -> Result<Option<String>> {
+        let Some(snapshot) = self.snapshot_in(repository, None, None).await? else {
+            return Ok(None);
         };
+        if !snapshot.left_out.is_empty() {
+            log::warn!(
+                "git can't add {} in {} to its checkpoints",
+                snapshot.left_out.join(", "),
+                self.cwd.display()
+            );
+        }
         let message = format!("agentZ checkpoint {reference}");
-        let commit = self.commit_tree(&tree, &message).await?;
-        self.update_ref(reference, &commit).await
+        Ok(Some(self.commit(&snapshot, &message).await?))
     }
 
-    async fn commit_tree(&self, tree: &str, message: &str) -> Result<String> {
+    async fn commit(&self, snapshot: &Snapshot, subject: &str) -> Result<String> {
+        let mut message = format!("{subject}\n");
+        if !snapshot.left_out.is_empty() {
+            message.push_str(&format!(
+                "\n{LEFT_OUT}{}\n",
+                serde_json::to_string(&snapshot.left_out)?
+            ));
+        }
         let mut commit_tree = Vec::from(DURABLE_WRITE);
-        commit_tree.extend(["commit-tree", tree, "-m", message]);
-        let commit = git(&self.cwd, &commit_tree, &AUTHOR).await?;
-        let commit = commit.trim().to_string();
+        commit_tree.extend(["commit-tree", &snapshot.tree]);
+        let commit = git_with_input(&self.cwd, &commit_tree, &AUTHOR, message.as_bytes()).await?;
+        let commit = String::from_utf8_lossy(&commit).trim().to_string();
         anyhow::ensure!(!commit.is_empty(), "git commit-tree printed no commit");
         Ok(commit)
     }
 
-    /// The folder as it is now, untracked files included, as a tree written with a private
-    /// index. `None` for a sparse checkout, whose index can't be rebuilt safely.
-    async fn snapshot_tree(&self) -> Result<Option<String>> {
-        let Some(common_dir) = self.common_dir_for_snapshot().await? else {
-            return Ok(None);
-        };
-        self.snapshot_tree_in(&common_dir, None).await.map(Some)
-    }
-
-    /// The folder as [`Self::snapshot_tree`] takes it, only to be compared: its objects aren't
-    /// the repository's, and go with what's returned beside the tree.
-    async fn temporary_snapshot(&self) -> Result<Option<(String, TemporaryObjects)>> {
-        let Some(common_dir) = self.common_dir_for_snapshot().await? else {
-            return Ok(None);
-        };
-        let objects = TemporaryObjects::new(&common_dir)?;
-        let tree = self.snapshot_tree_in(&common_dir, Some(&objects)).await?;
-        Ok(Some((tree, objects)))
-    }
-
-    /// The repository's `.git`, `None` for a sparse checkout, of which no snapshot is taken.
-    async fn common_dir_for_snapshot(&self) -> Result<Option<PathBuf>> {
-        let cwd = &self.cwd;
-        let sparse = git(cwd, &["config", "--bool", "core.sparseCheckout"], &[])
-            .await
-            .unwrap_or_default();
-        if sparse.trim() == "true" {
-            return Ok(None);
-        }
-        let common_dir = git(cwd, &["rev-parse", "--git-common-dir"], &[]).await?;
-        Ok(Some(cwd.join(common_dir.trim())))
-    }
-
-    async fn snapshot_tree_in(
-        &self,
-        common_dir: &Path,
-        objects: Option<&TemporaryObjects>,
-    ) -> Result<String> {
-        let index = common_dir.join(format!("agentz-checkpoint-index-{}", uuid::Uuid::new_v4()));
-        let result = self.write_tree_with_index(&index, objects).await;
-        // A killed git can leave the private index's lock behind.
-        for path in [index.clone(), index.with_extension("lock")] {
-            match tokio::fs::remove_file(&path).await {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => log::error!("failed to remove {}: {error}", path.display()),
-            }
-        }
-        result
-    }
-
-    async fn write_tree_with_index(
-        &self,
-        index: &Path,
-        objects: Option<&TemporaryObjects>,
-    ) -> Result<String> {
-        let cwd = &self.cwd;
-        let index_value = index.to_string_lossy().into_owned();
-        let mut env = vec![("GIT_INDEX_FILE", index_value.as_str())];
-        env.extend(AUTHOR);
-        let write: &[&str] = match objects {
-            Some(objects) => {
-                env.extend(objects.env());
-                &TEMPORARY_WRITE
-            }
-            None => &DURABLE_WRITE,
-        };
-        let has_head = git(
-            cwd,
-            &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+    /// The snapshot a checkpoint's commit was made of.
+    async fn snapshot_at(&self, commit: &str) -> Result<Snapshot> {
+        let shown = git(
+            &self.cwd,
+            &[
+                "-c",
+                "log.showSignature=false",
+                "show",
+                "--no-patch",
+                "--format=%T%n%B",
+                commit,
+                "--",
+            ],
             &[],
         )
-        .await
-        .is_ok();
-        if has_head && !reuse_index(cwd, index, &env).await {
-            remove_if_present(index).await?;
+        .await?;
+        let mut lines = shown.lines();
+        let tree = lines.next().unwrap_or_default().trim().to_string();
+        anyhow::ensure!(!tree.is_empty(), "git show printed no tree");
+        let left_out = lines
+            .find_map(|line| line.strip_prefix(LEFT_OUT))
+            .map(serde_json::from_str)
+            .transpose()?
+            .unwrap_or_default();
+        Ok(Snapshot { tree, left_out })
+    }
+
+    /// Where the folder's repository is, and what it's at. An error for a folder that's in none.
+    async fn repository(&self) -> Result<Repository> {
+        // Without a commit yet, git prints the rest and fails.
+        let output = git_output(
+            &self.cwd,
+            &[
+                "rev-parse",
+                "--path-format=absolute",
+                "--is-inside-work-tree",
+                "--git-common-dir",
+                "--git-path",
+                "index",
+                "HEAD^{commit}",
+            ],
+            &[],
+            None,
+        )
+        .await?;
+        let printed = String::from_utf8_lossy(&output.stdout).into_owned();
+        let mut lines = printed
+            .lines()
+            // git before 2.31 takes it for something to print.
+            .filter(|line| *line != "--path-format=absolute");
+        let (Some("true"), Some(common_dir), Some(index)) =
+            (lines.next(), lines.next(), lines.next())
+        else {
+            anyhow::bail!("{} isn't in a git repository", self.cwd.display());
+        };
+        Ok(Repository {
+            common_dir: self.cwd.join(common_dir),
+            index: self.cwd.join(index),
+            head: lines
+                .next()
+                .filter(|_| output.status.success())
+                .map(str::to_string),
+        })
+    }
+
+    async fn snapshot(&self, holding: Option<&str>) -> Result<Option<Snapshot>> {
+        self.snapshot_in(&self.repository().await?, holding, None)
+            .await
+    }
+
+    /// The tree of the folder as it is now, untracked files included, only to be compared: its
+    /// objects aren't the repository's, and go with what's returned beside it. `None` for a
+    /// sparse checkout.
+    async fn temporary_snapshot(&self) -> Result<Option<(String, TemporaryObjects)>> {
+        let repository = self.repository().await?;
+        let objects = TemporaryObjects::new(&repository.common_dir)?;
+        let snapshot = self.snapshot_in(&repository, None, Some(&objects)).await?;
+        Ok(snapshot.map(|snapshot| (snapshot.tree, objects)))
+    }
+
+    /// The folder as it is now, untracked files included, written with a private index. With
+    /// `holding`, a checkpoint about to be put back, also the files it has that git has come to
+    /// ignore: writing them would lose what they hold now. With `objects`, what's written goes
+    /// there. `None` for a sparse checkout, whose index can't be rebuilt safely.
+    async fn snapshot_in(
+        &self,
+        repository: &Repository,
+        holding: Option<&str>,
+        objects: Option<&TemporaryObjects>,
+    ) -> Result<Option<Snapshot>> {
+        let cwd = &self.cwd;
+        if self.is_sparse().await {
+            return Ok(None);
+        }
+        let index = PrivateIndex::new(&repository.common_dir);
+        let mut env = Vec::from(index.env());
+        env.extend(AUTHOR);
+        let write = match objects {
+            Some(objects) => {
+                env.extend(objects.env());
+                TEMPORARY_WRITE
+            }
+            None => DURABLE_WRITE,
+        };
+        if repository.head.is_some()
+            && !reuse_index(cwd, &repository.index, &index.path, &env).await
+        {
+            remove_if_present(&index.path).await?;
             let mut read_tree = Vec::from(INDEX_CONFIG);
             read_tree.extend(["read-tree", "HEAD"]);
             git(cwd, &read_tree, &env).await?;
         }
-        let mut add = Vec::from(INDEX_CONFIG);
-        add.extend(write);
-        add.extend(["add", "-A", "--", "."]);
-        git(cwd, &add, &env).await?;
+        let left_out = self.add_all(write, &env).await?;
+        if let Some(holding) = holding {
+            self.add_ignored(holding, &left_out, write, &env).await?;
+        }
         let mut write_tree = Vec::from(INDEX_CONFIG);
         write_tree.extend(write);
         write_tree.push("write-tree");
-        let tree = git(cwd, &write_tree, &env).await?;
-        let tree = tree.trim().to_string();
+        let tree = git(cwd, &write_tree, &env).await?.trim().to_string();
         anyhow::ensure!(!tree.is_empty(), "git write-tree printed no tree");
-        Ok(tree)
+        Ok(Some(Snapshot { tree, left_out }))
+    }
+
+    async fn is_sparse(&self) -> bool {
+        git(&self.cwd, &["config", "--bool", "core.sparseCheckout"], &[])
+            .await
+            .is_ok_and(|sparse| sparse.trim() == "true")
+    }
+
+    /// Adds the folder's files to the private index, and returns those git couldn't: a
+    /// repository with no commit yet, or a file the server may not read, mustn't cost the
+    /// others their checkpoint.
+    async fn add_all(&self, write: [&str; 4], env: &[(&str, &str)]) -> Result<Vec<String>> {
+        let mut add = Vec::from(INDEX_CONFIG);
+        add.extend(write);
+        add.extend(["add", "-A", "--ignore-errors", "--", "."]);
+        let output = git_output(&self.cwd, &add, env, None).await?;
+        match output.status.code() {
+            Some(0) => Ok(Vec::new()),
+            Some(1) => {
+                let mut list = Vec::from(INDEX_CONFIG);
+                list.extend([
+                    "ls-files",
+                    "--others",
+                    "--modified",
+                    "--directory",
+                    // What a turn makes in an empty folder is the turn's like any other.
+                    "--no-empty-directory",
+                    "--exclude-standard",
+                    "-z",
+                    "--",
+                    ".",
+                ]);
+                let left = git(&self.cwd, &list, env).await?;
+                Ok(left
+                    .split('\0')
+                    .filter(|path| !path.is_empty())
+                    .map(str::to_string)
+                    .collect())
+            }
+            _ => anyhow::bail!(
+                "git add failed: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ),
+        }
+    }
+
+    /// Adds the files `checkpoint` has that are in the folder and not in the private index,
+    /// where git ignores them now.
+    async fn add_ignored(
+        &self,
+        checkpoint: &str,
+        left_out: &[String],
+        write: [&str; 4],
+        env: &[(&str, &str)],
+    ) -> Result<()> {
+        let missing = git_with_input(
+            &self.cwd,
+            &[
+                "diff-index",
+                "--cached",
+                "--diff-filter=D",
+                "--no-renames",
+                "--relative",
+                "--name-only",
+                "-z",
+                checkpoint,
+            ],
+            env,
+            &[],
+        )
+        .await?;
+        let there: Vec<Vec<u8>> = missing
+            .split(|byte| *byte == 0)
+            .filter(|path| !path.is_empty() && !is_left_out(left_out, path))
+            .filter(|path| {
+                let path = put_back::path_of(path);
+                self.cwd
+                    .join(&path)
+                    .symlink_metadata()
+                    .is_ok_and(|metadata| !metadata.is_dir())
+                    && !put_back::is_behind_a_link(&self.cwd, &path)
+            })
+            .map(<[u8]>::to_vec)
+            .collect();
+        if there.is_empty() {
+            return Ok(());
+        }
+        let mut add = vec!["--literal-pathspecs"];
+        add.extend(INDEX_CONFIG);
+        add.extend(write);
+        add.extend([
+            "add",
+            "--force",
+            "--pathspec-from-file=-",
+            "--pathspec-file-nul",
+        ]);
+        git_with_input(&self.cwd, &add, env, &put_back::lines_of(&there)).await?;
+        Ok(())
     }
 
     /// The patch for the scope: between the checkpoints that bound the turns, or for the
@@ -329,10 +514,10 @@ impl Checkpoints {
             .unwrap_or_default();
         // The cut patch misses lines, so git counts them all.
         let totals = match truncated {
-            true => comparison
-                .diff(&self.cwd, "--numstat", usize::MAX)
-                .await?
-                .map(|(numstat, _)| numstat_totals(&numstat)),
+            true => {
+                let changes = comparison.count(&self.cwd).await?;
+                Some((changes.additions, changes.deletions))
+            }
             false => None,
         };
         Ok(Some(RawDiff {
@@ -349,6 +534,17 @@ impl Checkpoints {
             undo_revert: comparison.undo_revert,
             version,
         }))
+    }
+
+    /// What [`Self::diff`] adds up to, counted by git, without making the patch: a thread's
+    /// header, its subthreads' rows and its inspector show no more of it.
+    pub(crate) async fn count_changes(&self, scope: DiffScope) -> Result<ChangeCount> {
+        let comparison = self.compare(scope).await?;
+        Ok(ChangeCount {
+            changes: comparison.count(&self.cwd).await?,
+            status: comparison.status,
+            base_ref: comparison.base_ref,
+        })
     }
 
     /// The turns with a checkpoint after them, oldest first, with when each was taken.
@@ -382,252 +578,78 @@ impl Checkpoints {
         turns.sort_by_key(|turn| turn.number);
         Ok(turns)
     }
+}
 
-    /// Puts the folder back as it was at the scope's first checkpoint, and drops the later ones,
-    /// so the restored turns no longer count. What the revert takes away stays under
-    /// `refs/agentz/revert-undo` until the thread's next turn, so Undo Revert can bring back both
-    /// the files and the turns' checkpoints. t3code's `restoreCheckpoint`: ignored files stay.
-    pub(crate) async fn restore(&self, scope: DiffScope) -> Result<()> {
-        let turns = match self.latest().await? {
-            None | Some(0) => anyhow::bail!("no turn has finished yet"),
-            Some(latest) => latest,
-        };
-        let target = match scope {
-            DiffScope::LatestTurn => turns - 1,
-            DiffScope::Turn(turn) if turn == turns => turns - 1,
-            DiffScope::All => 0,
-            DiffScope::Turn(_)
-            | DiffScope::WorkingTree
-            | DiffScope::Branch
-            | DiffScope::AgainstBase => {
-                anyhow::bail!("only the latest turn or all of them can be reverted")
+/// The folder's repository.
+struct Repository {
+    common_dir: PathBuf,
+    /// The user's index.
+    index: PathBuf,
+    /// The commit checked out, if there's one.
+    head: Option<String>,
+}
+
+/// The folder as it was at some moment.
+struct Snapshot {
+    tree: String,
+    /// What git couldn't add to the tree, by its path from the folder, a folder's ending in
+    /// `/`. The tree hasn't it, or has it as it is at `HEAD`.
+    left_out: Vec<String>,
+}
+
+impl Snapshot {
+    fn leaves_out(&self, path: &[u8]) -> bool {
+        is_left_out(&self.left_out, path)
+    }
+}
+
+fn is_left_out(left_out: &[String], path: &[u8]) -> bool {
+    left_out.iter().any(|left_out| {
+        path == left_out.as_bytes()
+            || (left_out.ends_with('/') && path.starts_with(left_out.as_bytes()))
+    })
+}
+
+/// An index of agentZ's own beside the user's, deleted once it's done with.
+struct PrivateIndex {
+    path: PathBuf,
+    /// The path as git's environment takes it.
+    value: String,
+}
+
+impl PrivateIndex {
+    fn new(common_dir: &Path) -> Self {
+        let path = common_dir.join(format!("agentz-checkpoint-index-{}", uuid::Uuid::new_v4()));
+        let value = path.to_string_lossy().into_owned();
+        Self { path, value }
+    }
+
+    fn env(&self) -> [(&str, &str); 1] {
+        [("GIT_INDEX_FILE", &self.value)]
+    }
+}
+
+impl Drop for PrivateIndex {
+    fn drop(&mut self) {
+        // A killed git can leave its lock behind.
+        for path in [self.path.clone(), self.path.with_extension("lock")] {
+            match std::fs::remove_file(&path) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    log::error!("failed to remove {}: {error}", path.display());
+                }
+                _ => {}
             }
-        };
-        self.clear_revert_undo().await?;
-        let mut reverted = Vec::new();
-        for turn in target + 1..=turns {
-            let commit = self.commit_at(&self.turn_ref(turn)).await?;
-            reverted.push((self.revert_undo_turn_ref(turn), commit));
         }
-        // Their start checkpoints go with them, and come back with them, so an undone revert's
-        // turns diff as they did.
-        let starts = self.turn_starts_after(target).await?;
-        for (turn, _) in &starts {
-            let commit = self.commit_at(&self.turn_start_ref(*turn)).await?;
-            reverted.push((self.revert_undo_turn_start_ref(*turn), commit));
-        }
-        let Some(tree) = self.snapshot_tree().await? else {
-            anyhow::bail!("a sparse checkout can't keep the pre-revert checkpoint")
-        };
-        let undo_ref = self.revert_undo_ref();
-        let message = format!("agentZ pre-revert {undo_ref}");
-        let pre_revert = self.commit_tree(&tree, &message).await?;
-
-        // Write the undo refs first: should putting the files back fail, clearing them leaves no
-        // undo for a revert that never happened.
-        self.update_ref(&undo_ref, &pre_revert).await?;
-        for (reference, commit) in &reverted {
-            self.update_ref(reference, commit).await?;
-        }
-        let target_commit = self.commit_at(&self.turn_ref(target)).await?;
-        if let Err(error) = self.put_back(&target_commit).await {
-            // The revert never happened, so its undo must not be offered either.
-            if let Err(cleanup) = self.clear_revert_undo().await {
-                log::error!("failed to clear an unused revert checkpoint: {cleanup:#}");
-            }
-            return Err(error);
-        }
-        // Once the files are back, keep the undo refs even if dropping a reverted ref fails:
-        // Undo Revert can still put the folder back as it was.
-        for turn in target + 1..=turns {
-            self.delete_ref(&self.turn_ref(turn)).await?;
-        }
-        for (_, name) in starts {
-            self.delete_ref(&name).await?;
-        }
-        Ok(())
-    }
-
-    /// Brings back the folder as it was just before the latest revert, and the reverted turns'
-    /// checkpoint refs with it.
-    pub(crate) async fn undo_restore(&self) -> Result<()> {
-        anyhow::ensure!(
-            self.has_revert_undo().await?,
-            "there's no reverted turn to bring back"
-        );
-        let pre_revert = self.commit_at(&self.revert_undo_ref()).await?;
-        let refs = git(
-            &self.cwd,
-            &[
-                "for-each-ref",
-                "--format=%(refname)",
-                &format!("{}/turns/", self.undo_prefix),
-            ],
-            &[],
-        )
-        .await?;
-        let mut turns = Vec::new();
-        for name in refs.lines() {
-            let Some(last) = name.rsplit('/').next() else {
-                continue;
-            };
-            let reference = match last.strip_suffix(turn_starts::START_SUFFIX) {
-                Some(number) => number.parse().ok().map(|turn| self.turn_start_ref(turn)),
-                None => last.parse().ok().map(|turn| self.turn_ref(turn)),
-            };
-            let Some(reference) = reference else {
-                continue;
-            };
-            turns.push((reference, self.commit_at(name).await?));
-        }
-        self.put_back(&pre_revert).await?;
-        for (reference, commit) in turns {
-            self.update_ref(&reference, &commit).await?;
-        }
-        self.clear_revert_undo().await
-    }
-
-    async fn has_revert_undo(&self) -> Result<bool> {
-        let refs = git(
-            &self.cwd,
-            &[
-                "for-each-ref",
-                "--format=%(refname)",
-                &self.revert_undo_ref(),
-            ],
-            &[],
-        )
-        .await?;
-        let undo_ref = self.revert_undo_ref();
-        Ok(refs.lines().any(|name| name == undo_ref))
-    }
-
-    async fn clear_revert_undo(&self) -> Result<()> {
-        let refs = git(
-            &self.cwd,
-            &[
-                "for-each-ref",
-                "--format=%(refname)",
-                &format!("{}/", self.undo_prefix),
-            ],
-            &[],
-        )
-        .await?;
-        for name in refs.lines() {
-            self.delete_ref(name).await?;
-        }
-        Ok(())
-    }
-
-    async fn commit_at(&self, reference: &str) -> Result<String> {
-        let commit = git(
-            &self.cwd,
-            &["rev-parse", "--verify", &format!("{reference}^{{commit}}")],
-            &[],
-        )
-        .await?;
-        Ok(commit.trim().to_string())
-    }
-
-    async fn update_ref(&self, reference: &str, commit: &str) -> Result<()> {
-        let mut update_ref = Vec::from(DURABLE_WRITE);
-        update_ref.extend(NO_HOOKS);
-        update_ref.extend(["update-ref", reference, commit]);
-        git(&self.cwd, &update_ref, &[]).await?;
-        Ok(())
-    }
-
-    async fn delete_ref(&self, reference: &str) -> Result<()> {
-        let mut update_ref = Vec::from(NO_HOOKS);
-        update_ref.extend(["update-ref", "-d", reference]);
-        git(&self.cwd, &update_ref, &[]).await?;
-        Ok(())
-    }
-
-    /// Puts the folder back as it was at `commit`, one of its checkpoints. Ignored files stay.
-    async fn put_back(&self, commit: &str) -> Result<()> {
-        let tracked = git(
-            &self.cwd,
-            &[
-                "ls-files",
-                "--cached",
-                &format!("--with-tree={commit}"),
-                "-z",
-                "--",
-                ".",
-            ],
-            &[],
-        )
-        .await?;
-        // An empty index and checkpoint have nothing for the pathspec to match.
-        if !tracked.is_empty() {
-            git(
-                &self.cwd,
-                &[
-                    "restore",
-                    "--source",
-                    commit,
-                    "--worktree",
-                    "--staged",
-                    "--",
-                    ".",
-                ],
-                &[],
-            )
-            .await?;
-        }
-        git(&self.cwd, &["clean", "-fd", "--", "."], &[]).await?;
-        let has_head = git(
-            &self.cwd,
-            &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
-            &[],
-        )
-        .await
-        .is_ok();
-        if has_head {
-            git(&self.cwd, &["reset", "--quiet", "--", "."], &[]).await?;
-        }
-        Ok(())
-    }
-
-    /// Removes the thread's checkpoints, as when it's deleted.
-    pub(crate) async fn delete(&self) -> Result<()> {
-        if !is_repository(&self.cwd).await {
-            return Ok(());
-        }
-        let refs = git(
-            &self.cwd,
-            &[
-                "for-each-ref",
-                "--format=%(refname)",
-                &format!("{}/", self.prefix),
-                &format!("{}/", self.message_prefix),
-                &format!("{}/", self.undo_prefix),
-            ],
-            &[],
-        )
-        .await?;
-        for name in refs.lines() {
-            self.delete_ref(name).await?;
-        }
-        Ok(())
     }
 }
 
 /// Starts the private index from a copy of the user's, so `git add` can trust the file stats it
 /// already has instead of hashing every file. Resetting it to `HEAD` keeps those stats only
 /// for files that match `HEAD` (t3code). Returns false when the copy can't be used.
-async fn reuse_index(cwd: &Path, index: &Path, env: &[(&str, &str)]) -> bool {
+async fn reuse_index(cwd: &Path, source: &Path, index: &Path, env: &[(&str, &str)]) -> bool {
     let attempt = async {
-        let source = git(
-            cwd,
-            &["rev-parse", "--path-format=absolute", "--git-path", "index"],
-            &[],
-        )
-        .await?;
-        let source = PathBuf::from(source.trim());
-        let modified = tokio::fs::metadata(&source).await?.modified()?;
-        tokio::fs::copy(&source, index).await?;
+        let modified = tokio::fs::metadata(source).await?.modified()?;
+        tokio::fs::copy(source, index).await?;
         let mut read_tree = Vec::from(INDEX_CONFIG);
         read_tree.extend(["read-tree", "--reset", "HEAD"]);
         git(cwd, &read_tree, env).await?;
@@ -669,10 +691,10 @@ async fn remove_if_present(path: &Path) -> Result<()> {
     }
 }
 
-/// Lines added and removed in all files of `git diff --numstat` output, whose binary files
-/// count `-`.
-fn numstat_totals(numstat: &str) -> (u32, u32) {
-    numstat.lines().fold((0, 0), |(added, removed), line| {
+/// The files, and the lines added and removed in them all, of `git diff --numstat` output,
+/// whose binary files count `-`.
+fn numstat_totals(numstat: &str) -> TaskChanges {
+    numstat.lines().fold(TaskChanges::default(), |total, line| {
         let mut columns = line.split('\t');
         let mut count = || {
             columns
@@ -680,8 +702,11 @@ fn numstat_totals(numstat: &str) -> (u32, u32) {
                 .and_then(|count| count.parse::<u32>().ok())
                 .unwrap_or(0)
         };
-        let (line_added, line_removed) = (count(), count());
-        (added + line_added, removed + line_removed)
+        TaskChanges {
+            files: total.files + 1,
+            additions: total.additions + count(),
+            deletions: total.deletions + count(),
+        }
     })
 }
 
@@ -741,7 +766,7 @@ mod tests {
             .restore(DiffScope::LatestTurn)
             .await
             .expect("reverts");
-        checkpoints.undo_restore().await.expect("undoes it");
+        checkpoints.undo_restore(false).await.expect("undoes it");
         checkpoints.restore_message(1).await.expect("puts it back");
         checkpoints.delete().await.expect("deletes them");
         assert_eq!(run(cwd, &["for-each-ref", "refs/agentz"]).await, "");
@@ -751,6 +776,27 @@ mod tests {
         run(cwd, &["commit", "-q", "--allow-empty", "-m", "theirs"]).await;
         let ran = std::fs::read_to_string(&log).expect("the user's hooks run");
         assert!(ran.contains("reference-transaction"), "{ran}");
+    }
+
+    /// Every checkpoint of a thread in a new worktree hashed all its files again.
+    #[tokio::test]
+    async fn a_new_workspaces_files_are_noted_once() {
+        let repository = repository().await;
+        let cwd = repository.path();
+        // Newer than the index has it, as a copied file is.
+        std::fs::File::options()
+            .write(true)
+            .open(cwd.join("README.md"))
+            .and_then(|file| file.set_modified(SystemTime::now() - Duration::from_secs(60)))
+            .expect("the file's time");
+        let to_hash = async || run(cwd, &["diff-files", "--name-only"]).await;
+        let start = TurnPoint::Starting { message: None };
+        let shared = Checkpoints::new(cwd.to_path_buf(), "mac", ThreadId(1));
+        shared.on_turn(start).await;
+        assert_eq!(to_hash().await, "README.md\n", "the user's index is theirs");
+        let alone = Checkpoints::new(cwd.to_path_buf(), "mac", ThreadId(2)).in_own_workspace();
+        alone.on_turn(start).await;
+        assert_eq!(to_hash().await, "");
     }
 
     fn files(patch: &str) -> Vec<(String, u32, u32)> {
@@ -763,26 +809,41 @@ mod tests {
     /// t3code's branch changes: a feature branch's commits since it left main.
     #[tokio::test]
     async fn branch_changes_are_against_the_base_branch() {
-        if git(Path::new("/"), &["--version"], &[]).await.is_err() {
-            return;
-        }
         let repository = repository().await;
         let cwd = repository.path();
         run(cwd, &["checkout", "-q", "-b", "feature"]).await;
         std::fs::write(cwd.join("feature.txt"), "new\n").expect("a file");
+        std::fs::write(cwd.join("logo.bin"), b"\0\x01").expect("a binary file");
+        run(cwd, &["mv", "README.md", "GUIDE.md"]).await;
         run(cwd, &["add", "."]).await;
         run(cwd, &["commit", "-q", "-m", "feature"]).await;
         let checkpoints = Checkpoints::new(cwd.to_path_buf(), "machine-1", ThreadId(9));
         let diff = checkpoints.diff(DiffScope::Branch).await.expect("a diff");
         assert_eq!(diff.base_ref.as_deref(), Some("main"));
-        assert_eq!(files(&diff.patch), vec![("feature.txt".to_string(), 1, 0)]);
+        assert_eq!(
+            files(&diff.patch),
+            [
+                ("GUIDE.md".to_string(), 0, 0),
+                ("feature.txt".to_string(), 1, 0),
+                ("logo.bin".to_string(), 0, 0),
+            ]
+        );
+        // Counted alone, renames and binary files count as in the patch.
+        let counted = checkpoints.count_changes(DiffScope::Branch).await;
+        let counted = counted.expect("a count");
+        assert_eq!(counted.base_ref.as_deref(), Some("main"));
+        assert_eq!(
+            counted.changes,
+            TaskChanges {
+                files: 3,
+                additions: 1,
+                deletions: 0,
+            }
+        );
     }
 
     #[tokio::test]
     async fn turns_are_checkpointed_without_touching_the_branch() {
-        if git(Path::new("/"), &["--version"], &[]).await.is_err() {
-            return;
-        }
         let repository = repository().await;
         let cwd = repository.path();
         let checkpoints = Checkpoints::new(cwd.to_path_buf(), "machine-1", ThreadId(7));
@@ -832,7 +893,8 @@ mod tests {
         // The user's index was reusable, so unchanged files weren't hashed again.
         let probe = cwd.join(".git").join("probe-index");
         let probe_value = probe.to_string_lossy().into_owned();
-        assert!(reuse_index(cwd, &probe, &[("GIT_INDEX_FILE", probe_value.as_str())]).await);
+        let env = [("GIT_INDEX_FILE", probe_value.as_str())];
+        assert!(reuse_index(cwd, &cwd.join(".git/index"), &probe, &env).await);
         std::fs::remove_file(&probe).expect("the probe index");
 
         // Another thread's checkpoints are its own.
@@ -849,9 +911,6 @@ mod tests {
 
     #[tokio::test]
     async fn restoring_puts_files_back_and_forgets_later_turns() {
-        if git(Path::new("/"), &["--version"], &[]).await.is_err() {
-            return;
-        }
         let repository = repository().await;
         let cwd = repository.path();
         std::fs::write(cwd.join(".gitignore"), "build/\n").expect("a file");
@@ -908,9 +967,6 @@ mod tests {
 
     #[tokio::test]
     async fn undo_restore_brings_back_a_revert_until_the_next_turn() {
-        if git(Path::new("/"), &["--version"], &[]).await.is_err() {
-            return;
-        }
         let repository = repository().await;
         let cwd = repository.path();
         let checkpoints = Checkpoints::new(cwd.to_path_buf(), "machine-1", ThreadId(4));
@@ -941,7 +997,7 @@ mod tests {
             "the pre-revert checkpoint is kept"
         );
 
-        checkpoints.undo_restore().await.expect("undo restore");
+        checkpoints.undo_restore(false).await.expect("undo restore");
         assert!(!cwd.join("README.md").exists());
         assert_eq!(
             std::fs::read_to_string(cwd.join("other.txt")).expect("the restored file"),
@@ -979,7 +1035,7 @@ mod tests {
                 .undo_revert,
             "the next turn drops it"
         );
-        assert!(checkpoints.undo_restore().await.is_err());
+        assert!(checkpoints.undo_restore(false).await.is_err());
         assert_eq!(
             run(cwd, &["for-each-ref", "refs/agentz/revert-undo"]).await,
             ""
@@ -988,9 +1044,6 @@ mod tests {
 
     #[tokio::test]
     async fn repositories_without_commits_and_plain_folders() {
-        if git(Path::new("/"), &["--version"], &[]).await.is_err() {
-            return;
-        }
         let empty = tempfile::tempdir().expect("a temporary directory");
         run(empty.path(), &["init", "-q"]).await;
         let checkpoints = Checkpoints::new(empty.path().to_path_buf(), "m", ThreadId(1));

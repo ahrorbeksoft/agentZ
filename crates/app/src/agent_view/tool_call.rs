@@ -445,10 +445,8 @@ impl AgentView {
             .filter(|_| !needs_confirmation)
             .map(|answer| render_answer_line(index, answer, cx))
             .or_else(|| match &kind {
-                ToolCallKind::Own {
-                    tool: OwnTool::RequestSecret,
-                    ..
-                } => self.render_secret_outcome(index, tool_call, cx),
+                // `request_secret`, or a setup tool that asked for a setting's secret.
+                ToolCallKind::Own { .. } => self.render_secret_outcome(index, tool_call, cx),
                 _ => None,
             });
 
@@ -574,9 +572,9 @@ impl AgentView {
             }
             None => {
                 let with_header = single_diff_in_row(tool_call, kind).is_none();
-                for (diff_index, diff) in tool_call.diffs.iter().enumerate() {
-                    output.push(self.render_file_diff(
-                        diff,
+                for diff_index in 0..tool_call.diffs.len() {
+                    output.extend(self.render_file_diff(
+                        tool_call,
                         (index, diff_index),
                         with_header,
                         folder.as_deref(),

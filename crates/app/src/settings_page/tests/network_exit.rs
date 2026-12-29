@@ -15,14 +15,7 @@ fn machines(
 ) -> (Entity<ServerClient>, Entity<ServerClient>) {
     crate::init_for_test(cx);
     super::init(cx);
-    let mut mock_listing = listing(
-        "mock",
-        "Mock",
-        InstallState::Installed {
-            version: "2.0.0".into(),
-            update_available: false,
-        },
-    );
+    let mut mock_listing = listing("mock", "Mock", InstallState::installed("2.0.0"));
     mock_listing.accounts = Some(AccountSupport {
         folder: "/tmp/agentz-test/accounts/mock".into(),
         ..AccountSupport::default()

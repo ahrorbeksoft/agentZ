@@ -42,17 +42,17 @@ impl TitleProvider {
     pub fn default_model(&self) -> &'static str {
         match self {
             TitleProvider::Codex => "gpt-6-luna",
-            TitleProvider::Claude => "claude-haiku-4-5",
+            TitleProvider::Claude => "claude-haiku-5-5",
             TitleProvider::Unknown(_) => "",
         }
     }
 
-    /// The reasoning effort used when none is chosen: t3code's `low` for Codex; Claude's is
-    /// left to the CLI.
+    /// The reasoning effort used when none is chosen: t3code's `low` for Codex, and the same
+    /// for Claude's models that take one.
     pub fn default_effort(&self) -> Option<&'static str> {
         match self {
-            TitleProvider::Codex => Some("low"),
-            _ => None,
+            TitleProvider::Codex | TitleProvider::Claude => Some("low"),
+            TitleProvider::Unknown(_) => None,
         }
     }
 }

@@ -56,10 +56,15 @@ pub(crate) fn enable_cloud_relay(
     cx.spawn(async move |cx| {
         let grant = match request.await? {
             NetworkResponse::RelayPrepared(RelayPreparation::Linked(grant)) => grant,
-            NetworkResponse::RelayPrepared(RelayPreparation::NeedsTunnel { link, name, port }) => {
+            NetworkResponse::RelayPrepared(RelayPreparation::NeedsTunnel {
+                link,
+                name,
+                port,
+                apps,
+            }) => {
                 // Asked here: the session opens every machine of the account, so none gets it.
                 let tunnel = api
-                    .ensure_relay_tunnel(&session_token, &machine_id, &name, port)
+                    .ensure_relay_tunnel(&session_token, &machine_id, &name, port, apps)
                     .await
                     .map_err(|error| format!("{error:#}"));
                 let request = cx.update(|cx| {

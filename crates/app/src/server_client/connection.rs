@@ -63,6 +63,7 @@ impl ServerClient {
         self.is_outdated = is_outdated;
         self.newer_server = None;
         self.status = MachineStatus::Online;
+        self.is_trying = false;
         self.routes.checking = false;
         #[cfg(not(target_family = "wasm"))]
         {
@@ -106,7 +107,8 @@ impl ServerClient {
         let uploading = self.upload_progress.take().is_some();
         #[cfg(target_family = "wasm")]
         let uploading = false;
-        let changed = self.connection.is_some() || self.status != status || uploading;
+        let was_trying = std::mem::take(&mut self.is_trying);
+        let changed = self.connection.is_some() || self.status != status || was_trying || uploading;
         self.connection = None;
         self.check_connection = None;
         self.routes.checking = false;
@@ -125,7 +127,15 @@ impl ServerClient {
 
     fn apply_session(&mut self, response: Result<Response>, cx: &mut Context<Self>) {
         let session = match response {
-            Ok(Response::Session(session)) => session,
+            Ok(Response::Session(mut session)) => {
+                // Told once: neither kept with the machine's copy, nor sent again.
+                let unreadable = std::mem::take(&mut session.unreadable_files);
+                if !unreadable.is_empty() {
+                    cx.emit(ServerClientEvent::UnreadableFiles(unreadable));
+                    self.send(agentz_protocol::Request::UnreadableFilesSeen, cx);
+                }
+                session
+            }
             Ok(response) => {
                 log::error!("expected a session snapshot, got {response:?}");
                 return;
@@ -247,11 +257,7 @@ impl ServerClient {
             }
             Event::Registry(registry) => self.set_registry(registry, cx),
             Event::AgentSettings(agent_settings) => self.set_agent_settings(agent_settings, cx),
-            Event::Accounts(update) => {
-                let mut accounts = self.accounts.clone();
-                update.apply(&mut accounts);
-                self.set_accounts(accounts, cx)
-            }
+            Event::Accounts(update) => self.update_accounts(update, cx),
             Event::Skills(skills) => self.set_skills(skills, cx),
             Event::Instructions { settings, warnings } => {
                 self.set_instructions(settings, warnings, cx)
@@ -357,15 +363,12 @@ impl ServerClient {
                 }
             }
             Event::RelayToolCall(call) => cx.emit(ServerClientEvent::RelayToolCall(call)),
-            Event::AppCall {
-                call_id,
-                call,
-                from,
-            } => cx.emit(ServerClientEvent::AppCall {
-                call_id,
-                call,
-                from,
-            }),
+            Event::StopRelayedCommand { machine, command } => {
+                cx.emit(ServerClientEvent::StopRelayedCommand { machine, command })
+            }
+            Event::AppCall { call_id, call } => {
+                cx.emit(ServerClientEvent::AppCall { call_id, call })
+            }
             Event::ActivityChanged => cx.emit(ServerClientEvent::ActivityChanged),
         }
     }
@@ -374,6 +377,31 @@ impl ServerClient {
 /// How often, while connected, the round trip is measured and the routes above the one in
 /// use are tried (t3code moves back up as a route answers).
 const PROBE_INTERVAL: Duration = Duration::from_secs(30);
+
+/// Which of the routes below the one in use a probe checks, besides trying those above it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum ProbeDepth {
+    /// Every [`PROBE_INTERVAL`]: those that say who answers there without being connected to.
+    Regular,
+    /// Once connected, as the routes change and as Settings shows them, for how each stands:
+    /// also those that take a whole connection to ask, a Cloud Relay's, which goes through the
+    /// user's account and is one more client on the machine's server each time.
+    Network,
+    /// Check Now: SSH too.
+    Full,
+}
+
+impl ProbeDepth {
+    /// Whether it checks `route`, one below the route in use.
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) fn checks(self, route: &Route) -> bool {
+        if route.kind.is_network() {
+            !route.is_websocket() || self >= ProbeDepth::Network
+        } else {
+            route.kind == RouteKind::Ssh && self == ProbeDepth::Full
+        }
+    }
+}
 
 /// How long a connection left for a better route may take to answer what was asked over it
 /// before it's closed all the same.
@@ -456,8 +484,8 @@ pub(super) async fn maintain_connection(
             Some(connected) => Ok(connected),
             None => {
                 let shown = this.update(cx, |this, cx| {
-                    if this.status != MachineStatus::Connecting {
-                        this.status = MachineStatus::Connecting;
+                    if !this.is_connecting() {
+                        this.is_trying = true;
                         cx.notify();
                     }
                 });
@@ -487,7 +515,7 @@ pub(super) async fn maintain_connection(
                         let Ok((registry_hash, projects)) = this.read_with(cx, |this, cx| {
                             (
                                 this.registry.read(cx).known_hash(),
-                                this.projects_revision(),
+                                this.resumed_projects_revision(),
                             )
                         }) else {
                             return;
@@ -530,9 +558,8 @@ pub(super) async fn maintain_connection(
                 }
                 let mut liveness = Liveness::new(route.kind);
                 // The first measures the round trip at once.
-                let mut probing = connector.probe(&this, &connection, &route, false, cx);
-                // Whether the probe in flight is Check Now's, which a restart keeps.
-                let mut probing_full = false;
+                let mut depth = ProbeDepth::Network;
+                let mut probing = connector.probe(&this, &connection, &route, depth, cx);
                 let mut probe_timer = cx.background_executor().timer(PROBE_INTERVAL).fuse();
                 let mut health_timer = cx.background_executor().timer(CHECK_INTERVAL).fuse();
                 // Over Cloud Relay the account's access lasts minutes: it's renewed while
@@ -593,16 +620,20 @@ pub(super) async fn maintain_connection(
                             // Asked for now (Check Now, the routes changed, a route found):
                             // a probe in flight tries the routes as they were, so it's
                             // started again, or a route switched on waited for the next one.
-                            let full = full.unwrap_or(false)
-                                || (probing_full && !probing.is_terminated());
-                            probing = connector.probe(&this, &connection, &route, full, cx);
-                            probing_full = full;
+                            // Check Now's stays one.
+                            let was_full = depth == ProbeDepth::Full && !probing.is_terminated();
+                            depth = if full.unwrap_or(false) || was_full {
+                                ProbeDepth::Full
+                            } else {
+                                ProbeDepth::Network
+                            };
+                            probing = connector.probe(&this, &connection, &route, depth, cx);
                         }
                         _ = probe_timer => {
                             probe_timer = cx.background_executor().timer(PROBE_INTERVAL).fuse();
                             if probing.is_terminated() {
-                                probing = connector.probe(&this, &connection, &route, false, cx);
-                                probing_full = false;
+                                depth = ProbeDepth::Regular;
+                                probing = connector.probe(&this, &connection, &route, depth, cx);
                             }
                         }
                         probe = probing => {
@@ -610,7 +641,7 @@ pub(super) async fn maintain_connection(
                             let mut probe = probe;
                             // A route switched off as it connected isn't moved to.
                             let applied = this.update(cx, |this, cx| {
-                                if probing_full {
+                                if depth == ProbeDepth::Full {
                                     this.routes.checking = false;
                                     cx.notify();
                                 }
@@ -719,8 +750,10 @@ pub(super) async fn maintain_connection(
             _ => delay,
         };
         log::warn!("{status:?}; retrying in {wait:?}");
+        let mut asked = false;
         futures::select_biased! {
             retry = retry_requested.fuse() => {
+                asked = retry == Ok(Retry::Asked);
                 if retry != Ok(Retry::Woke) {
                     delay = min_delay;
                 }
@@ -731,7 +764,10 @@ pub(super) async fn maintain_connection(
         }
         if this
             .update(cx, |this, cx| {
-                this.status = MachineStatus::Connecting;
+                match asked {
+                    true => this.status = MachineStatus::Connecting,
+                    false => this.is_trying = true,
+                }
                 cx.notify();
             })
             .is_err()

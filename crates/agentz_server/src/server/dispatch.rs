@@ -1,11 +1,14 @@
 //! The server's loop: what arrives in its inbox (clients, requests, agents' and terminals'
 //! messages, background results) handled one at a time, and each request routed to the code
-//! for it.
+//! for it, by feature in the modules here or in the server's own.
+
+mod conversation_requests;
+mod project_requests;
+mod requests;
+mod settings_requests;
 
 use std::future::Future;
-use std::path::PathBuf;
 
-use agentz_protocol::agents::AgentId;
 use agentz_protocol::{
     AgentSettingsChange, ConnectionId, ErrorResponse, Request, Response, ServerMessage,
 };
@@ -14,12 +17,15 @@ use collections::{HashMap, HashSet};
 use futures::StreamExt as _;
 use futures::channel::mpsc;
 
-use crate::machine_kind;
-
-use super::{Client, ClientId, Input, Server, tools};
+use super::{Client, ClientId, Input, Server};
 
 impl Server {
-    pub(crate) async fn run(mut self, mut inbox: mpsc::UnboundedReceiver<Input>) {
+    /// Runs the server until it stops. Its clients' connections end as what this returns is
+    /// dropped, not before.
+    pub(crate) async fn run(
+        mut self,
+        mut inbox: mpsc::UnboundedReceiver<Input>,
+    ) -> impl Send + 'static {
         while let Some(input) = inbox.next().await {
             self.handle(input);
             // Take whatever else has arrived, so a burst of agent output is sent as one update.
@@ -38,12 +44,17 @@ impl Server {
             self.save_transcripts();
             self.transcript_saver.flush();
             self.attachment_writer.flush();
+            // Terminals' last activity isn't saved by itself.
+            self.projects.flush_saves();
             self.accounts.flush_saves();
             self.queues.flush_saves();
+            self.saved_workspace_setups.flush();
             self.artifacts.flush_writes();
             self.restarts.flush();
         }
         log::info!("shutting down");
+        // The inbox too: a client whose request finds it gone hangs up.
+        (std::mem::take(&mut self.clients), inbox)
     }
 
     pub(super) fn forward<T: Send + 'static>(
@@ -88,326 +99,20 @@ impl Server {
                         machine_load: false,
                         thread_frames: Default::default(),
                         copies: HashMap::default(),
+                        ending_with_it: Vec::new(),
                     },
                 );
             }
             Input::Request {
                 client,
                 id,
-                request:
-                    Request::CallTool {
-                        caller,
-                        name,
-                        arguments,
-                    },
-            } => self.call_tool(client, id, caller, name, arguments),
-            Input::Request {
-                client,
-                id,
-                request:
-                    Request::ThreadDiff {
-                        thread_id,
-                        scope,
-                        known,
-                    },
-            } => self.thread_diff(client, id, thread_id, scope, known),
-            Input::Request {
-                client,
-                id,
-                request: Request::DiffCounts { thread_id, scope },
-            } => self.diff_counts(client, id, thread_id, scope),
-            Input::Request {
-                client,
-                id,
-                request: Request::SubscribeThread(connection),
-            } => self.subscribe_thread(client, id, connection),
-            Input::Request {
-                client,
-                id,
-                request:
-                    Request::ResumeThread {
-                        connection,
-                        copy,
-                        revision,
-                    },
-            } => self.resume_thread(client, id, connection, copy, revision),
-            Input::Request {
-                client,
-                id,
-                request:
-                    Request::HandOff {
-                        stop_running_turns,
-                        executable,
-                    },
-            } => self.update_server(client, id, stop_running_turns, executable),
-            Input::Request {
-                client,
-                id,
-                request: Request::RestoreCheckpoint { thread_id, scope },
-            } => self.restore_checkpoint(client, id, thread_id, scope),
-            Input::Request {
-                client,
-                id,
-                request: Request::UndoRevert { thread_id, scope },
-            } => self.undo_revert(client, id, thread_id, scope),
-            Input::Request {
-                client,
-                id,
-                request:
-                    Request::EditMessage {
-                        thread_id,
-                        entry,
-                        prompt,
-                        put_files_back,
-                    },
-            } => self.edit_message(client, id, thread_id, entry, prompt, put_files_back),
-            Input::Request {
-                client,
-                id,
-                request: Request::ChangesSinceMessage { thread_id, entry },
-            } => self.changes_since_message(client, id, thread_id, entry),
-            Input::Request {
-                client,
-                id,
-                request:
-                    request @ (Request::ListBranches { .. }
-                    | Request::SwitchBranch { .. }
-                    | Request::GitCommit { .. }
-                    | Request::GitPush { .. }
-                    | Request::StopGitPush { .. }),
-            } => self.git_request(client, id, request),
-            Input::Request {
-                client,
-                id,
-                request: Request::ListAgentSessions { agent_id, account },
-            } => self.list_agent_sessions(client, id, agent_id, account),
-            Input::Request {
-                client,
-                id,
-                request: Request::UseLimitReset { agent_id, account },
-            } => self.use_limit_reset(client, id, agent_id, account),
-            Input::Request {
-                client,
-                id,
-                request:
-                    Request::Authenticate {
-                        connection,
-                        method_id,
-                        meta,
-                    },
-            } => self.authenticate(client, id, connection, method_id, meta),
-            Input::Request {
-                client,
-                id,
-                request: Request::ListFiles(of),
-            } => self.list_files(client, id, of),
-            Input::Request {
-                client,
-                id,
-                request: Request::FileChanges { thread_id, path },
-            } => self.file_changes(client, id, thread_id, path),
-            Input::Request {
-                client,
-                id,
-                request: Request::FileStatuses(of),
-            } => self.file_statuses(client, id, of),
-            Input::Request {
-                client,
-                id,
-                request: Request::MentionedThread(thread_id),
-            } => self.read_mentioned_thread(client, id, thread_id),
-            Input::Request {
-                client,
-                id,
-                request: Request::ThreadMarkdown(thread_id),
-            } => self.read_thread_markdown(client, id, thread_id),
-            Input::Request {
-                client,
-                id,
-                request: Request::ProjectFavicon(project_id),
-            } => self.project_favicon(client, id, project_id),
-            Input::Request {
-                client,
-                id,
-                request: Request::RegenerateTitle(thread_id),
-            } => self.regenerate_title(client, id, thread_id),
-            Input::Request {
-                client,
-                id,
-                request:
-                    Request::CleanUpDictation {
-                        text,
-                        instructions,
-                        generation,
-                    },
-            } => self.clean_up_dictation(client, id, text, instructions, generation),
-            Input::Request {
-                client,
-                id,
-                request: Request::ProjectImageFiles(project_id),
-            } => self.project_image_files(client, id, project_id),
-            Input::Request {
-                client,
-                id,
-                request: Request::SaveCustomAgent(change),
-            } => self.save_custom_agent(client, id, change),
-            Input::Request {
-                client,
-                id,
-                request: Request::ClearStorage(cache),
-            } => self.clear_storage(client, id, cache),
-            Input::Request {
-                client,
-                id,
-                request: Request::CleanUpNow,
-            } => self.clean_up_now(client, id),
-            Input::Request {
-                client,
-                id,
-                request: Request::CleanBuildOutput(path),
-            } => self.clean_build_output(client, id, path),
-            Input::Request {
-                client,
-                id,
-                request:
-                    request @ (Request::AddAttachment { .. }
-                    | Request::Attachment { .. }
-                    | Request::ImageFile { .. }
-                    | Request::UploadFile { .. }),
-            } => self.attachment_request(client, id, request),
-            Input::Request {
-                client,
-                id,
-                request: Request::StopLocalServer { pid },
-            } => self.stop_local_server(client, id, pid),
-            Input::Request {
-                client,
-                id,
-                request: request @ (Request::UsageStats(_) | Request::SetModelPrice { .. }),
-            } => self.usage_stats_request(client, id, request),
-            Input::Request {
-                client,
-                id,
-                request: Request::ReplacedEntries { thread_id, made_at },
-            } => self.replaced_entries(client, id, thread_id, made_at),
-            Input::Request {
-                client,
-                id,
-                request: Request::SearchMessages(search),
-            } => self.search_messages(client, id, search),
+                request,
+            } => self.request(client, id, request),
             Input::Respond { client, id, result } => {
                 self.send(client, ServerMessage::Response { id, result })
             }
             Input::PageAsk(ask) => self.answer_page_ask(ask),
-            Input::Request {
-                client,
-                id,
-                request: Request::Artifact(request),
-            } => self.answer_artifact_request(request, move |server, reply| {
-                let reply = reply
-                    .map(Response::Artifact)
-                    .map_err(|error| anyhow!(error));
-                server.respond(client, id, reply)
-            }),
-            Input::Request {
-                client,
-                id,
-                request: Request::Network(request),
-            } => self.network_request(client, id, request),
-            Input::Request {
-                client,
-                id,
-                request: Request::BrowserFiles(request),
-            } => self.browser_files_request(client, id, request),
-            Input::Request {
-                client,
-                id,
-                request: Request::AccountSync(request),
-            } => self.account_sync_request(client, id, request),
-            Input::Request {
-                client,
-                id,
-                request: Request::McpSignIn(request),
-            } => self.mcp_sign_in_request(client, id, request),
             Input::Run(then) => then(self),
-            Input::Request {
-                client,
-                id,
-                request:
-                    request @ (Request::CreateThread { .. }
-                    | Request::CreateTerminalThread { .. }
-                    | Request::CreateWorkspacesThread { .. }
-                    | Request::ProjectGit(_)
-                    | Request::FolderGit(_)
-                    | Request::FetchOrigin(_)
-                    | Request::RemoveWorkspace { .. }
-                    | Request::SyncWorkspace { .. }
-                    | Request::BringBackWorkspace { .. }),
-            } => self.workspace_request(client, id, request),
-            Input::Request {
-                client,
-                id,
-                request:
-                    Request::CompleteSetupLogin {
-                        thread_id,
-                        id: card_id,
-                        address,
-                    },
-            } => self.complete_setup_login(client, id, thread_id, card_id, address),
-            Input::Request {
-                client,
-                id,
-                request:
-                    Request::CompleteLoginPage {
-                        connection,
-                        address,
-                    },
-            } => self.complete_login_page(client, id, connection, address),
-            Input::Request {
-                client,
-                id,
-                request:
-                    Request::RunApprovedTool {
-                        from,
-                        name,
-                        arguments,
-                    },
-            } => self.run_approved_tool(client, id, from, name, arguments),
-            Input::Request {
-                client,
-                id,
-                request: Request::RepoSkills { action },
-            } => self.repo_skill_request(client, id, action),
-            Input::Request {
-                client,
-                id,
-                request: Request::BrowseDirectories { partial_path },
-            } => self.spawn_then(
-                async move {
-                    tokio::task::spawn_blocking(move || crate::directories::browse(&partial_path))
-                        .await
-                        .map_err(anyhow::Error::from)
-                        .and_then(|listing| listing)
-                },
-                move |server, listing| {
-                    server.respond(client, id, listing.map(Response::Directories))
-                },
-            ),
-            Input::Request {
-                client,
-                id,
-                request,
-            } => {
-                let result = self
-                    .handle_request(client, request)
-                    .map_err(|error| ErrorResponse {
-                        message: format!("{error:#}"),
-                    });
-                // What the request changed goes first, so a client that hears back from, say,
-                // `CreateThread` already has the thread.
-                self.send_changes();
-                self.send(client, ServerMessage::Response { id, result });
-            }
             Input::Disconnected(client) => {
                 self.keep_copies(client);
                 self.clients.remove(&client);
@@ -470,10 +175,6 @@ impl Server {
                 };
                 self.session_snapshot(client, known_registry, known_projects)
             }
-            // Handled by `subscribe_thread`, since it may answer once the transcript is in.
-            Request::SubscribeThread(_) | Request::ResumeThread { .. } => {
-                Err(anyhow!("subscriptions are handled separately"))
-            }
             Request::ThreadEntries {
                 connection,
                 before,
@@ -498,142 +199,6 @@ impl Server {
             }
             Request::UnwatchThread(connection) => self.unwatch_thread(client, connection),
             Request::WatchThread(connection) => self.watch_thread(client, connection),
-
-            Request::AddProject { path } => {
-                // Typed on another machine, so it may not exist here.
-                // Collecting the components drops a trailing `/` left by completion.
-                let path: PathBuf = crate::directories::expand_home(&path)
-                    .components()
-                    .collect();
-                if !path.is_dir() {
-                    return Err(anyhow!("{} isn't a folder here", path.display()));
-                }
-                let project = self.projects.add_project(path);
-                self.refresh_repositories();
-                Ok(Response::ProjectAdded(project))
-            }
-            Request::SetProjectName { project_id, name } => {
-                self.projects.set_project_name(project_id, &name);
-                Ok(Response::Ok)
-            }
-            Request::SetProjectIcon { project_id, icon } => {
-                self.projects.set_project_icon(project_id, icon);
-                Ok(Response::Ok)
-            }
-            Request::RemoveProject(project_id) => {
-                let threads = self
-                    .projects
-                    .threads()
-                    .iter()
-                    .filter(|thread| thread.project_id == project_id)
-                    .map(|thread| thread.id)
-                    .collect::<Vec<_>>();
-                for thread_id in &threads {
-                    self.queues.remove(*thread_id);
-                    self.message_ids.forget_thread(*thread_id);
-                }
-                self.delete_attachments(threads.clone());
-                self.delete_checkpoints(threads);
-                self.projects.remove_project(project_id);
-                Ok(Response::Ok)
-            }
-            Request::SetScope(scope) => {
-                self.projects.set_scope(scope);
-                Ok(Response::Ok)
-            }
-            Request::SetThreadOrder(order) => {
-                self.projects.set_thread_order(order);
-                Ok(Response::Ok)
-            }
-            Request::ToggleArchivedExpanded => {
-                self.projects.toggle_archived_expanded();
-                Ok(Response::Ok)
-            }
-            Request::ToggleWorkspacesExpanded => {
-                self.projects.toggle_workspaces_expanded();
-                Ok(Response::Ok)
-            }
-            Request::MoveToAgents(thread_id) => {
-                self.move_to_agents(thread_id)?;
-                Ok(Response::Ok)
-            }
-
-            Request::RenameThread { thread_id, title } => {
-                self.existing_thread(thread_id)?;
-                // An agent that keeps session titles has the new one too, as in Zed.
-                if let Some(thread) = self.threads.get_mut(&thread_id)
-                    && !thread.is_paused()
-                    && !title.trim().is_empty()
-                {
-                    thread.set_title(title.clone());
-                }
-                self.projects.set_custom_title(thread_id, title);
-                Ok(Response::Ok)
-            }
-            Request::ArchiveThread(thread_id) => {
-                self.existing_thread(thread_id)?;
-                self.projects.archive_thread(thread_id);
-                self.thread_archived();
-                Ok(Response::Ok)
-            }
-            Request::UnarchiveThread(thread_id) => {
-                self.existing_thread(thread_id)?;
-                self.projects.unarchive_thread(thread_id);
-                Ok(Response::Ok)
-            }
-            Request::PinThread {
-                thread_id,
-                order_key,
-            } => {
-                self.existing_thread(thread_id)?;
-                self.projects.pin_thread(thread_id, order_key)?;
-                Ok(Response::Ok)
-            }
-            Request::UnpinThread(thread_id) => {
-                self.existing_thread(thread_id)?;
-                self.projects.unpin_thread(thread_id);
-                Ok(Response::Ok)
-            }
-            Request::SnoozeThread { thread_id, until } => {
-                self.existing_thread(thread_id)?;
-                self.projects.snooze_thread(thread_id, until)?;
-                Ok(Response::Ok)
-            }
-            Request::WakeThread(thread_id) => {
-                self.existing_thread(thread_id)?;
-                self.projects.wake_thread(thread_id);
-                Ok(Response::Ok)
-            }
-            Request::ReorderThreads { section, keys } => {
-                self.projects.set_order_keys(section, keys)?;
-                Ok(Response::Ok)
-            }
-            Request::DeleteThread(thread_id) => {
-                self.existing_thread(thread_id)?;
-                self.delete_thread(thread_id);
-                Ok(Response::Ok)
-            }
-            Request::SetUnsentText {
-                thread_id,
-                text,
-                mentions,
-            } => {
-                self.existing_thread(thread_id)?;
-                self.projects.set_unsent_text(thread_id, text, mentions);
-                // A draft emptied elsewhere goes, like one left empty.
-                self.sweep_drafts();
-                Ok(Response::Ok)
-            }
-            Request::PlanWorkspace { thread_id, plan } => self.plan_workspace(thread_id, plan),
-            Request::RetryWorkspaceSetup(thread_id) => self.retry_workspace_setup(thread_id),
-            Request::UseLocal(thread_id) => self.use_local(thread_id),
-            Request::DropHandoff {
-                connection,
-                made_at,
-            } => {
-                self.update_thread(connection, |thread| thread.drop_handoff(made_at))?;
-                Ok(Response::Ok)
-            }
             Request::ListEditors => Ok(Response::Editors(crate::editors::installed(
                 &crate::editors::Environment::current(),
             ))),
@@ -646,232 +211,80 @@ impl Server {
                 )?;
                 Ok(Response::Ok)
             }
-            Request::ForkThread { thread_id, entry } => {
-                Ok(Response::ThreadCreated(self.fork_thread(thread_id, entry)?))
-            }
-            Request::ForkSubchat {
-                thread_id,
-                prompt,
-                draft,
-            } => Ok(Response::ThreadCreated(
-                self.fork_subchat(thread_id, prompt, draft)?,
-            )),
-            Request::MergeBack(thread_id) => {
-                self.merge_back(thread_id)?;
-                Ok(Response::Ok)
-            }
-            Request::SwitchAgent {
-                thread_id,
-                agent_id,
-                account,
-                config_options,
-            } => {
-                self.switch_agent(thread_id, agent_id, account, config_options)?;
-                Ok(Response::Ok)
-            }
-
-            Request::Prompt {
-                connection,
-                prompt,
-                message_id,
-            } => self.user_prompt(connection, prompt, message_id, false),
-            Request::Cancel(connection) => {
-                let is_stopped = match connection {
-                    ConnectionId::Thread(thread_id) => {
-                        self.stop_requested(thread_id);
-                        self.stop_subagent(thread_id) || self.stop_waiting_task(thread_id)
-                    }
-                    ConnectionId::LoginSession(_) => false,
-                };
-                if !is_stopped {
-                    if let ConnectionId::Thread(thread_id) = connection {
-                        self.close_stopped_turns_secrets(thread_id);
-                    }
-                    self.update_thread(connection, |thread| thread.cancel())?;
-                }
-                Ok(Response::Ok)
-            }
-            Request::CancelWithSubthreads(connection) => {
-                if let ConnectionId::Thread(thread_id) = connection {
-                    self.cancel_subthreads(thread_id);
-                    self.close_stopped_turns_secrets(thread_id);
-                }
-                self.update_thread(connection, |thread| thread.cancel())?;
-                Ok(Response::Ok)
-            }
+            request @ (Request::AddProject { .. }
+            | Request::SetProjectName { .. }
+            | Request::SetProjectIcon { .. }
+            | Request::RemoveProject(_)
+            | Request::SetThreadOrder(_)
+            | Request::ToggleArchivedExpanded
+            | Request::ToggleWorkspacesExpanded
+            | Request::MoveToAgents(_)
+            | Request::RenameThread { .. }
+            | Request::ArchiveThread(_)
+            | Request::UnarchiveThread(_)
+            | Request::PinThread { .. }
+            | Request::UnpinThread(_)
+            | Request::SnoozeThread { .. }
+            | Request::KeepSnoozed(_)
+            | Request::WakeThread(_)
+            | Request::ReorderThreads { .. }
+            | Request::DeleteThread(_)
+            | Request::SetUnsentText { .. }
+            | Request::PlanWorkspace { .. }
+            | Request::RetryWorkspaceSetup(_)
+            | Request::UseLocal(_)
+            | Request::ForkThread { .. }
+            | Request::ForkSubchat { .. }
+            | Request::MergeBack(_)
+            | Request::SwitchAgent { .. }) => self.project_request(request),
+            request @ (Request::DropHandoff { .. }
+            | Request::Prompt { .. }
+            | Request::Cancel(_)
+            | Request::CancelWithSubthreads(_)
+            | Request::RespondToPermission { .. }
+            | Request::CancelToolCall { .. }
+            | Request::SetConfigOption { .. }
+            | Request::SetMode { .. }
+            | Request::ClearPlan(_)
+            | Request::CancelAuthentication(_)
+            | Request::RespondToElicitation { .. }
+            | Request::SaveMessageSecret { .. }
+            | Request::DeleteSecretFiles { .. }
+            | Request::DismissElicitation { .. }
+            | Request::DismissNotice { .. }
+            | Request::TerminalLogin { .. }
+            | Request::OpenLoginPage { .. }
+            | Request::Reauthenticate(_)
+            | Request::Logout(_)
+            | Request::RetrySession(_)
+            | Request::RetryMessage(_)
+            | Request::Reload(_)) => self.conversation_request(client, request),
+            request @ (Request::SetCleanupRules(_)
+            | Request::SetTerminalShell(_)
+            | Request::SetMachineIcon(_)
+            | Request::SetTitleGeneration(_)
+            | Request::SetInstructions(_)
+            | Request::SetPageTheme(_)
+            | Request::SetAutoArchive(_)
+            | Request::SetSubthreadLimit(_)
+            | Request::SetAlwaysAllowedTools(_)
+            | Request::SetModelPreferences(_)
+            | Request::SetAcpV2(_)
+            | Request::SetPromptSuggestions(_)
+            | Request::SetNativeSubagents(_)
+            | Request::SetContinueAfterRestarts(_)
+            | Request::SetApproveInBypass(_)
+            | Request::SetDesignDefaults(_)) => self.settings_request(client, request),
             request @ (Request::QueueMessage { .. }
             | Request::RemoveQueuedMessage { .. }
             | Request::UpdateQueuedMessage { .. }
             | Request::SteerQueuedMessage { .. }
             | Request::SendQueuedMessageNow { .. }
             | Request::ClearQueue(_)) => self.queue_request(request),
-            Request::AddAttachment { .. }
-            | Request::Attachment { .. }
-            | Request::ImageFile { .. }
-            | Request::UploadFile { .. } => Err(anyhow!("attachments are handled separately")),
-            Request::RespondToPermission {
-                connection,
-                tool_call_id,
-                option_id,
-            } => {
-                self.update_thread(connection, |thread| {
-                    thread.respond_to_permission(&tool_call_id, option_id)
-                })?;
+            Request::UnreadableFilesSeen => {
+                self.unreadable_files.clear();
                 Ok(Response::Ok)
             }
-            Request::CancelToolCall {
-                connection,
-                tool_call_id,
-            } => {
-                self.update_thread(connection, |thread| thread.cancel_tool_call(&tool_call_id))?;
-                Ok(Response::Ok)
-            }
-            Request::SetConfigOption {
-                connection,
-                config_id,
-                value,
-            } => {
-                let agent_id = match connection {
-                    ConnectionId::Thread(thread_id) => self
-                        .projects
-                        .thread(thread_id)
-                        .and_then(|thread| thread.agent_id.clone())
-                        .map(AgentId::new),
-                    ConnectionId::LoginSession(login_session_id) => self
-                        .login_sessions
-                        .get(&login_session_id)
-                        .map(|session| session.agent_id.clone()),
-                };
-                let grammar = agent_id
-                    .and_then(|agent_id| self.account_description(&agent_id))
-                    .map(|description| description.model_grammar)
-                    .unwrap_or_default();
-                self.update_thread(connection, |thread| {
-                    // A pick between two pairings of one lead keeps the session's effort.
-                    if tools::fusion_sidekick_pick(
-                        grammar,
-                        thread.config_options(),
-                        &config_id,
-                        &value,
-                    ) {
-                        thread.set_fusion_sidekick(config_id, value)
-                    } else {
-                        thread.set_config_option(config_id, value)
-                    }
-                })?;
-                Ok(Response::Ok)
-            }
-            Request::SetMode {
-                connection,
-                mode_id,
-            } => {
-                self.update_thread(connection, |thread| thread.set_mode(mode_id))?;
-                Ok(Response::Ok)
-            }
-            Request::ClearPlan(connection) => {
-                self.update_thread(connection, |thread| thread.clear_plan())?;
-                Ok(Response::Ok)
-            }
-            Request::Authenticate { .. } => Err(anyhow!("logging in is handled separately")),
-            Request::CancelAuthentication(connection) => {
-                self.update_thread(connection, |thread| thread.cancel_authentication())?;
-                Ok(Response::Ok)
-            }
-            Request::RespondToElicitation {
-                connection,
-                elicitation,
-                action,
-            } => {
-                self.update_thread(connection, |thread| {
-                    thread.respond_to_elicitation(elicitation, action)
-                })?;
-                Ok(Response::Ok)
-            }
-            Request::AnswerSecretRequest {
-                connection,
-                request,
-                answer,
-            } => self.answer_secret_request(connection, request, answer),
-            Request::SaveMessageSecret { connection, value } => {
-                self.save_message_secret(connection, &value)
-            }
-            Request::DeleteSecretFiles {
-                connection,
-                request,
-            } => {
-                self.delete_secret_files(connection, request);
-                Ok(Response::Ok)
-            }
-            Request::DismissElicitation {
-                connection,
-                elicitation,
-            } => {
-                self.update_thread(connection, |thread| thread.dismiss_elicitation(elicitation))?;
-                Ok(Response::Ok)
-            }
-            Request::DismissNotice { connection, notice } => {
-                self.update_thread(connection, |thread| thread.dismiss_notice(notice))?;
-                Ok(Response::Ok)
-            }
-            Request::TerminalLogin {
-                connection,
-                method_id,
-            } => {
-                self.client(client)?;
-                self.note_login_start(connection, client);
-                self.start_terminal_login(connection, method_id)?;
-                Ok(Response::Ok)
-            }
-            Request::OpenLoginPage { connection, url } => {
-                let in_terminal_login = self.terminal_login_runs(connection);
-                let for_clients = self.login_pages_to_clients(connection);
-                // Only a connection that's running: this mustn't start a thread's agent.
-                let runs = match connection {
-                    ConnectionId::Thread(thread_id) => self.threads.contains_key(&thread_id),
-                    ConnectionId::LoginSession(login_session_id) => {
-                        self.login_sessions.contains_key(&login_session_id)
-                    }
-                };
-                if !runs {
-                    return Err(anyhow!("the agent isn't running"));
-                }
-                self.update_thread(connection, |thread| {
-                    thread.open_login_page(url.into(), in_terminal_login, for_clients)
-                })?
-                .map_err(|error| anyhow!(error))?;
-                Ok(Response::Ok)
-            }
-            Request::Reauthenticate(connection) => {
-                self.update_thread(connection, |thread| thread.reauthenticate())?;
-                Ok(Response::Ok)
-            }
-            Request::Logout(connection) => {
-                self.logout(connection)?;
-                Ok(Response::Ok)
-            }
-            Request::RetrySession(connection) => {
-                self.update_thread(connection, |thread| thread.retry_session())?;
-                Ok(Response::Ok)
-            }
-            Request::RetryMessage(connection) => {
-                self.retry_message(connection)?;
-                Ok(Response::Ok)
-            }
-            Request::Reload(connection) => {
-                self.update_thread(connection, |thread| thread.reload())?;
-                if let ConnectionId::LoginSession(login_session_id) = connection {
-                    self.check_login_session_with_command(login_session_id);
-                }
-                Ok(Response::Ok)
-            }
-            Request::CheckLogin(connection) => {
-                self.update_thread(connection, |thread| thread.check_login())?;
-                if let ConnectionId::LoginSession(login_session_id) = connection {
-                    self.check_login_session_with_command(login_session_id);
-                }
-                Ok(Response::Ok)
-            }
-
             Request::OpenLoginSession { agent_id, account } => {
                 self.client(client)?;
                 let id = self.runs_on(&agent_id, account)?;
@@ -890,7 +303,6 @@ impl Server {
                     .context("no such login session")?;
                 Ok(Response::Ok)
             }
-
             Request::RefreshRegistry { if_stale } => {
                 if if_stale {
                     self.registry.refresh_if_stale();
@@ -910,7 +322,6 @@ impl Server {
                 self.registry_changed = true;
                 Ok(Response::Ok)
             }
-            Request::SaveCustomAgent(_) => Err(anyhow!("saving an agent is handled separately")),
             Request::RemoveCustomAgent(agent_id) => self.remove_custom_agent(&agent_id),
             Request::AgentIcons(ids) => Ok(Response::AgentIcons(
                 ids.iter()
@@ -962,16 +373,8 @@ impl Server {
             | Request::FindSkills
             | Request::AdoptSkill { .. }
             | Request::DismissSkill { .. }) => self.skill_request(request),
-            request @ (Request::ProjectSkills(_)
-            | Request::SetProjectSkills { .. }
+            request @ (Request::SetProjectSkills { .. }
             | Request::SetProjectSkillKeptOff { .. }) => self.project_skill_request(request),
-            Request::RepoSkills { .. } => {
-                Err(anyhow!("repository requests are handled separately"))
-            }
-            Request::SetInstructions(settings) => {
-                self.set_instructions(settings)?;
-                Ok(Response::Ok)
-            }
             request @ (Request::SaveMcpServer { .. }
             | Request::DeleteMcpServer(_)
             | Request::SetMcpServerEnabled { .. }
@@ -986,61 +389,14 @@ impl Server {
                 sessions,
                 archived,
             } => self.import_agent_sessions(agent_id, account, sessions, archived),
-            Request::ListAgentSessions { .. } => {
-                Err(anyhow!("listing sessions is handled separately"))
-            }
-            Request::UseLimitReset { .. } => {
-                Err(anyhow!("using a limit reset is handled separately"))
-            }
-            Request::ListFiles(_) => Err(anyhow!("listing files is handled separately")),
-            Request::FileStatuses(_) => Err(anyhow!("files' statuses are read separately")),
-            Request::MentionedThread(_) => Err(anyhow!("mentioned threads are read separately")),
-            Request::ThreadMarkdown(_) => Err(anyhow!("threads' Markdown is read separately")),
-            Request::ProjectFavicon(_) => Err(anyhow!("favicons are handled separately")),
-            Request::RegenerateTitle(_) => {
-                Err(anyhow!("regenerating titles is handled separately"))
-            }
-            Request::CleanUpDictation { .. } => {
-                Err(anyhow!("cleaning up dictations is handled separately"))
-            }
-            Request::ClearStorage(_) => Err(anyhow!("clearing storage is handled separately")),
-            Request::UsageStats(_) | Request::SetModelPrice { .. } => {
-                Err(anyhow!("Stats requests are handled separately"))
-            }
-            Request::CleanUpNow => Err(anyhow!("cleaning up is handled separately")),
-            Request::SearchMessages(_) => Err(anyhow!("searching messages is handled separately")),
-            Request::CleanBuildOutput(_) => {
-                Err(anyhow!("cleaning build output is handled separately"))
-            }
-            Request::StopLocalServer { .. } => {
-                Err(anyhow!("stopping local servers is handled separately"))
-            }
-            Request::SetCleanupRules(rules) => {
-                self.set_cleanup_rules(rules)?;
-                Ok(Response::Ok)
-            }
-            Request::ProjectImageFiles(_) => {
-                Err(anyhow!("listing image files is handled separately"))
-            }
-
             Request::Ping => Ok(Response::Ok),
             Request::ServerStatus => Ok(Response::ServerStatus(self.server_status())),
             Request::TerminalShells => Ok(Response::TerminalShells(self.terminal_shells())),
-            Request::SetTerminalShell(shell) => {
-                Ok(Response::TerminalShells(self.set_terminal_shell(shell)?))
-            }
             Request::Shutdown => {
                 self.stopping = true;
                 Ok(Response::Ok)
             }
-            Request::HandOff { .. } => Err(anyhow!("updating is handled separately")),
             Request::ListTools { caller } => Ok(Response::Tools(self.tool_definitions(caller))),
-            Request::SetMachineIcon(icon) => {
-                machine_kind::save_choice(&self.data_dir.join("machine.json"), icon.clone())?;
-                self.machine_icon.chosen = icon;
-                Ok(Response::Ok)
-            }
-            Request::SetTitleGeneration(settings) => self.set_title_generation(settings),
             Request::SetPeers(peers) => {
                 self.client(client)?;
                 // The peers list is the app's relay registry: only it registers, so no
@@ -1064,22 +420,10 @@ impl Server {
                 self.relays.finish(relay_id, result);
                 Ok(Response::Ok)
             }
-            // Handled by `call_tool`, `thread_diff` and `workspace_request`, since they may answer
-            // later.
-            Request::CallTool { .. } => Err(anyhow!("tool calls are handled separately")),
-            Request::ThreadDiff { .. }
-            | Request::DiffCounts { .. }
-            | Request::FileChanges { .. }
-            | Request::RestoreCheckpoint { .. }
-            | Request::UndoRevert { .. } => Err(anyhow!("diffs are handled separately")),
-            Request::EditMessage { .. } | Request::ChangesSinceMessage { .. } => {
-                Err(anyhow!("edits are handled separately"))
+            Request::StopRelayedCommand { command } => {
+                self.relays.stop_command(&command);
+                Ok(Response::Ok)
             }
-            Request::ListBranches { .. }
-            | Request::SwitchBranch { .. }
-            | Request::GitCommit { .. }
-            | Request::GitPush { .. }
-            | Request::StopGitPush { .. } => Err(anyhow!("git requests are handled separately")),
             request @ (Request::StartTerminal(_)
             | Request::SubscribeTerminal(_)
             | Request::UnsubscribeTerminal(_)
@@ -1088,70 +432,8 @@ impl Server {
             | Request::FindInTerminal { .. }
             | Request::RestartTerminal(_)
             | Request::CloseTerminal(_)) => self.terminal_request(client, request),
-            Request::CreateThread { .. }
-            | Request::CreateTerminalThread { .. }
-            | Request::CreateWorkspacesThread { .. }
-            | Request::ProjectGit(_)
-            | Request::FolderGit(_)
-            | Request::FetchOrigin(_)
-            | Request::RemoveWorkspace { .. }
-            | Request::SyncWorkspace { .. }
-            | Request::BringBackWorkspace { .. } => {
-                Err(anyhow!("workspace requests are handled separately"))
-            }
-            Request::BrowseDirectories { .. } => Err(anyhow!("browsing is handled separately")),
-            Request::Artifact(_) => Err(anyhow!("artifact requests are handled separately")),
             Request::DeleteArtifact(id) => {
                 self.delete_artifact(id)?;
-                Ok(Response::Ok)
-            }
-            Request::SetPageTheme(theme) => {
-                self.set_page_theme(theme);
-                Ok(Response::Ok)
-            }
-            Request::SetAutoArchive(days) => {
-                self.set_auto_archive(days)?;
-                Ok(Response::Ok)
-            }
-            Request::SetSubthreadLimit(limit) => {
-                self.set_subthread_limit(limit)?;
-                Ok(Response::Ok)
-            }
-            // What may change without asking is the user's to say, never an agent's.
-            Request::SetAlwaysAllowedTools(tools) => {
-                anyhow::ensure!(
-                    self.client_is_app(client),
-                    "only the app sets what changes without asking"
-                );
-                self.set_always_allowed_tools(tools)?;
-                Ok(Response::Ok)
-            }
-            Request::SetModelPreferences(preferences) => {
-                self.set_model_preferences(preferences)?;
-                Ok(Response::Ok)
-            }
-            Request::SetAcpV2(acp_v2) => {
-                self.set_acp_v2(acp_v2)?;
-                Ok(Response::Ok)
-            }
-            Request::SetPromptSuggestions(prompt_suggestions) => {
-                self.set_prompt_suggestions(prompt_suggestions)?;
-                Ok(Response::Ok)
-            }
-            Request::SetNativeSubagents(native_subagents) => {
-                self.set_native_subagents(native_subagents)?;
-                Ok(Response::Ok)
-            }
-            Request::SetContinueAfterRestarts(enabled) => {
-                self.set_continue_after_restarts(enabled)?;
-                Ok(Response::Ok)
-            }
-            Request::SetApproveInBypass(approve) => {
-                self.set_approve_in_bypass(approve)?;
-                Ok(Response::Ok)
-            }
-            Request::SetDesignDefaults(settings) => {
-                self.set_design_defaults(settings)?;
                 Ok(Response::Ok)
             }
             Request::ArtifactRelayed { relay_id, result } => {
@@ -1178,14 +460,69 @@ impl Server {
                 Ok(Response::Ok)
             }
             Request::Activity { since } => Ok(Response::Activity(self.activities.since(since))),
-            Request::ReplacedEntries { .. }
+            // `Self::request` answers these itself, some once their work is done.
+            Request::SubscribeThread(_)
+            | Request::ResumeThread { .. }
+            | Request::AddAttachment { .. }
+            | Request::CopyAttachment { .. }
+            | Request::Attachment { .. }
+            | Request::ImageFile { .. }
+            | Request::UploadFile { .. }
+            | Request::Authenticate { .. }
+            | Request::AnswerSecretRequest { .. }
+            | Request::SaveCustomAgent(_)
+            | Request::RepoSkills { .. }
+            | Request::ProjectSkills(_)
+            | Request::ListAgentSessions { .. }
+            | Request::UseLimitReset { .. }
+            | Request::ListFiles(_)
+            | Request::FileStatuses(_)
+            | Request::MentionedThread(_)
+            | Request::ThreadMarkdown(_)
+            | Request::ProjectFavicon(_)
+            | Request::RegenerateTitle(_)
+            | Request::CleanUpDictation { .. }
+            | Request::ClearStorage(_)
+            | Request::UsageStats(_)
+            | Request::SetModelPrice { .. }
+            | Request::CleanUpNow
+            | Request::SearchMessages(_)
+            | Request::CleanBuildOutput(_)
+            | Request::StopLocalServer { .. }
+            | Request::ProjectImageFiles(_)
+            | Request::HandOff { .. }
+            | Request::CallTool { .. }
+            | Request::ThreadDiff { .. }
+            | Request::ThreadChanges { .. }
+            | Request::FileChanges { .. }
+            | Request::RestoreCheckpoint { .. }
+            | Request::UndoRevert { .. }
+            | Request::EditMessage { .. }
+            | Request::ChangesSinceMessage { .. }
+            | Request::ListBranches { .. }
+            | Request::SwitchBranch { .. }
+            | Request::GitCommit { .. }
+            | Request::GitPush { .. }
+            | Request::StopGitPush { .. }
+            | Request::CreateThread { .. }
+            | Request::CreateTerminalThread { .. }
+            | Request::CreateWorkspacesThread { .. }
+            | Request::ProjectGit(_)
+            | Request::FolderGit(_)
+            | Request::FetchOrigin(_)
+            | Request::RemoveWorkspace { .. }
+            | Request::SyncWorkspace { .. }
+            | Request::BringBackWorkspace { .. }
+            | Request::BrowseDirectories { .. }
+            | Request::Artifact(_)
+            | Request::ReplacedEntries { .. }
             | Request::Network(_)
             | Request::BrowserFiles(_)
             | Request::AccountSync(_)
             | Request::CompleteSetupLogin { .. }
             | Request::CompleteLoginPage { .. }
             | Request::RunApprovedTool { .. }
-            | Request::McpSignIn(_) => Err(anyhow!("this request is handled before the others")),
+            | Request::McpSignIn(_) => Err(anyhow!("this request is answered elsewhere")),
         }
     }
 

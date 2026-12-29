@@ -10,16 +10,23 @@ use gpui::{
     AnyElement, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable,
     KeyBinding, ScrollHandle, Subscription, Task, Window,
 };
-use search_folding::{fold_search_text, fuzzy_match};
+use search_folding::{MatchRank, SearchQuery};
 use text_input::{TextInput, TextInputEvent};
 use ui::{
     ButtonLike, Divider, HighlightedLabel, ListItem, ListItemSpacing, Tooltip, WithScrollbar as _,
     prelude::*,
 };
 
+use crate::controls::{error_line, nothing_listed, picker_note};
+use crate::dialog_layout::picker_search_row;
+use crate::fixed_rows::fixed_rows;
 use crate::quick_loading::ask_again_icon;
 
 const KEY_CONTEXT: &str = "BranchPicker";
+const PICKER_WIDTH: Rems = rems(20.);
+const LIST_PADDING: Rems = rems(0.25);
+/// Above and below the line before origin's branches.
+const DIVIDER_PADDING: Rems = rems(0.25);
 
 pub fn init(cx: &mut App) {
     cx.bind_keys([
@@ -50,6 +57,8 @@ pub struct BranchPicker {
     entries: Vec<BranchEntry>,
     selected_index: usize,
     scroll_handle: ScrollHandle,
+    /// A row's height as last drawn, to scroll to one: only those in view are made.
+    row_height: Pixels,
     fetching: Option<Task<()>>,
     fetch_error: Option<SharedString>,
     _subscriptions: Vec<Subscription>,
@@ -76,6 +85,7 @@ impl BranchPicker {
         let search = cx.new(|cx| TextInput::new("Search branches…", cx));
         let subscriptions = vec![cx.subscribe(&search, |this, _, _: &TextInputEvent, cx| {
             this.selected_index = 0;
+            this.scroll_handle.scroll_to_item(0);
             this.update_entries(cx)
         })];
         window.focus(&search.focus_handle(cx), cx);
@@ -88,6 +98,7 @@ impl BranchPicker {
             entries: Vec::new(),
             selected_index: 0,
             scroll_handle: ScrollHandle::new(),
+            row_height: px(0.),
             fetching: None,
             fetch_error: None,
             _subscriptions: subscriptions,
@@ -102,20 +113,24 @@ impl BranchPicker {
     }
 
     fn update_entries(&mut self, cx: &mut Context<Self>) {
-        let query = fold_search_text(self.search.read(cx).text().trim());
-        self.entries = self
+        let query = SearchQuery::new(self.search.read(cx).text().trim());
+        let mut entries: Vec<(MatchRank, BranchEntry)> = self
             .git
             .branches
             .iter()
             .filter_map(|branch| {
-                let positions = fuzzy_match(&query, &branch.name)?;
-                Some(BranchEntry {
+                let (rank, positions) = query.rank(&branch.name)?;
+                let entry = BranchEntry {
                     mark: self.git.mark(branch),
                     branch: branch.clone(),
                     positions,
-                })
+                };
+                Some((rank, entry))
             })
             .collect();
+        // origin's stay under their divider.
+        entries.sort_by_key(|(rank, entry)| (entry.branch.is_remote, *rank));
+        self.entries = entries.into_iter().map(|(_, entry)| entry).collect();
         self.selected_index = self
             .selected_index
             .min(self.entries.len().saturating_sub(1));
@@ -151,31 +166,34 @@ impl BranchPicker {
         cx.notify();
     }
 
-    /// Where origin's branches start, after a divider.
-    fn starts_remotes(&self, index: usize) -> bool {
-        index > 0
-            && self
-                .entries
-                .get(index)
-                .is_some_and(|entry| entry.branch.is_remote)
-            && self
-                .entries
-                .get(index - 1)
-                .is_some_and(|entry| !entry.branch.is_remote)
+    /// How many local branches come before origin's.
+    fn local_count(&self) -> usize {
+        self.entries
+            .iter()
+            .position(|entry| entry.branch.is_remote)
+            .unwrap_or(self.entries.len())
     }
 
-    fn scroll_to_selection(&self) {
-        let dividers = (0..=self.selected_index)
-            .filter(|index| self.starts_remotes(*index))
-            .count();
-        self.scroll_handle
-            .scroll_to_item(self.selected_index + dividers);
+    /// Scrolls no further than it takes to show the selected row.
+    fn scroll_to_selection(&self, window: &Window) {
+        let rem = window.rem_size();
+        let padding = LIST_PADDING.to_pixels(rem);
+        let local_count = self.local_count();
+        let mut top = padding + self.row_height * self.selected_index as f32;
+        if local_count > 0 && self.selected_index >= local_count {
+            top += DIVIDER_PADDING.to_pixels(rem) * 2. + px(1.);
+        }
+        let bottom = top + self.row_height + padding;
+        let view_height = self.scroll_handle.bounds().size.height;
+        let offset = self.scroll_handle.offset();
+        let y = offset.y.min(view_height - bottom).max(padding - top);
+        self.scroll_handle.set_offset(gpui::point(offset.x, y));
     }
 
-    fn select_next(&mut self, _: &menu::SelectNext, _: &mut Window, cx: &mut Context<Self>) {
+    fn select_next(&mut self, _: &menu::SelectNext, window: &mut Window, cx: &mut Context<Self>) {
         if !self.entries.is_empty() {
             self.selected_index = (self.selected_index + 1) % self.entries.len();
-            self.scroll_to_selection();
+            self.scroll_to_selection(window);
             cx.notify();
         }
     }
@@ -183,7 +201,7 @@ impl BranchPicker {
     fn select_previous(
         &mut self,
         _: &menu::SelectPrevious,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if !self.entries.is_empty() {
@@ -191,7 +209,7 @@ impl BranchPicker {
                 .selected_index
                 .checked_sub(1)
                 .unwrap_or(self.entries.len() - 1);
-            self.scroll_to_selection();
+            self.scroll_to_selection(window);
             cx.notify();
         }
     }
@@ -212,44 +230,71 @@ impl BranchPicker {
         (self.on_choose)(branch, window, cx);
     }
 
+    /// The rows from `first` on, `count` of them, of which only those in view are made: a
+    /// repository can have thousands of branches.
+    fn render_rows(&self, first: usize, count: usize, cx: &mut Context<Self>) -> AnyElement {
+        let picker = cx.entity();
+        fixed_rows(count, self.row_height, move |row, _, cx| {
+            picker.update(cx, |picker, cx| {
+                match picker.entries.get(first + row).cloned() {
+                    Some(entry) => picker.render_entry(first + row, entry, cx),
+                    None => div().into_any_element(),
+                }
+            })
+        })
+        .into_any_element()
+    }
+
+    /// How tall a row is, from the first one.
+    fn measure_row(&self, window: &mut Window, cx: &mut Context<Self>) -> Pixels {
+        let Some(entry) = self.entries.first().cloned() else {
+            return self.row_height;
+        };
+        let space = gpui::size(
+            gpui::AvailableSpace::Definite(PICKER_WIDTH.to_pixels(window.rem_size())),
+            gpui::AvailableSpace::MinContent,
+        );
+        self.render_entry(0, entry, cx)
+            .layout_as_root(space, window, cx)
+            .height
+    }
+
     fn render_entry(&self, index: usize, entry: BranchEntry, cx: &mut Context<Self>) -> AnyElement {
         let is_chosen = entry.branch.name == self.chosen;
         let name = entry.branch.name.clone();
         let selector = format!("branch-{name}");
-        let item = ListItem::new(("branch-picker-entry", index))
-            .inset(true)
-            .spacing(ListItemSpacing::Sparse)
-            .toggle_state(index == self.selected_index)
-            .start_slot(
-                Icon::new(IconName::GitBranch)
-                    .size(IconSize::Small)
-                    .color(Color::Muted),
-            )
-            .child(
-                div()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .child(HighlightedLabel::new(entry.branch.name, entry.positions).truncate()),
-            )
-            .end_slot(
-                h_flex()
-                    .gap_1()
-                    .children(entry.mark.map(|mark| {
-                        Label::new(mark)
-                            .size(LabelSize::XSmall)
-                            .color(Color::Placeholder)
-                    }))
-                    .child(div().w(IconSize::Small.rems()).when(is_chosen, |this| {
-                        this.child(
-                            Icon::new(IconName::Check)
-                                .size(IconSize::Small)
-                                .color(Color::Accent),
-                        )
-                    })),
-            )
-            .on_click(
-                cx.listener(move |this, _, window, cx| this.choose(name.clone(), window, cx)),
-            );
+        let item =
+            ListItem::new(("branch-picker-entry", index))
+                .inset(true)
+                .spacing(ListItemSpacing::Sparse)
+                .toggle_state(index == self.selected_index)
+                .start_slot(
+                    Icon::new(IconName::GitBranch)
+                        .size(IconSize::Small)
+                        .color(Color::Muted),
+                )
+                .child(
+                    div().min_w_0().overflow_hidden().child(
+                        HighlightedLabel::new(entry.branch.name, entry.positions).truncate(),
+                    ),
+                )
+                .end_slot(
+                    h_flex()
+                        .gap_1()
+                        .children(entry.mark.map(|mark| {
+                            Label::new(mark).size(LabelSize::XSmall).color(Color::Muted)
+                        }))
+                        .child(div().w(IconSize::Small.rems()).when(is_chosen, |this| {
+                            this.child(
+                                Icon::new(IconName::Check)
+                                    .size(IconSize::Small)
+                                    .color(Color::Accent),
+                            )
+                        })),
+                )
+                .on_click(
+                    cx.listener(move |this, _, window, cx| this.choose(name.clone(), window, cx)),
+                );
         div()
             .debug_selector(move || selector)
             .child(item)
@@ -285,7 +330,7 @@ impl BranchPicker {
                                     .child(ask_again_icon(IconSize::XSmall, is_fetching))
                                     .child(Label::new("Fetch").size(LabelSize::Small)),
                             )
-                            .tooltip(Tooltip::text("Fetch origin's branches"))
+                            .tooltip(Tooltip::text("Fetch Origin's Branches"))
                             .on_click(cx.listener(|this, _, _, cx| this.fetch(cx))),
                     ),
                 )
@@ -296,25 +341,32 @@ impl BranchPicker {
 impl Render for BranchPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let divider = cx.theme().colors().border;
-        let mut rows = Vec::with_capacity(self.entries.len() + 1);
-        for (index, entry) in self.entries.clone().into_iter().enumerate() {
-            if self.starts_remotes(index) {
-                rows.push(
-                    div()
-                        .debug_selector(|| "branch-picker-remotes".into())
-                        .py_1()
-                        .child(Divider::horizontal())
-                        .into_any_element(),
-                );
-            }
-            rows.push(self.render_entry(index, entry, cx));
+        self.row_height = self.measure_row(window, cx);
+        let local_count = self.local_count();
+        let remote_count = self.entries.len() - local_count;
+        let mut rows = Vec::new();
+        if local_count > 0 {
+            rows.push(self.render_rows(0, local_count, cx));
+        }
+        if local_count > 0 && remote_count > 0 {
+            rows.push(
+                div()
+                    .debug_selector(|| "branch-picker-remotes".into())
+                    .flex_none()
+                    .py(DIVIDER_PADDING)
+                    .child(Divider::horizontal())
+                    .into_any_element(),
+            );
+        }
+        if remote_count > 0 {
+            rows.push(self.render_rows(local_count, remote_count, cx));
         }
 
         v_flex()
             .key_context(KEY_CONTEXT)
             .debug_selector(|| "branch-picker".into())
             .on_mouse_down_out(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))
-            .w(rems(20.))
+            .w(PICKER_WIDTH)
             .elevation_3(cx)
             .overflow_hidden()
             .on_action(cx.listener(Self::select_next))
@@ -323,18 +375,8 @@ impl Render for BranchPicker {
             .on_action(cx.listener(Self::cancel))
             .child(self.render_head(cx))
             .child(
-                h_flex()
-                    .px_3()
-                    .py_1p5()
-                    .gap_2()
-                    .border_b_1()
-                    .border_color(divider)
-                    .child(
-                        Icon::new(IconName::MagnifyingGlass)
-                            .size(IconSize::Small)
-                            .color(Color::Muted),
-                    )
-                    .child(self.search.clone()),
+                // A smaller popover than the pickers, so a tighter row.
+                picker_search_row(&self.search, cx).py_1p5(),
             )
             .child(
                 div()
@@ -345,16 +387,11 @@ impl Render for BranchPicker {
                             .max_h(rems(20.))
                             .overflow_y_scroll()
                             .track_scroll(&self.scroll_handle)
-                            .p_1()
+                            .p(LIST_PADDING)
                             .children(rows)
                             .when(self.entries.is_empty(), |list| {
-                                list.child(
-                                    div().px_2().py_1p5().child(
-                                        Label::new("No matching branches")
-                                            .size(LabelSize::Small)
-                                            .color(Color::Muted),
-                                    ),
-                                )
+                                let query = self.search.read(cx).text();
+                                list.child(picker_note(nothing_listed(query, "No branches yet")))
                             }),
                     )
                     .vertical_scrollbar_for(&self.scroll_handle, window, cx),
@@ -366,7 +403,7 @@ impl Render for BranchPicker {
                     .py_1p5()
                     .border_t_1()
                     .border_color(divider)
-                    .child(Label::new(error).size(LabelSize::Small).color(Color::Error))
+                    .child(error_line(error))
             }))
     }
 }
@@ -503,6 +540,75 @@ mod tests {
         assert!(cx.debug_bounds("branch-picker-fetch-error").is_none());
         click("branch-origin/teammate", cx);
         assert_eq!(*chosen.borrow(), vec!["origin/teammate".to_string()]);
+    }
+
+    /// Enter takes the branch named as typed, not a later one that only has the letters.
+    #[gpui::test]
+    fn the_branch_named_as_typed_comes_first(cx: &mut TestAppContext) {
+        cx.update(crate::init_for_test);
+        let (picker, cx) = cx.add_window_view(|window, cx| {
+            let git = ProjectGit {
+                branches: vec![
+                    branch("agentz/make-an-index", false, false),
+                    branch("fix-main-menu", false, false),
+                    branch("main", false, false),
+                    branch("origin/make-an-index", true, false),
+                    branch("origin/main", true, false),
+                ],
+                ..git()
+            };
+            BranchPicker::new(git, "main".into(), None, |_, _, _| {}, window, cx)
+        });
+        cx.simulate_input("main");
+        let names: Vec<String> = rows(&picker, cx)
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "main",
+                "fix-main-menu",
+                "agentz/make-an-index",
+                "origin/main",
+                "origin/make-an-index",
+            ]
+        );
+    }
+
+    /// A long list makes only the rows in view, and ↑ and ↓ bring the selected one there, round
+    /// the ends and past the line before origin's too.
+    #[gpui::test]
+    fn a_long_list_makes_the_rows_in_view(cx: &mut TestAppContext) {
+        cx.update(crate::init_for_test);
+        cx.update(init);
+        let branches = (0..40)
+            .map(|index| branch(&format!("local-{index}"), false, false))
+            .chain((0..40).map(|index| branch(&format!("origin/{index}"), true, false)))
+            .collect();
+        let git = ProjectGit { branches, ..git() };
+        let (picker, cx) = cx.add_window_view(|window, cx| {
+            BranchPicker::new(git, "local-0".into(), None, |_, _, _| {}, window, cx)
+        });
+        cx.run_until_parked();
+        let in_view = |selector: &'static str, cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            let view = picker.read_with(cx, |picker, _| picker.scroll_handle.bounds());
+            cx.debug_bounds(selector)
+                .is_some_and(|row| row.top() >= view.top() && row.bottom() <= view.bottom())
+        };
+        assert!(in_view("branch-local-0", cx));
+        assert!(cx.debug_bounds("branch-local-39").is_none());
+        cx.simulate_keystrokes("up");
+        assert!(in_view("branch-origin/39", cx));
+        assert!(cx.debug_bounds("branch-local-0").is_none());
+        cx.simulate_keystrokes("down");
+        assert!(in_view("branch-local-0", cx));
+        for _ in 0..40 {
+            cx.simulate_keystrokes("down");
+        }
+        assert!(in_view("branch-origin/0", cx));
+        assert!(in_view("branch-picker-remotes", cx));
     }
 
     /// Without an origin there's nothing to fetch, so Fetch isn't offered.

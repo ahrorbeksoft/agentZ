@@ -8,11 +8,11 @@ use ui::{CopyButton, Tooltip, prelude::*};
 
 use crate::agent_view::{AllowAlways, AllowOnce, RejectOnce};
 use crate::controls::{
-    ActionButton, ActionStyle, CONTROL_TEXT_SIZE, code_boxes, fold_arrow, link_host, text_field,
+    ActionButton, ActionStyle, CONTROL_TEXT_SIZE, code_boxes, error_line, fold_arrow, link_host,
+    text_field,
 };
 use crate::privacy::blur_emails_in_text;
 use crate::quick_loading::loading_line;
-use crate::status_marks::render_failed_icon;
 
 use super::SetupCardView;
 
@@ -41,13 +41,9 @@ fn line(key: String, text: impl Into<SharedString>, cx: &App) -> AnyElement {
     blur_emails_in_text(&key, text, label, cx)
 }
 
-fn error_line(id: u64, error: SharedString) -> AnyElement {
-    h_flex()
+fn card_error(id: u64, error: SharedString) -> AnyElement {
+    error_line(error)
         .debug_selector(move || format!("setup-card-error-{id}"))
-        .items_start()
-        .gap_1p5()
-        .child(render_failed_icon().size(IconSize::XSmall))
-        .child(Label::new(error).size(LabelSize::Small).color(Color::Error))
         .into_any_element()
 }
 
@@ -85,10 +81,10 @@ impl SetupCardView {
                             .map(|login| login.login.clone().into_any_element()),
                     )
                     .children(self.render_paste_back(window, cx))
-                    .children(error.map(|error| error_line(id, error.into()))),
+                    .children(error.map(|error| card_error(id, error.into()))),
                 SetupKind::McpSignIn { url, error, .. } => body
                     .child(self.render_page(&url, cx))
-                    .children(error.map(|error| error_line(id, error.into()))),
+                    .children(error.map(|error| card_error(id, error.into()))),
                 SetupKind::Pairing { error, .. } => body
                     .child(line(
                         format!("setup-card-line-{id}"),
@@ -102,6 +98,16 @@ impl SetupCardView {
                             .pt_1()
                             .gap_2()
                             .child(code_boxes(&offer.spaced_code(), cx))
+                            .children(offer.only_here.as_ref().map(|why| {
+                                // The computer by its name: the card may show on another.
+                                let text = format!(
+                                    "Only a browser on {} can use this code: {why}",
+                                    self.card.machine
+                                );
+                                div()
+                                    .debug_selector(move || format!("setup-card-only-here-{id}"))
+                                    .child(line(format!("setup-card-only-here-{id}"), text, cx))
+                            }))
                             .child(
                                 h_flex()
                                     .gap_1()
@@ -124,7 +130,7 @@ impl SetupCardView {
                             )
                             .into_any_element()
                     }))
-                    .children(error.map(|error| error_line(id, error.into()))),
+                    .children(error.map(|error| card_error(id, error.into()))),
             };
         // What the user said that led here, dim, so a request they didn't make stands out.
         body.when(!self.card.because.is_empty(), |body| {
@@ -138,7 +144,7 @@ impl SetupCardView {
                     ),
             )
         })
-        .children(self.answer_error.clone().map(|error| error_line(id, error)))
+        .children(self.answer_error.clone().map(|error| card_error(id, error)))
         .into_any_element()
     }
 

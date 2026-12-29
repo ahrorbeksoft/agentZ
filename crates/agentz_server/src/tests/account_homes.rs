@@ -27,7 +27,7 @@ async fn new_accounts_copy_another_accounts_settings() {
     std::fs::create_dir_all(data_dir.path().join("agents")).expect("agents folder");
     std::fs::write(
         data_dir.path().join("agents/accounts.json"),
-        json!({"mock": {"last_id": 1, "colors_given": true, "accounts": [{"id": 1, "settings": {
+        json!({"mock": {"last_id": 1, "accounts": [{"id": 1, "settings": {
             "env": {"HTTPS_PROXY": "http://proxy:3128", "MOCK_API_KEY": "first-key"},
             "default_config_options": {"model": {"value": "opus"}, "effort": {"value": "high"}},
         }}]}})
@@ -406,6 +406,12 @@ async fn accounts_run_in_homes_of_their_own() {
     assert!(logged_in(&client, on_keyed));
     assert!(!home(keyed).join("login").exists());
 
+    // Its thread is at work: the turn ends with the account.
+    client.ok(Request::Reload(on_side)).await;
+    client
+        .wait_until(|client| *client.thread(on_side).status() == ConnectionStatus::Ready)
+        .await;
+    start_command(&mut client, on_side).await;
     client
         .ok(Request::RemoveAccount {
             agent_id: mock.clone(),
@@ -413,6 +419,7 @@ async fn accounts_run_in_homes_of_their_own() {
         })
         .await;
     assert!(!home(side).exists());
+    assert_ended(&mut client, on_side, "The account was removed.").await;
     client
         .wait_until(|client| {
             matches!(
@@ -434,6 +441,120 @@ async fn accounts_run_in_homes_of_their_own() {
             .await
             .is_err()
     );
+}
+
+/// Sends a prompt whose command runs until it's stopped, and waits until it does.
+async fn start_command(client: &mut TestClient, connection: ConnectionId) {
+    client
+        .ok(Request::Prompt {
+            connection,
+            prompt: PromptPart::text("running"),
+            message_id: None,
+        })
+        .await;
+    client
+        .wait_until(|client| {
+            let entries = client.thread(connection).entries();
+            matches!(entries.last(), Some(Entry::ToolCall(_)))
+        })
+        .await;
+}
+
+/// The thread's turn failed for `reason`, and neither the thread nor its card is at work.
+async fn assert_ended(client: &mut TestClient, connection: ConnectionId, reason: &str) {
+    let ConnectionId::Thread(thread_id) = connection else {
+        panic!("not a thread");
+    };
+    client
+        .wait_until(|client| {
+            let projects = client.projects.as_ref().expect("the projects");
+            let thread = client.thread(connection);
+            !projects.working_threads.contains(&thread_id) && !thread.is_working()
+        })
+        .await;
+    let turns = &client.thread(connection).state.finished_turns;
+    let failure = turns.last().and_then(|turn| turn.failure.clone());
+    assert_eq!(
+        failure.map(|failure| failure.message).as_deref(),
+        Some(reason)
+    );
+}
+
+/// Log Out ends the turns on the account, as its dialog says, and its open threads ask to log
+/// in again; a thread on another account goes on.
+#[tokio::test(flavor = "multi_thread")]
+async fn logging_out_ends_the_accounts_turns() {
+    let Some(mut command) = mock_agent() else {
+        return;
+    };
+    command.env.insert("MOCK_LOGIN_FILE".into(), "login".into());
+    let data_dir = tempfile::tempdir().expect("temp dir");
+    std::fs::create_dir_all(data_dir.path().join("agents")).expect("agents folder");
+    std::fs::write(
+        data_dir.path().join("agents/accounts.json"),
+        r#"{"mock": {"accounts": [{"id": 1}, {"id": 2}], "last_id": 2}}"#,
+    )
+    .expect("two accounts");
+    for account in ["1", "2"] {
+        let home = data_dir.path().join("accounts/mock").join(account);
+        std::fs::create_dir_all(&home).expect("the account's home");
+        std::fs::write(home.join("login"), "").expect("its login");
+    }
+    let Some(server) =
+        TestServer::start_with_agent(data_dir, tempfile::tempdir().expect("temp dir"), command)
+    else {
+        return;
+    };
+    let mut client = server.connect().await;
+    client.ok(Request::SubscribeSession).await;
+    let project_id = client.add_project(server.project_dir.path()).await;
+    let mut threads = Vec::new();
+    for account in [1, 1, 2] {
+        let Response::ThreadCreated(thread_id) = client
+            .ok(Request::CreateThread {
+                project_id,
+                agent_id: AgentId::new("mock"),
+                workspace: Default::default(),
+                account: AccountChoice::Account(AccountId(account)),
+                config_options: Vec::new(),
+            })
+            .await
+        else {
+            panic!("expected a thread");
+        };
+        client.wait_until_ready(thread_id).await;
+        threads.push(ConnectionId::Thread(thread_id));
+    }
+    let [working, idle, elsewhere] = threads[..] else {
+        panic!("three threads");
+    };
+    start_command(&mut client, working).await;
+    start_command(&mut client, elsewhere).await;
+
+    let Response::LoginSessionOpened(login) = client
+        .ok(Request::OpenLoginSession {
+            agent_id: AgentId::new("mock"),
+            account: Some(AccountId(1)),
+        })
+        .await
+    else {
+        panic!("expected a login session");
+    };
+    let login = ConnectionId::LoginSession(login);
+    client.subscribe_thread(login).await;
+    client
+        .wait_until(|client| client.thread(login).logged_in() == Some(true))
+        .await;
+    client.ok(Request::Logout(login)).await;
+    assert_ended(&mut client, working, "The account was logged out.").await;
+    client
+        .wait_until(|client| {
+            [working, idle]
+                .iter()
+                .all(|thread| *client.thread(*thread).status() == ConnectionStatus::AuthRequired)
+        })
+        .await;
+    assert!(client.thread(elsewhere).is_working());
 }
 
 /// An account can log in with a key its agent reads from its environment, as with Qoder's API

@@ -159,15 +159,23 @@ impl ArtifactWrites {
             .context("the artifacts writer stopped")
     }
 
+    /// Done once every write and removal queued by now has landed.
+    pub(crate) fn landed(&self) -> impl Future<Output = ()> + Send + use<> {
+        let landed = self.sender.as_ref().and_then(|sender| {
+            let (done, landed) = oneshot::channel();
+            sender.send(WriteMessage::Flush(done)).log_err()?;
+            Some(landed)
+        });
+        async move {
+            if let Some(landed) = landed {
+                landed.await.log_err();
+            }
+        }
+    }
+
     /// Waits until every queued write and removal has landed.
     pub(crate) fn flush(&self) {
-        let Some(sender) = &self.sender else {
-            return;
-        };
-        let (done, landed) = oneshot::channel();
-        if sender.send(WriteMessage::Flush(done)).log_err().is_some() {
-            futures::executor::block_on(landed).log_err();
-        }
+        futures::executor::block_on(self.landed());
     }
 
     /// Stops writing, once what's queued is on the disk: a comment saved while another server

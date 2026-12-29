@@ -170,23 +170,36 @@ impl AgentView {
         crate::subthread_rows::working_thread(&self.client, subthread, cx)
     }
 
-    /// Asks what each subthread changed after each of its turns, for its card.
+    /// Asks what each subthread changed after each of its turns, for its card. An ended one's
+    /// server counted it as it ended ([`projects::Task::changes`]), which holds until the user
+    /// messages it again.
     pub(super) fn load_subthread_changes(&mut self, cx: &mut Context<Self>) {
         let store = self.store.clone();
         let store = store.read(cx);
-        // The agent's own subagents change files in its thread, which counts them.
-        let subthreads: Vec<(ThreadId, Option<SystemTime>)> = store
+        let subthreads: Vec<(ThreadId, Option<SystemTime>, bool)> = store
             .subthreads(self.thread_id)
             .into_iter()
-            .filter(|thread| {
-                thread
-                    .task
-                    .as_ref()
-                    .is_some_and(|task| !task.is_agents_own())
+            .filter_map(|thread| {
+                // The agent's own subagents change files in its thread, which counts them.
+                let task = thread.task.as_ref().filter(|task| !task.is_agents_own())?;
+                let is_counted = task.changes.is_some()
+                    && task.outcome.as_ref().is_some_and(|outcome| {
+                        thread
+                            .completed_at
+                            .is_none_or(|completed_at| completed_at <= outcome.ended_at)
+                    });
+                Some((thread.id, thread.completed_at, is_counted))
             })
-            .map(|thread| (thread.id, thread.completed_at))
             .collect();
-        for (thread_id, completed_at) in subthreads {
+        for (thread_id, completed_at, is_counted) in subthreads {
+            if is_counted {
+                // Counted here while it ran, perhaps before its last changes.
+                self.subthread_changes.remove(&thread_id);
+                self._subthread_change_loads.remove(&thread_id);
+                self.subthread_changes_asked_for
+                    .insert(thread_id, completed_at);
+                continue;
+            }
             if self.subthread_changes_asked_for.get(&thread_id) == Some(&completed_at) {
                 continue;
             }
@@ -194,19 +207,24 @@ impl AgentView {
                 continue;
             };
             // A task delegated to another machine changes files there.
-            let (client, working_thread) = self.working_thread(subthread, cx);
-            let client = client.read(cx);
-            if client.connection().is_none() {
+            let (machine_client, working_thread) = self.working_thread(subthread, cx);
+            let client = machine_client.read(cx);
+            if !client.is_online() {
                 continue;
             }
             self.subthread_changes_asked_for
                 .insert(thread_id, completed_at);
             let request = load_change_stat(client, working_thread);
             let load = cx.spawn(async move |this, cx| {
-                let Some(changes) = request.await else {
-                    return;
-                };
+                let changes = request.await;
                 this.update(cx, |this, cx| {
+                    let Some(changes) = changes else {
+                        // Lost with the connection, they're asked for again once it's back.
+                        if !machine_client.read(cx).is_online() {
+                            this.subthread_changes_asked_for.remove(&thread_id);
+                        }
+                        return;
+                    };
                     if this.subthread_changes.get(&thread_id) != Some(&changes) {
                         this.subthread_changes.insert(thread_id, changes);
                         cx.notify();
@@ -386,8 +404,8 @@ impl AgentView {
     }
 
     /// Breadcrumb for a subthread or subchat: the parent, which a click (or Ctrl-−) goes back to,
-    /// then its own title marked Subthread, Subagent (an agent's own, `design/composer-subthreads`,
-    /// topic 10 A) or Subchat.
+    /// then its own title, which opens its menu, marked Subthread, Subagent (an agent's own,
+    /// `design/composer-subthreads`, topic 10 A) or Subchat.
     pub(super) fn render_lineage_crumbs(
         &self,
         parent: ThreadKey,
@@ -407,22 +425,12 @@ impl AgentView {
             .gap_1()
             .child(self.render_parent_crumb(parent, false, cx))
             .child(render_crumb_slash())
-            // As far from the "/" as the parent's title is, inside its hover padding.
             .child(
-                div()
+                h_flex()
                     .debug_selector(|| "thread-header-child-title".into())
                     .min_w(px(48.))
-                    .px_1()
-                    .child(
-                        div()
-                            .debug_selector(|| "thread-header-child-title-label".into())
-                            .min_w_0()
-                            .child(
-                                Label::new(self.title.clone())
-                                    .size(LabelSize::Small)
-                                    .truncate(),
-                            ),
-                    ),
+                    .when(self.renaming, |title| title.flex_1())
+                    .child(self.render_title(cx)),
             )
             .child(
                 div()

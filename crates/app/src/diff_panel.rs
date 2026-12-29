@@ -1,13 +1,15 @@
 //! A thread's changes next to its conversation, as t3code's diff panel shows them: the latest
 //! turn or all of them, file by file, and files ticked off as viewed collapse. The server
 //! computes the diff from its checkpoints; the panel reloads it whenever a turn ends, or, while
-//! it's hidden, once it shows again.
+//! it's hidden, once it shows again. Until a scope is picked it shows the latest turn, or
+//! where that changed no files, what's different from the base branch (`choose_scope`).
 
 use std::rc::Rc;
 use std::time::SystemTime;
 
 use agentz_protocol::diff::{DiffScope, DiffStatus, ThreadDiff};
 use agentz_protocol::{Request, Response};
+use anyhow::{Context as _, Result, bail};
 use collections::{HashMap, HashSet};
 use gpui::{
     AnyElement, Context, Entity, FocusHandle, Focusable, KeyBinding, ListAlignment, ListState,
@@ -33,7 +35,7 @@ use undo::UndoNotice;
 
 /// t3code's 5 seconds before a working tree or branch diff is asked for again.
 const LIVE_REFRESH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
-const KEY_CONTEXT: &str = "DiffPanel";
+pub(crate) const KEY_CONTEXT: &str = "DiffPanel";
 
 gpui::actions!(
     diff_panel,
@@ -78,6 +80,16 @@ pub struct DiffPanel {
     client: Entity<ServerClient>,
     thread_id: ThreadId,
     scope: DiffScope,
+    /// The scope was picked, in the menu or by Details' Changes row, so it stays.
+    is_scope_picked: bool,
+    /// The scope is still to be chosen: nothing has loaded, or a turn has ended since.
+    is_scope_due: bool,
+    /// The changes against the base are shown because the latest turn changed no files.
+    is_latest_turn_empty: bool,
+    /// No turn has finished, so there's none to pick.
+    has_no_turns: bool,
+    /// What the changes were last compared with, to name them in the scope menu.
+    base_ref: Option<String>,
     diff: Option<Rc<ThreadDiff>>,
     /// The finished turns last heard of, for the scope menu while a scope loads.
     finished_turns: Vec<agentz_protocol::diff::FinishedTurn>,
@@ -111,6 +123,12 @@ pub struct DiffPanel {
     /// The changed files' list, beside the changes in the thread's place.
     file_list_scroll: UniformListScrollHandle,
     _load: Task<()>,
+    /// A revert or its undo is on its way: a load answered meanwhile would show changes it's
+    /// taking away, so loads wait for it.
+    is_reverting: bool,
+    load_after_revert: bool,
+    /// The revert's or its undo's answer, and what it asks or tells the user.
+    _revert: Task<()>,
     /// Asks again every few seconds while a scope shows the folder as it is.
     _live_refresh: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -138,6 +156,7 @@ impl DiffPanel {
                 this.working = working;
                 if completed_at != this.completed_at && !this.is_hidden {
                     this.completed_at = completed_at;
+                    this.is_scope_due = true;
                     this.reload(cx);
                 } else {
                     cx.notify();
@@ -159,6 +178,11 @@ impl DiffPanel {
             client,
             thread_id,
             scope: DiffScope::LatestTurn,
+            is_scope_picked: false,
+            is_scope_due: true,
+            is_latest_turn_empty: false,
+            has_no_turns: false,
+            base_ref: None,
             diff: None,
             finished_turns: Vec::new(),
             error: None,
@@ -176,6 +200,9 @@ impl DiffPanel {
             list_state: ListState::new(0, ListAlignment::Top, px(400.)),
             file_list_scroll: UniformListScrollHandle::new(),
             _load: Task::ready(()),
+            is_reverting: false,
+            load_after_revert: false,
+            _revert: Task::ready(()),
             _live_refresh: None,
             _subscriptions: subscriptions,
         };
@@ -198,40 +225,95 @@ impl DiffPanel {
         }
         self.is_hidden = is_hidden;
         if !is_hidden {
-            self.completed_at = self
+            let completed_at = self
                 .client
                 .read(cx)
                 .projects()
                 .read(cx)
                 .thread(self.thread_id)
                 .and_then(|thread| thread.completed_at);
+            if completed_at != self.completed_at {
+                self.completed_at = completed_at;
+                self.is_scope_due = true;
+            }
             self.reload(cx);
         }
         self.sync_live_refresh(cx);
     }
 
+    /// Loads the changes again, choosing the scope first where that's due.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
-        let client = self.client.clone();
-        let request = client.read(cx).request(Request::ThreadDiff {
+        if self.is_scope_due && !self.is_scope_picked {
+            self.choose_scope(cx);
+        } else {
+            self.load_scope(cx);
+        }
+    }
+
+    /// Whether to ask what changed now: not while a revert runs, which loads again once it's
+    /// done.
+    fn can_load(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.is_reverting {
+            self.load_after_revert = true;
+            // Another scope can have been picked, whose name the header shows meanwhile.
+            cx.notify();
+            return false;
+        }
+        true
+    }
+
+    /// Asks for the scope's changes; `None` while they're still those of the version `known`.
+    fn request_diff_unless(
+        &self,
+        scope: DiffScope,
+        known: Option<u64>,
+        cx: &App,
+    ) -> impl Future<Output = Result<Option<ThreadDiff>>> + use<> {
+        let response = self.client.read(cx).request(Request::ThreadDiff {
             thread_id: self.thread_id,
-            scope: self.scope,
-            known: self.diff.as_ref().and_then(|diff| diff.version),
+            scope,
+            known,
         });
+        async move {
+            match response.await? {
+                Response::ThreadDiff(diff) => Ok(Some(diff)),
+                Response::ThreadDiffUnchanged => Ok(None),
+                response => {
+                    log::error!("expected a diff, got {response:?}");
+                    bail!("The server sent something unexpected.")
+                }
+            }
+        }
+    }
+
+    fn request_diff(
+        &self,
+        scope: DiffScope,
+        cx: &App,
+    ) -> impl Future<Output = Result<ThreadDiff>> + use<> {
+        let diff = self.request_diff_unless(scope, None, cx);
+        async move { diff.await?.context("The server sent something unexpected.") }
+    }
+
+    /// Loads the scope shown, whatever it has.
+    fn load_scope(&mut self, cx: &mut Context<Self>) {
+        if !self.can_load(cx) {
+            return;
+        }
+        let known = self.diff.as_ref().and_then(|diff| diff.version);
+        let request = self.request_diff_unless(self.scope, known, cx);
         self.loading = true;
         // Replacing the task drops a load still on its way, which would be stale.
         self._load = cx.spawn(async move |this, cx| {
-            let response = request.await;
+            let diff = request.await;
             this.update(cx, |this, cx| {
                 this.loaded();
-                match response {
-                    Ok(Response::ThreadDiff(diff)) => {
+                match diff {
+                    Ok(diff) => {
                         this.error = None;
-                        this.set_diff(diff);
-                    }
-                    Ok(Response::ThreadDiffUnchanged) => this.error = None,
-                    Ok(response) => {
-                        log::error!("expected a diff, got {response:?}");
-                        this.error = Some("The server sent something unexpected.".into());
+                        if let Some(diff) = diff {
+                            this.set_diff(diff);
+                        }
                     }
                     Err(error) => this.error = Some(format!("{error:#}").into()),
                 }
@@ -240,6 +322,69 @@ impl DiffPanel {
             .ok();
         });
         cx.notify();
+    }
+
+    /// Shows the latest turn if it changed files, or else what's different from the base
+    /// branch, as t3code does before a turn has finished. What's shown stays until it's known
+    /// which, so an empty turn doesn't show for a moment.
+    fn choose_scope(&mut self, cx: &mut Context<Self>) {
+        if !self.can_load(cx) {
+            return;
+        }
+        let latest_turn = self.request_diff(DiffScope::LatestTurn, cx);
+        self.loading = true;
+        self._load = cx.spawn(async move |this, cx| {
+            let chosen: Result<(DiffScope, ThreadDiff)> = async {
+                let latest_turn = latest_turn.await?;
+                let against_base = this.read_with(cx, |this, cx| {
+                    this.leaves_latest_turn(&latest_turn)
+                        .then(|| this.request_diff(DiffScope::AgainstBase, cx))
+                })?;
+                let Some(against_base) = against_base else {
+                    return Ok((DiffScope::LatestTurn, latest_turn));
+                };
+                let against_base = against_base.await?;
+                // With no base there's nothing more to see there than at the empty turn.
+                if against_base.base_ref.is_none() && latest_turn.status == DiffStatus::Ready {
+                    return Ok((DiffScope::LatestTurn, latest_turn));
+                }
+                Ok((DiffScope::AgainstBase, against_base))
+            }
+            .await;
+            this.update(cx, |this, cx| {
+                this.loaded();
+                match chosen {
+                    Ok((scope, diff)) => {
+                        this.error = None;
+                        this.is_scope_due = false;
+                        if this.scope != scope {
+                            this.scope = scope;
+                            this.diff = None;
+                        }
+                        this.set_diff(diff);
+                        this.is_latest_turn_empty =
+                            scope == DiffScope::AgainstBase && !this.has_no_turns;
+                        this.sync_live_refresh(cx);
+                    }
+                    Err(error) => this.error = Some(format!("{error:#}").into()),
+                }
+                cx.notify();
+            })
+            .ok();
+        });
+        cx.notify();
+    }
+
+    /// Whether the latest turn has nothing to show, and no revert to undo, which only the
+    /// turns' scopes offer.
+    fn leaves_latest_turn(&self, latest_turn: &ThreadDiff) -> bool {
+        match latest_turn.status {
+            DiffStatus::Ready if !latest_turn.files.is_empty() => false,
+            DiffStatus::Ready | DiffStatus::NoTurns => {
+                !latest_turn.undo_revert || self.undo_revert_dropped
+            }
+            DiffStatus::NotRepository => false,
+        }
     }
 
     /// Refresh. What's loading already, a revert's answer included, is as fresh.
@@ -256,8 +401,21 @@ impl DiffPanel {
         self.refreshing = false;
     }
 
+    pub fn scope(&self) -> DiffScope {
+        self.scope
+    }
+
+    /// Shows the scope picked, which stays from then on.
     pub fn set_scope(&mut self, scope: DiffScope, cx: &mut Context<Self>) {
+        // A choice still on its way is dropped, and what was picked loads in its place.
+        let was_due = !self.is_scope_picked && self.is_scope_due;
+        self.is_scope_picked = true;
+        self.is_latest_turn_empty = false;
         if self.scope == scope {
+            if was_due {
+                self.load_scope(cx);
+            }
+            cx.notify();
             return;
         }
         // The turns to pick from stay while the new scope loads.
@@ -270,12 +428,13 @@ impl DiffPanel {
         self.diff = None;
         self.finished_turns = finished_turns;
         self.update_rows(true);
-        self.reload(cx);
+        self.load_scope(cx);
         self.sync_live_refresh(cx);
     }
 
     /// t3code asks again for the working tree and branch changes once they're 5 seconds old;
-    /// here they're asked for every 5 seconds while shown.
+    /// here they're asked for every 5 seconds while shown. That never changes the scope, under
+    /// who reads it.
     fn sync_live_refresh(&mut self, cx: &mut Context<Self>) {
         if self.scope.is_turns() || self.is_hidden {
             self._live_refresh = None;
@@ -289,7 +448,7 @@ impl DiffPanel {
                 cx.background_executor().timer(LIVE_REFRESH_INTERVAL).await;
                 let refreshed = this.update(cx, |this, cx| {
                     if !this.loading {
-                        this.reload(cx);
+                        this.load_scope(cx);
                     }
                 });
                 if refreshed.is_err() {
@@ -316,6 +475,11 @@ impl DiffPanel {
         }
         self.viewed = unchanged;
         self.has_loaded = true;
+        self.has_no_turns =
+            diff.turns == 0 && matches!(diff.status, DiffStatus::Ready | DiffStatus::NoTurns);
+        if self.scope == DiffScope::AgainstBase {
+            self.base_ref = diff.base_ref.clone();
+        }
         if !self.working {
             self.undo_revert_dropped = false;
         }
@@ -359,7 +523,7 @@ impl Focusable for DiffPanel {
 }
 
 impl Render for DiffPanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors();
         let notice = match (&self.diff, &self.error) {
             (_, Some(error)) => Some(error.clone()),
@@ -370,7 +534,8 @@ impl Render for DiffPanel {
                     "This project isn't a git repository, so agentZ can't track its changes."
                         .into(),
                 ),
-                DiffStatus::NoTurns => Some("No finished turns yet.".into()),
+                // The only turn was reverted: before one finishes, no turn is shown.
+                DiffStatus::NoTurns => Some("No changes yet.".into()),
                 DiffStatus::Ready if diff.files.is_empty() => Some(match self.scope {
                     DiffScope::LatestTurn => "The latest turn changed no files.".into(),
                     DiffScope::Turn(turn) => format!("Turn {turn} changed no files.").into(),
@@ -449,10 +614,10 @@ impl Render for DiffPanel {
             .relative()
             .size_full()
             .bg(colors.editor_background)
-            .child(self.render_header(cx))
+            .child(self.render_header(window, cx))
             .children(summary)
             .child(body)
-            .children(self.render_undo_notice(cx))
+            .children(self.render_undo_notice(window, cx))
     }
 }
 

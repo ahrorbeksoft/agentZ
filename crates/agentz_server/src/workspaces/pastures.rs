@@ -4,26 +4,30 @@
 //! make one; and deleting its build output, as cow's `clean` does.
 
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(target_os = "linux")]
+use std::path::PathBuf;
 
 use agentz_protocol::workspace::PastureSupport;
 #[cfg(target_os = "macos")]
 use anyhow::anyhow;
 use anyhow::{Context as _, Result};
-use serde::Deserialize;
 
 use super::losses::forget_paused_operations;
 use super::remove_folder;
 #[cfg(target_os = "linux")]
+use super::setup_commands::last_lines;
+use super::setup_commands::{PostClone, SetupCommands};
+#[cfg(target_os = "linux")]
 use super::short_id;
-use crate::git::git;
+use crate::git::{NO_HOOKS, git};
 
 /// Never cloned into pastures (cow): build output the pasture rebuilds itself, whose clone would
 /// go stale as soon as the project rebuilt. Clean Build Output deletes them (cow's `clean`).
 const BUILD_ARTIFACT_DIRS: &[&str] = &["target", ".build", "DerivedData", ".turbo"];
 /// Runtime files a cloned project would otherwise appear to have open (cow).
 const RUNTIME_FILE_EXTENSIONS: &[&str] = &["pid", "sock", "socket"];
-/// Paths given to one git command at a time, well within the system's argument limit.
+/// Paths given to one command at a time, well within the system's argument limit.
 const PATHS_PER_COMMAND: usize = 200;
 
 pub(super) async fn create_pasture(
@@ -31,10 +35,12 @@ pub(super) async fn create_pasture(
     path: &Path,
     branch: &str,
     base: &str,
+    commands: &SetupCommands,
 ) -> Result<()> {
+    let post_clone = PostClone::read(repo, commands).await?;
     copy_project(repo, path).await?;
-    switch_copy(path, branch, base, false).await?;
-    finish_pasture(repo, path).await
+    switch_copy(path, Switch::New(branch), base).await?;
+    finish_pasture(path, post_clone, commands).await
 }
 
 /// A pasture's copy of the project, before it's put on its branch.
@@ -70,25 +76,33 @@ pub(super) async fn copy_project(repo: &Path, path: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(super) async fn finish_pasture(repo: &Path, path: &Path) -> Result<()> {
+pub(super) async fn finish_pasture(
+    path: &Path,
+    post_clone: PostClone,
+    commands: &SetupCommands,
+) -> Result<()> {
     forget_paused_operations(path).await?;
     remove_runtime_files(path).await?;
-    let config = repo.join(".cow.json");
-    if config.exists() {
-        run_cow_config(path, &config).await?;
-    }
-    Ok(())
+    post_clone.apply(path, commands).await
 }
 
-/// Puts a pasture's copy on a new branch from `base`, or with `reset` on `branch` at `base`
-/// whether the copy has the branch or not. git carries the copy's uncommitted changes over
-/// when they fit the base; the ones to files the base changes are left out, as are untracked
-/// files where the base has files, so the switch goes through.
-pub(super) async fn switch_copy(path: &Path, branch: &str, base: &str, reset: bool) -> Result<()> {
+/// How a pasture's copy goes to its base.
+#[derive(Clone, Copy)]
+pub(super) enum Switch<'a> {
+    /// On a new branch.
+    New(&'a str),
+    /// On the branch, whether the copy has it or not.
+    Reset(&'a str),
+    /// On no branch.
+    Detach,
+}
+
+/// Puts a pasture's copy at `base`. git carries the copy's uncommitted changes over when they
+/// fit the base; the ones to files the base changes are left out, as are untracked files where
+/// the base has files, so the switch goes through.
+pub(super) async fn switch_copy(path: &Path, to: Switch<'_>, base: &str) -> Result<()> {
     let base = &super::qualify_branch(path, base).await;
-    let create = if reset { "-B" } else { "-b" };
-    let switch = ["checkout", "-q", "--no-track", create, branch, base];
-    let Err(error) = git(path, &switch, &[]).await else {
+    let Err(error) = try_switch(path, to, base).await else {
         return Ok(());
     };
     let differing = git(
@@ -108,7 +122,9 @@ pub(super) async fn switch_copy(path: &Path, branch: &str, base: &str, reset: bo
         .filter(|file| !file.is_empty())
         .partition(|file| in_head.contains(*file));
     for files in restored.chunks(PATHS_PER_COMMAND) {
-        let mut args = vec!["checkout", "-q", "HEAD", "--"];
+        // The user's `post-checkout` hook runs with the switch, not for this step to it.
+        let mut args = Vec::from(NO_HOOKS);
+        args.extend(["checkout", "-q", "HEAD", "--"]);
         args.extend(files);
         git(path, &args, &[]).await?;
     }
@@ -125,8 +141,53 @@ pub(super) async fn switch_copy(path: &Path, branch: &str, base: &str, reset: bo
             }
         }
     }
-    git(path, &switch, &[]).await?;
+    try_switch(path, to, base).await
+}
+
+/// git runs the user's `post-checkout` hook once it has switched, and fails if that does.
+async fn try_switch(path: &Path, to: Switch<'_>, base: &str) -> Result<()> {
+    let mut args = vec!["checkout", "-q"];
+    match to {
+        Switch::New(branch) => args.extend(["--no-track", "-b", branch]),
+        Switch::Reset(branch) => args.extend(["--no-track", "-B", branch]),
+        Switch::Detach => args.push("--detach"),
+    }
+    args.push(base);
+    let Err(error) = git(path, &args, &[]).await else {
+        return Ok(());
+    };
+    if !has_switched(path, to, base).await {
+        return Err(error);
+    }
+    log::warn!(
+        "{} was switched, but not all went well: {error:#}",
+        path.display()
+    );
     Ok(())
+}
+
+async fn has_switched(path: &Path, to: Switch<'_>, base: &str) -> bool {
+    let is_on_it = match to {
+        Switch::New(branch) | Switch::Reset(branch) => super::current_branch(path)
+            .await
+            .is_ok_and(|current| current.as_deref() == Some(branch)),
+        Switch::Detach => super::current_branch(path)
+            .await
+            .is_ok_and(|current| current.is_none()),
+    };
+    if !is_on_it {
+        return false;
+    }
+    let commits = git(
+        path,
+        &["rev-parse", "HEAD", &format!("{base}^{{commit}}")],
+        &[],
+    )
+    .await;
+    commits.is_ok_and(|commits| {
+        let mut commits = commits.lines();
+        commits.next() == commits.next()
+    })
 }
 
 /// Whether a folder at a pasture's top is build output: a real folder, not a link to one.
@@ -191,33 +252,53 @@ mod windows_copy;
 #[cfg(windows)]
 use windows_copy::clone_folder;
 
-/// A reflink copy on btrfs or xfs, or else a full copy (cow on Linux).
+/// A copy of everything at the top but the build output, its blocks shared where the file
+/// system can (btrfs, xfs) and copied where it can't (cow on Linux).
+#[cfg(target_os = "linux")]
+fn clone_folder(source: &Path, destination: &Path) -> Result<()> {
+    std::fs::create_dir(destination)
+        .with_context(|| format!("creating {}", destination.display()))?;
+    let mut entries = Vec::new();
+    for entry in
+        std::fs::read_dir(source).with_context(|| format!("reading {}", source.display()))?
+    {
+        let entry = entry?;
+        if !is_build_output(&entry.file_name(), entry.file_type()?) {
+            entries.push(entry.path());
+        }
+    }
+    let mut options: &[&str] = &["--reflink=auto", "-RP"];
+    for entries in entries.chunks(PATHS_PER_COMMAND) {
+        let copied = copy_into(destination, options, entries);
+        // A `cp` that doesn't know the option, as a minimal system's, copies nothing.
+        if copied.is_err() && std::fs::read_dir(destination)?.next().is_none() {
+            options = &["-RP"];
+            copy_into(destination, options, entries)?;
+        } else {
+            copied?;
+        }
+    }
+    let permissions = std::fs::metadata(source)?.permissions();
+    std::fs::set_permissions(destination, permissions)?;
+    Ok(())
+}
+
 #[cfg(target_os = "linux")]
 #[allow(clippy::disallowed_methods, reason = "runs on a blocking thread")]
-fn clone_folder(source: &Path, destination: &Path) -> Result<()> {
-    use std::process::Command;
-
-    let status = Command::new("cp")
-        .arg("--reflink=always")
-        .arg("-R")
-        .arg(source)
+fn copy_into(destination: &Path, options: &[&str], entries: &[PathBuf]) -> Result<()> {
+    let output = std::process::Command::new("cp")
+        .args(options)
+        .arg("--")
+        .args(entries)
         .arg(destination)
-        .stderr(std::process::Stdio::null())
-        .status();
-    if status.is_ok_and(|status| status.success()) {
-        return Ok(());
-    }
-    log::warn!("{} has no reflinks; copying it in full", source.display());
-    if destination.exists() {
-        std::fs::remove_dir_all(destination)?;
-    }
-    let status = Command::new("cp")
-        .arg("-R")
-        .arg(source)
-        .arg(destination)
-        .status()
+        .stdin(std::process::Stdio::null())
+        .output()
         .context("running cp")?;
-    anyhow::ensure!(status.success(), "copying {} failed", source.display());
+    anyhow::ensure!(
+        output.status.success(),
+        "copying the project failed: {}",
+        last_lines(&String::from_utf8_lossy(&output.stderr))
+    );
     Ok(())
 }
 
@@ -259,100 +340,6 @@ async fn remove_runtime_files(path: &Path) -> Result<()> {
         }
     }
     Ok(())
-}
-
-/// A repository's `.cow.json` `post_clone`: `remove` patterns, then `run` commands.
-async fn run_cow_config(path: &Path, config: &Path) -> Result<()> {
-    #[derive(Deserialize)]
-    struct CowConfig {
-        post_clone: Option<PostClone>,
-    }
-    #[derive(Deserialize)]
-    struct PostClone {
-        #[serde(default)]
-        remove: Vec<String>,
-        #[serde(default)]
-        run: Vec<String>,
-    }
-    let text = tokio::fs::read_to_string(config)
-        .await
-        .with_context(|| format!("reading {}", config.display()))?;
-    let config: CowConfig = serde_json::from_str(&text).context("reading .cow.json")?;
-    let Some(post_clone) = config.post_clone else {
-        return Ok(());
-    };
-    for pattern in &post_clone.remove {
-        for matched in expand_pattern(path, pattern)? {
-            if tokio::fs::symlink_metadata(&matched).await?.is_dir() {
-                remove_folder(&matched).await?;
-            } else {
-                tokio::fs::remove_file(&matched)
-                    .await
-                    .with_context(|| format!("removing {}", matched.display()))?;
-            }
-        }
-    }
-    for command in &post_clone.run {
-        let status = tokio::process::Command::new("sh")
-            .arg("-c")
-            .arg(command)
-            .current_dir(path)
-            .stdin(std::process::Stdio::null())
-            .status()
-            .await
-            .with_context(|| format!("running `{command}`"))?;
-        anyhow::ensure!(status.success(), "`{command}` failed after cloning");
-    }
-    Ok(())
-}
-
-/// The paths under `root` matching a glob such as `apps/*/dist`, one component at a time so
-/// only matching folders are read.
-pub(super) fn expand_pattern(root: &Path, pattern: &str) -> Result<Vec<PathBuf>> {
-    let mut matches = vec![root.to_path_buf()];
-    let components: Vec<&str> = pattern
-        .split('/')
-        .filter(|component| !component.is_empty())
-        .collect();
-    for (index, &component) in components.iter().enumerate() {
-        anyhow::ensure!(
-            component != ".." && component != "**",
-            "unsupported .cow.json pattern `{pattern}`"
-        );
-        let has_wildcard = component.contains(['*', '?', '[', '{']);
-        let matcher = globset::Glob::new(component)
-            .with_context(|| format!("reading the pattern `{pattern}`"))?
-            .compile_matcher();
-        let mut next = Vec::new();
-        for folder in matches {
-            if !has_wildcard {
-                let candidate = folder.join(component);
-                if candidate.symlink_metadata().is_ok() {
-                    next.push(candidate);
-                }
-                continue;
-            }
-            let Ok(entries) = std::fs::read_dir(&folder) else {
-                continue;
-            };
-            for entry in entries.flatten() {
-                if matcher.is_match(entry.file_name()) {
-                    next.push(entry.path());
-                }
-            }
-        }
-        matches = next;
-        // A link to a folder isn't gone through: it can point out of the clone, at the
-        // project's own files among others. The last component's links are removed as links.
-        if index + 1 < components.len() {
-            matches.retain(|path| {
-                path.symlink_metadata()
-                    .is_ok_and(|metadata| metadata.is_dir())
-            });
-        }
-    }
-    matches.retain(|path| path != root);
-    Ok(matches)
 }
 
 /// A clone is only copy-on-write within one volume, so the data directory must share the

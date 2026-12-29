@@ -447,7 +447,7 @@ impl Server {
                 .ok();
             return;
         };
-        let relay_id = self.relays.start_artifact_relay(answer);
+        let relay_id = self.relays.start_artifact_relay(client, answer);
         self.send(
             client,
             ServerMessage::Event(Event::RelayArtifact {
@@ -492,5 +492,18 @@ impl Server {
             self.broadcast(Event::DesignSettings(settings));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+impl Server {
+    /// Publishes an artifact that isn't written until the closure is called (tests).
+    pub(crate) fn publish_unwritten(
+        &mut self,
+        publish: crate::artifacts::Publish,
+    ) -> anyhow::Result<(ArtifactId, impl FnOnce() + Send + use<>)> {
+        let write_what_is_queued = self.artifacts.hold_writes();
+        let id = self.artifacts.publish(publish)?.id;
+        Ok((id, write_what_is_queued))
     }
 }

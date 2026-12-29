@@ -1,13 +1,19 @@
 //! Agents' calls and artifacts relayed from one machine's server to another.
 
 use agentz_protocol::artifacts::{ArtifactId, ArtifactRequest};
-use agentz_protocol::{RelayToolCall, Request, Response, ToolCaller, ToolResult};
+use agentz_protocol::{RELAYED_COMMAND, RelayToolCall, Request, Response, ToolCaller, ToolResult};
 use futures::FutureExt as _;
 use gpui::{App, Context, Entity};
 
 use crate::server_client::ServerClient;
 
 use super::{MachineId, Machines};
+
+/// A command an agent on one machine runs on another.
+pub(super) struct RelayedCommand {
+    source: Entity<ServerClient>,
+    target: Entity<ServerClient>,
+}
 
 impl Machines {
     /// Runs an agent's call on the machine it names, and answers the agent's server.
@@ -20,6 +26,11 @@ impl Machines {
         let target = self
             .machine_named(&call.machine, cx)
             .and_then(|machine| self.client(machine, cx));
+        let command = call
+            .arguments
+            .get(RELAYED_COMMAND)
+            .and_then(|command| command.as_str())
+            .map(str::to_string);
         let response = match target {
             // A chat's calls only read, which the target's server holds them to.
             Some(target) if call.from_chat => target.read(cx).request(Request::CallTool {
@@ -33,6 +44,15 @@ impl Machines {
                     .read(cx)
                     .may_relay_to(&call.machine, call.path.as_deref()) =>
             {
+                if let Some(command) = &command {
+                    self.relayed_commands.insert(
+                        command.clone(),
+                        RelayedCommand {
+                            source: source.clone(),
+                            target: target.clone(),
+                        },
+                    );
+                }
                 target.read(cx).request(Request::CallTool {
                     caller: ToolCaller::Relayed(call.path),
                     name: call.name,
@@ -46,12 +66,16 @@ impl Machines {
             .boxed(),
         };
         let relay_id = call.relay_id;
-        cx.spawn(async move |_, cx| {
+        cx.spawn(async move |this, cx| {
             let result = match response.await {
                 Ok(Response::ToolResult(result)) => result,
                 Ok(response) => relay_failure(format!("unexpected response: {response:?}")),
                 Err(error) => relay_failure(format!("{error:#}")),
             };
+            if let Some(command) = command {
+                this.update(cx, |this, _| this.relayed_commands.remove(&command))
+                    .ok();
+            }
             cx.update(|cx| {
                 source
                     .read(cx)
@@ -82,6 +106,46 @@ impl Machines {
             deleted,
         };
         pages.send(request, cx);
+    }
+
+    /// A machine whose connection dropped can't say that its calls are gone, so the commands
+    /// they run on other machines are stopped here: no answer reaches them any more.
+    pub(super) fn stop_commands_of_disconnected(
+        &mut self,
+        source: &Entity<ServerClient>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.relayed_commands.is_empty() || source.read(cx).is_online() {
+            return;
+        }
+        self.relayed_commands.retain(|command, relayed| {
+            if relayed.source != *source {
+                return true;
+            }
+            let command = command.clone();
+            relayed
+                .target
+                .read(cx)
+                .send(Request::StopRelayedCommand { command }, cx);
+            false
+        });
+    }
+
+    /// Tells the machine a relayed command runs on that the call for it is gone.
+    pub(super) fn stop_relayed_command(
+        &mut self,
+        machine: &str,
+        command: String,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(target) = self
+            .machine_named(machine, cx)
+            .and_then(|machine| self.client(machine, cx))
+        {
+            target
+                .read(cx)
+                .send(Request::StopRelayedCommand { command }, cx);
+        }
     }
 
     /// A pages server on one machine needs another's artifact answered: it asks here, and the

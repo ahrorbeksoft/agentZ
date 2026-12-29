@@ -3,8 +3,9 @@
 //! rule, innocuous environment entries, the app's setting write, an added account's id, a
 //! bad copy source and the safe MCP projection.
 
+use agentz_protocol::accounts::AgentAccount;
 use agentz_protocol::mcp_servers::{McpServer, McpTransport};
-use agentz_protocol::setup::{AppCall, SharedCall, ToolOrigin};
+use agentz_protocol::setup::{AppCall, SharedCall};
 
 use super::app_calls::{app_result, next_app_call, peers, the_app};
 use super::*;
@@ -51,6 +52,61 @@ async fn a_project_renames_by_its_number() {
     }
 }
 
+/// An account used for a year has thousands of sessions, which filled the agent's context:
+/// they come a page at a time, the newest first, and by title.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agents_sessions_list_a_page_at_a_time() {
+    let Some(mut command) = mock_agent() else {
+        return;
+    };
+    let data_dir = tempfile::tempdir().expect("temp dir");
+    let sessions: Vec<Value> = (1..=9)
+        .map(|day| {
+            json!({"sessionId": format!("s{day}"), "cwd": "/tmp", "title": format!("Day {day}"),
+                   "updatedAt": format!("2026-05-0{day}T10:00:00Z")})
+        })
+        .collect();
+    let sessions_file = data_dir.path().join("sessions.json");
+    std::fs::write(&sessions_file, json!(sessions).to_string()).expect("writing sessions");
+    command.env.insert(
+        "MOCK_SESSIONS_FILE".into(),
+        sessions_file.to_string_lossy().into_owned(),
+    );
+    let server = catalog_server_with(data_dir, command).expect("the server starts");
+    let mut client = server.connect().await;
+    let thread_id = client.create_thread(&server).await;
+    let caller = tool_token(&server, thread_id).await;
+    let list = async |client: &mut TestClient, more: Value| {
+        let mut arguments = json!({"agentId": "mock", "account": 1});
+        for (key, value) in more.as_object().expect("arguments") {
+            arguments[key] = value.clone();
+        }
+        let listed = client
+            .call_tool(caller.clone(), "agentz_agent_sessions_list", arguments)
+            .await;
+        assert!(!listed.is_error, "{}", listed.value);
+        let ids: Vec<String> = listed.value["sessions"]
+            .as_array()
+            .expect("sessions")
+            .iter()
+            .filter_map(|session| session["sessionId"].as_str().map(str::to_string))
+            .collect();
+        (ids, listed.value["nextCursor"].clone())
+    };
+    assert_eq!(
+        list(&mut client, json!({"limit": 2})).await,
+        (vec!["s9".to_string(), "s8".to_string()], json!(2))
+    );
+    assert_eq!(
+        list(&mut client, json!({"limit": 2, "cursor": 8})).await,
+        (vec!["s1".to_string()], Value::Null)
+    );
+    assert_eq!(
+        list(&mut client, json!({"titleContains": "day 4"})).await,
+        (vec!["s4".to_string()], Value::Null)
+    );
+}
+
 /// `agentz_custom_agent_save`'s `command` is a plain string; the saved agent lists.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_custom_agent_saves_a_string_command() {
@@ -80,16 +136,131 @@ async fn a_custom_agent_saves_a_string_command() {
     let agent_id = saved.value["agentId"].as_str().expect("the agent's id");
     assert_eq!(saved.value["setting"], json!("Settings › Agents"));
 
+    // Changed later, it keeps the arguments and variables the call doesn't name.
+    for change in [
+        json!({"env": {"FIRST": "1", "SECOND": "2"}}),
+        json!({"env": {"SECOND": "3", "THIRD": "3"}}),
+        json!({"name": "Renamed Agent"}),
+    ] {
+        let mut arguments = json!({
+            "agentId": agent_id,
+            "name": "Helper Agent",
+            "command": mock.path.to_string_lossy(),
+        });
+        for (key, value) in change.as_object().expect("an object") {
+            arguments[key] = value.clone();
+        }
+        let saved = client
+            .call_tool(caller.clone(), "agentz_custom_agent_save", arguments)
+            .await;
+        assert!(!saved.is_error, "{}", saved.value);
+    }
     let listed = client
         .call_tool(caller, "agentz_agent_list", json!({}))
         .await;
     let agents = listed.value["agents"].as_array().expect("agents");
+    let agent = agents
+        .iter()
+        .find(|agent| agent["agentId"] == json!(agent_id))
+        .expect("the custom agent");
+    assert_eq!(agent["custom"], json!(true));
+    assert_eq!(agent["name"], json!("Renamed Agent"));
+    assert_eq!(agent["args"], json!(mock.args));
+    assert_eq!(agent["env"], json!(["FIRST", "SECOND", "THIRD"]));
+}
+
+/// A change keeps the variables `custom.json` gives the agent's command, and a session gets
+/// them and the ones it adds.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_custom_agents_variables_reach_its_sessions() {
+    let Some(mut command) = mock_agent() else {
+        return;
+    };
+    command
+        .env
+        .insert("http_proxy".into(), "http://127.0.0.1:9".into());
+    let data_dir = tempfile::tempdir().expect("temp dir");
+    let control = crate::AgentControl {
+        executable: PathBuf::from("/bin/false"),
+        socket: data_dir.path().join("server.sock"),
+    };
+    let path = command.path.to_string_lossy().into_owned();
+    let Some(server) = TestServer::start_with_control(
+        data_dir,
+        tempfile::tempdir().expect("temp dir"),
+        command,
+        mock_accounts(),
+        Some(control),
+    ) else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let thread_id = client.create_thread(&server).await;
+    let caller = tool_token(&server, thread_id).await;
+    let saved = client
+        .call_tool(
+            caller,
+            "agentz_custom_agent_save",
+            json!({"agentId": "mock", "name": "Mock", "command": path,
+                   "env": {"HTTP_PROXY": "http://127.0.0.1:8"}}),
+        )
+        .await;
+    assert!(!saved.is_error, "{}", saved.value);
+
+    let thread_id = client.create_thread(&server).await;
+    let connection = ConnectionId::Thread(thread_id);
+    client.subscribe_thread(connection).await;
+    client.prompt_and_wait(thread_id, "proxy").await;
+    let answer = agent_text(client.thread(connection));
     assert!(
-        agents
-            .iter()
-            .any(|agent| agent["agentId"] == json!(agent_id) && agent["custom"] == json!(true)),
-        "{agents:?}"
+        answer.contains("http://127.0.0.1:8") && answer.contains("http://127.0.0.1:9"),
+        "{answer}"
     );
+}
+
+/// Calls the server takes up together each add to what the one before left.
+#[tokio::test(flavor = "multi_thread")]
+async fn environment_changes_made_together_all_stay() {
+    let Some(server) = catalog_server() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    client.ok(Request::SubscribeSession).await;
+    let thread_id = client.create_thread(&server).await;
+    let caller = tool_token(&server, thread_id).await;
+    let names = ["FIRST", "SECOND", "THIRD"];
+    // The server is busy while they arrive, so it finds all of them waiting.
+    let (_, calls) = tokio::join!(
+        server
+            .handle
+            .on_server(|_| std::thread::sleep(Duration::from_millis(500))),
+        async {
+            let mut calls = Vec::new();
+            for name in names {
+                let arguments = json!({"agentId": "mock", "account": 1, "add": {name: "1"}});
+                calls.push(
+                    call_started(&mut client, caller.clone(), "agentz_account_env", arguments)
+                        .await,
+                );
+            }
+            calls
+        }
+    );
+    for id in calls {
+        let result = call_answered(&mut client, id).await;
+        assert!(!result.is_error, "{}", result.value);
+    }
+    client
+        .wait_until(|client| {
+            let accounts = client.accounts("mock");
+            let own = accounts
+                .account(AccountId(1))
+                .map(|account| account.settings.clone())
+                .unwrap_or_default();
+            let env = accounts.with_shared(Some(AccountId(1)), own).env;
+            names.iter().all(|name| env.contains_key(*name))
+        })
+        .await;
 }
 
 /// The server-kept settings read from the server itself, and `cleanup_rules` without a
@@ -163,6 +334,219 @@ async fn environment_entries_take_innocuous_names_only() {
         .await;
     assert!(refused.is_error);
     assert_eq!(refused.value["code"], json!("capability_denied"));
+}
+
+/// A variable added through an account that uses Shared's Environment joins the ones there,
+/// for every account that uses it, and one with its own keeps to its own.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_environment_entry_joins_the_ones_there() {
+    let Some(server) = catalog_server() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    client.ok(Request::SubscribeSession).await;
+    let thread_id = client.create_thread(&server).await;
+    let caller = tool_token(&server, thread_id).await;
+    let call = async |client: &mut TestClient, name: &str, arguments: Value| {
+        let result = client.call_tool(caller.clone(), name, arguments).await;
+        assert!(!result.is_error, "{name}: {}", result.value);
+    };
+    call(
+        &mut client,
+        "agentz_account_add",
+        json!({"agentId": "mock"}),
+    )
+    .await;
+    for arguments in [
+        json!({"agentId": "mock", "scope": "shared", "add": {"FIRST": "1"}}),
+        json!({"agentId": "mock", "account": 1, "add": {"SECOND": "2"}}),
+        json!({"agentId": "mock", "account": 1, "add": {"THIRD": "3"}}),
+    ] {
+        call(&mut client, "agentz_account_env", arguments).await;
+    }
+    let runs_with = |client: &TestClient, account: u64| {
+        let accounts = client.accounts("mock");
+        let id = Some(AccountId(account));
+        let own = accounts
+            .account(AccountId(account))
+            .map(|account| account.settings.clone())
+            .unwrap_or_default();
+        let env = accounts.with_shared(id, own).env;
+        env.into_keys().collect::<Vec<_>>()
+    };
+    client
+        .wait_until(|client| runs_with(client, 2) == ["FIRST", "SECOND", "THIRD"])
+        .await;
+    assert_eq!(runs_with(&client, 1), ["FIRST", "SECOND", "THIRD"]);
+
+    call(
+        &mut client,
+        "agentz_account_use_shared",
+        json!({"agentId": "mock", "account": 2, "section": "environment", "on": false}),
+    )
+    .await;
+    call(
+        &mut client,
+        "agentz_account_env",
+        json!({"agentId": "mock", "account": 2, "add": {"OWN": "4"}, "remove": ["FIRST"]}),
+    )
+    .await;
+    client
+        .wait_until(|client| runs_with(client, 2) == ["OWN", "SECOND", "THIRD"])
+        .await;
+    assert_eq!(runs_with(&client, 1), ["FIRST", "SECOND", "THIRD"]);
+}
+
+/// A switch among a thread's options takes on or off, and a list one of its choices, which a
+/// refusal names.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_threads_options_take_a_value_of_their_kind() {
+    let Some(server) = catalog_server() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let thread_id = client.create_thread(&server).await;
+    let caller = tool_token(&server, thread_id).await;
+    let connection = ConnectionId::Thread(thread_id);
+    client.subscribe_thread(connection).await;
+    client.wait_until_ready(thread_id).await;
+    let set = async |client: &mut TestClient, config_id: &str, value: Value| {
+        client
+            .call_tool(
+                caller.clone(),
+                "agentz_thread_config",
+                json!({"threadId": thread_id.0, "configId": config_id, "value": value}),
+            )
+            .await
+    };
+    let result = set(&mut client, "fast", json!(true)).await;
+    assert!(!result.is_error, "{}", result.value);
+    client
+        .wait_until(|client| {
+            client
+                .thread(connection)
+                .state
+                .config_options
+                .iter()
+                .any(|option| {
+                    matches!(&option.kind, acp::SessionConfigKind::Boolean(fast)
+                        if fast.current_value)
+                })
+        })
+        .await;
+    for (config_id, value, takes) in [
+        ("fast", json!("quick"), "true or false"),
+        ("effort", json!("huge"), "low, medium, high"),
+        ("effort", json!(3), "low, medium, high"),
+    ] {
+        let refused = set(&mut client, config_id, value).await;
+        assert!(refused.is_error, "{}", refused.value);
+        let message = refused.value["message"].as_str().unwrap_or_default();
+        assert!(message.contains(takes), "{message}");
+    }
+}
+
+/// What a description says `null` does works, and only a color is kept as one.
+#[tokio::test(flavor = "multi_thread")]
+async fn null_resets_what_a_tool_says_it_does() {
+    let Some(server) = catalog_server() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let thread_id = client.create_thread(&server).await;
+    let Response::Session(session) = client.ok(Request::SubscribeSession).await else {
+        panic!("expected a session snapshot");
+    };
+    let project_id = session
+        .projects
+        .projects
+        .first()
+        .map(|project| project.id)
+        .expect("the thread's project");
+    let caller = tool_token(&server, thread_id).await;
+    for (name, arguments) in [
+        (
+            "agentz_account_color",
+            json!({"agentId": "mock", "account": 1, "color": null}),
+        ),
+        (
+            "agentz_account_models",
+            json!({"agentId": "mock", "account": 1, "models": null}),
+        ),
+        (
+            "agentz_model_price",
+            json!({"model": "sonnet", "price": null}),
+        ),
+        ("agentz_machine_icon", json!({"icon": null})),
+        (
+            "agentz_project_icon",
+            json!({"project": project_id.0, "icon": null}),
+        ),
+    ] {
+        let result = client.call_tool(caller.clone(), name, arguments).await;
+        assert!(!result.is_error, "{name}: {}", result.value);
+    }
+    assert_eq!(
+        client
+            .tool_failure(
+                caller,
+                "agentz_account_color",
+                json!({"agentId": "mock", "account": 1, "color": "none"}),
+            )
+            .await,
+        "invalid_request"
+    );
+}
+
+/// Shared holds two of the server's settings; asking to set another for it changes nothing
+/// here either.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_machines_own_setting_isnt_set_for_shared() {
+    let Some(server) = catalog_server() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let thread_id = client.create_thread(&server).await;
+    let caller = tool_token(&server, thread_id).await;
+    let refused = client
+        .call_tool(
+            caller.clone(),
+            "agentz_settings_set",
+            json!({"key": "subthread_limit", "value": 3, "scope": "shared"}),
+        )
+        .await;
+    assert!(refused.is_error, "{}", refused.value);
+    let message = refused.value["message"].as_str().unwrap_or_default();
+    assert!(message.contains("each machine's own"), "{message}");
+    let read = client
+        .call_tool(
+            caller,
+            "agentz_settings_get",
+            json!({"key": "subthread_limit"}),
+        )
+        .await;
+    assert_ne!(read.value["value"], json!(3));
+}
+
+/// An agent's read measures the storage by itself, with no page showing it.
+#[tokio::test(flavor = "multi_thread")]
+async fn storage_is_measured_for_an_agent_that_asks() {
+    let Some(server) = catalog_server() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let thread_id = client.create_thread(&server).await;
+    let log = server.data_dir.path().join("logs/server.log");
+    std::fs::create_dir_all(log.parent().expect("the log's folder")).expect("a folder");
+    std::fs::write(&log, "a line\n").expect("a log");
+    let status = client
+        .tool(thread_id, "agentz_storage_status", json!({}))
+        .await;
+    assert_eq!(status["measured"], json!(true), "{status}");
+    assert_eq!(status["measuring"], json!(false), "{status}");
+    assert_eq!(status["serverLog"], json!(7), "{status}");
+    assert_eq!(status["checkouts"]["count"], json!(0), "{status}");
+    assert_eq!(status["cleanupRules"]["archived"], json!("never"));
 }
 
 /// An app setting write goes to the app as the key and value, and the change logs where
@@ -381,12 +765,6 @@ async fn remote_reads_need_no_token_and_relays_stop_at_app_work() {
     // An app-bound action relayed onward is refused where it lands.
     let error = app
         .request(Request::RunApprovedTool {
-            from: ToolOrigin {
-                machine: "devbox".into(),
-                thread_id: None,
-                title: String::new(),
-                agent: "mock".into(),
-            },
             name: "agentz_settings_set".into(),
             arguments: json!({"key": "text_size", "value": 20}),
         })
@@ -494,4 +872,67 @@ async fn an_mcp_servers_environment_is_edited_by_name() {
         "{:?}",
         session.mcp_servers
     );
+}
+
+/// Without an account, a tool changes every account of the agent, or what they share: never
+/// the agent's own settings of before, which nothing runs on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tool_without_an_account_reaches_the_agents_accounts() {
+    let Some(server) = catalog_server() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    client.ok(Request::SubscribeSession).await;
+    let thread_id = client.create_thread(&server).await;
+    let caller = tool_token(&server, thread_id).await;
+    let mock = AgentId::new("mock");
+    client.ok(Request::AddAccount(mock)).await;
+    let created = client
+        .call_tool(
+            caller.clone(),
+            "agentz_skill_create",
+            json!({"name": "review", "description": "Review a diff", "body": "Read it"}),
+        )
+        .await;
+    assert!(!created.is_error, "{}", created.value);
+
+    let kept_off = client
+        .call_tool(
+            caller.clone(),
+            "agentz_skill_keep_off",
+            json!({"name": "review", "agentId": "mock", "keptOff": true}),
+        )
+        .await;
+    assert!(!kept_off.is_error, "{}", kept_off.value);
+    let on = |id| AgentAccount {
+        agent_id: AgentId::new("mock"),
+        account: Some(AccountId(id)),
+    };
+    client
+        .wait_until(|client| {
+            let skills = client.events.iter().rev().find_map(|event| match event {
+                Event::Skills(skills) => Some(skills),
+                _ => None,
+            });
+            skills.is_some_and(|skills| skills[0].kept_off == [on(1), on(2)])
+        })
+        .await;
+
+    for add in [json!({"FIRST": "1"}), json!({"SECOND": "2"})] {
+        // One names an account that uses what they share, the other none.
+        let mut arguments = json!({"agentId": "mock", "add": add});
+        if arguments["add"].get("SECOND").is_some() {
+            arguments["account"] = json!(2);
+        }
+        let set = client
+            .call_tool(caller.clone(), "agentz_account_env", arguments)
+            .await;
+        assert!(!set.is_error, "{}", set.value);
+    }
+    client
+        .wait_until(|client| {
+            let shared = client.accounts("mock").shared.expect("what they share");
+            shared.env.keys().eq(["FIRST", "SECOND"])
+        })
+        .await;
 }

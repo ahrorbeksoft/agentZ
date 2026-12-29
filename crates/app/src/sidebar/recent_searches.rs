@@ -110,7 +110,7 @@ impl Sidebar {
                     .debug_selector(move || format!("recent-search-{index}"))
                     .h(px(30.))
                     .mx_0p5()
-                    .px_2p5()
+                    .px_2()
                     .gap_2()
                     .rounded_md()
                     .cursor_pointer()

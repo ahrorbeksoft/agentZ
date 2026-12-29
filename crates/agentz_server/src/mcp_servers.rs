@@ -10,20 +10,21 @@ use agentz_protocol::accounts::AgentAccount;
 use agentz_protocol::mcp_servers::{AGENTZ_SERVER_NAME, McpServer, McpTransport};
 use agentz_protocol::mcp_sign_in::McpSignInState;
 use anyhow::{Result, anyhow};
+use projects::{LoadedState, load_state};
 
-use crate::agent_settings::{read_json, write_json};
+use crate::agent_settings::write_json;
 
 fn path(data_dir: &Path) -> PathBuf {
     data_dir.join("mcp-servers.json")
 }
 
 /// The servers, with agentZ's own first, on until its switch turns it off.
-pub fn load(data_dir: &Path) -> Result<Vec<McpServer>> {
-    let mut servers: Vec<McpServer> = read_json(&path(data_dir))?.unwrap_or_default();
-    if !servers.iter().any(McpServer::is_agentz) {
-        servers.insert(0, McpServer::agentz());
+pub fn load(data_dir: &Path) -> LoadedState<Vec<McpServer>> {
+    let mut servers: LoadedState<Vec<McpServer>> = load_state(&path(data_dir));
+    if !servers.state.iter().any(McpServer::is_agentz) {
+        servers.state.insert(0, McpServer::agentz());
     }
-    Ok(servers)
+    servers
 }
 
 fn save(data_dir: &Path, servers: &[McpServer]) -> Result<()> {
@@ -70,11 +71,15 @@ pub fn save_server(
         .filter(|(other, _)| Some(*other) != index)
         .map(|(_, other)| other.name.as_str());
     server.validate(others).map_err(|error| anyhow!(error))?;
+    // Kept only once it's written: one that couldn't be isn't given to sessions either.
+    let mut changed = servers.clone();
     match index {
-        Some(index) => servers[index] = server,
-        None => servers.push(server),
+        Some(index) => changed[index] = server,
+        None => changed.push(server),
     }
-    save(data_dir, servers)
+    save(data_dir, &changed)?;
+    *servers = changed;
+    Ok(())
 }
 
 pub fn delete_server(data_dir: &Path, servers: &mut Vec<McpServer>, name: &str) -> Result<()> {
@@ -344,7 +349,7 @@ mod tests {
     #[test]
     fn saves_renames_and_deletes_servers() -> Result<()> {
         let data_dir = tempfile::tempdir()?;
-        let mut servers = load(data_dir.path())?;
+        let mut servers = load(data_dir.path()).state;
         assert_eq!(servers, [McpServer::agentz()]);
         let local = |command: &str| McpTransport::Local {
             command: command.into(),
@@ -391,7 +396,7 @@ mod tests {
         change(data_dir.path(), &mut servers, "linear", |server| {
             server.enabled = false
         })?;
-        assert_eq!(load(data_dir.path())?, servers);
+        assert_eq!(load(data_dir.path()).state, servers);
         assert_eq!(
             servers
                 .iter()
@@ -420,7 +425,7 @@ mod tests {
         change(data_dir.path(), &mut servers, "gh", |server| {
             server.kept_off = kept_off.clone()
         })?;
-        assert_eq!(load(data_dir.path())?[1].kept_off, kept_off);
+        assert_eq!(load(data_dir.path()).state[1].kept_off, kept_off);
         assert!(for_session(&servers, &account("claude", Some(2)), None).is_empty());
         assert_eq!(
             for_session(&servers, &account("claude", Some(3)), None),
@@ -428,7 +433,7 @@ mod tests {
         );
 
         delete_server(data_dir.path(), &mut servers, "gh")?;
-        assert_eq!(load(data_dir.path())?.len(), 2);
+        assert_eq!(load(data_dir.path()).state.len(), 2);
         Ok(())
     }
 
@@ -458,7 +463,7 @@ mod tests {
     #[test]
     fn agentz_is_switched_but_not_configured_or_removed() -> Result<()> {
         let data_dir = tempfile::tempdir()?;
-        let mut servers = load(data_dir.path())?;
+        let mut servers = load(data_dir.path()).state;
         let claude = AgentAccount {
             agent_id: AgentId::new("claude".to_string()),
             account: None,
@@ -488,7 +493,7 @@ mod tests {
             AGENTZ_SERVER_NAME,
             |server| server.enabled = false,
         )?;
-        let servers = load(data_dir.path())?;
+        let servers = load(data_dir.path()).state;
         assert_eq!(servers.len(), 1);
         assert!(!gives_agentz(&servers, &claude));
         Ok(())

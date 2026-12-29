@@ -23,6 +23,7 @@ mod browser_files;
 mod clock;
 mod command_palette;
 mod confirm_dialog;
+mod connect_app_modal;
 mod controls;
 mod diagnostics;
 mod dialog_layout;
@@ -42,6 +43,8 @@ mod image_assets;
 mod image_markup;
 #[cfg(not(target_family = "wasm"))]
 mod loopback_callback;
+#[cfg(target_os = "macos")]
+mod mac_menu;
 mod machine_files;
 mod machine_icon_picker;
 #[cfg(not(target_family = "wasm"))]
@@ -103,6 +106,7 @@ mod thread_entity;
 mod thread_find;
 mod thread_inspector;
 mod thread_markdown;
+mod thread_menu_entries;
 mod thread_place;
 mod thread_terminals;
 mod times;
@@ -149,7 +153,7 @@ actions!(
         /// Quits the application.
         Quit,
         /// Adds one or more folders as projects.
-        OpenFolder,
+        AddProject,
         /// Opens the project switcher in the title bar.
         ToggleProjectSwitcher,
         /// Starts a new thread in the selected project.
@@ -164,12 +168,22 @@ actions!(
         OpenUsage,
         /// Opens the Stats sheet: tokens and cost over time.
         OpenStats,
+        /// Says how Claude Code, ChatGPT and other apps get agentZ's tools.
+        ConnectApp,
         /// Shows or hides the open thread's changes.
         ToggleDiff,
         /// Shows or hides the sidebar.
         ToggleSidebar,
         /// Shows or hides the side panel, which what's opened then goes to as a tab.
         ToggleSidePanel,
+        /// Closes the tab that shows in the side panel's focused group.
+        CloseTab,
+        /// Shows the next tab of the side panel's focused group.
+        NextTab,
+        /// Shows the tab before in the side panel's focused group.
+        PreviousTab,
+        /// Shows the side panel over the thread's place, or beside it again.
+        ToggleFullScreen,
         /// Shows the open thread's files in its panel.
         BrowseFiles,
         /// Shows the open thread's terminal, or leaves it running and goes back.
@@ -288,11 +302,12 @@ pub(crate) fn platform_keys(mac: &'static str, linux: &'static str) -> &'static 
 fn bind_keys(cx: &mut App) {
     let context = Some(shell::KEY_CONTEXT);
     text_size::bind_keys(context, cx);
+    shell::init_side_panel_keys(cx);
     #[cfg(windows)]
     cx.bind_keys([KeyBinding::new("alt-f4", Quit, None)]);
     cx.bind_keys([
         KeyBinding::new(secondary!("q"), Quit, None),
-        KeyBinding::new(secondary!("o"), OpenFolder, context),
+        KeyBinding::new(secondary!("o"), AddProject, context),
         KeyBinding::new(secondary!("alt-o"), ToggleProjectSwitcher, context),
         KeyBinding::new(secondary!("n"), NewThread, context),
         // t3code's mod+alt+n.
@@ -309,8 +324,11 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("enter", menu::Confirm, Some("menu && !TextInput")),
         // Zed's, for its project panel.
         KeyBinding::new(secondary!("shift-e"), BrowseFiles, context),
+        // Zed's, which a terminal leaves alone: on Linux the shell takes Ctrl-J. Bound first,
+        // so what names one key names Ctrl-J wherever that works.
+        KeyBinding::new("ctrl-`", ToggleTerminal, context),
         KeyBinding::new(secondary!("j"), ToggleTerminal, context),
-        // Not Cmd-O, which is Open Folder here (t3code's Open in Editor key).
+        // Not Cmd-O, which is Add Project here (t3code's Open in Editor key).
         KeyBinding::new(secondary!("shift-o"), OpenInEditor, context),
         // herdr's help is prefix-?; Cmd-? is macOS's Help menu search.
         KeyBinding::new(secondary!("/"), ShowShortcuts, context),
@@ -325,22 +343,37 @@ fn bind_keys(cx: &mut App) {
             context,
         ),
     ]);
+    // A binding without a context wins over a view's own unless that one is bound later, and a
+    // shell uses Ctrl-Q.
+    if !cx.platform_info().is_mac() {
+        let ctrl_q = terminal_view::SendKeystroke("ctrl-q".to_string());
+        cx.bind_keys([KeyBinding::new(
+            "ctrl-q",
+            ctrl_q,
+            Some(terminal_view::KEY_CONTEXT),
+        )]);
+    }
 }
 
 fn init_actions(cx: &mut App) {
     cx.on_action(|_: &Quit, cx| cx.quit());
     bind_keys(cx);
-    cx.set_menus([
-        Menu::new("agentZ").items([
-            MenuItem::action("Check for Updates…", updates::CheckForUpdates),
-            MenuItem::separator(),
-            MenuItem::action("Settings…", OpenSettings),
-            MenuItem::separator(),
-            MenuItem::action("Quit agentZ", Quit),
-        ]),
+    #[cfg(target_os = "macos")]
+    mac_menu::init(cx);
+    let mut app_items = vec![
+        MenuItem::action("Check for Updates…", updates::CheckForUpdates),
+        MenuItem::separator(),
+        MenuItem::action("Settings…", OpenSettings),
+        MenuItem::separator(),
+    ];
+    #[cfg(target_os = "macos")]
+    app_items.extend(mac_menu::app_items());
+    app_items.push(MenuItem::action("Quit agentZ", Quit));
+    let menus = [
+        Menu::new("agentZ").items(app_items),
         Menu::new("File").items([
             MenuItem::action("New Thread…", NewThread),
-            MenuItem::action("Open Folder…", OpenFolder),
+            MenuItem::action("Add Project…", AddProject),
             MenuItem::action("Switch Project…", ToggleProjectSwitcher),
             MenuItem::separator(),
             MenuItem::action("Open in Editor", OpenInEditor),
@@ -353,7 +386,10 @@ fn init_actions(cx: &mut App) {
             MenuItem::separator(),
             MenuItem::action("Reset Layout", ResetLayout),
         ]),
-    ]);
+    ];
+    #[cfg(target_os = "macos")]
+    let menus = menus.into_iter().chain([mac_menu::window_menu()]);
+    cx.set_menus(menus);
     cx.on_window_closed(|cx, _| {
         if cx.windows().is_empty() {
             cx.quit();
@@ -428,6 +464,7 @@ fn run(application: gpui::Application, http_client: Arc<dyn http_client::HttpCli
             shared_ssh::init(cx);
             pair_modal::init(cx);
             user_account_modal::init(cx);
+            connect_app_modal::init(cx);
             confirm_dialog::init(cx);
             shortcut_sheet::init(cx);
             command_palette::init(cx);

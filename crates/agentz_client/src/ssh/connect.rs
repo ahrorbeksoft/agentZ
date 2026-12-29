@@ -1,12 +1,17 @@
 //! Connecting to the machine's server: checking its platform, installing it when it differs,
 //! and starting the proxy.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+use std::time::SystemTime;
 
 use agentz_protocol::ClientKind;
+use agentz_protocol::attachments::content_hash;
 use anyhow::{Context as _, Result};
+use collections::HashMap;
+use parking_lot::Mutex;
 
-use super::{RemotePlatform, Ssh, SshError, sha256_hex};
+use super::{RemotePlatform, Ssh, SshError};
 use crate::bare::BareConnection;
 use crate::{Connection, Events};
 
@@ -35,107 +40,68 @@ impl UploadProgress {
 }
 
 /// Connects to the server on the machine: checks its platform, uploads `server_binary`'s
-/// choice when the installed server differs (reporting its progress), and starts the proxy.
-/// `server_binary` may download the server first. Call it on the runtime.
+/// choice when the installed server differs and isn't newer (reporting its progress), starts
+/// the proxy and sends `first_requests` with the hello. `server_binary` may download the
+/// server first. Frames stay plain: ssh runs with `-C` (for the server's upload too), a zlib
+/// stream across every message already, which frames deflated here would only cost a second
+/// pass over. Call it on the runtime.
 pub async fn connect<ServerBinary>(
     ssh: &Ssh,
     version: &str,
     server_binary: impl FnOnce(RemotePlatform) -> ServerBinary,
     client_kind: ClientKind,
     on_upload_progress: impl Fn(UploadProgress) + Send + Sync,
-) -> Result<Connected, SshError>
-where
-    ServerBinary: Future<Output = Result<PathBuf>>,
-{
-    connect_with(
-        ssh,
-        version,
-        server_binary,
-        client_kind,
-        on_upload_progress,
-        Vec::new(),
-    )
-    .await
-}
-
-/// [`connect`], sending `first_requests` with the hello. Frames stay plain: ssh runs with
-/// `-C` (for the server's upload too), a zlib stream across every message already, which
-/// frames deflated here would only cost a second pass over.
-pub async fn connect_with<ServerBinary>(
-    ssh: &Ssh,
-    version: &str,
-    server_binary: impl FnOnce(RemotePlatform) -> ServerBinary,
-    client_kind: ClientKind,
-    on_upload_progress: impl Fn(UploadProgress) + Send + Sync,
     first_requests: Vec<agentz_protocol::Request>,
 ) -> Result<Connected, SshError>
 where
     ServerBinary: Future<Output = Result<PathBuf>>,
 {
-    connect_inner(
-        ssh,
-        version,
-        server_binary,
-        client_kind,
-        &on_upload_progress,
-        first_requests,
-    )
-    .await
-    .map_err(|error| SshError::classify(ssh.terminal_command(), &error))
-}
-
-async fn connect_inner<ServerBinary>(
-    ssh: &Ssh,
-    version: &str,
-    server_binary: impl FnOnce(RemotePlatform) -> ServerBinary,
-    client_kind: ClientKind,
-    on_upload_progress: &(dyn Fn(UploadProgress) + Send + Sync),
-    first_requests: Vec<agentz_protocol::Request>,
-) -> Result<Connected>
-where
-    ServerBinary: Future<Output = Result<PathBuf>>,
-{
-    let hash = install_inner(ssh, version, server_binary, on_upload_progress).await?;
-    let stream = ssh.proxy().await?;
-    let crate::Started {
-        connection,
-        events,
-        first_responses,
-        ..
-    } = Connection::start(
-        &tokio::runtime::Handle::current(),
-        stream,
-        crate::Handshake {
-            compress: false,
-            over_ssh: true,
-            first_requests,
-            ..crate::Handshake::new(
-                client_kind,
-                version.to_string(),
-                crate::REMOTE_WELCOME_TIMEOUT,
-            )
-        },
-    )
-    .await?;
-    let is_outdated = connection.welcome().build.as_deref() != Some(hash.as_str());
-    if is_outdated {
-        log::info!(
-            "{} runs an older agentz-server (pid {})",
-            ssh.target(),
-            connection.welcome().pid
-        );
-    }
-    Ok(Connected {
-        connection,
-        events,
-        is_outdated,
-        first_responses,
-    })
+    let connect = async {
+        let hash = install_inner(ssh, version, server_binary, &on_upload_progress).await?;
+        let stream = ssh.proxy().await?;
+        let crate::Started {
+            connection,
+            events,
+            first_responses,
+            ..
+        } = Connection::start(
+            &tokio::runtime::Handle::current(),
+            stream,
+            crate::Handshake {
+                compress: false,
+                over_ssh: true,
+                first_requests,
+                ..crate::Handshake::new(
+                    client_kind,
+                    version.to_string(),
+                    crate::REMOTE_WELCOME_TIMEOUT,
+                )
+            },
+        )
+        .await?;
+        let is_outdated = connection.welcome().build.as_deref() != Some(hash.as_str());
+        if is_outdated {
+            log::info!(
+                "{} runs another agentz-server (pid {})",
+                ssh.target(),
+                connection.welcome().pid
+            );
+        }
+        anyhow::Ok(Connected {
+            connection,
+            events,
+            is_outdated,
+            first_responses,
+        })
+    };
+    connect
+        .await
+        .map_err(|error| SshError::classify(ssh.terminal_command(), &error))
 }
 
 /// Installs `server_binary`'s choice on the machine when the installed server differs, as
 /// [`connect`] does, without connecting: for a machine the app reaches over the network, whose
-/// server is still installed over SSH. Returns the installed binary's SHA-256, which a
+/// server is still installed over SSH. Returns the SHA-256 of `server_binary`'s choice, which a
 /// server's welcome names when it runs that binary. Call it on the runtime.
 pub async fn install<ServerBinary>(
     ssh: &Ssh,
@@ -164,19 +130,78 @@ where
     ssh.prepare_shared_connection().await?;
     let (platform, installed) = ssh.probe().await?;
     let path = server_binary(platform).await?;
-    let binary = tokio::fs::read(&path)
-        .await
-        .with_context(|| format!("reading {}", path.display()))?;
-    let hash = sha256_hex(&binary);
+    let (hash, size) = hash_of(&path).await?;
     // The size too: an upload cut short by an older client was kept with the whole one's hash.
-    if installed != Some((hash.clone(), binary.len() as u64)) {
+    if installed == Some((hash.clone(), size)) {
+        return Ok(hash);
+    }
+    // Never put this app's older server over a newer one, which `agentz-server update --latest`
+    // or another computer's app installed. One cut short, or none, doesn't say its version.
+    if installed.is_some()
+        && let Ok(printed) = ssh.run_server(&["--version"]).await
+        && let Some(installed_version) = printed.split_whitespace().last()
+        && is_newer(installed_version, version)
+    {
         log::info!(
-            "installing agentz-server {version} for {platform} on {}",
+            "{} has agentz-server {installed_version}, newer than {version}",
             ssh.target()
         );
-        ssh.install(binary, &hash, on_upload_progress).await?;
+        return Ok(hash);
     }
+    log::info!(
+        "installing agentz-server {version} for {platform} on {}",
+        ssh.target()
+    );
+    let (binary, hash) = tokio::task::spawn_blocking(move || {
+        let binary = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
+        let hash = content_hash(&binary);
+        anyhow::Ok((binary, hash))
+    })
+    .await
+    .context("reading the server")??;
+    ssh.install(binary, &hash, on_upload_progress).await?;
     Ok(hash)
+}
+
+fn is_newer(candidate: &str, current: &str) -> bool {
+    match (
+        semver::Version::parse(candidate),
+        semver::Version::parse(current),
+    ) {
+        (Ok(candidate), Ok(current)) => candidate > current,
+        _ => false,
+    }
+}
+
+/// The SHA-256 and size of the server at `path`. Every connection asks, and hashing tens of MB
+/// takes a while, so the hash is kept for as long as the file is the same.
+async fn hash_of(path: &Path) -> Result<(String, u64)> {
+    static HASHES: LazyLock<Mutex<HashMap<(PathBuf, u64, SystemTime), String>>> =
+        LazyLock::new(Default::default);
+
+    let path = path.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        let reading = || format!("reading {}", path.display());
+        let metadata = std::fs::metadata(&path).with_context(reading)?;
+        let size = metadata.len();
+        let key = (
+            path.clone(),
+            size,
+            metadata.modified().with_context(reading)?,
+        );
+        let kept = HASHES.lock().get(&key).cloned();
+        let hash = match kept {
+            Some(hash) => hash,
+            None => {
+                let hash = content_hash(&std::fs::read(&path).with_context(reading)?);
+                HASHES.lock().insert(key, hash.clone());
+                hash
+            }
+        };
+        Ok((hash, size))
+    })
+    .await
+    .context("hashing the server")?
 }
 
 /// A connection to the machine's server for the bare protocol, which updates it whatever

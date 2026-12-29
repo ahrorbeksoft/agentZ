@@ -604,31 +604,40 @@ fn subchats_bring_the_conversation_and_what_runs_since() {
     assert!(without_handoff(&format!("{}\n\nHi", handoffs[1].text)) == "Hi");
 }
 
+/// Each hunk as a line of text per line: its marker, its number and what it says.
+fn hunk_lines(diff: &FileDiff, context: usize) -> Vec<Vec<String>> {
+    diff.hunks(context)
+        .iter()
+        .map(|hunk| {
+            hunk.iter()
+                .map(|line| {
+                    let marker = match line.kind {
+                        DiffLineKind::Context => ' ',
+                        DiffLineKind::Removed => '-',
+                        DiffLineKind::Added => '+',
+                    };
+                    let number = line.number.map(|number| number.to_string());
+                    format!("{marker}{}{}", number.unwrap_or_default(), line.text)
+                })
+                .collect()
+        })
+        .collect()
+}
+
 #[test]
 fn diff_line_counts() {
     let mut diff = FileDiff {
         path: PathBuf::from("a.rs"),
         old_text: Some("a\nb\nc\nd\n".into()),
         new_text: "a\nB\nB2\nc\nd\n".into(),
-        start_line: Some(10),
+        start_line: None,
     };
     assert_eq!(diff.line_counts(), (2, 1));
-    assert_eq!(diff.changed_lines(), (vec!["b"], vec!["B", "B2"]));
+    assert_eq!(hunk_lines(&diff, 1), [[" a", "-b", "+B", "+B2", " c"]]);
+    diff.start_line = Some(10);
     assert_eq!(
-        diff.numbered_hunk(1),
-        vec![
-            (DiffLineKind::Context, Some(10), "a"),
-            (DiffLineKind::Removed, None, "b"),
-            (DiffLineKind::Added, Some(11), "B"),
-            (DiffLineKind::Added, Some(12), "B2"),
-            (DiffLineKind::Context, Some(13), "c"),
-        ]
-    );
-    diff.start_line = None;
-    assert!(
-        diff.numbered_hunk(1)
-            .iter()
-            .all(|(_, number, _)| number.is_none())
+        hunk_lines(&diff, 1),
+        [[" 10a", "-b", "+11B", "+12B2", " 13c"]]
     );
     let created = FileDiff {
         path: PathBuf::from("b.rs"),
@@ -637,6 +646,37 @@ fn diff_line_counts() {
         start_line: Some(1),
     };
     assert_eq!(created.line_counts(), (2, 0));
+    assert_eq!(hunk_lines(&created, 3), [["+1x", "+2y"]]);
+}
+
+/// An agent that writes a whole file with its first and last lines changed read as every line
+/// removed and added again.
+#[test]
+fn changes_apart_are_hunks_of_their_own() {
+    let mut diff = FileDiff {
+        path: PathBuf::from("config.ts"),
+        old_text: Some("name\n1\n2\n3\n4\n5\ndebug\n".into()),
+        new_text: "NAME\n1\n2\n3\n4\n5\nDEBUG\n".into(),
+        start_line: Some(1),
+    };
+    assert_eq!(diff.line_counts(), (2, 2));
+    assert_eq!(
+        hunk_lines(&diff, 2),
+        [
+            vec!["-name", "+1NAME", " 21", " 32"],
+            vec![" 54", " 65", "-debug", "+7DEBUG"],
+        ]
+    );
+    // Lines around that meet are shown once, in one hunk.
+    assert_eq!(
+        hunk_lines(&diff, 3),
+        [[
+            "-name", "+1NAME", " 21", " 32", " 43", " 54", " 65", "-debug", "+7DEBUG"
+        ]]
+    );
+    diff.new_text = "1\n2\n3\n4\n5\ndebug\n".into();
+    assert_eq!(diff.line_counts(), (0, 1));
+    assert_eq!(hunk_lines(&diff, 1), [["-name", " 11"]]);
 }
 
 #[test]

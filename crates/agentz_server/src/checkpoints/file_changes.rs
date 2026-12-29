@@ -132,11 +132,8 @@ mod tests {
     use agent_thread::TurnPoint;
     use projects::ThreadId;
 
+    use super::super::tests::run;
     use super::*;
-
-    async fn run(cwd: &Path, args: &[&str]) {
-        git(cwd, args, &[]).await.expect("git runs");
-    }
 
     /// Lines added and changed since the thread's first turn, committed or not, while files the
     /// checkpoints leave out have none.

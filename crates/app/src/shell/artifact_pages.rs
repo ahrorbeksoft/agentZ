@@ -61,7 +61,7 @@ pub(super) fn push_page_theme(machines: &Entity<Machines>, cx: &mut App) {
 
 /// The app's theme as the pages' CSS variables (`design/artifacts`, topic 10): the shell's
 /// colors, under the names a page's CSS uses.
-fn page_theme(cx: &App) -> PageTheme {
+pub(crate) fn page_theme(cx: &App) -> PageTheme {
     let theme = cx.theme();
     let colors = theme.colors();
     let css = |color: Hsla| {
@@ -98,6 +98,7 @@ fn page_theme(cx: &App) -> PageTheme {
             ("--placeholder".to_string(), css(colors.text_placeholder)),
             ("--success".to_string(), css(theme.status().success)),
             ("--warning".to_string(), css(theme.status().warning)),
+            ("--error".to_string(), css(theme.status().error)),
             // Quotes aren't let through to the page's style, so only unquoted family names.
             (
                 "--font-sans".to_string(),

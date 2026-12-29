@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use agentz_protocol::network::RelayStatus;
 use agentz_protocol::{Request, Response};
+use futures::AsyncReadExt as _;
 use gpui::TestAppContext;
 use http_client::{AsyncBody, FakeHttpClient, Response as HttpResponse};
 
@@ -64,6 +65,7 @@ fn machine(
                         link: 1,
                         name: "devbox1".into(),
                         port: 7400,
+                        apps: 3,
                     }),
                 )),
                 NetworkRequest::LinkRelay { tunnel: Ok(_), .. } => {
@@ -85,14 +87,20 @@ fn enables(requests: &Requests) -> Vec<NetworkRequest> {
         .collect()
 }
 
-/// The account's Worker, giving a machine's tunnel to who asks with a session.
+/// The account's Worker, giving a machine's tunnel to who asks with a session and says what the
+/// machine takes of connected apps.
 fn account_answering_tunnels() -> std::sync::Arc<dyn http_client::HttpClient> {
     FakeHttpClient::create(|request| async move {
         let has_session = request
             .headers()
             .get("Authorization")
             .is_some_and(|credential| credential == "Bearer session-of-alex");
-        let (status, body) = if has_session && request.uri().path().ends_with("/tunnels/ensure") {
+        let is_ensure = request.uri().path().ends_with("/tunnels/ensure");
+        let mut asked = Vec::new();
+        request.into_body().read_to_end(&mut asked).await?;
+        let says_apps = serde_json::from_slice::<serde_json::Value>(&asked)
+            .is_ok_and(|asked| asked["apps"] == 3);
+        let (status, body) = if has_session && is_ensure && says_apps {
             let tunnel = serde_json::json!({
                 "hostname": grant().hostname,
                 "tunnel_token": "tunnel",

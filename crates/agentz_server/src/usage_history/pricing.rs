@@ -66,14 +66,17 @@ pub(crate) struct RateTable {
 
 /// The prefixes of the model makers' own APIs in LiteLLM, whose price beats a cloud's or a
 /// reseller's for a bare name.
-const FIRST_PARTY: [&str; 7] = [
+const FIRST_PARTY: [&str; 10] = [
     "anthropic",
     "deepseek",
     "gemini",
     "meta",
+    "minimax",
     "mistral",
+    "moonshot",
     "openai",
     "xai",
+    "zai",
 ];
 
 /// Placeholders that were never billed, and family names that don't say which generation.
@@ -98,7 +101,7 @@ static VARIANT_SUFFIX: LazyLock<Regex> = LazyLock::new(|| {
     )
     .expect("a valid pattern")
 });
-static GEMINI3_AGENT: LazyLock<Regex> = LazyLock::new(|| {
+pub(super) static GEMINI3_AGENT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^gemini-3-flash-(?:agent(?:-[ab])?|[ab])$").expect("a valid pattern")
 });
 
@@ -209,6 +212,13 @@ pub(super) fn rate_model_fallback(key: &str) -> Option<String> {
         "gemini-pro-orchestrator" => return Some("gemini-4-carbon".to_string()),
         "gemini-3-flash" => return Some("gemini-3-flash-preview".to_string()),
         _ => {}
+    }
+    // Google's `-b` variants. Other makers' `-b` can be a size.
+    if let Some(base) = key
+        .strip_suffix("-b")
+        .filter(|_| key.starts_with("gemini-"))
+    {
+        return Some(base.to_string());
     }
     let stripped = VARIANT_SUFFIX.replace(key, "");
     (stripped != key).then(|| stripped.into_owned())

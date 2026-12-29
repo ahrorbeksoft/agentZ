@@ -2,8 +2,6 @@
 //! open draft, and the draft that opens once there's no thread to show (t3code's
 //! index route).
 
-use std::path::PathBuf;
-
 use agentz_protocol::accounts::AccountChoice;
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::workspace::WorkspaceChoice;
@@ -16,7 +14,7 @@ use util::ResultExt as _;
 use super::{DraftLanding, Shell, ThreadView};
 use crate::machines::{MachineId, Machines, ProjectKey, Scope, ThreadKey};
 use crate::new_thread_modal::{NewThreadModal, NewThreadModalEvent};
-use crate::{NewChat, NewThread, OpenFolder};
+use crate::{AddProject, NewChat, NewThread};
 
 impl Shell {
     /// The project the sidebar lists a thread under.
@@ -101,7 +99,7 @@ impl Shell {
         }
         let machines = self.machines.read(cx);
         if machines.project_groups(cx).is_empty() {
-            window.dispatch_action(Box::new(OpenFolder), cx);
+            window.dispatch_action(Box::new(AddProject), cx);
             return;
         }
         let project = match machines.visible_groups(cx).as_slice() {
@@ -109,7 +107,7 @@ impl Shell {
             _ => None,
         };
         match project {
-            Some(project) => self.start_draft(project, None, window, cx),
+            Some(project) => self.start_draft(project, window, cx),
             None => self.open_new_thread_modal(window, cx),
         }
     }
@@ -127,7 +125,7 @@ impl Shell {
             machine,
             project: ProjectId::CHATS,
         };
-        self.start_draft(chats, None, window, cx);
+        self.start_draft(chats, window, cx);
     }
 
     pub(super) fn open_new_thread_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -139,7 +137,7 @@ impl Shell {
             cx.subscribe_in(&modal, window, |this, _, event, window, cx| match event {
                 NewThreadModalEvent::ProjectChosen(project) => {
                     this.dismiss_modal(window, cx);
-                    this.start_draft(*project, None, window, cx);
+                    this.start_draft(*project, window, cx);
                 }
                 NewThreadModalEvent::ChatChosen => {
                     this.dismiss_modal(window, cx);
@@ -151,26 +149,18 @@ impl Shell {
         cx.notify();
     }
 
-    /// Opens a draft in the project, working in `folder` (one of its workspaces, or its own
-    /// folder): the one open already with nothing typed, as t3code reuses an untouched draft,
-    /// or else a new one with the agent used last. Without an agent installed, Settings ›
-    /// Agents opens instead.
+    /// Opens a draft in the project, working in its own folder: the one open already with
+    /// nothing typed, as t3code reuses an untouched draft, or else a new one with the agent
+    /// used last. Without an agent installed, Settings › Agents opens instead.
     pub(super) fn start_draft(
         &mut self,
         project: ProjectKey,
-        folder: Option<PathBuf>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(store) = self.machines.read(cx).projects(project.machine, cx) else {
             return;
         };
-        let workspace = folder.filter(|folder| {
-            store
-                .read(cx)
-                .project(project.project)
-                .is_none_or(|project| project.path != *folder)
-        });
         let untouched = self.open_threads.iter().find_map(|(key, open_thread)| {
             let ThreadView::Agent(view) = &open_thread.view else {
                 return None;
@@ -178,7 +168,7 @@ impl Shell {
             let thread = store.read(cx).thread(key.thread)?;
             (key.machine == project.machine
                 && thread.project_id == project.project
-                && thread.workspace == workspace
+                && thread.workspace.is_none()
                 && thread.terminal.is_none()
                 && view.read(cx).is_untouched_draft(cx))
             .then_some(*key)
@@ -192,7 +182,7 @@ impl Shell {
                     && thread.unsent_text.as_deref().unwrap_or("").is_empty()
                     && thread.archived_at.is_none()
                     && thread.project_id == project.project
-                    && thread.workspace == workspace
+                    && thread.workspace.is_none()
                     && thread.terminal.is_none()
                     && thread.forked_from.is_none()
                     && thread.subchat.is_none()
@@ -214,13 +204,13 @@ impl Shell {
         if self._starting_draft.is_some() {
             return;
         }
-        let choice = workspace.map_or(WorkspaceChoice::Checkout, WorkspaceChoice::Existing);
         let created = store.update(cx, |store, cx| {
             store.create_thread(
                 project.project,
                 agent_id,
-                choice,
+                WorkspaceChoice::Checkout,
                 AccountChoice::Default,
+                Vec::new(),
                 cx,
             )
         });
@@ -276,7 +266,7 @@ impl Shell {
             return;
         };
         self.pending_draft = None;
-        self.start_draft(project, None, window, cx);
+        self.start_draft(project, window, cx);
     }
 
     /// Archiving the open thread here opens a draft in its project, as t3code's does. The
@@ -300,7 +290,7 @@ impl Shell {
             .project_of(thread, cx)
             .filter(|project| self.default_agent(project.machine, cx).is_some())
         {
-            self.start_draft(project, None, window, cx);
+            self.start_draft(project, window, cx);
         }
     }
 

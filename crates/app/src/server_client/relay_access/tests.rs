@@ -1,12 +1,11 @@
 //! Cloud Relay's access from the browser's and app's side: a connection over the relay is let
-//! in with the account's credential and renews it while the session lasts, and linking a
-//! machine publishes no token anywhere.
+//! in with the account's credential and renews it while the session lasts.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use agentz_client::routes::{Route, RouteKind};
-use agentz_protocol::network::{NetworkHello, NetworkRequest, RelayLinkGrant};
+use agentz_protocol::network::{NetworkHello, NetworkRequest};
 use agentz_protocol::{Request, Response};
 use gpui::{Entity, TestAppContext};
 use http_client::{AsyncBody, FakeHttpClient, StatusCode};
@@ -181,35 +180,4 @@ async fn a_new_connection_reuses_a_fresh_credential(cx: &mut TestAppContext) {
         .await
         .expect("a hello");
     assert!(matches!(with_token, NetworkHello::AccountAccess(_)));
-}
-
-#[gpui::test]
-fn linking_a_machine_publishes_its_route_and_no_token(cx: &mut TestAppContext) {
-    let (_, account) = start(cx);
-    account.update(cx, |account, cx| {
-        account.sign_in_for_test("alex", cx);
-        account.publish_relay_machine(
-            RelayLinkGrant {
-                machine_id: "machine".into(),
-                name: "devbox1".into(),
-                hostname: HOSTNAME.into(),
-            },
-            cx,
-        );
-    });
-    cx.run_until_parked();
-    account.read_with(cx, |account, _| {
-        let vault = account.last_remote_vault_for_test().expect("a vault");
-        let machines = vault.machines.as_ref().expect("machines");
-        let profile = machines
-            .profiles
-            .iter()
-            .find(|profile| profile.machine_id.as_deref() == Some("machine"))
-            .expect("the machine's profile");
-        assert_eq!(profile.addresses, [HOSTNAME]);
-        assert!(
-            machines.desktop_tokens.is_empty(),
-            "no device token goes up with a relay"
-        );
-    });
 }

@@ -11,8 +11,9 @@ use text_input::{TextInput, TextInputEvent};
 
 use super::text::FileText;
 use super::{FileViewer, Find, GoToLine, LineSelection};
+use crate::thread_find::{FindOptions, find_query};
 
-pub(super) const FIND_KEY_CONTEXT: &str = "FileViewerFind";
+pub(crate) const FIND_KEY_CONTEXT: &str = "FileViewerFind";
 
 gpui::actions!(
     file_viewer,
@@ -47,6 +48,17 @@ pub(super) struct FindBar {
     pub matches: Vec<(usize, Range<usize>)>,
     pub current: Option<usize>,
     _subscription: Subscription,
+}
+
+impl FindBar {
+    /// The current match and how many there are, or nothing without a query, as the thread's.
+    pub(super) fn count(&self, query: &str) -> String {
+        if query.is_empty() {
+            return String::new();
+        }
+        let current = self.current.map_or(0, |current| current + 1);
+        format!("{current}/{}", self.matches.len())
+    }
 }
 
 impl FileViewer {
@@ -240,30 +252,20 @@ impl FileViewer {
     }
 }
 
-/// Where `query` is in the lines, ignoring ASCII case, each line's matches in order.
+/// Where `query` is in the lines, ignoring case, each line's matches in order.
 pub(super) fn find_matches(text: &FileText, query: &str) -> Vec<(usize, Range<usize>)> {
-    if query.is_empty() {
-        return Vec::new();
-    }
+    let query = match find_query(query, FindOptions::default()) {
+        Ok(Some(query)) => query,
+        Ok(None) => return Vec::new(),
+        // Only one far too long can fail.
+        Err(error) => {
+            log::error!("couldn't search a file: {error}");
+            return Vec::new();
+        }
+    };
     let mut matches = Vec::new();
     for (index, line) in text.lines().enumerate() {
-        if query.is_ascii() {
-            let (bytes, needle) = (line.as_bytes(), query.as_bytes());
-            let mut at = 0;
-            while at + needle.len() <= bytes.len() {
-                if bytes[at..at + needle.len()].eq_ignore_ascii_case(needle) {
-                    matches.push((index, at..at + needle.len()));
-                    at += needle.len();
-                } else {
-                    at += 1;
-                }
-            }
-        } else {
-            matches.extend(
-                line.match_indices(query)
-                    .map(|(at, found)| (index, at..at + found.len())),
-            );
-        }
+        matches.extend(query.find_iter(line).map(|found| (index, found.range())));
     }
     matches
 }

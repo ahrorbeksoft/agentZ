@@ -123,11 +123,15 @@ impl Shell {
     pub(super) fn show_panel_files(&self, shown: &[PanelTab], cx: &mut Context<Self>) {
         let active = self.active_thread;
         let is_in_place = self.opens_in_place(cx);
+        let has_composer = self
+            .active_agent_view()
+            .is_some_and(|view| view.read(cx).has_composer(cx));
         for ((host, tab), (viewer, _)) in &self.panel_files {
             let is_shown = active == Some(*host) && shown.contains(tab);
             viewer.update(cx, |viewer, cx| {
                 viewer.set_shown(is_shown, cx);
                 viewer.set_in_place(is_in_place, cx);
+                viewer.set_has_composer(has_composer);
             });
         }
     }

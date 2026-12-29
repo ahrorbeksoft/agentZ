@@ -1,22 +1,23 @@
-//! Settings › Activity: what agents changed through agentZ's tools on every machine, newest
-//! first (`design/agent-control-everything` topic 14, without undo): each change with its
-//! thread, agent, machine and time, whether the user allowed it in a card, and a link to the
-//! setting it changed. It reads each server's log as it opens and again when one changes.
+//! Settings › Activity: what agents changed through agentZ's tools on every machine, and what
+//! connected apps did there, newest first (`design/agent-control-everything` topic 14, without
+//! undo): each change with its thread, agent, machine and time, whether the user allowed it in
+//! a card, and a link to the setting it changed. It reads each server's log as it opens and again when one changes.
 //! Under it, the changes that ask first, each with Always Allow: on, agents make it without
 //! asking, on every machine (a card's Always Allow turns it on for its machine).
 
 use std::time::SystemTime;
 
 use agentz_protocol::agents::AgentId;
-use agentz_protocol::setup::{ASKING_TOOLS, Activity, SettingsPlace, catalog_wording};
+use agentz_protocol::setup::{A_THREAD, ASKING_TOOLS, Activity, SettingsPlace, catalog_wording};
 use agentz_protocol::{Request, Response};
 use gpui::{AnyElement, App, Context, Entity, Subscription, Task, Window};
 use ui::{Switch, prelude::*};
 
 use super::rows::{render_row, render_section, render_section_with_note};
 use super::sharing::MachineScope;
-use super::{Section, SettingsPage};
-use crate::machines::{MachineId, Machines};
+use super::{Section, SettingsPage, SettingsPageEvent};
+use crate::controls::ActionButton;
+use crate::machines::{MachineId, Machines, ThreadKey};
 use crate::quick_loading::loading_line;
 use crate::server_client::{ServerClient, ServerClientEvent};
 use crate::times::format_ago;
@@ -92,7 +93,10 @@ pub(super) fn activity_details(
     let agent = AgentId::new(activity.agent.clone());
     [
         Some(activity.thread_title.clone()),
-        Some(agent_name(machines, machine, &agent, cx)),
+        Some(match &activity.app {
+            Some(app) => app.clone(),
+            None => agent_name(machines, machine, &agent, cx),
+        }),
         Some(changed),
         Some(format_ago(activity.at, now)),
         activity.allowed.then(|| "you allowed it".to_string()),
@@ -198,7 +202,7 @@ impl SettingsPage {
                         )
                     } else {
                         Label::new(
-                            "Nothing yet. When an agent changes a setting through agentZ, it shows here.",
+                            "Nothing yet. What agents change through agentZ, and what connected apps do, shows here.",
                         )
                         .size(LabelSize::Small)
                         .color(Color::Muted)
@@ -219,7 +223,7 @@ impl SettingsPage {
                 .into_any_element()
         }));
         vec![
-            render_section("What agents changed", rows, cx),
+            render_section("What agents and apps did", rows, cx),
             self.render_always_allowed(cx),
         ]
     }
@@ -306,11 +310,37 @@ impl SettingsPage {
             let label = place.label(|agent_id| agent_name(machines, changed, agent_id, cx));
             (place, label)
         });
+        // A connected app has no thread of its own: the one named is what it did it to.
+        let is_app = activity.app.is_some();
+        let app_thread = activity.thread_id.filter(|_| is_app).and_then(|thread_id| {
+            let store = machines.client(machine, cx)?.read(cx).projects().clone();
+            let title = store.read(cx).thread(thread_id)?.title.clone();
+            Some((
+                ThreadKey {
+                    machine,
+                    thread: thread_id,
+                },
+                title,
+            ))
+        });
+        let summary = match &app_thread {
+            Some((_, title)) => activity
+                .summary
+                .replacen(A_THREAD, &format!("“{title}”"), 1),
+            None => activity.summary.clone(),
+        };
         h_flex()
             .debug_selector(|| row.clone())
             .px_4()
             .py_2p5()
             .gap_3()
+            .when(is_app, |row| {
+                row.child(
+                    Icon::new(IconName::Plug)
+                        .size(IconSize::Small)
+                        .color(Color::Muted),
+                )
+            })
             .child(
                 v_flex()
                     .flex_1()
@@ -318,7 +348,7 @@ impl SettingsPage {
                     .gap_0p5()
                     .child(crate::privacy::blur_emails_in_text(
                         &row,
-                        activity.summary.clone(),
+                        summary,
                         |part| Label::new(part).truncate(),
                         cx,
                     ))
@@ -329,6 +359,19 @@ impl SettingsPage {
                             .truncate(),
                     ),
             )
+            .children(app_thread.map(|(thread, _)| {
+                let slug = machine.slug();
+                div()
+                    .flex_none()
+                    .debug_selector(move || format!("activity-thread-{slug}-{id}"))
+                    .child(
+                        ActionButton::new(("activity-thread", id as usize), "Open").on_click(
+                            cx.listener(move |_, _, _, cx| {
+                                cx.emit(SettingsPageEvent::OpenThread(thread))
+                            }),
+                        ),
+                    )
+            }))
             .children(link.map(|(place, link_label)| {
                 let slug = machine.slug();
                 div()

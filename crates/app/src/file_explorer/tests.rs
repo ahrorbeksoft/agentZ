@@ -80,29 +80,70 @@ fn a_search_ranks_names_before_paths() {
     assert_eq!(tree.search("dplan")[0].folder_matches, [0]);
 }
 
+/// The client's server lists `listed` in /tmp/demo from now on.
+fn list_files(client: &mut ServerClient, listed: &'static [&'static str]) {
+    client.answer_for_test(move |request| match request {
+        Request::ListFiles(_) => Some(Response::Files(FileListing {
+            root: "/tmp/demo".into(),
+            entries: entries(listed),
+        })),
+        Request::FileStatuses(_) => Some(Response::FileStatuses(vec![
+            FileStatus {
+                path: "src/pay.ts".into(),
+                status: GitFileStatus::Modified,
+            },
+            FileStatus {
+                path: "README.md".into(),
+                status: GitFileStatus::Untracked,
+            },
+        ])),
+        _ => None,
+    });
+}
+
+/// The explorer's thread finishes a turn at `seconds`, which left `listed` in its folder.
+fn finish_turn(
+    explorer: &Entity<FileExplorer>,
+    seconds: u64,
+    listed: &'static [&'static str],
+    cx: &mut VisualTestContext,
+) {
+    let client = explorer.read_with(cx, |explorer, _| explorer.client.clone());
+    client.update(cx, |client, cx| {
+        list_files(client, listed);
+        let mut thread: projects::Thread = serde_json::from_value(serde_json::json!({
+            "id": 1,
+            "project_id": 1,
+            "title": "Thread",
+            "agent_id": "mock",
+        }))
+        .expect("a thread");
+        // One without its project isn't kept.
+        let project = serde_json::from_value(serde_json::json!({"id": 1, "path": "/tmp/demo"}))
+            .expect("a project");
+        thread.completed_at =
+            Some(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(seconds));
+        client.projects().clone().update(cx, |store, cx| {
+            store.set_snapshot(
+                projects::ProjectsSnapshot {
+                    projects: vec![project],
+                    threads: vec![thread],
+                    ..Default::default()
+                },
+                cx,
+            )
+        });
+    });
+    cx.run_until_parked();
+}
+
 fn open_explorer(cx: &mut TestAppContext) -> (Entity<FileExplorer>, &mut VisualTestContext) {
     let client = cx.update(|cx| {
         crate::init_for_test(cx);
         let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         client.update(cx, |client, cx| {
             client.set_online_for_test(cx);
-            client.answer_for_test(|request| match request {
-                Request::ListFiles(_) => Some(Response::Files(FileListing {
-                    root: "/tmp/demo".into(),
-                    entries: entries(&["src/", "src/pay.ts", "src/total.ts", "README.md"]),
-                })),
-                Request::FileStatuses(_) => Some(Response::FileStatuses(vec![
-                    FileStatus {
-                        path: "src/pay.ts".into(),
-                        status: GitFileStatus::Modified,
-                    },
-                    FileStatus {
-                        path: "README.md".into(),
-                        status: GitFileStatus::Untracked,
-                    },
-                ])),
-                _ => None,
-            })
+            list_files(client, &["src/", "src/pay.ts", "src/total.ts", "README.md"]);
         });
         crate::machines::init_for_test(vec![client.clone()], cx);
         client
@@ -138,7 +179,7 @@ fn rows_take_gits_colors_and_open_on_click(cx: &mut TestAppContext) {
     cx.update(|_, cx| {
         let opened = opened.clone();
         cx.subscribe(&explorer, move |_, event: &FileExplorerEvent, _| {
-            if let FileExplorerEvent::Open(path) = event {
+            if let FileExplorerEvent::Open { path, .. } = event {
                 opened.borrow_mut().push(path.clone());
             }
         })
@@ -177,7 +218,7 @@ fn typing_finds_files_and_escape_goes_back(cx: &mut TestAppContext) {
         let events = events.clone();
         cx.subscribe(&explorer, move |_, event: &FileExplorerEvent, _| {
             events.borrow_mut().push(match event {
-                FileExplorerEvent::Open(path) => path.display().to_string(),
+                FileExplorerEvent::Open { path, .. } => path.display().to_string(),
                 FileExplorerEvent::Back => "back".to_string(),
             });
         })
@@ -226,7 +267,7 @@ fn a_line_sets_the_folders_apart_from_the_files(cx: &mut TestAppContext) {
     cx.update(|_, cx| {
         let opened = opened.clone();
         cx.subscribe(&explorer, move |_, event: &FileExplorerEvent, _| {
-            if let FileExplorerEvent::Open(path) = event {
+            if let FileExplorerEvent::Open { path, .. } = event {
                 opened.borrow_mut().push(path.clone());
             }
         })
@@ -241,4 +282,95 @@ fn a_line_sets_the_folders_apart_from_the_files(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(cx.debug_bounds("file-row-src/pay.ts").is_some());
     assert!(cx.debug_bounds("file-explorer-line").is_none());
+}
+
+/// What a turn left in the folder shows as it ends, with the selection still on its file. A
+/// hidden explorer waits until it's opened.
+#[gpui::test]
+fn a_finished_turn_lists_the_files_again(cx: &mut TestAppContext) {
+    let (explorer, cx) = open_explorer(cx);
+    explorer.update(cx, |explorer, cx| explorer.move_selection(-1, cx));
+    let shown = |cx: &mut VisualTestContext| {
+        explorer.read_with(cx, |explorer, _| {
+            let selected = explorer.selected.expect("a row is selected");
+            assert_eq!(explorer.rows()[selected].path, "README.md");
+            explorer
+                .rows()
+                .iter()
+                .map(|row| row.path.clone())
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(shown(cx), ["src", "README.md"]);
+
+    finish_turn(&explorer, 1, &["api/", "src/", "README.md"], cx);
+    assert_eq!(shown(cx), ["api", "src", "README.md"]);
+
+    explorer.update(cx, |explorer, cx| explorer.set_shown(false, cx));
+    finish_turn(&explorer, 2, &["src/", "README.md"], cx);
+    assert_eq!(shown(cx), ["api", "src", "README.md"]);
+    explorer.update(cx, |explorer, cx| explorer.set_shown(true, cx));
+    cx.run_until_parked();
+    assert_eq!(shown(cx), ["src", "README.md"]);
+}
+
+/// A file opened from the conversation that the agent has just written is found in the tree,
+/// and a listing that failed while the machine was away comes with it.
+#[gpui::test]
+fn a_new_file_and_a_machine_back_list_the_files_again(cx: &mut TestAppContext) {
+    use crate::server_client::MachineStatus;
+
+    let (explorer, cx) = open_explorer(cx);
+    let client = explorer.read_with(cx, |explorer, _| explorer.client.clone());
+    client.update(cx, |client, _| {
+        list_files(client, &["src/", "src/new.ts", "README.md"])
+    });
+    explorer.update(cx, |explorer, cx| {
+        explorer.reveal(Path::new("/tmp/demo/src/new.ts"), cx)
+    });
+    cx.run_until_parked();
+    explorer.read_with(cx, |explorer, _| {
+        assert_eq!(paths(explorer.rows()), ["src", "src/new.ts", "README.md"]);
+        assert_eq!(explorer.open_file_row(), Some(1));
+    });
+
+    client.update(cx, |client, cx| {
+        client.answer_for_test(|_| None);
+        client.set_status_for_test(MachineStatus::Reconnecting("away".into()), cx);
+    });
+    explorer.update(cx, |explorer, cx| explorer.reload(cx));
+    cx.run_until_parked();
+    assert!(explorer.read_with(cx, |explorer, _| explorer.error.is_some()));
+    client.update(cx, |client, cx| {
+        list_files(client, &["README.md"]);
+        client.set_online_for_test(cx);
+    });
+    cx.run_until_parked();
+    explorer.read_with(cx, |explorer, _| {
+        assert!(explorer.error.is_none());
+        assert_eq!(paths(explorer.rows()), ["README.md"]);
+    });
+}
+
+/// A path as a compiler prints it opens at its line.
+#[gpui::test]
+fn a_typed_line_opens_the_file_there(cx: &mut TestAppContext) {
+    let (explorer, cx) = open_explorer(cx);
+    let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    cx.update(|_, cx| {
+        let opened = opened.clone();
+        cx.subscribe(&explorer, move |_, event: &FileExplorerEvent, _| {
+            if let FileExplorerEvent::Open { path, line } = event {
+                opened.borrow_mut().push((path.clone(), *line));
+            }
+        })
+        .detach();
+    });
+    cx.simulate_input("./src/total.ts:42:7");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(
+        *opened.borrow(),
+        [(PathBuf::from("/tmp/demo/src/total.ts"), Some(42))]
+    );
 }

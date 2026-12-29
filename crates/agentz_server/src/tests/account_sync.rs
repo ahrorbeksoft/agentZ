@@ -59,6 +59,7 @@ async fn listen(server: &TestServer, client: &mut TestClient) {
         browsers: false,
         trust_tailscale: true,
         https_exit: false,
+        connected_apps: true,
     };
     match client
         .ok(Request::Network(NetworkRequest::Set(settings)))
@@ -273,8 +274,16 @@ async fn long_lived_tokens_sync_with_the_sources_identity_and_stop_when_revoked(
         },
     )
     .await;
+    // An address of a network it isn't on takes the connection and never answers, which held
+    // up the one that does by ten seconds.
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("a listener");
+    let mut addresses = vec![silent.local_addr().expect("its address").to_string()];
+    addresses.extend(access.addresses.iter().cloned());
+    let asked_at = std::time::Instant::now();
     let refused = agentz_client::network::pull_synced_login(
-        &access.addresses[0],
+        &addresses,
         &on_source.welcome.machine.id,
         &access.fingerprint,
         &access.token,
@@ -282,6 +291,7 @@ async fn long_lived_tokens_sync_with_the_sources_identity_and_stop_when_revoked(
     )
     .await
     .expect("the source answers");
+    assert!(asked_at.elapsed() < Duration::from_secs(8));
     assert!(matches!(
         refused,
         agentz_client::network::PulledLogin::Stopped
@@ -451,7 +461,7 @@ async fn keys_sync_as_key_logins() {
     std::fs::create_dir_all(source_dir.path().join("agents")).expect("agents");
     std::fs::write(
         source_dir.path().join("agents/accounts.json"),
-        r#"{"mock": {"accounts": [{"id": 1, "logs_in_with_key": true}], "last_id": 1, "colors_given": true}}"#,
+        r#"{"mock": {"accounts": [{"id": 1, "logs_in_with_key": true}], "last_id": 1}}"#,
     )
     .expect("accounts");
     let source_home = account_home(source_dir.path(), SOURCE_ACCOUNT);

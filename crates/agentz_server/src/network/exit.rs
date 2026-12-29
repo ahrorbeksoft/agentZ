@@ -52,12 +52,8 @@ struct ExitListening {
 
 impl ExitState {
     pub(super) fn new(folder: &std::path::Path) -> Self {
-        let machines = ExitMachines::load(folder).unwrap_or_else(|error| {
-            log::error!("{error:#}");
-            ExitMachines::empty(folder)
-        });
         Self {
-            machines,
+            machines: ExitMachines::load(folder),
             listening: Vec::new(),
             error: None,
             tunnels: HashMap::new(),
