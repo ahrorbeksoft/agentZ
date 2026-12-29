@@ -348,9 +348,11 @@ async fn a_generated_title_stays_after_a_restart() {
     client.projects = Some(session.projects);
     // Its agent names the thread after this one.
     prompt_and_wait(&mut client, thread_id, "demo").await;
-    prompt_and_wait(&mut client, thread_id, "hello again").await;
+    prompt_and_wait(&mut client, thread_id, "stream 40 20").await;
     assert!(is_titled(&client), "{:?}", thread_title(&client, thread_id));
-    assert_eq!(title_cli_calls(clis.path()).len(), 1);
+    // One asked for now is done well after any that the first of those turns started.
+    client.ok(Request::RegenerateTitle(thread_id)).await;
+    assert_eq!(title_cli_calls(clis.path()).len(), 2);
 }
 
 /// The app's dictation clean-up runs the CLI it names, as titles do, with the instructions
