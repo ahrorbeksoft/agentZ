@@ -37,15 +37,16 @@ fn same_kind(a: &ThreadUndo, b: &ThreadUndo) -> bool {
     std::mem::discriminant(a) == std::mem::discriminant(b)
 }
 
-/// That a change was refused, as the machine named isn't connected.
+/// That a change was refused, as the machine named isn't connected, or that a copy was made.
 pub(super) struct RefusalNotice {
     words: SharedString,
     _expiry: Task<()>,
 }
 
 impl Sidebar {
-    /// Says for a moment, above the undo notice's place, why what was asked for wasn't done.
-    pub(super) fn show_refusal(&mut self, words: impl Into<SharedString>, cx: &mut Context<Self>) {
+    /// Says for a moment, above the undo notice's place, why what was asked for wasn't done, or
+    /// that it was where nothing else shows it.
+    pub(crate) fn show_note(&mut self, words: impl Into<SharedString>, cx: &mut Context<Self>) {
         let expiry = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(UNDO_DURATION).await;
             this.update(cx, |this, cx| {

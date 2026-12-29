@@ -73,6 +73,12 @@ fn read_markdown(
     }
 }
 
+/// Set as a thread is copied, for the shell to say so on a phone (`design/phone`), where the
+/// menu that copied it is gone and nothing else changes.
+pub(crate) struct CopiedThread;
+
+impl gpui::Global for CopiedThread {}
+
 pub(crate) fn copy_as_markdown(
     client: &Entity<ServerClient>,
     thread: ThreadId,
@@ -108,6 +114,9 @@ pub(crate) fn copy_as_markdown(
                 cx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string(markdown)))
             }
             .await;
+            if copied.is_ok() {
+                cx.update(|_, cx| cx.set_global(CopiedThread)).ok();
+            }
             say_if_failed("Couldn't copy the thread", copied, cx);
         })
         .detach();

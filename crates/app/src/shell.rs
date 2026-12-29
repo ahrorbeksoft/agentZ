@@ -592,6 +592,13 @@ impl Shell {
             }),
             // Pages an artifact publishes take the app's theme, live (`design/artifacts`).
             cx.observe_global::<theme::GlobalTheme>(|this, cx| this.push_page_theme(cx)),
+            cx.observe_global::<crate::thread_markdown::CopiedThread>(|this, cx| {
+                if this.is_phone {
+                    this.sidebar
+                        .update(cx, |sidebar, cx| sidebar.show_note("Copied the thread", cx));
+                    cx.notify();
+                }
+            }),
             // A new picture with the same theme and opacity keeps the theme as it was, and
             // turning chats off or on changes what the pages list.
             cx.observe(&AppSettingsStore::global(cx), |this, _, cx| {

@@ -301,10 +301,10 @@ impl Sidebar {
                     }
                     MachinesEvent::Refused(machine) => {
                         let machine = this.machines.read(cx).label(*machine, cx);
-                        this.show_refusal(format!("{machine} is offline, so nothing changed"), cx)
+                        this.show_note(format!("{machine} is offline, so nothing changed"), cx)
                     }
                     MachinesEvent::TitleFailed(reason) => {
-                        this.show_refusal(format!("Couldn't title the thread: {reason}"), cx)
+                        this.show_note(format!("Couldn't title the thread: {reason}"), cx)
                     }
                     _ => {}
                 },

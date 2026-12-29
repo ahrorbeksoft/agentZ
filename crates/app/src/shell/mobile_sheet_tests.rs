@@ -238,3 +238,14 @@ fn back_from_a_project_goes_to_all_of_them(cx: &mut TestAppContext) {
     assert_eq!(scope(cx), Scope::All);
     assert!(!go_back(cx));
 }
+
+/// Nothing else on a phone shows that a thread was copied.
+#[gpui::test]
+fn a_copied_thread_is_said_over_the_message_box(cx: &mut TestAppContext) {
+    let (_shell, cx) = phone_with_thread(cx);
+    assert!(cx.debug_bounds("refusal-notice").is_none());
+    cx.update(|_, cx| cx.set_global(crate::thread_markdown::CopiedThread));
+    cx.run_until_parked();
+    let note = cx.debug_bounds("refusal-notice").expect("the note");
+    assert!(note.bottom() <= px(844. - 60.), "{note:?}");
+}
