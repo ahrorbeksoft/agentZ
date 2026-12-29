@@ -174,6 +174,17 @@ impl ProjectStore {
         }
     }
 
+    /// [`Self::record_thread_activity`] for a terminal's output, which goes on all day for a
+    /// dev server's log: the time is saved with the next change that's saved, or as the store
+    /// is flushed, rather than the whole state each time for it alone.
+    pub fn record_terminal_activity(&mut self, id: ThreadId) {
+        if let Some(thread) = self.threads.iter_mut().find(|thread| thread.id == id) {
+            thread.last_activity_at = Some(crate::clock::now());
+            self.has_unsaved_activity = true;
+            self.runtime_changed();
+        }
+    }
+
     pub fn record_thread_activity(&mut self, id: ThreadId) {
         if let Some(thread) = self.threads.iter_mut().find(|thread| thread.id == id) {
             thread.last_activity_at = Some(crate::clock::now());

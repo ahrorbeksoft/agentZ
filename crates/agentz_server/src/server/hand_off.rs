@@ -107,10 +107,11 @@ impl Server {
         running
     }
 
-    fn hand_off_sockets(&self, executable: Option<PathBuf>) -> Result<Sockets> {
+    fn hand_off_sockets(&mut self, executable: Option<PathBuf>) -> Result<Sockets> {
         if self.handing_off {
             return Err(anyhow!("the server is already being updated"));
         }
+        self.save_for_the_next_server()?;
         let own = self
             .agent_control
             .as_ref()
@@ -202,11 +203,16 @@ impl Server {
                         .find(|(_, session_thread)| *session_thread == thread_id)
                         .map(|(token, _)| token.clone());
                     let mcp_token = self.mcp_proxy.token_of(*thread_id);
+                    let mcp_routes = mcp_token
+                        .as_deref()
+                        .map(|token| self.mcp_proxy.hand_off_routes(token))
+                        .unwrap_or_default();
                     agents.push(HandedOffThread {
                         thread_id: *thread_id,
                         agent: handed.snapshot,
                         token,
                         mcp_token,
+                        mcp_routes,
                     });
                     agent_pipes.push(AgentPipes {
                         stdin: handed.stdin,
@@ -234,6 +240,7 @@ impl Server {
         self.attachment_writer.flush();
         self.accounts.flush_saves();
         self.queues.flush_saves();
+        self.saved_workspace_setups.flush();
         self.artifacts.flush_writes();
         let mut keys: Vec<TerminalKey> = Vec::new();
         let mut terminals = Vec::new();
@@ -303,26 +310,23 @@ impl Server {
         keys: Vec<TerminalKey>,
         threads: Vec<ThreadId>,
         follow_ups: Vec<(ThreadId, Vec<FollowUp>)>,
-        handover: Result<(Handover, bool)>,
+        handover: Result<Handover>,
     ) {
         self.handing_off = false;
-        let result =
-            handover.and_then(|(handover, took_agents)| handover.commit().map(|()| took_agents));
-        match result {
-            Ok(took_agents) => {
+        // A checkout may have ended since: the new server reads the file again once it's told
+        // to take over.
+        self.saved_workspace_setups.flush();
+        match handover.and_then(Handover::commit) {
+            Ok(()) => {
                 self.detach_terminals(&keys);
                 if let Some(pages) = &self.pages {
                     pages.stop_listening();
                 }
                 self.network.exit_handed_off();
                 self.exit_routes.handed_off();
-                // A server from before agents were handed over didn't take them: they end with
-                // this one, as they did then.
-                if took_agents {
-                    for thread_id in &threads {
-                        if let Some(thread) = self.threads.get_mut(thread_id) {
-                            thread.release();
-                        }
+                for thread_id in &threads {
+                    if let Some(thread) = self.threads.get_mut(thread_id) {
+                        thread.release();
                     }
                 }
                 // The new server owns the state files now.
@@ -333,6 +337,7 @@ impl Server {
                 self.attachment_writer.stop_writing();
                 self.accounts.stop_saving();
                 self.queues.stop_saving();
+                self.saved_workspace_setups.stop_saving();
                 self.artifacts.stop_writing();
                 self.handed_off.store(true, Ordering::Release);
                 log::info!("handed off to the new server; stopping");
@@ -348,6 +353,7 @@ impl Server {
                 }
                 self.resume_terminals(&keys);
                 self.queue_again(follow_ups);
+                self.resume_workspace_setups();
                 reply(self, Err(error.context("handing off to the new server")));
             }
         }
@@ -404,10 +410,9 @@ impl Server {
                     .and_then(|record| record.session_login.clone()),
             );
             thread.set_attachments(self.attachments_for_thread(thread_id));
-            let (queued_messages, steering) = self.queues.state(thread_id);
-            thread.set_queued_messages(queued_messages, steering);
+            self.queues.show_in(thread_id, &mut thread);
+            thread.set_workspace_setup(self.workspace_setup(thread_id));
             if let Some(token) = handed.token {
-                thread.restore_tool_token(&token);
                 self.tool_sessions.insert(token, thread_id);
                 give_thread_instructions(self, &mut thread, thread_id, true);
             } else {
@@ -424,18 +429,20 @@ impl Server {
                 })
             {
                 self.mcp_proxy.register(
-                    mcp_token,
+                    mcp_token.clone(),
                     crate::mcp_proxy::Session {
                         thread_id,
                         routes: crate::mcp_proxy::plan_routes(&self.mcp_servers, &session_account),
                         account: session_account,
                     },
                 );
+                self.mcp_proxy.adopt_routes(&mcp_token, handed.mcp_routes);
             }
             // The server before saved it as it handed the thread over.
             if let Some(revision) = thread.conversation_revision() {
                 self.saved_transcripts.insert(thread_id, revision);
             }
+            self.adopt_setup_cards(thread_id, &mut thread);
             let connection = ConnectionId::Thread(thread_id);
             self.forward(inbox, move |message| {
                 super::Input::Thread(connection, message)

@@ -4,7 +4,9 @@
 
 use std::time::Duration;
 
-use agentz_protocol::Request;
+use agentz_protocol::diff::{DiffStatus, RestoreAvailability, ThreadDiff};
+use agentz_protocol::terminal::{TerminalExit, TerminalFrame};
+use agentz_protocol::{Request, Response};
 use gpui::{Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point};
 use projects::{ProjectId, Thread, ThreadId};
 
@@ -545,6 +547,37 @@ fn the_group_with_the_keys_is_outlined(cx: &mut TestAppContext) {
     );
 }
 
+/// Beside the thread a group is outlined only while the keys go to it, not to the thread.
+#[gpui::test]
+fn no_group_is_outlined_while_the_thread_has_the_keys(cx: &mut TestAppContext) {
+    let (shell, cx) = open_five(cx);
+    set_panel(&shell, PanelState::Open, cx);
+    open_file(&shell, PAY, cx);
+    press(ToggleDiff, cx);
+    shell.update(cx, |shell, cx| {
+        let (group, index) = shell
+            .panel_tabs(cx)
+            .and_then(|(_, tabs)| tabs.find(&pay()))
+            .expect("the file's tab");
+        let direction = crate::tabbed_panel::layout::Direction::Horizontal;
+        shell.split_panel_tab(group, index, direction, cx)
+    });
+    cx.run_until_parked();
+    settle(cx);
+    let outlined = |cx: &mut VisualTestContext| {
+        shell.update_in(cx, |shell, window, cx| {
+            let (_, tabs) = shell.panel_tabs(cx)?;
+            shell.outlined_group(&tabs, window, cx)
+        })
+    };
+    assert!(file_has_focus(&shell, cx));
+    assert_eq!(outlined(cx), Some(2));
+    shell.update_in(cx, |shell, window, cx| shell.focus_main(window, cx));
+    cx.run_until_parked();
+    assert!(thread_has_focus(&shell, cx));
+    assert_eq!(outlined(cx), None);
+}
+
 /// A thread has one view: a tab of another's panel, its own place and hidden, each has what's
 /// typed in it and where it's scrolled.
 #[gpui::test]
@@ -945,8 +978,8 @@ fn changes_do_not_open_under_settings(cx: &mut TestAppContext) {
     assert!(!shell.read_with(cx, |shell, cx| shell.shows_changes_for_test(cx)));
 }
 
-/// A terminal thread is a tab too: Restart is at the end of the tabs, and its × is Close
-/// Terminal in the tab's menu.
+/// A terminal thread is a tab too: once its shell has ended Restart is at the end of the tabs,
+/// and its name's menu, with Restart and Close Terminal, is in the tab's.
 #[gpui::test]
 fn a_terminal_threads_tab_has_its_tools(cx: &mut TestAppContext) {
     let (shell, cx) = open_five(cx);
@@ -954,17 +987,74 @@ fn a_terminal_threads_tab_has_its_tools(cx: &mut TestAppContext) {
         [serde_json::json!({"id": 9, "project_id": 1, "title": "Build", "terminal": {}})],
         cx,
     );
+    let client = cx.update(|_, cx| Machines::local(cx));
+    client.update(cx, |client, _| {
+        client.answer_for_test(|request| {
+            matches!(request, Request::SubscribeTerminal(_)).then(|| {
+                Response::TerminalFrame(TerminalFrame {
+                    exited: Some(TerminalExit {
+                        code: Some(1),
+                        signal: None,
+                    }),
+                    ..Default::default()
+                })
+            })
+        })
+    });
     open(&shell, 9, cx);
-    assert!(is_shown("close-terminal", cx));
+    click("thread-header-title", cx);
+    assert!(is_shown("MENU_ITEM-Close Terminal", cx));
+    cx.simulate_keystrokes("escape");
     set_panel(&shell, PanelState::FullScreen, cx);
     press(ToggleDiff, cx);
     click("panel-tab-own", cx);
-    assert!(!is_shown("close-terminal", cx));
+    assert!(!is_shown("terminal-thread-header", cx));
+    assert!(is_shown("restart-terminal", cx));
     let tools = bounds("own-tab-tools", cx);
     assert!(tools.size.width > px(40.), "Restart");
     assert!(tools.right() <= bounds("panel-new-tab-1", cx).left());
+    let tab = bounds("panel-tab-own", cx).center();
+    cx.simulate_mouse_down(tab, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(tab, MouseButton::Right, Modifiers::none());
+    for _ in 0..3 {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+    }
+    assert!(is_shown("MENU_ITEM-Restart", cx));
+    assert!(is_shown("MENU_ITEM-Close Terminal", cx));
+    cx.simulate_keystrokes("escape");
     set_panel(&shell, PanelState::Open, cx);
-    assert!(is_shown("close-terminal", cx));
+    assert!(is_shown("terminal-thread-header", cx));
+}
+
+/// The count in a terminal thread's header is of all its turns, and that's what it opens, not
+/// the latest one.
+#[gpui::test]
+fn a_terminals_count_opens_what_it_counts(cx: &mut TestAppContext) {
+    let (shell, cx) = open_five(cx);
+    let client = cx.update(|_, cx| Machines::local(cx));
+    let store = client.read_with(cx, |client, _| client.projects().clone());
+    let changes = projects::TaskChanges {
+        files: 3,
+        additions: 12,
+        deletions: 3,
+    };
+    store.update(cx, |store, _| {
+        store.keep_changes(ThreadId(9), crate::agent_view::ChangeStat::of_task(changes))
+    });
+    add_threads(
+        [serde_json::json!({"id": 9, "project_id": 1, "title": "Build", "terminal": {}})],
+        cx,
+    );
+    open(&shell, 9, cx);
+    click("header-changes", cx);
+    let scope = shell.read_with(cx, |shell, cx| {
+        shell
+            .diff_panel
+            .as_ref()
+            .map(|panel| panel.read(cx).scope())
+    });
+    assert_eq!(scope, Some(agentz_protocol::diff::DiffScope::All));
 }
 
 /// A phone has no panel, whatever a wider window left it at: its key does nothing, and changes
@@ -1025,4 +1115,58 @@ fn a_phone_keeps_only_what_it_draws(cx: &mut TestAppContext) {
     assert!(!is_shown("diff-panel", cx));
     to_phone(cx);
     assert!(!is_shown("diff-panel", cx));
+}
+
+/// Undo Revert's key works from the whole window while Changes shows it, but not under Settings
+/// or behind another tab, where nothing says what it would bring back.
+#[gpui::test]
+fn undo_reverts_key_works_while_changes_shows_it(cx: &mut TestAppContext) {
+    let (shell, cx) = open_five(cx);
+    let client = cx.update(|_, cx| Machines::local(cx));
+    client.update(cx, |client, _| {
+        client.answer_for_test(|request| match request {
+            Request::ThreadDiff { .. } | Request::UndoRevert { .. } => {
+                Some(Response::ThreadDiff(ThreadDiff {
+                    status: DiffStatus::Ready,
+                    turns: 1,
+                    files: Vec::new(),
+                    truncated: false,
+                    restore: RestoreAvailability::Available,
+                    finished_turns: Vec::new(),
+                    base_ref: None,
+                    added: 0,
+                    removed: 0,
+                    undo_revert: true,
+                }))
+            }
+            _ => None,
+        });
+    });
+    let undos = |cx: &mut VisualTestContext| {
+        let sent = client.read_with(cx, |client, _| client.sent_for_test());
+        sent.iter()
+            .filter(|request| matches!(request, Request::UndoRevert { .. }))
+            .count()
+    };
+    let press_undo = |cx: &mut VisualTestContext| {
+        shell.update_in(cx, |shell, window, cx| {
+            window.focus(&shell.focus_handle, cx)
+        });
+        press(UndoRevert, cx);
+    };
+    press_undo(cx);
+    assert_eq!(undos(cx), 0, "Changes is closed");
+    press(ToggleSidePanel, cx);
+    assert_eq!(drawn_tabs(&shell, cx), [[PanelTab::Changes]]);
+    press_undo(cx);
+    assert_eq!(undos(cx), 1);
+
+    press(crate::OpenSettings, cx);
+    press_undo(cx);
+    assert_eq!(undos(cx), 1, "under Settings");
+    shell.update_in(cx, |shell, window, cx| shell.close_settings(window, cx));
+    cx.run_until_parked();
+    open_file(&shell, PAY, cx);
+    press_undo(cx);
+    assert_eq!(undos(cx), 1, "behind a file");
 }

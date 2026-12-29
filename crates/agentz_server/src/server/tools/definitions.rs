@@ -80,6 +80,16 @@ pub(super) fn definitions(design_defaults: &DesignDefaults, native_subagents: bo
     delegate_task_properties["timeoutMs"] = json!({"type": "integer", "minimum": 1, "maximum": MAX_TASK_WAIT.as_millis() as u64, "description": "Mode wait only. At most 45000 (the default). A timeout doesn't cancel the task."});
     let mut launch_with_request_id = launch.clone();
     launch_with_request_id["properties"]["clientRequestId"] = client_request_id.clone();
+    let launch = one_of_several(launch, "agentz_thread_launch");
+    let delegated_task = one_of_several(
+        json!({
+            "type": "object",
+            "properties": delegated_task_properties(false),
+            "required": ["task"],
+            "additionalProperties": false,
+        }),
+        "delegate_task",
+    );
     let mut tools = json!([
         {
             "name": "orchestrator_capabilities",
@@ -108,7 +118,7 @@ pub(super) fn definitions(design_defaults: &DesignDefaults, native_subagents: bo
         {
             "name": "agentz_thread_read",
             "title": "Read an agentZ thread",
-            "description": "Read a thread's state and a paginated timeline, from a thread in any project; a thread outside the calling project names its projectId and projectName. The default messages view returns user messages, agent messages and plans; activity also returns thoughts and summarized tool calls. Continue with afterPosition=nextPosition while hasMore is true. position reads the one item there, whatever its kind, as a context handoff names the items it left out. Long item text is cut at maxCharsPerItem and marked textTruncated.",
+            "description": "Read a thread's state and a paginated timeline, from a thread in any project; a thread outside the calling project names its projectId and projectName. The default messages view returns user messages, agent messages and plans; activity also returns thoughts and summarized tool calls. Continue with afterPosition=nextPosition while hasMore is true: a page of long items holds fewer than limit. position reads the one item there, whatever its kind, as a context handoff names the items it left out. Long item text is cut at maxCharsPerItem and marked textTruncated.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -214,7 +224,7 @@ pub(super) fn definitions(design_defaults: &DesignDefaults, native_subagents: bo
         {
             "name": "agentz_thread_organize",
             "title": "Organize an agentZ thread",
-            "description": "Pin, unpin, archive or unarchive a thread, in any project. Omit threadId for this thread. Pinned threads list first in the sidebar; pinning an archived thread brings it back. Archiving doesn't stop a turn in progress; archived threads move to Thread History, unpinned. Deleting threads is left to the user.",
+            "description": "Pin, unpin, archive or unarchive a thread, in any project. Omit threadId for this thread. Pinned threads list first in the sidebar; pinning an archived thread brings it back. Archiving doesn't stop a turn in progress; archived threads move to Archived, unpinned. Deleting threads is left to the user.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -264,12 +274,7 @@ pub(super) fn definitions(design_defaults: &DesignDefaults, native_subagents: bo
                 "properties": {
                     "tasks": {
                         "type": "array",
-                        "items": {
-                            "type": "object",
-                            "properties": delegated_task_properties(false),
-                            "required": ["task"],
-                            "additionalProperties": false,
-                        },
+                        "items": delegated_task,
                         "minItems": 1,
                         "maxItems": MAX_BATCH_TASKS,
                     },
@@ -459,6 +464,24 @@ pub(super) fn definitions(design_defaults: &DesignDefaults, native_subagents: bo
         }
     }
     tools
+}
+
+/// A tool's input as an item of the tool that takes several: its fields' descriptions are left
+/// to `tool`, which has them. Most agents carry every definition in each request, where the
+/// same words twice only cost.
+fn one_of_several(mut item: Value, tool: &str) -> Value {
+    if let Some(properties) = item["properties"].as_object_mut() {
+        for (name, property) in properties {
+            // Where a task runs is only this tool's.
+            if name != "machine"
+                && let Some(property) = property.as_object_mut()
+            {
+                property.remove("description");
+            }
+        }
+    }
+    item["description"] = json!(format!("Its fields are {tool}'s, which describes them."));
+    item
 }
 
 #[cfg(test)]

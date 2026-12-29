@@ -157,7 +157,7 @@ impl AgentThread {
                 return;
             }
         }
-        let notice = self.show_notice(
+        let notice = self.add_notice(
             acp::NoticeSeverity::Info,
             title.clone(),
             Some(reason.clone()).filter(|reason| !reason.is_empty()),

@@ -56,7 +56,7 @@ jobs:
         with:
           tool: cargo-nextest
       - name: Tests
-        run: cargo nextest run -p app --features gpui_platform/runtime_shaders
+        run: cargo nextest run -p app -p gpui_web --features gpui_platform/runtime_shaders
 
   server:
     name: Test the server and libraries

@@ -691,6 +691,8 @@ fn a_long_diff_line_scrolls_sideways(cx: &mut TestAppContext) {
         "lines {lines:?} should overflow scroller {scroller:?}"
     );
     assert!(scroller.right() <= px(480.));
+    // The scrollbar lies under the last line, not over it.
+    assert!(scroller.bottom() - lines.bottom() >= px(10.));
     let initial_left = lines.left();
     cx.simulate_mouse_move(scroller.center(), None, gpui::Modifiers::none());
     cx.simulate_event(gpui::ScrollEvent {

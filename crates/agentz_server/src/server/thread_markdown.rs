@@ -8,7 +8,6 @@ use anyhow::{Result, anyhow};
 use projects::ThreadId;
 
 use super::{ClientId, Server};
-use crate::transcripts;
 
 impl Server {
     /// Answers with the thread's conversation as Markdown: from its agent's thread while that
@@ -30,20 +29,8 @@ impl Server {
             let markdown = self.markdown_of(thread_id, &thread.entries);
             return self.respond(client, id, Ok(Response::ThreadMarkdown(markdown)));
         }
-        let data_dir = self.data_dir.clone();
-        let saver = self.transcript_saver.handle();
         self.spawn_then(
-            async move {
-                tokio::task::spawn_blocking(move || {
-                    if let Some(saver) = saver {
-                        saver.flush_thread(thread_id);
-                    }
-                    transcripts::load(&data_dir, thread_id)
-                })
-                .await
-                .map_err(|error| anyhow!("reading the transcript: {error}"))
-                .and_then(|read| read)
-            },
+            self.read_transcript(thread_id),
             move |server, read: Result<Option<agent_thread::Transcript>>| {
                 let result = read.map(|transcript| {
                     let entries = transcript.map(|transcript| transcript.entries);

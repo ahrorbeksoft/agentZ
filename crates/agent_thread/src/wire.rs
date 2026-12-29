@@ -656,12 +656,20 @@ async fn read_lines(
     mut on_line: impl FnMut(String),
 ) -> bool {
     let mut chunk = vec![0u8; 64 * 1024];
+    // Up to here `rest` has no line's end: an image an agent reads is one line of megabytes,
+    // which isn't looked through again as each chunk of it comes.
+    let mut searched = 0;
     loop {
-        while let Some(end) = reader.rest.iter().position(|byte| *byte == b'\n') {
-            let line: Vec<u8> = reader.rest.drain(..=end).collect();
-            let line = String::from_utf8_lossy(&line[..end]);
+        let mut taken = 0;
+        while let Some(found) = memchr::memchr(b'\n', &reader.rest[searched..]) {
+            let end = searched + found;
+            let line = String::from_utf8_lossy(&reader.rest[taken..end]);
             on_line(line.trim_end_matches('\r').to_string());
+            taken = end + 1;
+            searched = taken;
         }
+        reader.rest.drain(..taken);
+        searched = reader.rest.len();
         tokio::select! {
             biased;
             _ = &mut *stopped => return false,
@@ -722,6 +730,47 @@ mod tests {
             None
         );
         assert!(state.prompts.is_empty());
+    }
+
+    /// Lines come whole however the pipe cuts them, one of megabytes too, and a stop keeps the
+    /// part of a line read for whoever reads on.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn lines_come_whole_however_the_pipe_cuts_them() {
+        let (mut sender, receiver) = pipe::pipe().expect("a pipe");
+        let mut reader = LineReader {
+            pipe: InputPipe::Unix(receiver),
+            rest: Vec::new(),
+        };
+        let long = "x".repeat(3 * 1024 * 1024);
+        let sent = format!("one\r\n{long}\ntwo\n\nthe ha");
+        let writing = tokio::spawn(async move {
+            sender.write_all(sent.as_bytes()).await.expect("written");
+            sender
+        });
+        let (stop, mut stopped) = oneshot::channel();
+        let mut stop = Some(stop);
+        let mut lines = Vec::new();
+        let closed = read_lines(&mut reader, &mut stopped, |line| {
+            lines.push(line);
+            if lines.len() == 4
+                && let Some(stop) = stop.take()
+            {
+                stop.send(()).ok();
+            }
+        })
+        .await;
+        assert!(!closed);
+        assert!(lines == ["one", &long, "two", ""]);
+
+        let mut sender = writing.await.expect("the writer");
+        sender.write_all(b"lf\nend").await.expect("written");
+        drop(sender);
+        let (_stop, mut stopped) = oneshot::channel();
+        lines.clear();
+        assert!(read_lines(&mut reader, &mut stopped, |line| lines.push(line)).await);
+        assert_eq!(lines, ["the half"]);
+        assert_eq!(reader.rest, b"end");
     }
 
     /// Another agent queues a prompt sent into a running turn, or refuses it.

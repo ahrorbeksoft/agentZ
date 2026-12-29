@@ -6,23 +6,11 @@ use super::*;
 /// new branch before its answer.
 #[tokio::test(flavor = "multi_thread")]
 async fn thread_branches_commits_and_diff_against_the_base() {
-    if child_process::output(tokio::process::Command::new("git").arg("--version"))
-        .await
-        .is_err()
-    {
-        return;
-    }
     let Some(server) = TestServer::start() else {
         return;
     };
     let repository = server.project_dir.path();
-    git(repository, &["init", "-q", "-b", "main"]).await;
-    git(repository, &["config", "user.name", "Test"]).await;
-    git(repository, &["config", "user.email", "test@example.com"]).await;
-    git(repository, &["config", "commit.gpgsign", "false"]).await;
-    std::fs::write(repository.join("README.md"), "one\n").expect("a file");
-    git(repository, &["add", "."]).await;
-    git(repository, &["commit", "-q", "-m", "first"]).await;
+    make_repository(repository, &[("README.md", "one\n")]).await;
 
     let mut client = server.connect().await;
     let Response::Session(session) = client.ok(Request::SubscribeSession).await else {
@@ -91,6 +79,23 @@ async fn thread_branches_commits_and_diff_against_the_base() {
             ("new.txt", FileChange::Added, 1, 0),
         ]
     );
+    // The panel's row counts them without the patch.
+    assert_eq!(
+        client
+            .ok(Request::ThreadChanges {
+                thread_id: thread,
+                scope: DiffScope::AgainstBase,
+            })
+            .await,
+        Response::ThreadChanges {
+            changes: projects::TaskChanges {
+                files: 2,
+                additions: 2,
+                deletions: 0,
+            },
+            base_ref: Some("main".into()),
+        }
+    );
 
     let Response::GitCommitted { sha, pushed } = client
         .ok(Request::GitCommit {
@@ -123,22 +128,11 @@ async fn thread_branches_commits_and_diff_against_the_base() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn turns_are_checkpointed_for_diffs() {
-    if child_process::output(tokio::process::Command::new("git").arg("--version"))
-        .await
-        .is_err()
-    {
-        return;
-    }
     let Some(server) = TestServer::start() else {
         return;
     };
     let repository = server.project_dir.path();
-    git(repository, &["init", "-q", "-b", "main"]).await;
-    git(repository, &["config", "user.name", "Test"]).await;
-    git(repository, &["config", "user.email", "test@example.com"]).await;
-    std::fs::write(repository.join("README.md"), "one\n").expect("a file");
-    git(repository, &["add", "."]).await;
-    git(repository, &["commit", "-q", "-m", "first"]).await;
+    make_repository(repository, &[("README.md", "one\n")]).await;
 
     let mut client = server.connect().await;
     assert!(
@@ -276,24 +270,11 @@ async fn turns_are_checkpointed_for_diffs() {
 /// thread switched itself doesn't count.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_branch_switch_refuses_while_another_thread_works_in_the_checkout() {
-    if child_process::output(tokio::process::Command::new("git").arg("--version"))
-        .await
-        .is_err()
-    {
-        return;
-    }
     let Some(server) = TestServer::start() else {
         return;
     };
     let repository = server.project_dir.path();
-    git(repository, &["init", "-q", "-b", "main"]).await;
-    git(repository, &["config", "user.name", "Test"]).await;
-    git(repository, &["config", "user.email", "test@example.com"]).await;
-    git(repository, &["config", "commit.gpgsign", "false"]).await;
-    std::fs::create_dir(repository.join("app")).expect("a subfolder");
-    std::fs::write(repository.join("app/main.rs"), "fn main() {}\n").expect("a file");
-    git(repository, &["add", "."]).await;
-    git(repository, &["commit", "-q", "-m", "first"]).await;
+    make_repository(repository, &[("app/main.rs", "fn main() {}\n")]).await;
     git(repository, &["branch", "other"]).await;
     let links = tempfile::tempdir().expect("temp dir");
     let link = links.path().join("app");
@@ -357,12 +338,6 @@ async fn a_branch_switch_refuses_while_another_thread_works_in_the_checkout() {
 /// stopped and the commit stays (`design/upstream-features/`, topic 8 A).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_push_can_be_stopped() {
-    if child_process::output(tokio::process::Command::new("git").arg("--version"))
-        .await
-        .is_err()
-    {
-        return;
-    }
     let Some(server) = TestServer::start() else {
         return;
     };
@@ -370,7 +345,6 @@ async fn a_push_can_be_stopped() {
     git(repository, &["init", "-q", "-b", "main"]).await;
     git(repository, &["config", "user.name", "Test"]).await;
     git(repository, &["config", "user.email", "test@example.com"]).await;
-    git(repository, &["config", "commit.gpgsign", "false"]).await;
     // A remote that never answers, as one that's down or waits for a login does.
     git(repository, &["config", "core.sshCommand", "sleep 60 #"]).await;
     git(

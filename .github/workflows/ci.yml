@@ -68,7 +68,10 @@ jobs:
         with:
           tool: cargo-nextest
       - name: Tests
-        run: cargo nextest run -p app --features gpui_platform/runtime_shaders
+        run: >-
+          cargo nextest run -p app -p code_highlight -p gpui_web -p icons -p mermaid_render
+          -p mermaid_svg -p search_folding -p speech -p text_input
+          --features gpui_platform/runtime_shaders
 
   test-server:
     name: Test the server and libraries
@@ -104,4 +107,4 @@ jobs:
         with:
           node-version: 24
       - name: Test the accounts Worker
-        run: node --test site/web/worker/worker.test.mjs site/web/worker/wasm.test.mjs site/web/sw.test.mjs
+        run: node --test site/web/worker/worker.test.mjs site/web/worker/wasm.test.mjs site/web/sw.test.mjs site/web/oauth/derive.test.mjs site/web/dictation-worker.test.mjs

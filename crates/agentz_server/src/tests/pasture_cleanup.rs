@@ -381,6 +381,7 @@ async fn a_pasture_on_a_drive_that_isnt_connected_is_kept() {
     client.ok(Request::SubscribeSession).await;
     let connection = ConnectionId::Thread(thread);
     client.subscribe_thread(connection).await;
+    client.ok(Request::ArchiveThread(thread)).await;
     let refused = client
         .request(Request::Prompt {
             connection,
@@ -389,6 +390,17 @@ async fn a_pasture_on_a_drive_that_isnt_connected_is_kept() {
         })
         .await
         .expect_err("its folder is away");
+    client.ok(Request::SubscribeSession).await;
+    let Response::Session(session) = client.ok(Request::SubscribeSession).await else {
+        panic!("expected a session snapshot");
+    };
+    client.projects = Some(session.projects);
+    assert!(
+        client
+            .project_thread(thread)
+            .is_some_and(|thread| thread.archived_at.is_some()),
+        "a message refused brings nothing back"
+    );
     assert!(
         refused.message.contains("on a drive that isn't connected"),
         "{}",
@@ -570,4 +582,98 @@ impl TestClient {
             _ => None,
         })
     }
+}
+
+/// A server that ends while a removed pasture made again runs its setup commands leaves its
+/// folder there, where other threads can work until Retry: what they wrote stays. The message,
+/// which came from the queue, waits with the pasture alone, and goes once.
+#[tokio::test(flavor = "multi_thread")]
+async fn retry_keeps_a_pasture_another_thread_works_in_by_then() {
+    use agentz_protocol::workspace::{SetupStepKind, SetupStepState, WorkspaceSetup};
+
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let (remotes, repository, _origin) = project_with_origin(&server).await;
+    let mut client = server.connect().await;
+    client.ok(Request::SubscribeSession).await;
+    let project_id = client.add_project(&repository).await;
+    let (thread_id, pasture) = client.thread_in_new_pasture(project_id).await;
+    let connection = ConnectionId::Thread(thread_id);
+    client.ok(Request::UnsubscribeThread(connection)).await;
+    std::fs::write(pasture.join("merged.md"), "work\n").expect("a file");
+    git(&pasture, &["add", "."]).await;
+    commit(&pasture, "merged").await;
+    git(&pasture, &["push", "-q", "origin", "HEAD:main"]).await;
+    client
+        .ok(Request::SetCleanupRules(CleanupRules {
+            merged: true,
+            ..CleanupRules::default()
+        }))
+        .await;
+    client.wait_for_reason(&pasture, "Merged into main").await;
+    assert!(!pasture.exists());
+    client
+        .ok(Request::SetCleanupRules(CleanupRules::default()))
+        .await;
+
+    let gate = remotes.path().join("gate");
+    let held = format!("while [ ! -e '{}' ]; do sleep 0.02; done", gate.display());
+    std::fs::write(
+        repository.join(".cow.json"),
+        json!({"post_clone": {"run": [held]}}).to_string(),
+    )
+    .expect("a file");
+    client.subscribe_thread(connection).await;
+    client
+        .ok(Request::QueueMessage {
+            connection,
+            prompt: PromptPart::text("go on"),
+            message_id: None,
+        })
+        .await;
+    let setup = |client: &TestClient| client.thread(connection).workspace_setup().cloned();
+    client
+        .wait_until(|client| {
+            setup(client).is_some_and(|setup| {
+                setup.steps.iter().any(|step| {
+                    matches!(step.kind, SetupStepKind::Command(_))
+                        && step.state == SetupStepState::Running
+                })
+            })
+        })
+        .await;
+
+    let server = super::workspace_setups::restart(server, client).await;
+    let mut client = server.connect().await;
+    client.ok(Request::SubscribeSession).await;
+    client.subscribe_thread(connection).await;
+    client
+        .wait_until(|client| setup(client).is_some_and(|setup| WorkspaceSetup::is_failed(&setup)))
+        .await;
+    client
+        .ok(Request::CreateThread {
+            project_id,
+            agent_id: AgentId::new("mock"),
+            workspace: WorkspaceChoice::Existing(pasture.clone()),
+            account: Default::default(),
+            config_options: Vec::new(),
+        })
+        .await;
+    let written = pasture.join("written-since.md");
+    std::fs::write(&written, "another thread's\n").expect("a file");
+    std::fs::write(&gate, "").expect("a file");
+    client.ok(Request::RetryWorkspaceSetup(thread_id)).await;
+    client
+        .wait_until(|client| {
+            client
+                .user_messages(thread_id)
+                .contains(&"go on".to_string())
+                && !client.thread(connection).is_working()
+                && setup(client).is_none()
+        })
+        .await;
+    assert!(written.exists());
+    assert_eq!(client.user_messages(thread_id), ["hello", "go on"]);
+    assert!(client.queued_texts(thread_id).is_empty());
 }

@@ -1,16 +1,15 @@
 //! Settings › Sharing (design/network-access, topic 4 B): a machine's network access, set
 //! through requests to that machine's server, so a headless one is set from this Mac. Under
-//! the machine picker, as Skills and Storage have it: Network access's switches (This network,
-//! Tailscale and Browsers, topic 6 A), Who can connect with Pair a Device (the code, the link
-//! and its QR code, topic 10 A) and Trust my Tailscale account (topic 3 C), and the devices
-//! let in, each with Revoke. The Tailscale parts are in `tailscale`, and the Agent HTTPS
+//! the machine picker, as Skills and Storage have it: how the machine is reached (This network and
+//! Tailscale, which are always on, and Cloud Relay), Who can connect with Pair a Device (the
+//! code, the link and its QR code, topic 10 A), and the devices let in, each with Revoke. The Tailscale parts are in `tailscale`, and the Agent HTTPS
 //! exit's switch and the machines using it in `https_exit`.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agentz_protocol::network::{
     Device, DeviceKind, NetworkRequest, NetworkResponse, NetworkSettings, NetworkStatus,
-    PairingOffer, TailscaleState,
+    PairingOffer,
 };
 use gpui::{
     AnyElement, App, ClipboardItem, Context, Entity, Hsla, Window, canvas, fill, point, size,
@@ -20,12 +19,13 @@ use ui::{Switch, ToggleState, Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use super::header::PageHeader;
-use super::rows::{render_row_with_details, render_row_with_status};
+use super::rows::{render_empty_row, render_row_with_details, render_row_with_status};
 use super::{SettingsPage, render_section, render_section_with_actions};
 use crate::machines::MachineId;
 use crate::quick_loading::loading_line;
 use crate::server_client::ServerClient;
 use crate::times::format_ago;
+use crate::user_account::UserAccountStore;
 
 /// The QR code's side, with its quiet zone.
 const QR_SIZE: Pixels = px(112.);
@@ -68,6 +68,12 @@ impl SettingsPage {
         }
         self.sharing_page.paired = None;
         self.sharing_page.error = None;
+        // Whether there's a switch for connected apps, which the account's server says.
+        if shown.is_some()
+            && let Some(account) = UserAccountStore::try_global(cx)
+        {
+            account.update(cx, |account, cx| account.learn_connected_apps(cx));
+        }
         if let Some(client) = shown.and_then(|machine| self.machines.read(cx).client(machine, cx)) {
             client.update(cx, |client, cx| client.watch_network(true, cx));
         }
@@ -144,9 +150,7 @@ impl SettingsPage {
             None => format!("Starting listener on {addresses}…"),
         };
         let (tailscale, tailscale_line) = tailscale::tailscale_lines(&status.tailscale, cx);
-        let browsers_line = (status.tailscale.state == TailscaleState::Running)
-            .then(|| tailscale::browsers_line(&status.tailscale, true))
-            .flatten();
+        let browsers_line = tailscale::browsers_line(&status.tailscale);
         let tailscale_details = if let Some(browsers_line) = browsers_line {
             v_flex()
                 .gap_1p5()
@@ -163,24 +167,28 @@ impl SettingsPage {
             .map(|error| (SharedString::from(error), Color::Error));
         render_section(
             "Connect to this machine",
-            vec![
-                render_row_with_status(
+            [
+                Some(render_row_with_status(
                     "This network",
                     this_network,
                     error,
                     gpui::Empty.into_any_element(),
                     cx,
-                ),
-                render_row_with_details(
+                )),
+                Some(render_row_with_details(
                     "Tailscale",
                     tailscale,
                     Some(tailscale_details),
                     gpui::Empty.into_any_element(),
                     cx,
-                ),
-                self.render_cloud_relay_row(client, status, cx),
-                self.render_https_exit_row(client, status, cx),
-            ],
+                )),
+                Some(self.render_cloud_relay_row(client, status, cx)),
+                self.render_connected_apps_row(client, status, cx),
+                Some(self.render_https_exit_row(client, status, cx)),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
             cx,
         )
     }
@@ -193,9 +201,9 @@ impl SettingsPage {
     ) -> AnyElement {
         let machine = self.agents_machine;
         let listening = status.port.is_some();
-        // Use the browser-reachable Tailscale HTTPS or Cloud Relay hostname whenever active
-        // so the agent.1lc.uz link and QR code work in both apps and browsers.
-        let browsers = status.tailscale.serve_url.is_some() || status.relay.hostname.is_some();
+        // At `tailscale serve`'s address, the agent.1lc.uz link and QR code work in both apps
+        // and browsers. Cloud Relay takes no codes, only the account's own devices.
+        let browsers = status.tailscale.serve_url.is_some();
         let pair_button = Button::new("sharing-pair", "Pair a Device…")
             .style(ButtonStyle::Subtle)
             .label_size(LabelSize::Small)
@@ -377,17 +385,7 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let rows = if status.devices.is_empty() {
-            vec![
-                h_flex()
-                    .px_4()
-                    .py_3()
-                    .child(
-                        Label::new("No devices yet.")
-                            .size(LabelSize::Small)
-                            .color(Color::Muted),
-                    )
-                    .into_any_element(),
-            ]
+            vec![render_empty_row("No devices yet.")]
         } else {
             status
                 .devices
@@ -624,6 +622,7 @@ fn render_qr_code(text: &str) -> AnyElement {
         .into_any_element()
 }
 
+mod connected_apps;
 mod https_exit;
 mod machines_using;
 mod relay;

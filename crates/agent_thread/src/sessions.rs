@@ -224,7 +224,7 @@ impl AgentThread {
     /// The session didn't open for want of a login, so the message that waited for it fails, and
     /// its turn ends. A turn the agent still runs, in an active session it couldn't resume, goes
     /// on.
-    fn fail_waiting_message(&mut self) {
+    pub(crate) fn fail_waiting_message(&mut self) {
         if self.interrupted_session.is_some() && !self.turn_waits_for_session {
             return;
         }

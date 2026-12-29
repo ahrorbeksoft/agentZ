@@ -368,7 +368,7 @@ impl AgentThread {
         let connection = session.connection.clone();
         let antigravity_watcher = is_antigravity(self.view.state.agent_info.as_ref()).then(|| {
             AntigravityOutcomeWatcher::from_command(
-                self.view.state.command.as_ref(),
+                self.command.as_ref(),
                 session.session_id.0.as_ref(),
             )
         });

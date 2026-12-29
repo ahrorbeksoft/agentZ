@@ -1,13 +1,18 @@
 //! Matching what's typed in a search, ignoring case and accents: t3code's `foldSearchText`
 //! (`packages/shared/src/path.ts`), so "tim" finds "tìm" and "strasse" finds "Straße", in
-//! either Unicode spelling of an accent. Marks on other scripts' letters stay. The app's
-//! searches and the server's search of threads' messages fold alike.
+//! either Unicode spelling of an accent. Marks on other scripts' letters stay, and curly quotes
+//! match straight ones. The app's searches and the server's search of threads' messages fold
+//! alike. `ranking.rs` puts what matches in order.
+
+mod ranking;
 
 use std::iter;
 use std::ops::Range;
 
 use icu_normalizer::DecomposingNormalizerBorrowed;
 use unicode_script::{Script, UnicodeScript as _};
+
+pub use ranking::{MatchRank, RankedFile, SearchQuery, rank_files, typed_line};
 
 /// The combining marks folding drops from Latin letters (t3code's `[\u0300-\u036f]`).
 const COMBINING_MARKS: std::ops::RangeInclusive<char> = '\u{300}'..='\u{36f}';
@@ -73,23 +78,12 @@ impl SearchText for str {
     }
 }
 
-/// A subsequence match ignoring case and accents, with the byte positions of the characters
-/// of `candidate` that matched.
+/// Where `query` matches `candidate`, ignoring case and accents, as the byte positions of its
+/// characters: as a whole where it appears, or else its letters in order.
 pub fn fuzzy_match(query: &str, candidate: &str) -> Option<Vec<usize>> {
-    let query: Vec<char> = fold_search_text(query).chars().collect();
-    let mut positions = Vec::new();
-    let mut matched = 0;
-    for_each_folded(candidate, |position, character| {
-        if query.get(matched) == Some(&character) {
-            matched += 1;
-            // One character can fold to several ("ß" to "ss").
-            if positions.last() != Some(&position) {
-                positions.push(position);
-            }
-        }
-        matched < query.len()
-    });
-    (matched == query.len()).then_some(positions)
+    SearchQuery::new(query)
+        .rank(candidate)
+        .map(|(_, positions)| positions)
 }
 
 /// Where in `text` the part of its folded form ([`fold_search_text`]) at `folded` comes from:
@@ -135,6 +129,19 @@ fn for_each_folded(text: &str, mut each: impl FnMut(usize, char) -> bool) {
         if character.is_ascii() {
             after_latin = character.is_ascii_alphabetic();
             if !each(position, character.to_ascii_lowercase()) {
+                return;
+            }
+            continue;
+        }
+        // Agents and macOS write the curly ones, and keyboards type the straight ones.
+        let straight_quote = match character {
+            '\u{2018}' | '\u{2019}' => Some('\''),
+            '\u{201c}' | '\u{201d}' => Some('"'),
+            _ => None,
+        };
+        if let Some(quote) = straight_quote {
+            after_latin = false;
+            if !each(position, quote) {
                 return;
             }
             continue;
@@ -225,6 +232,30 @@ mod tests {
         );
     }
 
+    /// The whole of what's typed lights up where it appears, at a word's start if it's at one,
+    /// not letter by letter from the first ones on.
+    #[test]
+    fn a_whole_match_lights_up_before_scattered_letters() {
+        assert_eq!(fuzzy_match("the", "Plot the loss"), Some(vec![5, 6, 7]));
+        assert_eq!(fuzzy_match("test", "Latest tests"), Some(vec![7, 8, 9, 10]));
+        let name = "agentz: toggle side panel";
+        assert_eq!(fuzzy_match("side", name), Some(vec![15, 16, 17, 18]));
+        assert_eq!(fuzzy_match("tsp", name), Some(vec![4, 15, 20]));
+        assert_eq!(fuzzy_match("diff", name), None);
+        assert_eq!(fuzzy_match("kiem", "Tìm kiếm"), Some(vec![5, 6, 7, 10]));
+    }
+
+    #[test]
+    fn curly_quotes_match_straight_ones() {
+        assert!("Don\u{2019}t retry".search_contains("don't"));
+        assert!("Don't retry".search_contains("don\u{2019}t"));
+        assert!("Say \u{201c}hi\u{201d}".search_contains("\"hi\""));
+        assert_eq!(
+            fuzzy_match("a's", "Ada\u{2019}s MacBook"),
+            Some(vec![2, 3, 6])
+        );
+    }
+
     /// Where a match in the folded text is in the text as written.
     #[test]
     fn folded_matches_map_back_to_the_text() {
@@ -239,5 +270,6 @@ mod tests {
         assert_eq!(range("Le cafe\u{301} ouvert", "cafe"), "cafe\u{301}");
         assert_eq!(range("Die Straße hier", "strasse"), "Straße");
         assert_eq!(range("Tìm kiếm", "kiem"), "kiếm");
+        assert_eq!(range("Ada\u{2019}s Mac", "ada's"), "Ada\u{2019}s");
     }
 }

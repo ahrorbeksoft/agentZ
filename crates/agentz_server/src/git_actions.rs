@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context as _, Result};
 
 use crate::git::{base_ref, checked_out_branch, git, is_repository, ref_exists, upstream};
+use crate::workspaces::local_branches;
 
 /// A push must fail rather than wait for a password nobody can type.
 const NO_PROMPT: [(&str, &str); 1] = [("GIT_TERMINAL_PROMPT", "0")];
@@ -38,27 +39,10 @@ async fn ensure_repository(cwd: &Path) -> Result<()> {
 /// The local branches, the most recently committed to first, as t3code's selector lists them.
 pub(crate) async fn list_branches(cwd: &Path) -> Result<Branches> {
     ensure_repository(cwd).await?;
-    let output = git(
-        cwd,
-        &[
-            "for-each-ref",
-            "--sort=-committerdate",
-            "--format=%(refname:strip=2)",
-            "refs/heads/",
-        ],
-        &[],
-    )
-    .await?;
-    let branches = output
-        .lines()
-        .map(str::trim)
-        .filter(|branch| !branch.is_empty())
-        .map(str::to_string)
-        .collect();
     Ok(Branches {
         current: checked_out_branch(cwd).await,
         base_ref: base_ref(cwd, true).await,
-        branches,
+        branches: local_branches(cwd).await?,
     })
 }
 

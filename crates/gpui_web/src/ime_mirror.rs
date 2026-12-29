@@ -212,10 +212,6 @@ impl ImeMirror {
         self.element.get_attribute("inputmode").as_deref() != Some("none")
     }
 
-    pub(crate) fn set_read_only(&self, read_only: bool) {
-        self.element.set_read_only(read_only);
-    }
-
     pub(crate) fn set_virtual_keyboard_enabled(&self, enabled: bool) {
         if let Err(error) = self
             .element

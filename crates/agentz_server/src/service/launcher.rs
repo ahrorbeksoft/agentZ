@@ -13,13 +13,10 @@
 
 use std::os::fd::OwnedFd;
 use std::os::unix::process::CommandExt as _;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use agentz_protocol::server_status::Launcher;
-use agentz_protocol::{
-    ClientHello, ClientKind, PROTOCOL_VERSION, ServerWelcome, read_message, write_message,
-};
 use anyhow::{Context as _, Result};
 use tokio::io::unix::AsyncFd;
 use tokio::signal::unix::{Signal, SignalKind, signal};
@@ -34,7 +31,6 @@ const START_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long the socket is asked who answers once a server exits. The server it handed off to
 /// listens before the old one exits, so this only bridges a slow connect.
 const FOLLOW_TIMEOUT: Duration = Duration::from_millis(500);
-const WELCOME_TIMEOUT: Duration = Duration::from_secs(5);
 /// How often a pid that can't be watched otherwise is checked.
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
 
@@ -236,27 +232,7 @@ impl LauncherLoop {
     }
 }
 
-/// The pid of the server answering on the socket, if one does.
-pub async fn answering_pid(socket: &Path) -> Option<u32> {
-    let welcome = tokio::time::timeout(WELCOME_TIMEOUT, async {
-        let stream = tokio::net::UnixStream::connect(socket).await.ok()?;
-        let (mut reader, mut writer) = stream.into_split();
-        let hello = ClientHello {
-            protocol_version: PROTOCOL_VERSION,
-            client_version: VERSION.to_string(),
-            client_kind: ClientKind::Cli,
-            bare: false,
-            machine: None,
-            compress: false,
-            over_ssh: false,
-        };
-        write_message(&mut writer, &hello).await.ok()?;
-        read_message::<ServerWelcome>(&mut reader).await.ok()?
-    })
-    .await
-    .ok()??;
-    Some(welcome.pid)
-}
+pub use crate::service_shared::answering_pid;
 
 /// Waits for the process to exit, reaping this launcher's children meanwhile.
 async fn wait_for_exit(pid: u32, child_exited: &mut Signal) {

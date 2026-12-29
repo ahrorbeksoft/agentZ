@@ -32,7 +32,7 @@ static URL_REMOTE: LazyLock<Regex> =
 /// error means git couldn't tell (it couldn't start or took too long), not that there's no
 /// repository.
 pub(crate) async fn resolve(path: PathBuf) -> Result<Option<RepositoryIdentity>> {
-    if !path.is_dir() {
+    if !path.is_dir() || !may_be_in_repository(&path) {
         return Ok(None);
     }
     let Some(root) = git(&path, &["rev-parse", "--show-toplevel"]).await? else {
@@ -47,6 +47,22 @@ pub(crate) async fn resolve(path: PathBuf) -> Result<Option<RepositoryIdentity>>
     };
     Ok(primary_remote(&remote_fetch_urls(&remotes))
         .map(|(remote_name, remote_url)| identity(remote_name, remote_url, PathBuf::from(root))))
+}
+
+/// Whether the folder or one above it has a `.git`, looked for without starting git: each
+/// project that isn't in a repository is checked every minute, day and night. Where that can't
+/// be told, git decides.
+fn may_be_in_repository(path: &Path) -> bool {
+    // A symlinked project's own parents aren't those of its repository.
+    let Ok(path) = std::fs::canonicalize(path) else {
+        return true;
+    };
+    path.ancestors().any(
+        |folder| match std::fs::symlink_metadata(folder.join(".git")) {
+            Ok(_) => true,
+            Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+        },
+    )
 }
 
 /// What git printed, or `None` when it answered with a failure, as it does outside a
@@ -80,9 +96,11 @@ fn remote_fetch_urls(output: &str) -> BTreeMap<String, String> {
     remotes
 }
 
-/// `upstream`, then `origin`, then the first by name.
+/// `origin`, then `upstream`, then the first by name. A fork's clones are the same project
+/// whichever of them has the original as its `upstream`, and not the original's, where a push
+/// goes somewhere else (t3code's `repositoryGroupingKeyOf`).
 fn primary_remote(remotes: &BTreeMap<String, String>) -> Option<(String, String)> {
-    ["upstream", "origin"]
+    ["origin", "upstream"]
         .into_iter()
         .find_map(|name| Some((name.to_string(), remotes.get(name)?.clone())))
         .or_else(|| {
@@ -92,7 +110,24 @@ fn primary_remote(remotes: &BTreeMap<String, String>) -> Option<(String, String)
         })
 }
 
+/// The web URL without the login in it. Tools keep a token there
+/// (`https://oauth2:glpat-…@gitlab.com/team/repo.git`), and the identity goes to every app and
+/// paired device, which show it and keep it.
+fn without_login(remote_url: String) -> String {
+    let Some((scheme, rest)) = remote_url.split_once("://").filter(|(scheme, _)| {
+        scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http")
+    }) else {
+        return remote_url;
+    };
+    let host_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    match rest[..host_end].rfind('@') {
+        Some(at) => format!("{scheme}://{}", &rest[at + 1..]),
+        None => remote_url,
+    }
+}
+
 fn identity(remote_name: String, remote_url: String, root_path: PathBuf) -> RepositoryIdentity {
+    let remote_url = without_login(remote_url);
     // Shown as the remote writes it, so `owner/agentZ` keeps its capital, while clones are
     // matched by the lowercased key.
     let repository_key = remote_repository_key(&remote_url);
@@ -108,7 +143,6 @@ fn identity(remote_name: String, remote_url: String, root_path: PathBuf) -> Repo
         .collect();
     RepositoryIdentity {
         display_name: (!repository_path.is_empty()).then(|| repository_path.clone()),
-        owner: segments.first().map(|owner| owner.to_string()),
         name: segments.last().map(|name| name.to_string()),
         canonical_key,
         root_path,
@@ -122,7 +156,13 @@ fn identity(remote_name: String, remote_url: String, root_path: PathBuf) -> Repo
 fn remote_repository_key(value: &str) -> String {
     let trimmed = value.trim().trim_end_matches('/');
     let trimmed = match trimmed.len().checked_sub(4) {
-        Some(end) if trimmed[end..].eq_ignore_ascii_case(".git") => &trimmed[..end],
+        Some(end)
+            if trimmed
+                .get(end..)
+                .is_some_and(|suffix| suffix.eq_ignore_ascii_case(".git")) =>
+        {
+            &trimmed[..end]
+        }
         _ => trimmed,
     };
     let normalized = trimmed.to_string();
@@ -182,23 +222,27 @@ fn azure_devops_repository_key(host: &str, segments: &[&str]) -> Option<String> 
 /// Reads HEAD from the repository containing `root`, which may be a subfolder of it. Only reads
 /// files, so the server can read every folder's often.
 pub(crate) fn read_git_head(root: &Path) -> Option<GitHead> {
-    let (checkout, dot_git) = root.ancestors().find_map(|directory| {
-        let dot_git = directory.join(".git");
-        dot_git.exists().then(|| (directory.to_path_buf(), dot_git))
-    })?;
-    let (git_dir, worktree) = if dot_git.is_dir() {
-        (dot_git, None)
-    } else {
-        // A linked worktree's `.git` is a file pointing at its git directory.
-        let contents = std::fs::read_to_string(&dot_git).ok()?;
-        let git_dir = PathBuf::from(contents.trim().strip_prefix("gitdir:")?.trim());
-        (checkout.join(git_dir), Some(checkout))
-    };
+    let (git_dir, worktree) = find_git_dir(root)?;
     let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
     Some(GitHead {
         branch: branch_from_head(&head)?,
         worktree,
     })
+}
+
+/// The git folder of the checkout `root` is in, and that checkout if it's a linked worktree.
+pub(crate) fn find_git_dir(root: &Path) -> Option<(PathBuf, Option<PathBuf>)> {
+    let (checkout, dot_git) = root.ancestors().find_map(|directory| {
+        let dot_git = directory.join(".git");
+        dot_git.exists().then(|| (directory.to_path_buf(), dot_git))
+    })?;
+    if dot_git.is_dir() {
+        return Some((dot_git, None));
+    }
+    // A linked worktree's `.git` is a file pointing at its git directory.
+    let contents = std::fs::read_to_string(&dot_git).ok()?;
+    let git_dir = PathBuf::from(contents.trim().strip_prefix("gitdir:")?.trim());
+    Some((checkout.join(git_dir), Some(checkout)))
 }
 
 fn branch_from_head(head: &str) -> Option<String> {
@@ -353,6 +397,8 @@ mod tests {
             ),
             ("https://github.com/owner/repo/", "github.com/owner/repo"),
             ("/srv/git/repo.git", "/srv/git/repo"),
+            // Four bytes from its end is inside a letter.
+            ("/srv/git/项目", "/srv/git/项目"),
         ] {
             assert_eq!(
                 remote_repository_key(remote).to_lowercase(),
@@ -378,6 +424,12 @@ mod tests {
             primary_remote(&remotes),
             Some(("origin".into(), "https://github.com/team/repo".into()))
         );
+        // A fork is its own, whether or not the clone has the original too.
+        let fork = remote_fetch_urls("origin\tme/repo (fetch)\nupstream\tteam/repo (fetch)\n");
+        assert_eq!(
+            primary_remote(&fork),
+            Some(("origin".into(), "me/repo".into()))
+        );
         let only_forks = remote_fetch_urls("b\turl-b (fetch)\na\turl-a (fetch)\n");
         assert_eq!(
             primary_remote(&only_forks),
@@ -392,8 +444,35 @@ mod tests {
         );
         assert_eq!(identity.canonical_key, "github.com/team/repo");
         assert_eq!(identity.display_name.as_deref(), Some("Team/Repo"));
-        assert_eq!(identity.owner.as_deref(), Some("Team"));
         assert_eq!(identity.name.as_deref(), Some("Repo"));
+    }
+
+    #[test]
+    fn a_login_in_the_url_is_left_out() {
+        for (remote, clean) in [
+            (
+                "https://oauth2:glpat-secret@gitlab.com/team/repo.git",
+                "https://gitlab.com/team/repo.git",
+            ),
+            // Nothing to make a key of but the URL itself.
+            (
+                "https://secret@example.com/repo",
+                "https://example.com/repo",
+            ),
+            ("http://a:b@c@example.com", "http://example.com"),
+            (
+                "https://example.com/a@b/repo",
+                "https://example.com/a@b/repo",
+            ),
+            (
+                "git@github.com:team/repo.git",
+                "git@github.com:team/repo.git",
+            ),
+        ] {
+            let identity = identity("origin".into(), remote.into(), PathBuf::from("/code/repo"));
+            assert_eq!(identity.remote_url, clean);
+            assert!(!identity.canonical_key.contains("secret"));
+        }
     }
 
     #[test]
@@ -435,6 +514,9 @@ mod tests {
             None,
             "not a repository"
         );
+        // Asked every minute of each such project, git isn't started for it.
+        let git_ran = crate::git::commands_in(&repository);
+        assert_eq!(git_ran, 0);
         crate::git::git(&repository, &["init", "--quiet"], &[])
             .await
             .expect("git init");

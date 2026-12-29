@@ -7,10 +7,7 @@ use agentz_protocol::Request;
 use agentz_protocol::accounts::{AccountChange, AccountId, AccountStatus, AtLimit, LimitWindow};
 use agentz_protocol::agents::AgentId;
 use gpui::{AnyElement, Context, Window};
-use ui::{
-    ContextMenu, DropdownMenu, ToggleButtonGroup, ToggleButtonGroupStyle, ToggleButtonSimple,
-    prelude::*,
-};
+use ui::{ContextMenu, DropdownMenu, ToggleButtonSimple, prelude::*};
 use util::ResultExt as _;
 
 use super::account_card::render_check_entry;
@@ -19,6 +16,7 @@ use super::agent_panel::AgentPanel;
 use super::rows::on_page;
 use super::{AVATAR_SIZE, SettingsPage, SettingsPageEvent};
 use crate::confirm_dialog::ConfirmRequest;
+use crate::controls::choice_switch;
 use crate::settings_page::rows::SettingsSelect as _;
 use crate::usage_limits::render_limit_windows;
 
@@ -204,7 +202,7 @@ impl SettingsPage {
     }
 }
 
-/// A card's tabs over its limits: two or three, as `ToggleButtonGroup` takes a fixed number.
+/// A card's tabs over its limits: two or three, as a switch takes a fixed number.
 fn render_limit_tabs(
     id: String,
     buttons: Vec<ToggleButtonSimple>,
@@ -219,13 +217,9 @@ fn render_limit_tabs(
         // As wide as its tabs, rather than the card.
         h_flex()
             .child(
-                div().debug_selector(move || selector).child(
-                    ToggleButtonGroup::single_row(id, buttons)
-                        .style(ToggleButtonGroupStyle::Outlined)
-                        .label_size(LabelSize::Small)
-                        .auto_width()
-                        .selected_index(selected),
-                ),
+                div()
+                    .debug_selector(move || selector)
+                    .child(choice_switch(id, buttons, selected)),
             )
             .into_any_element()
     }

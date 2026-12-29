@@ -110,7 +110,11 @@ impl Server {
         // A second Start replaces the attempt under way, and invalidating bumps the
         // generation so an answer still in flight can't land on the newer attempt.
         let generation = self.mcp_auth.invalidate_attempt(name);
-        let (redirect_uri, inbox, abort) = mcp_auth::start_callback_listener()?;
+        let (redirect_uri, inbox, abort) =
+            mcp_auth::start_callback_listener(mcp_auth::CallbackSite {
+                server: name.to_string(),
+                data_dir: self.data_dir.clone(),
+            })?;
         let http_client = self.http_client.clone();
         let callback_name = name.to_string();
         self.forward(inbox, move |request| {
@@ -263,13 +267,33 @@ impl Server {
                     Some((client, id)),
                 );
             }
-            Err(error) => self.respond(client, id, Err(error)),
+            Err(error) => {
+                self.end_refused_sign_in(name, &error);
+                self.respond(client, id, Err(error));
+            }
+        }
+    }
+
+    /// Ends the attempt under way for `name` when `error` is the authorization server's
+    /// refusal of it, by its `state`; anything else a callback brought leaves it waiting.
+    fn end_refused_sign_in(&mut self, name: &str, error: &anyhow::Error) {
+        let Some(refusal) = error.downcast_ref::<mcp_auth::OAuthRefusal>() else {
+            return;
+        };
+        let refused = self.mcp_auth.pending(name).is_some_and(|pending| {
+            Instant::now() < pending.deadline
+                && refusal.state.as_deref() == Some(pending.state.as_str())
+        });
+        if refused {
+            self.mcp_auth.take_pending(name, None);
+            self.mcp_auth.note(name, Note::Error(refusal.to_string()));
+            self.refresh_sign_in_statuses();
         }
     }
 
     /// A request reached the loopback listener: a stray path or a callback that isn't
-    /// this attempt's gets a failure page and the attempt goes on; the right `state`
-    /// consumes the attempt (one exchange per sign-in) and only a kept grant answers
+    /// this attempt's gets a failure page and the attempt goes on; a refusal of this one
+    /// gets it too and ends the attempt; the right `state` consumes the attempt (one exchange per sign-in) and only a kept grant answers
     /// success.
     fn mcp_sign_in_callback(
         &mut self,
@@ -299,7 +323,10 @@ impl Server {
             Ok((pending, callback)) => {
                 self.finish_sign_in(name, generation, pending, callback, Some(reply), None);
             }
-            Err(_) => answer_callback(reply, 400),
+            Err(error) => {
+                self.end_refused_sign_in(name, &error);
+                answer_callback(reply, 400);
+            }
         }
     }
 
@@ -338,7 +365,7 @@ impl Server {
         generation: u64,
         pending: mcp_auth::Pending,
         callback: mcp_auth::OAuthCallback,
-        browser_reply: Option<oneshot::Sender<mcp_auth::CallbackAnswer>>,
+        browser_reply: Option<oneshot::Sender<u16>>,
         requester: Option<(ClientId, u64)>,
     ) {
         let http_client = self.http_client.clone();
@@ -752,18 +779,10 @@ enum StartOutcome {
     ClientNeeded,
 }
 
-/// Writes the attempt's answer to the browser: `200` for a kept grant, anything else the
-/// failure page (the design's "only show success on success").
-fn answer_callback(reply: oneshot::Sender<mcp_auth::CallbackAnswer>, status: u16) {
-    let page = if status == 200 {
-        mcp_auth::success_page()
-    } else {
-        mcp_auth::failure_page()
-    };
-    if reply
-        .send(mcp_auth::CallbackAnswer { status, page })
-        .is_err()
-    {
+/// Answers the attempt's browser: `200` for a kept grant, anything else the failure page (the
+/// design's "only show success on success").
+fn answer_callback(reply: oneshot::Sender<u16>, status: u16) {
+    if reply.send(status).is_err() {
         log::debug!("a sign-in callback's browser went away unanswered");
     }
 }

@@ -6,7 +6,7 @@
 
 use agentz_protocol::account_sync::AccountSyncRequest;
 use agentz_protocol::mcp_servers::mcp_summary;
-use agentz_protocol::setup::{AppCall, MachineCall, SharedCall, SyncCall, ThreadCall, ToolOrigin};
+use agentz_protocol::setup::{AppCall, MachineCall, SharedCall, SyncCall, ThreadCall};
 use agentz_protocol::{Request, ToolResult};
 use anyhow::{Context as _, Result, anyhow, bail};
 use gpui::{App, Context, Entity};
@@ -32,7 +32,6 @@ impl Machines {
         source: Entity<ServerClient>,
         call_id: u64,
         call: AppCall,
-        from: ToolOrigin,
         cx: &mut Context<Self>,
     ) {
         match call {
@@ -55,7 +54,7 @@ impl Machines {
                 machine,
                 name,
                 arguments,
-            } => self.remote_call(&source, call_id, machine, name, arguments, from, cx),
+            } => self.remote_call(&source, call_id, machine, name, arguments, cx),
         }
     }
 
@@ -192,17 +191,7 @@ impl Machines {
                 let result = self.profile_id_named(&machine, cx).map(|id| {
                     AppSettingsStore::global(cx).update(cx, |store, cx| {
                         store.update(
-                            |settings| {
-                                #[cfg(target_family = "wasm")]
-                                if let Some(profile) =
-                                    settings.machines.iter().find(|profile| profile.id == id)
-                                {
-                                    for address in &profile.addresses {
-                                        crate::web_storage::forget_token(address).log_err();
-                                    }
-                                }
-                                settings.machines.retain(|profile| profile.id != id)
-                            },
+                            |settings| settings.machines.retain(|profile| profile.id != id),
                             cx,
                         )
                     });
@@ -697,7 +686,6 @@ impl Machines {
         machine: String,
         name: String,
         arguments: Value,
-        from: ToolOrigin,
         cx: &mut Context<Self>,
     ) {
         let result = (|| {
@@ -709,11 +697,9 @@ impl Machines {
                 .and_then(|machine| self.client(machine, cx))
                 .filter(|client| client.read(cx).is_online())
                 .ok_or_else(|| anyhow!("{machine} isn't connected"))?;
-            Ok(target.read(cx).request(Request::RunApprovedTool {
-                from,
-                name,
-                arguments,
-            }))
+            Ok(target
+                .read(cx)
+                .request(Request::RunApprovedTool { name, arguments }))
         })();
         let request = match result {
             Ok(request) => request,

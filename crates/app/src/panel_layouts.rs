@@ -10,11 +10,12 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use gpui::{App, AppContext as _, Context, Entity, Global, Pixels, Task, px};
+use projects::ThreadId;
 use serde::{Deserialize, Serialize};
 use util::ResultExt as _;
 
 use crate::app_settings::{AppSettingsStore, PanelWidths};
-use crate::machines::ThreadKey;
+use crate::machines::{MachineId, ThreadKey};
 use crate::tabbed_panel::{PanelState, PanelTab, PanelTabs};
 
 /// The sidebar's width until it's dragged.
@@ -114,8 +115,7 @@ pub fn init(cx: &mut App) {
     let path = (!cfg!(test)).then(|| paths::data_dir().join("panel-widths.json"));
     let saved = path
         .as_deref()
-        .and_then(|path| crate::storage::read(path).log_err().flatten())
-        .and_then(|bytes| serde_json::from_slice(&bytes).log_err())
+        .map(|path| crate::storage::load_state(path).state)
         .unwrap_or_default();
     let layouts = cx.new(|cx| PanelLayouts::new(saved, path, cx));
     cx.set_global(GlobalPanelLayouts(layouts));
@@ -277,6 +277,23 @@ impl PanelLayouts {
     pub fn forget(key: ThreadKey, cx: &mut App) {
         Self::global(cx).update(cx, |layouts, cx| {
             if layouts.saved.threads.remove(&thread_slug(key)).is_some() {
+                layouts.changed(cx);
+            }
+        });
+    }
+
+    /// Lets go of what's kept for `machine`'s threads that aren't there any more: deleted from
+    /// another app, or while they weren't open here.
+    pub fn forget_deleted(machine: MachineId, exists: impl Fn(ThreadId) -> bool, cx: &mut App) {
+        let prefix = format!("{}/", machine.slug());
+        Self::global(cx).update(cx, |layouts, cx| {
+            let before = layouts.saved.threads.len();
+            layouts.saved.threads.retain(|slug, _| {
+                slug.strip_prefix(&prefix)
+                    .and_then(|thread| thread.parse().ok())
+                    .is_none_or(|thread| exists(ThreadId(thread)))
+            });
+            if layouts.saved.threads.len() < before {
                 layouts.changed(cx);
             }
         });

@@ -14,6 +14,7 @@ use crate::animated_height::{Motion, animated_height};
 use crate::attachment_image::ImagePreviewTooltip;
 use crate::markdown_text::markdown_text;
 use crate::status_marks::{StepState, render_step_icon};
+use crate::theme_colors::words_on;
 use crate::thread_entity::Delivery;
 use crate::thread_find::FindTarget;
 
@@ -155,12 +156,19 @@ impl AgentView {
         let thread = self.thread.read(cx);
         let messages = thread.state.queued_messages.clone();
         let is_steering = thread.state.steering_queued;
+        let refusal = thread.state.queue_refusal.clone();
         // Sent into the turn already, so there's nothing left to do with them but wait.
         let steering_messages = thread.state.steering_messages.clone();
         if messages.is_empty() && steering_messages.is_empty() {
             return None;
         }
         let colors = cx.theme().colors();
+        // On the tint a picked button has.
+        let steering_words = Color::Custom(words_on(
+            colors.text_accent,
+            cx.theme().status().info_background,
+            cx,
+        ));
         let count = steering_messages.len() + messages.len();
         let expanded = self.queue_expanded;
         let title = if count == 1 {
@@ -277,10 +285,16 @@ impl AgentView {
             let row = steering_messages.len() + index;
             let is_next = index == 0;
             let id = message.id;
-            // This app's, which the server doesn't show yet: nothing to do with it but wait.
+            // This app's, which the server doesn't show yet: nothing to do with it but wait, or
+            // take it back once it didn't get through.
             let pending = pending[index];
             let text = self.prompt_text(&message.prompt, cx);
             let images = message_images(row, message);
+            // Why it's still here though its turn came. Send Now tries it again.
+            let refused = refusal
+                .as_ref()
+                .filter(|refusal| refusal.message == id)
+                .map(|refusal| refusal.reason.clone());
             rows.push(
                 h_flex()
                     .group("queue-entry")
@@ -306,20 +320,36 @@ impl AgentView {
                             })),
                     )
                     .child(
-                        h_flex()
+                        v_flex()
                             .flex_1()
                             .min_w_0()
-                            .gap_1()
                             .child(
-                                div().min_w_0().truncate().text_xs().child(
-                                    markdown_text(&text)
-                                        .lines()
-                                        .next()
-                                        .unwrap_or_default()
-                                        .to_string(),
-                                ),
+                                h_flex()
+                                    .min_w_0()
+                                    .gap_1()
+                                    .child(
+                                        div().min_w_0().truncate().text_xs().child(
+                                            markdown_text(&text)
+                                                .lines()
+                                                .next()
+                                                .unwrap_or_default()
+                                                .to_string(),
+                                        ),
+                                    )
+                                    .children(images),
                             )
-                            .children(images),
+                            .when_some(refused, |this, reason| {
+                                this.child(
+                                    div()
+                                        .debug_selector(move || format!("queued-refusal-{index}"))
+                                        .child(
+                                            Label::new(reason)
+                                                .size(LabelSize::XSmall)
+                                                .color(Color::Muted)
+                                                .truncate(),
+                                        ),
+                                )
+                            }),
                     )
                     .when(editing == Some(id), |this| {
                         this.child(
@@ -341,6 +371,19 @@ impl AgentView {
                                 cx,
                             )
                         }))
+                        .when(
+                            delivery == Some(Delivery::NotSent),
+                            |this| {
+                                this.child(
+                                    IconButton::new(("edit-unsent", index), IconName::Pencil)
+                                        .icon_size(IconSize::Small)
+                                        .tooltip(Tooltip::text("Edit"))
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.take_back_unsent(pending_id, window, cx);
+                                        })),
+                                )
+                            },
+                        )
                     })
                     .when(editing != Some(id) && pending.is_none(), |this| {
                         this.child(
@@ -373,6 +416,7 @@ impl AgentView {
                                         .style(ButtonStyle::Outlined)
                                         .toggle_state(is_next && is_steering)
                                         .selected_style(ButtonStyle::Tinted(ui::TintColor::Accent))
+                                        .selected_label_color(steering_words)
                                         .tooltip(Tooltip::text(
                                             "Send once the agent finishes the step it's on",
                                         ))

@@ -206,12 +206,7 @@ async fn workspaces_are_cleaned_up_by_their_rules() {
     let upstream = remotes.path().join("upstream");
     let origin = remotes.path().join("origin.git");
     std::fs::create_dir_all(&upstream).expect("a folder");
-    git(&upstream, &["init", "-q", "-b", "main"]).await;
-    git(&upstream, &["config", "user.name", "Test"]).await;
-    git(&upstream, &["config", "user.email", "test@example.com"]).await;
-    std::fs::write(upstream.join("README.md"), "one\n").expect("a file");
-    git(&upstream, &["add", "."]).await;
-    git(&upstream, &["commit", "-q", "-m", "first"]).await;
+    make_repository(&upstream, &[("README.md", "one\n")]).await;
     let origin_path = origin.to_string_lossy().into_owned();
     git(
         remotes.path(),
@@ -234,10 +229,8 @@ async fn workspaces_are_cleaned_up_by_their_rules() {
     let (changed, changed_path) = client.thread_in_new_worktree(project_id).await;
     std::fs::write(changed_path.join("NOTES.md"), "mine\n").expect("a file");
     let (deleted, deleted_path) = client.thread_in_new_worktree(project_id).await;
-    let branch = client
-        .project_workspace(&archived_path)
-        .and_then(|workspace| workspace.branch.clone())
-        .expect("the worktree's branch");
+    // Its agent went on on a branch of its own.
+    git(&archived_path, &["checkout", "-q", "-b", "feature/real"]).await;
     // An open thread's workspace stays.
     for thread_id in [archived, changed, deleted] {
         client
@@ -294,8 +287,8 @@ async fn workspaces_are_cleaned_up_by_their_rules() {
         (CleanupOutcome::Kept, "Not archived")
     );
 
-    // Unarchived, its next message makes the worktree again on its branch first.
-    client.ok(Request::UnarchiveThread(archived)).await;
+    // Its next message brings it back, and makes the worktree again first, on the branch it
+    // was on.
     let connection = ConnectionId::Thread(archived);
     client.subscribe_thread(connection).await;
     client
@@ -317,6 +310,11 @@ async fn workspaces_are_cleaned_up_by_their_rules() {
     assert!(archived_path.exists());
     assert!(
         client
+            .project_thread(archived)
+            .is_some_and(|thread| thread.archived_at.is_none())
+    );
+    assert!(
+        client
             .project_workspace(&archived_path)
             .is_some_and(|workspace| !workspace.removed)
     );
@@ -324,8 +322,15 @@ async fn workspaces_are_cleaned_up_by_their_rules() {
         git(&archived_path, &["branch", "--show-current"])
             .await
             .trim(),
-        branch
+        "feature/real"
     );
+    client
+        .wait_until(|client| {
+            client
+                .project_workspace(&archived_path)
+                .is_some_and(|workspace| workspace.branch.as_deref() == Some("feature/real"))
+        })
+        .await;
     client.ok(Request::UnsubscribeThread(connection)).await;
 
     // With the deleted rule, deleting a thread removes its worktree, which the project forgets.
@@ -366,8 +371,12 @@ async fn workspaces_are_cleaned_up_by_their_rules() {
     assert!(!archived_path.exists());
     let kept = client.cleanup_entry(&changed_path).expect("listed");
     assert_eq!(kept.reason, "Has uncommitted changes (1 file)");
+    let kept_bytes = kept.bytes;
+    assert!(kept_bytes > 0);
 
-    // Clean Up Now answers once its run ends, which reports what's left.
+    // Clean Up Now answers once its run ends, which reports what's left. One that stays isn't
+    // measured again for that.
+    std::fs::write(changed_path.join("NOTES.md"), [0; 1_000_000]).expect("a file");
     client.ok(Request::CleanUpNow).await;
     client
         .wait_until(|client| {
@@ -375,6 +384,8 @@ async fn workspaces_are_cleaned_up_by_their_rules() {
                 && client.cleanup_entry(&changed_path).is_some()
         })
         .await;
+    let kept = client.cleanup_entry(&changed_path).expect("listed");
+    assert_eq!(kept.bytes, kept_bytes);
 
     // A workspace deleted outside cleanup is forgotten even when its thread still references it.
     std::fs::remove_dir_all(&changed_path).expect("removes externally");

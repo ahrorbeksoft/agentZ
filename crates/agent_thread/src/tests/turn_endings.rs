@@ -80,6 +80,32 @@ async fn records_refused_and_cut_turns_on_acp_v2() {
     records_how_turns_end(command).await;
 }
 
+/// What can't wait to be saved is the user's message and the turn's end; what the agent does
+/// in between can, in a long conversation, whose every save writes all of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_and_a_turns_end_are_saved_soon() {
+    let Some(command) = mock_agent(&[]) else {
+        return;
+    };
+    let mut thread = start(command, None);
+    thread
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    let before = thread.thread.conversation_revision();
+    thread.update(|thread| thread.send("stream 400 5".into()));
+    let with_message = thread.thread.conversation_revision();
+    assert!(thread.thread.is_working());
+    assert!(thread.thread.saves_soon(before), "the message");
+    assert!(!thread.thread.saves_soon(with_message));
+    thread
+        .wait_until(|thread| thread.conversation_revision() > with_message)
+        .await;
+    assert!(thread.thread.is_working());
+    assert!(!thread.thread.saves_soon(with_message), "its work");
+    thread.wait_until(|thread| !thread.is_working()).await;
+    assert!(thread.thread.saves_soon(with_message), "its end");
+}
+
 /// Where the agent was updated is marked after the conversation so far, kept in the
 /// transcript and restored with it. A thread with nothing in it has nowhere to show it.
 #[tokio::test(flavor = "multi_thread")]

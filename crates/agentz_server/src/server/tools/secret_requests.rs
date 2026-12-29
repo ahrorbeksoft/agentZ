@@ -15,7 +15,8 @@
 //! only.
 //!
 //! [`Server::answer_secret_request`] and [`Server::delete_secret_files`] are the card's side,
-//! for the app's requests (and any other build that shows the card).
+//! for the app's requests (and any other build that shows the card). The same card asks for a
+//! secret that goes into a setting, with no file (`catalog/asked_secrets.rs`).
 //! [`Server::save_message_secret`] saves a secret the user adds to a message themselves
 //! (`design/upstream-features`, topic 5 A) to the same kind of file.
 
@@ -24,8 +25,8 @@ use std::time::{Duration, SystemTime};
 
 use agentz_protocol::thread::{
     ConnectionStatus, SECRET_NOT_STORED, SECRET_REQUEST_ANSWERED, SECRET_REQUEST_ENDED,
-    SECRET_REQUEST_GONE, SecretAnswer, SecretField, SecretRequest, SecretStatus, SecretValue,
-    is_web_address,
+    SECRET_REQUEST_GONE, SecretAnswer, SecretField, SecretRequest, SecretSetting, SecretStatus,
+    SecretValue, is_web_address,
 };
 use agentz_protocol::{ConnectionId, Response};
 use anyhow::{Result, anyhow};
@@ -33,7 +34,8 @@ use projects::{ThreadCreator, ThreadId};
 use serde_json::{Value, json};
 
 use super::{
-    Arguments, Caller, FollowUp, Outcome, PendingToolCall, Server, Step, failure, timestamp,
+    Arguments, Caller, Failure, FollowUp, Outcome, PendingToolCall, Server, Step, failure,
+    timestamp,
 };
 
 /// What a `request_secret` with a card goes on as once the card shows: a wait for its answer.
@@ -44,8 +46,8 @@ const MAX_LABEL_CHARS: usize = 80;
 const MAX_REASON_CHARS: usize = 600;
 const MAX_PLACEHOLDER_CHARS: usize = 200;
 const MAX_URL_CHARS: usize = 2_048;
-const MAX_FIELDS: usize = 8;
-const MAX_VALUE_CHARS: usize = 64 * 1024;
+pub(super) const MAX_FIELDS: usize = 8;
+pub(super) const MAX_VALUE_CHARS: usize = 64 * 1024;
 /// How long a script's call waits: longer than anyone takes to answer.
 const SCRIPT_WAIT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
@@ -63,6 +65,22 @@ const WAITING_NOTE: &str = "The card stays open until the user answers it, and a
      you're waiting for and end the turn.";
 const DELETED_NOTE: &str = "The user deleted it before it could be used. Ask again with a new \
      clientRequestId only if it is still needed.";
+/// The same endings of a card whose values go into a setting (`catalog/asked_secrets.rs`).
+const SET_NOTE: &str = "The user typed it and agentZ put it in the setting, with the rest of the \
+     change. You don't get the value, and don't need it.";
+const SETTING_WAITING_NOTE: &str = "Nothing is changed yet. The card stays open until the user \
+     answers it, and agentZ then makes the change and sends this thread a message. Don't call \
+     again, ask in chat, wait or poll: go on with work that doesn't need it, or say what you're \
+     waiting for and end the turn.";
+const SETTING_DECLINED_NOTE: &str = "The user declined, so nothing was changed. Don't ask for it \
+     in chat or another way; say what's blocked and go on without it.";
+const SETTING_FAILED_NOTE: &str = "agentZ couldn't save the change with what the user typed, and \
+     they then declined, so nothing was changed. Check the rest of the call (a custom agent's \
+     command has to start) before you ask again.";
+const SETTING_CANCELLED_NOTE: &str = "The card closed as the user stopped the turn, so nothing \
+     was changed. Call again only if it's still needed.";
+const SETTING_GONE_NOTE: &str = "What it was for was added, changed or removed before the user \
+     answered, so nothing was changed. Read it again before you call again.";
 
 impl Server {
     pub(super) fn request_secret(&mut self, caller: Caller, arguments: &Arguments) -> Outcome {
@@ -108,6 +126,7 @@ impl Server {
             asked_at: projects::clock::now(),
             answered_at: None,
             files: Vec::new(),
+            setting: None,
         };
         if let Some(value) = value {
             if !request.fields.is_empty() {
@@ -134,26 +153,38 @@ impl Server {
         if !caller.from_cli && !thread.is_working() {
             return Err(not_active());
         }
-        // Asked again while its card is open, as an agent does whose call failed, or one a
-        // newer server got again: the user may be typing in that one, so the call waits on it.
-        // Only the very same ask, as two secrets may share a label ("Password").
+        let id = self.open_secret_card(thread_id, request, !caller.from_cli)?;
+        if let Some(key) = retry_key {
+            self.secret_calls.insert(key, (thread_id, id));
+        }
+        Ok(wait_for(thread_id, id, wait))
+    }
+
+    /// The card for the request, by its id: a new one, or with `reuses_open` the one that asks
+    /// the very same already. An agent asks again when its call failed, and so does one a newer
+    /// server got again: the user may be typing in that card, so the call waits on it. Two
+    /// secrets may share a label ("Password"), so nothing less than the same ask will do.
+    pub(super) fn open_secret_card(
+        &mut self,
+        thread_id: ThreadId,
+        request: SecretRequest,
+        reuses_open: bool,
+    ) -> Result<u64, Failure> {
+        let Some(thread) = self.secret_thread(thread_id) else {
+            return Err(not_active());
+        };
         let open = thread
             .secret_requests()
             .iter()
-            .find(|open| open.is_pending() && open.asks_the_same(&request))
-            .map(|open| open.id)
-            .filter(|_| !caller.from_cli);
-        let id = match open {
+            .find(|open| reuses_open && open.is_pending() && open.asks_the_same(&request))
+            .map(|open| open.id);
+        Ok(match open {
             Some(id) => {
                 self.ask_again(thread_id, id, request.asked_at);
                 id
             }
             None => thread.add_secret_request(request),
-        };
-        if let Some(key) = retry_key {
-            self.secret_calls.insert(key, (thread_id, id));
-        }
-        Ok(wait_for(thread_id, id, wait))
+        })
     }
 
     /// The open card is this turn's now, which closes it if it's stopped.
@@ -211,11 +242,20 @@ impl Server {
             return Ok(Step::Done(ended("cancelled", CANCELLED_NOTE)));
         };
         thread.link_secret_tool_calls();
-        Ok(match thread.secret_request(id) {
-            Some(request) if request.is_pending() && !timed_out => Step::Wait(SCRIPT_WAIT),
-            Some(request) => Step::Done(result_of(request)),
-            None => Step::Done(ended("cancelled", CANCELLED_NOTE)),
-        })
+        match thread.secret_request(id) {
+            Some(request) if request.is_pending() && !timed_out => Ok(Step::Wait(SCRIPT_WAIT)),
+            Some(request) => match (&request.setting, &request.status) {
+                // The call made no change, so it didn't succeed.
+                (Some(setting), SecretStatus::Declined) => {
+                    Err(failure("user_declined", declined_note(setting)))
+                }
+                (Some(_), SecretStatus::Cancelled) => {
+                    Err(failure("orchestration_error", cancelled_note(request)))
+                }
+                _ => Ok(Step::Done(result_of(request))),
+            },
+            None => Ok(Step::Done(ended("cancelled", CANCELLED_NOTE))),
+        }
     }
 
     /// A waiting call whose client went: the agent gave up on it, or a script ended. The
@@ -285,8 +325,8 @@ impl Server {
 
     /// Tells the agent how its request was answered, once no call of its waits for that: into
     /// its turn when it takes messages there, else as its next prompt, as a finished sign-in's
-    /// word goes. The result names the file, never the value.
-    fn tell_agent_of_secret(&mut self, thread_id: ThreadId, id: u64) {
+    /// word goes. The result names the file or the setting, never the value.
+    pub(super) fn tell_agent_of_secret(&mut self, thread_id: ThreadId, id: u64) {
         let Some(request) = self
             .threads
             .get(&thread_id)
@@ -294,8 +334,12 @@ impl Server {
         else {
             return;
         };
+        let tool = request
+            .setting
+            .as_ref()
+            .map_or("request_secret", |setting| setting.tool.as_str());
         let text = format!(
-            "The user answered your request_secret card \"{}\": {}",
+            "The user answered your {tool} card \"{}\": {}",
             request.label,
             result_of(request)
         );
@@ -311,8 +355,24 @@ impl Server {
             });
     }
 
-    /// The user's answer from a card. Its errors are only the known messages, so none can
-    /// repeat what was typed.
+    /// Whether a call still waits to hand over what comes of the request; the agent gets a
+    /// message otherwise. One an agent left in a turn that ended may be nobody's any more (the
+    /// agent failed), and hearing it twice is better than never.
+    pub(super) fn secret_still_asked(&self, thread_id: ThreadId, id: u64) -> bool {
+        let is_working = self
+            .threads
+            .get(&thread_id)
+            .is_some_and(|thread| thread.is_working());
+        self.pending_tool_calls.iter().any(|call| {
+            call.name == SECRET_WAIT
+                && (is_working || call.caller.from_cli)
+                && self.clients.contains_key(&call.client)
+                && waiting_request(&call.arguments) == Some((thread_id, id))
+        })
+    }
+
+    /// The user's answer from a card whose values go to files, or a decline of any. Its errors
+    /// are only the known messages, so none can repeat what was typed.
     pub(in crate::server) fn answer_secret_request(
         &mut self,
         connection: ConnectionId,
@@ -327,7 +387,6 @@ impl Server {
             .get(&thread_id)
             .ok_or_else(|| anyhow!(SECRET_REQUEST_GONE))?;
         let agent_failed = matches!(thread.status(), ConnectionStatus::Failed(_));
-        let is_working = thread.is_working();
         let request = thread
             .secret_request(id)
             .cloned()
@@ -337,16 +396,7 @@ impl Server {
             SecretStatus::Cancelled => return Err(anyhow!(SECRET_REQUEST_ENDED)),
             _ => return Err(anyhow!(SECRET_REQUEST_ANSWERED)),
         }
-        // Whether a call still waits to hand the file over; the agent gets a message otherwise.
-        // One an agent left in a turn that ended may be nobody's any more (the agent failed),
-        // and hearing it twice is better than never.
-        let clients = &self.clients;
-        let still_asked = self.pending_tool_calls.iter().any(|call| {
-            call.name == SECRET_WAIT
-                && (is_working || call.caller.from_cli)
-                && clients.contains_key(&call.client)
-                && waiting_request(&call.arguments) == Some((thread_id, id))
-        });
+        let still_asked = self.secret_still_asked(thread_id, id);
         let set = |server: &mut Server, settle: &dyn Fn(&mut SecretRequest)| {
             if let Some(thread) = server.secret_thread(thread_id) {
                 thread.set_secret_request(id, settle);
@@ -468,7 +518,10 @@ impl Server {
     }
 
     /// The running thread, marked changed so its subscribers hear of what's done to it.
-    fn secret_thread(&mut self, thread_id: ThreadId) -> Option<&mut agent_thread::AgentThread> {
+    pub(super) fn secret_thread(
+        &mut self,
+        thread_id: ThreadId,
+    ) -> Option<&mut agent_thread::AgentThread> {
         let thread = self.threads.get_mut(&thread_id)?;
         self.changed_connections
             .insert(ConnectionId::Thread(thread_id));
@@ -484,7 +537,7 @@ impl Server {
     }
 }
 
-fn wait_for(thread_id: ThreadId, id: u64, timeout: Duration) -> Step {
+pub(super) fn wait_for(thread_id: ThreadId, id: u64, timeout: Duration) -> Step {
     Step::WaitAs {
         timeout,
         name: SECRET_WAIT,
@@ -500,7 +553,7 @@ fn waiting_request(arguments: &Value) -> Option<(ThreadId, u64)> {
 }
 
 /// The values the answer gives, by field, if it gives one for each and nothing else.
-fn values_for<'a>(
+pub(super) fn values_for<'a>(
     request: &SecretRequest,
     values: &'a BTreeMap<String, agentz_protocol::thread::SecretValue>,
 ) -> Option<Vec<(String, &'a str)>> {
@@ -527,12 +580,54 @@ fn values_for<'a>(
 
 /// What the agent is told of the request as it stands, by its call or in a message.
 fn result_of(request: &SecretRequest) -> Value {
+    let setting = request.setting.as_ref();
     match &request.status {
+        SecretStatus::Pending if setting.is_some() => {
+            ended("waiting_for_user", SETTING_WAITING_NOTE)
+        }
         SecretStatus::Pending => ended("waiting_for_user", WAITING_NOTE),
         SecretStatus::Saved { deleted_at } => saved_result(&request.files, *deleted_at),
-        SecretStatus::Declined => ended("declined", DECLINED_NOTE),
-        SecretStatus::Cancelled => ended("cancelled", CANCELLED_NOTE),
+        SecretStatus::Set => set_result(request),
+        SecretStatus::Declined => ended("declined", setting.map_or(DECLINED_NOTE, declined_note)),
+        SecretStatus::Cancelled => ended("cancelled", cancelled_note(request)),
         SecretStatus::Deleted => ended("deleted", DELETED_NOTE),
+    }
+}
+
+/// What the setting's own tool answered, with the names of the secrets the user typed.
+fn set_result(request: &SecretRequest) -> Value {
+    let mut result = request
+        .setting
+        .as_ref()
+        .and_then(|setting| setting.result.clone())
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({}));
+    let names: Vec<&str> = request
+        .fields
+        .iter()
+        .map(|field| field.name.as_str())
+        .collect();
+    result["status"] = json!("saved");
+    result["secretsSet"] = json!(names);
+    result["note"] = json!(SET_NOTE);
+    result
+}
+
+fn declined_note(setting: &SecretSetting) -> &'static str {
+    if setting.failed {
+        SETTING_FAILED_NOTE
+    } else {
+        SETTING_DECLINED_NOTE
+    }
+}
+
+fn cancelled_note(request: &SecretRequest) -> &'static str {
+    if request.lost_its_setting() {
+        SETTING_GONE_NOTE
+    } else if request.setting.is_some() {
+        SETTING_CANCELLED_NOTE
+    } else {
+        CANCELLED_NOTE
     }
 }
 
@@ -559,29 +654,25 @@ fn ended(status: &str, note: &str) -> Value {
     json!({"status": status, "note": note})
 }
 
-fn not_active() -> super::Failure {
+fn not_active() -> Failure {
     failure(
         "parent_not_active",
         "Asking for a secret needs a turn in progress.",
     )
 }
 
-fn invalid_input(message: impl Into<String>) -> super::Failure {
+fn invalid_input(message: impl Into<String>) -> Failure {
     failure("invalid_input", message)
 }
 
-fn required<'a>(
-    arguments: &'a Arguments,
-    key: &str,
-    max_chars: usize,
-) -> Result<&'a str, super::Failure> {
+fn required<'a>(arguments: &'a Arguments, key: &str, max_chars: usize) -> Result<&'a str, Failure> {
     arguments
         .string(key, max_chars)?
         .ok_or_else(|| invalid_input(format!("{key} is required.")))
 }
 
 /// `fields`: 1 to 8 values, each with a unique name the result's `files` are keyed by.
-fn fields(arguments: &Arguments) -> Result<Vec<SecretField>, super::Failure> {
+fn fields(arguments: &Arguments) -> Result<Vec<SecretField>, Failure> {
     let Some(values) = arguments.array("fields")? else {
         return Ok(Vec::new());
     };

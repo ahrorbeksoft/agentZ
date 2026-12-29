@@ -3,6 +3,7 @@
 //! This module uses the [ashpd] crate
 
 use ashpd::desktop::settings::{ColorScheme, Settings};
+use ashpd::zvariant::Value;
 use calloop::channel::{Channel, Sender};
 use calloop::{EventSource, Poll, PostAction, Readiness, Token, TokenFactory};
 use futures::future::BoxFuture;
@@ -19,6 +20,7 @@ pub enum Event {
     ButtonLayout(String),
     #[cfg_attr(feature = "x11", allow(dead_code))]
     TextScaleFactor(f32),
+    ReduceMotion(bool),
 }
 
 /// Forwards desktop settings from the portal to the event loop.
@@ -84,6 +86,11 @@ async fn listen(sender: Sender<Event>) -> anyhow::Result<()> {
         }
     }
 
+    let motion = MotionSettings::read(&settings).await;
+    if let Some(reduce_motion) = motion.reduce_motion() {
+        sender.send(Event::ReduceMotion(reduce_motion))?;
+    }
+
     // Each listener runs until its stream or the channel closes. They're joined rather than
     // spawned, so that cancelling this future cancels them all.
     let mut listeners: Vec<BoxFuture<'_, anyhow::Result<()>>> = Vec::new();
@@ -139,6 +146,22 @@ async fn listen(sender: Sender<Event>) -> anyhow::Result<()> {
             while let Some(scale) = text_scale_changed.next().await {
                 if let Some(scale) = text_scale_factor(scale?) {
                     sender.send(Event::TextScaleFactor(scale))?;
+                }
+            }
+            anyhow::Ok(())
+        }));
+    }
+
+    if let Ok(changes) = settings.receive_setting_changed().await {
+        let sender = sender.clone();
+        let mut changes = Box::pin(changes);
+        let mut motion = motion;
+        listeners.push(Box::pin(async move {
+            while let Some(change) = changes.next().await {
+                if motion.apply(change.namespace(), change.key(), change.value())
+                    && let Some(reduce_motion) = motion.reduce_motion()
+                {
+                    sender.send(Event::ReduceMotion(reduce_motion))?;
                 }
             }
             anyhow::Ok(())
@@ -222,6 +245,57 @@ fn text_scale_factor(value: f64) -> Option<f32> {
     Some((value as f32).clamp(MIN_TEXT_SCALE_FACTOR, MAX_TEXT_SCALE_FACTOR))
 }
 
+const APPEARANCE_NAMESPACE: &str = "org.freedesktop.appearance";
+const REDUCED_MOTION_KEY: &str = "reduced-motion";
+const GNOME_INTERFACE_NAMESPACE: &str = "org.gnome.desktop.interface";
+const ENABLE_ANIMATIONS_KEY: &str = "enable-animations";
+
+/// What the desktop says about motion: the portal's own setting, which newer desktops offer,
+/// and GNOME's switch for its animations, which stands in for it elsewhere.
+#[derive(Debug, Default)]
+struct MotionSettings {
+    /// 1 asks for reduced motion, 0 states no preference.
+    reduced_motion: Option<u32>,
+    enable_animations: Option<bool>,
+}
+
+impl MotionSettings {
+    async fn read(settings: &Settings) -> Self {
+        Self {
+            reduced_motion: settings
+                .read(APPEARANCE_NAMESPACE, REDUCED_MOTION_KEY)
+                .await
+                .ok(),
+            enable_animations: settings
+                .read(GNOME_INTERFACE_NAMESPACE, ENABLE_ANIMATIONS_KEY)
+                .await
+                .ok(),
+        }
+    }
+
+    /// Takes a setting that changed; whether it was one of these.
+    fn apply(&mut self, namespace: &str, key: &str, value: &Value<'_>) -> bool {
+        match (namespace, key) {
+            (APPEARANCE_NAMESPACE, REDUCED_MOTION_KEY) => {
+                self.reduced_motion = value.downcast_ref().ok()
+            }
+            (GNOME_INTERFACE_NAMESPACE, ENABLE_ANIMATIONS_KEY) => {
+                self.enable_animations = value.downcast_ref().ok()
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// `None` on a desktop that has neither setting.
+    fn reduce_motion(&self) -> Option<bool> {
+        match self.reduced_motion {
+            Some(reduced_motion) => Some(reduced_motion == 1),
+            None => self.enable_animations.map(|enabled| !enabled),
+        }
+    }
+}
+
 fn window_appearance_from_color_scheme(cs: ColorScheme) -> WindowAppearance {
     match cs {
         ColorScheme::PreferDark => WindowAppearance::Dark,
@@ -232,7 +306,34 @@ fn window_appearance_from_color_scheme(cs: ColorScheme) -> WindowAppearance {
 
 #[cfg(test)]
 mod tests {
-    use super::text_scale_factor;
+    use super::{MotionSettings, text_scale_factor};
+    use ashpd::zvariant::Value;
+
+    #[test]
+    fn reduced_motion_is_the_portals_setting_or_else_gnomes_animations() {
+        let mut settings = MotionSettings::default();
+        assert_eq!(settings.reduce_motion(), None);
+
+        let gnome = "org.gnome.desktop.interface";
+        assert!(settings.apply(gnome, "enable-animations", &Value::from(false)));
+        assert_eq!(settings.reduce_motion(), Some(true));
+        assert!(settings.apply(gnome, "enable-animations", &Value::from(true)));
+        assert_eq!(settings.reduce_motion(), Some(false));
+
+        let portal = "org.freedesktop.appearance";
+        assert!(settings.apply(portal, "reduced-motion", &Value::from(1u32)));
+        assert_eq!(settings.reduce_motion(), Some(true));
+        assert!(settings.apply(portal, "reduced-motion", &Value::from(0u32)));
+        assert_eq!(settings.reduce_motion(), Some(false));
+        assert!(settings.apply(gnome, "enable-animations", &Value::from(false)));
+        assert_eq!(
+            settings.reduce_motion(),
+            Some(false),
+            "the portal's own setting comes first"
+        );
+
+        assert!(!settings.apply(portal, "color-scheme", &Value::from(1u32)));
+    }
 
     #[test]
     fn text_scale_factor_is_clamped_to_a_usable_range() {

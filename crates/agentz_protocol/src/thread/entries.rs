@@ -288,6 +288,17 @@ pub struct QueuedMessage {
     pub message_id: Option<u64>,
 }
 
+/// Why a message stays in the queue though it was to be sent ([`super::ThreadState::queue_refusal`]).
+/// The server tries it again by itself after a while, and at once on Send Now or anything else
+/// the user does with the queue.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QueueRefusal {
+    /// The [`QueuedMessage::id`].
+    pub message: u64,
+    /// A few words, to show under it.
+    pub reason: SharedString,
+}
+
 /// Where one of the user's messages a client gave an id ([`crate::Request::Prompt`]) is, for
 /// that client to show its own copy until the thread shows it, and for "Not read yet" under
 /// one the agent hasn't taken in.

@@ -16,9 +16,34 @@ use crate::VERSION;
 pub(crate) type Reader = tokio::io::ReadHalf<agentz_client::BoxedByteStream>;
 pub(crate) type Writer = tokio::io::WriteHalf<agentz_client::BoxedByteStream>;
 
+/// A server that takes connections and never answers them: stopped or stuck.
+#[derive(Debug)]
+pub(crate) struct NotAnswering {
+    /// Its pid, as it noted it when it started.
+    pub(crate) pid: Option<u32>,
+}
+
+impl std::fmt::Display for NotAnswering {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.pid {
+            Some(pid) => write!(
+                formatter,
+                "The server (pid {pid}) takes connections but doesn't answer."
+            ),
+            None => write!(
+                formatter,
+                "The server takes connections but doesn't answer."
+            ),
+        }
+    }
+}
+
+impl std::error::Error for NotAnswering {}
+
 /// Connects to the server on this data directory as a command-line client; `None` when none is
 /// running. Done by hand rather than with `agentz_client`, so a server refusing the connection
-/// (one on another protocol version) can be told apart.
+/// (one on another protocol version) can be told apart. Fails with [`NotAnswering`] when it
+/// says nothing within [`agentz_client::LOCAL_WELCOME_TIMEOUT`].
 pub(crate) async fn connect_cli(socket: &Path) -> Result<Option<(Reader, Writer, ServerWelcome)>> {
     let Ok(stream) = agentz_client::connect_local_stream(socket).await else {
         return Ok(None);
@@ -33,10 +58,18 @@ pub(crate) async fn connect_cli(socket: &Path) -> Result<Option<(Reader, Writer,
         compress: false,
         over_ssh: false,
     };
-    write_message(&mut writer, &hello).await?;
-    let welcome: ServerWelcome = read_message(&mut reader)
-        .await?
-        .context("the server closed the connection")?;
+    let welcome = tokio::time::timeout(agentz_client::LOCAL_WELCOME_TIMEOUT, async {
+        write_message(&mut writer, &hello).await?;
+        read_message::<ServerWelcome>(&mut reader)
+            .await?
+            .context("the server closed the connection")
+    })
+    .await
+    .map_err(|_| NotAnswering {
+        pid: std::fs::read_to_string(paths::server_pid_file())
+            .ok()
+            .and_then(|pid| pid.trim().parse().ok()),
+    })??;
     Ok(Some((reader, writer, welcome)))
 }
 
@@ -72,7 +105,15 @@ pub(crate) async fn stop() -> Result<()> {
             Err(error) => log::warn!("couldn't stop the service: {error:#}"),
         }
     }
-    let connected = connect_cli(&socket).await?;
+    let connected = match connect_cli(&socket).await {
+        Err(error) => match error.downcast_ref::<NotAnswering>() {
+            Some(NotAnswering { pid: Some(pid) }) => {
+                bail!("{error} End it with `{}`.", end_process_command(*pid))
+            }
+            _ => return Err(error),
+        },
+        connected => connected?,
+    };
     // A launcher run by hand exits once the server does, rather than start it again; it's
     // marked even while it waits to start a server that crashed.
     if connected
@@ -119,6 +160,15 @@ pub(crate) async fn stop() -> Result<()> {
     }
     log::info!("stopped the server (pid {})", welcome.pid);
     Ok(())
+}
+
+/// What ends a process that no longer listens to anyone.
+pub(crate) fn end_process_command(pid: u32) -> String {
+    if cfg!(windows) {
+        format!("taskkill /F /PID {pid}")
+    } else {
+        format!("kill -9 {pid}")
+    }
 }
 
 #[cfg(unix)]

@@ -153,6 +153,8 @@ and "off:<skill>" for each project skill it was told not to use ("+" joining the
 instructions and replies "MCP instructions: <mark>".
 "instructions-file" replies "Instructions file: <text>" with what `.mock/AGENTS.md` in
 MOCK_HOME says, as an agent whose instructions file agentZ writes reads it.
+"variable <name>" replies how long the value of that variable it was started with is ("Variable: 7
+characters", or "Variable: none"), never the value.
 
 A prompt of "form" asks the client to fill in a form (a session elicitation) and replies
 "Form: <action> <content as JSON>". "question" and "questions" ask one question and two, as
@@ -2344,6 +2346,11 @@ for message in incoming():
                                          "title": "sleep 60", "kind": "execute",
                                          "status": "in_progress"})
             ignoring_turn = message["id"]
+        elif prompt_text.startswith("variable "):
+            value = os.environ.get(prompt_text.split()[1])
+            described = "none" if value is None else f"{len(value)} characters"
+            update(params["sessionId"], text_chunk("agent_message_chunk", f"Variable: {described}"))
+            send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
         elif prompt_text == "proxy":
             names = ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"]
             proxies = " ".join(os.environ.get(name, "none") for name in names)

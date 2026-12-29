@@ -105,11 +105,56 @@ pub struct AgentIcon {
 pub enum InstallState {
     NotInstalled,
     Installing,
+    /// The version there keeps working while a newer one installs, and when that fails.
     Installed {
         version: SharedString,
         update_available: bool,
+        #[serde(default)]
+        is_updating: bool,
+        /// Why the last try to update it failed.
+        #[serde(default)]
+        update_error: Option<SharedString>,
     },
+    /// Its first install failed.
     Failed(SharedString),
+}
+
+impl InstallState {
+    /// Installed, with nothing newer.
+    pub fn installed(version: impl Into<SharedString>) -> Self {
+        Self::Installed {
+            version: version.into(),
+            update_available: false,
+            is_updating: false,
+            update_error: None,
+        }
+    }
+
+    /// Installed, with a newer version in the registry.
+    pub fn outdated(version: impl Into<SharedString>) -> Self {
+        Self::Installed {
+            version: version.into(),
+            update_available: true,
+            is_updating: false,
+            update_error: None,
+        }
+    }
+
+    pub fn is_installed(&self) -> bool {
+        matches!(self, Self::Installed { .. })
+    }
+
+    /// Installing for the first time, or updating.
+    pub fn is_installing(&self) -> bool {
+        matches!(
+            self,
+            Self::Installing
+                | Self::Installed {
+                    is_updating: true,
+                    ..
+                }
+        )
+    }
 }
 
 /// An agent in the registry, as clients list it.
@@ -133,7 +178,7 @@ pub struct CustomAgentChange {
     pub agent_id: Option<AgentId>,
     /// Blank takes the name the agent gives itself.
     pub name: String,
-    /// Its `env` becomes the agent's settings' environment.
+    /// Its `env` is every variable the agent keeps, those only in its settings included.
     pub command: AgentCommand,
 }
 
@@ -480,6 +525,26 @@ pub fn select_choices(
             select.current_value.0.to_string(),
         ))
     })
+}
+
+/// Whether a setting is the model's speed: ACP's `speed` category, or one an agent names so
+/// under another category or none (Claude Agent's and Codex's Fast mode, Devin's Speed).
+pub fn is_speed_option(option: &acp::SessionConfigOption) -> bool {
+    match &option.category {
+        Some(acp::SessionConfigOptionCategory::Speed) => true,
+        None
+        | Some(
+            acp::SessionConfigOptionCategory::ModelConfig
+            | acp::SessionConfigOptionCategory::Other(_),
+        ) => names_speed(&option.name),
+        _ => false,
+    }
+}
+
+/// Whether a setting's name or id says it's the speed: "Speed", "Fast", "Fast mode".
+pub fn names_speed(name: &str) -> bool {
+    let name = name.to_lowercase();
+    name == "speed" || name.starts_with("fast")
 }
 
 /// A select's choices as `(value, name)`, grouped options flattened in their order.

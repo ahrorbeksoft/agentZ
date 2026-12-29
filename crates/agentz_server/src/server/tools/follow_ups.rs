@@ -8,8 +8,9 @@ use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::ConnectionId;
 use agentz_protocol::diff::{DiffScope, DiffStatus};
 use agentz_protocol::thread::ConnectionStatus;
+use futures::channel::oneshot;
 use futures::future::BoxFuture;
-use projects::{TaskChanges, TaskEnd, TaskOutcome, ThreadCreator, ThreadId};
+use projects::{TaskEnd, TaskOutcome, ThreadCreator, ThreadId};
 use serde_json::Value;
 
 use super::{
@@ -329,20 +330,12 @@ impl Server {
         };
         self.reading_task_changes.insert(task);
         self.spawn_then(
-            async move { checkpoints.diff(DiffScope::All).await },
-            move |server, diff| {
+            async move { checkpoints.count_changes(DiffScope::All).await },
+            move |server, counted| {
                 server.reading_task_changes.remove(&task);
-                let changes = match diff {
-                    Ok(diff) => match diff.status {
-                        DiffStatus::Ready => {
-                            let files = agentz_protocol::diff::parse_patch(&diff.patch);
-                            Some(TaskChanges {
-                                files: files.len() as u32,
-                                additions: files.iter().map(|file| file.additions).sum(),
-                                deletions: files.iter().map(|file| file.deletions).sum(),
-                            })
-                        }
-                        DiffStatus::NoTurns => Some(TaskChanges::default()),
+                let changes = match counted {
+                    Ok(counted) => match counted.status {
+                        DiffStatus::Ready | DiffStatus::NoTurns => Some(counted.changes),
                         DiffStatus::NotRepository | DiffStatus::Unknown(_) => None,
                     },
                     Err(error) => {
@@ -515,6 +508,24 @@ impl Server {
             .and_then(|thread| thread.task.as_ref())
             .is_some_and(|task| task.outcome.is_some());
         !ended && self.task_questions(thread_id).contains(&question)
+    }
+
+    /// [`Server::answer_in_background`], for work that ends with its call: `running` goes with
+    /// the client, whose connection is the call's own for an agent's.
+    pub(super) fn answer_while_called(
+        &mut self,
+        client: ClientId,
+        id: u64,
+        running: oneshot::Sender<()>,
+        work: BoxFuture<'static, Result<Value, Failure>>,
+    ) {
+        // Gone already, it takes `running` with it.
+        if let Some(client) = self.clients.get_mut(&client) {
+            let calls = &mut client.ending_with_it;
+            calls.retain(|call| !call.is_canceled());
+            calls.push(running);
+        }
+        self.answer_in_background(client, id, work);
     }
 
     pub(super) fn answer_in_background(

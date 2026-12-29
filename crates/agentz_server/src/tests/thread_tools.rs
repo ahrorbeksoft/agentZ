@@ -654,3 +654,191 @@ async fn a_request_id_reused_for_another_message_is_refused() {
         assert_eq!(code, "invalid_request");
     }
 }
+
+/// A call tried again with its `clientRequestId` while the first still makes its worktree waits
+/// for that one, rather than starting a second thread or task on the same prompt.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_retry_waits_for_the_call_still_at_work() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let repository = server.project_dir.path();
+    git(repository, &["init", "-q", "-b", "main"]).await;
+    git(repository, &["config", "user.name", "Test"]).await;
+    git(repository, &["config", "user.email", "test@example.com"]).await;
+    std::fs::write(repository.join("README.md"), "one\n").expect("a file");
+    git(repository, &["add", "."]).await;
+    git(repository, &["commit", "-q", "-m", "first"]).await;
+    // Checking the worktree out takes a while.
+    let hook = repository.join(".git/hooks/post-checkout");
+    std::fs::create_dir_all(repository.join(".git/hooks")).expect("hooks folder");
+    std::fs::write(&hook, "#!/bin/sh\nsleep 0.5\n").expect("hook");
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+
+    let mut client = server.connect().await;
+    let thread = client.create_thread(&server).await;
+    client.wait_until_ready(thread).await;
+    let mut retrying = server.connect().await;
+    for (tool, arguments, id) in [
+        (
+            "agentz_thread_launch",
+            json!({"clientRequestId": "one", "workspaceStrategy": {"type": "worktree"}}),
+            "threadId",
+        ),
+        (
+            "delegate_task",
+            json!({
+                "clientRequestId": "one",
+                "task": "hello",
+                "workspaceStrategy": {"type": "worktree"},
+            }),
+            "taskId",
+        ),
+    ] {
+        let (first, retried) = tokio::join!(
+            client.tool(thread, tool, arguments.clone()),
+            retrying.tool(thread, tool, arguments.clone()),
+        );
+        assert!(first[id].is_u64(), "{first}");
+        assert_eq!(first[id], retried[id], "{tool}");
+    }
+    let worktrees = git(repository, &["worktree", "list", "--porcelain"]).await;
+    assert_eq!(
+        worktrees.matches("worktree ").count(),
+        3,
+        "the checkout and one for each: {worktrees}"
+    );
+}
+
+/// A page of a thread's long messages stays under what agents take in one answer, and reading
+/// on from it leaves nothing out.
+#[tokio::test(flavor = "multi_thread")]
+async fn long_messages_are_read_over_more_pages() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let thread = client.create_thread(&server).await;
+    client.wait_until_ready(thread).await;
+    for letter in ["a", "b", "c"] {
+        client.prompt_and_wait(thread, &letter.repeat(25_000)).await;
+    }
+
+    let mut texts = Vec::new();
+    let mut pages = 0;
+    let mut after = Value::Null;
+    loop {
+        let page = client
+            .tool(
+                thread,
+                "agentz_thread_read",
+                json!({
+                    "threadId": thread.0,
+                    "maxCharsPerItem": 50_000,
+                    "afterPosition": after,
+                }),
+            )
+            .await;
+        assert!(
+            page.to_string().len() < 70_000,
+            "{}",
+            page.to_string().len()
+        );
+        texts.extend(
+            page["items"]
+                .as_array()
+                .expect("items")
+                .iter()
+                .map(|item| item["text"].as_str().expect("text").to_string()),
+        );
+        pages += 1;
+        if page["hasMore"] == json!(false) {
+            break;
+        }
+        after = page["nextPosition"].clone();
+    }
+    assert!(pages > 1, "the size cut the page");
+    let sent: Vec<String> = ["a", "b", "c"]
+        .iter()
+        .flat_map(|letter| {
+            let text = letter.repeat(25_000);
+            [text.clone(), format!("Echo: {text}")]
+        })
+        .collect();
+    assert_eq!(texts.len(), sent.len());
+    assert!(texts == sent, "the messages, whole and in order");
+}
+
+/// Reading, waiting for or mentioning a thread whose agent isn't running takes what's kept of
+/// it: each started the agent and waited for its session, and left it running for half an hour.
+/// The helper that has its agent idle that long is built only where this runs.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_is_read_without_starting_its_agent() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    client.ok(Request::SubscribeSession).await;
+    let idle = client.create_thread(&server).await;
+    prompt_and_wait(&mut client, idle, "max-tokens").await;
+    prompt_and_wait(&mut client, idle, "hello").await;
+    let reader = client.create_thread(&server).await;
+    client
+        .ok(Request::UnsubscribeThread(ConnectionId::Thread(idle)))
+        .await;
+    let is_running = async || {
+        let agent = server
+            .handle
+            .on_server(move |server| server.agent_pid(idle));
+        agent.await.is_some()
+    };
+    server
+        .handle
+        .on_server(move |server| server.idle_for(idle, Duration::from_secs(31 * 60)))
+        .await;
+    let deadline = tokio::time::Instant::now() + TIMEOUT;
+    while is_running().await {
+        assert!(tokio::time::Instant::now() < deadline, "its agent stops");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let read = client
+        .tool(reader, "agentz_thread_read", json!({"threadId": idle.0}))
+        .await;
+    assert_eq!(read["items"][0]["createdBy"], json!("user"));
+    assert_eq!(read["items"][3]["text"], json!("Echo: hello"));
+    assert_eq!(read["thread"]["itemCount"], json!(5));
+    let waited = client
+        .tool(reader, "agentz_thread_wait", json!({"threadId": idle.0}))
+        .await;
+    assert_eq!(waited["lastAgentMessage"], json!("Echo: hello"));
+    assert_eq!(waited["timedOut"], json!(false));
+
+    let Response::Conversation { text, .. } = client.ok(Request::MentionedThread(idle)).await
+    else {
+        panic!("expected the conversation");
+    };
+    assert!(text.contains("Echo: hello"), "{text}");
+    // How each turn ended is told too, as of a running thread.
+    assert!(text.contains("status=\"truncated\""), "{text}");
+    let connection = ConnectionId::Thread(reader);
+    client.subscribe_thread(connection).await;
+    client
+        .ok(Request::Prompt {
+            connection,
+            prompt: vec![PromptPart::Text("next".into()), PromptPart::Thread(idle)],
+            message_id: None,
+        })
+        .await;
+    let mention = format!("[with agentz://thread/{}]", idle.0);
+    client
+        .wait_until(|client| {
+            let thread = client.thread(connection);
+            !thread.is_working() && agent_text(thread).contains(&mention)
+        })
+        .await;
+    assert!(!is_running().await, "its agent wasn't started");
+}

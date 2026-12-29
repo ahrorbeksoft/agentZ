@@ -159,6 +159,54 @@ fn changes_show_only_what_was_read(cx: &mut TestAppContext) {
     assert_eq!(cx.debug_bounds("inspector-changes"), Some(row));
 }
 
+/// Counting a checkout's changes reads all of it, so a turn's end asks only for a Changes row
+/// that's drawn: not one in a hidden panel, nor of a thread left for another. What couldn't be
+/// read claims nothing.
+#[gpui::test]
+fn only_a_changes_row_thats_seen_asks_for_them(cx: &mut TestAppContext) {
+    let mut snapshot = snapshot_on_main();
+    let (view, cx) = open_in(snapshot.clone(), 2, false, cx);
+    cx.simulate_resize(gpui::size(px(1000.), px(700.)));
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    client.update(cx, |client, _| {
+        client.add_capability_for_test(CAPABILITY_THREAD_DIFF);
+        client.hold_unanswered_for_test();
+    });
+    let asked = |cx: &mut VisualTestContext| {
+        client.read_with(cx, |client, _| {
+            client
+                .sent_for_test()
+                .iter()
+                .filter(|request| matches!(request, Request::ThreadChanges { .. }))
+                .count()
+        })
+    };
+    let mut turns = 0;
+    let mut asked_after_a_turn = |cx: &mut VisualTestContext| {
+        let before = asked(cx);
+        turns += 1;
+        snapshot.threads[1].completed_at =
+            Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1_000 * turns));
+        let store = client.read_with(cx, |client, _| client.projects().clone());
+        store.update(cx, |store, cx| store.set_snapshot(snapshot.clone(), cx));
+        cx.run_until_parked();
+        asked(cx) - before
+    };
+    assert_eq!(asked_after_a_turn(cx), 1);
+
+    view.update(cx, |view, cx| view.toggle_inspector(cx));
+    cx.run_until_parked();
+    assert_eq!(asked_after_a_turn(cx), 0, "hidden");
+    let before = asked(cx);
+    view.update(cx, |view, cx| view.toggle_inspector(cx));
+    cx.run_until_parked();
+    assert_eq!(asked(cx) - before, 1, "shown, it asks for what it missed");
+    assert_eq!(asked_after_a_turn(cx), 1, "shown again");
+
+    view.update(cx, |view, cx| view.set_kept(true, cx));
+    assert_eq!(asked_after_a_turn(cx), 0, "left for another thread");
+}
+
 /// A thread whose agent works is drawn at work while its conversation loads, not as an idle
 /// one with Send, nor, before it has a session, as a new thread.
 #[gpui::test]

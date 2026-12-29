@@ -428,6 +428,20 @@ async fn agents_work_on_other_machines_through_the_app() {
         assert_eq!(code, expected);
     }
 
+    // Threads started there without an agent get the calling thread's, as they would here.
+    let created = caller
+        .tool(
+            orchestrator,
+            "create_threads",
+            json!({"machine": "devbox", "threads": [{"title": "One"}, {"title": "Two"}]}),
+        )
+        .await;
+    let created = created["threads"].as_array().expect("threads");
+    assert_eq!(created.len(), 2);
+    for thread in created {
+        assert_eq!(thread["agentId"], json!("mock"), "{thread}");
+    }
+
     // A machine that doesn't answer is left out of the list instead of holding it up.
     let mut stalled_app = here.connect().await;
     stalled_app.ok(Request::SetPeers(here_peers)).await;
@@ -684,6 +698,91 @@ async fn agents_set_up_a_project_on_another_machine() {
         assert_eq!(code, "invalid_request");
     }
     relay.abort();
+}
+
+/// A command an agent runs on another machine stops there once its call is gone, with what it
+/// started: the app carries the word.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_elsewhere_ends_with_its_call() {
+    let (Some(here), Some(there)) = (TestServer::start(), TestServer::start()) else {
+        return;
+    };
+    let mut app = here.connect().await;
+    let project_id = app.add_project(here.project_dir.path()).await;
+    let thread_id = app.create_thread_in(project_id).await;
+    app.ok(Request::SetPeers(Peers {
+        this_machine: "mac".into(),
+        is_remote: false,
+        machines: vec![PeerMachine {
+            name: "devbox".into(),
+            online: true,
+        }],
+        checkouts: Vec::new(),
+    }))
+    .await;
+
+    let started = there.project_dir.path().join("started");
+    let marker = there.project_dir.path().join("went-on");
+    let command = format!(
+        "touch '{}'; (sleep 2; touch '{}') & wait",
+        started.display(),
+        marker.display()
+    );
+    // An agent's call has a connection of its own, which goes as the call is cancelled.
+    let mut call = here.connect().await;
+    let running = tokio::spawn(async move {
+        call.call_tool(
+            ToolCaller::Thread(thread_id),
+            "agentz_command_run",
+            json!({"machine": "devbox", "command": command}),
+        )
+        .await
+    });
+    let relayed = |event: &Event| match event {
+        Event::RelayToolCall(call) => Some(call.clone()),
+        _ => None,
+    };
+    app.wait_until(|app| app.events.iter().any(|event| relayed(event).is_some()))
+        .await;
+    let relayed = app
+        .events
+        .iter()
+        .find_map(relayed)
+        .expect("the relayed call");
+    let mut runner = there.connect().await;
+    let ran = tokio::spawn(async move {
+        runner
+            .call_tool(ToolCaller::Relayed(None), &relayed.name, relayed.arguments)
+            .await
+    });
+    for _ in 0..200 {
+        if started.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(started.exists(), "the command never started");
+
+    running.abort();
+    assert!(running.await.is_err());
+    let stop = |event: &Event| match event {
+        Event::StopRelayedCommand { machine, command } => Some((machine.clone(), command.clone())),
+        _ => None,
+    };
+    app.wait_until(|app| app.events.iter().any(|event| stop(event).is_some()))
+        .await;
+    let (machine, command) = app.events.iter().find_map(stop).expect("the stop");
+    assert_eq!(machine, "devbox");
+    there
+        .connect()
+        .await
+        .ok(Request::StopRelayedCommand { command })
+        .await;
+    let ran = ran.await.expect("answers");
+    assert_eq!(ran.value["signal"], json!("SIGKILL"), "{}", ran.value);
+    assert_eq!(ran.value["timedOut"], json!(false));
+    tokio::time::sleep(Duration::from_millis(2_500)).await;
+    assert!(!marker.exists(), "what the command started went on");
 }
 
 /// Runs the calls the server behind `app` relays on `target`'s server, as the app does.

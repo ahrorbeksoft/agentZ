@@ -10,14 +10,15 @@ use super::emphasis::should_recede;
 use super::view_tests::{new_sidebar, open, show, show_snapshot, thread};
 use crate::machines::{MachineId, Machines};
 use crate::project_store::ThreadStatus;
+use crate::server_client::MachineStatus;
 
-fn set_online(cx: &mut gpui::VisualTestContext) {
+fn set_status(status: MachineStatus, cx: &mut gpui::VisualTestContext) {
     cx.update(|_, cx| {
         let client = Machines::global(cx)
             .read(cx)
             .client(MachineId::Local, cx)
             .expect("this Mac's client");
-        client.update(cx, |client, cx| client.set_online_for_test(cx));
+        client.update(cx, |client, cx| client.set_status_for_test(status, cx));
     });
     cx.run_until_parked();
 }
@@ -84,8 +85,9 @@ fn cards_recede_until_they_need_the_user(cx: &mut TestAppContext) {
         }
     };
     // While its machine can't be reached, nothing recedes, as t3code's Offline.
+    set_status(MachineStatus::Reconnecting("no route".into()), cx);
     assert_eq!(tone(1, cx), "emphasized");
-    set_online(cx);
+    set_status(MachineStatus::Online, cx);
     assert_eq!(tone(1, cx), "receding");
     assert_eq!(tone(2, cx), "receding");
     assert_eq!(tone(3, cx), "emphasized");

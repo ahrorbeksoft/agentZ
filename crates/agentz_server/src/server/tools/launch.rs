@@ -3,8 +3,9 @@
 
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::ConnectionId;
-use agentz_protocol::agents::{AgentId, InstallState};
+use agentz_protocol::agents::{AgentId, AgentSettings, is_speed_option, names_speed};
 use agentz_protocol::models::ModelGrammar;
+use agentz_protocol::thread::SessionDefaults;
 use projects::{AccountId, ProjectId, ThreadCreator, ThreadId};
 use serde_json::{Value, json};
 
@@ -82,14 +83,11 @@ impl Server {
                 .ok_or_else(|| invalid("agentId is required outside a thread."))?,
         };
         let registry = self.registry_snapshot();
-        if !matches!(
-            registry.install_state(&agent_id),
-            InstallState::Installed { .. }
-        ) {
+        if !registry.install_state(&agent_id).is_installed() {
             let installed: Vec<String> = registry
                 .agents
                 .iter()
-                .filter(|agent| matches!(agent.install_state, InstallState::Installed { .. }))
+                .filter(|agent| agent.install_state.is_installed())
                 .map(|agent| agent.id().0.to_string())
                 .collect();
             return Err(failure(
@@ -177,6 +175,16 @@ impl Server {
             )?),
             None => None,
         };
+        let speed = caller_thread.map(|_| {
+            let caller_model = model_choices(&caller_options).map(|(_, _, current)| current);
+            let runs_callers_model = same_agent_as_caller
+                && model.as_ref().map(|(_, model)| model) == caller_model.as_ref();
+            if runs_callers_model {
+                current_speed(&caller_options)
+            } else {
+                Vec::new()
+            }
+        });
         Ok(LaunchSpec {
             prompt,
             title,
@@ -184,6 +192,7 @@ impl Server {
             account,
             model,
             effort,
+            speed,
             mode,
             mode_option,
             placement: workspace_strategy(arguments)?,
@@ -342,9 +351,8 @@ impl Server {
                 .rename_thread(thread_id, super::super::thread_title_from_prompt(prompt));
         }
         self.projects.set_thread_account(thread_id, spec.account);
-        let mut defaults = self
-            .account_settings(&spec.agent_id, spec.account)
-            .session_defaults();
+        let settings = self.account_settings(&spec.agent_id, spec.account);
+        let mut defaults = settings.session_defaults();
         // The model before the caller's mode option, since an agent's choices can change
         // with it. A named effort isn't a default: `require_launch_effort` has the session
         // land it once the settings settle, and its real setting's id is what's sent.
@@ -354,6 +362,9 @@ impl Server {
                 config_id.clone(),
                 acp::SessionConfigOptionValue::value_id(value.clone()),
             ));
+        }
+        if let Some(speed) = spec.speed {
+            replace_last_speed(&settings, &mut defaults, speed);
         }
         if spec.mode.is_some() {
             defaults.mode = spec.mode;
@@ -374,6 +385,59 @@ impl Server {
     }
 }
 
+/// What a thread's speed settings are on now.
+fn current_speed(
+    options: &[acp::SessionConfigOption],
+) -> Vec<(acp::SessionConfigId, acp::SessionConfigOptionValue)> {
+    options
+        .iter()
+        .filter(|option| is_speed_option(option))
+        .filter_map(|option| {
+            let value = match &option.kind {
+                acp::SessionConfigKind::Select(select) => {
+                    acp::SessionConfigOptionValue::value_id(select.current_value.clone())
+                }
+                acp::SessionConfigKind::Boolean(switch) => {
+                    acp::SessionConfigOptionValue::boolean(switch.current_value)
+                }
+                _ => return None,
+            };
+            Some((option.id.clone(), value))
+        })
+        .collect()
+}
+
+/// Puts the calling thread's speed in place of the account's last pick, which may come from
+/// any other thread. A speed set in Settings stays. With none to take, the setting is left
+/// out, so the agent starts on its own default: naming Standard would override what the user's
+/// own config says (Codex's `config.toml`).
+fn replace_last_speed(
+    settings: &AgentSettings,
+    defaults: &mut SessionDefaults,
+    speed: Vec<(acp::SessionConfigId, acp::SessionConfigOptionValue)>,
+) {
+    let is_set = |id: &acp::SessionConfigId| settings.default_config_options.contains_key(&*id.0);
+    // The model the account last ran may not have had the setting its last pick is for, and
+    // then only the id says what it is.
+    let is_speed = |id: &acp::SessionConfigId| {
+        speed.iter().any(|(speed_id, _)| speed_id == id)
+            || settings
+                .known_config_options
+                .iter()
+                .find(|option| option.id == *id)
+                .map_or_else(|| names_speed(&id.0), is_speed_option)
+    };
+    defaults
+        .config_options
+        .retain(|(id, _)| is_set(id) || !is_speed(id));
+    let taken: Vec<_> = speed
+        .iter()
+        .filter(|(id, _)| !is_set(id))
+        .cloned()
+        .collect();
+    defaults.config_options.extend(taken);
+}
+
 pub(super) struct LaunchSpec {
     pub(super) prompt: Option<String>,
     pub(super) title: Option<String>,
@@ -382,6 +446,9 @@ pub(super) struct LaunchSpec {
     pub(super) model: Option<(acp::SessionConfigId, String)>,
     /// The reasoning effort it names: its thought-level setting and value.
     pub(super) effort: Option<(acp::SessionConfigId, String)>,
+    /// The calling thread's speed, for a thread on the same agent and model; empty on another
+    /// one. `None` with no calling thread here, for the account's last pick.
+    pub(super) speed: Option<Vec<(acp::SessionConfigId, acp::SessionConfigOptionValue)>>,
     /// The caller's mode, for a thread of the same agent: a delegated task never gets more
     /// room than its parent.
     pub(super) mode: Option<acp::SessionModeId>,

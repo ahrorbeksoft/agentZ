@@ -6,8 +6,8 @@ use std::time::SystemTime;
 use anyhow::{Context as _, Result};
 
 use crate::{
-    AccountId, ImportedSession, NEW_THREAD_TITLE, ProjectId, ProjectScope, ProjectStore, Task,
-    TerminalCommand, Thread, ThreadCreator, ThreadId, ThreadSection, order_key,
+    AccountId, ImportedSession, NEW_THREAD_TITLE, ProjectId, ProjectStore, Task, TerminalCommand,
+    Thread, ThreadCreator, ThreadId, ThreadSection, order_key,
 };
 
 impl ProjectStore {
@@ -40,6 +40,7 @@ impl ProjectStore {
             pin_order_key: None,
             active_order_key: None,
             has_custom_title: false,
+            has_generated_title: false,
             model: None,
             completed_at: None,
             failure: None,
@@ -47,6 +48,7 @@ impl ProjectStore {
             continues_at: None,
             snoozed_until: None,
             snoozed_at: None,
+            snooze_kept: false,
             woke_at: None,
             created_by: None,
             task: None,
@@ -221,22 +223,6 @@ impl ProjectStore {
         &self.threads
     }
 
-    /// Every thread of the visible projects, archived or not, most recent activity first.
-    /// Archived threads in the current scope, most recently archived first.
-    pub fn archived_threads(&self) -> Vec<&Thread> {
-        let mut threads: Vec<&Thread> = self
-            .threads
-            .iter()
-            .filter(|thread| thread.archived_at.is_some() && thread.task.is_none())
-            .filter(|thread| match self.scope {
-                ProjectScope::All => true,
-                ProjectScope::Project(id) => thread.project_id == id,
-            })
-            .collect();
-        threads.sort_by_key(|thread| std::cmp::Reverse((thread.archived_at, thread.id)));
-        threads
-    }
-
     pub fn archive_thread(&mut self, id: ThreadId) {
         if let Some(thread) = self.threads.iter_mut().find(|thread| thread.id == id)
             && thread.archived_at.is_none()
@@ -249,6 +235,7 @@ impl ProjectStore {
             thread.active_order_key = None;
             thread.snoozed_until = None;
             thread.snoozed_at = None;
+            thread.snooze_kept = false;
             self.working_threads.remove(&id);
             self.blocked_threads.remove(&id);
             self.awaiting_input_threads.remove(&id);
@@ -259,10 +246,10 @@ impl ProjectStore {
         }
     }
 
-    /// The agent threads in the thread list, neither pinned nor busy, whose last activity was
-    /// before `cutoff`: the ones auto-archive archives. A snooze counts as activity until it
-    /// ends, as waking a thread does. A thread with no recorded activity or creation time is
-    /// never stale.
+    /// The agent threads in the thread list, neither pinned, busy nor waiting for a limit to
+    /// reset, whose last activity was before `cutoff`: the ones auto-archive archives. A snooze
+    /// counts as activity until it ends, as waking a thread does. A thread with no recorded
+    /// activity or creation time is never stale.
     pub fn stale_threads(&self, cutoff: SystemTime) -> Vec<ThreadId> {
         self.threads
             .iter()
@@ -275,6 +262,8 @@ impl ProjectStore {
                     && !self.blocked_threads.contains(&thread.id)
                     && !self.awaiting_input_threads.contains(&thread.id)
                     && !self.waiting_threads.contains(&thread.id)
+                    // An archived thread doesn't go on once the limit resets.
+                    && thread.continues_at.is_none()
                     && thread
                         .last_activity_at
                         .or(thread.created_at)
@@ -290,11 +279,14 @@ impl ProjectStore {
             .collect()
     }
 
+    /// Brings the thread back to the list, where auto-archive leaves it as long as a new one:
+    /// its last activity can be from long before it was archived.
     pub fn unarchive_thread(&mut self, id: ThreadId) {
         if let Some(thread) = self.threads.iter_mut().find(|thread| thread.id == id)
             && thread.archived_at.is_some()
         {
             thread.archived_at = None;
+            thread.woke_at = Some(crate::clock::now());
             self.changed();
         }
     }
@@ -328,15 +320,18 @@ impl ProjectStore {
         }
         thread.pinned_at = pinned_at;
         thread.pin_order_key = pin_order_key;
-        thread.archived_at = None;
+        if thread.archived_at.take().is_some() {
+            thread.woke_at = Some(crate::clock::now());
+        }
         self.changed();
         self.wake_thread(id);
         Ok(())
     }
 
     /// Snoozes the thread until `until` (t3code's `thread.snooze`). A thread waiting on the
-    /// user can't be: that would hide what it asks. Snoozing again until the same time keeps
-    /// when it was snoozed, so a turn it finished since still wakes it.
+    /// user can't be: that would hide what it asks. Snoozing it again until the same time changes
+    /// nothing while it's snoozed; one that woke is snoozed anew, as indefinitely is always the
+    /// same time.
     pub fn snooze_thread(&mut self, id: ThreadId, until: SystemTime) -> Result<()> {
         let now = crate::clock::now();
         if until <= now {
@@ -346,6 +341,10 @@ impl ProjectStore {
         {
             anyhow::bail!("the thread is waiting for your answer, so it can't be snoozed");
         }
+        let already = self.is_thread_snoozed(id, now)
+            && self
+                .thread(id)
+                .is_some_and(|thread| thread.snoozed_until == Some(until));
         let thread = self
             .threads
             .iter_mut()
@@ -354,11 +353,12 @@ impl ProjectStore {
         if !thread.can_snooze() {
             anyhow::bail!("only an agent thread in the thread list can be snoozed");
         }
-        if thread.snoozed_until == Some(until) {
+        if already {
             return Ok(());
         }
         thread.snoozed_until = Some(until);
         thread.snoozed_at = Some(now);
+        thread.snooze_kept = false;
         self.changed();
         Ok(())
     }
@@ -371,13 +371,35 @@ impl ProjectStore {
         {
             thread.snoozed_until = None;
             thread.snoozed_at = None;
+            thread.snooze_kept = false;
             thread.woke_at = Some(crate::clock::now());
             self.changed();
         }
     }
 
+    /// Leaves the thread snoozed over the user's messages to it, which otherwise wake it: until
+    /// its time, or until it needs the user ([`Self::raised_hand_while_snoozed`]). Nothing
+    /// changes for one that isn't snoozed now.
+    pub fn keep_snoozed(&mut self, id: ThreadId) {
+        if self.is_thread_snoozed(id, crate::clock::now())
+            && let Some(thread) = self.threads.iter_mut().find(|thread| thread.id == id)
+            && !thread.snooze_kept
+        {
+            thread.snooze_kept = true;
+            // The user goes on from a turn that failed or stopped before.
+            thread.failure = None;
+            thread.stopped_at_block = false;
+            self.changed();
+        }
+    }
+
+    /// The thread is snoozed, and a message leaves it so ([`Self::keep_snoozed`]).
+    pub fn is_snooze_kept(&self, id: ThreadId, now: SystemTime) -> bool {
+        self.thread(id).is_some_and(|thread| thread.snooze_kept) && self.is_thread_snoozed(id, now)
+    }
+
     /// The thread is snoozed (t3code's `effectiveSnoozed`): its wake time is after `now`,
-    /// and since it was snoozed it hasn't asked the user anything or finished a turn.
+    /// and since it was snoozed nothing outranked that ([`Self::raised_hand_while_snoozed`]).
     pub fn is_thread_snoozed(&self, id: ThreadId, now: SystemTime) -> bool {
         self.thread(id)
             .and_then(|thread| thread.snoozed_until)
@@ -394,15 +416,20 @@ impl ProjectStore {
     }
 
     /// Something outranks the snooze (t3code's `threadRaisedHandWhileSnoozed`): the thread
-    /// waits on the user, or finished a turn after it was snoozed, failed ones included.
+    /// waits on the user, or finished a turn after it was snoozed, failed ones included. With
+    /// the snooze kept over a message, only a turn that failed, or stopped at an action its
+    /// agent blocked, wakes it: a finished one doesn't need the user.
     fn raised_hand_while_snoozed(&self, id: ThreadId) -> bool {
-        let finished_since = self.thread(id).is_some_and(|thread| {
+        let turn_wakes = self.thread(id).is_some_and(|thread| {
+            if thread.snooze_kept {
+                return thread.failure.is_some() || thread.stopped_at_block;
+            }
             thread
                 .completed_at
                 .zip(thread.snoozed_at)
                 .is_some_and(|(completed_at, snoozed_at)| completed_at > snoozed_at)
         });
-        finished_since
+        turn_wakes
             || self.is_thread_or_subthread_blocked(id)
             || self.is_thread_or_subthread_awaiting_input(id)
     }
@@ -463,20 +490,7 @@ impl ProjectStore {
         let count_before = self.threads.len();
         self.threads.retain(|thread| !ids.contains(&thread.id));
         if self.threads.len() != count_before {
-            for id in ids {
-                self.working_threads.remove(&id);
-                self.blocked_threads.remove(&id);
-                self.awaiting_input_threads.remove(&id);
-                self.secret_threads.remove(&id);
-                self.waiting_threads.remove(&id);
-                self.busy_since.remove(&id);
-                self.terminal_agents.remove(&id);
-                self.terminal_commands.remove(&id);
-                self.terminal_folders.remove(&id);
-                self.drawer_terminals
-                    .retain(|(thread_id, _), _| *thread_id != id);
-                self.local_servers.remove(&id);
-            }
+            self.forget_reports(ids);
             self.changed();
         }
     }

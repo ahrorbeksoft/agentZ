@@ -10,6 +10,8 @@
 use std::time::Duration;
 
 use agentz_protocol::Response;
+use agentz_protocol::artifacts::PageTheme;
+use agentz_protocol::sign_in_page::{SignInOutcome, sign_in_page};
 use anyhow::{Context as _, Result};
 use futures::FutureExt as _;
 use futures::StreamExt as _;
@@ -91,6 +93,32 @@ impl CallbackHit {
     }
 }
 
+/// What the browser is shown once its request is answered, in the app's theme.
+#[derive(Clone)]
+pub(crate) struct AnswerPages {
+    pub theme: PageTheme,
+    /// The title once the server took it: "Signed in to linear".
+    pub worked: String,
+    pub failed: &'static str,
+    /// The server's reason goes on the page. An MCP server's can quote the callback, so it
+    /// stays in the app.
+    pub shows_reason: bool,
+}
+
+impl AnswerPages {
+    fn render(&self, status: &str, message: &str) -> String {
+        let worked = status.starts_with("200");
+        sign_in_page(
+            &self.theme,
+            SignInOutcome {
+                worked,
+                title: if worked { &self.worked } else { self.failed },
+                message,
+            },
+        )
+    }
+}
+
 /// The callback listening on this computer. Dropping it closes it [`LINGER`] later.
 pub(crate) struct CallbackListener {
     close: Option<oneshot::Sender<()>>,
@@ -111,10 +139,10 @@ impl Drop for CallbackListener {
 
 /// Listens on `callback` here, until the returned listener is dropped; the requests that
 /// come back to it arrive as hits. Fails at once when the port is taken here (the paste
-/// field is the way then). `success` is what the browser reads once the server took it.
+/// field is the way then). `pages` is what the browser is shown.
 pub(crate) fn listen(
     callback: &Callback,
-    success: &'static str,
+    pages: AnswerPages,
 ) -> Result<(CallbackListener, mpsc::UnboundedReceiver<CallbackHit>)> {
     let runtime = reqwest_client::runtime().handle().clone();
     let (primary, secondary) = callback.addresses();
@@ -147,14 +175,24 @@ pub(crate) fn listen(
         let closed = closed.clone();
         let hits = hits_sender.clone();
         let callback = callback.clone();
+        let pages = pages.clone();
         runtime.spawn(async move {
             let accepting = async {
                 loop {
                     match listener.accept().await {
                         Ok((stream, _)) => {
-                            tokio::spawn(answer(stream, callback.clone(), hits.clone(), success));
+                            tokio::spawn(answer(
+                                stream,
+                                callback.clone(),
+                                hits.clone(),
+                                pages.clone(),
+                            ));
                         }
-                        Err(error) => log::warn!("the login's callback didn't accept: {error}"),
+                        Err(error) => {
+                            log::warn!("the login's callback didn't accept: {error}");
+                            // Out of descriptors, say: don't spin.
+                            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                        }
                     }
                 }
             };
@@ -178,7 +216,7 @@ async fn answer(
     mut stream: tokio::net::TcpStream,
     callback: Callback,
     hits: mpsc::UnboundedSender<CallbackHit>,
-    success: &'static str,
+    pages: AnswerPages,
 ) {
     let (status, message) = match tokio::time::timeout(READ_TIMEOUT, read_target(&mut stream)).await
     {
@@ -199,8 +237,15 @@ async fn answer(
                     )
                 } else {
                     match tokio::time::timeout(ANSWER_TIMEOUT, answered).await {
-                        Ok(Ok(Ok(()))) => ("200 OK", success.to_string()),
-                        Ok(Ok(Err(error))) => ("400 Bad Request", error),
+                        Ok(Ok(Ok(()))) => (
+                            "200 OK",
+                            "You can close this tab and go back to agentZ.".to_string(),
+                        ),
+                        Ok(Ok(Err(error))) if pages.shows_reason => ("400 Bad Request", error),
+                        Ok(Ok(Err(_))) => (
+                            "400 Bad Request",
+                            "Go back to agentZ to try again.".to_string(),
+                        ),
                         Ok(Err(_)) => (
                             "410 Gone",
                             "This login is over. Go back to agentZ.".to_string(),
@@ -216,12 +261,7 @@ async fn answer(
         Ok(Err(error)) => ("400 Bad Request", format!("{error:#}")),
         Err(_) => return,
     };
-    let body = format!(
-        "<!doctype html><meta charset=\"utf-8\"><title>agentZ</title>\
-         <body style=\"font: 15px -apple-system, system-ui, sans-serif; margin: 4em auto; \
-         max-width: 32em; text-align: center\"><p>{}</p></body>\n",
-        escape_html(&message)
-    );
+    let body = pages.render(status, &message);
     let response = format!(
         "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\n\
          Content-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{body}",
@@ -251,13 +291,6 @@ async fn read_target(stream: &mut tokio::net::TcpStream) -> Result<String> {
     };
     anyhow::ensure!(target.starts_with('/'), "expected a path");
     Ok(target.to_string())
-}
-
-fn escape_html(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
 }
 
 /// Sends each hit on to the server with `request` (made on the view that holds the

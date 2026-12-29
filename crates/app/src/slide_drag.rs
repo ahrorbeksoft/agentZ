@@ -153,6 +153,16 @@ impl<T: Copy + Eq + Hash> SlideDrag<T> {
     }
 }
 
+/// How dark what's held above a bar or list has its shadow: lighter on a light theme, as the ui
+/// crate's elevations are.
+pub(crate) fn raised_shadow_opacity(cx: &App) -> f32 {
+    if cx.theme().appearance().is_light() {
+        0.16
+    } else {
+        0.45
+    }
+}
+
 /// How long an item takes to slide over for a dragged one.
 pub(crate) const SLIDE_DURATION: Duration = Duration::from_millis(150);
 /// How near an end of a bar or list a dragged item scrolls it, and how far each step.

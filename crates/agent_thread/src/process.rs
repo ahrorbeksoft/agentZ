@@ -138,16 +138,16 @@ impl AgentThread {
         });
     }
 
+    /// The command the agent runs, its whole environment included: never for a client.
+    pub fn command(&self) -> Option<&AgentCommand> {
+        self.command.as_ref()
+    }
+
     /// Zed's "Reload Agent": restarts the agent and reopens the session. The thread keeps its
     /// conversation, unless it was still replaying in, when it comes again. A message that waits
     /// for the agent goes to the new one.
     pub fn reload(&mut self) {
-        // The full command, with the credential `state.command` doesn't show.
-        let Some(command) = self
-            .command
-            .clone()
-            .or_else(|| self.view.state.command.clone())
-        else {
+        let Some(command) = self.command.clone() else {
             return;
         };
         self.restart_with(command, None);
@@ -202,6 +202,7 @@ impl AgentThread {
         self.view.state.verification_url = None;
         self.view.state.status = ConnectionStatus::Connecting;
         self.authenticate_once_connected = log_in_with;
+        self.logout_once_connected = false;
         self.waits_for_login = false;
         // A message that waits for the agent goes on waiting, for the new one: its turn goes on,
         // unless it's to fail as the agent asks for a login. A turn the agent was in is over.
@@ -313,6 +314,18 @@ impl AgentThread {
         self.prompt_in_flight = None;
         self.prompt_abandoned = None;
         self.turn_cancelled = None;
+    }
+
+    /// Ends the agent for a reason of the server's: its account is gone. A turn in progress
+    /// fails with `reason`, as when the agent stops by itself, so nothing goes on showing as
+    /// at work once the server drops the thread.
+    pub fn end(&mut self, reason: &str) {
+        // One that stopped before keeps its own reason, and what it printed isn't this one's.
+        if !self.is_working() && self.failure() == Some(TurnFailure::AgentStopped) {
+            return;
+        }
+        self.stderr_lines.clear();
+        self.fail(reason.to_string());
     }
 
     pub(crate) fn fail(&mut self, error: String) {

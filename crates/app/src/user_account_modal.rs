@@ -5,14 +5,13 @@ use gpui::{
     App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding, Task,
 };
 use text_input::TextInput;
-use ui::{
-    Checkbox, ToggleButtonGroup, ToggleButtonGroupStyle, ToggleButtonSimple, ToggleState,
-    prelude::*,
-};
+use ui::{Checkbox, ToggleButtonSimple, ToggleState, prelude::*};
 
+use crate::controls::{choice_switch, wide_choice_switch};
 use crate::dialog_layout::{
-    DialogFrame, FooterRole, dialog_body, dialog_field, dialog_footer, dialog_heading, dialog_line,
-    dialog_surface, dialog_title, footer_button, footer_note, in_sheet,
+    DialogFrame, FooterRole, dialog_body, dialog_error, dialog_field, dialog_footer,
+    dialog_heading, dialog_line, dialog_surface, dialog_title, footer_button, footer_note,
+    in_sheet,
 };
 use crate::form_fields::{self, FocusNextField, FocusPreviousField};
 use crate::user_account::{FirstSyncChoice, PendingFirstSync, UserAccountStore};
@@ -449,9 +448,6 @@ impl Render for UserAccountModal {
                 .into_any_element();
         }
         let sheet = in_sheet(window);
-
-        let colors = cx.theme().colors();
-        let divider = colors.border;
         let is_submitting = self.submitting.is_some();
         let can_submit = self.can_submit(cx);
 
@@ -470,19 +466,16 @@ impl Render for UserAccountModal {
             ),
             UserAccountModalMode::ChangePassword => (
                 "Change Password",
-                "Re-encrypts your cloud vault with your new password and signs out other devices.",
+                "Re-encrypts your cloud vault with your new password. Signs out your other devices and disconnects your connected apps.",
                 "Update Password",
                 "Re-encrypting vault…",
             ),
         };
 
-        let (note, note_color): (SharedString, Color) = match &self.error {
-            Some(err) => (err.clone(), Color::Error),
-            None if is_submitting => (busy_label.into(), Color::Muted),
-            None => (
-                "End-to-end encrypted. Forgotten passwords cannot be recovered.".into(),
-                Color::Muted,
-            ),
+        let note = if is_submitting {
+            busy_label
+        } else {
+            "End-to-end encrypted. Forgotten passwords cannot be recovered."
         };
 
         let show_mode_toggle = self.mode != UserAccountModalMode::ChangePassword;
@@ -495,26 +488,23 @@ impl Render for UserAccountModal {
             } else {
                 1
             };
-            div().rounded_md().border_1().border_color(divider).child(
-                ToggleButtonGroup::single_row(
-                    "user-account-mode",
-                    [
-                        ToggleButtonSimple::new("Sign In", move |_, window, cx| {
-                            let _ = sign_in_entity.update(cx, |this, cx| {
-                                this.set_mode(UserAccountModalMode::SignIn, window, cx)
-                            });
-                        }),
-                        ToggleButtonSimple::new("Create Account", move |_, window, cx| {
-                            let _ = create_entity.update(cx, |this, cx| {
-                                this.set_mode(UserAccountModalMode::CreateAccount, window, cx)
-                            });
-                        }),
-                    ],
-                )
-                .style(ToggleButtonGroupStyle::Filled)
-                .when(sheet, |group| group.full_width())
-                .selected_index(selected),
-            )
+            let choices = [
+                ToggleButtonSimple::new("Sign In", move |_, window, cx| {
+                    let _ = sign_in_entity.update(cx, |this, cx| {
+                        this.set_mode(UserAccountModalMode::SignIn, window, cx)
+                    });
+                }),
+                ToggleButtonSimple::new("Create Account", move |_, window, cx| {
+                    let _ = create_entity.update(cx, |this, cx| {
+                        this.set_mode(UserAccountModalMode::CreateAccount, window, cx)
+                    });
+                }),
+            ];
+            if sheet {
+                wide_choice_switch("user-account-mode", choices, selected, true)
+            } else {
+                choice_switch("user-account-mode", choices, selected)
+            }
         });
 
         let field = |label: &'static str, input: &Entity<TextInput>| {
@@ -580,8 +570,9 @@ impl Render for UserAccountModal {
                     })
                     .child(fields),
             )
+            .children(self.error.clone().map(|error| dialog_error(error, window)))
             .child(dialog_footer(
-                Some(footer_note(note, note_color)),
+                Some(footer_note(note)),
                 vec![
                     footer_button(
                         "user-account-cancel",

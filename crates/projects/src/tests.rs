@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::monogram::monogram_color_index;
-use crate::saving::SAVE_DEBOUNCE;
+use crate::saving::{RETRY_AFTER, SAVE_DEBOUNCE};
 
 #[test]
 fn durable_writes_replace_the_file_or_leave_it() {
@@ -97,8 +97,29 @@ fn monogram_colors_are_stable() {
     assert!(monogram_color_index("anything") < MONOGRAM_COLORS.len());
 }
 
+fn archived(store: &ProjectStore) -> Vec<ThreadId> {
+    store
+        .threads()
+        .iter()
+        .filter(|thread| thread.archived_at.is_some())
+        .map(|thread| thread.id)
+        .collect()
+}
+
+/// The project's own threads, not archived nor tasks.
+fn listed(store: &ProjectStore, project: ProjectId) -> Vec<ThreadId> {
+    store
+        .threads()
+        .iter()
+        .filter(|thread| {
+            thread.project_id == project && thread.archived_at.is_none() && thread.task.is_none()
+        })
+        .map(|thread| thread.id)
+        .collect()
+}
+
 #[test]
-fn adding_removing_and_scoping_projects() {
+fn adding_and_removing_projects() {
     let dir = tempfile::tempdir().expect("temp dir");
     let state_path = dir.path().join("state.json");
     let first_folder = dir.path().join("first");
@@ -115,44 +136,29 @@ fn adding_removing_and_scoping_projects() {
     assert_eq!(store.add_project(first_folder), first);
     assert_eq!(store.revision(), revision, "re-adding changes nothing");
     store.add_thread(first, "Fix login bug", None);
-    store.set_scope(ProjectScope::Project(second));
-
     assert_eq!(store.projects().len(), 2);
-    assert_eq!(store.thread_count(first), 1);
-    let visible: Vec<_> = store.visible_projects().map(|p| p.id).collect();
-    assert_eq!(visible, vec![second]);
 
     // Dropping the store writes what's pending.
     drop(store);
     let mut store = ProjectStore::load(Some(state_path)).expect("loads");
     assert_eq!(store.projects().len(), 2);
-    assert_eq!(store.scope(), ProjectScope::Project(second));
+    assert_eq!(store.threads().len(), 1);
     assert_eq!(store.project(first).map(|p| p.name()), Some("first".into()));
 
-    let older = store.add_thread(first, "Older", None).expect("thread");
-    let newer = store.add_thread(first, "Newer", None).expect("thread");
-    store.set_thread_order(ThreadOrder::LastActivity);
-    store.set_thread_working(older, true);
-    let order: Vec<_> = store.threads_for(first).map(|thread| thread.id).collect();
-    assert_eq!(order[0], older, "most recent activity first");
-    store.set_thread_order(ThreadOrder::Created);
-    let order: Vec<_> = store.threads_for(first).map(|thread| thread.id).collect();
-    assert_eq!(order[0], newer, "newest thread first");
-    store.set_thread_session(newer, "session-7".into());
+    let thread = store.add_thread(first, "Newer", None).expect("thread");
+    store.set_thread_session(thread, "session-7".into());
     assert_eq!(
         store
-            .thread(newer)
+            .thread(thread)
             .and_then(|thread| thread.session_id.clone()),
         Some("session-7".into())
     );
 
-    store.set_scope(ProjectScope::All);
     let thread = store.add_thread(first, "To archive", None).expect("thread");
     store.archive_thread(thread);
-    assert!(store.threads_for(first).all(|t| t.id != thread));
-    assert!(store.archived_threads().iter().any(|t| t.id == thread));
+    assert_eq!(archived(&store), [thread]);
     store.unarchive_thread(thread);
-    assert!(store.threads_for(first).any(|t| t.id == thread));
+    assert!(archived(&store).is_empty());
     store.set_custom_title(thread, "Mine".into());
     store.rename_thread(thread, "Automatic".into());
     assert_eq!(store.thread(thread).map(|t| t.title.as_str()), Some("Mine"));
@@ -192,9 +198,14 @@ fn adding_removing_and_scoping_projects() {
         Some(icon)
     );
 
+    let gone = store.add_thread(second, "Gone", None).expect("thread");
+    store.set_thread_working(gone, true);
+    store.set_drawer_command(gone, 1, None);
     store.remove_project(second);
-    assert_eq!(store.scope(), ProjectScope::All);
     assert_eq!(store.projects().len(), 1);
+    assert!(store.thread(gone).is_none());
+    let reports = store.snapshot();
+    assert!(reports.working_threads.is_empty() && reports.drawer_terminals.is_empty());
 }
 
 #[test]
@@ -260,6 +271,7 @@ fn pinning_and_arranging_threads() {
     store.pin_thread(second, None).expect("pin from archived");
     let thread = store.thread(second).expect("thread");
     assert!(thread.is_pinned() && thread.archived_at.is_none());
+    assert!(thread.woke_at.is_some(), "auto-archive counts from now");
 
     let shell = store
         .add_terminal_thread(project, TerminalCommand::default())
@@ -295,8 +307,7 @@ fn subthreads_belong_to_their_parent() {
     let child = store.add_subthread(task(parent), None).expect("subthread");
     let grandchild = store.add_subthread(task(child), None).expect("subthread");
 
-    let listed: Vec<_> = store.threads_for(project).map(|thread| thread.id).collect();
-    assert_eq!(listed, vec![parent]);
+    assert_eq!(listed(&store, project), vec![parent]);
     assert_eq!(store.thread(child).and_then(Thread::parent), Some(parent));
     assert_eq!(store.root_thread(grandchild), parent);
     assert_eq!(
@@ -474,15 +485,41 @@ fn unsent_text_keeps_only_mentions_in_it() {
     assert!(unsent.unsent_mentions.is_empty());
 }
 
+/// Each time an app is connected again it has another id: the names of those that started
+/// nothing go first, so a thread still says who started it.
+#[test]
+fn an_app_that_started_a_thread_keeps_its_name() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut store = ProjectStore::load(None).expect("loads");
+    let project = store.add_project(dir.path().to_path_buf());
+    let app = |number: u128| ConnectedAppId(uuid::Uuid::from_u128(number));
+    let thread = store.add_thread(project, "Fix it", None).expect("a thread");
+    store.set_thread_creator(thread, ThreadCreator::App(app(1)));
+    for number in 1..=250 {
+        store.note_connected_app(app(number), "Claude Code");
+    }
+    assert_eq!(store.connected_app(app(1)), Some("Claude Code"));
+    assert_eq!(store.connected_app(app(2)), None);
+    assert_eq!(store.connected_app(app(250)), Some("Claude Code"));
+}
+
 #[test]
 fn saves_after_changes_pause() {
     let dir = tempfile::tempdir().expect("temp dir");
     let state_path = dir.path().join("state.json");
     let mut store = ProjectStore::load(Some(state_path.clone())).expect("loads");
     store.add_project(dir.path().to_path_buf());
+    store.save_changes();
     assert!(!state_path.exists(), "saving waits for changes to pause");
-    std::thread::sleep(SAVE_DEBOUNCE * 3);
-    let saved: PersistedState = read_state(&state_path).expect("readable").expect("saved");
+    // As long as a slow disk needs: Windows' file syncs can take longer than the pause.
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let saved = loop {
+        if let Some(saved) = read_state::<PersistedState>(&state_path).expect("readable") {
+            break saved;
+        }
+        assert!(std::time::Instant::now() < deadline, "never saved");
+        std::thread::sleep(Duration::from_millis(10));
+    };
     assert_eq!(saved.projects.len(), 1);
 }
 
@@ -490,17 +527,14 @@ fn saves_after_changes_pause() {
 fn save_now_writes_without_waiting_for_debounce() {
     let dir = tempfile::tempdir().expect("temp dir");
     let path = dir.path().join("urgent.json");
-    let saver = Saver::new(path.clone(), "urgent-saver-test");
+    // Waiting for the debounce, it would be written in an hour.
+    let saver = Saver::with_debounce(
+        path.clone(),
+        "urgent-saver-test",
+        Duration::from_secs(60 * 60),
+    );
     saver.save_now(42u32);
-    // Landing only after `flush` or SAVE_DEBOUNCE would prove nothing, so the write has half
-    // the debounce to appear by itself. Windows' file syncs can take longer than that under
-    // Defender, so there this checks the write without timing the debounce away.
-    let slack = if cfg!(windows) {
-        SAVE_DEBOUNCE * 3
-    } else {
-        SAVE_DEBOUNCE / 2
-    };
-    let deadline = std::time::Instant::now() + slack;
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
     while std::time::Instant::now() < deadline {
         if read_state::<u32>(&path).expect("readable") == Some(42) {
             return;
@@ -600,7 +634,7 @@ fn workspaces_threads_work_in_any_folder_until_moved_to_a_project() {
         .expect("thread");
     store.set_thread_workspace(in_docs, Some(outside.clone()));
 
-    assert!(store.threads_for(project).next().is_none(), "not listed");
+    assert!(listed(&store, project).is_empty(), "not the project's");
     assert_eq!(store.thread_folder(in_src), Some(project_path.join("src")));
     assert_eq!(store.thread_project(in_src), Some(project));
     assert_eq!(store.thread_project(in_worktree), Some(project));
@@ -643,10 +677,7 @@ fn workspaces_threads_work_in_any_folder_until_moved_to_a_project() {
         assert_eq!(thread.project_id, project);
         assert_eq!(store.thread_folder(id), Some(project_path.join("src")));
     }
-    assert_eq!(
-        store.threads_for(project).map(|t| t.id).collect::<Vec<_>>(),
-        vec![in_src]
-    );
+    assert_eq!(listed(&store, project), vec![in_src]);
 
     let docs = store.add_project(outside.clone());
     store.move_thread_to_project(in_docs, docs);
@@ -687,13 +718,6 @@ fn chats_are_kept_apart_from_projects_and_archived_like_threads() {
     store.snooze_thread(chat, in_an_hour).expect("snooze");
     store.pin_thread(chat, None).expect("pin");
     store.archive_thread(chat);
-    let archived = |store: &ProjectStore| {
-        store
-            .archived_threads()
-            .iter()
-            .map(|t| t.id)
-            .collect::<Vec<_>>()
-    };
     assert_eq!(archived(&store), vec![chat]);
     assert!(
         store
@@ -757,6 +781,13 @@ fn only_idle_unpinned_threads_left_alone_are_stale() {
     );
     store.wake_thread(snoozed);
     assert_eq!(store.stale_threads(cutoff), vec![stale, chat], "just woken");
+    // One the user took out of the archive isn't put back there, though it's as old as it was.
+    store.unarchive_thread(archived);
+    assert_eq!(store.stale_threads(cutoff), vec![stale, chat], "just back");
+    // An archived thread wouldn't go on once its limit resets.
+    let in_a_week = SystemTime::now() + Duration::from_secs(7 * 86_400);
+    store.set_continues_at(stale, Some(in_a_week));
+    assert_eq!(store.stale_threads(cutoff), vec![chat]);
 }
 
 #[test]
@@ -838,6 +869,89 @@ fn snoozed_threads_wake_on_time_or_once_they_need_the_user() {
     );
 }
 
+/// What wakes a snoozed thread after a message, with the message leaving it snoozed and not:
+/// its time, a permission, a question and a failed turn always, a finished one only when it
+/// doesn't.
+#[test]
+fn a_message_that_keeps_the_snooze_leaves_only_what_needs_the_user_to_wake_it() {
+    let hour = Duration::from_secs(3600);
+    type Happens = fn(&mut ProjectStore, ThreadId);
+    let finishes: Happens = |store, thread| {
+        store.set_thread_working(thread, true);
+        store.set_thread_working(thread, false);
+    };
+    let fails: Happens = |store, thread| {
+        store.set_thread_working(thread, true);
+        store.set_thread_working(thread, false);
+        store.set_thread_failure(thread, Some(TurnFailure::LimitReached));
+    };
+    let stops_at_a_block: Happens = |store, thread| {
+        store.set_thread_working(thread, true);
+        store.set_thread_working(thread, false);
+        store.set_thread_stopped_at_block(thread, true);
+    };
+    let asks_permission: Happens = |store, thread| store.set_thread_blocked(thread, true);
+    let asks_a_question: Happens = |store, thread| store.set_thread_awaiting_input(thread, true);
+    let works: Happens = |store, thread| store.set_thread_working(thread, true);
+    for (what, happens, wakes, wakes_when_kept) in [
+        ("a finished turn", finishes, true, false),
+        ("a failed turn", fails, true, true),
+        ("a blocked action", stops_at_a_block, true, true),
+        ("a permission", asks_permission, true, true),
+        ("a question", asks_a_question, true, true),
+        ("work", works, false, false),
+    ] {
+        for (kept, wakes) in [(false, wakes), (true, wakes_when_kept)] {
+            let mut store = ProjectStore::load(None).expect("loads");
+            let project = store.add_project("/tmp/storefront".into());
+            let thread = store
+                .add_thread(project, "Fix the cart", None)
+                .expect("thread");
+            // From before it was snoozed, and gone on from with the message.
+            store.set_thread_failure(thread, Some(TurnFailure::LimitReached));
+            store.set_thread_stopped_at_block(thread, true);
+            let now = SystemTime::now();
+            store.snooze_thread(thread, now + hour).expect("snooze");
+            if kept {
+                store.keep_snoozed(thread);
+            }
+            assert!(store.is_thread_snoozed(thread, now), "{what}, kept: {kept}");
+            happens(&mut store, thread);
+            assert_eq!(
+                store.has_thread_woken(thread, now),
+                wakes,
+                "{what}, kept: {kept}"
+            );
+            assert!(
+                !store.is_thread_snoozed(thread, now + 2 * hour),
+                "{what}, at its time, kept: {kept}"
+            );
+        }
+    }
+
+    // It holds for the one snooze: not for a thread that isn't snoozed, nor for the next.
+    let mut store = ProjectStore::load(None).expect("loads");
+    let project = store.add_project("/tmp/storefront".into());
+    let thread = store
+        .add_thread(project, "Fix the cart", None)
+        .expect("thread");
+    store.keep_snoozed(thread);
+    assert!(!store.thread(thread).expect("thread").snooze_kept);
+    store.snooze_thread(thread, indefinitely()).expect("snooze");
+    store.keep_snoozed(thread);
+    assert!(store.is_snooze_kept(thread, SystemTime::now()));
+    store.wake_thread(thread);
+    store.snooze_thread(thread, indefinitely()).expect("snooze");
+    assert!(!store.is_snooze_kept(thread, SystemTime::now()));
+
+    // One that woke is snoozed again, though indefinitely is the same time as before.
+    store.set_thread_working(thread, true);
+    store.set_thread_working(thread, false);
+    assert!(store.has_thread_woken(thread, SystemTime::now()));
+    store.snooze_thread(thread, indefinitely()).expect("snooze");
+    assert!(store.is_thread_snoozed(thread, SystemTime::now()));
+}
+
 #[test]
 fn imported_sessions_become_threads_in_their_folder() {
     let dir = tempfile::tempdir().expect("temp dir");
@@ -882,13 +996,7 @@ fn imported_sessions_become_threads_in_their_folder() {
     assert_eq!(thread.title, "Fix the login");
     assert_eq!(thread.last_activity_at, Some(earlier));
     assert_eq!(store.thread_folder(imported), Some(worktree));
-    store.set_thread_order(ThreadOrder::LastActivity);
-    let listed: Vec<_> = store.threads_for(project).map(|thread| thread.id).collect();
-    assert_eq!(
-        listed,
-        vec![recent, imported],
-        "ordered by when it was active"
-    );
+    assert_eq!(listed(&store, project), vec![recent, imported]);
 
     assert_eq!(
         store.thread_for_session("codex", None, "session-a"),
@@ -900,7 +1008,7 @@ fn imported_sessions_become_threads_in_their_folder() {
         None
     );
 
-    let archived = store
+    let old = store
         .add_imported_thread(ImportedSession {
             project_id: project,
             workspace: None,
@@ -912,16 +1020,9 @@ fn imported_sessions_become_threads_in_their_folder() {
             archived: true,
         })
         .expect("imported");
+    assert_eq!(archived(&store), vec![old]);
     assert_eq!(
-        store
-            .archived_threads()
-            .iter()
-            .map(|thread| thread.id)
-            .collect::<Vec<_>>(),
-        vec![archived]
-    );
-    assert_eq!(
-        store.thread(archived).and_then(|thread| thread.account),
+        store.thread(old).and_then(|thread| thread.account),
         Some(AccountId(1))
     );
 }
@@ -990,6 +1091,24 @@ fn runtime_changes_do_not_write_the_state() {
     );
     assert_eq!(store.saved_revision(), saved_revision);
 
+    // A terminal's log goes on all day: what it did last is saved with the next change that
+    // is, or as the state is flushed.
+    let revision = store.revision();
+    store.record_terminal_activity(thread);
+    assert!(store.revision() > revision, "clients hear of it");
+    store.save_changes();
+    std::thread::sleep(SAVE_DEBOUNCE * 2);
+    assert_eq!(file_identity(&state_path), file);
+    let active_at = |store: &ProjectStore| {
+        let active_at = store.thread(thread)?.last_activity_at?;
+        let since_epoch = active_at.duration_since(std::time::UNIX_EPOCH).ok()?;
+        Some(since_epoch.as_millis())
+    };
+    store.flush_saves();
+    let saved = ProjectStore::load(Some(state_path.clone())).expect("loads");
+    assert_eq!(active_at(&saved), active_at(&store));
+
+    file = file_identity(&state_path);
     store.rename_thread(thread, "Fix the login bug".into());
     assert!(store.saved_revision() > saved_revision);
     store.flush_saves();
@@ -1015,4 +1134,48 @@ fn a_flush_says_whether_the_state_was_written() {
     saver.save(1);
     assert!(!saver.flush());
     assert!(!saver.flush(), "it still isn't there");
+}
+
+/// A state that couldn't be written, as on a full disk, is written once it can be: by itself,
+/// when it's flushed, and as the saver ends. A newer one takes its place.
+#[test]
+fn a_state_that_could_not_be_written_is_tried_again() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let folder = dir.path().join("folder");
+    let path = folder.join("state.json");
+    let block = || {
+        std::fs::remove_dir_all(&folder).ok();
+        std::fs::write(&folder, "").expect("a file where the folder goes");
+    };
+    let saved = || read_state::<u32>(&path).expect("readable");
+
+    block();
+    let saver = Saver::new(path.clone(), "test-saver");
+    saver.save(1);
+    assert!(!saver.flush());
+    saver.save(2);
+    assert!(!saver.flush());
+    std::fs::remove_file(&folder).expect("room again");
+    assert!(saver.flush());
+    assert_eq!(saved(), Some(2));
+
+    block();
+    saver.save(3);
+    assert!(!saver.flush());
+    std::fs::remove_file(&folder).expect("room again");
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while saved() != Some(3) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "tried again by itself"
+        );
+        std::thread::sleep(RETRY_AFTER);
+    }
+
+    block();
+    saver.save(4);
+    assert!(!saver.flush());
+    std::fs::remove_file(&folder).expect("room again");
+    drop(saver);
+    assert_eq!(saved(), Some(4));
 }

@@ -17,9 +17,8 @@ use super::super::account_entries::account_tag;
 use super::super::sharing::MachineScope;
 use super::super::{ACCOUNT_DIALOG_KEY_CONTEXT, SettingsPage, SettingsPageEvent};
 use super::render_error;
-use crate::controls::field_label;
 use crate::dialog_layout::{
-    DialogFrame, FooterRole, dialog_body, dialog_footer, dialog_input, dialog_surface,
+    DialogFrame, FooterRole, dialog_body, dialog_field, dialog_footer, dialog_line, dialog_surface,
     dialog_title, footer_button,
 };
 use crate::quick_loading::loading_line;
@@ -298,14 +297,14 @@ impl AddFromGitHubDialog {
             .child(
                 div().flex_1().min_w_0().child(
                     Label::new(skill.description.clone())
-                        .size(LabelSize::XSmall)
+                        .size(LabelSize::Small)
                         .color(Color::Muted)
                         .truncate(),
                 ),
             )
             .child(
                 Label::new(skill.path.clone())
-                    .size(LabelSize::XSmall)
+                    .size(LabelSize::Small)
                     .color(Color::Muted),
             )
             .into_any_element()
@@ -314,15 +313,13 @@ impl AddFromGitHubDialog {
 
 impl Render for AddFromGitHubDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let body: AnyElement = match &self.found {
-            Some(found) if found.skills.is_empty() => div()
-                .pt_3()
-                .child(
-                    Label::new("No skills in that repository.")
-                        .size(LabelSize::Small)
-                        .color(Color::Muted),
-                )
-                .into_any_element(),
+        let body: Option<AnyElement> = match &self.found {
+            Some(found) if found.skills.is_empty() => Some(
+                Label::new("No skills in that repository.")
+                    .size(LabelSize::Small)
+                    .color(Color::Muted)
+                    .into_any_element(),
+            ),
             Some(found) => {
                 let mut rows = v_flex()
                     .id("github-skills-list")
@@ -333,7 +330,7 @@ impl Render for AddFromGitHubDialog {
                     rows = rows.child(
                         div().pt_2().pb_px().child(
                             Label::new(Self::group_label(&found.skills[indices[0]].path))
-                                .size(LabelSize::XSmall)
+                                .size(LabelSize::Small)
                                 .color(Color::Muted),
                         ),
                     );
@@ -341,17 +338,20 @@ impl Render for AddFromGitHubDialog {
                         rows = rows.child(self.render_repo_skill(index, &found.skills[index], cx));
                     }
                 }
-                rows.into_any_element()
+                Some(rows.into_any_element())
             }
-            None if self.loading => h_flex()
-                .debug_selector(|| "github-skills-loading".into())
-                .pt_3()
-                .child(loading_line("Reading the repository…"))
-                .into_any_element(),
-            None => div().into_any_element(),
+            None if self.loading => Some(
+                h_flex()
+                    .debug_selector(|| "github-skills-loading".into())
+                    .child(loading_line("Reading the repository…"))
+                    .into_any_element(),
+            ),
+            None => None,
         };
         let count = self.checked.len();
-        let label = if count == 1 {
+        let label = if self.adding {
+            "Adding…".to_string()
+        } else if count == 1 {
             "Add 1 Skill".to_string()
         } else {
             format!("Add {count} Skills")
@@ -373,27 +373,23 @@ impl Render for AddFromGitHubDialog {
             .on_action(cx.listener(|this, _: &menu::Confirm, _, cx| this.load(cx)))
             .child(
                 dialog_body(window)
-                    .gap_1()
                     .child(dialog_title("Add skills from GitHub", window, cx))
-                    .child(field_label("Repository"))
                     .child(
-                        dialog_input(&self.repository, false, window, cx)
-                            .debug_selector(|| "github-repo-field".into()),
-                    )
-                    .child(
-                        Label::new(
-                            "owner/repo, a URL, or a folder in it. Skills run with your agents' \
-                             permissions: add only from sources you trust.",
+                        dialog_field(
+                            "Repository",
+                            Some(
+                                "owner/repo, a URL, or a folder in it. Skills run with your \
+                                 agents' permissions: add only from sources you trust."
+                                    .into(),
+                            ),
+                            self.repository.clone(),
+                            window,
+                            cx,
                         )
-                        .size(LabelSize::XSmall)
-                        .color(Color::Muted),
+                        .debug_selector(|| "github-repo-field".into())
+                        .children(status.map(dialog_line)),
                     )
-                    .children(status.map(|status| {
-                        Label::new(status)
-                            .size(LabelSize::XSmall)
-                            .color(Color::Muted)
-                    }))
-                    .child(body)
+                    .children(body)
                     .children(self.error.clone().map(|error| {
                         div()
                             .pt_2()
@@ -438,30 +434,30 @@ impl SettingsPage {
         cx.notify();
     }
 
-    /// Update: replaces the skill with the update the row shows.
+    /// Update: replaces the skill with the update the row shows, whose button waits until the
+    /// machine has fetched it.
     pub(super) fn update_repo_skill(
         &mut self,
         name: String,
         commit: String,
         cx: &mut Context<Self>,
     ) {
-        let request = self
-            .agents_client(cx)
-            .read(cx)
-            .request(Request::RepoSkills {
+        let client = self.agents_client(cx);
+        let updating = (client.read(cx).machine(), name.clone());
+        if !self.updating_skills.insert(updating.clone()) {
+            return;
+        }
+        self.send_skill_request(
+            &client,
+            Request::RepoSkills {
                 action: RepoRequest::Update { name, commit },
-            });
-        let page = cx.weak_entity();
-        cx.spawn(async move |_, cx| {
-            if let Err(error) = request.await {
-                page.update(cx, |page, cx| {
-                    page.skill_error = Some(format!("Couldn't update the skill: {error:#}").into());
-                    cx.notify();
-                })
-                .log_err();
-            }
-        })
-        .detach();
+            },
+            "Couldn't update the skill",
+            move |this| {
+                this.updating_skills.remove(&updating);
+            },
+            cx,
+        );
     }
 
     /// Checks for updates from the skills' sources when the page opens, the section or the

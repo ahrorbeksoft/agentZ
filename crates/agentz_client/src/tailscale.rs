@@ -7,7 +7,7 @@
 //! script: they never run the real one.
 
 use std::net::IpAddr;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow, bail};
@@ -38,9 +38,6 @@ const CLI_FILE_NAME: &str = "tailscale";
 const CLI_FILE_NAME: &str = "tailscale.exe";
 /// The user Tailscale names tagged machines by: they're nobody's, so never trusted as one.
 const TAGGED_DEVICES: &str = "tagged-devices";
-pub use agentz_protocol::network::{
-    TAILSCALE_DNS_ADMIN_URL as DNS_ADMIN_URL, TAILSCALE_INSTALL_URL as INSTALL_URL,
-};
 
 /// The `tailscale` CLI.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -72,10 +69,6 @@ impl Tailscale {
 
     pub fn new(program: PathBuf) -> Self {
         Self { program }
-    }
-
-    pub fn program(&self) -> &Path {
-        &self.program
     }
 
     /// `tailscale status --json`. A daemon that isn't running fails here.
@@ -155,7 +148,6 @@ pub struct Status {
 /// A machine on the tailnet.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Node {
-    pub host_name: String,
     /// "devbox1.tail4c2e.ts.net", without the trailing dot.
     pub dns_name: String,
     pub addresses: Vec<IpAddr>,
@@ -274,8 +266,6 @@ struct RawStatus {
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct RawNode {
-    #[serde(default)]
-    host_name: String,
     #[serde(rename = "DNSName", default)]
     dns_name: String,
     #[serde(rename = "TailscaleIPs", default)]
@@ -289,7 +279,6 @@ struct RawNode {
 impl From<RawNode> for Node {
     fn from(raw: RawNode) -> Self {
         Self {
-            host_name: raw.host_name,
             dns_name: raw.dns_name.trim_end_matches('.').to_string(),
             addresses: raw
                 .tailscale_ips

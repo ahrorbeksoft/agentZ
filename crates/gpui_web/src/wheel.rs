@@ -194,6 +194,14 @@ impl WebWindowInner {
                     ),
                     _ => (sample.delta, WheelUnit::Pixels),
                 };
+                if this.reduce_motion.get() {
+                    let flush = this.wheel_animation.borrow_mut().flush();
+                    if let Some(((x, y), unit)) = flush {
+                        this.dispatch_scroll(position, modifiers, x, y, unit);
+                    }
+                    this.dispatch_scroll(position, modifiers, delta.0, delta.1, unit);
+                    return;
+                }
                 let was_idle = !this.wheel_animation.borrow().is_active();
                 let flush = this.wheel_animation.borrow_mut().push(delta, unit);
                 if let Some(((x, y), unit)) = flush {

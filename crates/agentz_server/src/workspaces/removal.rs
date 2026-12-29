@@ -19,7 +19,7 @@ use projects::{Workspace, WorkspaceKind};
 use util::ResultExt as _;
 
 use super::losses::{Loss, losses};
-use super::{folder_name, remove_folder, short_id};
+use super::{CheckedOut, folder_name, remove_folder, short_id};
 use crate::git::git;
 
 /// A workspace's folder while it's deleted.
@@ -115,6 +115,55 @@ pub(crate) async fn delete(repo: &Path, workspace: &Workspace) -> Result<()> {
         }
         _ => Ok(()),
     }
+}
+
+/// Whether a workspace a server stopped in the middle of making again ([`super::recreate`]) is
+/// whole after all: another thread may work there by now. What's only part of one is cleared,
+/// to be made anew.
+pub(crate) async fn is_whole_or_cleared(
+    repo: &Path,
+    workspace: &Workspace,
+    was: &CheckedOut,
+    has_commands: bool,
+) -> Result<bool> {
+    let path = &workspace.path;
+    if path.exists() {
+        let is_whole = match workspace.kind {
+            WorkspaceKind::Worktree => {
+                // An error when the folder isn't the repository's to clear.
+                worktree_lock(repo, path).await?;
+                // git writes the index once every file is there. Its lock says less: the user
+                // may have locked a whole one.
+                let index = git(path, &["rev-parse", "--git-path", "index"], &[]).await?;
+                path.join(index.trim()).exists()
+            }
+            // The copy goes to what was checked out once it's whole.
+            // Not when setup commands were to run in it: whether they did isn't known.
+            WorkspaceKind::Pasture if has_commands => false,
+            WorkspaceKind::Pasture => {
+                let now = CheckedOut::of(path).await;
+                if was.is_detached {
+                    now.is_detached && now.head == was.head
+                } else {
+                    now.branch.as_ref() == was.branch.as_ref().or(workspace.branch.as_ref())
+                }
+            }
+        };
+        if is_whole {
+            return Ok(true);
+        }
+        let aside = set_aside(path).await?;
+        // What can't be deleted now is with the hourly leftovers.
+        remove_folder(&aside).await.log_err();
+    }
+    if workspace.kind == WorkspaceKind::Worktree {
+        let path = path.to_string_lossy();
+        // The lock of the checkout that was cut short, or none if it hadn't come that far.
+        if let Err(error) = git(repo, &["worktree", "unlock", &path], &[]).await {
+            log::info!("{path} had no lock to take off: {error:#}");
+        }
+    }
+    Ok(false)
 }
 
 /// Renames the folder to one beside it that's only to be deleted.

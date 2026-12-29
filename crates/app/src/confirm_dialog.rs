@@ -1,7 +1,8 @@
-//! agentZ's own dialog for confirming a destructive action, such as logging out of an agent:
-//! an icon in the danger tint, or a warning's in amber, beside the question, what will happen,
-//! an optional box, and Cancel beside a red button. It sits in the shell's modal layer,
-//! centered, as t3code's dialogs do.
+//! agentZ's own dialog for confirming what can't simply be done again, such as logging out of an
+//! agent: an icon in the accent's tint, or a warning's in amber, beside the question, what will
+//! happen, an optional box, and Cancel beside the main button. The icon and the button are red
+//! where it deletes something. It sits in the shell's modal layer, centered, as t3code's dialogs
+//! do.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -40,8 +41,9 @@ pub struct ConfirmRequest {
     pub confirm_label: SharedString,
     pub cancel_label: SharedString,
     pub on_confirm: Rc<dyn Fn(&mut Window, &mut App)>,
-    /// Whether it deletes, stops or uses something up, which its icon and its main button say
-    /// in red. The accent's else, as any dialog's main button.
+    /// Whether it deletes something for good, which its icon and its main button say in red.
+    /// Logging out, stopping and restarting can be undone, and have the accent, as any dialog's
+    /// main button.
     pub is_destructive: bool,
     /// A box under the message, which `on_confirm` reads.
     pub check: Option<ConfirmCheck>,
@@ -57,49 +59,21 @@ pub struct ConfirmCheck {
 }
 
 impl ConfirmRequest {
-    /// Logging out of an agent, from its page or a thread. It affects every thread with it.
-    pub fn logout(agent_name: &str, on_confirm: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+    /// Logging out of one of an agent's accounts.
+    pub fn account_logout(
+        account_name: &str,
+        on_confirm: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
         Self {
             icon: IconName::Exit,
-            title: format!("Log out of {agent_name}?").into(),
-            message: "Running threads that share this login stop. Thread history is kept. You \
-                      can log in again any time."
+            title: format!("Log out of {account_name}?").into(),
+            message: "Running threads on it stop, and ask to log in again. Thread history is \
+                      kept. The account stays, to log in again any time."
                 .into(),
             confirm_label: "Log Out".into(),
             detail: None,
             cancel_label: "Cancel".into(),
-            is_destructive: true,
-            on_confirm: Rc::new(on_confirm),
-            check: None,
-        }
-    }
-
-    /// Logging out of one of an agent's accounts. The External account is the agent's own
-    /// login, which its CLI shares.
-    pub fn account_logout(
-        account_name: &str,
-        agent_name: &str,
-        is_external: bool,
-        on_confirm: impl Fn(&mut Window, &mut App) + 'static,
-    ) -> Self {
-        let message = if is_external {
-            format!(
-                "This is {agent_name}'s own login, so its CLI is logged out too. Running threads \
-                 on it stop. Thread history is kept."
-            )
-        } else {
-            "Running threads on it stop, and ask to log in again. Thread history is kept. The \
-             account stays, to log in again any time."
-                .to_string()
-        };
-        Self {
-            icon: IconName::Exit,
-            title: format!("Log out of {account_name}?").into(),
-            message: message.into(),
-            confirm_label: "Log Out".into(),
-            detail: None,
-            cancel_label: "Cancel".into(),
-            is_destructive: true,
+            is_destructive: false,
             on_confirm: Rc::new(on_confirm),
             check: None,
         }
@@ -153,7 +127,7 @@ impl ConfirmRequest {
             confirm_label: "Use Reset".into(),
             detail: None,
             cancel_label: "Cancel".into(),
-            is_destructive: true,
+            is_destructive: false,
             on_confirm: Rc::new(on_confirm),
             check: None,
         }
@@ -183,7 +157,7 @@ impl ConfirmRequest {
             }),
             detail: None,
             cancel_label: "Cancel".into(),
-            is_destructive: true,
+            is_destructive: false,
             check: Some(ConfirmCheck {
                 label: label.into(),
                 detail: None,
@@ -208,7 +182,7 @@ impl ConfirmRequest {
             }),
             detail: None,
             cancel_label: "Cancel".into(),
-            is_destructive: true,
+            is_destructive: false,
             check: Some(ConfirmCheck {
                 label: "Delete local data".into(),
                 detail: Some("(machines, tokens and settings in this browser)".into()),
@@ -367,7 +341,7 @@ impl ConfirmRequest {
             detail: Some(error.into()),
             confirm_label: "Restart Server".into(),
             cancel_label: "Keep Running".into(),
-            is_destructive: true,
+            is_destructive: false,
             on_confirm: Rc::new(on_confirm),
             check: None,
         }
@@ -387,7 +361,7 @@ impl ConfirmRequest {
             detail: None,
             confirm_label: "Restart and Update".into(),
             cancel_label: "Cancel".into(),
-            is_destructive: true,
+            is_destructive: false,
             on_confirm: Rc::new(on_confirm),
             check: None,
         }
@@ -504,9 +478,11 @@ impl Render for ConfirmDialog {
         } else {
             (FooterRole::Primary, Color::Accent)
         };
-        // The triangle only warns, and is amber wherever it shows.
+        // The triangle only warns, and is amber wherever it shows; the mark of what failed is
+        // red.
         let icon_color = match self.request.icon {
             IconName::Warning => Color::Warning,
+            IconName::StatusFailed => Color::Error,
             _ => color,
         };
         dialog_surface(DialogFrame::Card, CONFIRM_WIDTH, window, cx)
@@ -601,7 +577,7 @@ mod tests {
         let confirmed = Rc::new(Cell::new(0));
         let request = {
             let confirmed = confirmed.clone();
-            ConfirmRequest::logout("Mock", move |_, _| confirmed.set(confirmed.get() + 1))
+            ConfirmRequest::account_logout("Mock", move |_, _| confirmed.set(confirmed.get() + 1))
         };
         let (dialog, cx) = cx.add_window_view(|window, cx| ConfirmDialog::new(request, window, cx));
         let dismissed = Rc::new(Cell::new(0));

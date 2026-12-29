@@ -15,6 +15,7 @@ use tokio::process::{Child, ChildStdin, ChildStdout};
 use util::ResultExt as _;
 
 use super::login_checks::account_command;
+use super::quota::hours_name;
 use super::readers::{LimitResetOutcome, LimitResetUse, Read, format_number, json_rpc_answer};
 use super::{
     AgentDescription, HistoryFiles, HistoryFormat, LoginCheck, LoginSync, Reader,
@@ -490,12 +491,22 @@ fn credits(credits: &Credits) -> Option<ExtraUsage> {
             .parse::<f64>()
             .ok()
             .filter(|balance| credits.has_credits && *balance > 0.)?;
-        format!("{} left", format_number(balance, 2, false))
+        return Some(credits_left(balance));
     };
     Some(ExtraUsage {
         label: "Credits".into(),
         summary,
+        note: None,
     })
+}
+
+/// The credits' line, the same whether agentZ's reader or the running agent reported them.
+pub(super) fn credits_left(balance: f64) -> ExtraUsage {
+    ExtraUsage {
+        label: "Credits".into(),
+        summary: format!("{} left", format_number(balance, 2, false)),
+        note: None,
+    }
 }
 
 /// t3code's windows for Codex: the main limit's two, named by their length. `primary` and
@@ -524,14 +535,14 @@ fn windows(snapshot: RateLimitSnapshot) -> Vec<LimitWindow> {
         let window = window?;
         let minutes = window.window_duration_mins.unwrap_or(default_minutes);
         let label = if minutes >= MONTH_MINUTES {
-            "Monthly"
+            "Monthly".into()
         } else if minutes >= WEEK_MINUTES {
-            "Weekly"
+            "Weekly".into()
         } else {
-            "Session"
+            hours_name(Duration::from_secs(minutes * 60))
         };
         Some(LimitWindow {
-            label: label.into(),
+            label,
             used_percent: window.used_percent,
             resets_at: window
                 .resets_at
@@ -641,7 +652,7 @@ mod tests {
         assert_eq!(
             found,
             [
-                ("Session", 12., Some(Duration::from_secs(5 * 60 * 60)), true),
+                ("5-hour", 12., Some(Duration::from_secs(5 * 60 * 60)), true),
                 (
                     "Weekly",
                     47.,
@@ -660,7 +671,7 @@ mod tests {
             rate_limits["rateLimits"] = snapshot;
         });
         let labels: Vec<&str> = windows.iter().map(|window| window.label.as_str()).collect();
-        assert_eq!(labels, ["Session", "Weekly"]);
+        assert_eq!(labels, ["5-hour", "Weekly"]);
 
         // Only another limit's windows: none of the main one.
         let windows = read_limits(|rate_limits| {

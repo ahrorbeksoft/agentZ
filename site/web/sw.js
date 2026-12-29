@@ -24,6 +24,11 @@ function isModule(path) {
   return path.startsWith("/wasm/");
 }
 
+// The page, which the assets answer in place of a file they don't have, with 200.
+function isHtml(response) {
+  return (response.headers.get("content-type") ?? "").startsWith("text/html");
+}
+
 // Stores a response with its whole body read into memory first. Chrome's Cache Storage
 // refuses a body it gets as a stream once it's over an eighth of a disk cache it sizes from
 // the free disk: 10 MB on a Mac with 3 GB free, under the 34 MB module. A body in memory is
@@ -49,8 +54,10 @@ self.addEventListener("install", (event) => {
       const update = self.registration.active !== null;
       for (const path of PRECACHE) {
         if ((!update && isModule(path)) || (await cache.match(path))) continue;
-        const response = await fetch(new Request(path, { cache: "no-cache" }));
-        if (!response.ok) {
+        // The app's files carry their hash in their names, so a copy the browser has is this
+        // build's; it asks again itself for one that doesn't, a snippet.
+        const response = await fetch(path === PAGE ? new Request(path, { cache: "no-cache" }) : path);
+        if (!response.ok || (path !== PAGE && isHtml(response))) {
           throw new Error(`${path}: ${response.status}`);
         }
         if (path === PAGE && !(await response.clone().text()).includes(BUILD)) {
@@ -71,10 +78,23 @@ self.addEventListener("install", (event) => {
   );
 });
 
-self.addEventListener("message", (event) => {
-  if (event.data && event.data.type === "SKIP_WAITING") {
-    self.skipWaiting();
-  }
+// A notification the page had this worker show (`gpui_web/src/notifications.rs`): its click
+// brings the app forward, which opens what the tag names.
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil(
+    (async () => {
+      const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      // The one used last comes first.
+      const app = windows.find((client) => isAppPage(new URL(client.url)));
+      if (!app) {
+        await self.clients.openWindow(PAGE);
+        return;
+      }
+      app.postMessage({ type: "NOTIFICATION_CLICKED", tag: event.notification.tag });
+      await app.focus();
+    })(),
+  );
 });
 
 self.addEventListener("activate", (event) => {
@@ -136,7 +156,7 @@ async function kept(event) {
     return cached;
   }
   const response = await fetch(request);
-  if (response.status === 200) {
+  if (response.status === 200 && !isHtml(response)) {
     // Stored as it streams to the page, which compiles a module as it arrives.
     event.waitUntil(keep(cache, request, response.clone()).catch(() => {}));
   }

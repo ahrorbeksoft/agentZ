@@ -405,6 +405,49 @@ fn messages_typed_while_the_agent_works_queue_on_the_server(cx: &mut TestAppCont
     assert!(cx.debug_bounds("queued-messages").is_some());
 }
 
+/// The queued message that couldn't be sent says why under its text, wherever it is in the
+/// queue, and the others don't.
+#[gpui::test]
+fn a_queued_message_that_couldnt_be_sent_says_why(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let queued = |id, text: &str| QueuedMessage {
+        id,
+        prompt: PromptPart::text(text),
+        message_id: None,
+    };
+    thread.update(cx, |thread, cx| {
+        thread.set_queued_messages_for_test(
+            vec![queued(3, "Then the docs"), queued(4, "And the changelog")],
+            false,
+            cx,
+        );
+        thread.update_state_for_test(
+            |state| {
+                state.queue_refusal = Some(QueueRefusal {
+                    message: 4,
+                    reason: "Its folder is gone".into(),
+                })
+            },
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("queued-refusal-0").is_none());
+    let reason = cx
+        .debug_bounds("queued-refusal-1")
+        .expect("why it's still here");
+    let queue = cx.debug_bounds("queued-messages").expect("the queue");
+    assert!(reason.size.height > px(0.) && reason.bottom() <= queue.bottom());
+
+    // Sent, or taken out by another app.
+    thread.update(cx, |thread, cx| {
+        thread.set_queued_messages_for_test(vec![queued(3, "Then the docs")], false, cx)
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("queued-refusal-0").is_none());
+}
+
 /// Enter in the focused, empty composer steers the message next in the queue, once: a
 /// message already steering is left as it is.
 #[gpui::test]

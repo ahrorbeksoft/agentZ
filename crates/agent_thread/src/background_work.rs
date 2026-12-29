@@ -357,7 +357,7 @@ impl AgentThread {
         };
         task.stopping = false;
         let title = format!("Couldn't stop {}", task.name);
-        self.show_notice(acp::NoticeSeverity::Error, title, Some(error));
+        self.add_notice(acp::NoticeSeverity::Error, title, Some(error));
     }
 }
 

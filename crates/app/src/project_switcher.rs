@@ -16,11 +16,13 @@ use ui::{
     ListSubHeader, Tooltip, WithScrollbar as _, prelude::*,
 };
 
-use crate::OpenFolder;
+use crate::AddProject;
+use crate::controls::{nothing_listed, picker_note};
+use crate::dialog_layout::{list_row_icon, picker_search_row};
 use crate::project_info::render_project_icon;
 use crate::sidebar::render_chat_icon;
 use crate::status_marks::render_status_icon;
-use search_folding::{SearchText as _, fold_search_text, fuzzy_match};
+use search_folding::{MatchRank, SearchQuery};
 
 mod machine_filter;
 
@@ -88,6 +90,8 @@ impl ProjectSwitcher {
         let search = cx.new(|cx| TextInput::new("Search projects…", cx));
         let subscriptions = vec![
             cx.subscribe(&search, |this, _, _: &TextInputEvent, cx| {
+                this.selected_index = 0;
+                this.scroll_handle.scroll_to_item(0);
                 this.update_entries(cx)
             }),
             cx.observe(&machines, |this, _, cx| this.update_entries(cx)),
@@ -120,25 +124,19 @@ impl ProjectSwitcher {
     }
 
     fn update_entries(&mut self, cx: &mut Context<Self>) {
-        let query = fold_search_text(self.search.read(cx).text().trim());
+        let query = SearchQuery::new(self.search.read(cx).text().trim());
         let machines = self.machines.read(cx);
 
-        let mut entries = Vec::new();
-        let mut sections = Vec::new();
-        let mut match_positions = Vec::new();
-        if let Some(positions) = fuzzy_match(&query, ALL_PROJECTS_LABEL) {
-            entries.push(Entry::AllProjects);
-            sections.push(SharedString::default());
-            match_positions.push(positions);
+        // Each with the heading it's under, the entries before the projects under none.
+        let mut found: Vec<(MatchRank, Entry, SharedString, Vec<usize>)> = Vec::new();
+        if let Some((rank, positions)) = query.rank(ALL_PROJECTS_LABEL) {
+            found.push((rank, Entry::AllProjects, SharedString::default(), positions));
         }
         if Machines::chats_enabled(cx)
-            && let Some(positions) = fuzzy_match(&query, CHATS_LABEL)
+            && let Some((rank, positions)) = query.rank(CHATS_LABEL)
         {
-            entries.push(Entry::Chats);
-            sections.push(SharedString::default());
-            match_positions.push(positions);
+            found.push((rank, Entry::Chats, SharedString::default(), positions));
         }
-        let mut groups = machines.project_groups(cx);
         let section = |group: &crate::machines::ProjectGroup| -> (usize, SharedString) {
             if !machines.has_remotes() {
                 return (0, "Projects".into());
@@ -155,31 +153,40 @@ impl ProjectSwitcher {
                 _ => (0, "On several machines".into()),
             }
         };
-        // Stable, so each section keeps the projects' order.
-        groups.sort_by_cached_key(|group| section(group).0);
-        for group in groups {
-            let positions = fuzzy_match(&query, &group.name()).or_else(|| {
-                // A match on the path or machine alone has nothing in the name to highlight.
-                group
-                    .members
-                    .iter()
-                    .any(|(machine, project)| {
-                        project.path.to_string_lossy().search_contains(&query)
-                            || (*machine != MachineId::Local
-                                && machines.label(*machine, cx).search_contains(&query))
-                    })
-                    .then(Vec::new)
-            });
-            if let Some(positions) = positions {
-                sections.push(section(&group).1);
-                entries.push(Entry::Project(group.key));
-                match_positions.push(positions);
-            }
+        let mut groups: Vec<_> = machines
+            .project_groups(cx)
+            .into_iter()
+            .filter_map(|group| {
+                let (rank, positions) = match_group(&query, &group, machines, cx)?;
+                Some((section(&group), rank, group.key, positions))
+            })
+            .collect();
+        // Stable, so projects that match as closely keep their order in each section.
+        groups.sort_by_key(|((place, _), rank, ..)| (*place, *rank));
+        found.extend(
+            groups
+                .into_iter()
+                .map(|((_, title), rank, key, positions)| {
+                    (rank, Entry::Project(key), title, positions)
+                }),
+        );
+        // The sections come before how closely a name matches, so once a name holds what's
+        // typed, those with only its letters go: Enter would open one under an earlier heading.
+        let holds_it = |(rank, entry, ..): &(MatchRank, Entry, SharedString, Vec<usize>)| {
+            rank.is_whole() && matches!(entry, Entry::Project(_))
+        };
+        if found.iter().any(holds_it) {
+            found.retain(|(rank, ..)| !matches!(rank, MatchRank::Letters(_)));
         }
 
-        self.entries = entries;
-        self.sections = sections;
-        self.match_positions = match_positions;
+        self.entries.clear();
+        self.sections.clear();
+        self.match_positions.clear();
+        for (_, entry, section, positions) in found {
+            self.entries.push(entry);
+            self.sections.push(section);
+            self.match_positions.push(positions);
+        }
         self.selected_index = self
             .selected_index
             .min(self.entries.len().saturating_sub(1));
@@ -268,20 +275,16 @@ impl ProjectSwitcher {
                     1 => "1 project".to_string(),
                     count => format!("{count} projects"),
                 };
-                item.start_slot(
-                    Icon::new(IconName::ListTree)
-                        .size(IconSize::Small)
-                        .color(Color::Muted),
-                )
-                .child(
-                    h_flex()
-                        .min_w_0()
-                        .gap_1()
-                        .child(HighlightedLabel::new(ALL_PROJECTS_LABEL, positions))
-                        .child(Label::new(detail).color(Color::Muted))
-                        .children(check),
-                )
-                .into_any_element()
+                item.start_slot(list_row_icon(IconName::ListTree))
+                    .child(
+                        h_flex()
+                            .min_w_0()
+                            .gap_1()
+                            .child(HighlightedLabel::new(ALL_PROJECTS_LABEL, positions))
+                            .child(Label::new(detail).color(Color::Muted)),
+                    )
+                    .end_slot::<Icon>(check)
+                    .into_any_element()
             }
             Entry::Chats => {
                 let detail = match machines.chat_count(cx) {
@@ -296,9 +299,9 @@ impl ProjectSwitcher {
                             .gap_1()
                             .child(HighlightedLabel::new(CHATS_LABEL, positions))
                             .child(Label::new(detail).color(Color::Muted))
-                            .children(status)
-                            .children(check),
+                            .children(status),
                     )
+                    .end_slot::<Icon>(check)
                     .into_any_element()
             }
             Entry::Project(key) => {
@@ -342,29 +345,37 @@ impl ProjectSwitcher {
                             .id(("project-switcher-row", index))
                             .min_w_0()
                             .gap_1()
-                            .child(HighlightedLabel::new(name, positions))
+                            .child(
+                                div()
+                                    .debug_selector(move || {
+                                        format!("project-switcher-name-{index}")
+                                    })
+                                    .min_w_0()
+                                    .child(HighlightedLabel::new(name, positions).truncate()),
+                            )
                             .children(machine_icons)
                             .when(is_offline, |row| row.opacity(0.5))
                             .children(status)
-                            .children(check)
                             .tooltip(move |_, cx| {
                                 Tooltip::with_meta(tooltip_title.clone(), None, path.clone(), cx)
                             }),
                     )
                     .end_slot(
-                        IconButton::new(("project-settings", index), IconName::Settings)
-                            .icon_size(IconSize::Small)
-                            .tooltip(Tooltip::text("Project Settings"))
-                            .on_click(cx.listener(move |_, _, window, cx| {
-                                cx.stop_propagation();
-                                cx.emit(DismissEvent);
-                                // After the popover has closed and given focus back, so
-                                // settings can take it.
-                                let open_project_settings = open_project_settings.clone();
-                                window.defer(cx, move |window, cx| {
-                                    open_project_settings(id, window, cx)
-                                });
-                            })),
+                        h_flex().flex_none().gap_1().children(check).child(
+                            IconButton::new(("project-settings", index), IconName::Settings)
+                                .icon_size(IconSize::Small)
+                                .tooltip(Tooltip::text("Project Settings"))
+                                .on_click(cx.listener(move |_, _, window, cx| {
+                                    cx.stop_propagation();
+                                    cx.emit(DismissEvent);
+                                    // After the popover has closed and given focus back, so
+                                    // settings can take it.
+                                    let open_project_settings = open_project_settings.clone();
+                                    window.defer(cx, move |window, cx| {
+                                        open_project_settings(id, window, cx)
+                                    });
+                                })),
+                        ),
                     )
                     .into_any_element()
             }
@@ -375,7 +386,6 @@ impl ProjectSwitcher {
 impl Render for ProjectSwitcher {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let divider = cx.theme().colors().border;
-        let has_projects = !self.machines.read(cx).project_groups(cx).is_empty();
         let mut rows = Vec::with_capacity(self.entries.len() + 1);
         for (index, entry) in self.entries.clone().into_iter().enumerate() {
             if self.starts_section(index) {
@@ -403,20 +413,7 @@ impl Render for ProjectSwitcher {
             .on_action(cx.listener(Self::select_previous))
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(Self::cancel))
-            .child(
-                h_flex()
-                    .px_3()
-                    .py_2()
-                    .gap_2()
-                    .border_b_1()
-                    .border_color(divider)
-                    .child(
-                        Icon::new(IconName::MagnifyingGlass)
-                            .size(IconSize::Small)
-                            .color(Color::Muted),
-                    )
-                    .child(self.search.clone()),
-            )
+            .child(picker_search_row(&self.search, cx))
             .child(
                 // The scrollbar sits on this non-scrolling wrapper so it stays put, as in Zed.
                 div()
@@ -430,16 +427,11 @@ impl Render for ProjectSwitcher {
                             .p_1()
                             .children(rows)
                             .when(self.entries.is_empty(), |list| {
-                                list.child(
-                                    div().px_2().py_1p5().child(
-                                        Label::new(if has_projects {
-                                            "No matching projects"
-                                        } else {
-                                            "Open a folder to add your first project"
-                                        })
-                                        .color(Color::Muted),
-                                    ),
-                                )
+                                let query = self.search.read(cx).text();
+                                list.child(picker_note(nothing_listed(
+                                    query,
+                                    "Add your first project",
+                                )))
                             }),
                     )
                     .vertical_scrollbar_for(&self.scroll_handle, window, cx),
@@ -458,22 +450,34 @@ impl Render for ProjectSwitcher {
                                 .child(
                                     h_flex()
                                         .gap_2()
-                                        .child(
-                                            Icon::new(IconName::FolderOpen)
-                                                .size(IconSize::Small)
-                                                .color(Color::Muted),
-                                        )
+                                        .child(list_row_icon(IconName::FolderOpen))
                                         .child(Label::new("Add Project…")),
                                 )
-                                .child(KeyBindingHint::for_action(&OpenFolder, cx)),
+                                .child(KeyBindingHint::for_action(&AddProject, cx)),
                         )
                         .on_click(cx.listener(|_, _, window, cx| {
-                            window.dispatch_action(Box::new(OpenFolder), cx);
+                            window.dispatch_action(Box::new(AddProject), cx);
                             cx.emit(DismissEvent);
                         })),
                 ),
             )
     }
+}
+
+/// How a project matches what's typed, by its name, or by a folder or another machine it's in,
+/// which has nothing in the name to light up.
+pub(crate) fn match_group(
+    query: &SearchQuery,
+    group: &ProjectGroup,
+    machines: &Machines,
+    cx: &App,
+) -> Option<(MatchRank, Vec<usize>)> {
+    query.rank_or(&group.name(), |query| {
+        group.members.iter().any(|(machine, project)| {
+            query.is_in(&project.path.to_string_lossy())
+                || (*machine != MachineId::Local && query.is_in(&machines.label(*machine, cx)))
+        })
+    })
 }
 
 /// The machines a project combined from several is on, each by its icon (its kind, as
@@ -527,12 +531,8 @@ mod view_tests {
     use crate::machines::{MachineId, Machines, Scope};
     use crate::server_client::ServerClient;
 
-    /// While chats are on, Chats comes second, under All projects, and picking it shows only
-    /// chats. Off, it's gone, and a picked Chats shows every project.
-    #[gpui::test]
-    fn chats_come_second_and_show_only_chats(cx: &mut TestAppContext) {
-        use gpui::AppContext as _;
-
+    /// This Mac, with projects in these folders.
+    fn init_projects(paths: &[&str], cx: &mut TestAppContext) {
         cx.update(|cx| {
             crate::init_for_test(cx);
             let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
@@ -541,16 +541,19 @@ mod view_tests {
             projects.update(cx, |store, cx| {
                 store.set_snapshot(
                     ProjectsSnapshot {
-                        projects: vec![Project {
-                            share_project_skills: false,
-                            kept_off_skills: Vec::new(),
-                            id: ProjectId(1),
-                            path: "/work/agentZ".into(),
-                            custom_name: None,
-                            icon: None,
-                            workspaces: Vec::new(),
-                            repository: None,
-                        }],
+                        projects: (1..)
+                            .zip(paths)
+                            .map(|(id, path)| Project {
+                                share_project_skills: false,
+                                kept_off_skills: Vec::new(),
+                                id: ProjectId(id),
+                                path: path.into(),
+                                custom_name: None,
+                                icon: None,
+                                workspaces: Vec::new(),
+                                repository: None,
+                            })
+                            .collect(),
                         ..Default::default()
                     },
                     cx,
@@ -558,6 +561,49 @@ mod view_tests {
             });
             crate::machines::init_for_test(vec![client], cx);
         });
+    }
+
+    /// Enter picks the project named as typed: those that only have the letters, which could
+    /// be under an earlier machine's heading, show only while no name holds it.
+    #[gpui::test]
+    fn a_name_that_holds_the_query_leaves_out_loose_matches(cx: &mut TestAppContext) {
+        init_projects(&["/work/a-pipeline", "/work/my-api", "/work/api"], cx);
+        let (switcher, cx) =
+            cx.add_window_view(|window, cx| ProjectSwitcher::new(|_, _, _| {}, window, cx));
+        cx.run_until_parked();
+        let found = |query: &str, cx: &mut gpui::VisualTestContext| {
+            switcher.update(cx, |switcher, cx| {
+                let query = query.to_string();
+                switcher
+                    .search
+                    .update(cx, |search, cx| search.set_text(query, cx));
+            });
+            cx.run_until_parked();
+            switcher.read_with(cx, |switcher, cx| {
+                let machines = switcher.machines.read(cx);
+                switcher
+                    .entries
+                    .iter()
+                    .filter_map(|entry| match entry {
+                        Entry::Project(key) => Some(machines.group(key, cx)?.name().to_string()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(found("api", cx), ["api", "my-api"]);
+        assert_eq!(found("apln", cx), ["a-pipeline"]);
+        // "All projects" isn't one.
+        assert_eq!(found("al", cx), ["a-pipeline"]);
+    }
+
+    /// While chats are on, Chats comes second, under All projects, and picking it shows only
+    /// chats. Off, it's gone, and a picked Chats shows every project.
+    #[gpui::test]
+    fn chats_come_second_and_show_only_chats(cx: &mut TestAppContext) {
+        use gpui::AppContext as _;
+
+        init_projects(&["/work/agentZ"], cx);
         let (switcher, cx) =
             cx.add_window_view(|window, cx| ProjectSwitcher::new(|_, _, _| {}, window, cx));
         cx.run_until_parked();
@@ -566,6 +612,19 @@ mod view_tests {
                 switcher.entries.as_slice(),
                 [Entry::AllProjects, Entry::Chats, Entry::Project(_)]
             ))
+        });
+        // Typing goes back to the first match, whatever was picked before.
+        cx.dispatch_action(menu::SelectNext);
+        cx.dispatch_action(menu::SelectNext);
+        switcher.update(cx, |switcher, cx| {
+            switcher
+                .search
+                .update(cx, |search, cx| search.set_text("t", cx))
+        });
+        cx.run_until_parked();
+        switcher.read_with(cx, |switcher, _| {
+            assert_eq!(switcher.entries.len(), 3);
+            assert_eq!(switcher.selected_index, 0);
         });
         cx.dispatch_action(menu::SelectNext);
         cx.dispatch_action(menu::Confirm);
@@ -610,7 +669,6 @@ mod view_tests {
                     remote_name: "origin".into(),
                     remote_url: "https://github.com/ahrorbeksoft/agentZ.git".into(),
                     display_name: None,
-                    owner: Some("ahrorbeksoft".into()),
                     name: Some("agentZ".into()),
                 });
                 let projects = client.read(cx).projects().clone();

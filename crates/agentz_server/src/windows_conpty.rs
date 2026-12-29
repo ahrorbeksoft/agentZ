@@ -13,10 +13,19 @@ const CONPTY_DLL: &[u8] = include_bytes!("../resources/windows/conpty.dll");
 const OPEN_CONSOLE: &[u8] = include_bytes!("../resources/windows/OpenConsole.exe");
 const LICENSE: &[u8] =
     include_bytes!("../resources/windows/Microsoft.Windows.Console.ConPTY-LICENSE.txt");
+const LICENSE_FILE: &str = "Microsoft.Windows.Console.ConPTY-LICENSE.txt";
 const RUNTIME_FILES: &[(&str, &[u8])] = &[
     ("conpty.dll", CONPTY_DLL),
     ("OpenConsole.exe", OPEN_CONSOLE),
 ];
+
+/// What [`install`] leaves beside this executable, for uninstalling the server.
+pub(crate) fn runtime_file_names() -> impl Iterator<Item = &'static str> {
+    RUNTIME_FILES
+        .iter()
+        .map(|(name, _)| *name)
+        .chain([LICENSE_FILE])
+}
 
 /// Writes the bundled runtime beside this executable when it is missing or different. Failure
 /// only means alacritty uses Windows' own pseudoconsole API, so it is logged rather than fatal.
@@ -63,10 +72,7 @@ fn write_files(directory: &Path) -> Result<()> {
         }
         write_unless_current(&path, bytes)?;
     }
-    write_unless_current(
-        &directory.join("Microsoft.Windows.Console.ConPTY-LICENSE.txt"),
-        LICENSE,
-    )
+    write_unless_current(&directory.join(LICENSE_FILE), LICENSE)
 }
 
 fn disable_files(directory: &Path) -> Result<()> {

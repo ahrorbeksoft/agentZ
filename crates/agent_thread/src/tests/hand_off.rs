@@ -403,41 +403,57 @@ async fn steers_into_an_antigravity_turn_handed_off_mid_turn() {
     assert!(thread.thread.state.steering_messages.is_empty());
 }
 
-/// Started again after a handoff, an agent still gets its tool credential, which what clients
-/// see of its command leaves out.
+/// Started again after a handoff, an agent still gets its whole environment, its tool
+/// credential and the user's secrets included, which clients never see.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_handed_off_agent_starts_again_with_its_tool_token() {
+async fn a_handed_off_agent_starts_again_with_its_environment() {
     const TOKEN: &str = agentz_protocol::TOOL_TOKEN_VARIABLE;
-    let Some(mut command) = mock_agent(&[]) else {
+    const SECRET: &str = "helper-secret-0123456789";
+    let is_shown = |thread: &TestThread| {
+        let view = serde_json::to_string(&thread.thread.view).expect("JSON");
+        view.contains(SECRET) || view.contains("the-token")
+    };
+    // The agent started again loads its session.
+    let folder = tempfile::tempdir().expect("temp dir");
+    let history = folder.path().join("history.json");
+    let Some(mut command) = mock_agent(&[history.to_string_lossy().into_owned()]) else {
         return;
     };
     command.env.insert(TOKEN.into(), "the-token".into());
+    command.env.insert("HELPER_TOKEN".into(), SECRET.into());
     let mut thread = start(command, None);
     thread
         .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    thread.update(|thread| thread.send("hello".into()));
+    thread
+        .wait_until(|thread| {
+            !thread.is_working() && last_agent_message(thread).as_deref() == Some("Echo: hello")
+        })
         .await;
     let mut thread = hand_to_new_thread(thread).await;
     thread
         .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
         .await;
     let first = thread.thread.agent_pid();
+    assert!(!is_shown(&thread));
 
-    thread.update(|thread| {
-        thread.restore_tool_token("the-token");
-        thread.reload();
-    });
+    thread.update(|thread| thread.reload());
     thread
         .wait_until(|thread| {
             thread.status() == &ConnectionStatus::Ready && thread.agent_pid() != first
         })
         .await;
-    let started = thread.thread.command.as_ref().expect("its command");
-    assert_eq!(
-        started.env.get(TOKEN).map(String::as_str),
-        Some("the-token")
-    );
-    let shown = thread.thread.state.command.as_ref().expect("its command");
-    assert!(!shown.env.contains_key(TOKEN));
+    for (name, value) in [(TOKEN, "the-token"), ("HELPER_TOKEN", SECRET)] {
+        let answer = format!("Variable: {} characters", value.len());
+        thread.update(|thread| thread.send(format!("variable {name}")));
+        thread
+            .wait_until(|thread| {
+                !thread.is_working() && last_agent_message(thread).as_deref() == Some(&*answer)
+            })
+            .await;
+    }
+    assert!(!is_shown(&thread));
 }
 
 /// A turn a message was steered into, which carries it on under the message's prompt, is handed

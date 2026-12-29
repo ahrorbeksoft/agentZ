@@ -4,7 +4,7 @@
 
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::accounts::{AccountChoice, AccountId, AgentAccounts};
-use agentz_protocol::agents::{AgentId, InstallState};
+use agentz_protocol::agents::AgentId;
 use gpui::{App, Context, Window};
 
 use crate::app_settings::AppSettingsStore;
@@ -67,11 +67,7 @@ impl AgentView {
                 .agents()
                 .iter()
                 .filter(|agent| {
-                    agent.supports_current_platform()
-                        && matches!(
-                            registry.install_state(agent.id()),
-                            InstallState::Installed { .. }
-                        )
+                    agent.supports_current_platform() && agent.install_state.is_installed()
                 })
                 .map(|agent| (agent.id().clone(), agent.name().clone()))
                 .collect()
@@ -332,11 +328,21 @@ impl AgentView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let picker = if self.thread.read(cx).entries().is_empty() && !self.is_fresh_fork(cx) {
+        self.pick_favorite(self.favorites_picker(cx), Some(action.0), cx);
+    }
+
+    fn favorites_picker(&self, cx: &App) -> PickerFor {
+        if self.thread.read(cx).entries().is_empty() && !self.is_fresh_fork(cx) {
             PickerFor::NewThread
         } else {
             PickerFor::SentThread
-        };
-        self.pick_favorite(picker, Some(action.0), cx);
+        }
+    }
+
+    /// How many favorites this thread's composer picks from, so how many of ⌘1–⌘9 it takes
+    /// from the sidebar's cards.
+    pub(crate) fn favorite_count(&self, cx: &App) -> usize {
+        let targets = self.model_picker_targets(self.favorites_picker(cx), cx);
+        self.favorite_entries(&targets, cx).0.len()
     }
 }

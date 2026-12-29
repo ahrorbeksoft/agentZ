@@ -76,6 +76,13 @@ impl<Area: StorageArea> BrowserData<Area> {
         }
     }
 
+    pub(crate) fn keys(&self) -> Result<Vec<String>> {
+        match &self.keeping {
+            Keeping::Remembered => self.local.keys(),
+            Keeping::InMemory(keys) => Ok(keys.keys().cloned().collect()),
+        }
+    }
+
     pub(crate) fn set(&mut self, key: &str, value: &str) -> Result<()> {
         match &mut self.keeping {
             Keeping::Remembered => self.local.set(key, value),
@@ -122,9 +129,7 @@ impl<Area: StorageArea> BrowserData<Area> {
     /// each other for ever.
     pub(crate) fn delete_all(&mut self, announce: bool) -> Result<()> {
         self.keeping = Keeping::InMemory(BTreeMap::new());
-        if announce {
-            self.local.set(DELETING_KEY, "1")?;
-        }
+        let is_unheard = announce && self.local.set(DELETING_KEY, "1").is_err();
         let mut first_error = None;
         for area in [&self.local, &self.session] {
             let keys = match area.keys() {
@@ -139,6 +144,15 @@ impl<Area: StorageArea> BrowserData<Area> {
                     first_error.get_or_insert(error);
                 }
             }
+        }
+        // A full storage had no room to tell the other tabs until now.
+        if is_unheard
+            && let Err(error) = self
+                .local
+                .set(DELETING_KEY, "1")
+                .and_then(|()| self.local.remove(DELETING_KEY))
+        {
+            first_error.get_or_insert(error);
         }
         match first_error {
             Some(error) => Err(error),
@@ -204,6 +218,10 @@ mod tests {
             Some("session".to_string())
         );
         assert_eq!(local.snapshot().len(), 2);
+        assert_eq!(
+            data.keys().unwrap(),
+            ["agentZ:account-session.json", "agentZ:device-tokens"]
+        );
         assert!(session.snapshot().is_empty());
     }
 
@@ -237,6 +255,10 @@ mod tests {
             Some("session token")
         );
         assert_eq!(data.get("agentZ:settings.json").unwrap(), None);
+        assert_eq!(
+            data.keys().unwrap(),
+            ["agentZ:account-session.json", "agentZ:device-tokens"]
+        );
 
         // Neither storage changed.
         assert_eq!(local.snapshot(), before);
@@ -268,6 +290,36 @@ mod tests {
             .unwrap();
         assert!(!local.snapshot().contains_key("agentZ:settings.json"));
         assert!(!data.is_remembered());
+    }
+
+    /// A storage area with no room for anything more.
+    struct Full(Area);
+
+    impl StorageArea for Full {
+        fn get(&self, key: &str) -> Result<Option<String>> {
+            self.0.get(key)
+        }
+        fn set(&self, key: &str, value: &str) -> Result<()> {
+            anyhow::ensure!(self.0.snapshot().is_empty(), "the quota is used up");
+            self.0.set(key, value)
+        }
+        fn remove(&self, key: &str) -> Result<()> {
+            self.0.remove(key)
+        }
+        fn keys(&self) -> Result<Vec<String>> {
+            self.0.keys()
+        }
+    }
+
+    #[test]
+    fn delete_all_clears_a_full_storage() {
+        let local = Area::with(&[
+            ("agentZ:account-session.json", "session"),
+            ("agentZ:device-tokens", "tokens"),
+        ]);
+        let mut data = BrowserData::new(Full(local.clone()), Full(Area::default()));
+        data.delete_all(true).unwrap();
+        assert!(local.snapshot().is_empty());
     }
 
     #[test]

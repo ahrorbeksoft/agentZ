@@ -108,6 +108,8 @@ pub(crate) use format::diff_stat;
 pub(crate) use header::confirm_delete_thread;
 use images::{ComposerImage, HoveredImage};
 pub use key_bindings::init;
+pub(crate) use notices::unreachable_text;
+pub(crate) use panes::render_resize_edge;
 pub(crate) use rendered_markdown::chat_style as chat_markdown_style;
 pub(crate) use terminal_place::TerminalPlace;
 pub(crate) use thread_media::{MediaPlace, ThreadMedia};
@@ -142,6 +144,8 @@ const RENAME_KEY_CONTEXT: &str = "ThreadHeaderRename";
 pub(crate) const THREAD_KEY_CONTEXT: &str = "AgentThread";
 /// The find bar's, around its query.
 pub(crate) const FIND_KEY_CONTEXT: &str = "AgentThreadFind";
+
+pub(crate) use dictation::ToggleDictation;
 
 gpui::actions!(
     agent,
@@ -212,9 +216,6 @@ const MAX_CONTENT_WIDTH: Pixels = px(736.);
 /// Every header along the top of a view: the thread, terminal and diff toolbars, and the
 /// sidebars' search and settings rows, so their bottom borders line up.
 pub(crate) const TOOLBAR_HEIGHT: Pixels = px(36.);
-
-/// The strip along a panel's edge that drags to resize it.
-pub(crate) const RESIZE_EDGE_SIZE: Pixels = px(6.);
 
 /// Identifies one rendered piece of markdown: an entry, and which part of it.
 type MarkdownKey = (usize, usize);
@@ -288,6 +289,11 @@ pub enum AgentViewEvent {
     OpenAgentModels {
         agent_id: AgentId,
     },
+    /// The notice of a new thread whose agent has no account yet: Add Account on the agent's
+    /// page, on the thread's machine.
+    AddAccount {
+        agent_id: AgentId,
+    },
     /// A tool row's link to the setting an agent changed, on the thread's machine.
     OpenSettingsPlace(agentz_protocol::setup::SettingsPlace),
 }
@@ -306,7 +312,7 @@ pub struct AgentView {
     thread_id: ThreadId,
     /// Focused instead of the message editor on a subthread, which has none.
     focus_handle: FocusHandle,
-    /// Archived threads stay readable but take no new messages until they're unarchived.
+    /// An archived thread's composer stays: a message brings the thread back.
     is_archived: bool,
     /// Whether it last drew the new thread screen, whose panel has pickers.
     is_on_new_thread_screen: bool,
@@ -335,6 +341,8 @@ pub struct AgentView {
     is_kept: bool,
     /// Whether the shell shows this thread's changes beside it.
     is_diff_open: bool,
+    /// Whether those are its changes against the base branch, as its Details row has them.
+    is_diff_against_base: bool,
     thread: Entity<AgentThread>,
     title: SharedString,
     /// The thread's machine.
@@ -787,6 +795,7 @@ impl AgentView {
             phone_sheet_scroll: ScrollHandle::new(),
             is_kept: false,
             is_diff_open: false,
+            is_diff_against_base: false,
             client,
             store,
             registry,
@@ -1031,14 +1040,7 @@ pub(crate) fn with_scrollbar(
     window: &mut Window,
     cx: &mut App,
 ) -> Stateful<Div> {
-    let handle = window
-        .use_keyed_state(
-            ElementId::Name(format!("{key}-scroll").into()),
-            cx,
-            |_, _| ScrollHandle::new(),
-        )
-        .read(cx)
-        .clone();
+    let handle = kept_scroll_handle(&key, window, cx);
     wrapper
         .child(scroller.track_scroll(&handle))
         .custom_scrollbars(
@@ -1048,6 +1050,18 @@ pub(crate) fn with_scrollbar(
             window,
             cx,
         )
+}
+
+/// The scroll handle of [`with_scrollbar`]'s area of that `key`.
+fn kept_scroll_handle(key: &str, window: &mut Window, cx: &mut App) -> ScrollHandle {
+    window
+        .use_keyed_state(
+            ElementId::Name(format!("{key}-scroll").into()),
+            cx,
+            |_, _| ScrollHandle::new(),
+        )
+        .read(cx)
+        .clone()
 }
 
 impl Focusable for AgentView {

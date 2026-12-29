@@ -2,7 +2,8 @@
 //! record starts with 0x16), then within it HTTP ("GET " or "POST") or the framed protocol for
 //! an app. HTTP at `/connect` is a browser's WebSocket; any other path is an artifact's page,
 //! passed to the pages server (`pages.rs`), which checks its token. Plain HTTP is let in from
-//! 127.0.0.1 only, where `tailscale serve` hands browsers over. Either way the device first proves who it is
+//! 127.0.0.1 only, where `tailscale serve` hands browsers over and `cloudflared` what comes
+//! through Cloud Relay, connected apps' calls among it (`app_calls.rs`). Either way the device first proves who it is
 //! ([`agentz_protocol::network::NetworkHello`]), then runs the protocol as on the socket. An app
 //! may first ask which server this is, to check it before it sends its token.
 
@@ -18,7 +19,7 @@ use anyhow::{Context as _, Result, bail};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 
-use super::{Network, pages_proxy, websocket};
+use super::{Network, app_calls, pages_proxy, websocket};
 
 /// How long a connection has to say who it is.
 pub(super) const HELLO_TIMEOUT: Duration = Duration::from_secs(30);
@@ -91,10 +92,11 @@ async fn connection(
             .await
             .context("its TLS handshake timed out")?
             .context("its TLS handshake failed")?;
-        after_tls(network, stream, route, peer, loopback).await
+        after_tls(network, stream, route, peer, local).await
     } else if loopback {
         match sniff(stream).await? {
-            (stream, Incoming::WebSocket) => websocket::serve(network, stream, true).await,
+            (stream, Incoming::WebSocket) => websocket::serve(network, stream, peer, local).await,
+            (stream, Incoming::AppCall) => app_calls::serve(network, stream).await,
             (stream, Incoming::Page) => pages_proxy::serve(&network, stream).await,
             (_, Incoming::Framed) => {
                 bail!("refused: plain connections are only HTTP, for `tailscale serve`")
@@ -110,11 +112,12 @@ async fn after_tls(
     stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
     route: DeviceRoute,
     peer: SocketAddr,
-    loopback: bool,
+    local: SocketAddr,
 ) -> Result<()> {
     match sniff(stream).await? {
-        (stream, Incoming::WebSocket) => websocket::serve(network, stream, loopback).await,
-        (stream, Incoming::Page) => pages_proxy::serve(&network, stream).await,
+        (stream, Incoming::WebSocket) => websocket::serve(network, stream, peer, local).await,
+        // Connected apps come through Cloud Relay alone, which hands over on 127.0.0.1.
+        (stream, Incoming::Page | Incoming::AppCall) => pages_proxy::serve(&network, stream).await,
         (stream, Incoming::Framed) => framed(network, stream, route, peer).await,
     }
 }
@@ -124,6 +127,8 @@ async fn after_tls(
 enum Incoming {
     /// A browser's WebSocket at `/connect`.
     WebSocket,
+    /// A connected app's call, at `/app/call`.
+    AppCall,
     /// Any other HTTP request: an artifact's page or what it loads.
     Page,
     /// An app's framed protocol.
@@ -158,6 +163,7 @@ async fn sniff<S: AsyncRead + Unpin>(mut stream: S) -> Result<(Rewind<S>, Incomi
         }
         let incoming = match request_path(&prefix) {
             Some(path) if path == websocket::CONNECT_PATH => Incoming::WebSocket,
+            Some(path) if path == app_calls::CALL_PATH => Incoming::AppCall,
             _ => Incoming::Page,
         };
         anyhow::Ok((prefix, incoming))

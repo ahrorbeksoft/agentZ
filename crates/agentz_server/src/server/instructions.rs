@@ -21,7 +21,7 @@ use util::ResultExt as _;
 
 use super::Server;
 use crate::accounts;
-use crate::agent_settings::{read_json, write_json};
+use crate::agent_settings::write_json;
 use crate::orchestration_instructions::{CLAUDE_BACKGROUND_MOVES, prompt_instructions};
 use crate::skills::found::check_directory;
 
@@ -38,7 +38,7 @@ fn settings_path(data_dir: &Path) -> PathBuf {
 }
 
 /// The machine's settings file: only `also_agents_own` — the text is `instructions.md`'s.
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct Stored {
     #[serde(default)]
     also_agents_own: bool,
@@ -54,9 +54,7 @@ pub(crate) fn load(data_dir: &Path) -> Result<Instructions> {
                 .with_context(|| format!("reading {}", text_path(data_dir).display()));
         }
     };
-    let stored = read_json::<Stored>(&settings_path(data_dir))?.unwrap_or(Stored {
-        also_agents_own: false,
-    });
+    let stored: Stored = projects::load_state(&settings_path(data_dir)).state;
     Ok(Instructions {
         text,
         also_agents_own: stored.also_agents_own,
@@ -299,11 +297,7 @@ impl Server {
         let text_file = text_path(&self.data_dir);
         let user_home = self.skills_user_home().to_path_buf();
         let mut warnings = Vec::new();
-        for agent_id in accounts::BUILT_IN_DESCRIPTIONS
-            .map(AgentId::new)
-            .into_iter()
-            .chain(self.custom_agents.keys().cloned())
-        {
+        for agent_id in self.described_agents() {
             let Some(description) = self.account_description(&agent_id) else {
                 continue;
             };

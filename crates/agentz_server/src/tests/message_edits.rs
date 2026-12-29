@@ -174,31 +174,26 @@ async fn an_edited_message_replaces_the_conversation_from_there() {
     assert_eq!(entries, replaced);
 }
 
-/// Put back: the files go back to the checkpoint the message's turn started from, and those
-/// changed since are listed first.
-#[tokio::test(flavor = "multi_thread")]
-async fn an_edit_puts_back_the_files_changed_since_the_message() {
-    if child_process::output(tokio::process::Command::new("git").arg("--version"))
-        .await
-        .is_err()
-    {
-        return;
-    }
-    let Some(server) = TestServer::start() else {
-        return;
-    };
+/// A thread in a worktree of its own, where files can go back, with `agent` on ACP v2 if `v2`.
+async fn thread_in_a_worktree(
+    agent: AgentCommand,
+    v2: bool,
+) -> Option<(TestServer, TestClient, ThreadId)> {
+    let server = TestServer::start_with_agent(
+        tempfile::tempdir().expect("temp dir"),
+        tempfile::tempdir().expect("temp dir"),
+        agent,
+    )?;
     let repository = server.project_dir.path();
-    git(repository, &["init", "-q", "-b", "main"]).await;
-    git(repository, &["config", "user.name", "Test"]).await;
-    git(repository, &["config", "user.email", "test@example.com"]).await;
-    std::fs::write(repository.join("README.md"), "one\n").expect("a file");
-    git(repository, &["add", "."]).await;
-    git(repository, &["commit", "-q", "-m", "first"]).await;
+    make_repository(repository, &[("README.md", "one\n")]).await;
     let mut client = server.connect().await;
     let Response::Session(session) = client.ok(Request::SubscribeSession).await else {
         panic!("expected a session snapshot");
     };
     client.projects = Some(session.projects);
+    if v2 {
+        client.ok(Request::SetAcpV2(true)).await;
+    }
     let project_id = client.add_project(repository).await;
     let Response::ThreadCreated(thread_id) = client
         .ok(Request::CreateThread {
@@ -210,7 +205,6 @@ async fn an_edit_puts_back_the_files_changed_since_the_message() {
                 branch: Some("edits".into()),
             },
             account: Default::default(),
-
             config_options: Vec::new(),
         })
         .await
@@ -218,12 +212,30 @@ async fn an_edit_puts_back_the_files_changed_since_the_message() {
         panic!("expected a thread");
     };
     client.wait_until_ready(thread_id).await;
-    client.prompt_and_wait(thread_id, "write a.txt hi").await;
-    client.prompt_and_wait(thread_id, "write b.txt bye").await;
-    let worktree = client
+    Some((server, client, thread_id))
+}
+
+/// The thread's worktree, made with its first message.
+fn worktree_of(client: &TestClient, thread_id: ThreadId) -> PathBuf {
+    client
         .project_thread(thread_id)
         .and_then(|thread| thread.workspace.clone())
-        .expect("the thread works in a worktree");
+        .expect("the thread works in a worktree")
+}
+
+/// Put back: the files go back to the checkpoint the message's turn started from, and those
+/// changed since are listed first.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_edit_puts_back_the_files_changed_since_the_message() {
+    let Some(command) = mock_agent() else {
+        return;
+    };
+    let Some((_server, mut client, thread_id)) = thread_in_a_worktree(command, false).await else {
+        return;
+    };
+    client.prompt_and_wait(thread_id, "write a.txt hi").await;
+    client.prompt_and_wait(thread_id, "write b.txt bye").await;
+    let worktree = worktree_of(&client, thread_id);
     let second = message_at(&client, thread_id, "write b.txt bye");
     let Response::ChangedFiles(files) = client
         .ok(Request::ChangesSinceMessage {
@@ -266,6 +278,141 @@ async fn an_edit_puts_back_the_files_changed_since_the_message() {
         .await;
     let diff = client.thread_diff(thread_id, DiffScope::All).await;
     assert_eq!(diff_files(&diff), vec![("a.txt", FileChange::Added, 1, 0)]);
+}
+
+/// The refs agentZ keeps for the thread, with the commits they name.
+async fn checkpoint_refs(worktree: &std::path::Path) -> String {
+    git(
+        worktree,
+        &[
+            "for-each-ref",
+            "--format=%(refname) %(objectname)",
+            "refs/agentz",
+        ],
+    )
+    .await
+}
+
+/// An agent that refuses to rewind leaves the files, and the checkpoints they'd go back to, as
+/// they are.
+#[tokio::test(flavor = "multi_thread")]
+async fn files_stay_when_the_agent_refuses_an_edit() {
+    let Some(mut command) = mock_agent() else {
+        return;
+    };
+    command.env.insert("MOCK_REWIND".into(), "fail".into());
+    command.env.insert("MOCK_ACP_V2".into(), "1".into());
+    let Some((_server, mut client, thread_id)) = thread_in_a_worktree(command, true).await else {
+        return;
+    };
+    client.prompt_and_wait(thread_id, "hello").await;
+    client.prompt_and_wait(thread_id, "write b.txt bye").await;
+    let worktree = worktree_of(&client, thread_id);
+    std::fs::write(worktree.join("README.md"), "by hand\n").expect("a file");
+    let refs = checkpoint_refs(&worktree).await;
+    let error = client
+        .request(Request::EditMessage {
+            thread_id,
+            entry: message_at(&client, thread_id, "write b.txt bye"),
+            prompt: PromptPart::text("hello"),
+            put_files_back: true,
+        })
+        .await
+        .expect_err("the agent refuses");
+    assert!(error.message.contains("refused"), "{}", error.message);
+    assert!(worktree.join("b.txt").exists());
+    assert_eq!(
+        std::fs::read_to_string(worktree.join("README.md")).expect("read"),
+        "by hand\n"
+    );
+    assert_eq!(checkpoint_refs(&worktree).await, refs);
+}
+
+/// Once the agent has rewound, the files go back and the edit is sent. When they can't, it says
+/// so, and the conversation, which can't come back, goes on from there.
+#[tokio::test(flavor = "multi_thread")]
+async fn files_go_back_once_the_agent_has_rewound() {
+    for can_write in [true, false] {
+        let Some(mut command) = mock_agent() else {
+            return;
+        };
+        command.env.insert("MOCK_REWIND".into(), "1".into());
+        command.env.insert("MOCK_ACP_V2".into(), "1".into());
+        let Some((_server, mut client, thread_id)) = thread_in_a_worktree(command, true).await
+        else {
+            return;
+        };
+        client.prompt_and_wait(thread_id, "hello").await;
+        let worktree = worktree_of(&client, thread_id);
+        let smudge = if can_write { "cat" } else { "false" };
+        git(&worktree, &["config", "filter.asset.required", "true"]).await;
+        git(&worktree, &["config", "filter.asset.clean", "cat"]).await;
+        git(&worktree, &["config", "filter.asset.smudge", smudge]).await;
+        std::fs::write(worktree.join(".gitattributes"), "*.asset filter=asset\n").expect("a file");
+        std::fs::write(worktree.join("big.asset"), "big\n").expect("a file");
+        client.prompt_and_wait(thread_id, "delete big.asset").await;
+        assert!(!worktree.join("big.asset").exists());
+
+        let edited = client
+            .request(Request::EditMessage {
+                thread_id,
+                entry: message_at(&client, thread_id, "delete big.asset"),
+                prompt: PromptPart::text("revised"),
+                put_files_back: true,
+            })
+            .await;
+        assert_eq!(worktree.join("big.asset").exists(), can_write);
+        if can_write {
+            edited.expect("edited");
+            client.wait_until_ready(thread_id).await;
+            assert_eq!(client.user_messages(thread_id), ["hello", "revised"]);
+        } else {
+            let error = edited.expect_err("the files can't go back").message;
+            assert!(error.contains("the conversation went back"), "{error}");
+            assert_eq!(client.user_messages(thread_id), ["hello"]);
+            client.prompt_and_wait(thread_id, "revised").await;
+            assert_eq!(client.user_messages(thread_id), ["hello", "revised"]);
+        }
+    }
+}
+
+/// A task works in its parent's folder, so files can't go back there while it runs, though the
+/// parent's own turn is over.
+#[tokio::test(flavor = "multi_thread")]
+async fn files_stay_while_a_subthread_works_there() {
+    let Some(command) = mock_agent() else {
+        return;
+    };
+    let Some((_server, mut client, thread_id)) = thread_in_a_worktree(command, false).await else {
+        return;
+    };
+    client.prompt_and_wait(thread_id, "write a.txt hi").await;
+    let task = task_id(
+        &client
+            .tool(thread_id, "delegate_task", json!({"task": "running"}))
+            .await,
+    );
+    client.subscribe_thread(ConnectionId::Thread(task)).await;
+    client
+        .wait_until(|client| client.thread(ConnectionId::Thread(task)).is_working())
+        .await;
+    let worktree = worktree_of(&client, thread_id);
+    std::fs::write(worktree.join("task.txt"), "the task's\n").expect("a file");
+    let edit = |put_files_back| Request::EditMessage {
+        thread_id,
+        entry: 0,
+        prompt: PromptPart::text("hello"),
+        put_files_back,
+    };
+    let error = client.request(edit(true)).await.expect_err("it's refused");
+    assert!(
+        error.message.contains("a turn is running"),
+        "{}",
+        error.message
+    );
+    assert!(worktree.join("a.txt").exists());
+    assert!(worktree.join("task.txt").exists());
+    client.ok(edit(false)).await;
 }
 
 /// When the agent announces a rewind cursor before a user message, which it can on ACP v2,

@@ -23,13 +23,13 @@ use async_tungstenite::tungstenite::protocol::WebSocketConfig;
 use futures::StreamExt as _;
 use rustls::pki_types::ServerName;
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
-use tokio::net::TcpStream;
 
 use crate::network::NetworkConnection;
-use crate::{Connection, Handshake, Started, web_address};
+use crate::{Connection, Handshake, Started, tcp, web_address};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-const BRIDGE_BUFFER: usize = 1 << 16;
+/// How much a side can have in flight between the WebSocket and the protocol.
+pub const BRIDGE_BUFFER: usize = 1 << 16;
 
 type WsStream<S> = WebSocketStream<TokioAdapter<S>>;
 
@@ -132,7 +132,7 @@ async fn open(url: &str) -> Result<(Socket, String)> {
     let authority = rest.split(['/', '?']).next().unwrap_or("");
     let (host, port) = split_host_port(authority, if scheme == "wss" { 443 } else { 80 })?;
 
-    let tcp = tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect((host.as_str(), port)))
+    let tcp = tokio::time::timeout(CONNECT_TIMEOUT, tcp::connect((host.as_str(), port)))
         .await
         .map_err(|_| anyhow!("connecting to {host} timed out"))?
         .with_context(|| format!("connecting to {host}:{port}"))?;
@@ -175,46 +175,58 @@ async fn open(url: &str) -> Result<(Socket, String)> {
 fn bridge(runtime: &tokio::runtime::Handle, socket: Socket) -> tokio::io::DuplexStream {
     let (protocol_end, bridge_end) = tokio::io::duplex(BRIDGE_BUFFER);
     runtime.spawn(async move {
-        let (mut from_protocol, mut to_protocol) = tokio::io::split(bridge_end);
-        let (mut sink, mut messages) = socket.split();
-        let incoming = async {
-            while let Some(body) = next_body(&mut messages).await? {
-                let length = u32::try_from(body.len()).context("frame length")?;
-                to_protocol.write_all(&length.to_le_bytes()).await?;
-                to_protocol.write_all(&body).await?;
-            }
-            anyhow::Ok(())
-        };
-        let outgoing = async {
-            loop {
-                let mut header = [0u8; 4];
-                match from_protocol.read_exact(&mut header).await {
-                    Ok(_) => {}
-                    Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => break,
-                    Err(error) => return Err(error.into()),
-                }
-                let length = u32::from_le_bytes(header) as usize;
-                if length > MAX_FRAME_SIZE {
-                    bail!("outgoing frame exceeds limit");
-                }
-                let mut body = vec![0u8; length];
-                from_protocol.read_exact(&mut body).await?;
-                sink.send(Message::binary(body)).await?;
-            }
-            if let Err(error) = sink.close(None).await {
-                log::debug!("closing relay WebSocket sink: {error}");
-            }
-            anyhow::Ok(())
-        };
-        let result = tokio::select! {
-            result = incoming => result,
-            result = outgoing => result,
-        };
-        if let Err(error) = result {
+        if let Err(error) = carry_frames(socket, bridge_end).await {
             log::debug!("relay WebSocket bridge ended: {error:#}");
         }
     });
     protocol_end
+}
+
+/// Turns the protocol's frames, read from `bridge_end`, into the WebSocket's messages, one
+/// each with no length, and back, until either side ends. The server's side runs it too.
+pub async fn carry_frames<S>(socket: WsStream<S>, bridge_end: tokio::io::DuplexStream) -> Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let (mut from_protocol, mut to_protocol) = tokio::io::split(bridge_end);
+    let (mut sink, mut messages) = socket.split();
+    let incoming = async {
+        while let Some(body) = next_body(&mut messages).await? {
+            let length = u32::try_from(body.len()).context("a message's length")?;
+            to_protocol.write_all(&length.to_le_bytes()).await?;
+            to_protocol.write_all(&body).await?;
+        }
+        anyhow::Ok(())
+    };
+    let outgoing = async {
+        loop {
+            let mut length = [0; 4];
+            if from_protocol.read_exact(&mut length).await.is_err() {
+                break;
+            }
+            let length = u32::from_le_bytes(length) as usize;
+            anyhow::ensure!(length <= MAX_FRAME_SIZE, "a frame over the limit");
+            let mut body = vec![0; length];
+            from_protocol.read_exact(&mut body).await?;
+            sink.send(Message::binary(body)).await?;
+        }
+        if let Err(error) = sink.close(None).await {
+            log::debug!("closing the WebSocket: {error}");
+        }
+        anyhow::Ok(())
+    };
+    tokio::select! {
+        ended = incoming => ended,
+        ended = outgoing => ended,
+    }
+}
+
+/// Which server serves browsers at `address`, asked as a page at agent.1lc.uz would connect.
+pub async fn identify(address: &str) -> Result<ServerIdentity> {
+    let (mut socket, _) = open(&web_address::connect_url(address)?).await?;
+    let identity = ws_identify(&mut socket).await;
+    socket.close(None).await.ok();
+    identity
 }
 
 async fn ws_identify<S>(socket: &mut WsStream<S>) -> Result<ServerIdentity>
@@ -229,7 +241,7 @@ where
     }
 }
 
-async fn send_json<S, T>(socket: &mut WsStream<S>, value: &T) -> Result<()>
+pub async fn send_json<S, T>(socket: &mut WsStream<S>, value: &T) -> Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin,
     T: serde::Serialize,
@@ -250,7 +262,8 @@ where
     serde_json::from_slice(&body).context("decoding server welcome")
 }
 
-async fn next_body<S>(messages: &mut S) -> Result<Option<Vec<u8>>>
+/// The next message's bytes, skipping pings and pongs; `None` once it's closed.
+pub async fn next_body<S>(messages: &mut S) -> Result<Option<Vec<u8>>>
 where
     S: futures::Stream<Item = std::result::Result<Message, async_tungstenite::tungstenite::Error>>
         + Unpin,

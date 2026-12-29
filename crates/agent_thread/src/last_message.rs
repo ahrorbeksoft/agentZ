@@ -260,7 +260,7 @@ impl AgentThread {
     /// Whether the agent can start again as it did before ([`Self::reload`]). One that couldn't
     /// start has no command to: the owner works it out again ([`Self::restart_on`]).
     pub fn can_reload(&self) -> bool {
-        self.command.is_some() || self.view.state.command.is_some()
+        self.command.is_some()
     }
 
     /// Whether its agent isn't running, as it couldn't start or stopped.

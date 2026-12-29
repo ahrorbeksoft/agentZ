@@ -322,6 +322,7 @@ fn user_status(body: &[u8]) -> Result<AccountStatus> {
         extra_usage: balance.map(|micros| ExtraUsage {
             label: EXTRA_USAGE.into(),
             summary: format!("${}", format_number(micros as f64 / 1e6, 2, true)),
+            note: None,
         }),
         ..AccountStatus::default()
     })
@@ -412,6 +413,7 @@ mod tests {
             Some(ExtraUsage {
                 label: "Extra usage balance".into(),
                 summary: "$12.40".into(),
+                note: None,
             })
         );
 

@@ -5,7 +5,6 @@
 use std::future::Future;
 use std::path::PathBuf;
 
-use agentz_protocol::agents::AgentId;
 use agentz_protocol::{
     AgentSettingsChange, ConnectionId, ErrorResponse, Request, Response, ServerMessage,
 };
@@ -16,10 +15,15 @@ use futures::channel::mpsc;
 
 use crate::machine_kind;
 
-use super::{Client, ClientId, Input, Server, tools};
+use super::{Client, ClientId, Input, Server};
 
 impl Server {
-    pub(crate) async fn run(mut self, mut inbox: mpsc::UnboundedReceiver<Input>) {
+    /// Runs the server until it stops. Its clients' connections end as what this returns is
+    /// dropped, not before.
+    pub(crate) async fn run(
+        mut self,
+        mut inbox: mpsc::UnboundedReceiver<Input>,
+    ) -> impl Send + 'static {
         while let Some(input) = inbox.next().await {
             self.handle(input);
             // Take whatever else has arrived, so a burst of agent output is sent as one update.
@@ -38,12 +42,17 @@ impl Server {
             self.save_transcripts();
             self.transcript_saver.flush();
             self.attachment_writer.flush();
+            // Terminals' last activity isn't saved by itself.
+            self.projects.flush_saves();
             self.accounts.flush_saves();
             self.queues.flush_saves();
+            self.saved_workspace_setups.flush();
             self.artifacts.flush_writes();
             self.restarts.flush();
         }
         log::info!("shutting down");
+        // The inbox too: a client whose request finds it gone hangs up.
+        (std::mem::take(&mut self.clients), inbox)
     }
 
     pub(super) fn forward<T: Send + 'static>(
@@ -91,6 +100,7 @@ impl Server {
                         machine_load: false,
                         thread_frames: Default::default(),
                         copies: HashMap::default(),
+                        ending_with_it: Vec::new(),
                     },
                 );
             }
@@ -109,6 +119,11 @@ impl Server {
                 id,
                 request: Request::ThreadDiff { thread_id, scope },
             } => self.thread_diff(client, id, thread_id, scope),
+            Input::Request {
+                client,
+                id,
+                request: Request::ThreadChanges { thread_id, scope },
+            } => self.thread_changes(client, id, thread_id, scope),
             Input::Request {
                 client,
                 id,
@@ -141,8 +156,13 @@ impl Server {
             Input::Request {
                 client,
                 id,
-                request: Request::UndoRevert { thread_id, scope },
-            } => self.undo_revert(client, id, thread_id, scope),
+                request:
+                    Request::UndoRevert {
+                        thread_id,
+                        scope,
+                        discard_changes,
+                    },
+            } => self.undo_revert(client, id, thread_id, scope, discard_changes),
             Input::Request {
                 client,
                 id,
@@ -153,7 +173,7 @@ impl Server {
                         prompt,
                         put_files_back,
                     },
-            } => self.edit_message(client, id, thread_id, entry, prompt, put_files_back),
+            } => self.edit_message(client, id, thread_id, entry, prompt, put_files_back, None),
             Input::Request {
                 client,
                 id,
@@ -264,6 +284,7 @@ impl Server {
                 id,
                 request:
                     request @ (Request::AddAttachment { .. }
+                    | Request::CopyAttachment { .. }
                     | Request::Attachment { .. }
                     | Request::ImageFile { .. }
                     | Request::UploadFile { .. }),
@@ -349,18 +370,28 @@ impl Server {
             Input::Request {
                 client,
                 id,
+                request: Request::RunApprovedTool { name, arguments },
+            } => self.run_approved_tool(client, id, name, arguments),
+            Input::Request {
+                client,
+                id,
                 request:
-                    Request::RunApprovedTool {
-                        from,
-                        name,
-                        arguments,
+                    Request::AnswerSecretRequest {
+                        connection,
+                        request,
+                        answer,
                     },
-            } => self.run_approved_tool(client, id, from, name, arguments),
+            } => self.take_secret_answer(client, id, connection, request, answer),
             Input::Request {
                 client,
                 id,
                 request: Request::RepoSkills { action },
             } => self.repo_skill_request(client, id, action),
+            Input::Request {
+                client,
+                id,
+                request: Request::ProjectSkills(project_id),
+            } => self.project_skills_request(client, id, project_id),
             Input::Request {
                 client,
                 id,
@@ -497,10 +528,6 @@ impl Server {
                 self.remove_project(project_id);
                 Ok(Response::Ok)
             }
-            Request::SetScope(scope) => {
-                self.projects.set_scope(scope);
-                Ok(Response::Ok)
-            }
             Request::SetThreadOrder(order) => {
                 self.projects.set_thread_order(order);
                 Ok(Response::Ok)
@@ -557,6 +584,11 @@ impl Server {
             Request::SnoozeThread { thread_id, until } => {
                 self.existing_thread(thread_id)?;
                 self.projects.snooze_thread(thread_id, until)?;
+                Ok(Response::Ok)
+            }
+            Request::KeepSnoozed(thread_id) => {
+                self.existing_thread(thread_id)?;
+                self.projects.keep_snoozed(thread_id);
                 Ok(Response::Ok)
             }
             Request::WakeThread(thread_id) => {
@@ -639,7 +671,9 @@ impl Server {
                 let is_stopped = match connection {
                     ConnectionId::Thread(thread_id) => {
                         self.stop_requested(thread_id);
-                        self.stop_subagent(thread_id) || self.stop_waiting_task(thread_id)
+                        self.stop_workspace_setup(thread_id)
+                            || self.stop_subagent(thread_id)
+                            || self.stop_waiting_task(thread_id)
                     }
                     ConnectionId::LoginSession(_) => false,
                 };
@@ -654,6 +688,7 @@ impl Server {
             Request::CancelWithSubthreads(connection) => {
                 if let ConnectionId::Thread(thread_id) = connection {
                     self.cancel_subthreads(thread_id);
+                    self.stop_workspace_setup(thread_id);
                     self.close_stopped_turns_secrets(thread_id);
                 }
                 self.update_thread(connection, |thread| thread.cancel())?;
@@ -666,6 +701,7 @@ impl Server {
             | Request::SendQueuedMessageNow { .. }
             | Request::ClearQueue(_)) => self.queue_request(request),
             Request::AddAttachment { .. }
+            | Request::CopyAttachment { .. }
             | Request::Attachment { .. }
             | Request::ImageFile { .. }
             | Request::UploadFile { .. } => Err(anyhow!("attachments are handled separately")),
@@ -691,34 +727,7 @@ impl Server {
                 config_id,
                 value,
             } => {
-                let agent_id = match connection {
-                    ConnectionId::Thread(thread_id) => self
-                        .projects
-                        .thread(thread_id)
-                        .and_then(|thread| thread.agent_id.clone())
-                        .map(AgentId::new),
-                    ConnectionId::LoginSession(login_session_id) => self
-                        .login_sessions
-                        .get(&login_session_id)
-                        .map(|session| session.agent_id.clone()),
-                };
-                let grammar = agent_id
-                    .and_then(|agent_id| self.account_description(&agent_id))
-                    .map(|description| description.model_grammar)
-                    .unwrap_or_default();
-                self.update_thread(connection, |thread| {
-                    // A pick between two pairings of one lead keeps the session's effort.
-                    if tools::fusion_sidekick_pick(
-                        grammar,
-                        thread.config_options(),
-                        &config_id,
-                        &value,
-                    ) {
-                        thread.set_fusion_sidekick(config_id, value)
-                    } else {
-                        thread.set_config_option(config_id, value)
-                    }
-                })?;
+                self.choose_config_option(connection, config_id, value, false)?;
                 Ok(Response::Ok)
             }
             Request::SetMode {
@@ -747,11 +756,9 @@ impl Server {
                 })?;
                 Ok(Response::Ok)
             }
-            Request::AnswerSecretRequest {
-                connection,
-                request,
-                answer,
-            } => self.answer_secret_request(connection, request, answer),
+            Request::AnswerSecretRequest { .. } => {
+                Err(anyhow!("answering a secret is handled separately"))
+            }
             Request::SaveMessageSecret { connection, value } => {
                 self.save_message_secret(connection, &value)
             }
@@ -767,6 +774,10 @@ impl Server {
                 elicitation,
             } => {
                 self.update_thread(connection, |thread| thread.dismiss_elicitation(elicitation))?;
+                Ok(Response::Ok)
+            }
+            Request::UnreadableFilesSeen => {
+                self.unreadable_files.clear();
                 Ok(Response::Ok)
             }
             Request::DismissNotice { connection, notice } => {
@@ -815,6 +826,9 @@ impl Server {
             }
             Request::RetryMessage(connection) => {
                 self.retry_message(connection)?;
+                if let ConnectionId::Thread(thread_id) = connection {
+                    self.projects.unarchive_thread(thread_id);
+                }
                 Ok(Response::Ok)
             }
             Request::Reload(connection) => {
@@ -824,13 +838,6 @@ impl Server {
                         self.update_thread(connection, |thread| thread.reload())?;
                         self.check_login_session_with_command(login_session_id);
                     }
-                }
-                Ok(Response::Ok)
-            }
-            Request::CheckLogin(connection) => {
-                self.update_thread(connection, |thread| thread.check_login())?;
-                if let ConnectionId::LoginSession(login_session_id) = connection {
-                    self.check_login_session_with_command(login_session_id);
                 }
                 Ok(Response::Ok)
             }
@@ -925,11 +932,10 @@ impl Server {
             | Request::FindSkills
             | Request::AdoptSkill { .. }
             | Request::DismissSkill { .. }) => self.skill_request(request),
-            request @ (Request::ProjectSkills(_)
-            | Request::SetProjectSkills { .. }
+            request @ (Request::SetProjectSkills { .. }
             | Request::SetProjectSkillKeptOff { .. }) => self.project_skill_request(request),
-            Request::RepoSkills { .. } => {
-                Err(anyhow!("repository requests are handled separately"))
+            Request::RepoSkills { .. } | Request::ProjectSkills(_) => {
+                Err(anyhow!("skills' slow requests are handled separately"))
             }
             Request::SetInstructions(settings) => {
                 self.set_instructions(settings)?;
@@ -1018,10 +1024,15 @@ impl Server {
                 self.relays.finish(relay_id, result);
                 Ok(Response::Ok)
             }
+            Request::StopRelayedCommand { command } => {
+                self.relays.stop_command(&command);
+                Ok(Response::Ok)
+            }
             // Handled by `call_tool`, `thread_diff` and `workspace_request`, since they may answer
             // later.
             Request::CallTool { .. } => Err(anyhow!("tool calls are handled separately")),
             Request::ThreadDiff { .. }
+            | Request::ThreadChanges { .. }
             | Request::FileChanges { .. }
             | Request::RestoreCheckpoint { .. }
             | Request::UndoRevert { .. } => Err(anyhow!("diffs are handled separately")),

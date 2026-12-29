@@ -1,6 +1,6 @@
 //! The folder a terminal thread's shell is in: its branch, and checkpoints of its turns.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use agent_thread::TurnPoint;
@@ -98,7 +98,8 @@ impl Server {
     /// The branches of the folders terminal threads are in, which change without the terminal
     /// noticing (a checkout in another window). Only an app shows them, so nothing is read
     /// while none is open (one opening reads them at once), and one read at a time, each folder
-    /// once however many threads are in it.
+    /// once however many threads are in it. git is asked only where another commit or branch
+    /// is checked out since.
     pub(crate) fn refresh_terminal_folders(&mut self) {
         if self.reading_terminal_folders || !self.has_session_subscribers() {
             return;
@@ -112,12 +113,15 @@ impl Server {
             return;
         }
         self.reading_terminal_folders = true;
+        let known = std::mem::take(&mut self.terminal_folder_gits);
         let read = async move {
-            let mut gits: BTreeMap<PathBuf, Option<FolderGit>> = BTreeMap::new();
-            for (_, folder) in &folders {
-                if !gits.contains_key(folder) {
-                    let git = folder_git::folder_git(folder).await;
-                    gits.insert(folder.clone(), git);
+            let paths: BTreeSet<PathBuf> =
+                folders.iter().map(|(_, folder)| folder.clone()).collect();
+            let mut gits = BTreeMap::new();
+            for folder in paths {
+                let git = folder_git::folder_git_since(&folder, known.get(&folder)).await;
+                if let Some(git) = git {
+                    gits.insert(folder, git);
                 }
             }
             (folders, gits)
@@ -125,9 +129,10 @@ impl Server {
         self.spawn_then(read, |server, (folders, gits)| {
             server.reading_terminal_folders = false;
             for (thread_id, folder) in folders {
-                let git = gits.get(&folder).cloned().flatten();
+                let git = gits.get(&folder).map(|(_, git)| git.clone());
                 server.set_terminal_folder_git(thread_id, folder, git);
             }
+            server.terminal_folder_gits = gits;
         });
     }
 

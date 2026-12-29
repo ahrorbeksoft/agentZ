@@ -1,11 +1,11 @@
 //! The explorer's rows from a thread's file listing: the tree with its open folders, folders
 //! first then by name as Zed's project panel sorts, but those whose names start with a dot after
 //! the others, and a search's flat list, ranked as the @ menu ranks files
-//! (`mention_menu::find_mentions`).
+//! ([`search_folding::rank_files`]).
 
 use agentz_protocol::FileEntry;
 use collections::{HashMap, HashSet};
-use search_folding::{fold_search_text, fuzzy_match};
+use search_folding::rank_files;
 
 use super::Row;
 
@@ -16,6 +16,7 @@ const MAX_RESULTS: usize = 200;
 pub(crate) struct FileTree {
     /// Each folder's entries in the order shown, the top folder's under "".
     children: HashMap<String, Vec<(String, bool)>>,
+    /// In the order of their paths.
     files: Vec<String>,
 }
 
@@ -29,13 +30,20 @@ impl FileTree {
             } else {
                 files.push(entry.path.clone());
             }
-            // A listing may name a file without its folders: they're there all the same.
+            // A listing may name a file without its folders: they're there all the same. One
+            // known already has those around it too.
             let mut path = entry.path.trim_end_matches('/');
-            while let Some((folder, _)) = path.rsplit_once('/') {
+            while let Some((folder, _)) = path.rsplit_once('/')
+                && !folders.contains(folder)
+            {
                 folders.insert(folder.to_string());
                 path = folder;
             }
         }
+        // By path, which the stable sort below keeps between names that differ only in case.
+        files.sort();
+        let mut folders: Vec<String> = folders.into_iter().collect();
+        folders.sort();
         let mut children: HashMap<String, Vec<(String, bool)>> = HashMap::default();
         let parent = |path: &str| {
             path.rsplit_once('/')
@@ -54,18 +62,15 @@ impl FileTree {
                 .push((file.clone(), false));
         }
         for entries in children.values_mut() {
-            entries.sort_by(|(a, a_is_dir), (b, b_is_dir)| {
-                b_is_dir
-                    .cmp(a_is_dir)
-                    .then_with(|| {
-                        let is_dot_folder = |path, is_dir| is_dir && name(path).starts_with('.');
-                        is_dot_folder(a, *a_is_dir).cmp(&is_dot_folder(b, *b_is_dir))
-                    })
-                    .then_with(|| name(a).to_lowercase().cmp(&name(b).to_lowercase()))
-                    .then_with(|| a.cmp(b))
+            entries.sort_by_cached_key(|(path, is_dir)| {
+                let name = name(path);
+                (
+                    !is_dir,
+                    *is_dir && name.starts_with('.'),
+                    name.to_lowercase(),
+                )
             });
         }
-        files.sort();
         Self { children, files }
     }
 
@@ -102,56 +107,40 @@ impl FileTree {
         }
     }
 
-    /// Files whose name matches before those whose path does, the most compact matches first,
-    /// then the shallowest and shortest.
+    /// Whether the listing has the file, wherever its folders are open.
+    pub(crate) fn has_file(&self, path: &str) -> bool {
+        self.files
+            .binary_search_by(|file| file.as_str().cmp(path))
+            .is_ok()
+    }
+
+    /// The files that match, the closest first.
     pub(crate) fn search(&self, query: &str) -> Vec<Row> {
-        let query = fold_search_text(query);
-        let mut scored: Vec<((u8, usize, usize), Row)> = self
-            .files
-            .iter()
-            .filter_map(|path| {
+        rank_files(query, self.files.iter().map(String::as_str), MAX_RESULTS)
+            .into_iter()
+            .filter_map(|found| {
+                let path = self.files.get(found.index)?.clone();
                 let name_start = path.rfind('/').map_or(0, |slash| slash + 1);
-                let depth = path.matches('/').count();
-                let row = |name_matches, folder_matches| Row {
-                    path: path.clone(),
+                let (folder_matches, name_matches): (Vec<usize>, Vec<usize>) = found
+                    .positions
+                    .into_iter()
+                    .partition(|position| *position < name_start);
+                Some(Row {
+                    path,
                     is_dir: false,
                     depth: 0,
                     is_expanded: false,
-                    name_matches,
+                    name_matches: name_matches
+                        .into_iter()
+                        .map(|position| position - name_start)
+                        .collect(),
                     folder_matches,
-                };
-                if let Some(positions) = fuzzy_match(&query, &path[name_start..]) {
-                    Some(((0, span(&positions), depth), row(positions, Vec::new())))
-                } else {
-                    let positions = fuzzy_match(&query, path)?;
-                    let (folder, name): (Vec<usize>, Vec<usize>) = positions
-                        .iter()
-                        .partition(|position| **position < name_start);
-                    let name = name.iter().map(|position| position - name_start).collect();
-                    Some(((1, span(&positions), depth), row(name, folder)))
-                }
+                })
             })
-            .collect();
-        scored.sort_by(|(a, a_row), (b, b_row)| {
-            a.cmp(b)
-                .then_with(|| a_row.path.len().cmp(&b_row.path.len()))
-                .then_with(|| a_row.path.cmp(&b_row.path))
-        });
-        scored
-            .into_iter()
-            .take(MAX_RESULTS)
-            .map(|(_, row)| row)
             .collect()
     }
 }
 
 fn name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
-}
-
-fn span(positions: &[usize]) -> usize {
-    match (positions.first(), positions.last()) {
-        (Some(first), Some(last)) => last - first,
-        _ => 0,
-    }
 }

@@ -5,6 +5,7 @@ use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::thread::ToolCall;
 use projects::{ThreadId, TurnFailure};
 use serde_json::Value;
+use ui::utils::capitalize;
 
 use super::text_in;
 use crate::project_store::ThreadStatus;
@@ -192,10 +193,10 @@ pub(super) fn thread_status(thread: &Value) -> Option<(String, Option<ThreadStat
     };
     let words = match (given.as_str(), status) {
         // They say more than the status, or as much.
-        ("starting" | "queued" | "failed", _) => capitalized(&given),
+        ("starting" | "queued" | "failed", _) => capitalize(&given),
         ("cancelled" | "cancel_requested" | "interrupted", _) => "Stopped".to_string(),
         (_, Some(status)) => status.label().to_string(),
-        (_, None) => capitalized(&given),
+        (_, None) => capitalize(&given),
     };
     Some((words, status))
 }
@@ -206,7 +207,7 @@ pub(super) fn workspace_kind(kind: &str) -> String {
         "pasture" => "Pasture".to_string(),
         "worktree" => "Worktree".to_string(),
         "checkout" => "The project's checkout".to_string(),
-        kind => capitalized(kind),
+        kind => capitalize(kind),
     }
 }
 
@@ -302,14 +303,6 @@ pub(super) fn counted(count: usize, one: &str, many: &str) -> String {
         format!("1 {one}")
     } else {
         format!("{count} {many}")
-    }
-}
-
-pub(super) fn capitalized(text: &str) -> String {
-    let mut characters = text.chars();
-    match characters.next() {
-        Some(first) => first.to_uppercase().chain(characters).collect(),
-        None => String::new(),
     }
 }
 

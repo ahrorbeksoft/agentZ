@@ -85,7 +85,8 @@ pub(crate) fn never_started(state_path: &Path) -> Result<Vec<ThreadId>> {
         .collect())
 }
 
-/// The files a task's thread changed over its turns, as its changes panel counts them.
+/// The files and lines a thread changed, as its changes panel counts them: a task's over its
+/// turns.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskChanges {
     pub files: u32,
@@ -117,29 +118,23 @@ impl Task {
         self.outcome.is_none() && (!self.is_agents_own() || self.stoppable)
     }
 
-    /// Makes it the task clients get with the projects: without its prompt, which its thread
+    /// The task as clients get it with the projects: without its prompt, which its thread
     /// shows as its first message, and with only the first line of its result, for the rows
     /// that show that. Each thread's task went whole with every snapshot: most of a long-used
-    /// machine's projects, megabytes.
-    pub fn make_lean(&mut self) {
-        self.prompt = String::new();
-        let Some(outcome) = &mut self.outcome else {
-            return;
-        };
-        let Some(summary) = &mut outcome.summary else {
-            return;
-        };
-        let start = summary.len() - summary.trim_start().len();
-        let line_end = summary[start..]
-            .find('\n')
-            .map_or(summary.len(), |end| start + end);
-        let mut end = line_end.min(start + SUMMARY_PREVIEW_LIMIT);
-        while !summary.is_char_boundary(end) {
-            end -= 1;
-        }
-        if end < summary.len() {
-            *summary = summary[start..end].to_string();
-            outcome.summary_cut = true;
+    /// machine's projects, megabytes. Those are never copied for it.
+    pub(crate) fn lean(&self) -> Task {
+        Task {
+            parent: self.parent,
+            prompt: String::new(),
+            client_request_id: self.client_request_id.clone(),
+            outcome: self.outcome.as_ref().map(TaskOutcome::lean),
+            delivered: self.delivered,
+            agent_session: self.agent_session.clone(),
+            runs_on: self.runs_on.clone(),
+            parent_machine: self.parent_machine.clone(),
+            stoppable: self.stoppable,
+            can_delegate: self.can_delegate,
+            changes: self.changes,
         }
     }
 }
@@ -153,13 +148,34 @@ pub struct TaskOutcome {
     #[serde(with = "crate::millis")]
     pub ended_at: SystemTime,
     /// `summary` is only its first line, as clients get it with the projects
-    /// ([`Task::make_lean`]). Never set in the store.
+    /// ([`Task::lean`]). Never set in the store.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub summary_cut: bool,
 }
 
 /// The most of a task's summary clients get with the projects, in bytes.
 const SUMMARY_PREVIEW_LIMIT: usize = 240;
+
+impl TaskOutcome {
+    /// The outcome with only its summary's first line ([`Task::lean`]).
+    fn lean(&self) -> TaskOutcome {
+        let summary = self.summary.as_deref();
+        let line = summary.map(|summary| {
+            let first = summary.trim_start().lines().next().unwrap_or_default();
+            let mut end = first.len().min(SUMMARY_PREVIEW_LIMIT);
+            while !first.is_char_boundary(end) {
+                end -= 1;
+            }
+            &first[..end]
+        });
+        TaskOutcome {
+            end: self.end,
+            summary: line.map(str::to_string),
+            ended_at: self.ended_at,
+            summary_cut: summary.map(str::trim) != line.map(str::trim),
+        }
+    }
+}
 
 /// How a delegated task ended, with t3code's terminal task statuses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -224,15 +240,14 @@ mod tests {
 
     #[test]
     fn clients_get_a_task_without_its_prompt_and_with_its_results_first_line() {
-        let mut task: Task = serde_json::from_value(serde_json::json!({
+        let whole: Task = serde_json::from_value(serde_json::json!({
             "parent": 1,
             "prompt": "Fix the tests",
             "outcome": {"end": "completed", "summary": "\n\n**Done.** All green.\n\nDetails…",
                         "ended_at": 1_765_000_000_123_u64},
         }))
         .expect("a task");
-        let whole = task.clone();
-        task.make_lean();
+        let task = whole.lean();
         assert_eq!(task.prompt, "");
         let outcome = task.outcome.as_ref().expect("an outcome");
         assert_eq!(outcome.summary.as_deref(), Some("**Done.** All green."));
@@ -247,7 +262,7 @@ mod tests {
         if let Some(outcome) = &mut short.outcome {
             outcome.summary = Some("Done.".into());
         }
-        short.make_lean();
+        let short = short.lean();
         let outcome = short.outcome.as_ref().expect("an outcome");
         assert!(!outcome.summary_cut);
         let json = serde_json::to_string(&short).expect("encodes");

@@ -5,18 +5,24 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, Context, Entity, Focusable as _, PromptLevel, Window};
+use gpui::{
+    AnyElement, App, AsyncWindowContext, Context, Entity, Focusable as _, PromptLevel, WeakEntity,
+    Window,
+};
 use projects::{Thread, ThreadId, WorkspaceKind};
+use ui::utils::capitalize;
 use ui::{ContextMenu, ContextMenuEntry, prelude::*};
 
-use super::parts::with_regenerate_title;
 use super::snoozing::SnoozeItem;
 use super::{RENAME_KEY_CONTEXT, Sidebar, SidebarEvent, ThreadCheckout};
 use crate::machines::{MachineId, Machines, ProjectKey, ThreadKey, project_at};
 use crate::project_store::{ProjectStore, RenameStart};
 use crate::project_switcher::compact_path;
+use crate::server_client::ServerClient;
 use crate::snooze;
-use crate::thread_markdown::with_markdown_items;
+use crate::thread_menu_entries::{
+    FirstEntries, archive_entry, change_entry, with_delete_entry, with_first_entries,
+};
 
 #[derive(Clone, Copy)]
 enum PastureAction {
@@ -28,7 +34,6 @@ impl Sidebar {
     pub(super) fn start_renaming(
         &mut self,
         thread_id: ThreadKey,
-        title: SharedString,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -38,19 +43,24 @@ impl Sidebar {
         {
             self.finish_renaming(cx);
         }
+        // Not while its machine is offline: what's typed would be lost.
+        let Some(store) = self
+            .store(thread_id.machine, cx)
+            .filter(|store| store.update(cx, |store, cx| store.take_change(cx)))
+        else {
+            return;
+        };
+        let Some(thread) = store.read(cx).thread(thread_id.thread).cloned() else {
+            return;
+        };
         // Set before editing the text so the resulting change event doesn't count as a rename.
         self.renaming_thread = None;
         self.rename_input.update(cx, |input, cx| {
-            input.set_text(title, cx);
+            input.set_text(thread.title.clone(), cx);
             input.select_all_text(cx);
         });
         self.renaming_thread = Some(thread_id);
-        self.rename_start = self.store(thread_id.machine, cx).and_then(|store| {
-            store
-                .read(cx)
-                .thread(thread_id.thread)
-                .map(RenameStart::new)
-        });
+        self.rename_start = Some(RenameStart::new(&thread));
         let focus_handle = self.rename_input.focus_handle(cx);
         window.focus(&focus_handle, cx);
         // Clicking elsewhere ends the rename.
@@ -69,25 +79,17 @@ impl Sidebar {
             return;
         };
         let title = self.rename_input.read(cx).text().trim().to_string();
-        let is_unchanged = store
-            .read(cx)
-            .thread(key.thread)
-            .is_none_or(|thread| thread.title == title);
-        if is_unchanged {
-            return;
-        }
         if let Some(start) = &mut self.rename_start {
-            start.note_renamed();
+            start.rename(title, &store, key.thread, cx);
         }
-        store.update(cx, |store, cx| {
-            store.set_custom_title(key.thread, title, cx)
-        });
     }
 
     fn finish_renaming(&mut self, cx: &mut Context<Self>) {
         self.rename_start = None;
         if self.renaming_thread.take().is_some() {
             self._rename_blur = None;
+            // The search results kept it whatever its title.
+            self.threads_data_revision += 1;
             cx.notify();
         }
     }
@@ -163,14 +165,24 @@ impl Sidebar {
             PastureAction::Sync => store.sync_workspace(project_id, folder, cx),
             PastureAction::BringBack => store.bring_back_workspace(project_id, folder, cx),
         };
-        let title = match action {
-            PastureAction::Sync => "Sync from Project",
-            PastureAction::BringBack => "Bring Branch to Project",
-        };
         cx.spawn_in(window, async move |_, cx| {
-            let (level, detail) = match task.await {
-                Ok(message) => (PromptLevel::Info, message),
-                Err(error) => (PromptLevel::Critical, format!("{error:#}")),
+            let (level, title, detail) = match (task.await, action) {
+                (Ok(message), PastureAction::Sync) => {
+                    (PromptLevel::Info, "Sync from Project", message)
+                }
+                (Ok(message), PastureAction::BringBack) => {
+                    (PromptLevel::Info, "Bring Branch to Project", message)
+                }
+                (Err(error), PastureAction::Sync) => (
+                    PromptLevel::Critical,
+                    "Couldn't sync from the project",
+                    error_sentence(&error),
+                ),
+                (Err(error), PastureAction::BringBack) => (
+                    PromptLevel::Critical,
+                    "Couldn't bring the branch to the project",
+                    error_sentence(&error),
+                ),
             };
             let answer =
                 cx.update(|window, cx| window.prompt(level, title, Some(&detail), &["OK"], cx));
@@ -181,347 +193,137 @@ impl Sidebar {
         .detach();
     }
 
-    /// Pin or Unpin, Rename, Archive or Unarchive, Snooze, Mark Unread for a finished turn
-    /// already seen, the pasture's actions, Project Settings, and Delete, each with its icon. A Workspaces thread's has Rename, Move to Threads and Delete,
-    /// and a chat's no Project Settings. Everything is resolved lazily when the menu opens so
-    /// rendering a row does no checkout/snooze/client work.
+    /// Pin or Unpin, Rename, Snooze, Archive or Unarchive, Mark Unread for a finished turn
+    /// already seen, the pasture's actions, Project Settings, and Delete, each with its icon. A
+    /// Workspaces thread's has Rename, Move to Threads and Delete, a terminal's Rename and
+    /// Delete, and Add Project while the folder it's in is in none, and a chat's no Project
+    /// Settings. Everything is resolved as the menu opens, so rendering a row does no
+    /// checkout/snooze/client work. Offline, what changes the thread is off.
     pub(super) fn thread_menu(
         &self,
         thread_id: ThreadKey,
-        is_archived: bool,
-        // A terminal thread renames and deletes, and can add the folder it's in as a project.
-        // It isn't archived, nor tied to the project it started in.
+        // A terminal isn't archived, nor tied to the project it started in.
         is_terminal: bool,
         cx: &mut Context<Self>,
     ) -> impl Fn(&mut Window, &mut App) -> Entity<ContextMenu> + 'static {
         let sidebar = cx.entity().downgrade();
-        let machine = thread_id.machine;
         move |window, cx| {
-            let sidebar_for_menu = sidebar.clone();
-            ContextMenu::build(window, cx, move |menu, _, cx| {
-                let Some(snapshot) = sidebar_for_menu
-                    .read_with(cx, |sidebar, cx| {
-                        let store = sidebar.store(machine, cx)?;
-                        let thread = store.read(cx).thread(thread_id.thread)?.clone();
-                        let project_id = ProjectKey {
-                            machine,
+            let state = sidebar
+                .read_with(cx, |sidebar, cx| {
+                    sidebar.menu_state(thread_id, is_terminal, cx)
+                })
+                .ok()
+                .flatten();
+            let menu = ContextMenu::build(window, cx, |menu, _, cx| match state {
+                Some(state) => state.fill(menu, thread_id, &sidebar, cx),
+                None => menu,
+            });
+            sidebar
+                .update(cx, |sidebar, cx| {
+                    sidebar.row_menu_opened(thread_id, &menu, cx)
+                })
+                .ok();
+            menu
+        }
+    }
+
+    fn menu_state(&self, key: ThreadKey, is_terminal: bool, cx: &App) -> Option<MenuState> {
+        let machine = key.machine;
+        let machines = self.machines.read(cx);
+        let store = self.store(machine, cx)?;
+        let store = store.read(cx);
+        let thread = store.thread(key.thread)?.clone();
+        let is_archived = thread.archived_at.is_some();
+        // A terminal and a draft have no conversation to title them by.
+        let titles_client = (!is_terminal && !thread.is_draft)
+            .then(|| machines.client(machine, cx))
+            .flatten();
+        let is_pasture = self
+            .thread_checkout(machine, &thread, cx)
+            .and_then(|checkout| checkout.workspace)
+            .is_some_and(|workspace| workspace.kind == WorkspaceKind::Pasture);
+        // Where a terminal is, when that's in no project yet.
+        let new_project = is_terminal
+            .then(|| store.terminal_folder(thread.id))
+            .flatten()
+            .filter(|folder| project_at(store.projects(), &folder.path).is_none())
+            .map(|folder| folder.path.clone());
+        Some(MenuState {
+            project: ProjectKey {
+                machine,
+                project: thread.project_id,
+            },
+            in_workspaces: thread.in_workspaces_section(),
+            is_chat: thread.is_chat(),
+            is_terminal,
+            is_archived,
+            is_offline: machines.shows_offline(machine, cx),
+            // `None` for the threads that aren't pinned: shells, agent CLIs and Workspaces
+            // threads.
+            is_pinned: thread.can_pin().then(|| thread.is_pinned()),
+            is_pasture,
+            titles_client,
+            snooze: (!is_archived && !is_terminal)
+                .then(|| self.snooze_item(key, cx))
+                .flatten(),
+            // A finished turn already seen, except the open thread's, which is read again at
+            // once.
+            can_mark_unread: !is_archived
+                && self.active_thread != Some(key)
+                && store.can_mark_unread(thread.id),
+            new_project,
+            title: thread.title.into(),
+        })
+    }
+
+    /// A draft's menu, t3code's `handleDraftContextMenu`: it has no conversation yet to rename,
+    /// archive or snooze.
+    pub(super) fn draft_menu(
+        &self,
+        key: ThreadKey,
+        cx: &mut Context<Self>,
+    ) -> impl Fn(&mut Window, &mut App) -> Entity<ContextMenu> + 'static {
+        let sidebar = cx.entity().downgrade();
+        move |window, cx| {
+            let state = sidebar
+                .read_with(cx, |sidebar, cx| {
+                    let store = sidebar.store(key.machine, cx)?;
+                    let thread = store.read(cx).thread(key.thread)?;
+                    let project =
+                        (!thread.is_chat() && !thread.in_workspaces()).then_some(ProjectKey {
+                            machine: key.machine,
                             project: thread.project_id,
-                        };
-                        let title = SharedString::from(thread.title.clone());
-                        let in_workspaces = thread.in_workspaces_section();
-                        let is_chat = thread.is_chat();
-                        // A terminal thread and a draft have no conversation to title them by.
-                        let titles_client = (!is_terminal && !thread.is_draft)
-                            .then(|| Machines::global(cx).read(cx).client(machine, cx))
-                            .flatten();
-                        // `None` for the threads that aren't pinned: shells, agent CLIs and
-                        // Workspaces threads.
-                        let is_pinned = thread.can_pin().then(|| thread.is_pinned());
-                        let checkout = sidebar.thread_checkout(machine, &thread, cx);
-                        let is_pasture = checkout
-                            .as_ref()
-                            .and_then(|checkout| checkout.workspace.as_ref())
-                            .is_some_and(|workspace| workspace.kind == WorkspaceKind::Pasture);
-                        // Snooze ▸ after Archive (t3code puts it after Settle), or Wake Now once
-                        // snoozed.
-                        let snooze_item = (!is_archived && !is_terminal)
-                            .then(|| sidebar.snooze_item(thread_id, cx))
-                            .flatten();
-                        // A finished turn already seen, except the open thread's, which is
-                        // read again at once.
-                        let can_mark_unread = !is_archived
-                            && sidebar.active_thread != Some(thread_id)
-                            && store.read(cx).can_mark_unread(thread.id);
-                        // Where a terminal is, when that's in no project yet.
-                        let new_project = is_terminal
-                            .then(|| {
-                                let store = store.read(cx);
-                                let folder = store.terminal_folder(thread.id)?;
-                                project_at(store.projects(), &folder.path)
-                                    .is_none()
-                                    .then(|| folder.path.clone())
-                            })
-                            .flatten();
-                        Some((
-                            project_id,
-                            title,
-                            in_workspaces,
-                            is_chat,
-                            titles_client,
-                            is_pinned,
-                            is_pasture,
-                            snooze_item,
-                            new_project,
-                            can_mark_unread,
-                        ))
-                    })
-                    .ok()
-                    .flatten()
-                else {
+                        });
+                    let is_offline = sidebar.machines.read(cx).shows_offline(key.machine, cx);
+                    Some((project, is_offline))
+                })
+                .ok()
+                .flatten();
+            let entry_sidebar = sidebar.clone();
+            let menu = ContextMenu::build(window, cx, move |menu, _, _| {
+                let Some((project, is_offline)) = state else {
                     return menu;
                 };
-                let (
-                    project_id,
-                    title,
-                    in_workspaces,
-                    is_chat,
-                    titles_client,
-                    is_pinned,
-                    is_pasture,
-                    snooze_item,
-                    new_project,
-                    can_mark_unread,
-                ) = snapshot;
-                let sidebar = sidebar_for_menu.clone();
-                let pasture_action = |action: PastureAction| {
-                    let sidebar = sidebar.clone();
-                    move |window: &mut Window, cx: &mut App| {
-                        sidebar
-                            .update(cx, |sidebar, cx| {
-                                sidebar.run_pasture_action(thread_id, action, window, cx)
-                            })
-                            .ok();
-                    }
-                };
-                let rename = {
-                    let sidebar = sidebar.clone();
-                    let title = title.clone();
-                    move |window: &mut Window, cx: &mut App| {
-                        sidebar
-                            .update(cx, |sidebar, cx| {
-                                sidebar.start_renaming(thread_id, title.clone(), window, cx)
-                            })
-                            .ok();
-                    }
-                };
-                let toggle_archived = {
-                    let sidebar = sidebar.clone();
-                    move |_: &mut Window, cx: &mut App| {
-                        sidebar
-                            .update(cx, |sidebar, cx| {
-                                let Some(store) = sidebar.store(machine, cx) else {
-                                    return;
-                                };
-                                store.update(cx, |store, cx| {
-                                    if is_archived {
-                                        store.unarchive_thread(thread_id.thread, cx)
-                                    } else {
-                                        store.archive_thread(thread_id.thread, cx)
-                                    }
-                                })
-                            })
-                            .ok();
-                    }
-                };
-                let open_project_settings = {
-                    let sidebar = sidebar.clone();
-                    move |_: &mut Window, cx: &mut App| {
-                        sidebar
-                            .update(cx, |_, cx| {
-                                cx.emit(SidebarEvent::OpenProjectSettings(project_id));
-                            })
-                            .ok();
-                    }
-                };
-                let delete = {
-                    let sidebar = sidebar.clone();
-                    let title = title.clone();
-                    move |window: &mut Window, cx: &mut App| {
-                        sidebar
-                            .update(cx, |sidebar, cx| {
-                                sidebar.confirm_delete_thread(thread_id, title.clone(), window, cx)
-                            })
-                            .ok();
-                    }
-                };
-                let menu = menu
-                    .when_some(is_pinned, |menu, is_pinned| {
-                        let sidebar = sidebar.clone();
-                        menu.item(
-                            ContextMenuEntry::new(if is_pinned { "Unpin" } else { "Pin" })
-                                .icon(if is_pinned {
-                                    IconName::Unpin
-                                } else {
-                                    IconName::Pin
-                                })
-                                .icon_color(Color::Muted)
-                                .handler(move |_, cx| {
-                                    sidebar
-                                        .update(cx, |sidebar, cx| {
-                                            sidebar.toggle_pinned(thread_id, is_pinned, cx)
-                                        })
-                                        .ok();
-                                }),
-                        )
-                    })
-                    .item(
-                        ContextMenuEntry::new("Rename")
-                            .icon(IconName::Pencil)
-                            .icon_color(Color::Muted)
-                            .handler(rename),
-                    );
-                let menu = match &titles_client {
-                    Some(client) => with_markdown_items(
-                        with_regenerate_title(menu, client, thread_id.thread, cx),
-                        client,
-                        thread_id.thread,
-                        title,
-                    ),
-                    None => menu,
-                };
-                if in_workspaces {
-                    let sidebar = sidebar.clone();
-                    return menu
-                        .item(
-                            ContextMenuEntry::new("Move to Threads")
-                                .icon(IconName::ArrowRight)
-                                .icon_color(Color::Muted)
-                                .handler(move |window, cx| {
-                                    sidebar
-                                        .update(cx, |sidebar, cx| {
-                                            sidebar.move_to_agents(thread_id, window, cx)
-                                        })
-                                        .ok();
-                                }),
-                        )
-                        .separator()
-                        .item(
-                            ContextMenuEntry::new("Delete…")
-                                .icon(IconName::Trash)
-                                .icon_color(Color::Muted)
-                                .handler(delete),
-                        );
-                }
-                if is_terminal {
-                    let add_project = new_project.map(|path| {
-                        let sidebar = sidebar.clone();
-                        move |_: &mut Window, cx: &mut App| {
-                            sidebar
-                                .update(cx, |sidebar, cx| {
-                                    sidebar.add_project(machine, path.clone(), cx)
-                                })
-                                .ok();
+                menu.when_some(project, |menu, project| {
+                    menu.item(project_settings_entry(&entry_sidebar, project))
+                })
+                .item(change_entry(
+                    "Discard Draft",
+                    IconName::Close,
+                    is_offline,
+                    on_sidebar(&entry_sidebar, move |sidebar, _, cx| {
+                        if let Some(store) = sidebar.store(key.machine, cx) {
+                            store
+                                .read(cx)
+                                .set_unsent_text(key.thread, None, Vec::new(), cx);
                         }
-                    });
-                    return menu
-                        .when_some(add_project, |menu, handler| {
-                            menu.item(
-                                ContextMenuEntry::new("Add Project")
-                                    .icon(IconName::Plus)
-                                    .icon_color(Color::Muted)
-                                    .handler(handler),
-                            )
-                        })
-                        .separator()
-                        .item(
-                            ContextMenuEntry::new("Delete…")
-                                .icon(IconName::Trash)
-                                .icon_color(Color::Muted)
-                                .handler(delete),
-                        );
-                }
-                menu.item(
-                    ContextMenuEntry::new(if is_archived { "Unarchive" } else { "Archive" })
-                        .icon(if is_archived {
-                            IconName::Undo
-                        } else {
-                            IconName::Archive
-                        })
-                        .icon_color(Color::Muted)
-                        .handler(toggle_archived),
-                )
-                .map(|menu| match snooze_item {
-                    Some(SnoozeItem::Snooze(limit_reset)) => {
-                        let sidebar = sidebar.clone();
-                        menu.submenu_with_colored_icon(
-                            "Snooze",
-                            IconName::AlarmClock,
-                            Color::Muted,
-                            move |menu, _, _| {
-                                let sidebar = sidebar.clone();
-                                snooze::snooze_menu(
-                                    menu,
-                                    Rc::from([thread_id]),
-                                    limit_reset,
-                                    move |_, cx| {
-                                        sidebar
-                                            .update(cx, |_, cx| {
-                                                cx.emit(SidebarEvent::CustomSnooze(vec![thread_id]))
-                                            })
-                                            .ok();
-                                    },
-                                )
-                            },
-                        )
-                    }
-                    Some(SnoozeItem::WakeNow) => {
-                        let sidebar = sidebar.clone();
-                        menu.item(
-                            ContextMenuEntry::new("Wake Now")
-                                .icon(IconName::AlarmClockOff)
-                                .icon_color(Color::Muted)
-                                .handler(move |_, cx| {
-                                    sidebar
-                                        .update(cx, |sidebar, cx| {
-                                            sidebar.wake_thread(thread_id, cx)
-                                        })
-                                        .ok();
-                                }),
-                        )
-                    }
-                    None => menu,
-                })
-                .when(can_mark_unread, |menu| {
-                    let sidebar = sidebar.clone();
-                    menu.item(
-                        ContextMenuEntry::new("Mark Unread")
-                            .icon(IconName::Envelope)
-                            .icon_color(Color::Muted)
-                            .handler(move |_, cx| {
-                                sidebar
-                                    .update(cx, |sidebar, cx| {
-                                        if let Some(store) = sidebar.store(machine, cx) {
-                                            store.update(cx, |store, cx| {
-                                                store.mark_unread(thread_id.thread, cx)
-                                            });
-                                        }
-                                    })
-                                    .ok();
-                            }),
-                    )
-                })
-                .when(is_pasture, |menu| {
-                    menu.separator()
-                        .item(
-                            ContextMenuEntry::new("Sync from Project")
-                                .icon(IconName::ArrowCircle)
-                                .icon_color(Color::Muted)
-                                .handler(pasture_action(PastureAction::Sync)),
-                        )
-                        .item(
-                            ContextMenuEntry::new("Bring Branch to Project")
-                                .icon(IconName::GitBranch)
-                                .icon_color(Color::Muted)
-                                .handler(pasture_action(PastureAction::BringBack)),
-                        )
-                        .separator()
-                })
-                .when(!is_chat, |menu| {
-                    menu.item(
-                        ContextMenuEntry::new("Project Settings")
-                            .icon(IconName::Settings)
-                            .icon_color(Color::Muted)
-                            .handler(open_project_settings),
-                    )
-                })
-                .separator()
-                .item(
-                    ContextMenuEntry::new("Delete…")
-                        .icon(IconName::Trash)
-                        .icon_color(Color::Muted)
-                        .handler(delete),
-                )
-            })
+                    }),
+                ))
+            });
+            sidebar
+                .update(cx, |sidebar, cx| sidebar.row_menu_opened(key, &menu, cx))
+                .ok();
+            menu
         }
     }
 
@@ -565,36 +367,23 @@ impl Sidebar {
             }
             let moved = store.update(cx, |store, cx| store.move_to_agents(key.thread, cx));
             if let Err(error) = moved.await {
-                let detail = format!("{error:#}");
-                let answer = cx.update(|window, cx| {
-                    window.prompt(
-                        PromptLevel::Critical,
-                        "Couldn't move the thread",
-                        Some(&detail),
-                        &["OK"],
-                        cx,
-                    )
-                });
-                if let Ok(answer) = answer {
-                    answer.await.ok();
-                }
+                show_error("Couldn't move the thread", error, cx).await;
             }
         })
         .detach();
     }
 
     /// Adds a folder on the machine as a project.
-    fn add_project(&mut self, machine: MachineId, path: PathBuf, cx: &mut Context<Self>) {
-        let Some(store) = self.store(machine, cx) else {
-            return;
-        };
-        let added = store.update(cx, |store, cx| store.add_project(path, cx));
-        cx.background_spawn(async move {
-            if let Err(error) = added.await {
-                log::error!("failed to add the project: {error:#}");
-            }
-        })
-        .detach();
+    fn add_project(
+        &mut self,
+        machine: MachineId,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(store) = self.store(machine, cx) {
+            add_project(&store, path, window, cx);
+        }
     }
 
     fn confirm_delete_thread(
@@ -621,6 +410,233 @@ impl Sidebar {
             }
         })
         .detach();
+    }
+}
+
+/// Where a terminal is, when that's in no project yet: what its menu's Add Project adds.
+pub(crate) fn terminal_project_to_add(store: &ProjectStore, thread: ThreadId) -> Option<PathBuf> {
+    let folder = store.terminal_folder(thread)?;
+    project_at(store.projects(), &folder.path)
+        .is_none()
+        .then(|| folder.path.clone())
+}
+
+/// Adds a folder on the store's machine as a project, or says why it couldn't.
+pub(crate) fn add_project(
+    store: &Entity<ProjectStore>,
+    path: PathBuf,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let added = store.update(cx, |store, cx| store.add_project(path, cx));
+    window
+        .spawn(cx, async move |cx| {
+            if let Err(error) = added.await {
+                show_error("Couldn't add the project", error, cx).await;
+            }
+        })
+        .detach();
+}
+
+/// Says why what the menu was asked for failed.
+async fn show_error(title: &str, error: anyhow::Error, cx: &mut AsyncWindowContext) {
+    let detail = format!("{error:#}");
+    cx.prompt(PromptLevel::Critical, title, Some(&detail), &["OK"])
+        .await
+        .ok();
+}
+
+/// What a thread's menu offers, as it opens.
+struct MenuState {
+    project: ProjectKey,
+    title: SharedString,
+    in_workspaces: bool,
+    is_chat: bool,
+    is_terminal: bool,
+    is_archived: bool,
+    is_offline: bool,
+    is_pinned: Option<bool>,
+    is_pasture: bool,
+    titles_client: Option<Entity<ServerClient>>,
+    snooze: Option<SnoozeItem>,
+    can_mark_unread: bool,
+    new_project: Option<PathBuf>,
+}
+
+impl MenuState {
+    fn fill(
+        self,
+        menu: ContextMenu,
+        key: ThreadKey,
+        sidebar: &WeakEntity<Sidebar>,
+        cx: &mut App,
+    ) -> ContextMenu {
+        let is_offline = self.is_offline;
+        let title = self.title;
+        let is_pinned = self.is_pinned.unwrap_or_default();
+        let is_archived = self.is_archived;
+        let menu = with_first_entries(
+            menu,
+            FirstEntries {
+                is_pinned: self.is_pinned,
+                toggle_pinned: Rc::new(on_sidebar(sidebar, move |sidebar, _, cx| {
+                    sidebar.toggle_pinned(key, is_pinned, cx)
+                })),
+                rename: Rc::new(on_sidebar(sidebar, move |sidebar, window, cx| {
+                    sidebar.start_renaming(key, window, cx)
+                })),
+                conversation: self
+                    .titles_client
+                    .map(|client| (client, key.thread, title.clone())),
+                is_offline,
+            },
+            cx,
+        );
+        let delete = on_sidebar(sidebar, move |sidebar, window, cx| {
+            sidebar.confirm_delete_thread(key, title.clone(), window, cx)
+        });
+        if self.in_workspaces {
+            let menu = menu.item(change_entry(
+                "Move to Threads",
+                IconName::ArrowRight,
+                is_offline,
+                on_sidebar(sidebar, move |sidebar, window, cx| {
+                    sidebar.move_to_agents(key, window, cx)
+                }),
+            ));
+            return with_delete_entry(menu, is_offline, delete);
+        }
+        if self.is_terminal {
+            let menu = menu.when_some(self.new_project, |menu, path| {
+                menu.item(change_entry(
+                    "Add Project",
+                    IconName::Plus,
+                    is_offline,
+                    on_sidebar(sidebar, move |sidebar, window, cx| {
+                        sidebar.add_project(key.machine, path.clone(), window, cx)
+                    }),
+                ))
+            });
+            return with_delete_entry(menu, is_offline, delete);
+        }
+        let menu = match self.snooze {
+            Some(SnoozeItem::Snooze(_)) if is_offline => menu.item(change_entry(
+                "Snooze",
+                IconName::AlarmClock,
+                is_offline,
+                |_, _| {},
+            )),
+            Some(SnoozeItem::Snooze(limit_reset)) => {
+                let sidebar = sidebar.clone();
+                menu.submenu_with_colored_icon(
+                    "Snooze",
+                    IconName::AlarmClock,
+                    Color::Muted,
+                    move |menu, _, cx| {
+                        let custom = on_sidebar(&sidebar, move |_, _, cx| {
+                            cx.emit(SidebarEvent::CustomSnooze(vec![key]))
+                        });
+                        snooze::snooze_menu(menu, Rc::from([key]), limit_reset, custom, cx)
+                    },
+                )
+            }
+            Some(SnoozeItem::WakeNow) => menu.item(change_entry(
+                "Wake Now",
+                IconName::AlarmClockOff,
+                is_offline,
+                on_sidebar(sidebar, move |sidebar, _, cx| sidebar.wake_thread(key, cx)),
+            )),
+            None => menu,
+        };
+        let menu = menu
+            .item(archive_entry(
+                is_archived,
+                is_offline,
+                on_sidebar(sidebar, move |sidebar, _, cx| {
+                    let Some(store) = sidebar.store(key.machine, cx) else {
+                        return;
+                    };
+                    store.update(cx, |store, cx| {
+                        if is_archived {
+                            store.unarchive_thread(key.thread, cx)
+                        } else {
+                            store.archive_thread(key.thread, cx)
+                        }
+                    })
+                }),
+            ))
+            // Which threads were seen is this app's own to say, whatever its machine does.
+            .when(self.can_mark_unread, |menu| {
+                menu.item(change_entry(
+                    "Mark Unread",
+                    IconName::Envelope,
+                    false,
+                    on_sidebar(sidebar, move |sidebar, _, cx| {
+                        if let Some(store) = sidebar.store(key.machine, cx) {
+                            store.update(cx, |store, cx| store.mark_unread(key.thread, cx));
+                        }
+                    }),
+                ))
+            })
+            .when(self.is_pasture, |menu| {
+                let action = |action: PastureAction| {
+                    on_sidebar(sidebar, move |sidebar, window, cx| {
+                        sidebar.run_pasture_action(key, action, window, cx)
+                    })
+                };
+                menu.separator()
+                    .item(change_entry(
+                        "Sync from Project",
+                        IconName::ArrowCircle,
+                        is_offline,
+                        action(PastureAction::Sync),
+                    ))
+                    .item(change_entry(
+                        "Bring Branch to Project",
+                        IconName::GitBranch,
+                        is_offline,
+                        action(PastureAction::BringBack),
+                    ))
+                    .separator()
+            })
+            .when(!self.is_chat, |menu| {
+                menu.item(project_settings_entry(sidebar, self.project))
+            });
+        with_delete_entry(menu, is_offline, delete)
+    }
+}
+
+/// A menu entry's handler that runs `action` on the sidebar.
+fn on_sidebar(
+    sidebar: &WeakEntity<Sidebar>,
+    action: impl Fn(&mut Sidebar, &mut Window, &mut Context<Sidebar>) + 'static,
+) -> impl Fn(&mut Window, &mut App) + 'static {
+    let sidebar = sidebar.clone();
+    move |window, cx| {
+        sidebar
+            .update(cx, |sidebar, cx| action(sidebar, window, cx))
+            .ok();
+    }
+}
+
+fn project_settings_entry(sidebar: &WeakEntity<Sidebar>, project: ProjectKey) -> ContextMenuEntry {
+    change_entry(
+        "Project Settings",
+        IconName::Settings,
+        false,
+        on_sidebar(sidebar, move |_, _, cx| {
+            cx.emit(SidebarEvent::OpenProjectSettings(project))
+        }),
+    )
+}
+
+/// An error, which starts small and has no end so it can follow another, as a sentence.
+fn error_sentence(error: &anyhow::Error) -> String {
+    let error = capitalize(format!("{error:#}").trim_end());
+    if error.ends_with(['.', '!', '?', '…']) {
+        error
+    } else {
+        format!("{error}.")
     }
 }
 

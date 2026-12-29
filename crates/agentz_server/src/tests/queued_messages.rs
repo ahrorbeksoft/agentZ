@@ -734,14 +734,19 @@ async fn a_steered_message_comes_back_when_its_agent_stops() {
         .await;
 }
 
-/// A queued message that can't be sent when its turn comes stays in the queue, and goes once it
-/// can. One that mentions a thread deleted meanwhile goes with a note in its place.
+/// A queued message that can't be sent when its turn comes stays in the queue, which says why
+/// and takes an edit of it, and goes once it can. It wakes a thread the message left snoozed.
+/// One that mentions a thread deleted meanwhile goes with a note in its place.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_queued_message_that_cant_be_sent_stays_queued() {
     let Some(server) = TestServer::start() else {
         return;
     };
     let mut client = server.connect().await;
+    let Response::Session(session) = client.ok(Request::SubscribeSession).await else {
+        panic!("expected a session snapshot");
+    };
+    client.projects = Some(session.projects);
     let project_id = client.add_project(server.project_dir.path()).await;
     let folder = server.project_dir.path().join("elsewhere");
     std::fs::create_dir(&folder).expect("a folder");
@@ -752,8 +757,17 @@ async fn a_queued_message_that_cant_be_sent_stays_queued() {
     // Sent Now, or as another message joins it.
     for sends_now in [true, false] {
         let before = client.user_messages(thread_id);
+        if !sends_now {
+            client
+                .ok(Request::SnoozeThread {
+                    thread_id,
+                    until: projects::indefinitely(),
+                })
+                .await;
+            client.ok(Request::KeepSnoozed(thread_id)).await;
+        }
         client.start_waiting_turn(thread_id).await;
-        let mut prompt = vec![PromptPart::Text("as in ".into())];
+        let mut prompt = vec![PromptPart::Text("like ".into())];
         if sends_now {
             prompt.push(PromptPart::Thread(mentioned));
         }
@@ -788,12 +802,40 @@ async fn a_queued_message_that_cant_be_sent_stays_queued() {
             .handle
             .on_server(move |server| assert!(server.has_refused_message(thread_id)))
             .await;
-        assert_eq!(client.queued_texts(thread_id), ["as in "]);
+        client
+            .wait_until(|client| {
+                client
+                    .project_thread(thread_id)
+                    .is_some_and(|thread| thread.snoozed_until.is_none())
+            })
+            .await;
+        assert_eq!(client.queued_texts(thread_id), ["like "]);
         assert_eq!(client.user_messages(thread_id).len(), before.len() + 1);
+        let message = client.thread(connection).state.queued_messages[0].clone();
+        let refusal = Some(QueueRefusal {
+            message: message.id,
+            reason: "Its folder is gone".into(),
+        });
+        assert_eq!(client.thread(connection).state.queue_refusal, refusal);
+        let mut prompt = message.prompt;
+        prompt[0] = PromptPart::Text("as in ".into());
+        client
+            .ok(Request::UpdateQueuedMessage {
+                connection,
+                id: message.id,
+                prompt,
+            })
+            .await;
+        client
+            .wait_until(|client| {
+                client.queued_texts(thread_id) == ["as in "]
+                    && client.thread(connection).state.queue_refusal == refusal
+            })
+            .await;
 
         std::fs::create_dir(&folder).expect("it's back");
         if sends_now {
-            let id = client.thread(connection).state.queued_messages[0].id;
+            let id = message.id;
             client
                 .ok(Request::SendQueuedMessageNow { connection, id })
                 .await;
@@ -804,6 +846,7 @@ async fn a_queued_message_that_cant_be_sent_stays_queued() {
             .wait_until(|client| {
                 client.user_messages(thread_id).len() >= before.len() + 2
                     && client.queued_texts(thread_id).is_empty()
+                    && client.thread(connection).state.queue_refusal.is_none()
                     && !client.thread(connection).is_working()
             })
             .await;
