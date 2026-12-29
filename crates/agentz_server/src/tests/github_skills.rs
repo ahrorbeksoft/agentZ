@@ -256,7 +256,7 @@ async fn a_github_skills_files_are_fetched_at_once() {
         .await
         .expect("fetched");
     fetch
-        .fetch_blobs(&[run.as_str(), skill.as_str()].into())
+        .fetch_blobs(&[run.trim(), skill.trim()].into())
         .await;
     std::fs::remove_dir_all(&repo).expect("remove the repository");
     let (_, files) = fetch
