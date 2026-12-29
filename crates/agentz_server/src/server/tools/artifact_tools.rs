@@ -35,6 +35,10 @@ const PICTURES: [&str; 7] = ["png", "jpg", "jpeg", "gif", "webp", "svg", "avif"]
 const PAGES: [&str; 2] = ["html", "htm"];
 const SCOPES: [&str; 3] = ["thread", "project", "all"];
 
+/// The largest file of an artifact a connected app gets: base64 makes it a third longer, and
+/// one cut to fit its answer would be no use.
+const MAX_APP_FILE_BYTES: usize = 32_000;
+
 impl Server {
     pub(super) fn document_publish(&mut self, caller: Caller, arguments: &Arguments) -> Outcome {
         let thread_id = publishing_thread(caller)?;
@@ -218,7 +222,13 @@ impl Server {
     /// This machine's artifacts in the scope, then, for the project or all, those of the other
     /// machines the app reaches, each naming its machine.
     pub(super) fn artifact_list(&mut self, caller: Caller, arguments: &Arguments) -> Outcome {
-        let scope = arguments.string("scope", 16)?.unwrap_or("project");
+        // An app is in no project, so it's given all of this machine's.
+        let default_scope = if caller.app.is_some() {
+            "all"
+        } else {
+            "project"
+        };
+        let scope = arguments.string("scope", 16)?.unwrap_or(default_scope);
         if !SCOPES.contains(&scope) {
             return Err(invalid("scope is thread, project or all."));
         }
@@ -241,7 +251,16 @@ impl Server {
                 }
                 _ => true,
             })
-            .map(|artifact| self.artifact_json(artifact, &this_machine))
+            .map(|artifact| {
+                let mut listed = self.artifact_json(artifact, &this_machine);
+                // Its address opens pages on this machine alone, with their token in it.
+                if caller.app.is_some()
+                    && let Value::Object(listed) = &mut listed
+                {
+                    listed.remove("url");
+                }
+                listed
+            })
             .collect();
         if caller.relayed || scope == "thread" {
             return Ok(Step::Done(json!({ "artifacts": local })));
@@ -395,10 +414,17 @@ impl Server {
                 answer["path"] = json!(path);
                 return Ok(Step::Done(answer));
             }
+            let for_app = caller.app.is_some();
             // The calling machine keeps it where its agent can read it.
             return Ok(Step::Background(
                 async move {
                     let bytes = read_file(&path).await?;
+                    if for_app && bytes.len() > MAX_APP_FILE_BYTES {
+                        return Err(invalid(format!(
+                            "{name} is {} bytes, over the {MAX_APP_FILE_BYTES} an app can get.",
+                            bytes.len()
+                        )));
+                    }
                     let mut answer = answer;
                     answer["base64"] =
                         json!(base64::engine::general_purpose::STANDARD.encode(bytes));

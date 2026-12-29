@@ -12,13 +12,17 @@ use super::relay::fake::{ACCOUNT_ID, FakeRelay};
 use super::relay::{enable, linked, relay_server};
 use super::*;
 
-type Socket = WebSocketStream<TokioAdapter<tokio::net::TcpStream>>;
+pub(super) type Socket = WebSocketStream<TokioAdapter<tokio::net::TcpStream>>;
 
 const ORIGIN: &str = "https://agent.1lc.uz";
 
 /// A WebSocket at `/connect` as `cloudflared` hands one over (with Cloudflare's mark), or
 /// as anything else on this machine does.
-async fn socket(port: u16, through_relay: bool, tailscale_login: Option<&str>) -> Socket {
+pub(super) async fn socket(
+    port: u16,
+    through_relay: bool,
+    tailscale_login: Option<&str>,
+) -> Socket {
     let mut request = format!("ws://127.0.0.1:{port}/connect")
         .into_client_request()
         .expect("a request");
@@ -40,12 +44,12 @@ async fn socket(port: u16, through_relay: bool, tailscale_login: Option<&str>) -
 }
 
 /// Says `hello` and returns the answer.
-async fn hello(socket: &mut Socket, hello: &NetworkHello) -> NetworkWelcome {
+pub(super) async fn hello(socket: &mut Socket, hello: &NetworkHello) -> NetworkWelcome {
     send_json(socket, hello).await;
     receive_json(socket).await
 }
 
-fn refusal(welcome: NetworkWelcome) -> String {
+pub(super) fn refusal(welcome: NetworkWelcome) -> String {
     match welcome {
         NetworkWelcome::Refused(reason) => reason,
         welcome => panic!("let in: {welcome:?}"),
@@ -105,7 +109,7 @@ fn renew(credential: String) -> Request {
 
 /// Links the server's relay to the fake's account, and returns the fake, the listener's
 /// port and this machine's id.
-async fn linked_relay(client: &mut TestClient) -> (FakeRelay, u16, String) {
+pub(super) async fn linked_relay(client: &mut TestClient) -> (FakeRelay, u16, String) {
     let relay = FakeRelay::start().await;
     linked(client, enable(&relay, "alex", false)).await;
     let port = status(client).await.port.expect("it listens");

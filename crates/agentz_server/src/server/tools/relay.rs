@@ -772,6 +772,7 @@ impl Server {
             relayed: false,
             named_project: false,
             from_cli: false,
+            app: None,
         };
         Some(
             self.relay_target(caller, &runs_on.machine, true)
@@ -1017,6 +1018,9 @@ impl Server {
 
     /// The other machines, for `orchestrator_capabilities`.
     pub(super) fn add_machines(&self, caller: Caller, capabilities: &mut Value) {
+        if caller.app.is_some() {
+            return;
+        }
         let Some((_, peers)) = self.relays.latest() else {
             return;
         };

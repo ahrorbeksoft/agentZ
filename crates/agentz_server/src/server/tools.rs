@@ -24,6 +24,7 @@ mod artifact_tools;
 mod background_wait;
 mod catalog;
 mod commands;
+mod connected_apps;
 mod definitions;
 mod delegation;
 mod follow_ups;
@@ -41,8 +42,11 @@ mod threads;
 mod usage;
 mod workspaces;
 
-pub(super) use activity::Activities;
+pub(super) use activity::{Activities, Change};
 pub(super) use app_calls::AppCalls;
+use connected_apps::AppCaller;
+pub(crate) use connected_apps::AppLevel;
+pub(super) use connected_apps::{REQUEST_ID, cap_wait, level_needed, requires_request_id};
 use definitions::definitions;
 use delegation::{Delegated, Delegation};
 pub(super) use fusion::fusion_sidekick_pick;
@@ -161,7 +165,7 @@ impl ToolResults {
 }
 
 /// The project a call may manage, and the thread making it unless it came from the CLI run
-/// outside a thread or from another machine.
+/// outside a thread, from another machine or from a connected app.
 #[derive(Clone, Copy, Debug)]
 struct Caller {
     /// `None` for a call relayed from another machine whose project isn't here, which reaches
@@ -175,11 +179,19 @@ struct Caller {
     /// A thread's call through the CLI (`AGENTZ_THREAD_ID`), not its agent's MCP server: a
     /// script's, which agentZ may not see as a tool call of a turn.
     from_cli: bool,
+    /// A connected app's call, which has no thread, reaches every project here and never
+    /// another machine: it counts as `relayed` too.
+    app: Option<AppCaller>,
 }
 
 impl Caller {
     fn project(self) -> Result<ProjectId, Failure> {
         self.project_id.ok_or_else(|| {
+            if self.app.is_some() {
+                return invalid(
+                    "project is required: an id, name or path from agentz_project_list.",
+                );
+            }
             failure(
                 "capability_denied",
                 "The calling thread's project isn't on this machine. Add its repository here as \
@@ -189,10 +201,16 @@ impl Caller {
     }
 
     fn creator(self) -> ThreadCreator {
-        match self.thread_id {
-            Some(thread_id) => ThreadCreator::Thread(thread_id),
-            None => ThreadCreator::Command,
+        match (self.thread_id, self.app) {
+            (Some(thread_id), _) => ThreadCreator::Thread(thread_id),
+            (None, Some(app)) => ThreadCreator::App(app.id),
+            (None, None) => ThreadCreator::Command,
         }
+    }
+
+    /// An app that may only read, which isn't given what tool calls printed.
+    fn only_reads(self) -> bool {
+        self.app.is_some_and(|app| app.level < AppLevel::Full)
     }
 
     /// A chat, or a chat's call relayed from another machine ([`ToolCaller::RelayedChat`]).
@@ -251,7 +269,7 @@ pub(in crate::server) struct Failure {
     schema: Option<Value>,
 }
 
-fn failure(code: &'static str, message: impl Into<String>) -> Failure {
+pub(super) fn failure(code: &'static str, message: impl Into<String>) -> Failure {
     Failure {
         code,
         message: message.into(),
@@ -259,7 +277,7 @@ fn failure(code: &'static str, message: impl Into<String>) -> Failure {
     }
 }
 
-fn invalid(message: impl Into<String>) -> Failure {
+pub(super) fn invalid(message: impl Into<String>) -> Failure {
     failure("invalid_request", message)
 }
 
@@ -292,7 +310,24 @@ enum Step {
 type Outcome = Result<Step, Failure>;
 type Continuation = Box<dyn FnOnce(&mut Server) -> Outcome + Send>;
 
+/// Who started a thread or sent a message, as tools' answers name them.
+fn created_by(creator: Option<ThreadCreator>) -> &'static str {
+    match creator {
+        None => "user",
+        Some(ThreadCreator::App(_)) => "app",
+        Some(ThreadCreator::Thread(_) | ThreadCreator::Command | ThreadCreator::Server) => "agent",
+    }
+}
+
 impl Server {
+    /// The connected app that started a thread or sent a message, by name.
+    fn creating_app(&self, creator: Option<ThreadCreator>) -> Option<&str> {
+        match creator {
+            Some(ThreadCreator::App(app)) => self.projects.connected_app(app),
+            _ => None,
+        }
+    }
+
     /// Runs a tool and answers, now or once the thread it waits for is ready.
     pub(super) fn call_tool(
         &mut self,
@@ -311,6 +346,18 @@ impl Server {
                 return self.send_tool_result(client, id, tool_result(Err(failure)));
             }
         };
+        self.call_tool_as(client, id, caller, authenticated, name, arguments);
+    }
+
+    fn call_tool_as(
+        &mut self,
+        client: ClientId,
+        id: u64,
+        caller: Caller,
+        authenticated: bool,
+        name: String,
+        arguments: Value,
+    ) {
         if catalog::is_catalog_tool(&name) {
             return self.call_catalog(client, id, caller, authenticated, &name, &arguments);
         }
@@ -496,6 +543,7 @@ impl Server {
                     relayed: true,
                     named_project: false,
                     from_cli: false,
+                    app: None,
                 });
             }
             ToolCaller::Relayed(None) => {
@@ -505,6 +553,7 @@ impl Server {
                     relayed: true,
                     named_project: false,
                     from_cli: false,
+                    app: None,
                 });
             }
             ToolCaller::Directory(path) | ToolCaller::Relayed(Some(path)) => {
@@ -537,6 +586,7 @@ impl Server {
                     relayed: matches!(caller, ToolCaller::Relayed(_)),
                     named_project: false,
                     from_cli: false,
+                    app: None,
                 });
             }
         };
@@ -552,6 +602,7 @@ impl Server {
             relayed: false,
             named_project: false,
             from_cli: matches!(caller, ToolCaller::Thread(_)),
+            app: None,
         })
     }
 
@@ -746,17 +797,18 @@ impl Server {
     /// unless the call named the project or came from another machine for one. A chat reads
     /// any project's, and manages its own tasks.
     fn target(&self, caller: Caller, thread_id: Option<ThreadId>) -> Result<ThreadId, Failure> {
-        self.thread_in_reach(caller, thread_id, !caller.named_project && !caller.relayed)
+        let any_project = !caller.named_project && (!caller.relayed || caller.app.is_some());
+        self.thread_in_reach(caller, thread_id, any_project)
     }
 
     /// A thread of the caller's own project, for the tools that reach no further: a thread's
-    /// terminals.
+    /// terminals. An app has no project, and reaches those of every one.
     fn project_target(
         &self,
         caller: Caller,
         thread_id: Option<ThreadId>,
     ) -> Result<ThreadId, Failure> {
-        self.thread_in_reach(caller, thread_id, false)
+        self.thread_in_reach(caller, thread_id, caller.app.is_some())
     }
 
     fn thread_in_reach(
@@ -780,12 +832,15 @@ impl Server {
                 )),
             };
         }
-        let project_id = caller.project()?;
+        let project_id = match caller.app {
+            Some(_) => caller.project_id,
+            None => Some(caller.project()?),
+        };
         let thread_id = thread_id.ok_or_else(|| invalid("threadId is required."))?;
         // Threads out of reach are reported as missing, so they can't be probed for. Chats and
         // threads in no project stay out of reach, but for the terminals (`tools/terminals.rs`).
         match self.projects.thread(thread_id) {
-            Some(thread) if thread.project_id == project_id => Ok(thread_id),
+            Some(thread) if Some(thread.project_id) == project_id => Ok(thread_id),
             Some(thread) if any_project && self.projects.project(thread.project_id).is_some() => {
                 Ok(thread_id)
             }
@@ -874,7 +929,8 @@ impl Server {
             "model": thread.model,
             "pinned": thread.is_pinned(),
             "archived": thread.archived_at.is_some(),
-            "createdBy": if thread.created_by.is_some() { "agent" } else { "user" },
+            "createdBy": created_by(thread.created_by),
+            "createdByApp": self.creating_app(thread.created_by),
             "createdByThreadId": match thread.created_by {
                 Some(ThreadCreator::Thread(thread_id)) => Some(thread_id.0),
                 _ => None,
@@ -955,7 +1011,7 @@ impl Arguments<'_> {
     }
 }
 
-fn tool_result(result: Result<Value, Failure>) -> ToolResult {
+pub(super) fn tool_result(result: Result<Value, Failure>) -> ToolResult {
     match result {
         Ok(value) => ToolResult {
             value,

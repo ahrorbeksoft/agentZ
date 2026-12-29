@@ -307,6 +307,7 @@ impl Network {
             &identity.machine_id,
             &identity.name,
             port,
+            self.apps_version(),
         )
         .await
         .map_err(|error| match error {
@@ -361,6 +362,7 @@ impl Network {
             &identity.machine_id,
             &identity.name,
             port,
+            self.apps_version(),
         )
         .await?;
         let (upgraded, tunnel_token) = linked_with(
@@ -533,6 +535,7 @@ impl Network {
                         &identity.machine_id,
                         &identity.name,
                         port,
+                        self.apps_version(),
                     )
                     .await
                     .map(|ensured| self.note_ensured(supervisor, stored.clone(), ensured))
@@ -604,7 +607,13 @@ impl Network {
             let exit_status = loop {
                 tokio::select! {
                     status = child.wait() => break Some(status),
-                    _ = heartbeat.tick() => {
+                    _ = async {
+                        tokio::select! {
+                            _ = heartbeat.tick() => {}
+                            // The Worker sends no more calls here, or some again, at once.
+                            () = self.inner.apps_switched.notified() => {}
+                        }
+                    } => {
                         let current_port = self.port().unwrap_or(port);
                         match send_heartbeat(
                             &stored.base_url,
@@ -612,6 +621,7 @@ impl Network {
                             &identity.machine_id,
                             &identity.name,
                             current_port,
+                            self.apps_version(),
                         ).await {
                             Ok(beat) => self.note_access(supervisor, beat.account_id, beat.access_key),
                             Err(HeartbeatError::Reclaimed) => {

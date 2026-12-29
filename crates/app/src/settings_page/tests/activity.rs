@@ -15,7 +15,8 @@ fn activity(id: u64, at_secs: u64, summary: &str, place: Option<SettingsPlace>) 
     Activity {
         id,
         at: SystemTime::UNIX_EPOCH + Duration::from_secs(at_secs),
-        thread_id: ThreadId(4),
+        thread_id: Some(ThreadId(4)),
+        app: None,
         thread_title: "Set up the agents".into(),
         agent: "mock".into(),
         tool: "agentz_skill_create".into(),

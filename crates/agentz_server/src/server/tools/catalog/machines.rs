@@ -324,6 +324,8 @@ fn settings_with(arguments: &Map<String, Value>, current: &NetworkSettings) -> N
             .get("httpsExit")
             .and_then(Value::as_bool)
             .unwrap_or(current.https_exit),
+        // The user's alone to turn, in Settings › Sharing.
+        connected_apps: current.connected_apps,
     }
 }
 

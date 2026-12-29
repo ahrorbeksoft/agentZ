@@ -56,6 +56,10 @@ pub struct NetworkSettings {
     /// ([`crate::https_exit`]). Off by default.
     #[serde(default)]
     pub https_exit: bool,
+    /// Connected apps: the apps the user let in through their agentZ account may use this
+    /// machine over Cloud Relay. On by default, as each took the account's password.
+    #[serde(default = "default_true")]
+    pub connected_apps: bool,
 }
 
 impl Default for NetworkSettings {
@@ -66,6 +70,7 @@ impl Default for NetworkSettings {
             browsers: false,
             trust_tailscale: true,
             https_exit: false,
+            connected_apps: true,
         }
     }
 }
@@ -84,6 +89,7 @@ impl NetworkSettings {
             browsers: true,
             trust_tailscale: true,
             https_exit: false,
+            connected_apps: true,
         }
     }
 

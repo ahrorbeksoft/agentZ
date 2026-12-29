@@ -59,6 +59,7 @@ async fn listen(server: &TestServer, client: &mut TestClient) {
         browsers: false,
         trust_tailscale: true,
         https_exit: false,
+        connected_apps: true,
     };
     match client
         .ok(Request::Network(NetworkRequest::Set(settings)))

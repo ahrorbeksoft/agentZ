@@ -5,6 +5,7 @@
 //! changes through [`ProjectStore::revision`].
 
 pub mod clock;
+mod connected_apps;
 pub mod millis;
 mod monogram;
 pub mod order_key;
@@ -15,6 +16,7 @@ mod task;
 mod thread;
 mod turn_failure;
 
+pub use connected_apps::{ConnectedApp, ConnectedAppId};
 pub use monogram::{MONOGRAM_COLORS, monogram, monogram_color, monogram_text};
 pub use saving::{OrderedWrite, OrderedWrites, Saver, read_state, sync_folder_of, write_durably};
 pub use snapshot::{
@@ -234,8 +236,8 @@ pub enum ProjectIcon {
     },
 }
 
-/// An agent that started a thread or sent it a message, as opposed to the user (t3code's
-/// `createdBy: agent`).
+/// An agent or app that started a thread or sent it a message, as opposed to the user
+/// (t3code's `createdBy: agent`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ThreadCreator {
     /// Another thread's agent, through MCP or the CLI.
@@ -244,6 +246,9 @@ pub enum ThreadCreator {
     Command,
     /// The server itself: continuing a turn its restart cut short.
     Server,
+    /// An app the user connected to their account, named by
+    /// [`ProjectStore::connected_app`].
+    App(ConnectedAppId),
 }
 
 /// How threads (and, in "All projects", the projects themselves) are ordered.
@@ -301,6 +306,8 @@ struct PersistedState {
     workspaces_expanded: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     workspace_shells: BTreeMap<u64, ThreadId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    connected_apps: Vec<ConnectedApp>,
 }
 
 pub struct ProjectStore {
@@ -316,6 +323,8 @@ pub struct ProjectStore {
     /// The terminal thread each of Workspace mode's shells became, by its pane, until the file
     /// they came from is gone: a server that ended before it was makes no second one.
     workspace_shells: BTreeMap<u64, ThreadId>,
+    /// The connected apps that started threads or wrote in them.
+    connected_apps: Vec<ConnectedApp>,
     /// Where a chat works until its first message makes its own folder: the folder those are
     /// made in. Set by the server, which knows its data directory. Not persisted.
     chats_folder: Option<PathBuf>,

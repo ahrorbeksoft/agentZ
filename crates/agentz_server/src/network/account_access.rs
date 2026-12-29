@@ -22,6 +22,7 @@ use anyhow::{Context as _, Result, anyhow, bail};
 use base64::Engine as _;
 use futures::channel::oneshot;
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::watch;
 
@@ -66,6 +67,30 @@ pub(crate) struct AccessClaims {
     pub(crate) exp: u64,
 }
 
+/// What every credential the Worker signs says, whatever it's for. Each kind names its type,
+/// so one never passes for another.
+pub(super) trait SignedClaims: DeserializeOwned {
+    const TYPE: &'static str;
+
+    /// Its type and version.
+    fn header(&self) -> (&str, u32);
+
+    /// The machine and the account it's for, and when it expires.
+    fn holder(&self) -> (&str, &str, u64);
+}
+
+impl SignedClaims for AccessClaims {
+    const TYPE: &'static str = ACCESS_TYPE;
+
+    fn header(&self) -> (&str, u32) {
+        (&self.typ, self.v)
+    }
+
+    fn holder(&self) -> (&str, &str, u64) {
+        (&self.mach, &self.acct, self.exp)
+    }
+}
+
 /// Why a credential wasn't taken.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum AccessRefusal {
@@ -103,6 +128,17 @@ pub(crate) fn verify(
     account_id: &str,
     now: u64,
 ) -> Result<AccessClaims, AccessRefusal> {
+    signed(credential, key, machine_id, account_id, now)
+}
+
+/// The claims of a credential of kind `C`, checked as [`verify`] says.
+pub(super) fn signed<C: SignedClaims>(
+    credential: &str,
+    key: &AccessKey,
+    machine_id: &str,
+    account_id: &str,
+    now: u64,
+) -> Result<C, AccessRefusal> {
     let (payload, signature) = credential
         .trim()
         .split_once('.')
@@ -114,21 +150,22 @@ pub(crate) fn verify(
     ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, &key.0)
         .verify(payload.as_bytes(), &signature)
         .map_err(|_| AccessRefusal::Forged)?;
-    let claims: AccessClaims = engine
+    let claims: C = engine
         .decode(payload)
         .ok()
         .and_then(|json| serde_json::from_slice(&json).ok())
         .ok_or(AccessRefusal::Malformed)?;
-    if claims.typ != ACCESS_TYPE || claims.v != 1 {
+    if claims.header() != (C::TYPE, 1) {
         return Err(AccessRefusal::Malformed);
     }
-    if claims.mach != machine_id {
+    let (machine, account, expires) = claims.holder();
+    if machine != machine_id {
         return Err(AccessRefusal::OtherMachine);
     }
-    if claims.acct != account_id {
+    if account != account_id {
         return Err(AccessRefusal::OtherAccount);
     }
-    if claims.exp.saturating_add(CLOCK_LEEWAY_SECS) <= now {
+    if expires.saturating_add(CLOCK_LEEWAY_SECS) <= now {
         return Err(AccessRefusal::Expired);
     }
     Ok(claims)
@@ -272,7 +309,7 @@ async fn expired(mut expiry: watch::Receiver<u64>) {
 }
 
 /// Seconds since the Unix epoch.
-fn now_secs() -> u64 {
+pub(super) fn now_secs() -> u64 {
     super::now() / 1000
 }
 
@@ -304,7 +341,7 @@ impl TestSigner {
         expires_in: i64,
     ) -> String {
         let now = now_secs();
-        let claims = serde_json::json!({
+        self.sign_claims(&serde_json::json!({
             "typ": ACCESS_TYPE,
             "v": 1,
             "acct": account,
@@ -312,7 +349,10 @@ impl TestSigner {
             "mach": machine,
             "iat": now,
             "exp": now.saturating_add_signed(expires_in),
-        });
+        }))
+    }
+
+    pub(super) fn sign_claims(&self, claims: &serde_json::Value) -> String {
         let engine = base64::engine::general_purpose::URL_SAFE_NO_PAD;
         let payload = engine.encode(claims.to_string());
         let signature = engine.encode(self.0.sign(payload.as_bytes()).as_ref());

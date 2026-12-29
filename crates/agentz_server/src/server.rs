@@ -18,6 +18,7 @@ mod build_output;
 mod chats;
 mod checkpoint_requests;
 mod client_updates;
+mod connected_apps;
 mod copy_reads;
 mod custom_agents;
 mod dead_connections;
@@ -117,7 +118,9 @@ use crate::skills;
 use crate::{AgentControl, CustomAgent};
 use agent_upkeep::OPEN_GRACE;
 use client_updates::send_to;
+pub(crate) use connected_apps::{AppCall, MAX_APP_WAIT};
 use terminal_requests::Terminals;
+pub(crate) use tools::AppLevel;
 use tools::{PendingToolCall, ToolResults};
 
 /// The views cut a title to the room they have; this only bounds a long pasted line, so the
@@ -339,6 +342,8 @@ pub(crate) struct Server {
     /// The messages the user queued for each thread.
     queues: queue_requests::Queues,
     tool_results: ToolResults,
+    /// What it keeps of connected apps' calls.
+    connected_apps: connected_apps::AppCalls,
     /// The setup cards catalog tools raised for the user to answer.
     setup: tools::SetupState,
     /// Catalog calls the app answers for this server (`tools/app_calls.rs`).

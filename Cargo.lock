@@ -6607,6 +6607,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "util",
+ "uuid",
  "web-time",
 ]
 

@@ -381,6 +381,19 @@ fn option_offers(option: &acp::SessionConfigOption, value: &str) -> bool {
     }
 }
 
+/// A start that changes a thread's mode or setting for it alone. The app's requests also make
+/// the user's choice their next threads' own, which a tool's isn't: an agent or app could
+/// otherwise have every new thread start in a mode that never asks.
+fn choose(
+    change: impl FnOnce(&mut Server) -> anyhow::Result<Value> + Send + 'static,
+) -> super::super::setup::Start {
+    Box::new(move |server, finish| {
+        let result =
+            change(server).map_err(|error| failure("orchestration_error", format!("{error:#}")));
+        finish(server, result);
+    })
+}
+
 fn thread_config(
     server: &Server,
     arguments: &Map<String, Value>,
@@ -412,14 +425,15 @@ fn thread_config(
         format!("Set the thread \"{title}\"'s {config_id}"),
         Vec::new(),
         format!("agentz_thread_config:{thread_id:?}:{config_id}"),
-        request(
-            Request::SetConfigOption {
-                connection: ConnectionId::Thread(thread_id),
-                config_id: acp::SessionConfigId::new(config_id.clone()),
-                value: acp::SessionConfigOptionValue::value_id(value_text),
-            },
-            json!({"set": config_id}),
-        ),
+        choose(move |server| {
+            server.choose_config_option(
+                ConnectionId::Thread(thread_id),
+                acp::SessionConfigId::new(config_id.clone()),
+                acp::SessionConfigOptionValue::value_id(value_text),
+                true,
+            )?;
+            Ok(json!({"set": config_id}))
+        }),
     ))
 }
 
@@ -448,13 +462,12 @@ fn thread_mode(server: &Server, arguments: &Map<String, Value>) -> Result<Catalo
         format!("Set the thread \"{title}\"'s mode to {mode}"),
         vec!["What the agent may do changes for its next message.".to_string()],
         format!("agentz_thread_mode:{thread_id:?}"),
-        request(
-            Request::SetMode {
-                connection: ConnectionId::Thread(thread_id),
-                mode_id,
-            },
-            json!({"mode": mode}),
-        ),
+        choose(move |server| {
+            server.update_thread(ConnectionId::Thread(thread_id), |thread| {
+                thread.choosing_for_this_thread(|thread| thread.set_mode(mode_id))
+            })?;
+            Ok(json!({"mode": mode}))
+        }),
     ))
 }
 

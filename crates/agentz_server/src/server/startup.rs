@@ -204,6 +204,7 @@ impl Server {
             reading_prompts: Vec::new(),
             queues,
             tool_results: ToolResults::default(),
+            connected_apps: Default::default(),
             setup: tools::SetupState::default(),
             app_calls: tools::AppCalls::default(),
             activities,

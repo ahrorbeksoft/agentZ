@@ -24,6 +24,7 @@ async fn turn_on_exit(server: &TestServer, client: &mut TestClient) {
         browsers: false,
         trust_tailscale: true,
         https_exit: true,
+        connected_apps: true,
     };
     let status = network_status(client, NetworkRequest::Set(settings)).await;
     assert!(!status.exit.listening.is_empty(), "{status:?}");

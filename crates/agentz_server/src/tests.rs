@@ -55,6 +55,8 @@ mod browser_files;
 mod catalog;
 mod compacted_switch;
 #[cfg(unix)]
+mod connected_apps;
+#[cfg(unix)]
 mod dead_connections;
 mod diffs;
 #[cfg(unix)]

@@ -23,7 +23,7 @@ use crate::orchestration_instructions::NATIVE_SUBAGENTS_VARIABLE;
 use crate::transcripts;
 
 use super::instructions::give_thread_instructions;
-use super::{Input, Server};
+use super::{Input, Server, tools};
 
 impl Server {
     /// A thread's attachments, writing through the server's writer when they're kept.
@@ -48,6 +48,45 @@ impl Server {
                 attachments.remove_all().log_err();
             }
         });
+    }
+
+    /// Changes one of an agent's settings. It becomes the account's choice for new threads too,
+    /// but `only_there`, for a tool's change, it doesn't.
+    pub(super) fn choose_config_option(
+        &mut self,
+        connection: ConnectionId,
+        config_id: acp::SessionConfigId,
+        value: acp::SessionConfigOptionValue,
+        only_there: bool,
+    ) -> Result<()> {
+        let agent_id = match connection {
+            ConnectionId::Thread(thread_id) => self
+                .projects
+                .thread(thread_id)
+                .and_then(|thread| thread.agent_id.clone())
+                .map(AgentId::new),
+            ConnectionId::LoginSession(login_session_id) => self
+                .login_sessions
+                .get(&login_session_id)
+                .map(|session| session.agent_id.clone()),
+        };
+        let grammar = agent_id
+            .and_then(|agent_id| self.account_description(&agent_id))
+            .map(|description| description.model_grammar)
+            .unwrap_or_default();
+        self.update_thread(connection, |thread| {
+            // A pick between two pairings of one lead keeps the session's effort.
+            let keeps_effort =
+                tools::fusion_sidekick_pick(grammar, thread.config_options(), &config_id, &value);
+            let choose = |thread: &mut AgentThread| match keeps_effort {
+                true => thread.set_fusion_sidekick(config_id, value),
+                false => thread.set_config_option(config_id, value),
+            };
+            match only_there {
+                true => thread.choosing_for_this_thread(choose),
+                false => choose(thread),
+            }
+        })
     }
 
     pub(super) fn existing_thread(&self, thread_id: ThreadId) -> Result<()> {

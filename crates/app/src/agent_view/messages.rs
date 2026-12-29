@@ -68,6 +68,11 @@ impl AgentView {
                 .filter(|title| !title.is_empty())
                 .unwrap_or_else(|| "Agent".into()),
             ThreadCreator::Command => "agentZ CLI".into(),
+            ThreadCreator::App(app) => self
+                .store
+                .read(cx)
+                .connected_app(app)
+                .map_or_else(|| "Connected app".into(), |name| name.to_string().into()),
             // Its continuation of a turn the restart cut short.
             ThreadCreator::Server => "Server restarted".into(),
         })

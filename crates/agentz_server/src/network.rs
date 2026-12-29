@@ -24,6 +24,7 @@
 mod account_access;
 pub(crate) mod addresses;
 mod announce;
+mod app_calls;
 mod browser_servers;
 mod exit;
 mod exit_machines;
@@ -142,6 +143,8 @@ struct Inner {
     /// Linking to the relay and unlinking, one at a time: each link replaces the machine's
     /// relay credential.
     relay_linking: tokio::sync::Mutex<()>,
+    /// Told when Connected apps is turned on or off, which the next heartbeat says.
+    apps_switched: tokio::sync::Notify,
 }
 
 struct State {
@@ -242,6 +245,7 @@ impl Network {
                 relay: Mutex::new(relay_runtime),
                 access: Mutex::new(account_access::AccessConnections::default()),
                 relay_linking: tokio::sync::Mutex::new(()),
+                apps_switched: tokio::sync::Notify::new(),
             }),
         }
     }
@@ -297,6 +301,9 @@ impl Network {
             settings.trust_tailscale = true;
         }
         let mut state = self.inner.state.lock();
+        if state.settings.switches.connected_apps != settings.connected_apps {
+            self.inner.apps_switched.notify_one();
+        }
         state.settings.switches = settings;
         state.changed = true;
         save_settings(&self.inner.folder, &state.settings)

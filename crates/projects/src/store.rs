@@ -64,6 +64,7 @@ impl ProjectStore {
             archived_expanded: state.archived_expanded,
             workspaces_expanded: state.workspaces_expanded,
             workspace_shells: state.workspace_shells,
+            connected_apps: state.connected_apps,
             chats_folder: None,
             working_threads: HashSet::default(),
             blocked_threads: HashSet::default(),
@@ -448,6 +449,7 @@ impl ProjectStore {
                 .iter()
                 .flat_map(|(id, servers)| servers.iter().map(|server| (*id, server.clone())))
                 .collect(),
+            connected_apps: self.connected_apps.clone(),
         }
     }
 
@@ -463,6 +465,7 @@ impl ProjectStore {
                 archived_expanded: snapshot.archived_expanded,
                 workspaces_expanded: snapshot.workspaces_expanded,
                 workspace_shells: BTreeMap::new(),
+                connected_apps: Vec::new(),
             },
             None,
         );
@@ -489,6 +492,7 @@ impl ProjectStore {
             .into_iter()
             .map(|(id, number, command)| ((id, number), command))
             .collect();
+        self.connected_apps = snapshot.connected_apps;
         self.local_servers = BTreeMap::new();
         for (id, server) in snapshot.local_servers {
             self.local_servers.entry(id).or_default().push(server);
@@ -520,7 +524,7 @@ impl ProjectStore {
     }
 
     /// What's saved changed: clients hear of it, and the state file is written.
-    fn changed(&mut self) {
+    pub(crate) fn changed(&mut self) {
         self.revision += 1;
         self.saved_revision += 1;
         self.threads_changed();
@@ -536,6 +540,7 @@ impl ProjectStore {
             archived_expanded: self.archived_expanded,
             workspaces_expanded: self.workspaces_expanded,
             workspace_shells: self.workspace_shells.clone(),
+            connected_apps: self.connected_apps.clone(),
         });
     }
 }

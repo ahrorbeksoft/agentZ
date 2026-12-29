@@ -266,16 +266,20 @@ pub struct ToolOrigin {
     pub agent: String,
 }
 
-/// One change an agent made, for the Activity log.
+/// One change an agent or a connected app made, for the Activity log.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Activity {
     pub id: u64,
     pub at: SystemTime,
     /// The thread that made it (the asking thread, even for a change made on another
-    /// machine).
-    pub thread_id: ThreadId,
+    /// machine). For a connected app's, the thread it did it to, if it was one.
+    #[serde(default)]
+    pub thread_id: Option<ThreadId>,
     pub thread_title: String,
     pub agent: String,
+    /// The connected app that did it, by the name it gave itself, in place of an agent.
+    #[serde(default)]
+    pub app: Option<String>,
     /// The catalog tool that ran.
     pub tool: String,
     /// What it did, one line ("Deleted the skill \"review\"").
