@@ -384,6 +384,8 @@ impl Server {
             message_id,
         });
         queue.queued_at.insert(id, SystemTime::now());
+        // The user goes on, so what the first one couldn't be sent for may be over.
+        queue.refused_at = None;
         self.queue_changed(thread_id);
         // It goes behind those already there, once the agent is back.
         self.start_failed_agent(thread_id)

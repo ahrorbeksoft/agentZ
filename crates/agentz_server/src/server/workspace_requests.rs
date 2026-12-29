@@ -721,12 +721,7 @@ impl Server {
                 .set_unsent_text(subchat, Some(draft), Vec::new());
         }
         if let Some(prompt) = prompt {
-            self.prompt(
-                ConnectionId::Thread(subchat),
-                vec![PromptPart::Text(prompt)],
-                None,
-                None,
-            )?;
+            self.send_user_message(subchat, vec![PromptPart::Text(prompt)], None)?;
         }
         Ok(subchat)
     }

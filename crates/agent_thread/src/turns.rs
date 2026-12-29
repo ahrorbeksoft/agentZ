@@ -99,7 +99,7 @@ impl AgentThread {
             // The conversation the server is still reading may have earlier ones.
             if self.transcript_pending {
                 self.first_prompt = Some(title);
-            } else {
+            } else if !self.awaits_history() {
                 self.emit(AgentThreadEvent::FirstPrompt(title));
             }
         }

@@ -177,7 +177,7 @@ async fn a_transcript_load_keeps_what_was_added_while_reading() {
     let Some(command) = mock_agent(&[]) else {
         return;
     };
-    let mut thread = start(command, None);
+    let mut thread = start(command.clone(), None);
     thread.update(|thread| {
         thread.expect_transcript();
         thread.send("new".into());
@@ -185,6 +185,23 @@ async fn a_transcript_load_keeps_what_was_added_while_reading() {
     assert!(!titled(&thread));
     thread.update(|thread| thread.transcript_loaded(None));
     assert!(titled(&thread));
+
+    // Not where the agent has the conversation still, as an imported thread's, to replay.
+    for sent_while_reading in [true, false] {
+        let mut thread = start(command.clone(), Some(acp::SessionId::new("imported")));
+        thread.update(|thread| {
+            thread.expect_transcript();
+            if sent_while_reading {
+                thread.send("new".into());
+            }
+            thread.transcript_loaded(None);
+            if !sent_while_reading {
+                thread.send("new".into());
+            }
+        });
+        assert_eq!(user_messages(&thread.thread), ["new"]);
+        assert!(!titled(&thread));
+    }
 }
 
 /// What ran as the conversation was kept ended with its agent: a command, and a compaction. A

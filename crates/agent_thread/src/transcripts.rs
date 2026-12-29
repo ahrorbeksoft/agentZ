@@ -229,6 +229,12 @@ impl AgentThread {
         self.transcript_pending
     }
 
+    /// Whether the conversation is only in the agent's history still, which it replays as the
+    /// session opens: an imported thread's, or one whose transcript is lost.
+    pub(crate) fn awaits_history(&self) -> bool {
+        !self.has_conversation && self.previous_session.is_some()
+    }
+
     /// Puts in what the server read, and opens the session if the agent connected meanwhile.
     /// `None` is a thread with nothing kept (or a read that failed, logged by the server).
     pub fn transcript_loaded(&mut self, transcript: Option<Transcript>) {
@@ -236,12 +242,13 @@ impl AgentThread {
             return;
         }
         self.transcript_pending = false;
-        let has_earlier_message = transcript.as_ref().is_some_and(|transcript| {
-            transcript
+        let has_earlier_message = match &transcript {
+            Some(transcript) => transcript
                 .entries
                 .iter()
-                .any(|entry| matches!(entry, Entry::UserMessage(_)))
-        });
+                .any(|entry| matches!(entry, Entry::UserMessage(_))),
+            None => self.awaits_history(),
+        };
         if let Some(title) = self.first_prompt.take()
             && !has_earlier_message
         {

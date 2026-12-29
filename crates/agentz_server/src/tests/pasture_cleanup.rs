@@ -418,8 +418,8 @@ async fn a_pasture_on_a_drive_that_isnt_connected_is_kept() {
 
 /// Clean build output deletes `target`, `.build`, `DerivedData` and `.turbo` at a pasture's
 /// top, nothing else and not what a link points at, and skips a pasture whose thread works,
-/// refusing to clean that one by name, or where a command runs in a terminal. The idle rule cleans a pasture whose threads have been
-/// idle that long, and leaves a recent one.
+/// refusing to clean that one by name, or where a command runs in a terminal. The idle rule
+/// cleans a pasture whose threads have been idle that long, and leaves a recent one.
 #[tokio::test(flavor = "multi_thread")]
 async fn build_output_is_cleaned() {
     let Some(server) = TestServer::start() else {

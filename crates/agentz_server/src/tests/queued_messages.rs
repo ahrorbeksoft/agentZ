@@ -748,54 +748,65 @@ async fn a_queued_message_that_cant_be_sent_stays_queued() {
     let mentioned = client.create_thread_in(project_id).await;
     let connection = ConnectionId::Thread(thread_id);
     client.wait_until_ready(thread_id).await;
-    client.start_waiting_turn(thread_id).await;
-    client
-        .ok(Request::QueueMessage {
-            connection,
-            prompt: vec![
-                PromptPart::Text("as in ".into()),
-                PromptPart::Thread(mentioned),
-            ],
-            message_id: None,
-        })
-        .await;
-    client
-        .wait_until(|client| client.queued_texts(thread_id).len() == 1)
-        .await;
-    client.ok(Request::DeleteThread(mentioned)).await;
+    // Sent Now, or as another message joins it.
+    for sends_now in [true, false] {
+        let before = client.user_messages(thread_id);
+        client.start_waiting_turn(thread_id).await;
+        let mut prompt = vec![PromptPart::Text("as in ".into())];
+        if sends_now {
+            prompt.push(PromptPart::Thread(mentioned));
+        }
+        client
+            .ok(Request::QueueMessage {
+                connection,
+                prompt,
+                message_id: None,
+            })
+            .await;
+        client
+            .wait_until(|client| client.queued_texts(thread_id).len() == 1)
+            .await;
+        if sends_now {
+            client.ok(Request::DeleteThread(mentioned)).await;
+        }
 
-    // The folder it works in is gone as the turn ends.
-    let gone = folder.clone();
-    server
-        .handle
-        .on_server(move |server| {
-            server.work_in(thread_id, gone.clone());
-            std::fs::remove_dir(&gone).expect("removed");
-        })
-        .await;
-    client.answer_permission(thread_id).await;
-    client
-        .wait_until(|client| !client.thread(connection).is_working())
-        .await;
-    server
-        .handle
-        .on_server(move |server| assert!(server.has_refused_message(thread_id)))
-        .await;
-    assert_eq!(client.queued_texts(thread_id), ["as in "]);
-    assert_eq!(client.user_messages(thread_id), ["permission"]);
+        // The folder it works in is gone as the turn ends.
+        let gone = folder.clone();
+        server
+            .handle
+            .on_server(move |server| {
+                server.work_in(thread_id, gone.clone());
+                std::fs::remove_dir(&gone).expect("removed");
+            })
+            .await;
+        client.answer_permission(thread_id).await;
+        client
+            .wait_until(|client| !client.thread(connection).is_working())
+            .await;
+        server
+            .handle
+            .on_server(move |server| assert!(server.has_refused_message(thread_id)))
+            .await;
+        assert_eq!(client.queued_texts(thread_id), ["as in "]);
+        assert_eq!(client.user_messages(thread_id).len(), before.len() + 1);
 
-    std::fs::create_dir(&folder).expect("it's back");
-    let id = client.thread(connection).state.queued_messages[0].id;
-    client
-        .ok(Request::SendQueuedMessageNow { connection, id })
-        .await;
-    client
-        .wait_until(|client| {
-            client.user_messages(thread_id).len() == 2
-                && client.queued_texts(thread_id).is_empty()
-                && !client.thread(connection).is_working()
-        })
-        .await;
+        std::fs::create_dir(&folder).expect("it's back");
+        if sends_now {
+            let id = client.thread(connection).state.queued_messages[0].id;
+            client
+                .ok(Request::SendQueuedMessageNow { connection, id })
+                .await;
+        } else {
+            client.queue(thread_id, "and more").await;
+        }
+        client
+            .wait_until(|client| {
+                client.user_messages(thread_id).len() >= before.len() + 2
+                    && client.queued_texts(thread_id).is_empty()
+                    && !client.thread(connection).is_working()
+            })
+            .await;
+    }
     assert!(
         client.user_messages(thread_id)[1].starts_with("as in [@Deleted thread]("),
         "{:?}",

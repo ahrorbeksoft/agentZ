@@ -1,6 +1,7 @@
-//! The agent's own subagents (ACP's subagent sessions) as subthreads. Each is a thread with no agent of its own, which shows what the parent's
-//! agent sends in the subagent's session, and a card in the parent's conversation opens it. The
-//! agent hears of its subagents' ends itself, so they're never announced to it.
+//! The agent's own subagents (ACP's subagent sessions) as subthreads. Each is a thread with no
+//! agent of its own, which shows what the parent's agent sends in the subagent's session, and a
+//! card in the parent's conversation opens it. The agent hears of its subagents' ends itself, so
+//! they're never announced to it.
 
 use std::path::PathBuf;
 use std::time::SystemTime;

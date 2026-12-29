@@ -93,13 +93,12 @@ pub(crate) async fn copy_status(folder: &Path) -> Option<CopyStatus> {
 /// from git 2.35 on). An older one says nothing, as a newer one does when there are none.
 async fn status_tells_stashes(folder: &Path) -> bool {
     static TELLS: tokio::sync::OnceCell<bool> = tokio::sync::OnceCell::const_new();
-    *TELLS
-        .get_or_init(|| async {
-            crate::git::git(folder, &["version"], &[])
-                .await
-                .is_ok_and(|version| parse_version(&version) >= Some((2, 35)))
-        })
-        .await
+    // Asked again until git answers: it can't run in a project's folder that's gone.
+    let tells = TELLS.get_or_try_init(|| async {
+        let version = crate::git::git(folder, &["version"], &[]).await?;
+        anyhow::Ok(parse_version(&version) >= Some((2, 35)))
+    });
+    tells.await.is_ok_and(|tells| *tells)
 }
 
 /// The version in `git version 2.39.5 (Apple Git-154)`.

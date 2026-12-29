@@ -175,10 +175,7 @@ impl AgentThread {
         self.return_handoff();
         // What a loading session replayed comes again. Without one, or when the agent asked for
         // a login before it opened, there's nothing but messages that didn't go.
-        if !self.has_conversation
-            && self.previous_session.is_some()
-            && self.view.state.status != ConnectionStatus::AuthRequired
-        {
+        if self.awaits_history() && self.view.state.status != ConnectionStatus::AuthRequired {
             self.forget_replayed();
         }
         self.cancel_permission_requests();
