@@ -3,7 +3,7 @@
 //! and the row's key.
 
 use gpui::{Action, ClickEvent, FocusHandle};
-use ui::{ButtonLike, Divider, DividerColor, KeyBinding, prelude::*};
+use ui::{ButtonLike, Divider, KeyBinding, prelude::*};
 
 /// The headline and sections in a column down the middle, as Zed's Welcome page lays them out.
 pub fn render_welcome(
@@ -65,7 +65,7 @@ impl RenderOnce for Section {
                             .color(Color::Muted)
                             .size(LabelSize::XSmall),
                     )
-                    .child(Divider::horizontal().color(DividerColor::BorderVariant)),
+                    .child(Divider::horizontal()),
             )
             .children(self.buttons)
     }

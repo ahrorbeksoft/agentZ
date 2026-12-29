@@ -1,45 +1,47 @@
-//! A thread's login after a message, in a dialog over the thread ([`LoginDialog`]).
+//! A thread's login after a message, in the shell's modal layer over the thread
+//! ([`LoginDialog`]).
 
-use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::thread::ConnectionStatus;
 use gpui::{
     AnyElement, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable,
-    MouseButton, SharedString, Subscription, Window, div,
+    SharedString, Subscription, Window, div,
 };
 use ui::prelude::*;
 
-use super::{AgentLogin, DIALOG_KEY_CONTEXT, LoginLayout, LoginStep};
-use crate::controls::dialog_frame;
-use crate::dialog_layout::{
-    DIALOG_DIM, FooterRole, dialog_body, dialog_footer, dialog_title, dialog_width, footer_button,
-};
+use super::layouts::{PARTS_GAP, back_button, login_foot, login_head};
+use super::{AgentLogin, CARD_WIDTH, DIALOG_KEY_CONTEXT, LoginLayout, LoginStep};
+use crate::dialog_layout::{DialogFrame, FooterRole, dialog_body, dialog_surface, footer_button};
 use crate::quick_loading::loading_line;
-use crate::settings_page::{ADD_ACCOUNT_DIALOG_WIDTH, logged_in_title};
+use crate::settings_page::logged_in_title;
 use crate::status_marks::render_failed_icon;
 use crate::thread_entity::AgentThread;
 
 /// A thread's login after a message: Add Account's dialog over the thread, titled "Log in to
-/// …", with the methods, then the picked one's step, then who it's logged in as, with Done.
+/// …", with the ways to log in, then the picked one's step, then who it's logged in as, with Done.
 /// The thread's "needs a login" line opens it; it doesn't open by itself.
 pub struct LoginDialog {
     thread: Entity<AgentThread>,
     login: Entity<AgentLogin>,
-    /// Over the methods when the agent says nothing: that every thread with it shares the
-    /// login, or the account it's for.
-    line: SharedString,
+    agent_id: Option<AgentId>,
     focus_handle: FocusHandle,
     _subscriptions: [Subscription; 2],
 }
 
 impl LoginDialog {
+    /// `account` is the one the login is for, while the agent has more than one.
     pub fn new(
         thread: Entity<AgentThread>,
         agent_id: Option<AgentId>,
-        line: SharedString,
+        account: Option<SharedString>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let login = cx.new(|cx| AgentLogin::new(thread.clone(), LoginLayout::Dialog, agent_id, cx));
+        let login = cx.new(|cx| {
+            let mut login =
+                AgentLogin::new(thread.clone(), LoginLayout::Dialog, agent_id.clone(), cx);
+            login.set_account(account, cx);
+            login
+        });
         let subscriptions = [
             cx.observe(&thread, |_, _, cx| cx.notify()),
             cx.observe(&login, |_, _, cx| cx.notify()),
@@ -47,43 +49,36 @@ impl LoginDialog {
         Self {
             thread,
             login,
-            line,
+            agent_id,
             focus_handle: cx.focus_handle(),
             _subscriptions: subscriptions,
         }
     }
 
-    /// Opens on the method's step, as when it's picked in the dialog: the thread's login line
-    /// offers its methods as buttons.
-    pub(crate) fn choose(
-        &mut self,
-        method: acp::AuthMethod,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.login
-            .update(cx, |login, cx| login.choose(method, window, cx));
-    }
-
-    /// Cancel, Escape and a click beside it: a login under way stops with it.
-    fn dismiss(&mut self, cx: &mut Context<Self>) {
+    /// The dialog going away, by Cancel, Escape, a click beside it or its thread closing: a
+    /// login under way stops with it.
+    pub(crate) fn will_dismiss(&mut self, cx: &mut Context<Self>) {
         if self.thread.read(cx).status() == &ConnectionStatus::AuthRequired {
             self.login.update(cx, |login, cx| login.back(cx));
         }
-        cx.emit(DismissEvent);
     }
 
-    /// The body and buttons by where the agent stands: logging in, starting again with the
+    /// Whether a login is under way, which the user may be in the browser for.
+    pub(crate) fn is_logging_in(&self, cx: &App) -> bool {
+        self.thread.read(cx).status() == &ConnectionStatus::AuthRequired
+            && self.login.read(cx).step(cx) == LoginStep::InProgress
+    }
+
+    /// The body, Back and the other buttons by where the agent stands: logging in, starting again with the
     /// login, logged in, or failed to start.
     fn render_content(
         &self,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> (AnyElement, Vec<AnyElement>) {
+    ) -> (AnyElement, Option<AnyElement>, Vec<AnyElement>) {
         let thread = self.thread.read(cx);
         let agent_name = thread.agent_name().clone();
         let status = thread.status().clone();
-        let says_nothing = thread.auth_description().is_none();
         let auth_status = thread.auth_status().cloned();
         let cancel = |cx: &mut Context<Self>| {
             footer_button(
@@ -91,7 +86,7 @@ impl LoginDialog {
                 "Cancel",
                 FooterRole::Cancel,
                 false,
-                cx.listener(|this, _, _, cx| this.dismiss(cx)),
+                cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
                 window,
             )
         };
@@ -130,7 +125,7 @@ impl LoginDialog {
                     cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
                     window,
                 );
-                (body, vec![done])
+                (body, None, vec![done])
             }
             ConnectionStatus::Connecting => {
                 let body = div()
@@ -140,7 +135,7 @@ impl LoginDialog {
                             .label_size(LabelSize::Default),
                     )
                     .into_any_element();
-                (body, vec![cancel(cx)])
+                (body, None, vec![cancel(cx)])
             }
             ConnectionStatus::Failed(error) => {
                 let body = centered(vec![
@@ -153,60 +148,36 @@ impl LoginDialog {
                         .color(Color::Muted)
                         .into_any_element(),
                 ]);
-                (body, vec![cancel(cx)])
+                (body, None, vec![cancel(cx)])
             }
             ConnectionStatus::AuthRequired => {
                 let step = self.login.read(cx).step(cx);
-                let body = v_flex()
-                    .when(step == LoginStep::Choosing && says_nothing, |body| {
-                        body.child(
-                            div().mb_2p5().child(
-                                Label::new(self.line.clone())
-                                    .size(LabelSize::Small)
-                                    .color(Color::Muted),
-                            ),
-                        )
-                    })
-                    .child(self.login.clone())
-                    .into_any_element();
-                let back = || {
+                let back = (step != LoginStep::Choosing).then(|| {
                     let login = self.login.clone();
                     // The step's field goes, and Escape still closes the dialog.
                     let focus_handle = self.focus_handle.clone();
-                    footer_button(
+                    back_button(
                         "login-dialog-back",
-                        "Back",
-                        FooterRole::Cancel,
-                        false,
                         move |_, window, cx| {
                             login.update(cx, |login, cx| login.back(cx));
                             window.focus(&focus_handle, cx);
                         },
                         window,
                     )
-                };
-                let buttons = match step {
-                    LoginStep::Choosing => vec![cancel(cx)],
-                    LoginStep::InProgress | LoginStep::Failed => {
-                        vec![back(), cancel(cx)]
-                    }
-                    LoginStep::Entering { can_submit } => {
-                        let login = self.login.clone();
-                        vec![
-                            back(),
-                            cancel(cx),
-                            footer_button(
-                                "login-dialog-log-in",
-                                "Log In",
-                                FooterRole::Primary,
-                                !can_submit,
-                                move |_, _, cx| login.update(cx, |login, cx| login.submit(cx)),
-                                window,
-                            ),
-                        ]
-                    }
-                };
-                (body, buttons)
+                });
+                let mut buttons = vec![cancel(cx)];
+                if let LoginStep::Entering { can_submit } = step {
+                    let login = self.login.clone();
+                    buttons.push(footer_button(
+                        "login-dialog-log-in",
+                        "Log In",
+                        FooterRole::Primary,
+                        !can_submit,
+                        move |_, _, cx| login.update(cx, |login, cx| login.submit(cx)),
+                        window,
+                    ));
+                }
+                (self.login.clone().into_any_element(), back, buttons)
             }
         }
     }
@@ -222,40 +193,24 @@ impl Focusable for LoginDialog {
 
 impl Render for LoginDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let viewport = window.viewport_size();
         let agent_name = self.thread.read(cx).agent_name().clone();
-        let (body, buttons) = self.render_content(window, cx);
-        div()
-            .id("login-dialog-backdrop")
+        let (body, back, buttons) = self.render_content(window, cx);
+        let line = (self.thread.read(cx).status() != &ConnectionStatus::Ready)
+            .then(|| self.login.read(cx).head_line(window, cx));
+        let head = login_head(
+            self.agent_id.as_ref(),
+            format!("Log in to {agent_name}"),
+            line,
+            window,
+            cx,
+        );
+        dialog_surface(DialogFrame::Card, CARD_WIDTH, window, cx)
             .key_context(DIALOG_KEY_CONTEXT)
+            .debug_selector(|| "login-dialog".into())
             .track_focus(&self.focus_handle)
-            .on_action(cx.listener(|this, _: &menu::Cancel, _, cx| this.dismiss(cx)))
-            .w(viewport.width)
-            .h(viewport.height)
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(gpui::black().opacity(DIALOG_DIM))
-            // As the shell's modal backdrop: nothing under it gets the mouse, and pressing on it
-            // closes the dialog.
-            .occlude()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| this.dismiss(cx)),
-            )
-            .child(
-                dialog_frame(cx)
-                    .debug_selector(|| "login-dialog".into())
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .w(dialog_width(ADD_ACCOUNT_DIALOG_WIDTH, window))
-                    .text_ui(cx)
-                    .child(
-                        dialog_body(window)
-                            .gap_1()
-                            .child(dialog_title(format!("Log in to {agent_name}"), window, cx))
-                            .child(body),
-                    )
-                    .child(dialog_footer(None, buttons, window, cx)),
-            )
+            .on_action(cx.listener(|_, _: &menu::Cancel, _, cx| cx.emit(DismissEvent)))
+            .text_ui(cx)
+            .child(dialog_body(window).gap(PARTS_GAP).child(head).child(body))
+            .child(login_foot(back, buttons, window, cx))
     }
 }

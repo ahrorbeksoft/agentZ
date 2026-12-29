@@ -53,10 +53,8 @@ pub fn agent_logo(agent: &AgentId, cx: &App) -> Option<AgentLogo> {
             }),
         });
     }
-    let store = cx.try_global::<GlobalAgentIcons>()?.0.read(cx);
-    let markup = store.icons.get(store.agent_icons.get(agent)?)?.clone();
     Some(AgentLogo {
-        icon: Icon::from_svg_markup(markup),
+        icon: Icon::from_svg_markup(registry_icon(agent, cx)?),
         color: None,
     })
 }
@@ -90,7 +88,6 @@ pub fn init(cx: &mut App) {
 }
 
 /// The registry's icon for the agent as SVG markup, from whichever machine had it.
-#[cfg(test)]
 fn registry_icon(agent: &AgentId, cx: &App) -> Option<SharedString> {
     let store = cx.try_global::<GlobalAgentIcons>()?.0.read(cx);
     store.icons.get(store.agent_icons.get(agent)?).cloned()

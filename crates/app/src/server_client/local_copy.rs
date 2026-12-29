@@ -25,9 +25,7 @@ use std::time::Duration;
 use agentz_protocol::thread::{ElidedBody, ThreadView, TurnOutline};
 use agentz_protocol::{ConnectionId, ProjectsRevision, SessionSnapshot};
 use anyhow::{Context as _, Result};
-#[cfg(not(target_family = "wasm"))]
-use gpui::AppContext as _;
-use gpui::{App, AsyncApp, Context, Task, WeakEntity};
+use gpui::{App, AppContext as _, AsyncApp, Context, Task, WeakEntity};
 use serde::{Deserialize, Serialize};
 use util::ResultExt as _;
 
@@ -191,10 +189,10 @@ fn path(machine: MachineId) -> std::path::PathBuf {
 }
 
 #[cfg(not(target_family = "wasm"))]
-async fn read(machine: MachineId, cx: &mut AsyncApp) -> Result<Option<String>> {
+async fn read(machine: MachineId, cx: &mut AsyncApp) -> Result<Option<MachineCopy>> {
     cx.background_spawn(async move {
         crate::storage::read(&path(machine))?
-            .map(String::from_utf8)
+            .map(|json| serde_json::from_slice(&json))
             .transpose()
             .context("reading a machine's copy")
     })
@@ -202,8 +200,14 @@ async fn read(machine: MachineId, cx: &mut AsyncApp) -> Result<Option<String>> {
 }
 
 #[cfg(target_family = "wasm")]
-async fn read(machine: MachineId, _: &mut AsyncApp) -> Result<Option<String>> {
-    indexed_db::read(&machine.slug()).await
+async fn read(machine: MachineId, cx: &mut AsyncApp) -> Result<Option<MachineCopy>> {
+    let Some(json) = indexed_db::read(&machine.slug()).await? else {
+        return Ok(None);
+    };
+    cx.background_spawn(
+        async move { serde_json::from_str(&json).context("reading a machine's copy") },
+    )
+    .await
 }
 
 #[cfg(all(not(target_family = "wasm"), not(test)))]
@@ -330,17 +334,7 @@ impl ServerClient {
         if !keeps_on_disk(machine) {
             return;
         }
-        let copy = match read(machine, cx).await {
-            Ok(Some(json)) => serde_json::from_str::<MachineCopy>(&json)
-                .context("reading a machine's copy")
-                .log_err(),
-            Ok(None) => None,
-            Err(error) => {
-                log::error!("{error:#}");
-                None
-            }
-        };
-        let Some(copy) = copy else {
+        let Some(copy) = read(machine, cx).await.log_err().flatten() else {
             return;
         };
         if !copy.is_of(machine_id.as_deref()) {

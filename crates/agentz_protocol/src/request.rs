@@ -438,6 +438,9 @@ pub enum Request {
     /// The files and folders of the folder a thread works in, for its composer's @-mentions, or
     /// of any folder, for a file explorer: [`Response::Files`].
     ListFiles(FilesOf),
+    /// Which of these files are there, by their absolute paths, for those a message names in
+    /// backticks: [`Response::ExistingFiles`].
+    ExistingFiles(Vec<PathBuf>),
     /// What git says changed in that folder, for its file explorer: [`Response::FileStatuses`],
     /// none outside git.
     FileStatuses(FilesOf),

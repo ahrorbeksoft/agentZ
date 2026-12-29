@@ -96,6 +96,11 @@ impl AddSecretDialog {
         dialog
     }
 
+    /// Whether something typed in it would be lost with it.
+    pub(crate) fn holds_draft(&self, cx: &App) -> bool {
+        !self.value.read(cx).text().is_empty() || !self.name.read(cx).text().is_empty()
+    }
+
     fn new_value_input(cx: &mut Context<Self>) -> Entity<TextInput> {
         cx.new(|cx| TextInput::new(VALUE_PLACEHOLDER, cx).masked().tab_stop())
     }

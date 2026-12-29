@@ -53,6 +53,7 @@ impl AgentView {
         // file's as its own.
         let mut style = style;
         let folder = self.store.read(cx).thread_folder(self.thread_id);
+        let folder_of_files = folder.clone();
         style.link_chip = Some(Rc::new(move |url, text, cx| {
             image_chip(url)
                 .or_else(|| crate::message_secret::secret_chip(url))
@@ -79,8 +80,12 @@ impl AgentView {
         let machine = self.client.read(cx).machine();
         let thread_id = self.thread_id;
         let markdown = markdown.clone();
+        let is_file = self.named_files.link(folder_of_files);
         Some(
             MarkdownElement::new(markdown.clone(), style)
+                .on_code_span_link(move |span, _| {
+                    (!is_tool_answer && is_file(span)).then(|| span.to_string().into())
+                })
                 .image_resolver(move |dest_url, _| {
                     Some(match classify_markdown_image(dest_url)? {
                         // A page a tool read is its text: its pictures would each be a request
@@ -97,6 +102,7 @@ impl AgentView {
                             machine,
                             thread_id,
                             path,
+                            entry: key.0,
                         }
                         .original(),
                     })

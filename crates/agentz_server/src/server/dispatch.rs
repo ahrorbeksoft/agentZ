@@ -214,6 +214,11 @@ impl Server {
             Input::Request {
                 client,
                 id,
+                request: Request::ExistingFiles(paths),
+            } => self.existing_files(client, id, paths),
+            Input::Request {
+                client,
+                id,
                 request: Request::FileChanges { thread_id, path },
             } => self.file_changes(client, id, thread_id, path),
             Input::Request {
@@ -974,6 +979,7 @@ impl Server {
                 Err(anyhow!("using a limit reset is handled separately"))
             }
             Request::ListFiles(_) => Err(anyhow!("listing files is handled separately")),
+            Request::ExistingFiles(_) => Err(anyhow!("files are looked for separately")),
             Request::FileStatuses(_) => Err(anyhow!("files' statuses are read separately")),
             Request::MentionedThread(_) => Err(anyhow!("mentioned threads are read separately")),
             Request::ThreadMarkdown(_) => Err(anyhow!("threads' Markdown is read separately")),

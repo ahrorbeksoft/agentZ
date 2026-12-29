@@ -43,17 +43,6 @@ pub fn buffer_text_style(cx: &App) -> gpui::TextStyle {
     }
 }
 
-/// Returns the platform-appropriate label for the "reveal in file manager" action.
-pub fn reveal_in_file_manager_label(is_remote: bool) -> &'static str {
-    if cfg!(target_os = "macos") && !is_remote {
-        "Reveal in Finder"
-    } else if cfg!(target_os = "windows") && !is_remote {
-        "Reveal in File Explorer"
-    } else {
-        "Reveal in File Manager"
-    }
-}
-
 /// Capitalizes the first character of a string.
 ///
 /// This function takes a string slice as input and returns a new `String` with the first character

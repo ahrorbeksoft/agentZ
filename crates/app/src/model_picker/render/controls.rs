@@ -533,7 +533,7 @@ impl ModelPicker {
                         )
                     })
                     .collect::<Vec<_>>();
-                (SharedString::from("Agent Mode"), rows)
+                (SharedString::from("Agent mode"), rows)
             }
             FlyoutKey::Setting(target, setting_id) => {
                 let target = *target;

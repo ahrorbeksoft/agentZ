@@ -18,9 +18,7 @@ use crate::quick_loading::ask_again_icon;
 use crate::settings_page::rows::row_button;
 use crate::status_marks::render_failed_icon;
 use crate::times::format_ago;
-use crate::user_account::{
-    DeviceSession, FirstSyncChoice, SyncStatus, UserAccountStore, sign_out_or_confirm,
-};
+use crate::user_account::{DeviceSession, SyncStatus, UserAccountStore, sign_out_or_confirm};
 use crate::user_account_modal::UserAccountModalMode;
 
 impl SettingsPage {
@@ -46,7 +44,7 @@ impl SettingsPage {
                 ),
             };
             return vec![render_section(
-                "agentZ Account",
+                "agentZ account",
                 vec![render_row(
                     title,
                     description,
@@ -89,45 +87,24 @@ impl SettingsPage {
 
         // First-sign-in Merge / Replace prompt if still undecided.
         if let SyncStatus::NeedsFirstSyncChoice(pending) = &status {
-            let desc = format!(
-                "This device has {} and your account has {}. Pick how to combine them.",
+            let description = format!(
+                "This device has {} and your account has {}. Nothing syncs until you choose how \
+                 to combine them.",
                 machine_count(pending.local_machines),
                 machine_count(pending.cloud_machines)
             );
-            let merge_store = store.clone();
-            let cloud_store = store.clone();
-            let local_store = store.clone();
             sections.push(render_section(
-                "Action Required",
+                "Action required",
                 vec![render_row(
                     "Combine local and cloud setup",
-                    desc,
-                    h_flex()
-                        .flex_wrap()
-                        .gap_2()
-                        .child(
-                            row_button("account-first-merge", "Merge (Recommended)").on_click(
-                                move |_, _, cx| {
-                                    merge_store.update(cx, |s, cx| {
-                                        s.resolve_first_sync(FirstSyncChoice::Merge, cx)
-                                    });
-                                },
-                            ),
-                        )
-                        .child(row_button("account-first-cloud", "Use Cloud").on_click(
-                            move |_, _, cx| {
-                                cloud_store.update(cx, |s, cx| {
-                                    s.resolve_first_sync(FirstSyncChoice::UseCloud, cx)
-                                });
-                            },
-                        ))
-                        .child(row_button("account-first-local", "Keep Local").on_click(
-                            move |_, _, cx| {
-                                local_store.update(cx, |s, cx| {
-                                    s.resolve_first_sync(FirstSyncChoice::PushLocal, cx)
-                                });
-                            },
-                        ))
+                    description,
+                    // The dialog says what each way does to both sides.
+                    row_button("account-first-sync", "Choose…")
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            cx.emit(SettingsPageEvent::OpenUserAccount(
+                                UserAccountModalMode::SignIn,
+                            ));
+                        }))
                         .into_any_element(),
                     cx,
                 )],
@@ -331,7 +308,7 @@ impl SettingsPage {
                 .collect()
         };
         sections.push(render_section_with_actions(
-            "Signed-in Devices",
+            "Signed-in devices",
             device_rows,
             refresh_btn,
             cx,
@@ -399,7 +376,7 @@ fn render_sync_status(status: &SyncStatus, last_synced: Option<i64>, cx: &App) -
         }
         SyncStatus::NeedsFirstSyncChoice(_) => (
             "Waiting for your choice".into(),
-            "Pick Merge, Use Cloud or Keep Local above to go on syncing.".into(),
+            "Choose how to combine this device and your account above, and syncing starts.".into(),
         ),
         SyncStatus::Synced { at } => (
             format!("Synced {}", unix_seconds_ago(*at)).into(),

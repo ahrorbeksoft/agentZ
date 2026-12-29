@@ -54,6 +54,7 @@ pub use instructions::DeliveredInstructions;
 #[cfg(unix)]
 pub use left_running::end_left_running;
 pub use message_parts::MessagePart;
+pub use modes::never_asks;
 pub use permissions::REMOVAL_CHECK_VARIABLE;
 pub use quota::{QUOTA_EXCEEDED, QuotaExceeded, parse_time as parse_quota_time};
 pub use secret_requests::{HIDDEN, names_request_secret};

@@ -13,9 +13,38 @@ use super::{
 };
 use crate::ToggleDiff;
 use crate::agent_view::diff_stat;
+use crate::controls::field_frame;
 use crate::project_info::workspace_icon;
 use crate::project_store::BaseChanges;
 use crate::quick_loading::{loading_line, loading_ring};
+use crate::status_marks::render_failed_icon;
+
+/// Why git refused, as the app's other errors look. It can say a page: its first line shows,
+/// and pointing at it the rest.
+fn git_error(id: &'static str, text: &SharedString) -> impl IntoElement {
+    let first: SharedString = text
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or_default()
+        .to_string()
+        .into();
+    let says_more = first != *text;
+    h_flex()
+        .id(id)
+        .debug_selector(move || id.into())
+        .min_w_0()
+        .items_start()
+        .gap_1p5()
+        .child(render_failed_icon().size(IconSize::XSmall))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(Label::new(first).size(LabelSize::Small).color(Color::Error)),
+        )
+        .when(says_more, |row| row.tooltip(Tooltip::text(text.clone())))
+}
 
 impl ThreadInspector {
     /// Its Changes row is drawn, or isn't any more: hidden, or its thread's view kept while
@@ -103,16 +132,12 @@ impl ThreadInspector {
                 match result {
                     Ok(Response::Branches {
                         current, branches, ..
-                    }) => this.branches = Some(Branches { current, branches }),
+                    }) => this.branches = Some(Ok(Branches { current, branches })),
                     Ok(response) => {
                         log::error!("expected branches, got {response:?}");
+                        this.branches = Some(Err("The branches couldn't be listed".into()));
                     }
-                    Err(error) => {
-                        this.outcome = Some((
-                            InspectorMenu::Branches,
-                            GitOutcome::Failed(format!("{error:#}").into()),
-                        ));
-                    }
+                    Err(error) => this.branches = Some(Err(format!("{error:#}").into())),
                 }
                 cx.notify();
             })
@@ -128,12 +153,21 @@ impl ThreadInspector {
     ) {
         if self.open_menu == Some(menu) {
             self.open_menu = None;
+            // What went wrong in it goes with it, what was done stays on its row.
+            if matches!(self.outcome, Some((_, GitOutcome::Failed(_)))) {
+                self.outcome = None;
+            }
         } else {
             self.open_menu = Some(menu);
             self.outcome = None;
             match menu {
                 InspectorMenu::Branches => {
                     self.load_branches(cx);
+                    self.highlighted_branch = None;
+                    // On a phone it would bring the on-screen keyboard over the list.
+                    if !crate::responsive::has_phone_chrome(window) {
+                        window.focus(&self.branch_input.focus_handle(cx), cx);
+                    }
                 }
                 InspectorMenu::Commit => {
                     window.focus(&self.commit_input.focus_handle(cx), cx);
@@ -141,6 +175,35 @@ impl ThreadInspector {
             }
         }
         cx.notify();
+    }
+
+    /// The arrows in the branches' menu, going round.
+    pub(super) fn highlight_branch(&mut self, down: bool, cx: &mut Context<Self>) {
+        let count = match &self.branches {
+            Some(Ok(branches)) if self.open_menu == Some(InspectorMenu::Branches) => {
+                branches.branches.len()
+            }
+            _ => 0,
+        };
+        if count == 0 {
+            return;
+        }
+        let next = match (self.highlighted_branch, down) {
+            (None, true) => 0,
+            (None, false) => count - 1,
+            (Some(index), true) => (index + 1) % count,
+            (Some(index), false) => (index + count - 1) % count,
+        };
+        self.highlighted_branch = Some(next);
+        self.branch_scroll.scroll_to_item(next);
+        cx.notify();
+    }
+
+    /// The branch the arrows are on, which Enter switches to unless a new one's name is typed.
+    pub(super) fn highlighted_branch(&self) -> Option<String> {
+        let branches = self.branches.as_ref()?.as_ref().ok()?;
+        let branch = branches.branches.get(self.highlighted_branch?)?;
+        (branches.current.as_ref() != Some(branch)).then(|| branch.clone())
     }
 
     pub(super) fn switch_branch(&mut self, branch: String, create: bool, cx: &mut Context<Self>) {
@@ -246,24 +309,29 @@ impl ThreadInspector {
         if *outcome_menu != menu {
             return None;
         }
-        let (text, color) = match outcome {
-            GitOutcome::Done(text) => (text.clone(), Color::Muted),
-            GitOutcome::Failed(text) => (text.clone(), Color::Error),
-        };
-        Some(
-            div()
-                .debug_selector(|| "inspector-git-outcome".into())
-                .px(rows::ROW_PADDING)
-                .pb_1()
-                .child(Label::new(text).size(LabelSize::XSmall).color(color))
+        let line = div()
+            .debug_selector(|| "inspector-git-outcome".into())
+            .px(rows::ROW_PADDING)
+            .pb_1();
+        Some(match outcome {
+            GitOutcome::Done(text) => line
+                .child(
+                    Label::new(text.clone())
+                        .size(LabelSize::XSmall)
+                        .color(Color::Muted),
+                )
                 .into_any_element(),
-        )
+            GitOutcome::Failed(text) => line
+                .child(git_error("inspector-git-error", text))
+                .into_any_element(),
+        })
     }
 
     pub(super) fn render_branch_menu(&self, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors();
         let hover = rows::row_hover(cx);
         let branches = self.branches.clone();
+        let highlighted = self.highlighted_branch;
         v_flex()
             .debug_selector(|| "inspector-branch-menu".into())
             .mx_1()
@@ -280,11 +348,17 @@ impl ThreadInspector {
                         .px_1()
                         .child(loading_line("Loading branches…").in_panel()),
                 )),
-                Some(branches) => menu.child(
+                Some(Err(reason)) => menu.child(
+                    div()
+                        .px_1()
+                        .child(git_error("inspector-branches-error", &reason)),
+                ),
+                Some(Ok(branches)) => menu.child(
                     v_flex()
                         .id("inspector-branch-list")
                         .max_h(BRANCH_LIST_HEIGHT)
                         .overflow_y_scroll()
+                        .track_scroll(&self.branch_scroll)
                         .children(branches.branches.into_iter().enumerate().map(
                             |(index, branch)| {
                                 let is_current = branches.current.as_deref() == Some(&*branch);
@@ -296,6 +370,7 @@ impl ThreadInspector {
                                     .gap_1p5()
                                     .rounded_sm()
                                     .cursor_pointer()
+                                    .when(highlighted == Some(index), |row| row.bg(hover))
                                     .hover(move |style| style.bg(hover))
                                     .child(
                                         div().flex_1().min_w_0().child(
@@ -325,6 +400,12 @@ impl ThreadInspector {
                     .key_context(KEY_CONTEXT)
                     .on_action(cx.listener(Self::confirm))
                     .on_action(cx.listener(Self::cancel))
+                    .on_action(cx.listener(|this, _: &menu::SelectNext, _, cx| {
+                        this.highlight_branch(true, cx)
+                    }))
+                    .on_action(cx.listener(|this, _: &menu::SelectPrevious, _, cx| {
+                        this.highlight_branch(false, cx)
+                    }))
                     .debug_selector(|| "inspector-new-branch".into())
                     .px_1()
                     .gap_1p5()
@@ -347,7 +428,8 @@ impl ThreadInspector {
             .into_any_element()
     }
 
-    fn render_commit_menu(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_commit_menu(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let is_focused = self.commit_input.focus_handle(cx).is_focused(window);
         let colors = cx.theme().colors();
         let is_busy = self.busy.is_some();
         let is_empty = self.commit_input.read(cx).text().trim().is_empty();
@@ -363,14 +445,8 @@ impl ThreadInspector {
             .rounded_md()
             .bg(colors.element_background)
             .child(
-                div()
-                    .px_1()
-                    .py_0p5()
-                    .rounded_sm()
-                    .border_1()
-                    .border_color(colors.border)
-                    .bg(colors.editor_background)
-                    .text_ui_sm(cx)
+                field_frame(is_focused, false, cx)
+                    .debug_selector(|| "inspector-commit-message".into())
                     .child(self.commit_input.clone()),
             )
             .children(self.render_pushing(cx))
@@ -461,6 +537,7 @@ impl ThreadInspector {
     pub(crate) fn render_commit_block(
         &self,
         has_turns: bool,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if self.is_chat(cx) {
@@ -492,7 +569,9 @@ impl ThreadInspector {
                         })
                         .child(rows::fold_chevron(open)),
                 )
-                .when(open, |block| block.child(self.render_commit_menu(cx)))
+                .when(open, |block| {
+                    block.child(self.render_commit_menu(window, cx))
+                })
                 .children(self.render_outcome(InspectorMenu::Commit))
                 .into_any_element(),
         )

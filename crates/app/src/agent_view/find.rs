@@ -194,7 +194,7 @@ impl AgentView {
         };
         let previous_index = find.active;
         let previous = find.active_match().cloned();
-        find.matches = matches;
+        find.set_matches(matches);
         find.unparsed = unparsed;
         let kept =
             previous.and_then(|previous| find.matches.iter().position(|found| *found == previous));

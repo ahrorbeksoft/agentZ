@@ -15,9 +15,10 @@ use gpui::{
 use ui::{Checkbox, ToggleState, prelude::*};
 
 use crate::dialog_layout::{
-    DialogFrame, FooterRole, dialog_body, dialog_footer, dialog_surface, dialog_title,
-    footer_button,
+    DialogFrame, FooterRole, dialog_body, dialog_footer, dialog_surface, footer_button,
+    question_heading, question_line,
 };
+use crate::form_fields::focus_next_answer;
 
 const KEY_CONTEXT: &str = "ConfirmDialog";
 /// Also the width of the prompts `ui_prompt` draws, which confirm things too.
@@ -27,6 +28,18 @@ pub fn init(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("enter", menu::Confirm, Some(KEY_CONTEXT)),
         KeyBinding::new("escape", menu::Cancel, Some(KEY_CONTEXT)),
+    ]);
+    bind_answer_keys(KEY_CONTEXT, cx);
+}
+
+/// The arrows between a question's answers, which sit side by side with the main one at the
+/// right end (`form_fields::focus_next_answer`).
+pub(crate) fn bind_answer_keys(context: &'static str, cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("left", menu::SelectPrevious, Some(context)),
+        KeyBinding::new("up", menu::SelectPrevious, Some(context)),
+        KeyBinding::new("right", menu::SelectNext, Some(context)),
+        KeyBinding::new("down", menu::SelectNext, Some(context)),
     ]);
 }
 
@@ -47,6 +60,9 @@ pub struct ConfirmRequest {
     pub is_destructive: bool,
     /// A box under the message, which `on_confirm` reads.
     pub check: Option<ConfirmCheck>,
+    /// Whether it shows without the user having just asked for it. An Enter meant for what they
+    /// were typing in as it came up doesn't answer it then: only its button does.
+    pub opens_by_itself: bool,
 }
 
 /// A box in the dialog: its label, muted words after it, and whether it's ticked, which the
@@ -72,6 +88,7 @@ impl ConfirmRequest {
             on_confirm: Rc::new(on_confirm),
             is_destructive: false,
             check: None,
+            opens_by_itself: false,
         }
     }
 
@@ -171,6 +188,7 @@ impl ConfirmRequest {
                 detail: None,
                 ticked,
             }),
+            opens_by_itself: false,
         }
     }
 
@@ -196,6 +214,7 @@ impl ConfirmRequest {
                 detail: Some("(machines, tokens and settings in this browser)".into()),
                 ticked,
             }),
+            opens_by_itself: false,
         }
     }
 
@@ -237,6 +256,7 @@ impl ConfirmRequest {
             is_destructive: false,
             on_confirm: Rc::new(on_confirm),
             check: None,
+            opens_by_itself: false,
         }
     }
 
@@ -358,6 +378,7 @@ impl ConfirmRequest {
             is_destructive: false,
             on_confirm: Rc::new(on_confirm),
             check: None,
+            opens_by_itself: true,
         }
     }
 
@@ -377,6 +398,48 @@ impl ConfirmRequest {
         }
     }
 
+    /// Updating a server whose running turns can't be handed over yet, which stops them.
+    pub fn stop_turns_to_update(
+        threads: &[String],
+        on_confirm: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        let turns = if threads.len() == 1 {
+            "This thread's turn".to_string()
+        } else {
+            format!("These {} threads' turns", threads.len())
+        };
+        Self {
+            icon: IconName::Warning,
+            title: "Stop the running turns and update?".into(),
+            message: format!(
+                "{turns} will stop: {}. Terminals keep running.",
+                threads.join(", ")
+            )
+            .into(),
+            confirm_label: "Update".into(),
+            is_destructive: true,
+            opens_by_itself: true,
+            ..Self::question(on_confirm)
+        }
+    }
+
+    /// Something else that restarts a machine's server, `message` saying what that stops.
+    pub fn restart_server(
+        title: impl Into<SharedString>,
+        message: impl Into<SharedString>,
+        confirm_label: &'static str,
+        on_confirm: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            icon: IconName::Warning,
+            title: title.into(),
+            message: message.into(),
+            confirm_label: confirm_label.into(),
+            is_destructive: true,
+            ..Self::question(on_confirm)
+        }
+    }
+
     /// Settings › Storage's Clear on the registry's cache or the server's log.
     pub fn clear_storage(
         title: impl Into<SharedString>,
@@ -392,6 +455,21 @@ impl ConfirmRequest {
             ..Self::question(on_confirm)
         }
     }
+}
+
+/// A question for work that waits for its answer: what to ask, and whether the user agreed,
+/// false as the dialog goes any other way.
+pub(crate) fn awaited(
+    ask: impl FnOnce(Box<dyn Fn(&mut Window, &mut App)>) -> ConfirmRequest,
+) -> (ConfirmRequest, impl Future<Output = bool>) {
+    let (sender, answer) = futures::channel::oneshot::channel::<()>();
+    let sender = Cell::new(Some(sender));
+    let request = ask(Box::new(move |_, _| {
+        if let Some(sender) = sender.take() {
+            sender.send(()).ok();
+        }
+    }));
+    (request, async move { answer.await.is_ok() })
 }
 
 pub struct ConfirmDialog {
@@ -417,7 +495,14 @@ impl ConfirmDialog {
         }
     }
 
-    fn confirm(&mut self, _: &menu::Confirm, window: &mut Window, cx: &mut Context<Self>) {
+    /// Enter, wherever in the dialog the focus is but on one of its buttons.
+    fn confirm_with_key(&mut self, _: &menu::Confirm, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.request.opens_by_itself {
+            self.confirm(window, cx);
+        }
+    }
+
+    fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         cx.emit(DismissEvent);
         (self.request.on_confirm)(window, cx);
     }
@@ -496,38 +581,27 @@ impl Render for ConfirmDialog {
             .key_context(KEY_CONTEXT)
             .debug_selector(|| "confirm-dialog".into())
             .track_focus(&self.focus_handle)
-            .on_action(cx.listener(Self::confirm))
+            .on_action(cx.listener(Self::confirm_with_key))
             .on_action(cx.listener(Self::cancel))
+            .on_action(cx.listener(|this, _: &menu::SelectNext, window, cx| {
+                focus_next_answer(&this.focus_handle, true, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &menu::SelectPrevious, window, cx| {
+                focus_next_answer(&this.focus_handle, false, window, cx)
+            }))
             .child(
                 dialog_body(window)
-                    .child(
-                        h_flex()
-                            .gap_3()
-                            .child(
-                                div()
-                                    .size(px(32.))
-                                    .flex_none()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(px(8.))
-                                    .bg(icon_color.color(cx).opacity(0.12))
-                                    .child(
-                                        Icon::new(self.request.icon)
-                                            .size(IconSize::Medium)
-                                            .color(icon_color),
-                                    ),
-                            )
-                            .child(dialog_title(self.request.title.clone(), window, cx)),
-                    )
+                    .child(question_heading(
+                        self.request.icon,
+                        icon_color,
+                        self.request.title.clone(),
+                        window,
+                        cx,
+                    ))
                     .child(crate::privacy::blur_emails_in_text(
                         "confirm-dialog-message",
                         self.request.message.clone(),
-                        |part| {
-                            Label::new(part)
-                                .size(LabelSize::Custom(rems_from_px(13_f32)))
-                                .color(Color::Muted)
-                        },
+                        question_line,
                         cx,
                     ))
                     .children(self.request.detail.clone().map(|detail| {
@@ -557,7 +631,7 @@ impl Render for ConfirmDialog {
                         self.request.confirm_label.clone(),
                         role,
                         false,
-                        cx.listener(|this, _, window, cx| this.confirm(&menu::Confirm, window, cx)),
+                        cx.listener(|this, _, window, cx| this.confirm(window, cx)),
                         window,
                     ),
                 ],

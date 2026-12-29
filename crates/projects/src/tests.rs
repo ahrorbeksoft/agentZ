@@ -4,8 +4,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::monogram::monogram_color_index;
-use crate::saving::RETRY_AFTER;
-use crate::saving::SAVE_DEBOUNCE;
+use crate::saving::{RETRY_AFTER, SAVE_DEBOUNCE};
 
 #[test]
 fn durable_writes_replace_the_file_or_leave_it() {

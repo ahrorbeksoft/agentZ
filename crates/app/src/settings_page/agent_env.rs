@@ -154,7 +154,7 @@ impl SettingsPage {
 
     /// The variables the agent starts with, one row each.
     pub(super) fn render_agent_env(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        const TITLE: &str = "Environment Variables";
+        const TITLE: &str = "Environment variables";
         let Some(panel) = self.agent_panel() else {
             return div().into_any_element();
         };

@@ -181,6 +181,8 @@ pub enum ServerClientEvent {
         call_id: u64,
         call: agentz_protocol::setup::AppCall,
     },
+    /// The title the user asked for didn't come, and why.
+    TitleFailed(String),
     /// The server's activity log changed ([`Event::ActivityChanged`]).
     ActivityChanged,
     /// Where the machine's server said it listens, to keep as its routes
@@ -1035,6 +1037,12 @@ impl ServerClient {
     #[cfg(test)]
     pub fn set_outdated_for_test(&mut self, cx: &mut Context<Self>) {
         self.is_outdated = true;
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub fn set_current_for_test(&mut self, cx: &mut Context<Self>) {
+        self.is_outdated = false;
         cx.notify();
     }
 

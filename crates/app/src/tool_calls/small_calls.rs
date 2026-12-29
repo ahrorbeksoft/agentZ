@@ -92,6 +92,15 @@ impl SmallCall {
             "Skill" | "skill" => Tool::Skill,
             "ListMcpTools" | "mcp_list_tools" => Tool::ListTools,
             "ListAgents" => Tool::ListAgents,
+            // Its agent titles it "Wake up in 270s: …"; with `stop` it ends the wakeups, which
+            // only the title says.
+            "ScheduleWakeup" => {
+                let input = raw_input(tool_call).unwrap_or(Value::Null);
+                if input.get("stop").and_then(Value::as_bool) == Some(true) {
+                    return None;
+                }
+                Tool::Named
+            }
             _ if title.starts_with("Load skill") || title.starts_with("Invoked skill ") => {
                 Tool::Skill
             }

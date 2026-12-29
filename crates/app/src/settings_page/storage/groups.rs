@@ -23,6 +23,7 @@ use crate::project_store::{ProjectStore, ThreadStatus};
 use crate::server_client::ServerClient;
 use crate::settings_page::rows::row_button;
 use crate::show_more::show_more_parts;
+use crate::sidebar::threads_deleted_with;
 use crate::times::{format_ago, format_relative_time};
 
 /// An open project's biggest threads shown at first, and how many more Show more adds, as the
@@ -555,19 +556,36 @@ impl SettingsPage {
             })
             .unwrap_or_default();
         let size = format_size(bytes);
+        let store_state = store.read(cx);
+        let below = threads_deleted_with(store_state, &[thread_id])
+            .map(|below| format!(", {below}"))
+            .unwrap_or_default();
         let message = if thread.is_chat() {
-            format!("It takes {size}: its conversation, images and folder. This can't be undone.")
-        } else if let Some(kind) = store.read(cx).workspace_removed_on_delete(thread_id, cx) {
             format!(
-                "It takes {size}: its conversation, images and subthreads. Its {} goes too, \
-                 unless it has changes or another thread uses it. This can't be undone.",
-                kind.label().to_lowercase()
+                "It takes {size}: its conversation, images{below} and folder. This can't be \
+                 undone."
             )
         } else {
-            format!(
-                "It takes {size}: its conversation, images and subthreads. Its worktree or \
-                 pasture stays. This can't be undone."
-            )
+            // What becomes of its checkout, only when it has one.
+            let checkout = match store_state.workspace_removed_on_delete(thread_id, cx) {
+                Some(kind) => format!(
+                    " Its {} goes too, unless it has changes or another thread uses it.",
+                    kind.label().to_lowercase()
+                ),
+                None => store_state
+                    .thread_and_subthreads(thread_id)
+                    .into_iter()
+                    .find_map(|id| store_state.thread_workspace(id))
+                    .map(|workspace| {
+                        format!(" Its {} stays.", workspace.kind.label().to_lowercase())
+                    })
+                    .unwrap_or_default(),
+            };
+            let what = match below.is_empty() {
+                true => "its conversation and images".to_string(),
+                false => format!("its conversation, images{below}"),
+            };
+            format!("It takes {size}: {what}.{checkout} This can't be undone.")
         };
         let request = ConfirmRequest::delete_storage(
             format!("Delete “{}”?", thread.title),

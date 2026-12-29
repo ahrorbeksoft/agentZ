@@ -333,7 +333,8 @@ fn a_cancelled_question_is_asked_again(cx: &mut TestAppContext) {
             let McpServersPage::Form(form) = &page.mcp_servers_page else {
                 panic!("the form is open");
             };
-            [&form.name, &form.url]
+            // The last two don't show.
+            [&form.name, &form.url, &form.client_id, &form.client_secret]
                 .iter()
                 .position(|input| input.focus_handle(cx).is_focused(window))
         })
@@ -341,8 +342,16 @@ fn a_cancelled_question_is_asked_again(cx: &mut TestAppContext) {
     assert_eq!(focused(cx), Some(0));
     cx.simulate_keystrokes("tab");
     assert_eq!(focused(cx), Some(1));
-    cx.simulate_keystrokes("tab");
-    assert_eq!(focused(cx), Some(0));
+    // On through the buttons and round, the fields that show again.
+    let mut stops = Vec::new();
+    for _ in 0..40 {
+        cx.simulate_keystrokes("tab");
+        stops.extend(focused(cx));
+        if stops.contains(&1) {
+            break;
+        }
+    }
+    assert_eq!(stops, [0, 1]);
 
     click("mcp-server-add-header", cx);
     cx.simulate_input("Authorization");

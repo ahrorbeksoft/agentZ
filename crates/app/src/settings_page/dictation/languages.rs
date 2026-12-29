@@ -38,7 +38,7 @@ impl SettingsPage {
         let packs = settings.packs();
         let app_settings = self.app_settings.clone();
         let auto_detect = render_row(
-            "Auto-Detect",
+            "Auto-detect",
             if settings.auto_detect {
                 "Tells which of your languages you are speaking."
             } else {

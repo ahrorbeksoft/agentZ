@@ -138,8 +138,8 @@ async fn sessions_are_told_how_to_use_agentz_tools() {
     );
 }
 
-/// An agent is offered only tools it may call: a chat's was given those that manage threads,
-/// and a subthread's those that delegate, about 10,000 characters in each request.
+/// An agent is offered only tools it may call: a chat's was given those that change projects'
+/// workspaces, and a subthread's those that delegate, about 10,000 characters in each request.
 #[tokio::test(flavor = "multi_thread")]
 async fn threads_are_offered_the_tools_open_to_them() {
     let Some(server) = server_with_tools() else {
@@ -174,17 +174,19 @@ async fn threads_are_offered_the_tools_open_to_them() {
     );
     assert!(lacks(&offered(delegating).await).is_empty());
     let chats = offered(chat).await;
-    for refused in [
-        "agentz_thread_launch",
-        "agentz_thread_send",
-        "agentz_workspace_sync",
-    ] {
+    for refused in ["agentz_workspace_handoff", "agentz_workspace_sync"] {
         assert!(
             lacks(&chats).iter().any(|name| name == refused),
             "{refused}"
         );
     }
-    for open in ["delegate_task", "agentz_tool_search", "agentz_tool_call"] {
+    for open in [
+        "agentz_thread_launch",
+        "agentz_thread_send",
+        "delegate_task",
+        "agentz_tool_search",
+        "agentz_tool_call",
+    ] {
         assert!(chats.iter().any(|name| name == open), "{open}");
     }
 }

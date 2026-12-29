@@ -1,20 +1,22 @@
-//! Sign In, Create Account, Change Password, and first-sign-in Merge/Replace modal
-//! (`design/user-account`, topics 5 B & 8 A).
+//! Signing in to agentZ, creating an account and changing its password, one column with one
+//! button (`design/december-29`, topic 1 A), and the first sign-in's question of how to combine
+//! this device's setup with the account's (`design/user-account`, topic 5 B).
 
 use gpui::{
-    App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding, Task,
+    App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
+    KeyBinding, Subscription, Task, img,
 };
-use text_input::TextInput;
-use ui::{Checkbox, ToggleButtonSimple, ToggleState, prelude::*};
+use text_input::{TextInput, TextInputEvent};
+use ui::{Checkbox, ToggleState, Tooltip, prelude::*};
+use util::ResultExt as _;
 
-use crate::controls::{choice_switch, wide_choice_switch};
+use crate::controls::{ActionButton, ActionSize, ActionStyle, error_line, field_label};
 use crate::dialog_layout::{
-    DialogFrame, FooterRole, dialog_body, dialog_error, dialog_field, dialog_footer,
-    dialog_heading, dialog_line, dialog_surface, dialog_title, footer_button, footer_note,
-    in_sheet,
+    DialogFrame, SHEET_TITLE_SIZE, dialog_body, dialog_input, dialog_surface, in_sheet,
 };
-use crate::form_fields::{self, FocusNextField, FocusPreviousField};
-use crate::user_account::{FirstSyncChoice, PendingFirstSync, UserAccountStore};
+use crate::user_account::{
+    ApiError, FirstSyncChoice, PendingFirstSync, UserAccountStore, WrongPassword,
+};
 
 const KEY_CONTEXT: &str = "UserAccountModal";
 
@@ -23,7 +25,6 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("enter", menu::Confirm, Some(KEY_CONTEXT)),
         KeyBinding::new("escape", menu::Cancel, Some(KEY_CONTEXT)),
     ]);
-    form_fields::bind_keys(KEY_CONTEXT, cx);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,6 +34,70 @@ pub enum UserAccountModalMode {
     ChangePassword,
 }
 
+/// A field of the dialog, for a mistake to show under.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Field {
+    InviteCode,
+    Username,
+    CurrentPassword,
+    Password,
+    ConfirmPassword,
+}
+
+/// What went wrong: with a field, or with none when it's the connection or the server.
+struct Mistake {
+    field: Option<Field>,
+    text: SharedString,
+}
+
+impl Mistake {
+    fn in_field(field: Field, text: impl Into<SharedString>) -> Self {
+        Self {
+            field: Some(field),
+            text: text.into(),
+        }
+    }
+
+    /// What the account server or the way there said, under the field it's about.
+    fn of(error: &anyhow::Error, mode: UserAccountModalMode) -> Self {
+        let not_current =
+            || Self::in_field(Field::CurrentPassword, "That isn't your current password.");
+        if mode == UserAccountModalMode::ChangePassword && error.is::<WrongPassword>() {
+            return not_current();
+        }
+        let Some(answer) = error.downcast_ref::<ApiError>() else {
+            return Self {
+                field: None,
+                text: format!("{error:#}").into(),
+            };
+        };
+        let said = answer.message.to_lowercase();
+        let is_refused = answer.status.as_u16() == 401;
+        match mode {
+            UserAccountModalMode::SignIn if is_refused => {
+                Self::in_field(Field::Password, "Wrong username or password.")
+            }
+            UserAccountModalMode::ChangePassword
+                if is_refused && said.contains("password is incorrect") =>
+            {
+                not_current()
+            }
+            UserAccountModalMode::CreateAccount if said.contains("invite code") => {
+                Self::in_field(Field::InviteCode, answer.message.clone())
+            }
+            UserAccountModalMode::SignIn | UserAccountModalMode::CreateAccount
+                if said.contains("username") =>
+            {
+                Self::in_field(Field::Username, answer.message.clone())
+            }
+            _ => Self {
+                field: None,
+                text: answer.message.clone().into(),
+            },
+        }
+    }
+}
+
 pub struct UserAccountModal {
     mode: UserAccountModalMode,
     invite_code_input: Entity<TextInput>,
@@ -40,21 +105,27 @@ pub struct UserAccountModal {
     current_password_input: Entity<TextInput>,
     password_input: Entity<TextInput>,
     confirm_password_input: Entity<TextInput>,
-    error: Option<SharedString>,
+    mistake: Option<Mistake>,
     submitting: Option<Task<()>>,
     first_sync: Option<PendingFirstSync>,
+    /// The card's own, for the first sync's question, which has no field.
+    focus_handle: FocusHandle,
     /// Whether signing in offers Remember me: on the web only (the user's decision of
     /// December 16, 2026); the desktop app always stays signed in.
     offers_remember: bool,
     /// Remember me, unticked to start with: a browser may be a public computer's, and then
     /// nothing of the account outlives the tab (`browser_data.rs`).
     remember: bool,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl EventEmitter<DismissEvent> for UserAccountModal {}
 
 impl Focusable for UserAccountModal {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
+        if self.first_sync.is_some() {
+            return self.focus_handle.clone();
+        }
         match self.mode {
             UserAccountModalMode::ChangePassword => self.current_password_input.focus_handle(cx),
             UserAccountModalMode::SignIn => self.username_input.focus_handle(cx),
@@ -65,37 +136,50 @@ impl Focusable for UserAccountModal {
 
 impl UserAccountModal {
     pub fn new(mode: UserAccountModalMode, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let invite_code_input = cx.new(|cx| TextInput::new("Invite code", cx));
-        let username_input = cx.new(|cx| TextInput::new("username", cx));
-        let current_password_input = cx.new(|cx| TextInput::new("Current password", cx).masked());
-        let password_input = cx.new(|cx| TextInput::new("Password", cx).masked());
-        let confirm_password_input = cx.new(|cx| TextInput::new("Confirm password", cx).masked());
+        // Their labels say what goes in them.
+        let invite_code_input = cx.new(|cx| TextInput::new("", cx));
+        let username_input = cx.new(|cx| TextInput::new("", cx));
+        let current_password_input = cx.new(|cx| TextInput::new("", cx).masked());
+        let password_input = cx.new(|cx| TextInput::new("", cx).masked());
+        let confirm_password_input = cx.new(|cx| TextInput::new("", cx).masked());
+        let subscriptions = [
+            &invite_code_input,
+            &username_input,
+            &current_password_input,
+            &password_input,
+            &confirm_password_input,
+        ]
+        .map(|input| {
+            cx.subscribe(input, |this, _, event: &TextInputEvent, cx| {
+                // It's being put right.
+                if matches!(event, TextInputEvent::Changed) {
+                    this.mistake = None;
+                }
+                cx.notify();
+            })
+        })
+        .into();
 
-        match mode {
-            UserAccountModalMode::ChangePassword => {
-                window.focus(&current_password_input.focus_handle(cx), cx);
-            }
-            UserAccountModalMode::SignIn => {
-                window.focus(&username_input.focus_handle(cx), cx);
-            }
-            UserAccountModalMode::CreateAccount => {
-                window.focus(&invite_code_input.focus_handle(cx), cx);
-            }
-        }
-
-        Self {
+        let this = Self {
             mode,
             invite_code_input,
             username_input,
             current_password_input,
             password_input,
             confirm_password_input,
-            error: None,
+            mistake: None,
             submitting: None,
-            first_sync: None,
+            // Settings asks again what was put off: signed in, there's nothing else to ask.
+            first_sync: UserAccountStore::try_global(cx)
+                .filter(|_| mode == UserAccountModalMode::SignIn)
+                .and_then(|store| store.read(cx).pending_first_sync().cloned()),
+            focus_handle: cx.focus_handle(),
             offers_remember: cfg!(target_family = "wasm"),
             remember: false,
-        }
+            _subscriptions: subscriptions,
+        };
+        window.focus(&this.focus_handle(cx), cx);
+        this
     }
 
     /// What signing in asks the account to do: the desktop app always remembers it.
@@ -141,60 +225,99 @@ impl UserAccountModal {
             return;
         }
         self.mode = mode;
-        self.error = None;
+        self.mistake = None;
         window.focus(&self.focus_handle(cx), cx);
         cx.notify();
     }
 
-    fn fields(&self, cx: &App) -> Vec<FocusHandle> {
-        match self.mode {
-            UserAccountModalMode::SignIn => vec![
-                self.username_input.focus_handle(cx),
-                self.password_input.focus_handle(cx),
-            ],
-            UserAccountModalMode::CreateAccount => vec![
-                self.invite_code_input.focus_handle(cx),
-                self.username_input.focus_handle(cx),
-                self.password_input.focus_handle(cx),
-                self.confirm_password_input.focus_handle(cx),
-            ],
-            UserAccountModalMode::ChangePassword => vec![
-                self.current_password_input.focus_handle(cx),
-                self.password_input.focus_handle(cx),
-                self.confirm_password_input.focus_handle(cx),
-            ],
-        }
-    }
-
-    fn focus_next_field(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let fields = self.fields(cx);
-        form_fields::focus_next_field(&fields, forward, window, cx);
-    }
-
-    fn can_submit(&self, cx: &App) -> bool {
-        if self.submitting.is_some() {
+    /// Whether something typed in it would be lost with it.
+    pub(crate) fn holds_draft(&self, cx: &App) -> bool {
+        // Signed in, the fields are done with.
+        if self.first_sync.is_some() {
             return false;
         }
-        match self.mode {
-            UserAccountModalMode::SignIn => {
-                !self.username_input.read(cx).text().trim().is_empty()
-                    && !self.password_input.read(cx).text().is_empty()
-            }
-            UserAccountModalMode::CreateAccount => {
-                !self.invite_code_input.read(cx).text().trim().is_empty()
-                    && !self.username_input.read(cx).text().trim().is_empty()
-                    && self.password_input.read(cx).text().len() >= 8
-                    && !self.confirm_password_input.read(cx).text().is_empty()
-            }
-            UserAccountModalMode::ChangePassword => {
-                !self.current_password_input.read(cx).text().is_empty()
-                    && self.password_input.read(cx).text().len() >= 8
-                    && !self.confirm_password_input.read(cx).text().is_empty()
-            }
+        [
+            &self.invite_code_input,
+            &self.username_input,
+            &self.current_password_input,
+            &self.password_input,
+            &self.confirm_password_input,
+        ]
+        .iter()
+        .any(|input| !input.read(cx).text().is_empty())
+    }
+
+    fn input(&self, field: Field) -> &Entity<TextInput> {
+        match field {
+            Field::InviteCode => &self.invite_code_input,
+            Field::Username => &self.username_input,
+            Field::CurrentPassword => &self.current_password_input,
+            Field::Password => &self.password_input,
+            Field::ConfirmPassword => &self.confirm_password_input,
         }
     }
 
-    fn confirm(&mut self, _: &menu::Confirm, _: &mut Window, cx: &mut Context<Self>) {
+    /// The fields the dialog shows, in their order, with their labels and what's asked of them.
+    fn fields(&self) -> &'static [(Field, &'static str, Option<&'static str>)] {
+        const EIGHT: Option<&str> = Some("At least 8 characters");
+        match self.mode {
+            UserAccountModalMode::SignIn => &[
+                (Field::Username, "Username", None),
+                (Field::Password, "Password", None),
+            ],
+            UserAccountModalMode::CreateAccount => &[
+                (Field::InviteCode, "Invite code", None),
+                (
+                    Field::Username,
+                    "Username",
+                    Some("3 to 32 letters, numbers, dots, dashes or underscores"),
+                ),
+                (Field::Password, "Password", EIGHT),
+                (Field::ConfirmPassword, "Confirm password", None),
+            ],
+            UserAccountModalMode::ChangePassword => &[
+                (Field::CurrentPassword, "Current password", None),
+                (Field::Password, "New password", EIGHT),
+                (Field::ConfirmPassword, "Confirm new password", None),
+            ],
+        }
+    }
+
+    /// The first field with something wrong in it, before anything is sent.
+    fn find_mistake(&self, cx: &App) -> Option<Mistake> {
+        let text = |field| self.input(field).read(cx).text();
+        let is_new = self.mode != UserAccountModalMode::SignIn;
+        self.fields().iter().find_map(|(field, _, _)| {
+            let wrong = match field {
+                Field::InviteCode if text(*field).trim().is_empty() => "Enter your invite code.",
+                Field::Username if text(*field).trim().is_empty() => "Enter your username.",
+                Field::Username if is_new && text(*field).trim().chars().count() < 3 => {
+                    "It takes at least 3 characters."
+                }
+                Field::CurrentPassword if text(*field).is_empty() => "Enter your current password.",
+                Field::Password if text(*field).is_empty() => "Enter a password.",
+                Field::Password if is_new && text(*field).len() < 8 => {
+                    "It takes at least 8 characters."
+                }
+                Field::ConfirmPassword if text(*field) != text(Field::Password) => {
+                    "The passwords don't match."
+                }
+                _ => return None,
+            };
+            Some(Mistake::in_field(*field, wrong))
+        })
+    }
+
+    /// Shows what's wrong, with the cursor in the field to put right.
+    fn show_mistake(&mut self, mistake: Mistake, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(field) = mistake.field {
+            window.focus(&self.input(field).focus_handle(cx), cx);
+        }
+        self.mistake = Some(mistake);
+        cx.notify();
+    }
+
+    fn confirm(&mut self, _: &menu::Confirm, window: &mut Window, cx: &mut Context<Self>) {
         if self.first_sync.is_some() {
             self.choose_first_sync(FirstSyncChoice::Merge, cx);
             return;
@@ -202,128 +325,191 @@ impl UserAccountModal {
         if self.submitting.is_some() {
             return;
         }
+        if let Some(mistake) = self.find_mistake(cx) {
+            self.show_mistake(mistake, window, cx);
+            return;
+        }
         let Some(store) = UserAccountStore::try_global(cx) else {
-            self.error = Some("Account service is not initialized.".into());
-            cx.notify();
+            log::error!("the account store isn't there");
             return;
         };
-
-        let invite_code = self.invite_code_input.read(cx).text().trim().to_string();
-        let username = self.username_input.read(cx).text().trim().to_string();
-        let password = self.password_input.read(cx).text().to_string();
-        let confirm = self.confirm_password_input.read(cx).text().to_string();
-        let current = self.current_password_input.read(cx).text().to_string();
-
-        match self.mode {
-            UserAccountModalMode::SignIn => {
-                if username.is_empty() || password.is_empty() {
-                    self.error = Some("Enter both username and password.".into());
-                    cx.notify();
-                    return;
-                }
-                self.error = None;
-                let remember = self.remembers();
-                let task = store.update(cx, |store, cx| {
-                    store.login(username, password, remember, cx)
-                });
-                self.submitting = Some(cx.spawn(async move |this, cx| {
-                    let result = task.await;
-                    let _ = this.update(cx, |this, cx| {
-                        this.submitting = None;
-                        match result {
-                            Ok(true) => {
-                                this.first_sync = UserAccountStore::try_global(cx)
-                                    .and_then(|s| s.read(cx).pending_first_sync().cloned());
-                                cx.notify();
-                            }
-                            Ok(false) => {
-                                cx.emit(DismissEvent);
-                            }
-                            Err(err) => {
-                                this.error = Some(format!("{err:#}").into());
-                                cx.notify();
-                            }
-                        }
-                    });
-                }));
-                cx.notify();
-            }
+        self.mistake = None;
+        let text = |field| self.input(field).read(cx).text().to_string();
+        let username = text(Field::Username).trim().to_string();
+        let password = text(Field::Password);
+        let invite_code = text(Field::InviteCode).trim().to_string();
+        let current = text(Field::CurrentPassword);
+        let remember = self.remembers();
+        let mode = self.mode;
+        // Whether the first sync's question follows.
+        let task: Task<anyhow::Result<bool>> = store.update(cx, |store, cx| match mode {
+            UserAccountModalMode::SignIn => store.login(username, password, remember, cx),
             UserAccountModalMode::CreateAccount => {
-                if invite_code.is_empty() {
-                    self.error = Some("An invite code is required to create an account.".into());
-                    cx.notify();
-                    return;
-                }
-                if username.len() < 3 {
-                    self.error = Some("Username must be at least 3 characters.".into());
-                    cx.notify();
-                    return;
-                }
-                if password.len() < 8 {
-                    self.error = Some("Password must be at least 8 characters.".into());
-                    cx.notify();
-                    return;
-                }
-                if password != confirm {
-                    self.error = Some("Passwords do not match.".into());
-                    cx.notify();
-                    return;
-                }
-                self.error = None;
-                let remember = self.remembers();
-                let task = store.update(cx, |store, cx| {
-                    store.register(username, password, invite_code, remember, cx)
-                });
-                self.submitting = Some(cx.spawn(async move |this, cx| {
-                    let result = task.await;
-                    let _ = this.update(cx, |this, cx| {
-                        this.submitting = None;
-                        match result {
-                            Ok(()) => cx.emit(DismissEvent),
-                            Err(err) => {
-                                this.error = Some(format!("{err:#}").into());
-                                cx.notify();
-                            }
-                        }
-                    });
-                }));
-                cx.notify();
+                let created = store.register(username, password, invite_code, remember, cx);
+                cx.spawn(async move |_, _| created.await.map(|()| false))
             }
             UserAccountModalMode::ChangePassword => {
-                if current.is_empty() {
-                    self.error = Some("Enter your current password.".into());
-                    cx.notify();
-                    return;
-                }
-                if password.len() < 8 {
-                    self.error = Some("New password must be at least 8 characters.".into());
-                    cx.notify();
-                    return;
-                }
-                if password != confirm {
-                    self.error = Some("New passwords do not match.".into());
-                    cx.notify();
-                    return;
-                }
-                self.error = None;
-                let task =
-                    store.update(cx, |store, cx| store.change_password(current, password, cx));
-                self.submitting = Some(cx.spawn(async move |this, cx| {
-                    let result = task.await;
-                    let _ = this.update(cx, |this, cx| {
-                        this.submitting = None;
-                        match result {
-                            Ok(()) => cx.emit(DismissEvent),
-                            Err(err) => {
-                                this.error = Some(format!("{err:#}").into());
-                                cx.notify();
-                            }
-                        }
-                    });
-                }));
-                cx.notify();
+                let changed = store.change_password(current, password, cx);
+                cx.spawn(async move |_, _| changed.await.map(|()| false))
             }
-        }
+        });
+        self.submitting = Some(cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            this.update_in(cx, |this, window, cx| {
+                this.submitting = None;
+                match result {
+                    Ok(true) => {
+                        this.first_sync = UserAccountStore::try_global(cx)
+                            .and_then(|store| store.read(cx).pending_first_sync().cloned());
+                        window.focus(&this.focus_handle(cx), cx);
+                        cx.notify();
+                    }
+                    Ok(false) => cx.emit(DismissEvent),
+                    Err(error) => {
+                        log::warn!("the account: {error:#}");
+                        this.show_mistake(Mistake::of(&error, mode), window, cx);
+                    }
+                }
+            })
+            .log_err();
+        }));
+        cx.notify();
+    }
+
+    /// The agentZ icon, the title and what an account is for, down the middle.
+    fn render_head(
+        title: &'static str,
+        line: impl Into<SharedString>,
+        window: &Window,
+        cx: &App,
+    ) -> impl IntoElement {
+        v_flex()
+            .items_center()
+            .child(img("images/app_icon.png").size(px(40.)).flex_none())
+            .child(
+                div()
+                    .debug_selector(|| "user-account-title".into())
+                    .mt(px(10.))
+                    .line_height(rems_from_px(20_f32))
+                    .text_size(if in_sheet(window) {
+                        SHEET_TITLE_SIZE.into()
+                    } else {
+                        gpui::AbsoluteLength::from(rems_from_px(16_f32))
+                    })
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(cx.theme().colors().text)
+                    .child(title),
+            )
+            .child(div().mt(px(6.)).text_center().child(muted(line)))
+    }
+
+    fn render_field(
+        &self,
+        field: Field,
+        label: &'static str,
+        rule: Option<&'static str>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let input = self.input(field);
+        let mistake = self
+            .mistake
+            .as_ref()
+            .filter(|mistake| mistake.field == Some(field))
+            .map(|mistake| mistake.text.clone());
+        let sheet = in_sheet(window);
+        let is_password = !matches!(field, Field::InviteCode | Field::Username);
+        let eye = is_password.then(|| {
+            let is_masked = input.read(cx).is_masked();
+            let input = input.clone();
+            // Tab goes on to the next field, past it.
+            div()
+                .id(SharedString::from(format!("user-account-show-{label}")))
+                .flex_none()
+                .map(|eye| {
+                    if sheet {
+                        eye.p(px(12.)).mr(px(-8.))
+                    } else {
+                        eye.p(px(4.)).mr(px(-4.))
+                    }
+                })
+                .rounded_sm()
+                .cursor_pointer()
+                .skip_tab_scope()
+                .hover(|style| style.bg(cx.theme().colors().ghost_element_hover))
+                .tooltip(Tooltip::text(if is_masked {
+                    "Show Password"
+                } else {
+                    "Hide Password"
+                }))
+                .on_click(move |_, _, cx| {
+                    input.update(cx, |input, cx| input.set_masked(!is_masked, cx))
+                })
+                .child(
+                    Icon::new(if is_masked {
+                        IconName::Eye
+                    } else {
+                        IconName::EyeOff
+                    })
+                    .size(IconSize::Small)
+                    .color(Color::Muted),
+                )
+        });
+        let under = match (mistake.clone(), rule) {
+            (Some(text), _) => Some(
+                error_line(text)
+                    .debug_selector(move || format!("user-account-mistake-{label}"))
+                    .into_any_element(),
+            ),
+            (None, Some(rule)) => Some(muted(rule).into_any_element()),
+            (None, None) => None,
+        };
+        v_flex()
+            .child(field_label(label).when(sheet, |label| label.size(LabelSize::Default)))
+            .child(
+                dialog_input(input, mistake.is_some(), window, cx)
+                    .mt(px(3.))
+                    // Taller than a form's, as the button under them is.
+                    .when(!sheet, |frame| frame.h(px(34.)).px(px(10.)))
+                    .children(eye),
+            )
+            .children(under.map(|under| div().mt(px(5.)).child(under)))
+    }
+
+    /// "New here? Create an account", the other way in.
+    fn render_other_way(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let (question, label, mode) = match self.mode {
+            UserAccountModalMode::SignIn => (
+                "New here?",
+                "Create an account",
+                UserAccountModalMode::CreateAccount,
+            ),
+            UserAccountModalMode::CreateAccount => {
+                ("Have an account?", "Sign in", UserAccountModalMode::SignIn)
+            }
+            UserAccountModalMode::ChangePassword => return None,
+        };
+        let accent = cx.theme().colors().text_accent;
+        Some(
+            h_flex()
+                .justify_center()
+                .gap_1()
+                .child(muted(question))
+                .child(
+                    div()
+                        .id("user-account-other-way")
+                        .debug_selector(|| "user-account-other-way".into())
+                        .rounded_sm()
+                        .cursor_pointer()
+                        .text_size(rems_from_px(NOTE_SIZE))
+                        .text_color(accent)
+                        .hover(|style| style.underline())
+                        .on_click(
+                            cx.listener(move |this, _, window, cx| this.set_mode(mode, window, cx)),
+                        )
+                        .child(label),
+                ),
+        )
     }
 
     fn choose_first_sync(&mut self, choice: FirstSyncChoice, cx: &mut Context<Self>) {
@@ -333,110 +519,169 @@ impl UserAccountModal {
         cx.emit(DismissEvent);
     }
 
+    /// How to combine this device's setup with the account's, each way saying what it does to
+    /// both (`design/user-account`, topic 5 B).
     fn render_first_sync(
         &self,
         pending: &PendingFirstSync,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let colors = cx.theme().colors();
-        let summary = format!(
-            "This device has {} saved machine(s), and your cloud vault has {}. Choose how to combine them:",
-            pending.local_machines, pending.cloud_machines
-        );
+        let colors = cx.theme().colors().clone();
+        let (device, device_first) = THIS_DEVICE;
+        let here = match pending.local_machines {
+            0 => "No machines".to_string(),
+            1 => "1 machine".to_string(),
+            count => format!("{count} machines"),
+        };
+        let summary = format!("{here} here, {} in your account.", pending.cloud_machines);
         let choice_card = |id: &'static str,
-                           title: &'static str,
-                           badge: Option<&'static str>,
-                           desc: &'static str,
+                           title: String,
+                           is_recommended: bool,
+                           description: String,
                            choice: FirstSyncChoice| {
-            let border = if badge.is_some() {
-                colors.border_focused
-            } else {
-                colors.border
-            };
-            div()
+            v_flex()
                 .id(id)
+                .debug_selector(move || id.into())
                 .w_full()
-                .p_3()
-                .rounded_md()
+                .gap_0p5()
+                .px_3()
+                .py(px(10.))
+                .rounded_lg()
                 .border_1()
-                .border_color(border)
-                .bg(colors.surface_background)
-                .hover(|s| s.bg(colors.element_hover))
+                .border_color(if is_recommended {
+                    colors.border_focused
+                } else {
+                    colors.border
+                })
+                .hover(|style| style.bg(colors.element_hover))
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.choose_first_sync(choice.clone(), cx);
                 }))
                 .child(
-                    v_flex()
-                        .gap_0p5()
-                        .child(h_flex().gap_2().child(Label::new(title)).when_some(
-                            badge,
-                            |row, text| {
-                                row.child(
-                                    Label::new(text)
-                                        .size(LabelSize::XSmall)
-                                        .color(Color::Accent),
-                                )
-                            },
-                        ))
-                        .child(Label::new(desc).size(LabelSize::Small).color(Color::Muted)),
+                    h_flex()
+                        .justify_between()
+                        .gap_2()
+                        .child(Label::new(title))
+                        .when(is_recommended, |row| {
+                            row.child(
+                                Label::new("Recommended")
+                                    .size(LabelSize::XSmall)
+                                    .color(Color::Accent),
+                            )
+                        }),
                 )
+                .child(muted(description))
         };
+        // A browser keeps none of the settings it had: the account's come first there.
+        let merged_settings = if cfg!(target_family = "wasm") {
+            "becomes the account's"
+        } else {
+            "stays as it is here"
+        };
+        let choices = v_flex()
+            .gap_2()
+            .child(choice_card(
+                "first-sync-merge",
+                "Merge".into(),
+                true,
+                format!(
+                    "Keeps the machines and shared skills of both. A setting made on both sides {merged_settings}."
+                ),
+                FirstSyncChoice::Merge,
+            ))
+            .child(choice_card(
+                "first-sync-use-cloud",
+                "Use the account's".into(),
+                false,
+                format!(
+                    "{} becomes a copy of your account. Its own machines and settings go.",
+                    device_first
+                ),
+                FirstSyncChoice::UseCloud,
+            ))
+            .child(choice_card(
+                "first-sync-push-local",
+                "Keep this device".into(),
+                false,
+                format!(
+                    "Your account becomes a copy of {device}. The machine lists and shared \
+                     skills of your other computers go from the account too."
+                ),
+                FirstSyncChoice::PushLocal,
+            ));
 
-        dialog_surface(DialogFrame::Card, rems(32.), window, cx)
-            .key_context(KEY_CONTEXT)
-            .debug_selector(|| "user-account-modal".into())
-            .on_action(cx.listener(Self::confirm))
-            .on_action(cx.listener(|_, _: &menu::Cancel, _, cx| cx.emit(DismissEvent)))
+        self.render_card(window, cx)
             .child(
-                dialog_body(window)
-                    .child(dialog_heading(
-                        "Combine Local & Cloud Setup",
+                Self::card_body(window)
+                    .child(Self::render_head(
+                        "Combine local and cloud setup",
                         summary,
                         window,
                         cx,
                     ))
+                    .child(choices.mt_4())
                     .child(
-                        v_flex()
-                            .gap_2()
-                            .child(choice_card(
-                                "first-sync-merge",
-                                "Merge with cloud",
-                                Some("Recommended"),
-                                "Combine machines from both sides and keep the newest preferences.",
-                                FirstSyncChoice::Merge,
-                            ))
-                            .child(choice_card(
-                                "first-sync-use-cloud",
-                                "Use cloud only",
-                                None,
-                                "Replace this device's saved machines and settings with your \
-                                 cloud vault.",
-                                FirstSyncChoice::UseCloud,
-                            ))
-                            .child(choice_card(
-                                "first-sync-push-local",
-                                "Keep this device",
-                                None,
-                                "Upload this device's setup and overwrite the existing cloud vault.",
-                                FirstSyncChoice::PushLocal,
-                            )),
+                        h_flex().mt(px(12.)).justify_center().child(
+                            div()
+                                .id("first-sync-later")
+                                .debug_selector(|| "first-sync-later".into())
+                                .rounded_sm()
+                                .cursor_pointer()
+                                .text_size(rems_from_px(NOTE_SIZE))
+                                .text_color(colors.text_accent)
+                                .hover(|style| style.underline())
+                                .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))
+                                .child("Decide later in Settings"),
+                        ),
                     ),
             )
-            .child(dialog_footer(
-                None,
-                vec![footer_button(
-                    "first-sync-later",
-                    "Decide Later",
-                    FooterRole::Cancel,
-                    false,
-                    cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
-                    window,
-                )],
-                window,
-                cx,
-            ))
+            .child(self.render_close(window, cx))
+    }
+
+    /// The narrow card, or the sheet, that every question of the account is in.
+    fn render_card(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        dialog_surface(DialogFrame::Card, rems_from_px(360_f32), window, cx)
+            .key_context(KEY_CONTEXT)
+            .track_focus(&self.focus_handle)
+            .debug_selector(|| "user-account-modal".into())
+            .group(CARD_GROUP)
+            .relative()
+            .on_action(cx.listener(Self::confirm))
+            .on_action(cx.listener(|_, _: &menu::Cancel, _, cx| cx.emit(DismissEvent)))
+    }
+
+    fn card_body(window: &Window) -> gpui::Stateful<Div> {
+        dialog_body(window).gap_0().when(!in_sheet(window), |body| {
+            body.px(px(26.)).pt(px(26.)).pb(px(20.))
+        })
+    }
+
+    /// Escape and a press outside close it too, so on a desktop the × shows only under the
+    /// mouse, and Tab passes it by.
+    fn render_close(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id("user-account-close")
+            .debug_selector(|| "user-account-close".into())
+            .absolute()
+            .top(px(8.))
+            .right(px(8.))
+            .p(px(5.))
+            .rounded_md()
+            .cursor_pointer()
+            .skip_tab_scope()
+            .when(!crate::responsive::is_touch_layout(window), |close| {
+                close.visible_on_hover(CARD_GROUP)
+            })
+            .hover(|style| style.bg(cx.theme().colors().ghost_element_hover))
+            .tooltip(Tooltip::text("Close"))
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))
+            .child(
+                Icon::new(IconName::Close)
+                    .size(IconSize::Small)
+                    .color(Color::Muted),
+            )
     }
 }
 
@@ -449,151 +694,165 @@ impl Render for UserAccountModal {
         }
         let sheet = in_sheet(window);
         let is_submitting = self.submitting.is_some();
-        let can_submit = self.can_submit(cx);
-
-        let (title, subtitle, submit_label, busy_label) = match self.mode {
+        let (title, line, label, busy_label) = match self.mode {
             UserAccountModalMode::SignIn => (
-                "Sign In to agentZ",
-                "Sync your encrypted machines, device tokens, and preferences across devices.",
+                "Sign in to agentZ",
+                "Your machines and settings, on every device.",
                 "Sign In",
                 "Signing in…",
             ),
             UserAccountModalMode::CreateAccount => (
-                "Create agentZ Account",
-                "Invite-only for now. Your password encrypts your vault on this device before syncing to agent.1lc.uz.",
+                "Create your account",
+                "Your machines and settings, on every device.",
                 "Create Account",
-                "Creating account…",
+                "Creating your account…",
             ),
             UserAccountModalMode::ChangePassword => (
+                "Change password",
+                "Your other devices are signed out, and your connected apps disconnected.",
                 "Change Password",
-                "Re-encrypts your cloud vault with your new password. Signs out your other devices and disconnects your connected apps.",
-                "Update Password",
-                "Re-encrypting vault…",
+                "Changing your password…",
             ),
         };
-
-        let note = if is_submitting {
-            busy_label
-        } else {
-            "End-to-end encrypted. Forgotten passwords cannot be recovered."
-        };
-
-        let show_mode_toggle = self.mode != UserAccountModalMode::ChangePassword;
-        let mode_toggle = show_mode_toggle.then(|| {
-            let entity = cx.entity().downgrade();
-            let sign_in_entity = entity.clone();
-            let create_entity = entity;
-            let selected = if self.mode == UserAccountModalMode::SignIn {
-                0
-            } else {
-                1
-            };
-            let choices = [
-                ToggleButtonSimple::new("Sign In", move |_, window, cx| {
-                    let _ = sign_in_entity.update(cx, |this, cx| {
-                        this.set_mode(UserAccountModalMode::SignIn, window, cx)
-                    });
-                }),
-                ToggleButtonSimple::new("Create Account", move |_, window, cx| {
-                    let _ = create_entity.update(cx, |this, cx| {
-                        this.set_mode(UserAccountModalMode::CreateAccount, window, cx)
-                    });
-                }),
-            ];
-            if sheet {
-                wide_choice_switch("user-account-mode", choices, selected, true)
-            } else {
-                choice_switch("user-account-mode", choices, selected)
-            }
-        });
-
-        let field = |label: &'static str, input: &Entity<TextInput>| {
-            dialog_field(label, None, input.clone(), window, cx)
-        };
-        let mut fields = v_flex().gap_3();
-        match self.mode {
-            UserAccountModalMode::SignIn => {
-                fields = fields
-                    .child(field("Username", &self.username_input))
-                    .child(field("Password", &self.password_input));
-            }
-            UserAccountModalMode::CreateAccount => {
-                fields = fields
-                    .child(field("Invite Code", &self.invite_code_input))
-                    .child(field("Username", &self.username_input))
-                    .child(field("Password", &self.password_input))
-                    .child(field("Confirm Password", &self.confirm_password_input));
-            }
-            UserAccountModalMode::ChangePassword => {
-                fields = fields
-                    .child(field("Current Password", &self.current_password_input))
-                    .child(field("New Password", &self.password_input))
-                    .child(field("Confirm New Password", &self.confirm_password_input));
-            }
-        }
-
-        if self.offers_remember && self.mode != UserAccountModalMode::ChangePassword {
-            fields = fields.child(self.render_remember(cx));
-        }
-
-        dialog_surface(DialogFrame::Card, rems(32.), window, cx)
-            .key_context(KEY_CONTEXT)
-            .debug_selector(|| "user-account-modal".into())
-            .on_action(cx.listener(Self::confirm))
-            .on_action(cx.listener(|_, _: &menu::Cancel, _, cx| cx.emit(DismissEvent)))
-            .on_action(cx.listener(|this, _: &FocusNextField, window, cx| {
-                this.focus_next_field(true, window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &FocusPreviousField, window, cx| {
-                this.focus_next_field(false, window, cx)
-            }))
-            .child(
-                dialog_body(window)
-                    .child(if sheet {
-                        // The toggle goes on its own row: beside the title it pushed it
-                        // off the sheet.
-                        v_flex()
-                            .gap_2()
-                            .child(dialog_heading(title, subtitle, window, cx))
-                            .children(mode_toggle)
-                    } else {
-                        v_flex()
-                            .gap_1()
-                            .child(
-                                h_flex()
-                                    .justify_between()
-                                    .items_center()
-                                    .child(dialog_title(title, window, cx))
-                                    .children(mode_toggle),
-                            )
-                            .child(dialog_line(subtitle))
-                    })
-                    .child(fields),
+        let fields: Vec<_> = self
+            .fields()
+            .iter()
+            .map(|(field, label, rule)| {
+                self.render_field(*field, label, *rule, window, cx)
+                    .into_any_element()
+            })
+            .collect();
+        let remember = (self.offers_remember && self.mode != UserAccountModalMode::ChangePassword)
+            .then(|| self.render_remember(cx).into_any_element());
+        // No connection, the server down: nothing in a field is wrong.
+        let elsewhere = self
+            .mistake
+            .as_ref()
+            .filter(|mistake| mistake.field.is_none())
+            .map(|mistake| {
+                error_line(mistake.text.clone()).debug_selector(|| "dialog-error".into())
+            });
+        let submit = div().debug_selector(|| "user-account-submit".into()).child(
+            ActionButton::new(
+                "user-account-submit",
+                if is_submitting { busy_label } else { label },
             )
-            .children(self.error.clone().map(|error| dialog_error(error, window)))
-            .child(dialog_footer(
-                Some(footer_note(note)),
-                vec![
-                    footer_button(
-                        "user-account-cancel",
-                        "Cancel",
-                        FooterRole::Cancel,
-                        false,
-                        cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
-                        window,
+            .style(ActionStyle::Primary)
+            .size(if sheet {
+                ActionSize::Sheet
+            } else {
+                ActionSize::Wide
+            })
+            .disabled(is_submitting)
+            .on_click(cx.listener(|this, _, window, cx| this.confirm(&menu::Confirm, window, cx))),
+        );
+        self.render_card(window, cx)
+            .child(
+                Self::card_body(window)
+                    .child(Self::render_head(title, line, window, cx))
+                    .child(
+                        v_flex()
+                            .mt(px(13.))
+                            .gap(px(12.))
+                            .children(fields)
+                            .children(remember),
+                    )
+                    .child(v_flex().mt_4().gap_2().child(submit).children(elsewhere))
+                    .children(
+                        self.render_other_way(cx)
+                            .map(|other_way| div().mt(px(12.)).child(other_way)),
                     ),
-                    footer_button(
-                        "user-account-submit",
-                        submit_label,
-                        FooterRole::Primary,
-                        !can_submit,
-                        cx.listener(|this, _, window, cx| this.confirm(&menu::Confirm, window, cx)),
-                        window,
-                    ),
-                ],
-                window,
-                cx,
-            ))
+            )
+            .child(
+                h_flex()
+                    .debug_selector(|| "dialog-foot".into())
+                    .flex_none()
+                    .justify_center()
+                    .gap_1p5()
+                    .px_4()
+                    .py(px(10.))
+                    .border_t_1()
+                    .border_color(cx.theme().colors().border)
+                    .child(
+                        Icon::new(IconName::Lock)
+                            .size(IconSize::XSmall)
+                            .color(Color::Muted),
+                    )
+                    .child(muted("Only your password opens it. It can't be reset.")),
+            )
+            .child(self.render_close(window, cx))
             .into_any_element()
+    }
+}
+
+/// This device, as the question of the first sync names it, and at a sentence's start.
+const THIS_DEVICE: (&str, &str) = if cfg!(target_family = "wasm") {
+    ("this browser", "This browser")
+} else {
+    ("this computer", "This computer")
+};
+
+/// What the card's × shows under the mouse of.
+const CARD_GROUP: &str = "user-account-card";
+
+/// The size of the card's small lines and links.
+const NOTE_SIZE: f32 = 12.5;
+
+fn muted(text: impl Into<SharedString>) -> Label {
+    Label::new(text)
+        .size(LabelSize::Custom(rems_from_px(NOTE_SIZE)))
+        .color(Color::Muted)
+}
+
+#[cfg(test)]
+mod tests {
+    use http_client::StatusCode;
+
+    use super::*;
+
+    /// A mistake is said in plain words under the field it's about, and what isn't the user's
+    /// under the button.
+    #[test]
+    fn what_the_server_says_goes_to_its_field() {
+        let told = |status: u16, message: &str, mode| {
+            let error = anyhow::Error::new(ApiError {
+                status: StatusCode::from_u16(status).expect("a status"),
+                message: message.into(),
+            });
+            let mistake = Mistake::of(&error, mode);
+            (mistake.field, mistake.text.to_string())
+        };
+        use UserAccountModalMode::*;
+        assert_eq!(
+            told(401, "Invalid username or password.", SignIn),
+            (
+                Some(Field::Password),
+                "Wrong username or password.".to_string()
+            )
+        );
+        assert_eq!(
+            told(400, "Enter a valid username.", SignIn).0,
+            Some(Field::Username)
+        );
+        let refused = Mistake::of(&WrongPassword.into(), ChangePassword);
+        assert_eq!(refused.field, Some(Field::CurrentPassword));
+        assert_eq!(
+            told(409, "That username is already taken.", CreateAccount).0,
+            Some(Field::Username)
+        );
+        assert_eq!(
+            told(403, "Invalid or expired invite code.", CreateAccount).0,
+            Some(Field::InviteCode)
+        );
+        assert_eq!(
+            told(401, "Current password is incorrect.", ChangePassword).0,
+            Some(Field::CurrentPassword)
+        );
+        // A session that ended isn't a wrong password.
+        assert_eq!(
+            told(401, "Session expired or signed out.", ChangePassword).0,
+            None
+        );
+        assert_eq!(told(429, "Too many sign-in attempts.", SignIn).0, None);
     }
 }
