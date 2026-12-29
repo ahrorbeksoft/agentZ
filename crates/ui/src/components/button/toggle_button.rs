@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use gpui::{AnyView, ClickEvent, relative};
+use gpui::{AbsoluteLength, AnyView, ClickEvent, relative};
 
 use crate::{ButtonLike, ButtonLikeRounding, TintColor, Tooltip, prelude::*};
 
@@ -171,7 +171,8 @@ pub enum ToggleButtonGroupSize {
     Default,
     Medium,
     Large,
-    Custom(Rems),
+    // agentZ: in pixels too, for one beside controls that don't grow with the text.
+    Custom(AbsoluteLength),
 }
 
 #[derive(IntoElement)]
@@ -297,7 +298,7 @@ impl<T: ButtonBuilder, const COLS: usize, const ROWS: usize> RenderOnce
             ToggleButtonGroupSize::Custom(height) => Some(height),
             _ => None,
         };
-        let button_height = custom_height.unwrap_or_else(|| button_size.rems());
+        let button_height = custom_height.unwrap_or_else(|| button_size.rems().into());
 
         let entries = self.rows.into_iter().enumerate().map(|(row_index, row)| {
             let group_name = self.group_name.clone();
@@ -566,7 +567,7 @@ impl<T: ButtonBuilder, const COLS: usize, const ROWS: usize> Component
                             ],
                         )
                         .auto_width()
-                        .size(ToggleButtonGroupSize::Custom(rems_from_px(24_f32)))
+                        .size(ToggleButtonGroupSize::Custom(rems_from_px(24_f32).into()))
                         .selected_index(1)
                         .style(ToggleButtonGroupStyle::Outlined)
                         .into_any_element(),

@@ -1426,7 +1426,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   The header is one, the same on both tabs (`sheet_header::render_sheet_header`;
   `design/usage-3` topic 5 A and the user's comment there): Settings' 48 px bar
   (`settings_page::render_header_bar`, shared with Settings' header, 20 px in) with the
-  breadcrumb "Usage › All machines ⌄" (14 medium, "Usage" muted as Settings' first crumb), the
+  breadcrumb "Usage › All machines ⌄" (14 medium, "Usage" muted as Settings' first crumb, and
+  left out on a phone), the
   switch at 12 and ×; switching tabs changes nothing in it. Its machine menu (a menu of ticks,
   `render_filter_menu`) is one pick for both tabs (`sheet_header::machine_filter`, kept in
   `usage_filters`). What only one tab has sits in that tab: each Usage agent card's ↻, and
@@ -2099,11 +2100,11 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
     Grove, Iris, Ember, JetBrains Islands, Claude Onyx, T3 Code and Claude Warm. Six light: Warm
     Paper (the default), Clean Light, Ocean Light, Grove Light, Iris Light and One Light.
     `assets/themes/src/curated.py` has each one's colors and writes them all to
-    `assets/themes/curated/agentz.json`, the only theme file the app carries; what they're made
-    from (Zed's One in `one/`, four syntax tables in `syntax.json`, licenses) stays in
-    `assets/themes/src`, which the assets leave out. A name in `settings.json` that's none of them
-    falls back to the default. To add one: an entry in `curated.py`, its name in the list, and run
-    the script.
+    `assets/themes/curated/agentz.json`, the only theme file the app carries (with their
+    licenses); what they're made from (Zed's One in `one/`, four syntax tables in `syntax.json`)
+    stays in `assets/themes/src`, which the assets leave out. A name in `settings.json` that's
+    none of them falls back to the default. To add one: an entry in `curated.py`, its name in the
+    list, and run the script.
   - *Accents* (`AccentColor`, `AppSettings::accent_color`): Theme's own (the one its surface comes
     with), Blue (the default), Terracotta, Emerald, Violet and Monochrome. `apply_accent` puts the
     picked one in the theme and works out the control colors once (`ControlColors`), as settings
@@ -2115,8 +2116,9 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
     `curated.py`'s `readable` for a surface's own, `theme_colors/contrast.rs` for the accent.
     `text_accent` is the accent for words and links; what's filled or outlined with it reads
     `border_focused`, the accent as it's picked. Words on a tint of their own color (a badge,
-    "Recommended", a project's letters) take `words_on_tint`. `theme_colors/tests.rs` goes through
-    every surface with every accent, so one that doesn't read can't be added.
+    "Recommended", a project's letters) take `words_on_tint`, those on a gray tag `words_on`.
+    `theme_colors/tests.rs` goes through every surface with every accent, so one that doesn't
+    read can't be added.
   - *Controls*: a main button is solid in the accent (`main_fill`: dark words on a dark surface,
     white ones on a light one, the accent moved until they read), one that deletes something for
     good solid red under white words (`danger_fill`), a gray one the text at 8%

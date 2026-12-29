@@ -281,7 +281,7 @@ impl GoToPicker {
                                 .child(
                                     Label::new(written)
                                         .size(LabelSize::XSmall)
-                                        .color(Color::Placeholder),
+                                        .color(Color::Muted),
                                 ),
                         ),
                 )

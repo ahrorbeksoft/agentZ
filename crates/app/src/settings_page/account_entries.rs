@@ -7,6 +7,7 @@ use ui::prelude::*;
 
 use super::MENU_AVATAR_SIZE;
 use crate::controls::{account_badge, account_color, avatar};
+use crate::theme_colors::words_on;
 
 /// What a login method logs in with, from its name: "Log in with Google" gives "Google", "Use an
 /// API key" "an API key", "API Key" stays, and a bare "Log In" gives nothing.
@@ -130,12 +131,13 @@ pub(crate) fn render_account_entry(entry: &AccountEntry, is_current: bool, cx: &
         .into_any_element()
 }
 
-/// A small tag beside an account's name: "External", "Default".
+/// A small tag beside an account's name, "External" or "Default", or a route's.
 pub(super) fn account_tag(label: impl Into<SharedString>, color: Color, cx: &App) -> gpui::Div {
-    div()
-        .flex_none()
-        .px_1p5()
-        .rounded(px(4.))
-        .bg(cx.theme().colors().element_hover)
-        .child(Label::new(label).size(LabelSize::XSmall).color(color))
+    let fill = cx.theme().colors().element_hover;
+    let words = words_on(color.color(cx), fill, cx);
+    div().flex_none().px_1p5().rounded(px(4.)).bg(fill).child(
+        Label::new(label)
+            .size(LabelSize::XSmall)
+            .color(Color::Custom(words)),
+    )
 }

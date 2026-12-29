@@ -234,6 +234,27 @@ fn long_line_numbers_do_not_wrap(cx: &mut gpui::TestAppContext) {
     }
 }
 
+/// A later file's header keeps off the file above it, and its own lines off its foot.
+#[gpui::test]
+fn every_files_lines_start_as_far_under_its_header(cx: &mut gpui::TestAppContext) {
+    let diff = ready_diff(&patch_for(&["a.txt", "b.txt"]), false);
+    let client = test_client(cx);
+    client.update(cx, |client, _| {
+        client.answer_for_test(move |request| match request {
+            Request::ThreadDiff { .. } => Some(Response::ThreadDiff(diff.clone())),
+            _ => None,
+        });
+    });
+    let (_, cx) = cx.add_window_view(|_, cx| DiffPanel::new(client.clone(), ThreadId(2), cx));
+    cx.run_until_parked();
+    let mut under = |header, line| {
+        let header = cx.debug_bounds(header).expect("the header's button");
+        cx.debug_bounds(line).expect("a line").top() - header.bottom()
+    };
+    let first = under("diff-file-view-0", "diff-number-0-0");
+    assert_eq!(under("diff-file-view-1", "diff-number-1-0"), first);
+}
+
 /// A load fails while the machine is away, so Changes loads again once it's back.
 #[gpui::test]
 fn changes_load_again_once_the_machine_is_back(cx: &mut gpui::TestAppContext) {
