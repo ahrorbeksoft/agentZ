@@ -36,6 +36,7 @@ pub(crate) mod mcp_proxy;
 mod mcp_servers;
 pub mod mcp_tools;
 mod message_search;
+mod moves;
 mod network;
 pub mod orchestration_instructions;
 mod pages;

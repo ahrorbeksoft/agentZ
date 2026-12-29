@@ -24,6 +24,7 @@ mod losses;
 mod pastures;
 pub(crate) mod project_skills;
 mod removal;
+mod sent_work;
 mod sync;
 #[cfg(test)]
 mod tests;
@@ -32,15 +33,19 @@ pub(crate) use branches::{
     branch_for_title, current_branch, fetch_base, fetch_origin, origin_branch_has, origin_default,
     rename_branch, temporary_branch,
 };
-use branches::{fetch_quietly, has_branch};
+use branches::{fetch_quietly, has_branch, local_branches};
 pub(crate) use checkouts::{main_checkout, project_git, repository_and_base, repository_git};
 pub(crate) use commits::{has_commit, head_commit, pasture_unpushed_commits, unpushed_commits};
 pub(crate) use free_branch::free_branch;
-pub(crate) use losses::{Loss, losses};
+pub(crate) use losses::{Loss, losses, paused_operation_in, unsent_in_submodules};
 pub(crate) use pastures::{clean_build_output, is_build_output};
 use pastures::{copy_project, create_pasture, finish_pasture, switch_copy};
 pub(crate) use removal::{delete, delete_leftovers, is_leftover, may_be_away, remove, why_ask};
 use removal::{forget_deleted_worktree_of, forget_worktree};
+pub(crate) use sent_work::{
+    SentBranch, copy_for_pasture, finish_sent_pasture, make_worktree, place_for_sent,
+    put_on_branch, unmake, workspace_kind_for,
+};
 pub(crate) use sync::{bring_back, sync};
 
 pub(crate) struct NewWorkspace {
@@ -256,6 +261,14 @@ async fn has_or_fetches(repo: &Path, commit: &str) -> Result<bool> {
         ))),
         None => Ok(false),
     }
+}
+
+/// Asks each of the repository's remotes for its branches, without the user having asked.
+pub(crate) async fn fetch_all_quietly(repo: &Path) -> Result<()> {
+    for remote in git(repo, &["remote"], &[]).await?.lines() {
+        fetch_quietly(repo, remote).await?;
+    }
+    Ok(())
 }
 
 /// The data folder's folder for the kind, which keeps one folder per repository.
