@@ -57,6 +57,9 @@ script or agent CLI ─► agentz-server call <tool> [json] ─unix socket─►
   it running. Settings › General › Restart Server ends it (and its agents), and Update Server hands
   it over (below), as `agentz-server update` does, or restarts it where it can't hand off
   (Windows; Updating by restarting, under Machines); `agentz-server stop` stops it for good.
+  A server that stops cuts its clients off only once nothing answers on its socket any more
+  (`ServerHandle::hold_clients`): an app connects again as soon as it's cut off, and reached
+  the server that was going, which hung up on it.
   The turns a restart cuts short are continued once a server is back (Continuing after
   restarts, under Machines).
   `proxy` starts a remote server detached, so a dropped SSH connection never stops agents
