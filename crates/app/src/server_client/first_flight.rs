@@ -133,7 +133,7 @@ impl ServerClient {
         threads.sort_by_key(|(connection, _)| *connection);
         FirstRequests {
             registry_hash: self.registry.read(cx).known_hash(),
-            projects: self.projects_revision(),
+            projects: self.resumed_projects_revision(),
             threads,
         }
     }

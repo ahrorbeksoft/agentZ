@@ -20,7 +20,7 @@ fn key(id: u64) -> ThreadKey {
 
 fn hold(modifiers: Modifiers, sidebar: &Entity<Sidebar>, cx: &mut VisualTestContext) {
     sidebar.update(cx, |sidebar, cx| {
-        sidebar.modifiers_changed(modifiers, true, cx)
+        sidebar.modifiers_changed(modifiers, true, 0, cx)
     });
     cx.run_until_parked();
 }
@@ -106,9 +106,24 @@ fn holding_cmd_shows_the_keys_after_a_moment(cx: &mut TestAppContext) {
 
     // In a terminal, or under a sheet, the shell says they can't show.
     sidebar.update(cx, |sidebar, cx| {
-        sidebar.modifiers_changed(secondary, false, cx)
+        sidebar.modifiers_changed(secondary, false, 0, cx)
     });
     cx.executor().advance_clock(Duration::from_secs(1));
     cx.run_until_parked();
     assert!(hints(cx).is_empty());
+}
+
+/// Where the first keys pick favorite models, their cards show none.
+#[gpui::test]
+fn cards_whose_keys_the_message_box_takes_show_none(cx: &mut TestAppContext) {
+    let (sidebar, store, cx) = new_sidebar(cx);
+    let threads = (1..=5).map(|id| thread(id, false, None)).collect();
+    show(&store, threads, cx);
+    let secondary = cx.update(|_, cx| Modifiers::secondary_key(cx));
+    sidebar.update(cx, |sidebar, cx| {
+        sidebar.modifiers_changed(secondary, true, 2, cx)
+    });
+    cx.executor().advance_clock(JUMP_HINT_DELAY);
+    cx.run_until_parked();
+    assert_eq!(hints(cx), [3, 4, 5]);
 }

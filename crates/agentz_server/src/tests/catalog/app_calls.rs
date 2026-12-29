@@ -2,7 +2,7 @@
 //! `Event::AppCall` and its `Request::AppCallResult` answers the waiting call. A call for
 //! another machine goes as `AppCall::Remote`, every change behind a card first.
 
-use agentz_protocol::setup::{AppCall, MachineCall, ToolOrigin};
+use agentz_protocol::setup::{AppCall, MachineCall};
 use agentz_protocol::thread::SetupKind;
 
 use super::*;
@@ -200,7 +200,7 @@ async fn remote_calls_go_through_the_app_and_changes_ask() {
         panic!("a confirm card: {card:?}");
     };
     assert!(
-        title.contains("devbox") || lines.iter().any(|line| line.contains("devbox")),
+        title.contains("devbox") && lines.iter().any(|line| line == "Name: Work"),
         "{title} {lines:?}"
     );
     app.ok(Request::AnswerSetupCard {
@@ -222,6 +222,24 @@ async fn remote_calls_go_through_the_app_and_changes_ask() {
     .await;
     let result = call_answered(&mut client, id).await;
     assert!(!result.is_error, "{}", result.value);
+
+    // What the app itself does has no other machine to run on, so nobody is asked first.
+    for (name, arguments) in [
+        (
+            "agentz_settings_set",
+            json!({"key": "text_size", "value": 20, "machine": "devbox"}),
+        ),
+        (
+            "agentz_skill_delete",
+            json!({"name": "a", "scope": "shared", "machine": "devbox"}),
+        ),
+    ] {
+        assert_eq!(
+            client.tool_failure(caller.clone(), name, arguments).await,
+            "invalid_request"
+        );
+    }
+    assert_eq!(app.thread(connection).state.setup_cards.len(), 1);
 }
 
 /// `Request::RunApprovedTool` is the app's relay of an approved call: only it may send one,
@@ -239,18 +257,11 @@ async fn approved_calls_relay_app_only_and_never_onward() {
         }]),
     )
     .await;
-    let from = || ToolOrigin {
-        machine: "devbox".into(),
-        thread_id: None,
-        title: String::new(),
-        agent: "mock".into(),
-    };
 
     // A client that isn't the app relays nothing.
     let mut cli = server.connect_as(ClientKind::Cli).await;
     let error = cli
         .request(Request::RunApprovedTool {
-            from: from(),
             name: "agentz_skill_list".into(),
             arguments: json!({}),
         })
@@ -261,7 +272,6 @@ async fn approved_calls_relay_app_only_and_never_onward() {
     // A relayed call naming a third machine is refused.
     let error = app
         .request(Request::RunApprovedTool {
-            from: from(),
             name: "agentz_skill_list".into(),
             arguments: json!({"machine": "laptop"}),
         })
@@ -276,7 +286,6 @@ async fn approved_calls_relay_app_only_and_never_onward() {
     // A wrong argument fails as a direct call's does.
     let error = app
         .request(Request::RunApprovedTool {
-            from: from(),
             name: "agentz_skill_delete".into(),
             arguments: json!({}),
         })
@@ -287,7 +296,6 @@ async fn approved_calls_relay_app_only_and_never_onward() {
     // The relayed call itself runs and answers as a tool result.
     let response = app
         .ok(Request::RunApprovedTool {
-            from: from(),
             name: "agentz_skill_list".into(),
             arguments: json!({}),
         })

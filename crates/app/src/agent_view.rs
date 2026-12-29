@@ -144,6 +144,8 @@ pub(crate) const THREAD_KEY_CONTEXT: &str = "AgentThread";
 /// The find bar's, around its query.
 pub(crate) const FIND_KEY_CONTEXT: &str = "AgentThreadFind";
 
+pub(crate) use dictation::ToggleDictation;
+
 gpui::actions!(
     agent,
     [

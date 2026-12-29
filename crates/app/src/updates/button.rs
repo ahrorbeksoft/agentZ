@@ -21,6 +21,7 @@ use super::{AppUpdate, Updates};
 use crate::controls::{ActionButton, ActionStyle};
 use crate::machines::Machines;
 use crate::server_client::VERSION;
+use crate::theme_colors::words_on_tint;
 
 /// Moving from the button to its list crosses a gap; the list waits this long for the mouse.
 const CLOSE_DELAY: Duration = Duration::from_millis(150);
@@ -335,11 +336,14 @@ impl Render for UpdateButton {
         let opens_dialog = plan.can_update();
         let colors = cx.theme().colors();
         let status = cx.theme().status();
-        let background = match color {
-            Color::Error => status.error_background,
-            Color::Accent => status.info_background,
-            _ => colors.ghost_element_background,
+        const TINT: f32 = 0.16;
+        let tint = match color {
+            Color::Error => Some(status.error),
+            Color::Accent => Some(colors.border_focused),
+            _ => None,
         };
+        let background = tint.map_or(colors.ghost_element_background, |tint| tint.opacity(TINT));
+        let color = tint.map_or(color, |tint| Color::Custom(words_on_tint(tint, TINT, cx)));
         let icon = Icon::new(icon).size(IconSize::XSmall).color(color);
         let icon = if spins {
             icon.with_rotate_animation(2).into_any_element()

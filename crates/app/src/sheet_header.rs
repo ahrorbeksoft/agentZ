@@ -9,12 +9,10 @@ use std::rc::Rc;
 
 use gpui::{AnyElement, App, FontWeight, KeyBinding, Window, actions};
 use serde::{Deserialize, Serialize};
-use ui::{
-    ContextMenu, DropdownMenu, DropdownStyle, ToggleButtonGroup, ToggleButtonGroupStyle,
-    ToggleButtonSimple, Tooltip, prelude::*,
-};
+use ui::{ContextMenu, DropdownMenu, DropdownStyle, ToggleButtonSimple, Tooltip, prelude::*};
 
 use crate::app_settings::AppSettingsStore;
+use crate::controls::choice_switch;
 use crate::machines::{MachineId, Machines};
 use crate::server_client::MachineStatus;
 use crate::settings_page::{
@@ -145,7 +143,7 @@ pub(crate) fn machine_items(
             MenuItem {
                 item: machine,
                 name: client.read(cx).label().clone(),
-                icon: Some(Icon::new(machines.machine_icon(machine, cx)).color(Color::Muted)),
+                icon: Some(Icon::new(machines.machine_mark(machine, cx)).color(Color::Muted)),
                 state: state(machine, cx),
             }
         })
@@ -291,19 +289,14 @@ pub(crate) fn render_usage_stats_tabs(
 ) -> AnyElement {
     div()
         .debug_selector(|| "usage-sheet-tabs".into())
-        .child(
-            ToggleButtonGroup::single_row(
-                "usage-sheet-tabs",
-                [
-                    ToggleButtonSimple::new("Limits", on_limits),
-                    ToggleButtonSimple::new("Activity & Cost", on_stats),
-                ],
-            )
-            .style(ToggleButtonGroupStyle::Outlined)
-            .label_size(LabelSize::Small)
-            .auto_width()
-            .selected_index(usize::from(is_stats)),
-        )
+        .child(choice_switch(
+            "usage-sheet-tabs",
+            [
+                ToggleButtonSimple::new("Limits", on_limits),
+                ToggleButtonSimple::new("Activity & Cost", on_stats),
+            ],
+            usize::from(is_stats),
+        ))
         .into_any_element()
 }
 

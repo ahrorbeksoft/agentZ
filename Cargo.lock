@@ -4794,6 +4794,7 @@ dependencies = [
  "assets",
  "gpui",
  "js-sys",
+ "log",
  "mermaid_render",
  "mermaid_svg",
  "serde_json",

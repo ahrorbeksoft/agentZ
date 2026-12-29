@@ -10,7 +10,7 @@ use gpui::{
     Stateful, WeakEntity, Window,
 };
 use projects::{ProjectId, Thread, ThreadId};
-use ui::{ContextMenu, ContextMenuEntry, PopoverMenu, Tooltip, prelude::*, rems_from_px};
+use ui::{ContextMenu, PopoverMenu, Tooltip, prelude::*, rems_from_px};
 use util::ResultExt as _;
 
 use crate::NewChat;
@@ -18,6 +18,9 @@ use crate::machines::{Machines, ThreadKey};
 use crate::project_info::{render_project_icon, workspace_icon};
 use crate::project_store::{ProjectStore, RenameStart};
 use crate::server_client::ServerClient;
+use crate::thread_menu_entries::{
+    FirstEntries, archive_entry, change_entry, with_delete_entry, with_first_entries,
+};
 
 use super::checkout_pickers::render_folder_crumb;
 use super::{AgentView, AgentViewEvent, RENAME_KEY_CONTEXT, TOOLBAR_HEIGHT};
@@ -234,92 +237,44 @@ impl AgentView {
                 .thread(thread_id)
                 .filter(|thread| thread.can_pin())
                 .map(Thread::is_pinned);
-            let rename = {
-                let view = view.clone();
-                move |window: &mut Window, cx: &mut App| {
-                    view.update(cx, |view, cx| view.start_rename(window, cx))
-                        .log_err();
-                }
-            };
-            let toggle_pinned = {
-                let store = store.clone();
-                move |is_pinned: bool| {
+            let is_offline = client.read(cx).shows_offline();
+            let first = FirstEntries {
+                is_pinned,
+                toggle_pinned: Rc::new({
                     let store = store.clone();
-                    move |_: &mut Window, cx: &mut App| {
-                        pin_or_unpin_thread(&store, thread_id, is_pinned, cx)
+                    move |_, cx| {
+                        pin_or_unpin_thread(&store, thread_id, is_pinned.unwrap_or_default(), cx)
                     }
-                }
+                }),
+                rename: Rc::new({
+                    let view = view.clone();
+                    move |window, cx| {
+                        view.update(cx, |view, cx| view.start_rename(window, cx))
+                            .log_err();
+                    }
+                }),
+                conversation: (!is_draft).then(|| (client.clone(), thread_id, title.clone())),
+                is_offline,
             };
-            let archive = {
-                let store = store.clone();
-                move |_: &mut Window, cx: &mut App| {
-                    archive_or_unarchive_thread(&store, thread_id, is_archived, cx)
-                }
-            };
-            let delete = {
-                let store = store.clone();
-                let title = title.clone();
-                move |window: &mut Window, cx: &mut App| {
-                    confirm_delete_thread(&store, thread_id, &title, window, cx)
-                }
-            };
-            let mut menu = menu
-                .when_some(is_pinned, |menu, is_pinned| {
-                    menu.item(
-                        ContextMenuEntry::new(if is_pinned { "Unpin" } else { "Pin" })
-                            .icon(if is_pinned {
-                                IconName::Unpin
-                            } else {
-                                IconName::Pin
-                            })
-                            .icon_color(Color::Muted)
-                            .handler(toggle_pinned(is_pinned)),
-                    )
+            let menu = with_first_entries(menu, first, cx)
+                .when_some(reloading.clone().filter(|_| !is_draft), |menu, thread| {
+                    menu.item(change_entry(
+                        "Reload Agent",
+                        IconName::RotateCw,
+                        false,
+                        move |_, cx| thread.update(cx, |thread, cx| thread.reload(cx)),
+                    ))
                 })
-                .item(
-                    ContextMenuEntry::new("Rename")
-                        .icon(IconName::Pencil)
-                        .icon_color(Color::Muted)
-                        .handler(rename),
-                );
-            if !is_draft {
-                menu = crate::sidebar::with_regenerate_title(menu, &client, thread_id, cx);
-                menu = crate::thread_markdown::with_markdown_items(
-                    menu,
-                    &client,
-                    thread_id,
-                    title.clone(),
-                );
-                menu = menu.when_some(reloading.clone(), |menu, thread| {
-                    menu.item(
-                        ContextMenuEntry::new("Reload Agent")
-                            .icon(IconName::RotateCw)
-                            .icon_color(Color::Muted)
-                            .handler(move |_, cx| {
-                                thread.update(cx, |thread, cx| thread.reload(cx))
-                            }),
-                    )
-                });
-            }
-            menu.separator()
                 .when(can_archive, |menu| {
-                    menu.item(
-                        ContextMenuEntry::new(if is_archived { "Unarchive" } else { "Archive" })
-                            .icon(if is_archived {
-                                IconName::Undo
-                            } else {
-                                IconName::Archive
-                            })
-                            .icon_color(Color::Muted)
-                            .handler(archive),
-                    )
-                })
-                .item(
-                    ContextMenuEntry::new("Delete…")
-                        .icon(IconName::Trash)
-                        .icon_color(Color::Muted)
-                        .handler(delete),
-                )
+                    let store = store.clone();
+                    menu.item(archive_entry(is_archived, is_offline, move |_, cx| {
+                        archive_or_unarchive_thread(&store, thread_id, is_archived, cx)
+                    }))
+                });
+            let (store, title) = (store.clone(), title.clone());
+            with_delete_entry(menu, is_offline, move |window, cx| {
+                confirm_delete_thread(&store, thread_id, &title, window, cx)
+            })
         }
     }
 
@@ -366,6 +321,10 @@ impl AgentView {
     pub(crate) fn start_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // The double-click's first click opened the menu.
         self.title_menu.hide(cx);
+        let store = self.header_thread(cx).0.read(cx).projects().clone();
+        if !store.update(cx, |store, cx| store.take_change(cx)) {
+            return;
+        }
         if self.is_phone() {
             window.request_virtual_keyboard();
         }
@@ -422,15 +381,8 @@ impl AgentView {
         let title = self.rename_input.read(cx).text().trim().to_string();
         let (client, thread_id) = self.header_thread(cx);
         let store = client.read(cx).projects().clone();
-        let is_unchanged = store
-            .read(cx)
-            .thread(thread_id)
-            .is_none_or(|thread| thread.title == title);
-        if !is_unchanged {
-            if let Some(start) = &mut self.rename_start {
-                start.note_renamed();
-            }
-            store.update(cx, |store, cx| store.set_custom_title(thread_id, title, cx));
+        if let Some(start) = &mut self.rename_start {
+            start.rename(title, &store, thread_id, cx);
         }
     }
 

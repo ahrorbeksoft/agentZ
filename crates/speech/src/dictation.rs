@@ -18,17 +18,14 @@ use std::time::Duration;
 use anyhow::{Context as _, Result, anyhow};
 use parking_lot::{Condvar, Mutex};
 
-use crate::lid::{self, MAX_SPEECH_SAMPLES, PAUSE_GROWTH_MS, STEPS, SWITCH_CONFIRMED};
+use crate::lid::{self, Detector};
 use crate::packs::{LID, PACKS, PARAGRAPHS, Pack, VAD};
 use crate::route::{Route, Router};
 use crate::store::ModelStore;
 use crate::{Options, Update};
 
-/// How often tinylid looks at the capture, and how much more audio it needs to look again.
+/// How often tinylid looks at the capture.
 const LID_PERIOD: Duration = Duration::from_millis(700);
-const LID_MIN_NEW_SAMPLES: usize = 8_000;
-/// Speech the stop's verdict needs.
-const LID_STOP_MIN_SPEECH_MS: usize = 500;
 /// Where the language tinylid was last sure of is kept, beside the models.
 const LAST_LANGUAGE_FILE: &str = "last-language";
 
@@ -83,7 +80,7 @@ impl Engine {
     }
 
     /// `pack`'s models, loaded with the voice activity detector and tinypar's paragraphs (on by
-    /// default in Telegram). A file tinyasr rejects is deleted, so it's downloaded again.
+    /// default in Telegram). Files tinyasr rejects are deleted, so they're downloaded again.
     fn models(&self, pack: &'static Pack) -> Result<Arc<tinyasr::Models>> {
         if let Some(models) = self.models.lock().get(pack.id) {
             return Ok(models.clone());
@@ -129,7 +126,13 @@ impl Engine {
             }
             Err(reason) => {
                 log::error!("tinyasr rejected {}: {reason}", path.display());
-                std::fs::remove_file(&path).ok();
+                // The reason doesn't tell which file is bad, and the detector is a small
+                // download: kept, a bad one would fail every pack downloaded after it.
+                for file in [&path, &vad] {
+                    if let Err(error) = std::fs::remove_file(file) {
+                        log::warn!("couldn't remove {}: {error}", file.display());
+                    }
+                }
                 Err(anyhow!(
                     "The {} model couldn't be loaded, so it will be downloaded again.",
                     pack.title
@@ -217,7 +220,8 @@ impl Engine {
                 cancelled: false,
                 done: false,
                 language: String::new(),
-                lid: LidState::default(),
+                lid_phase: LidPhase::default(),
+                lid: Detector::default(),
             }),
             wake_lid: Condvar::new(),
             on_update: Box::new(on_update),
@@ -263,7 +267,7 @@ impl Dictation {
             return;
         }
         state.stop_requested = true;
-        if state.lid.phase == LidPhase::Off || state.lid.confirmed {
+        if state.lid_phase == LidPhase::Off || state.lid.is_confirmed() {
             finish(&self.shared, &mut state);
         } else {
             self.shared.wake_lid.notify_all();
@@ -317,7 +321,23 @@ struct State {
     done: bool,
     /// The language shown: the one the words are in.
     language: String,
-    lid: LidState,
+    lid_phase: LidPhase,
+    lid: Detector,
+}
+
+impl State {
+    /// `epoch`'s session is the one shown and none was started since, so its words are the
+    /// dictation's: a newer one is still loading its model, for a language tinylid was sure of.
+    fn has_last_word(&self, epoch: u64) -> bool {
+        !self.cancelled && !self.done && self.running == epoch && self.requested == epoch
+    }
+
+    /// Makes `route` the one asked for; its session's epoch.
+    fn request(&mut self, route: &Route) -> u64 {
+        self.requested += 1;
+        self.route = route.clone();
+        self.requested
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -327,18 +347,6 @@ enum LidPhase {
     Ready,
     /// Not installed, or it didn't load.
     Off,
-}
-
-/// Telegram's `asrLid…` fields.
-#[derive(Default)]
-struct LidState {
-    phase: LidPhase,
-    confirmed: bool,
-    step: usize,
-    last_size: usize,
-    prev_speech_ms: usize,
-    answered_ms: usize,
-    last_probabilities: Option<Vec<f32>>,
 }
 
 impl Shared {
@@ -361,12 +369,12 @@ impl Shared {
 /// A session on `route`, hearing the whole capture; it takes over once its model is loaded
 /// (Telegram's `runAsr`).
 fn run_route(shared: &Arc<Shared>, route: Route) {
-    let epoch = {
-        let mut state = shared.state.lock();
-        state.requested += 1;
-        state.route = route.clone();
-        state.requested
-    };
+    let epoch = shared.state.lock().request(&route);
+    run_session(shared, epoch, route);
+}
+
+/// The session [`State::request`] gave `epoch` to, on a thread of its own.
+fn run_session(shared: &Arc<Shared>, epoch: u64, route: Route) {
     let session = shared.clone();
     let spawned = std::thread::Builder::new()
         .name("dictation-asr".into())
@@ -396,7 +404,7 @@ fn run_lid(shared: &Arc<Shared>) {
         .unwrap_or_default();
     {
         let mut state = shared.state.lock();
-        state.lid.phase = if model.is_some() {
+        state.lid_phase = if model.is_some() {
             LidPhase::Ready
         } else {
             LidPhase::Off
@@ -429,143 +437,84 @@ fn run_lid(shared: &Arc<Shared>) {
     }
 }
 
-/// tinylid's probabilities for `speech`, among the languages a pack can take from `route`.
-fn predict(
-    shared: &Shared,
-    model: &tinyasr::lid::Model,
-    languages: &[String],
-    speech: &[f32],
-    route: &Route,
-) -> Vec<f32> {
-    let speech = &speech[..speech.len().min(MAX_SPEECH_SAMPLES)];
-    let probabilities = model.predict(speech, tinyasr::lid::Mode::Fast);
-    let allowed = shared.router.lid_languages(languages, route);
-    if allowed.is_empty() {
-        return probabilities;
-    }
-    let allowed: Vec<&str> = allowed.iter().map(String::as_str).collect();
-    model.restrict(&probabilities, &allowed)
-}
-
 /// One look at the capture: a verdict at each step of speech and after each pause.
 fn tick(shared: &Arc<Shared>, model: &tinyasr::lid::Model, languages: &[String]) {
     let samples = {
         let audio = shared.audio.lock();
-        let mut state = shared.state.lock();
-        if audio.samples.len() < state.lid.last_size + LID_MIN_NEW_SAMPLES {
+        if !shared.state.lock().lid.looks(audio.samples.len()) {
             return;
         }
-        state.lid.last_size = audio.samples.len();
         audio.samples.clone()
     };
     let speech = lid::speech_only(&samples);
     let speech_ms = lid::speech_ms(&speech);
     let route = {
         let mut state = shared.state.lock();
-        let lid = &mut state.lid;
-        let step = lid.step < STEPS.len() && speech_ms >= STEPS[lid.step];
-        let pause = speech_ms >= STEPS[0]
-            && speech_ms < lid.prev_speech_ms + PAUSE_GROWTH_MS
-            && speech_ms >= lid.answered_ms + PAUSE_GROWTH_MS;
-        lid.prev_speech_ms = speech_ms;
-        if !step && !pause {
+        if !state.lid.is_due(speech_ms) {
             return;
         }
         state.route.clone()
     };
-    let probabilities = predict(shared, model, languages, &speech, &route);
-    let mut state = shared.state.lock();
+    let probabilities = lid::predict(model, languages, &speech, &shared.router, &route);
+    let mut guard = shared.state.lock();
+    let state = &mut *guard;
     if state.cancelled || state.stop_requested {
         return;
     }
-    state.lid.answered_ms = speech_ms;
-    state.lid.step = lid::next_step(speech_ms);
-    state.lid.last_probabilities = Some(probabilities.clone());
-    let Some(verdict) = lid::verdict(languages, &probabilities, lid::min_confidence(speech_ms))
-    else {
+    let Some(heard) = state.lid.answered(
+        speech_ms,
+        languages,
+        probabilities,
+        &shared.router,
+        &state.route,
+    ) else {
         return;
     };
-    log::debug!("tinylid at {speech_ms} ms of speech: {verdict:?}");
-    if !verdict.sure {
-        return;
-    }
-    let Some(route) = shared.router.route_for(&verdict.language, &state.route) else {
-        return;
-    };
+    shared.engine.save_language(&heard.language);
+    state.language = heard.language;
+    let route = heard.route;
     if route == state.route {
-        state.lid.confirmed = true;
-        state.language = verdict.language.clone();
-        shared.engine.save_language(&verdict.language);
         return;
     }
-    if state.lid.confirmed && verdict.probability < SWITCH_CONFIRMED {
-        return;
-    }
-    state.lid.confirmed = true;
-    state.language = verdict.language.clone();
-    shared.engine.save_language(&verdict.language);
     log::info!(
         "dictation: tinylid moves it to {}:{}",
         route.pack.id,
         route.languages.join(",")
     );
-    drop(state);
-    run_route(shared, route);
+    // Asked for before the state is let go: a stop in between would finish the session on the
+    // route it leaves.
+    let epoch = state.request(&route);
+    drop(guard);
+    run_session(shared, epoch, route);
 }
 
 /// The stop, with a language tinylid wasn't sure of: one verdict on all the speech, and the
 /// capture heard again if it routes elsewhere.
 fn stop_verdict(shared: &Arc<Shared>, model: &tinyasr::lid::Model, languages: &[String]) {
-    let samples = shared.audio.lock().samples.clone();
-    let (route, confirmed, answered_ms, last) = {
+    let (route, detector) = {
         let state = shared.state.lock();
-        (
-            state.route.clone(),
-            state.lid.confirmed,
-            state.lid.answered_ms,
-            state.lid.last_probabilities.clone(),
-        )
+        (state.route.clone(), state.lid.clone())
     };
-    let finish_here = |shared: &Shared| {
-        let mut state = shared.state.lock();
-        finish(shared, &mut state);
+    let heard = if detector.is_confirmed() {
+        None
+    } else {
+        let samples = shared.audio.lock().samples.clone();
+        detector.stop(&samples, languages, &shared.router, &route, |speech| {
+            lid::predict(model, languages, speech, &shared.router, &route)
+        })
     };
-    if confirmed {
-        finish_here(shared);
-        return;
-    }
-    let speech = lid::speech_only(&samples);
-    let speech_ms = lid::speech_ms(&speech);
-    let probabilities = match last {
-        Some(last) if speech_ms <= answered_ms => last,
-        _ if speech_ms < LID_STOP_MIN_SPEECH_MS => {
-            finish_here(shared);
-            return;
-        }
-        _ => predict(shared, model, languages, &speech, &route),
-    };
-    let min_probability = lid::min_confidence(speech_ms).min(0.6);
-    let verdict = lid::verdict(languages, &probabilities, min_probability);
     let mut state = shared.state.lock();
     if state.cancelled {
         return;
     }
     let mut next = None;
-    if let Some(verdict) = &verdict {
-        if verdict.sure {
-            next = shared.router.route_for(&verdict.language, &route);
-            if next.is_some() {
-                shared.engine.save_language(&verdict.language);
-                state.language = verdict.language.clone();
-            }
-        } else if !(verdict.language == "other" && verdict.probability >= 0.6) {
-            next = shared.router.route_among(languages, &probabilities, &route);
-            if let Some(next) = &next {
-                state.language = next.first().to_string();
-            }
+    if let Some(heard) = heard {
+        if heard.sure {
+            shared.engine.save_language(&heard.language);
         }
+        state.language = heard.language;
+        next = Some(heard.route);
     }
-    log::info!("dictation stop: tinylid {speech_ms} ms of speech: {verdict:?} → {next:?}");
     match next {
         Some(next) if next != route => {
             drop(state);

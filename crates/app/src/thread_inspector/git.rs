@@ -362,20 +362,20 @@ impl ThreadInspector {
                                     .cursor_pointer()
                                     .when(highlighted == Some(index), |row| row.bg(hover))
                                     .hover(move |style| style.bg(hover))
-                                    .child(div().w_3().flex_none().when(is_current, |this| {
-                                        this.child(
-                                            Icon::new(IconName::Check)
-                                                .size(IconSize::XSmall)
-                                                .color(Color::Accent),
-                                        )
-                                    }))
                                     .child(
-                                        div().min_w_0().child(
+                                        div().flex_1().min_w_0().child(
                                             Label::new(branch.clone())
                                                 .size(LabelSize::Small)
                                                 .truncate(),
                                         ),
                                     )
+                                    .when(is_current, |row| {
+                                        row.child(
+                                            Icon::new(IconName::Check)
+                                                .size(IconSize::XSmall)
+                                                .color(Color::Accent),
+                                        )
+                                    })
                                     .when(!is_current, |row| {
                                         row.on_click(cx.listener(move |this, _, _, cx| {
                                             this.switch_branch(branch.clone(), false, cx)

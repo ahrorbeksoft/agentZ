@@ -351,6 +351,9 @@ pub struct TextInput {
     /// When the last edit was, for grouping the next with it; none after an undo or redo, or a
     /// replacement of the whole text, so the next edit starts a group of its own.
     last_edit_at: Option<Instant>,
+    /// Whether the last edit was a guess the next one replaces in the same undo step
+    /// ([`TextInput::replace_guess`]).
+    last_edit_was_guess: bool,
 }
 
 /// The text, its chips and the selection, as undo brings them back.
@@ -494,7 +497,12 @@ impl Render for TextInput {
             .on_mouse_down(MouseButton::Right, cx.listener(Self::on_mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
-            .on_mouse_move(cx.listener(Self::on_mouse_move))
+            .map(|this| {
+                #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+                let this =
+                    this.on_mouse_up(MouseButton::Middle, cx.listener(Self::on_middle_mouse_up));
+                this.on_mouse_move(cx.listener(Self::on_mouse_move))
+            })
             // Moves are only heard over the input, so leaving it ends a chip's or hint's hover.
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                 if !hovered {

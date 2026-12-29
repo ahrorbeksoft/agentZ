@@ -11,7 +11,8 @@ use super::form::{
     ChoiceOption, Field, FormState, multi_select_options, property_description, property_title,
     single_select_options,
 };
-use crate::controls::{CONTROL_TEXT_SIZE, field_label, text_field};
+use crate::controls::{CONTROL_TEXT_SIZE, error_line, field_label, text_field};
+use crate::theme_colors::words_on_tint;
 
 impl ElicitationCard {
     pub(super) fn render_form(
@@ -141,11 +142,7 @@ impl ElicitationCard {
                     .gap_1p5()
                     .child(field_label(property_title(name, property)))
                     .child(self.render_control(name, property, field, error, window, cx))
-                    .children(error.map(|error| {
-                        Label::new(error.clone())
-                            .size(LabelSize::Small)
-                            .color(Color::Error)
-                    })),
+                    .children(error.map(|error| error_line(error.clone()))),
             )
             .children(self.render_other(schema, form, other, window, cx))
             .into_any_element()
@@ -211,11 +208,7 @@ impl ElicitationCard {
                         .color(Color::Muted)
                 }))
                 .child(text_field(input, error.is_some(), window, cx))
-                .children(error.map(|error| {
-                    Label::new(error.clone())
-                        .size(LabelSize::Small)
-                        .color(Color::Error)
-                }))
+                .children(error.map(|error| error_line(error.clone())))
                 .into_any_element(),
         )
     }
@@ -239,11 +232,7 @@ impl ElicitationCard {
         });
         let error_label = error.map(|error| {
             let selector = format!("elicitation-error-{id}-{name}");
-            div().debug_selector(move || selector).child(
-                Label::new(error.clone())
-                    .size(LabelSize::Small)
-                    .color(Color::Error),
-            )
+            error_line(error.clone()).debug_selector(move || selector)
         });
         let control = {
             let selector = format!("elicitation-field-{id}-{name}");
@@ -414,7 +403,6 @@ fn choice(
     cx: &App,
 ) -> impl IntoElement {
     let (label, is_recommended) = recommended_choice(&option.label);
-    let accent = cx.theme().colors().text_accent;
     let card = card(
         SharedString::from(id.clone()),
         SharedString::from(label.to_string()),
@@ -423,21 +411,24 @@ fn choice(
     .when_some(option.description.clone(), |this, description| {
         this.description(description)
     })
-    .when(is_recommended, |this| {
-        this.tag(
-            div()
-                .flex_none()
-                .px(px(6.))
-                .rounded(px(4.))
-                .bg(accent.opacity(0.15))
-                .text_size(rems_from_px(11_f32))
-                .text_color(accent)
-                .child("Recommended"),
-        )
-    })
+    .when(is_recommended, |this| this.tag(render_recommended(cx)))
     .invalid(is_invalid)
     .on_click(on_click);
     div().debug_selector(move || id).child(card)
+}
+
+/// The tag on the answer an agent recommends, in the accent on a tint of it.
+pub(super) fn render_recommended(cx: &App) -> impl IntoElement + use<> {
+    const TINT: f32 = 0.15;
+    let accent = cx.theme().colors().border_focused;
+    div()
+        .flex_none()
+        .px(px(6.))
+        .rounded(px(4.))
+        .bg(accent.opacity(TINT))
+        .text_size(rems_from_px(11_f32))
+        .text_color(words_on_tint(accent, TINT, cx))
+        .child("Recommended")
 }
 
 /// The red star after a required field's label.

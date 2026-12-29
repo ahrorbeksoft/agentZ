@@ -29,7 +29,7 @@ use super::{
 use crate::agent_icons::agent_logo_or;
 use crate::agent_login::{AgentLogin, LoginLayout};
 use crate::confirm_dialog::ConfirmRequest;
-use crate::controls::{ActionButton, ActionStyle, failed_badge, icon_tile, status_badge};
+use crate::controls::{ActionButton, failed_badge, icon_tile, status_badge};
 use crate::elicitation_card::sync_elicitation_cards;
 use crate::server_client::ServerClient;
 use crate::settings_page::rows::SettingsSelect as _;
@@ -71,11 +71,11 @@ impl SettingsPage {
                 let picker = self.render_account_picker(window, cx);
                 return std::iter::once(heading)
                     .chain(picker.map(ContentRow::section))
-                    .chain(self.render_agent_models(cx))
+                    .chain(self.render_agent_models(window, cx))
                     .collect();
             }
             AgentTab::Defaults => self.render_agent_defaults(window, cx),
-            AgentTab::Environment => self.render_agent_env(cx),
+            AgentTab::Environment => self.render_agent_env(window, cx),
             AgentTab::Threads => self.render_agent_threads(window, cx),
         };
         let picker = match panel.tab {
@@ -112,11 +112,11 @@ impl SettingsPage {
             .unwrap_or_else(|| connection.agent_name().clone());
         let has_accounts = listing.is_some_and(|listing| listing.accounts.is_some());
         let badge = match panel.agent_state(has_accounts, cx) {
-            AccountState::Connecting => status_badge("Starting…", colors.text_muted),
+            AccountState::Connecting => status_badge("Starting…", colors.text_muted, cx),
             AccountState::Failed => failed_badge("Couldn't start", cx),
-            AccountState::LoggingIn => status_badge("Logging in…", colors.text_accent),
-            AccountState::LoggedIn => status_badge("Logged in", status_colors.success),
-            AccountState::LoggedOut => status_badge("Not logged in", status_colors.warning),
+            AccountState::LoggingIn => status_badge("Logging in…", colors.text_accent, cx),
+            AccountState::LoggedIn => status_badge("Logged in", status_colors.success, cx),
+            AccountState::LoggedOut => status_badge("Not logged in", status_colors.warning, cx),
         };
         let (version, update_available) = listing
             .and_then(installed_version)
@@ -236,7 +236,6 @@ impl SettingsPage {
             .when(update_available, |row| {
                 row.child(
                     ActionButton::new("agent-update", "Update")
-                        .style(ActionStyle::Primary)
                         .on_click(self.install_listener(&id, cx)),
                 )
             })
@@ -271,7 +270,7 @@ impl SettingsPage {
                         .mb(px(-1.))
                         .border_b_2()
                         .border_color(if is_current {
-                            colors.text_accent
+                            colors.border_focused
                         } else {
                             gpui::transparent_black()
                         })
@@ -770,7 +769,7 @@ impl SettingsPage {
             check: None,
             opens_by_itself: false,
             cancel_label: "Cancel".into(),
-            is_destructive: true,
+            is_destructive: false,
             on_confirm: Rc::new(move |window, cx| {
                 registry.update(cx, |registry, cx| {
                     if is_custom {

@@ -9,13 +9,13 @@
 //! rendering each once per query.
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Display, Element, ElementId, Focusable as _, Global,
+    AnyElement, App, Bounds, Context, Display, Element, ElementId, Global,
     GlobalElementId, InspectorElementId, LayoutId, Pixels, Style, Window,
 };
 use ui::{Tooltip, prelude::*};
 
 use super::{AgentsPage, Section, SettingsPage};
-use crate::controls::field_frame;
+use crate::controls::search_field;
 
 /// One bit for each of the query's words.
 type WordSet = u64;
@@ -157,16 +157,11 @@ impl Element for SearchHit {
     }
 }
 
-/// A row the search finds by its title and description.
-pub(super) fn searchable(
-    title: &str,
-    description: &str,
-    element: AnyElement,
-    cx: &App,
-) -> AnyElement {
+/// A row the search finds by `texts`: its title, its description, what there is to pick in it.
+pub(super) fn searchable(texts: &[&str], element: AnyElement, cx: &App) -> AnyElement {
     match cx.try_global::<SearchScope>() {
         Some(scope) => SearchHit {
-            hit: Hit::Row(scope.matched(&[title, description])),
+            hit: Hit::Row(scope.matched(texts)),
             element: Some(element),
         }
         .into_any_element(),
@@ -401,21 +396,12 @@ impl SettingsPage {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let input = self.search_input.read(cx);
-        let has_query = !input.text().is_empty();
-        let is_focused = input.focus_handle(cx).is_focused(window);
-        field_frame(is_focused, false, cx)
+        let has_query = !self.search_input.read(cx).text().is_empty();
+        search_field(&self.search_input, window, cx)
             .debug_selector(|| "settings-search".into())
             .w_full()
-            .pl_2()
-            .pr_0p5()
             .flex_none()
-            .child(
-                Icon::new(IconName::MagnifyingGlass)
-                    .size(IconSize::Small)
-                    .color(Color::Muted),
-            )
-            .child(div().flex_1().min_w_0().child(self.search_input.clone()))
+            .pr_0p5()
             .when(has_query, |search| {
                 search.child(
                     div()

@@ -12,7 +12,9 @@ use super::super::kept_forms::KeptForms;
 use super::super::sharing::MachineScope;
 use super::super::{SettingsPage, new_text_input};
 use super::{SkillsPage, render_error};
-use crate::controls::{ActionButton, ActionStyle, field_frame, field_label, text_field};
+use crate::controls::{
+    ActionButton, ActionStyle, error_line, field_frame, field_label, text_field,
+};
 use crate::shared_settings::{SharedSection, skill_files};
 
 /// The key context of Create a Skill's body, where Enter starts a new line (bound in
@@ -215,9 +217,7 @@ impl SettingsPage {
                 .gap_1()
                 .child(field_label(label))
                 .child(text_field(input, error.is_some(), window, cx))
-                .children(
-                    error.map(|error| Label::new(error).size(LabelSize::Small).color(Color::Error)),
-                )
+                .children(error.map(error_line))
         };
         let front_matter = v_flex()
             .gap_2()
@@ -257,10 +257,7 @@ impl SettingsPage {
                             .child(div().flex_1().min_w_0().child(body)),
                     ),
             )
-            .children(
-                form.body_error
-                    .map(|error| Label::new(error).size(LabelSize::Small).color(Color::Error)),
-            )
+            .children(form.body_error.map(error_line))
             .into_any_element();
         let is_saving = form.saving.is_some();
         let footer = h_flex()

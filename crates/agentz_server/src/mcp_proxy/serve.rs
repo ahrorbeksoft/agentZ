@@ -322,6 +322,8 @@ pub(crate) async fn serve(
                 )
                 .await;
             }
+            // Dropping the request upstream is how the call is cancelled there.
+            () = hung_up(&mut reader) => return Ok(()),
         };
         let mut response = match sent {
             Ok(response) => response,
@@ -433,6 +435,7 @@ pub(crate) async fn serve(
             let read = tokio::select! {
                 read = response.body_mut().read(&mut chunk) => read?,
                 _ = ended.changed() => return Ok(()),
+                () = hung_up(&mut reader) => return Ok(()),
             };
             if read == 0 {
                 break;
@@ -453,6 +456,16 @@ pub(crate) async fn serve(
         return Ok(());
     }
     unreachable!("a retried 401 answers before looping again")
+}
+
+/// Waits for the agent to close its request, which is how it cancels one. Bytes it sends after
+/// the request mean it's still there: they're left unread, and nothing more is watched for.
+async fn hung_up(reader: &mut BufReader<OwnedReadHalf>) {
+    if let Ok(more) = reader.fill_buf().await
+        && !more.is_empty()
+    {
+        std::future::pending::<()>().await;
+    }
 }
 
 /// The route changed under a request whose body was read: it's answered, never left

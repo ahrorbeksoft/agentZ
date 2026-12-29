@@ -137,6 +137,9 @@ pub(super) struct LocalCopy {
     pub(super) copy: MachineCopy,
     /// The projects' revision the app holds, to resume the session from.
     pub(super) projects_revision: Option<ProjectsRevision>,
+    /// The changes the app's copy of the projects shows that the server hasn't answered. Until
+    /// it has, the copy may hold one that never reached it.
+    unanswered_changes: usize,
     /// A write waiting for [`SAVE_AFTER`].
     save: Option<Task<()>>,
 }
@@ -236,9 +239,41 @@ impl ServerClient {
         self.local_copy.copy.thread(connection).cloned()
     }
 
-    /// The projects' revision the app holds, to resume the session from.
+    /// The projects' revision the app holds.
     pub(super) fn projects_revision(&self) -> Option<ProjectsRevision> {
         self.local_copy.projects_revision
+    }
+
+    /// The revision to resume the session from, or none to have the projects whole: with a
+    /// change unanswered, as when the connection that carried it is gone, what changed since
+    /// the revision wouldn't put the copy right.
+    pub(super) fn resumed_projects_revision(&self) -> Option<ProjectsRevision> {
+        self.local_copy
+            .projects_revision
+            .filter(|_| self.local_copy.unanswered_changes == 0)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn resumes_projects_for_test(&self) -> bool {
+        self.resumed_projects_revision().is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn note_projects_revision_for_test(&mut self) {
+        self.note_projects_revision(ProjectsRevision::default());
+    }
+
+    pub(super) fn change_sent(&mut self) {
+        self.local_copy.unanswered_changes += 1;
+    }
+
+    /// The server answered a change, or it failed, and the next session brings the projects
+    /// whole rather than what changed since this copy.
+    pub(super) fn change_answered(&mut self, failed: bool) {
+        self.local_copy.unanswered_changes = self.local_copy.unanswered_changes.saturating_sub(1);
+        if failed {
+            self.local_copy.projects_revision = None;
+        }
     }
 
     pub(super) fn note_projects_revision(&mut self, revision: ProjectsRevision) {
@@ -274,8 +309,9 @@ impl ServerClient {
 
     /// Takes the session and the open threads as they are now into the copy.
     fn take_in_local_copy(&mut self, cx: &mut Context<Self>) {
+        let projects_revision = self.resumed_projects_revision();
         if let Some(session) = &mut self.local_copy.copy.session
-            && let Some(projects_revision) = self.local_copy.projects_revision
+            && let Some(projects_revision) = projects_revision
         {
             session.projects = self.projects.read(cx).snapshot();
             session.projects_revision = projects_revision;
@@ -283,6 +319,11 @@ impl ServerClient {
             let registry = self.registry.read(cx);
             session.registry = Some((**registry).clone());
             session.accounts = self.accounts.clone();
+        } else if let Some(session) = &self.local_copy.copy.session
+            && session.projects_thread_ids.is_some()
+        {
+            // Only what changed since a copy that isn't kept: alone, it would miss the rest.
+            self.local_copy.copy.session = None;
         }
         let threads: Vec<ThreadCopy> = self
             .threads
@@ -319,6 +360,7 @@ mod tests {
 
     use agentz_protocol::thread::Entry;
     use gpui::TestAppContext;
+    use projects::ProjectsSnapshot;
 
     use super::*;
 
@@ -429,5 +471,32 @@ mod tests {
         cx.executor().advance_clock(SAVE_AFTER * 2);
         cx.run_until_parked();
         assert_eq!(written().len(), 2, "written again");
+    }
+    /// A session resumed has only the threads that changed. It's kept once the app's copy
+    /// fills in the rest, and never alone: the next launch would miss the others.
+    #[gpui::test]
+    fn a_part_of_the_projects_is_never_kept_alone(cx: &mut TestAppContext) {
+        let client = cx.update(|cx| {
+            crate::init_for_test(cx);
+            ServerClient::new_for_test(MachineId::Remote(4243), "devbox".into(), cx)
+        });
+        let part: SessionSnapshot = serde_json::from_value(serde_json::json!({
+            "projects": ProjectsSnapshot::default(),
+            "projects_thread_ids": [1, 2],
+            "agent_settings": {},
+        }))
+        .expect("a session");
+        client.update(cx, |client, cx| {
+            client.note_projects_revision_for_test();
+            client.keep_session(&part, cx);
+            client.take_in_local_copy(cx);
+            let kept = client.local_copy.copy.session.as_ref();
+            assert!(kept.is_some_and(|kept| kept.projects_thread_ids.is_none()));
+
+            client.keep_session(&part, cx);
+            client.change_sent();
+            client.take_in_local_copy(cx);
+            assert!(client.local_copy.copy.session.is_none());
+        });
     }
 }

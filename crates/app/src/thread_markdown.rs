@@ -13,7 +13,9 @@ use agentz_protocol::{Request, Response};
 #[cfg(not(target_family = "wasm"))]
 use anyhow::Context as _;
 use anyhow::{Result, bail};
-use gpui::{App, AsyncWindowContext, ClipboardItem, Entity, PromptLevel};
+#[cfg(not(target_family = "wasm"))]
+use gpui::ClipboardItem;
+use gpui::{App, AsyncWindowContext, Entity, PromptLevel};
 use projects::ThreadId;
 use ui::{ContextMenu, ContextMenuEntry, prelude::*};
 #[cfg(not(target_family = "wasm"))]
@@ -57,15 +59,17 @@ pub(crate) fn with_markdown_items(
 }
 
 /// The thread's conversation as Markdown, from its machine's server.
-async fn read_markdown(
+fn read_markdown(
     client: &Entity<ServerClient>,
     thread: ThreadId,
-    cx: &mut AsyncWindowContext,
-) -> Result<String> {
-    let response = cx.update(|_, cx| client.read(cx).request(Request::ThreadMarkdown(thread)))?;
-    match response.await? {
-        Response::ThreadMarkdown(markdown) => Ok(markdown),
-        response => bail!("expected the thread's Markdown, got {response:?}"),
+    cx: &App,
+) -> impl Future<Output = Result<String>> + use<> {
+    let response = client.read(cx).request(Request::ThreadMarkdown(thread));
+    async move {
+        match response.await? {
+            Response::ThreadMarkdown(markdown) => Ok(markdown),
+            response => bail!("expected the thread's Markdown, got {response:?}"),
+        }
     }
 }
 
@@ -75,11 +79,32 @@ pub(crate) fn copy_as_markdown(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let client = client.clone();
+    let markdown = read_markdown(client, thread, cx);
+    // Safari takes a copy only as its click is handled, before the server's answer.
+    #[cfg(target_family = "wasm")]
+    let copied = {
+        let (failed, failure) = futures::channel::oneshot::channel();
+        gpui_web::write_text_when_ready(async move {
+            let markdown = markdown.await;
+            if let Err(error) = &markdown {
+                failed.send(format!("{error:#}")).ok();
+            }
+            markdown
+        });
+        async move {
+            match failure.await {
+                Ok(reason) => Err(anyhow::anyhow!(reason)),
+                Err(_) => Ok(()),
+            }
+        }
+    };
     window
         .spawn(cx, async move |cx| {
+            #[cfg(target_family = "wasm")]
+            let copied = copied.await;
+            #[cfg(not(target_family = "wasm"))]
             let copied = async {
-                let markdown = read_markdown(&client, thread, cx).await?;
+                let markdown = markdown.await?;
                 cx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string(markdown)))
             }
             .await;
@@ -135,7 +160,9 @@ async fn write_and_open(
     title: SharedString,
     cx: &mut AsyncWindowContext,
 ) -> Result<()> {
-    let markdown = read_markdown(client, thread, cx).await?;
+    let markdown = cx
+        .update(|_, cx| read_markdown(client, thread, cx))?
+        .await?;
     crate::browser_files::show(&markdown_name(&title, thread), markdown.as_bytes())
 }
 
@@ -146,7 +173,9 @@ async fn write_and_open(
     title: SharedString,
     cx: &mut AsyncWindowContext,
 ) -> Result<()> {
-    let markdown = read_markdown(client, thread, cx).await?;
+    let markdown = cx
+        .update(|_, cx| read_markdown(client, thread, cx))?
+        .await?;
     let path = exports_dir().join(markdown_name(&title, thread));
     let write_path = path.clone();
     cx.background_spawn(async move { write_export(&write_path, &markdown) })

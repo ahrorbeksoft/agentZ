@@ -13,9 +13,10 @@ use ui::{ContextMenu, ContextMenuEntry, Tooltip, prelude::*};
 use crate::agent_icons::agent_logo_or;
 use crate::controls::{AgentIcon, account_fill_color};
 use crate::machines::{MachineId, Machines};
-use crate::project_store::ThreadStatus;
+use crate::project_store::{ProjectStore, ThreadStatus};
 use crate::server_client::ServerClient;
 use crate::status_marks::render_status_icon;
+use crate::subthread_state::SubthreadState;
 pub(crate) use crate::times::format_relative_time;
 use crate::{OpenSettings, OpenUsage};
 
@@ -146,23 +147,16 @@ pub(super) fn listed_subthreads(
         .collect()
 }
 
-/// The thread's subthreads, and how many of them still run their task. The agent's own
-/// subagents count only while they run, though they stay listed in the panel.
-pub(super) fn subthread_counts(
-    store: &projects::ProjectStore,
+/// How each of the thread's listed subthreads stands. The agent's own subagents are among them
+/// only while they run, though they stay listed in the panel.
+pub(super) fn subthread_states(
+    store: &ProjectStore,
     thread: projects::ThreadId,
-) -> (usize, usize) {
-    let subthreads = listed_subthreads(store, thread);
-    let running = subthreads
-        .iter()
-        .filter(|thread| {
-            thread
-                .task
-                .as_ref()
-                .is_some_and(|task| task.outcome.is_none())
-        })
-        .count();
-    (subthreads.len(), running)
+) -> Vec<SubthreadState> {
+    listed_subthreads(store, thread)
+        .into_iter()
+        .filter_map(|thread| SubthreadState::of(store, thread))
+        .collect()
 }
 
 /// The subchats opened beside the thread that are still around: archived ones are out of the
@@ -174,35 +168,60 @@ pub(super) fn subchat_count(store: &projects::ProjectStore, thread: projects::Th
         .count()
 }
 
-/// "3 subthreads, 1 working", or nothing without any.
-pub(super) fn subthreads_label(count: usize, working: usize) -> Option<String> {
-    match (count, working) {
-        (0, _) => None,
-        (1, 0) => Some("1 subthread".to_string()),
-        (count, 0) => Some(format!("{count} subthreads")),
-        (count, working) => Some(format!("{count} subthreads, {working} working")),
+/// "3 subthreads", or nothing without any.
+fn subthreads_label(states: &[SubthreadState]) -> Option<String> {
+    match states.len() {
+        0 => None,
+        1 => Some("1 subthread".to_string()),
+        count => Some(format!("{count} subthreads")),
     }
 }
 
+/// "2 need you, 1 working", in the panel's words: what the subthreads that haven't ended are
+/// doing, or nothing once they all have.
+fn live_subthreads_label(states: &[SubthreadState]) -> Option<String> {
+    let needing = states.iter().filter(|state| state.needs_user()).count();
+    let working = states
+        .iter()
+        .filter(|state| **state == SubthreadState::Working)
+        .count();
+    let needing = match needing {
+        0 => None,
+        1 => Some("1 needs you".to_string()),
+        count => Some(format!("{count} need you")),
+    };
+    let working = (working > 0).then(|| format!("{working} working"));
+    match (needing, working) {
+        (Some(needing), Some(working)) => Some(format!("{needing}, {working}")),
+        (needing, working) => needing.or(working),
+    }
+}
+
+/// "3 subthreads: 2 need you, 1 working", the tooltip of a parent card's badge.
+pub(super) fn subthreads_tooltip(states: &[SubthreadState]) -> Option<String> {
+    let count = subthreads_label(states)?;
+    Some(match live_subthreads_label(states) {
+        Some(live) => format!("{count}: {live}"),
+        None => count,
+    })
+}
+
 /// "3 subthreads, 1 working · 2 subchats", what the details popover says a card's lineage
-/// holds, now that the sidebar no longer lists it.
-pub(super) fn lineage_label(subthreads: usize, working: usize, subchats: usize) -> Option<String> {
+/// holds.
+pub(super) fn lineage_label(subthreads: &[SubthreadState], subchats: usize) -> Option<String> {
     let subchats = match subchats {
         0 => None,
         1 => Some("1 subchat".to_string()),
         count => Some(format!("{count} subchats")),
     };
-    match (subthreads_label(subthreads, working), subchats) {
+    let subthreads =
+        subthreads_label(subthreads).map(|count| match live_subthreads_label(subthreads) {
+            Some(live) => format!("{count}, {live}"),
+            None => count,
+        });
+    match (subthreads, subchats) {
         (Some(subthreads), Some(subchats)) => Some(format!("{subthreads} · {subchats}")),
         (subthreads, subchats) => subthreads.or(subchats),
-    }
-}
-
-/// t3code's running-subagents badge: "2 subagents working".
-pub(super) fn working_subagents_label(working: usize) -> String {
-    match working {
-        1 => "1 subagent working".to_string(),
-        working => format!("{working} subagents working"),
     }
 }
 
@@ -220,43 +239,6 @@ pub(crate) fn render_status_pill(status: ThreadStatus) -> impl IntoElement {
             .weight(FontWeight::MEDIUM)
             .color(status.color()),
     )
-}
-
-/// The branch a terminal's folder is on, or outside git, where the folder is. Under a title
-/// that isn't the repository's name, the branch says which repository it's in.
-pub(super) fn folder_branch_label(
-    folder: &projects::TerminalFolder,
-    title: Option<&str>,
-) -> Option<String> {
-    if folder.is_repository {
-        let branch = folder.branch.as_deref()?;
-        Some(repository_branch(
-            title,
-            folder.repository.as_deref(),
-            branch,
-        ))
-    } else {
-        Some(
-            folder
-                .display_path
-                .clone()
-                .unwrap_or_else(|| folder.path.display().to_string()),
-        )
-    }
-}
-
-/// `repository/branch`, unless the title already is the repository's name.
-pub(super) fn repository_branch(
-    title: Option<&str>,
-    repository: Option<&str>,
-    branch: &str,
-) -> String {
-    match (title, repository) {
-        (Some(title), Some(repository)) if title != repository => {
-            format!("{repository}/{branch}")
-        }
-        _ => branch.to_string(),
-    }
 }
 
 /// A chat's icon, in a slot as wide as a project's icon so names line up.

@@ -75,12 +75,12 @@ pub(super) fn render_row(
                 .mt(if index == 0 { px(0.) } else { px(6.) })
                 .border_y_1()
                 .border_color(if is_current {
-                    colors.text_accent.opacity(0.25)
+                    colors.border_focused.opacity(0.25)
                 } else {
                     colors.border
                 })
                 .bg(if is_current {
-                    colors.text_accent.opacity(0.11)
+                    colors.border_focused.opacity(0.11)
                 } else {
                     colors.panel_background
                 })
@@ -103,7 +103,7 @@ pub(super) fn render_row(
                             .top_0()
                             .bottom_0()
                             .w(px(2.))
-                            .bg(colors.text_accent),
+                            .bg(colors.border_focused),
                     )
                 })
                 .child(Disclosure::new(
@@ -246,7 +246,7 @@ pub(super) fn render_row(
                     .flex_none()
                     .whitespace_nowrap()
                     .text_right()
-                    .text_color(colors.text_muted.opacity(0.7))
+                    .text_color(colors.editor_line_number)
                     .child(number.map(|number| number.to_string()).unwrap_or_default())
             };
             h_flex()

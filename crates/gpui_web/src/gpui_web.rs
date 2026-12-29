@@ -11,6 +11,8 @@ pub use canvas_fallback::CanvasFontFallback;
 mod canvas_size;
 #[cfg(target_family = "wasm")]
 mod canvas_text;
+#[cfg(target_family = "wasm")]
+mod clipboard;
 #[cfg(any(target_family = "wasm", test))]
 mod cursor;
 #[cfg(target_family = "wasm")]
@@ -27,6 +29,8 @@ mod http_client;
 mod ime_mirror;
 #[cfg(target_family = "wasm")]
 mod keyboard;
+#[cfg(any(target_family = "wasm", test))]
+mod keys;
 #[cfg(target_family = "wasm")]
 mod logging;
 #[cfg(any(target_family = "wasm", test))]
@@ -48,6 +52,8 @@ mod wheel;
 #[cfg(target_family = "wasm")]
 mod window;
 
+#[cfg(target_family = "wasm")]
+pub use clipboard::write_text_when_ready;
 #[cfg(target_family = "wasm")]
 pub use dispatcher::WebDispatcher;
 #[cfg(target_family = "wasm")]

@@ -1,7 +1,7 @@
 //! Settings › Skills' tests: skip reasons, and listing, creating and deleting skills on a
 //! machine and in Shared.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use agentz_protocol::Request;
@@ -674,22 +674,25 @@ fn github_skill_adds_the_checked_ones(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("github-skills-dialog").is_none());
 }
 
-/// An updated skill's Update (topic 9 A) replaces it with the offered commit, edited or not.
+/// An updated skill's Update (topic 9 A) replaces it with the offered commit, edited or not,
+/// and a second click while it runs asks for nothing.
 #[gpui::test]
 fn github_skill_update_replaces_it(cx: &mut TestAppContext) {
     let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
-    cx.update(|cx| {
+    let answers = Rc::new(Cell::new(true));
+    let client = cx.update(|cx| {
         crate::init_for_test(cx);
         super::super::init(cx);
         let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         let requests = requests.clone();
+        let answers = answers.clone();
         client.update(cx, |client, cx| {
             client.answer_for_test(move |request| {
                 requests.borrow_mut().push(request.clone());
                 match request {
                     Request::RepoSkills {
                         action: RepoRequest::Update { .. },
-                    } => Some(Response::Ok),
+                    } if answers.get() => Some(Response::Ok),
                     _ => None,
                 }
             });
@@ -716,6 +719,7 @@ fn github_skill_update_replaces_it(cx: &mut TestAppContext) {
             );
         });
         crate::machines::init_for_test(vec![client.clone()], cx);
+        client
     });
     let (page, cx) = open_page_with_dialogs(cx);
     page.update_in(cx, |page, window, cx| {
@@ -727,21 +731,23 @@ fn github_skill_update_replaces_it(cx: &mut TestAppContext) {
         .expect("the row offers Update");
     cx.simulate_click(bounds.center(), gpui::Modifiers::none());
     cx.run_until_parked();
-    let updates: Vec<Request> = requests
-        .borrow()
-        .iter()
-        .filter(|request| {
-            matches!(
-                request,
-                Request::RepoSkills {
-                    action: RepoRequest::Update { .. }
-                }
-            )
-        })
-        .cloned()
-        .collect();
+    let updates = || -> Vec<Request> {
+        requests
+            .borrow()
+            .iter()
+            .filter(|request| {
+                matches!(
+                    request,
+                    Request::RepoSkills {
+                        action: RepoRequest::Update { .. }
+                    }
+                )
+            })
+            .cloned()
+            .collect()
+    };
     assert_eq!(
-        updates,
+        updates(),
         [Request::RepoSkills {
             action: RepoRequest::Update {
                 name: "pdf".into(),
@@ -749,6 +755,18 @@ fn github_skill_update_replaces_it(cx: &mut TestAppContext) {
             },
         }]
     );
+
+    // Answered, it can be asked for again; until this one is, no more.
+    answers.set(false);
+    client.update(cx, |client, _| client.hold_unanswered_for_test());
+    for _ in 0..2 {
+        let bounds = cx
+            .debug_bounds("skill-update-0")
+            .expect("the row still offers Update");
+        cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+    }
+    assert_eq!(updates().len(), 2);
 }
 
 /// What Add names as its repository is the string that produced the listing — a tree

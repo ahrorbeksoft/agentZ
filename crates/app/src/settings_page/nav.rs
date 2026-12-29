@@ -382,6 +382,8 @@ impl SettingsPage {
             .child(
                 // Text rather than a `Label`, whose own color a hover can't change.
                 div()
+                    // Without an id of its own, text doesn't take its group's hover color.
+                    .id("label")
                     .flex_1()
                     .min_w_0()
                     .overflow_x_hidden()

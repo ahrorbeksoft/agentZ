@@ -14,6 +14,7 @@ use ui::{Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use crate::attachment_image::{MessagePiece, image_link_ranges, message_pieces};
+use crate::controls::{error_line, field_frame};
 use crate::thread_find::{
     FindOptions, FindTarget, MATCH_TOP_OFFSET, RESCAN_DELAY, Searched, ThreadFind, find_matches,
     find_query, merge_ranges,
@@ -487,7 +488,11 @@ impl AgentView {
 
     /// Zed's thread search bar: a strip under the header with the query and its options, ‹ ›,
     /// the count and ×, and why the query isn't a regular expression under them.
-    pub(super) fn render_find_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_find_bar(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let find = self.find.as_ref()?;
         let colors = cx.theme().colors();
         let query = find.input.read(cx).text().clone();
@@ -533,22 +538,15 @@ impl AgentView {
                         .w_full()
                         .gap_2()
                         .child(
-                            h_flex()
-                                .min_h_8()
+                            field_frame(focus.is_focused(window), is_invalid, cx)
                                 .min_w_32()
                                 .flex_1()
-                                .px_1p5()
-                                .border_1()
-                                .border_color(colors.border)
-                                .bg(colors.editor_background)
-                                .rounded_md()
+                                .pr_0p5()
                                 .child(
                                     div()
                                         .debug_selector(|| "thread-find-query".into())
-                                        .px_1()
                                         .flex_1()
                                         .min_w_0()
-                                        .text_sm()
                                         .when(is_invalid, |this| {
                                             this.text_color(Color::Error.color(cx))
                                         })
@@ -630,7 +628,7 @@ impl AgentView {
                 .children(find.error.clone().map(|error| {
                     div()
                         .debug_selector(|| "thread-find-error".into())
-                        .child(Label::new(error).size(LabelSize::Small).color(Color::Error))
+                        .child(error_line(error))
                 }))
                 .into_any_element(),
         )

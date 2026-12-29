@@ -333,7 +333,7 @@ impl Render for UpdateDialog {
                     .children(skipped),
             )
             .child(dialog_footer(
-                Some(footer_note(self.footer(), Color::Muted)),
+                Some(footer_note(self.footer())),
                 vec![
                     footer_button(
                         "update-dialog-cancel",

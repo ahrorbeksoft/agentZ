@@ -32,7 +32,7 @@ use crate::attachment_image::{
 use crate::quick_loading::{loading_ring, shown_once_slow};
 use crate::status_marks::render_failed_icon;
 
-pub(super) const MEDIA_KEY_CONTEXT: &str = "FileViewerMedia";
+pub(crate) const MEDIA_KEY_CONTEXT: &str = "FileViewerMedia";
 const STRIP_HEIGHT: Pixels = px(84.);
 const THUMBNAIL_SIZE: Size<Pixels> = Size {
     width: px(88.),
@@ -703,8 +703,11 @@ impl FileViewer {
     ) -> AnyElement {
         let last = media.items.len() - 1;
         let colors = cx.theme().colors();
-        let (accent, border, background) =
-            (colors.text_accent, colors.border, colors.element_background);
+        let (accent, border, background) = (
+            colors.border_focused,
+            colors.border,
+            colors.element_background,
+        );
         let mut thumbnails = Vec::with_capacity(media.items.len());
         for (index, item) in media.items.iter().enumerate() {
             let is_shown = index == media.shown;

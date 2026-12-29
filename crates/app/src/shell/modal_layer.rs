@@ -2,13 +2,16 @@
 //! card on a phone (`design/mobile-view`, topic 13 A).
 
 use gpui::{
-    AnyElement, AnyView, App, Context, Entity, FocusHandle, Focusable, MouseButton, Window, div, px,
+    AnyElement, AnyView, App, Context, Entity, FocusHandle, Focusable, MouseButton, Window, div,
 };
 
 use ui::prelude::*;
 
 use super::Shell;
-use crate::dialog_layout::{DIALOG_MARGIN, PhoneDialog, SHEET_TOP_GAP, render_phone_dialog};
+use crate::dialog_layout::{
+    DIALOG_DIM, DIALOG_MARGIN, PHONE_SHEET_DIM, PICKER_TOP, PhoneDialog, SHEET_TOP_GAP,
+    render_phone_dialog,
+};
 use crate::form_fields::keyboard_scope;
 use crate::responsive::SafeAreaInsets;
 
@@ -98,10 +101,14 @@ impl Shell {
                         backdrop.items_center()
                     } else {
                         // As tall as the picker, so a press under it is one beside it.
-                        backdrop.items_start().pt(px(96.))
+                        backdrop.items_start().pt(PICKER_TOP)
                     }
                 })
-                .bg(gpui::black().opacity(if is_phone { 0.45 } else { 0.25 }))
+                .bg(gpui::black().opacity(if is_phone {
+                    PHONE_SHEET_DIM
+                } else {
+                    DIALOG_DIM
+                }))
                 // As Zed's modal layer: nothing under the backdrop gets the mouse
                 // (the title bar would start a window drag and swallow the click),
                 // and pressing on it dismisses at once.

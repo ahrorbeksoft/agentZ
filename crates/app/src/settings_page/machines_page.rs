@@ -197,7 +197,7 @@ impl SettingsPage {
                                 .iter()
                                 .any(|client| client.read(cx).is_checking_routes()),
                         ))
-                        .tooltip(Tooltip::text("Try every machine's routes now"))
+                        .tooltip(Tooltip::text("Try Every Machine's Routes Now"))
                         .on_click(move |_, _, cx| {
                             for client in &remote {
                                 client.update(cx, |client, cx| client.check_routes(cx));
@@ -497,7 +497,7 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) {
         let answer = window.prompt(
-            PromptLevel::Warning,
+            PromptLevel::Info,
             &format!("Remove {name}?"),
             Some(
                 "agentZ stops connecting to it. Its server keeps running there, with its agents and threads; add it again to see them.",

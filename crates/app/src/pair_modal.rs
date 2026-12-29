@@ -17,8 +17,9 @@ use text_input::{TextInput, TextInputEvent};
 use ui::{ListItem, ListItemSpacing, prelude::*};
 
 use crate::dialog_layout::{
-    DialogFrame, FooterRole, dialog_body, dialog_field, dialog_footer, dialog_heading, dialog_line,
-    dialog_surface, footer_button, in_sheet, sheet_header, sheet_header_action,
+    DialogFrame, FooterRole, dialog_body, dialog_error, dialog_field, dialog_footer,
+    dialog_heading, dialog_line, dialog_surface, footer_button, footer_note, in_sheet,
+    sheet_header, sheet_header_action,
 };
 use crate::discovery::FoundMachine;
 use crate::machines::Machines;
@@ -306,20 +307,11 @@ impl Render for PairModal {
         let title = "Add Machine";
         let subtitle = "Pair this browser with a machine running agentZ.";
         let submit_label = "Pair";
-        let note = match &self.error {
-            Some(error) => Label::new(error.clone())
-                .size(LabelSize::Small)
-                .color(Color::Error)
-                .into_any_element(),
-            None if is_pairing => {
-                loading_line(format!("Pairing with {address}…")).into_any_element()
-            }
-            None => {
-                Label::new("Run agentz-server pair there, or open its Settings \u{203a} Sharing.")
-                    .size(LabelSize::Small)
-                    .color(Color::Muted)
-                    .into_any_element()
-            }
+        let error = self.error.clone().map(|error| dialog_error(error, window));
+        let note = if is_pairing {
+            loading_line(format!("Pairing with {address}…")).into_any_element()
+        } else {
+            footer_note("Run agentz-server pair there, or open its Settings \u{203a} Sharing.")
         };
         let fields = v_flex()
             .gap_3()
@@ -371,6 +363,7 @@ impl Render for PairModal {
                             .min_h_0()
                             .overflow_y_scroll()
                             .child(fields.px_4().py_2())
+                            .children(error)
                             .child(div().px_4().pb_4().child(note)),
                     )
                 } else {
@@ -379,6 +372,7 @@ impl Render for PairModal {
                             .child(dialog_heading(title, subtitle, window, cx))
                             .child(fields),
                     )
+                    .children(error)
                     .child(dialog_footer(
                         Some(note),
                         vec![

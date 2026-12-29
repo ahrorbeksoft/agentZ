@@ -143,3 +143,38 @@ fn phone_archiving_the_open_thread_returns_to_the_list(cx: &mut TestAppContext) 
     });
     assert!(cx.debug_bounds("mobile-home").is_some());
 }
+
+/// On a thread's page, away from the list, its sheet changes nothing while its machine is
+/// offline, and a change asked for another way is said to be refused at the bottom.
+#[gpui::test]
+fn an_offline_threads_page_says_what_it_refuses(cx: &mut TestAppContext) {
+    let key = init_shell_with_thread(cx);
+    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
+    phone_size(cx);
+    shell.update_in(cx, |shell, window, cx| shell.open_thread(key, window, cx));
+    let client = cx.update(|_, cx| Machines::local(cx));
+    client.update(cx, |client, cx| {
+        let status = crate::server_client::MachineStatus::Reconnecting("no route".into());
+        client.set_status_for_test(status, cx)
+    });
+    cx.run_until_parked();
+    for selector in ["mobile-thread-menu", "thread-menu-archive"] {
+        let target = cx.debug_bounds(selector).expect(selector);
+        cx.simulate_click(target.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+    }
+    assert!(
+        cx.debug_bounds("thread-menu-archive").is_some(),
+        "still open"
+    );
+    assert!(cx.debug_bounds("refusal-notice").is_none());
+
+    let store = client.read_with(cx, |client, _| client.projects().clone());
+    store.update(cx, |store, cx| store.archive_thread(ThreadId(10), cx));
+    cx.run_until_parked();
+    let notice = cx.debug_bounds("refusal-notice").expect("the notice");
+    assert!(
+        notice.bottom() <= px(844.) && notice.top() > px(700.),
+        "{notice:?}"
+    );
+}

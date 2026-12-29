@@ -1,3 +1,7 @@
+# What the surfaces in `curated/agentz.json` take their colors from
+
+`src/curated.py` builds them, and changes colors until every word reads.
+
 ## [One Dark](https://github.com/atom/atom/tree/master/packages/one-dark-ui)
 
 The MIT License (MIT)
@@ -48,24 +52,27 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+********************************************************************************
+
 ## [JetBrains Themes](https://github.com/artemevsevev/zed-theme-jetbrains)
 
-JetBrains Dark, JetBrains Light, JetBrains Islands Dark, and JetBrains Islands Light.
-Copyright 2025 Artem Evsevev. Licensed under the Apache License, Version 2.0; see `jetbrains/LICENSE`.
+JetBrains Dark and JetBrains Islands: their colors, some of them changed, and the syntax colors in
+`src/syntax.json`. Copyright 2025 Artem Evsevev. Licensed under the Apache License, Version 2.0; see
+`src/jetbrains/LICENSE`.
 
-## Zed User and Extension Themes (`zed/`)
+********************************************************************************
 
-Bundled from local Zed themes and installed Zed theme extensions:
-- One Dark Classic Atom (Eden Caldas)
-- One Dark Pro Night Flat (OpenAI)
-- Claude Code Inspired Dark (Eric Buess)
-- Claude Vellum Light and Claude Onyx Dark (leisure462)
-- Claude Warm and Claude Warm Light (Custom)
+## Zed themes
 
-## [t3code's palettes](https://github.com/pingdotgg/t3code) (`t3code/`)
+- Claude Onyx: Claude Onyx Dark (leisure462)
+- Claude Warm: Claude Warm (Custom)
 
-T3 Code, Ocean, Grove, Ember, Iris and T3 Chat, from t3code's built-in palettes
-(`packages/shared/src/themePalettes.ts`), converted to Zed theme files by `src/t3code.py`.
+********************************************************************************
+
+## [t3code's palettes](https://github.com/pingdotgg/t3code)
+
+T3 Code, Ocean, Grove, Iris and Ember, and Ocean Light, Grove Light and Iris Light, from t3code's
+built-in palettes (`packages/shared/src/themePalettes.ts`), with some colors changed.
 
 MIT License
 

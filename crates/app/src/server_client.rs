@@ -157,6 +157,8 @@ pub enum ServerUpdate {
 pub enum ServerClientEvent {
     /// An agent on this machine wants a tool run on another.
     RelayToolCall(RelayToolCall),
+    /// The agent's call that runs a command on another machine is gone, so it stops there.
+    StopRelayedCommand { machine: String, command: String },
     /// Another machine's pages server needs this machine's artifacts answered.
     RelayArtifact {
         relay_id: u64,
@@ -174,7 +176,6 @@ pub enum ServerClientEvent {
     AppCall {
         call_id: u64,
         call: agentz_protocol::setup::AppCall,
-        from: agentz_protocol::setup::ToolOrigin,
     },
     /// The title the user asked for didn't come, and why.
     TitleFailed(String),
@@ -860,6 +861,30 @@ impl ServerClient {
             if let Err(error) = response.await {
                 log::error!("{description} failed: {error:#}");
             }
+        })
+        .detach();
+    }
+
+    /// [`Self::send`] for a change the app's copy of the projects shows already: if it fails,
+    /// the copy is put right as the next session starts.
+    pub fn send_change(client: &Entity<Self>, request: Request, cx: &mut App) {
+        let description = request_name(&request);
+        let response = client.update(cx, |client, _| {
+            client.change_sent();
+            client.request(request)
+        });
+        let client = client.downgrade();
+        cx.spawn(async move |cx| {
+            let failed = match response.await {
+                Ok(_) => false,
+                Err(error) => {
+                    log::error!("{description} failed: {error:#}");
+                    true
+                }
+            };
+            client
+                .update(cx, |client, _| client.change_answered(failed))
+                .ok();
         })
         .detach();
     }

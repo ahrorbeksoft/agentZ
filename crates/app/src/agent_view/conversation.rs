@@ -12,6 +12,7 @@ use util::ResultExt as _;
 use crate::project_store::ThreadStatus;
 use crate::quick_loading::loading_line;
 use crate::status_marks::render_status_icon;
+use crate::theme_colors::words_on_tint;
 
 use super::timeline::Row;
 use super::turn_rail::TurnsInView;
@@ -411,7 +412,9 @@ impl AgentView {
         // behind the pill would show through.
         let mut thread_background = cx.theme().colors().editor_background;
         thread_background.a = 1.;
-        let background = thread_background.blend(color.opacity(0.16));
+        const TINT: f32 = 0.16;
+        let background = thread_background.blend(color.opacity(TINT));
+        let words = words_on_tint(color, TINT, cx);
         Some(
             h_flex()
                 .absolute()
@@ -434,7 +437,7 @@ impl AgentView {
                         .border_color(color.opacity(0.4))
                         .bg(background)
                         .text_size(rems_from_px(12_f32))
-                        .text_color(color)
+                        .text_color(words)
                         .cursor_pointer()
                         .on_click(cx.listener(|this, _, _, cx| {
                             if let Some((row, _)) = this.first_waiting(cx) {
@@ -487,6 +490,7 @@ impl AgentView {
         // Opaque, as the panel's background is see-through over a blurred window.
         let mut background = colors.elevated_surface_background;
         background.a = 1.;
+        let hovered = background.blend(colors.element_hover);
         Some(
             h_flex()
                 .absolute()
@@ -513,7 +517,7 @@ impl AgentView {
                         .text_size(rems_from_px(12_f32))
                         .text_color(colors.text)
                         .cursor_pointer()
-                        .hover(|style| style.bg(colors.element_hover))
+                        .hover(move |style| style.bg(hovered))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.list_state.set_follow_mode(FollowMode::Tail);
                             this.drawn_at_end = true;

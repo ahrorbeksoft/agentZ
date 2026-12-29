@@ -289,7 +289,7 @@ impl ThreadInspector {
         let machine = self.machine(cx);
         let machines = Machines::global(cx).read(cx);
         let label = machines.label(machine, cx);
-        let icon = machines.machine_icon(machine, cx);
+        let icon = machines.machine_mark(machine, cx);
         let route_mark = machines.route_mark(machine, cx);
         let folder = self
             .store
@@ -369,7 +369,7 @@ pub(crate) fn context_color(ratio: f32, cx: &App) -> Hsla {
     } else if ratio >= METER_WARNING {
         status.warning
     } else {
-        cx.theme().colors().text_accent
+        cx.theme().colors().border_focused
     }
 }
 

@@ -654,3 +654,119 @@ async fn a_request_id_reused_for_another_message_is_refused() {
         assert_eq!(code, "invalid_request");
     }
 }
+
+/// A call tried again with its `clientRequestId` while the first still makes its worktree waits
+/// for that one, rather than starting a second thread or task on the same prompt.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_retry_waits_for_the_call_still_at_work() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let repository = server.project_dir.path();
+    git(repository, &["init", "-q", "-b", "main"]).await;
+    git(repository, &["config", "user.name", "Test"]).await;
+    git(repository, &["config", "user.email", "test@example.com"]).await;
+    std::fs::write(repository.join("README.md"), "one\n").expect("a file");
+    git(repository, &["add", "."]).await;
+    git(repository, &["commit", "-q", "-m", "first"]).await;
+    // Checking the worktree out takes a while.
+    let hook = repository.join(".git/hooks/post-checkout");
+    std::fs::create_dir_all(repository.join(".git/hooks")).expect("hooks folder");
+    std::fs::write(&hook, "#!/bin/sh\nsleep 0.5\n").expect("hook");
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+
+    let mut client = server.connect().await;
+    let thread = client.create_thread(&server).await;
+    client.wait_until_ready(thread).await;
+    let mut retrying = server.connect().await;
+    for (tool, arguments, id) in [
+        (
+            "agentz_thread_launch",
+            json!({"clientRequestId": "one", "workspaceStrategy": {"type": "worktree"}}),
+            "threadId",
+        ),
+        (
+            "delegate_task",
+            json!({
+                "clientRequestId": "one",
+                "task": "hello",
+                "workspaceStrategy": {"type": "worktree"},
+            }),
+            "taskId",
+        ),
+    ] {
+        let (first, retried) = tokio::join!(
+            client.tool(thread, tool, arguments.clone()),
+            retrying.tool(thread, tool, arguments.clone()),
+        );
+        assert!(first[id].is_u64(), "{first}");
+        assert_eq!(first[id], retried[id], "{tool}");
+    }
+    let worktrees = git(repository, &["worktree", "list", "--porcelain"]).await;
+    assert_eq!(
+        worktrees.matches("worktree ").count(),
+        3,
+        "the checkout and one for each: {worktrees}"
+    );
+}
+
+/// A page of a thread's long messages stays under what agents take in one answer, and reading
+/// on from it leaves nothing out.
+#[tokio::test(flavor = "multi_thread")]
+async fn long_messages_are_read_over_more_pages() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let thread = client.create_thread(&server).await;
+    client.wait_until_ready(thread).await;
+    for letter in ["a", "b", "c"] {
+        client.prompt_and_wait(thread, &letter.repeat(25_000)).await;
+    }
+
+    let mut texts = Vec::new();
+    let mut pages = 0;
+    let mut after = Value::Null;
+    loop {
+        let page = client
+            .tool(
+                thread,
+                "agentz_thread_read",
+                json!({
+                    "threadId": thread.0,
+                    "maxCharsPerItem": 50_000,
+                    "afterPosition": after,
+                }),
+            )
+            .await;
+        assert!(
+            page.to_string().len() < 70_000,
+            "{}",
+            page.to_string().len()
+        );
+        texts.extend(
+            page["items"]
+                .as_array()
+                .expect("items")
+                .iter()
+                .map(|item| item["text"].as_str().expect("text").to_string()),
+        );
+        pages += 1;
+        if page["hasMore"] == json!(false) {
+            break;
+        }
+        after = page["nextPosition"].clone();
+    }
+    assert!(pages > 1, "the size cut the page");
+    let sent: Vec<String> = ["a", "b", "c"]
+        .iter()
+        .flat_map(|letter| {
+            let text = letter.repeat(25_000);
+            [text.clone(), format!("Echo: {text}")]
+        })
+        .collect();
+    assert_eq!(texts.len(), sent.len());
+    assert!(texts == sent, "the messages, whole and in order");
+}

@@ -161,7 +161,7 @@ fn send_circle(
     let colors = cx.theme().colors();
     let (bg, fg) = if style.phone {
         if can_send {
-            (colors.text_accent, colors.editor_background)
+            (colors.border_focused, colors.editor_background)
         } else {
             (colors.element_selected, colors.text_muted)
         }

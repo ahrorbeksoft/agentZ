@@ -817,8 +817,14 @@ impl DictationSession {
                 Ok(shown) => {
                     if let Some(edit) = shown.edit {
                         let volatile = shown.volatile.clone();
+                        let continues = placement.has_edited();
                         let range = composer.update(cx, |composer, cx| {
-                            let range = composer.replace_text(edit.range.clone(), &edit.text, cx);
+                            let range = composer.replace_guess(
+                                edit.range.clone(),
+                                &edit.text,
+                                continues,
+                                cx,
+                            );
                             composer.set_dimmed_range(
                                 volatile.map(|volatile| {
                                     range.start + volatile.start..range.start + volatile.end
@@ -866,8 +872,9 @@ impl DictationSession {
         };
         let current = composer.read(cx).text().to_string();
         if let Ok(Some(edit)) = active.placement.restore(&current) {
+            let continues = active.placement.has_edited();
             composer.update(cx, |composer, cx| {
-                composer.replace_text(edit.range, &edit.text, cx);
+                composer.replace_guess(edit.range, &edit.text, continues, cx);
                 composer.set_dimmed_range(None, cx);
             });
         }

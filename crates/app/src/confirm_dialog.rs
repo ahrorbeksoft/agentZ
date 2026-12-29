@@ -1,7 +1,8 @@
-//! agentZ's own dialog for confirming a destructive action, such as logging out of an agent:
-//! an icon in the danger tint, or a warning's in amber, beside the question, what will happen,
-//! an optional box, and Cancel beside a red button. It sits in the shell's modal layer,
-//! centered, as t3code's dialogs do.
+//! agentZ's own dialog for confirming what can't simply be done again, such as logging out of an
+//! agent: an icon in the accent's tint, or a warning's in amber, beside the question, what will
+//! happen, an optional box, and Cancel beside the main button. The icon and the button are red
+//! where it deletes something. It sits in the shell's modal layer, centered, as t3code's dialogs
+//! do.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -53,8 +54,9 @@ pub struct ConfirmRequest {
     pub confirm_label: SharedString,
     pub cancel_label: SharedString,
     pub on_confirm: Rc<dyn Fn(&mut Window, &mut App)>,
-    /// Whether it deletes, stops or uses something up, which its icon and its main button say
-    /// in red. The accent's else, as any dialog's main button.
+    /// Whether it deletes something for good, which its icon and its main button say in red.
+    /// Logging out, stopping and restarting can be undone, and have the accent, as any dialog's
+    /// main button.
     pub is_destructive: bool,
     /// A box under the message, which `on_confirm` reads.
     pub check: Option<ConfirmCheck>,
@@ -84,7 +86,7 @@ impl ConfirmRequest {
             confirm_label: "Log Out".into(),
             detail: None,
             cancel_label: "Cancel".into(),
-            is_destructive: true,
+            is_destructive: false,
             on_confirm: Rc::new(on_confirm),
             check: None,
             opens_by_itself: false,
@@ -116,7 +118,7 @@ impl ConfirmRequest {
             confirm_label: "Log Out".into(),
             detail: None,
             cancel_label: "Cancel".into(),
-            is_destructive: true,
+            is_destructive: false,
             on_confirm: Rc::new(on_confirm),
             check: None,
             opens_by_itself: false,
@@ -171,7 +173,7 @@ impl ConfirmRequest {
             confirm_label: "Use Reset".into(),
             detail: None,
             cancel_label: "Cancel".into(),
-            is_destructive: true,
+            is_destructive: false,
             on_confirm: Rc::new(on_confirm),
             check: None,
             opens_by_itself: false,
@@ -202,7 +204,7 @@ impl ConfirmRequest {
             }),
             detail: None,
             cancel_label: "Cancel".into(),
-            is_destructive: true,
+            is_destructive: false,
             check: Some(ConfirmCheck {
                 label: label.into(),
                 detail: None,
@@ -228,7 +230,7 @@ impl ConfirmRequest {
             }),
             detail: None,
             cancel_label: "Cancel".into(),
-            is_destructive: true,
+            is_destructive: false,
             check: Some(ConfirmCheck {
                 label: "Delete local data".into(),
                 detail: Some("(machines, tokens and settings in this browser)".into()),
@@ -394,7 +396,7 @@ impl ConfirmRequest {
             detail: Some(error.into()),
             confirm_label: "Restart Server".into(),
             cancel_label: "Keep Running".into(),
-            is_destructive: true,
+            is_destructive: false,
             on_confirm: Rc::new(on_confirm),
             check: None,
             opens_by_itself: true,
@@ -415,7 +417,7 @@ impl ConfirmRequest {
             detail: None,
             confirm_label: "Restart and Update".into(),
             cancel_label: "Cancel".into(),
-            is_destructive: true,
+            is_destructive: false,
             on_confirm: Rc::new(on_confirm),
             check: None,
             opens_by_itself: false,
@@ -605,9 +607,11 @@ impl Render for ConfirmDialog {
         } else {
             (FooterRole::Primary, Color::Accent)
         };
-        // The triangle only warns, and is amber wherever it shows.
+        // The triangle only warns, and is amber wherever it shows; the mark of what failed is
+        // red.
         let icon_color = match self.request.icon {
             IconName::Warning => Color::Warning,
+            IconName::StatusFailed => Color::Error,
             _ => color,
         };
         dialog_surface(DialogFrame::Card, CONFIRM_WIDTH, window, cx)

@@ -248,6 +248,7 @@ pub(super) fn init_places(cx: &mut TestAppContext) {
     cx.update(|cx| {
         crate::init_for_test(cx);
         let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
+        client.update(cx, |client, cx| client.set_online_for_test(cx));
         let projects = client.read(cx).projects().clone();
         let thread: projects::Thread = serde_json::from_value(serde_json::json!({
             "id": 5,

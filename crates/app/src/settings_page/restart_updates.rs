@@ -173,7 +173,7 @@ pub(crate) fn restart_stops_message(client: &ServerClient, cx: &App) -> Option<S
 /// The confirmation's title and message for restarting these servers to update them.
 pub(crate) fn restart_update_message(stops: &[RestartStops]) -> (String, String) {
     const COMES_BACK: &str = "Turns continue where they left off, agent CLIs in terminals come \
-                              back with their sessions, and shells start fresh.";
+                              back with their sessions, and terminals start fresh.";
     let anything_stops = stops
         .iter()
         .any(|stops| stops.turns > 0 || stops.terminals > 0);

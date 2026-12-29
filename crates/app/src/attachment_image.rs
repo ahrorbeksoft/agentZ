@@ -32,7 +32,7 @@ use crate::machines::{MachineId, Machines};
 use crate::quick_loading::loading_ring;
 use crate::server_client::ServerClient;
 
-const VIEWER_KEY_CONTEXT: &str = "ImageViewer";
+pub(crate) const VIEWER_KEY_CONTEXT: &str = "ImageViewer";
 /// In the viewer's key context while a label or note is typed on the image, whose field takes
 /// the keys the viewer otherwise has.
 const TYPING_KEY_CONTEXT: &str = "typing";

@@ -13,8 +13,7 @@ use super::agent_env::{EnvRow, new_text_input, new_variable_row};
 use super::kept_forms::{KeptForms, field_texts};
 use super::rows::{render_row, render_section, render_section_with_actions};
 use super::{AgentsPage, SettingsPage};
-use crate::controls::{ActionButton, ActionStyle, text_field};
-use crate::status_marks::render_failed_icon;
+use crate::controls::{ActionButton, ActionStyle, error_line, text_field};
 
 impl SettingsPage {
     /// Opens Add Custom Agent, or the form for the custom agent given, filled in from it.
@@ -285,12 +284,8 @@ impl SettingsPage {
             .into_any_element();
 
         let error = form.error.clone().map(|error| {
-            h_flex()
+            error_line(error)
                 .debug_selector(|| "custom-agent-error".into())
-                .gap_2()
-                .items_start()
-                .child(render_failed_icon())
-                .child(Label::new(error).size(LabelSize::Small).color(Color::Error))
                 .into_any_element()
         });
         let is_saving = form.saving.is_some();

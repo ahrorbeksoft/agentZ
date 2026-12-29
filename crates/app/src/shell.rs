@@ -29,7 +29,7 @@ use crate::terminal_thread_view::TerminalThreadView;
 use crate::text_size;
 use crate::welcome::{Section, SectionButton, render_welcome};
 use crate::window_decorations::{self, RoundedTopCorners as _};
-use crate::{NewThread, OpenFolder, OpenSettings};
+use crate::{AddProject, NewThread, OpenSettings};
 
 mod artifact_pages;
 mod attention;
@@ -475,8 +475,8 @@ impl Shell {
                     MachinesEvent::Archiving(thread) => {
                         this.open_draft_after_archiving(*thread, window, cx)
                     }
-                    // The sidebar offers to undo it.
-                    MachinesEvent::Undoable(..) => {}
+                    // The sidebar offers to undo it, or says it was refused.
+                    MachinesEvent::Undoable(..) | MachinesEvent::Refused(_) => {}
                     // A page asked for its thread, as clicking a notification does.
                     MachinesEvent::ShowThread(thread) => {
                         window.activate_window();
@@ -700,9 +700,9 @@ impl Shell {
         let get_started = Section::new("Get Started")
             .when(has_machine, |section| {
                 section.button(SectionButton::for_action(
-                    "Open Folder…",
+                    "Add Project…",
                     IconName::FolderOpen,
-                    &OpenFolder,
+                    &AddProject,
                     focus,
                     cx,
                 ))
@@ -987,6 +987,7 @@ impl Render for Shell {
                 )
             })
             .children(self.render_dictation_pill(cx))
+            .children(self.render_refusal_notice(window, cx))
             .when_some(sheet, |shell, (name, sheet)| {
                 shell
                     .children(self.render_title_bar_dim(window))
