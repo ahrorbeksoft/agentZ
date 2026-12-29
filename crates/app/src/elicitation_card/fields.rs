@@ -11,7 +11,7 @@ use super::form::{
     ChoiceOption, Field, FormState, multi_select_options, property_description, property_title,
     single_select_options,
 };
-use crate::controls::{CONTROL_TEXT_SIZE, field_label, text_field};
+use crate::controls::{CONTROL_TEXT_SIZE, field_label, pressable, text_field};
 
 impl ElicitationCard {
     pub(super) fn render_form(
@@ -92,26 +92,32 @@ impl ElicitationCard {
             h_flex()
                 .gap_2()
                 .when(self.step > 0, |this| {
+                    let card = cx.entity();
                     this.child(
-                        h_flex()
-                            .id(("elicitation-back", id))
-                            .debug_selector(move || format!("elicitation-back-{id}"))
-                            .gap_1()
-                            .cursor_pointer()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.step = this.step.saturating_sub(1);
-                                cx.notify();
-                            }))
-                            .child(
-                                Icon::new(IconName::ChevronLeft)
-                                    .size(IconSize::XSmall)
-                                    .color(Color::Muted),
-                            )
-                            .child(
-                                Label::new("Back")
-                                    .size(LabelSize::Small)
-                                    .color(Color::Muted),
-                            ),
+                        pressable(
+                            h_flex()
+                                .id(("elicitation-back", id))
+                                .debug_selector(move || format!("elicitation-back-{id}"))
+                                .gap_1()
+                                .rounded_sm(),
+                            move |_, cx| {
+                                card.update(cx, |this, cx| {
+                                    this.step = this.step.saturating_sub(1);
+                                    cx.notify();
+                                })
+                            },
+                            cx,
+                        )
+                        .child(
+                            Icon::new(IconName::ChevronLeft)
+                                .size(IconSize::XSmall)
+                                .color(Color::Muted),
+                        )
+                        .child(
+                            Label::new("Back")
+                                .size(LabelSize::Small)
+                                .color(Color::Muted),
+                        ),
                     )
                 })
                 .child(div().flex_1())
@@ -174,29 +180,36 @@ impl ElicitationCard {
         if !is_open {
             let name = name.to_string();
             let input = input.clone();
+            let card = cx.entity();
+            let selector = format!("elicitation-other-{id}-{name}");
             return Some(
                 h_flex()
-                    .id(SharedString::from(format!("elicitation-other-{id}-{name}")))
-                    .debug_selector({
-                        let name = name.clone();
-                        move || format!("elicitation-other-{id}-{name}")
-                    })
-                    .gap_1()
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.opened_others.insert(name.clone());
-                        window.focus(&input.focus_handle(cx), cx);
-                        cx.notify();
-                    }))
                     .child(
-                        Icon::new(IconName::Plus)
-                            .size(IconSize::XSmall)
-                            .color(Color::Muted),
-                    )
-                    .child(
-                        Label::new(format!("{title}…"))
-                            .size(LabelSize::Small)
-                            .color(Color::Muted),
+                        pressable(
+                            h_flex()
+                                .id(SharedString::from(selector.clone()))
+                                .debug_selector(move || selector)
+                                .gap_1()
+                                .rounded_sm(),
+                            move |window, cx| {
+                                card.update(cx, |this, cx| {
+                                    this.opened_others.insert(name.clone());
+                                    cx.notify();
+                                });
+                                window.focus(&input.focus_handle(cx), cx);
+                            },
+                            cx,
+                        )
+                        .child(
+                            Icon::new(IconName::Plus)
+                                .size(IconSize::XSmall)
+                                .color(Color::Muted),
+                        )
+                        .child(
+                            Label::new(format!("{title}…"))
+                                .size(LabelSize::Small)
+                                .color(Color::Muted),
+                        ),
                     )
                     .into_any_element(),
             );
@@ -292,7 +305,7 @@ impl ElicitationCard {
                         .any(|required| required == name),
                     _ => false,
                 };
-                let focus_ring = crate::theme_colors::focus_ring(cx);
+                let focus_ring = ui::utils::focus_ring(cx);
                 let state = if *value {
                     ToggleState::Selected
                 } else {

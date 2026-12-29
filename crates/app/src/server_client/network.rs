@@ -56,6 +56,13 @@ impl ServerClient {
         self.network.connections
     }
 
+    /// The machine's connection came back, as a new one.
+    #[cfg(test)]
+    pub(crate) fn reconnect_for_test(&mut self, cx: &mut Context<Self>) {
+        self.network.reconnected();
+        self.set_online_for_test(cx);
+    }
+
     /// Whether Settings › Sharing shows this machine: its server sends the status as it
     /// changes only while it does.
     pub fn watch_network(&mut self, watches: bool, cx: &App) {

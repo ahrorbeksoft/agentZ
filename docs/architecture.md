@@ -353,7 +353,7 @@ list, most of them unused (`unused_workspace_dependencies` is allowed).
 | `registry` | `AgentRegistryStore`: the ACP Registry (`index.rs`), installs (binary archives, or npm) and launch commands (`install.rs`); `node_runtime.rs` finds or downloads Node.js. |
 | `paths` | Data locations (`AGENTZ_DATA_DIR` overrides). |
 | `window_pictures` | Copying a picture for behind the window into `backgrounds/`: turned, scaled down and once more softened (HEIC through `sips`). The app copies the desktop's; the server, a browser's. |
-| `text_input` | The text field: one line that scrolls sideways to keep the cursor in view, or several that wrap and grow from a resting height (`min_lines`) to a limit, then scroll (`multi_line` with line breaks, as the composer's; `wrapping` without, as a form's text field's). The composer's chips, and the copy that takes them along (`CopiedChip`). Its text and undo (the latest 200 edits, within 16 MB of text) are in `content.rs`, layout and painting in `element.rs` (the text is shaped once a frame, its measured lines kept for the layout, and only the lines in view are painted), keys and the mouse in `actions.rs`, the input method in `input_handler.rs`, and the edit menu in `edit_menu.rs`: every input asks for the software keyboard when it's tapped (`Window::request_virtual_keyboard`, a no-op off touch web), and a right-click or a long press opens the one menu every input shares (Cut, Copy, Paste, Paste as Plain Text where the owner pastes, Select All). A long press first selects the word under the finger, and on a touch screen the input keeps focus while the menu is up, the rows finger-sized without key hints. |
+| `text_input` | The text field: one line that scrolls sideways to keep the cursor in view, or several that wrap and grow from a resting height (`min_lines`) to a limit, then scroll (`multi_line` with line breaks, as the composer's; `wrapping` without, as a form's text field's; `keeps_line_breaks`, one line that keeps the pasted ones and draws them as spaces, a secret's). The composer's chips, and the copy that takes them along (`CopiedChip`). Its text and undo (the latest 200 edits, within 16 MB of text) are in `content.rs`, layout and painting in `element.rs` (the text is shaped once a frame, its measured lines kept for the layout, and only the lines in view are painted), keys and the mouse in `actions.rs`, the input method in `input_handler.rs`, and the edit menu in `edit_menu.rs`: every input asks for the software keyboard when it's tapped (`Window::request_virtual_keyboard`, a no-op off touch web), and a right-click or a long press opens the one menu every input shares (Cut, Copy, Paste, Paste as Plain Text where the owner pastes, Select All). A long press first selects the word under the finger, and on a touch screen the input keeps focus while the menu is up, the rows finger-sized without key hints. |
 | `search_folding` | Matching typed text ignoring case and accents (t3code's `foldSearchText`), for the app's searches and the server's search of threads' messages alike: `fold_search_text`, `fuzzy_match`, and `folded_range`, where a match in the folded text is in the text as written. |
 | `theme_json` | The bundled JSON themes in `assets/themes`. |
 
@@ -1659,8 +1659,12 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   login already listed; a read that fails says why (`Account::read_error`) with Retry
   (`Request::RefreshUsage`), and Done keeps the account. Then it's "Account added": a
   small card with the account's email, plan and limits, where its settings were copied from,
-  and Done. Cancel, Escape or the backdrop remove an account that isn't logged in
-  (`SettingsPage::account_dialog_closed`). The server refuses a login that's an account
+  and Done. Cancel, Escape or the backdrop remove an account that never logged in
+  (`SettingsPage::account_dialog_closed`): not one whose login went through and hasn't been
+  checked yet, nor one whose session only ended with the machine's connection
+  (`AddingAccount::has_logged_in`). That connection ends every account's session on the page,
+  and `sync_account_sessions` opens each again on the next one. What a change to an account
+  failed with is said in the dialog that's open, or else on the page. The server refuses a login that's an account
   already listed: the first read to find an account Add Account made logged in
   (`Server::added_accounts`, so an account kept from before is never taken for one), with
   another listed account's email on the same plan (`AgentAccounts::listed_with_login`: one
@@ -1760,8 +1764,9 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   linked folders, `Request::AddSkill`) and Create a Skill (Zed's form and checks, Enter making
   a new line in its content, `Request::CreateSkill`). Tab and Shift-Tab go round a form's
   fields, as Zed's forms take them (`form_fields.rs`): this one, Add Custom Agent's, an MCP
-  server's and the Add Machine dialog's; an agent's form card goes through its fields and
-  checkboxes in the window's Tab order, as Zed's elicitation card does. The server writes a skill into a hidden
+  server's, an agent's Environment tab's and the Add Machine dialog's; an agent's form, question
+  and secret cards, the login dialogs, Add Account's and the agentZ account's go through
+  everything in them that takes the keys, buttons too (`tabs_within`). The server writes a skill into a hidden
   folder and moves it in place, then links each skill on its own into every account's skills
   folder (`skills::sync`): the first of its agent's `AgentDescription::skills_folders` that
   isn't `~/.agents/skills`, which many agents read whatever their home and agentZ never writes
@@ -1859,14 +1864,13 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
     Zed's URL checks), registers in Zed's order (agentZ's client metadata document at
     `https://agent.1lc.uz/oauth/client-metadata.json`, from `site/web/oauth/`, then DCR, then
     a Client ID the user adds, asked for only once a sign-in fails for want of one,
-    `ClientNeeded`), and answers the page to open (PKCE, `resource`). The app opens it; on an
-    SSH machine it forwards the callback's port over the SSH connection first, as
-    `agent_login::loopback_forwards` does for agents' logins. For a machine reached over the
-    network, Tailscale or the relay, the native app listens on the callback's port itself
-    and sends what the browser brings as `Complete` over its connection
-    (`loopback_callback`, as agents' logins do). The dialog's field also takes the address
-    the browser lands on (`Complete`), checked the same way: the only way in the web app,
-    which can't listen, and where the port is taken on the user's computer. The grant goes in
+    `ClientNeeded`), and answers the page to open (PKCE, `resource`). The app opens it, and gets
+    the browser back as an agent's login does (`page_callback.rs`: This Mac's own, a forward
+    over SSH, or listening on the port itself and sending what the browser brings as
+    `Complete` over its connection). The dialog then says "Approve access in your browser."
+    and waits, closing by itself. It asks for the address the browser lands on (`Complete`,
+    checked the same way) only where nothing takes it back: in the web app, which can't
+    listen, and where the port is taken on the user's computer. The grant goes in
     `mcp-sign-ins.json` (0600), keyed by server and URL, so saving a new URL signs it out; a
     server with an `Authorization` header never signs in. `LogOut` revokes where the issuer
     offers it.
@@ -1894,10 +1898,12 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
     one still unanswered from an earlier turn moves down to the new turn rather than showing
     twice. It's a neutral box with an amber ⚠, as it only warns, and a Filled 22 px Authenticate
     (`design/thread-callouts`, 3 D).
-    `Server::wait_for_mcp_sign_in` is the seam for an agent's add call
-    (`design/agent-control-everything` decides that tool; it has no caller but tests yet): the
-    call waits on a card (Not Now, Sign In), returns "added and signed in", or after Not Now or
-    10 minutes returns without it, and a later sign-in messages the agent.
+    An agent asks for a sign-in with `agentz_mcp_server_sign_in`
+    (`Server::wait_for_mcp_sign_in`): the call waits on a card at the conversation's end (Not
+    Now, Sign In), answers once signed in (at once when it is already), or without it after Not
+    Now or 50 seconds (`waiting_for_user`), and a later sign-in messages the agent. A second ask
+    while a card waits raises no other, and after Not Now it's refused until the user's next
+    message.
   - *`${NAME}`*: a local server's variables and a remote one's headers may name the machine's
     environment (the server's login shell's), filled when a session starts; a row names what
     isn't set ("GITHUB_TOKEN isn't set on proton.").
@@ -3081,8 +3087,13 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
     images." over it (`render_no_images_notice`, a Warning notice on the thread and the
     new thread screen) — a warning only; the send isn't blocked.
   A setting or mode of the thread's target changes its session; another target has no session,
-  so config choices go to the account's last choices (`AgentSettingsChange::SetLastConfigOption`)
-  and legacy modes to `default_mode`, which its next session starts from. ↑, ↓ and Enter pick;
+  so what's picked on its tab is kept while the picker is open (`TabPicks`) and goes with the
+  model picked there, over Settings' defaults (`projects::ConfigValueChoices`: a select's
+  value, a switch, or a mode of an agent whose modes are ACP's session modes). The account
+  remembers it as its last choice too (`SetLastConfigOption`, `SetLastMode`) unless Settings
+  has a default for it, which only Settings changes. A tab whose agent has listed no models has
+  one row in their place, "Log In to …" or "Start with …", which moves the thread to that agent
+  by click or Enter. ↑, ↓ and Enter pick;
   ← and → step between left-rail tabs when search is empty; and Escape closes an open flyout,
   clears search, or dismisses the picker. A pick, by click or Enter, leaves the picker open, as
   t3code's docked picker does: only a click outside or Escape closes it. A pick is only a pick:
@@ -4366,7 +4377,13 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   row under the login terminal. Otherwise they run the real program. Open forwards the ports of
   the `localhost` addresses the page names (`redirect_uri`) through the machine's shared SSH
   connection (`ssh -O forward`), then opens it; the forward is cancelled 30 seconds after the
-  login ends, so a fixed port (Codex's 1455) isn't left taken on the Mac.
+  login ends, so a fixed port (Codex's 1455) isn't left taken on the Mac. `-O` never starts a
+  connection, and a machine reached over the network or the relay has none ten minutes after
+  its last SSH command, so `Ssh::forward` checks the one there is and starts one where there's
+  none. Agents' logins and MCP sign-ins open their page and get the browser back through one
+  `PageCallback` (`app/src/page_callback.rs`): the forward; where that fails, the app
+  listening here as for a machine without SSH (below); and where that can't be either, why in
+  red over the paste field. A page the machine serves itself isn't opened without its port.
 - **Browser logins started from another computer** (`server/login_pages.rs`,
   `ConnectedClient::remote`, `ClientHello::over_ssh`, `login_callback`,
   `Request::CompleteLoginPage`, `agent_login/paste_back.rs`): on any machine, a login a
@@ -4844,7 +4861,10 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   `waiting_row`).
 - **Controls** (`controls.rs`): the login, account and input-request surfaces' buttons with a
   solid accent or red fill, fields with a focus ring, avatars, icon tiles and code boxes,
-  where `ui`'s styles fall short. And what the whole app draws one way
+  where `ui`'s styles fall short. A button, and a line or a card that's clicked (`pressable`),
+  is a stop of the Tab order with the theme's focus ring: Enter and Space press the one with
+  the keys, Enter in a field presses the dialog's main button, and a click leaves the keys
+  where they were. And what the whole app draws one way
   (`design/consistency/`): `fold_arrow`, the arrow of whatever opens in place, › closed and ⌄
   open, 12 px and gray (`ui`'s `Disclosure` and the agent panel's `rows::fold_chevron` are the
   same), where a ⌄ that doesn't change is a menu's; and Stop, `stop_button` (gray, 18 px tall,
@@ -5370,9 +5390,9 @@ for `t3_`.
   the checks the login panel's paste-back makes (`login_callback`). A
   pairing card's Allow makes a pairing offer whose code goes back only in that app's
   answer (`Response::Network(Pairing)`), never into the card, transcript or log, and
-  folds to "Paired <device>" once one uses it. The MCP sign-in card is a seam
-  (`start_mcp_sign_in`, `MCP_SIGN_IN_AVAILABLE`): design/mcp-auth's flow isn't here
-  yet, so the tool answers `not_available`. Not Now, Deny and Cancel fold every kind
+  folds to "Paired <device>" once one uses it. `agentz_mcp_server_sign_in` waits on the
+  MCP sign-ins' own card instead (`mcp_cards.rs`, MCP sign-in above), as long as a call waits
+  on any card. Not Now, Deny and Cancel fold every kind
   and refuse it again until the user's next message. In the app (`setup_card.rs`,
   `setup_card/kinds.rs`, `agent_view/setup_cards.rs`) open cards sit at the
   conversation's end with the other requests and count for the waiting pill (a change to
@@ -5541,7 +5561,8 @@ of an owner-only file holding it, to read inside the command that needs it
   {host}" with the
   full address under it (`SecretRequest::page`: `url`, or the one http(s) link in the reason),
   and a field for each value (`TextInput::masked`, with the eye to show and hide it, plain for
-  `secret: false`) in its body; Save Securely beside a single field or in the footer for
+  `secret: false`) in its body; a masked one keeps what's pasted whole, line breaks too
+  (`TextInput::keeps_line_breaks`), as a private key needs them; Save Securely beside a single field or in the footer for
   several, and a footer with the shield, where the values go, and Decline. `SecretCard` is
   standalone: it answers through a `SendSecretAnswer`, and `for_thread` sends over the
   thread's own client (`AgentThread::answer_secret_request`, whose errors are only the
@@ -7101,13 +7122,19 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
   already linked to with the link it has. A failed link is kept as the status's `error`, shown
   on the switch's row while it stays off.
 - **Client-side E2E vault** (`crates/app/src/user_account/{crypto,vault,api,store}.rs`): derives
-  a 32-byte master key via PBKDF2-HMAC-SHA256 (`ring` on native, Web Crypto `SubtleCrypto` on
-  wasm32) and splits it with SHA-256 domain separation into `auth_key` and `vault_key`. Encrypts
-  machines/routes/cert-pins/the desktop app's device tokens, appearance & app preferences, default agent behavior,
+  a 32-byte master key via PBKDF2-HMAC-SHA256 (`ring` on native, off the UI's thread; Web Crypto
+  `SubtleCrypto` on wasm32), with the rounds the account server names only within
+  `crypto::KDF_ITERATIONS`, so it can't ask for a few to try passwords with, and splits it with SHA-256 domain separation into `auth_key` and `vault_key`. Encrypts
+  machines/routes/cert-pins/the desktop app's device tokens, appearance & app preferences, model preferences,
   and shared skills/instructions/MCP metadata before upload. Desktop filters out its own
   `machine_id` locally while preserving its remote profile in the vault for browsers and other
-  devices. First sign-in prompts Merge / Use Cloud / Keep Local only when local state differs from
-  the cloud vault; explicit web sign-out clears synced browser machines/tokens; `401` expiry clears
+  devices. First sign-in prompts Merge / Use Cloud / Keep Local only when signing in would lose
+  something here: a machine, Shared's settings, or any synced preference that's neither the
+  default nor the cloud's (`needs_first_sync_choice`). Decided later, Settings › Account's
+  Choose… opens the same question. **Model preferences** (`user_account/model_defaults.rs`, topic
+  4 D): the models the user hid and their order are each machine's own; the vault holds this
+  computer's machine's, changed one agent at a time as they change here, and a machine reached
+  for the first time that has none is given them once, never over its own; explicit web sign-out clears synced browser machines/tokens; `401` expiry clears
   the dead session and cross-tab `storage` events keep browser tabs in sync. The vault carries
   only the desktop app's tokens (`desktop_tokens`, for this network and Tailscale), never a
   relay's: a browser keeps none of them (`apply_vault_tokens` on the web only drops relay
@@ -7132,7 +7159,8 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
   Change Password modal matching `PairModal`, Welcome screen Sign In row, title bar avatar menu
   with sync status and quick actions, and Settings › Account with profile, per-category sync
   switches, and Signed-in Devices: each session's name, kind, when it signed in and was last
-  seen, or This device, with End on the others.
+  seen, or This device, with Sign Out on the others. What's wrong with the form is said under
+  the field it's about, which takes the keys; what the account server says is in the foot.
 - **Public computers** (the user's decision of December 16, 2026; `crates/app/src/browser_data.rs`,
   `crates/app/src/web_storage.rs`, `crates/app/src/user_account/store/browser.rs`): the web's
   sign-in form has **Remember me**, unticked to start with (the desktop app always remembers).

@@ -1,6 +1,4 @@
-use gpui::{
-    BorderStyle, BoxShadow, ClickEvent, Corners, Edges, Hsla, Role, Toggled, canvas, point, quad,
-};
+use gpui::{BorderStyle, ClickEvent, Corners, Edges, Hsla, Role, Toggled, canvas, quad};
 
 use crate::{Checkbox, ToggleState, prelude::*};
 
@@ -164,7 +162,7 @@ impl RenderOnce for ChoiceCard {
         } else {
             colors.border.opacity(0.8)
         };
-        let focused_border_color = colors.border_focused;
+        let focus_ring = crate::utils::focus_ring(cx);
         let editor_background = colors.editor_background;
         let (background, hover_background) = if self.is_selected {
             let accent = Color::Accent.color(cx);
@@ -227,15 +225,7 @@ impl RenderOnce for ChoiceCard {
             .hover(move |this| this.bg(hover_background))
             // agentZ: keyboard focus is a neutral 2 px ring inside the card, as t3code's
             // (`focus-visible:ring-2 ring-inset`), so it never reads as a second pick.
-            .focus_visible(move |this| {
-                this.shadow(vec![BoxShadow {
-                    color: focused_border_color,
-                    offset: point(px(0.), px(0.)),
-                    blur_radius: px(0.),
-                    spread_radius: px(2.),
-                    inset: true,
-                }])
-            })
+            .focus_visible(move |this| this.shadow(focus_ring))
             .when_some(self.on_click, |this, on_click| {
                 this.tab_index(0).cursor_pointer().on_click(on_click)
             })

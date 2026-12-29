@@ -6,17 +6,23 @@ use agentz_protocol::thread::{LoginInput, login_input, logs_in_through_terminal}
 use gpui::{AnyElement, App, Context, SharedString, Window, div};
 use markdown::{MarkdownElement, MarkdownFont, MarkdownStyle};
 use ui::prelude::*;
+use util::ResultExt as _;
 
-use super::{AgentLogin, CARD_WIDTH, LoginLayout};
+use super::{AgentLogin, CARD_KEY_CONTEXT, CARD_WIDTH, LoginCheck, LoginLayout};
 use crate::agent_icons::agent_logo_or;
-use crate::controls::icon_tile;
+use crate::controls::{icon_tile, pressable};
+use crate::form_fields::tabs_within;
+use crate::quick_loading::loading_line;
 
 impl AgentLogin {
     /// What the agent said when it asked for the login, as markdown (Zed shows it so).
     fn render_description(&self, window: &Window, cx: &App) -> Option<AnyElement> {
         let (_, markdown) = self.description.as_ref()?;
         let mut style = MarkdownStyle::themed(MarkdownFont::Agent, window, cx);
-        style.base_text_style.font_size = rems_from_px(12_f32).into();
+        let font_size = rems_from_px(12_f32);
+        style.base_text_style.font_size = font_size.into();
+        // The text takes its size from its container, which the element sets over its parent's.
+        style.container_style.text.font_size = Some(font_size.into());
         style.base_text_style.color = cx.theme().colors().text_muted;
         Some(MarkdownElement::new(markdown.clone(), style).into_any_element())
     }
@@ -41,38 +47,37 @@ impl AgentLogin {
     }
 
     /// Each method a row to pick: its icon in a tile, its name, the agent's description of it
-    /// and a chevron. None is put forward.
+    /// and a chevron. None is put forward; Tab and the arrows go through them.
     fn render_methods(&self, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors().clone();
         let thread = self.thread.read(cx);
         let agent_name = thread.agent_name().clone();
         let methods = thread.auth_methods().to_vec();
+        let login = cx.weak_entity();
         v_flex()
             .gap_0p5()
             .children(methods.into_iter().map(|method| {
                 let id = method.id().0.to_string();
                 let description = method_description(&method, &agent_name);
                 let selector = format!("login-method-{id}");
-                h_flex()
+                let icon = method_icon(&method);
+                let name = method.name().to_string();
+                let login = login.clone();
+                let row = h_flex()
                     .id(SharedString::from(format!("login-method-{id}")))
                     .debug_selector(move || selector)
                     .px_2p5()
                     .py(px(9.))
                     .gap_3()
                     .rounded_md()
-                    .cursor_pointer()
                     .hover(|row| row.bg(colors.element_hover))
-                    .child(icon_tile(
-                        Icon::new(method_icon(&method)).color(Color::Muted),
-                        px(24.),
-                        cx,
-                    ))
+                    .child(icon_tile(Icon::new(icon).color(Color::Muted), px(24.), cx))
                     .child(
                         v_flex()
                             .flex_1()
                             .min_w_0()
                             .gap_px()
-                            .child(Label::new(method.name().to_string()))
+                            .child(Label::new(name))
                             .children(description.map(|description| {
                                 Label::new(description)
                                     .size(LabelSize::XSmall)
@@ -83,11 +88,54 @@ impl AgentLogin {
                         Icon::new(IconName::ChevronRight)
                             .size(IconSize::XSmall)
                             .color(Color::Muted),
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.choose(method.clone(), window, cx)
-                    }))
+                    );
+                pressable(
+                    row,
+                    move |window, cx| {
+                        login
+                            .update(cx, |login, cx| login.choose(method.clone(), window, cx))
+                            .log_err();
+                    },
+                    cx,
+                )
             }))
+            .into_any_element()
+    }
+
+    /// Under a card's methods, for a login made elsewhere: Check Again, that it checks, then
+    /// what it found while that's still nothing.
+    fn render_check_again(&self, cx: &mut Context<Self>) -> AnyElement {
+        let row = h_flex()
+            .debug_selector(|| "login-check-again".into())
+            .px_2p5()
+            .gap_1();
+        let words = match self.check {
+            Some(LoginCheck::Checking) => {
+                return row.child(loading_line("Checking…")).into_any_element();
+            }
+            Some(LoginCheck::StillLoggedOut) => "Still logged out.",
+            None => "Logged in another way?",
+        };
+        let login = cx.weak_entity();
+        row.child(Label::new(words).size(LabelSize::Small).color(Color::Muted))
+            .child(pressable(
+                div()
+                    .id("login-retry")
+                    .rounded_sm()
+                    .text_color(cx.theme().colors().text_accent)
+                    .hover(|link| link.underline())
+                    .child(
+                        Label::new("Check Again")
+                            .size(LabelSize::Small)
+                            .color(Color::Accent),
+                    ),
+                move |_, cx| {
+                    login
+                        .update(cx, |login, cx| login.check_again(cx))
+                        .log_err();
+                },
+                cx,
+            ))
             .into_any_element()
     }
 
@@ -126,7 +174,12 @@ impl AgentLogin {
         v_flex()
             .children(self.render_description(window, cx).map(|description| {
                 // Reads as part of the status row above, aligned with its text.
-                div().pl(px(35.)).pr_4().pb_3().child(description)
+                div()
+                    .debug_selector(|| "login-description".into())
+                    .pl(self.text_indent)
+                    .pr_4()
+                    .pb_3()
+                    .child(description)
             }))
             .child(
                 div()
@@ -162,26 +215,7 @@ impl AgentLogin {
         let body = match step {
             Some(step) => step,
             None => {
-                let check_again = has_terminal_method.then(|| {
-                    h_flex()
-                        .px_2p5()
-                        .gap_1()
-                        .child(
-                            Label::new("Logged in another way?")
-                                .size(LabelSize::Small)
-                                .color(Color::Muted),
-                        )
-                        .child(
-                            Button::new("login-retry", "Check Again")
-                                .style(ButtonStyle::Transparent)
-                                .label_size(LabelSize::Small)
-                                .color(Color::Accent)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.thread
-                                        .update(cx, |thread, cx| thread.retry_session(cx));
-                                })),
-                        )
-                });
+                let check_again = has_terminal_method.then(|| self.render_check_again(cx));
                 v_flex()
                     .gap_2()
                     .child(self.render_methods(cx))
@@ -270,12 +304,17 @@ impl Render for AgentLogin {
             LoginLayout::Card => self.render_card(window, cx),
             LoginLayout::Dialog => self.render_dialog(window, cx),
         };
-        div()
+        let is_card = self.layout == LoginLayout::Card;
+        let login = match is_card {
+            true => tabs_within(div(), &self.focus_handle).key_context(CARD_KEY_CONTEXT),
+            false => div(),
+        };
+        login
+            // What had the keys goes as a step takes the methods' place, so they stay here.
+            .track_focus(&self.focus_handle)
             .w_full()
             .text_ui(cx)
-            .when(self.layout == LoginLayout::Card, |this| {
-                this.flex().justify_center()
-            })
+            .when(is_card, |this| this.flex().justify_center())
             .child(content)
     }
 }

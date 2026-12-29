@@ -7,11 +7,13 @@ use std::rc::Rc;
 
 use agentz_protocol::accounts::{AccountChoice, AccountId};
 use agentz_protocol::agents::{AgentId, AgentListing, AgentSessions};
+use agentz_protocol::thread::ConnectionStatus;
 use gpui::{AnyElement, App, Context, Entity, Focusable, Window};
 use text_input::{TextInput, TextInputEvent};
 use ui::{ContextMenu, DropdownMenu, PopoverMenu, ScrollableHandle as _, Tooltip, prelude::*};
 use util::ResultExt as _;
 
+use super::account_card::TEXT_INDENT;
 use super::account_dialog::DialogContent;
 use super::account_entries::{
     account_entries, account_selector, render_account_entry, render_entry_avatar,
@@ -54,7 +56,7 @@ impl SettingsPage {
             v_flex()
                 .gap(px(22.))
                 .child(self.render_agent_heading(listing.as_ref(), cx))
-                .child(self.render_agent_tabs(panel.tab, cx))
+                .child(self.render_agent_tabs(panel.tab, window, cx))
                 .into_any_element(),
         );
         let content = match panel.tab {
@@ -75,7 +77,7 @@ impl SettingsPage {
                     .collect();
             }
             AgentTab::Defaults => self.render_agent_defaults(window, cx),
-            AgentTab::Environment => self.render_agent_env(cx),
+            AgentTab::Environment => self.render_agent_env(window, cx),
             AgentTab::Threads => self.render_agent_threads(window, cx),
         };
         let picker = match panel.tab {
@@ -245,10 +247,22 @@ impl SettingsPage {
     }
 
     /// Account, Defaults, Models, Environment and Threads, underlined when chosen.
-    fn render_agent_tabs(&self, current: AgentTab, cx: &mut Context<Self>) -> AnyElement {
+    fn render_agent_tabs(
+        &self,
+        current: AgentTab,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let colors = cx.theme().colors().clone();
         h_flex()
-            .gap_5()
+            // The five words fit the narrowest window so.
+            .map(|tabs| {
+                if crate::responsive::is_phone(window) {
+                    tabs.gap_2()
+                } else {
+                    tabs.gap_5()
+                }
+            })
             .border_b_1()
             .border_color(colors.border)
             .children(
@@ -524,6 +538,7 @@ impl SettingsPage {
                 Some(agent_id.clone()),
                 cx,
             )
+            .text_indent(TEXT_INDENT)
         });
         // The server remembers the options and modes the agent offers, and logins made in
         // the panel.
@@ -543,10 +558,12 @@ impl SettingsPage {
                 {
                     session.changing_account = false;
                 }
+                this.note_adding_login(account, was_authenticating, &connection, cx);
             }
             cx.notify()
         });
         AccountSession {
+            connection_number: client.read(cx).connection_number(),
             connection,
             login,
             elicitation_cards: Vec::new(),
@@ -556,8 +573,45 @@ impl SettingsPage {
         }
     }
 
+    /// Whether Add Account's login went through: a session is no word of it, as it ends with
+    /// the machine's connection, and an agent whose login a command checks says nothing until
+    /// that has run.
+    fn note_adding_login(
+        &mut self,
+        account: Option<AccountId>,
+        was_authenticating: bool,
+        connection: &Entity<AgentThread>,
+        cx: &App,
+    ) {
+        let Some(adding) = self
+            .agent_panel_mut()
+            .and_then(|panel| panel.adding_mut())
+            .filter(|adding| account.is_some() && adding.account == account)
+        else {
+            return;
+        };
+        let connection = connection.read(cx);
+        // Back forgets the method, where a login that went through keeps it.
+        let has_method = adding
+            .login
+            .as_ref()
+            .is_some_and(|login| login.read(cx).chosen_method().is_some());
+        if was_authenticating
+            && !connection.is_authenticating()
+            && connection.auth_error().is_none()
+            && has_method
+        {
+            adding.has_logged_in = true;
+        } else if connection.logged_in() == Some(false)
+            && connection.status() != &ConnectionStatus::Connecting
+        {
+            adding.has_logged_in = false;
+        }
+    }
+
     /// Gives each of the agent's agentZ accounts a login session, and stops those of the
-    /// accounts that are gone.
+    /// accounts that are gone. A session ends with the machine's connection, so after a
+    /// reconnect each opens again.
     pub(super) fn sync_account_sessions(&mut self, cx: &mut Context<Self>) {
         let Some(panel) = self.agent_panel() else {
             return;
@@ -573,12 +627,19 @@ impl SettingsPage {
             .iter()
             .map(|account| account.id)
             .collect();
+        let connection_number = client.read(cx).connection_number();
+        let is_online = client.read(cx).is_online();
+        // Not every one that failed: an agent that can't start would start again and again.
+        let has_ended =
+            |session: &AccountSession| is_online && session.connection_number != connection_number;
         let missing: Vec<AccountId> = listed
             .iter()
             .copied()
-            .filter(|id| !panel.accounts.contains_key(id))
+            .filter(|id| panel.accounts.get(id).is_none_or(&has_ended))
             .collect();
-        let is_unchanged = missing.is_empty() && panel.accounts.len() == listed.len();
+        let external_ended = has_ended(&panel.external);
+        let is_unchanged =
+            missing.is_empty() && !external_ended && panel.accounts.len() == listed.len();
         // With one account left, the page shows its card, and its dialog closes.
         let shows_card = client.read(cx).accounts(&agent_id).listed().len() <= 1;
         let has_account_dialog = panel
@@ -599,7 +660,18 @@ impl SettingsPage {
                 (id, session)
             })
             .collect();
+        let external = external_ended
+            .then(|| self.open_account_session(&client, &agent_id, None, &agent_name, cx));
         if let Some(panel) = self.agent_panel_mut() {
+            if let Some(external) = external {
+                panel.external = external;
+            }
+            // Add Account's dialog follows the new session.
+            if let Some(adding) = panel.adding_mut()
+                && opened.iter().any(|(id, _)| adding.account == Some(*id))
+            {
+                adding.login = None;
+            }
             panel.accounts.retain(|id, _| listed.contains(id));
             panel.accounts.extend(opened);
             if panel

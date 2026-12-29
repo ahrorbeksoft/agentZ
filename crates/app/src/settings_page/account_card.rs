@@ -15,7 +15,7 @@ use gpui::{AnyElement, App, Context, Focusable, WeakEntity, Window};
 use ui::{ContextMenu, ContextMenuEntry, DropdownMenu, PopoverMenu, Tooltip, prelude::*};
 use util::ResultExt as _;
 
-use super::account_dialog::CardPlace;
+use super::account_dialog::{CardPlace, render_account_error};
 use super::account_entries::{
     AccountEntry, account_entries, account_selector, account_tag, render_account_entry,
     render_entry_avatar,
@@ -32,6 +32,9 @@ use crate::machines::MachineId;
 use crate::settings_page::rows::SettingsSelect as _;
 use crate::times::format_ago;
 use crate::usage_limits::{render_extra_usage, render_limit_resets};
+
+/// Where a card's text starts, past its avatar.
+pub(super) const TEXT_INDENT: Pixels = px(16. + 32. + 12.);
 
 impl SettingsPage {
     /// An account as today's Account card shows the agent's login: its avatar in its color,
@@ -162,7 +165,9 @@ impl SettingsPage {
             if failure.is_some() {
                 actions.push(
                     ActionButton::new(SharedString::from(format!("account-retry-{id}")), "Retry")
-                        .on_click(cx.listener(|this, _, window, cx| this.reopen_agent(window, cx)))
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.restart_account_session(id, cx)),
+                        )
                         .into_any_element(),
                 );
             }
@@ -346,14 +351,20 @@ impl SettingsPage {
             .child(avatar);
 
         let mut actions: Vec<AnyElement> = Vec::new();
-        if state == AccountState::Failed {
+        if let Some(id) = account.filter(|_| state == AccountState::Failed) {
             actions.push(
-                ActionButton::new(
-                    SharedString::from(format!("account-retry-{selector}")),
-                    "Retry",
-                )
-                .on_click(cx.listener(|this, _, window, cx| this.reopen_agent(window, cx)))
-                .into_any_element(),
+                div()
+                    .debug_selector(move || format!("account-retry-{id}"))
+                    .child(
+                        ActionButton::new(
+                            SharedString::from(format!("account-retry-{id}")),
+                            "Retry",
+                        )
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.restart_account_session(id, cx)),
+                        ),
+                    )
+                    .into_any_element(),
             );
         }
         // A paused account's read is old and isn't read again, so it isn't shown.
@@ -494,7 +505,7 @@ impl SettingsPage {
                 // Under the name, past the avatar.
                 card.child(
                     v_flex()
-                        .pl(px(16.) + AVATAR_SIZE + px(12.))
+                        .pl(TEXT_INDENT)
                         .pr_4()
                         .pb(px(14.))
                         .gap_3()
@@ -505,6 +516,23 @@ impl SettingsPage {
             },
         )
         .when(paused, |card| card.child(render_paused_limits(&selector)))
+        // In its dialog, which hides the page's own line.
+        .children(
+            panel
+                .account_error
+                .clone()
+                .filter(|_| place == CardPlace::Dialog)
+                .map(|error| {
+                    div()
+                        .debug_selector(|| "account-dialog-error".into())
+                        .pl(TEXT_INDENT)
+                        .pr_4()
+                        .pb_3()
+                        .child(render_account_error(error))
+                }),
+        )
+        // Right under what says it isn't logged in, not among the account's settings.
+        .when(shows_login, |card| card.child(session.login.clone()))
         .when(
             enabled_row.is_some()
                 || network_exit_row.is_some()
@@ -523,7 +551,6 @@ impl SettingsPage {
                 )
             },
         )
-        .when(shows_login, |card| card.child(session.login.clone()))
         .into_any_element()
     }
 

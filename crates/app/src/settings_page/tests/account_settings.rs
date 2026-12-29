@@ -198,6 +198,31 @@ fn the_tabs_show_the_picked_accounts_settings(cx: &mut TestAppContext) {
             vec!["WORK_TOKEN".to_string()]
         )
     );
+    // Add Variable takes the keys, and Tab goes on to the value. A name that's another's says
+    // so and leaves that one's value, until it's a name of its own.
+    let saved = |env: &[(&str, &str)]| {
+        sent(&Request::UpdateAgentSettings {
+            agent_id: mock.clone(),
+            account: Some(AccountId(1)),
+            change: AgentSettingsChange::SetEnv(
+                env.iter()
+                    .map(|(key, value)| (key.to_string(), value.to_string()))
+                    .collect(),
+            ),
+        })
+    };
+    click("add-env", cx);
+    cx.simulate_input("WORK_TOKEN");
+    cx.simulate_keystrokes("tab");
+    cx.simulate_input("2");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("remove-env-duplicate-1").is_some());
+    assert!(!saved(&[("WORK_TOKEN", "2")]));
+    cx.simulate_keystrokes("shift-tab end");
+    cx.simulate_input("_B");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("remove-env-duplicate-1").is_none());
+    assert!(saved(&[("WORK_TOKEN", "1"), ("WORK_TOKEN_B", "2")]));
     page.update(cx, |page, cx| {
         if let Some(panel) = page.agent_panel_mut() {
             panel.env_rows.clear();

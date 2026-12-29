@@ -9,7 +9,7 @@ use text_input::TextInput;
 use ui::prelude::*;
 use util::ResultExt as _;
 
-use super::account_dialog::{CardPlace, DialogContent};
+use super::account_dialog::{CardPlace, DialogContent, render_account_error};
 use super::account_entries::{
     AccountEntry, account_entry, account_selector, account_tag, login_method_subject,
     render_entry_avatar,
@@ -19,8 +19,8 @@ use super::account_sync;
 use super::agent_panel::{AccountRename, AccountState};
 use super::rows::{ContentRow, render_loading_row, render_section_title, render_status_row};
 use super::{
-    ACCOUNT_SPACING, AVATAR_SIZE, LINE_AVATAR_SIZE, SECTION_SPACING, SettingsPage,
-    SettingsPageEvent, USAGE_COLUMN_GAP, USAGE_COLUMN_WIDTH,
+    ACCOUNT_COLUMN_MIN_WIDTH, ACCOUNT_SPACING, AVATAR_SIZE, LINE_AVATAR_SIZE, SECTION_SPACING,
+    SettingsPage, SettingsPageEvent, USAGE_COLUMN_GAP, USAGE_COLUMN_MIN_WIDTH, USAGE_COLUMN_WIDTH,
 };
 use crate::confirm_dialog::ConfirmRequest;
 use crate::controls::{ActionButton, ActionStyle, account_badge, avatar, status_dot};
@@ -340,12 +340,12 @@ impl SettingsPage {
             .child(render_section_title("Accounts"))
             .child(div().debug_selector(|| "account-add".into()).child(add))
             .into_any_element();
-        let error = panel.account_error.clone().map(|error| {
-            Label::new(error)
-                .size(LabelSize::Small)
-                .color(Color::Error)
-                .into_any_element()
-        });
+        // A dialog over the page says it itself.
+        let error = panel
+            .account_error
+            .clone()
+            .filter(|_| panel.dialog.is_none())
+            .map(|error| render_account_error(error).into_any_element());
         let line_count = lines.len();
         std::iter::once(ContentRow::section(header))
             .chain(
@@ -404,8 +404,7 @@ impl SettingsPage {
         let column = |child: Option<AnyElement>| {
             div()
                 .w(USAGE_COLUMN_WIDTH)
-                .flex_none()
-                .min_w_0()
+                .min_w(USAGE_COLUMN_MIN_WIDTH)
                 .children(child)
         };
         let head = h_flex()
@@ -413,7 +412,7 @@ impl SettingsPage {
             .py_2()
             .gap(USAGE_COLUMN_GAP)
             .child(
-                div().flex_1().min_w_0().child(
+                div().flex_1().min_w(ACCOUNT_COLUMN_MIN_WIDTH).child(
                     Label::new("Account")
                         .size(LabelSize::XSmall)
                         .color(Color::Muted),
@@ -468,7 +467,11 @@ impl SettingsPage {
             // One note across the cells, since its usage isn't read.
             let paused_cells = is_paused.then(|| {
                 let cells = columns.len().max(1) as f32;
-                render_paused_cells(USAGE_COLUMN_WIDTH * cells + USAGE_COLUMN_GAP * (cells - 1.))
+                let gaps = USAGE_COLUMN_GAP * (cells - 1.);
+                render_paused_cells(
+                    USAGE_COLUMN_WIDTH * cells + gaps,
+                    USAGE_COLUMN_MIN_WIDTH * cells + gaps,
+                )
             });
             let line_selector = format!("account-line-{selector}");
             let line = h_flex()
@@ -482,7 +485,7 @@ impl SettingsPage {
                 .child(
                     h_flex()
                         .flex_1()
-                        .min_w_0()
+                        .min_w(ACCOUNT_COLUMN_MIN_WIDTH)
                         .gap_3()
                         .when(is_paused, |name| name.opacity(PAUSED_OPACITY))
                         .child(render_entry_avatar(&entry, LINE_AVATAR_SIZE, cx))

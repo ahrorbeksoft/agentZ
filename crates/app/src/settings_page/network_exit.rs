@@ -348,10 +348,8 @@ fn render_exit_entry(
     hint: Option<&'static str>,
 ) -> AnyElement {
     h_flex()
+        .w_full()
         .gap_1p5()
-        .child(div().w(px(14.)).flex_none().when(checked, |slot| {
-            slot.child(Icon::new(IconName::Check).size(IconSize::XSmall))
-        }))
         .child(Icon::new(icon).size(IconSize::Small).color(Color::Muted))
         .child(
             div()
@@ -368,5 +366,13 @@ fn render_exit_entry(
                 .size(LabelSize::XSmall)
                 .color(Color::Placeholder)
         }))
+        // As every other menu of the card marks its choice ([`super::account_card`]).
+        .when(checked, |row| {
+            row.child(
+                Icon::new(IconName::Check)
+                    .size(IconSize::Small)
+                    .color(Color::Accent),
+            )
+        })
         .into_any_element()
 }

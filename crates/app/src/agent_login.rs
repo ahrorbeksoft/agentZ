@@ -14,21 +14,29 @@ mod steps;
 pub(crate) use layouts::{method_button_label, method_description};
 pub use login_dialog::LoginDialog;
 
+use std::time::Duration;
+
 #[cfg(not(target_family = "wasm"))]
-use agentz_client::ssh::{HeldForward, LocalForward};
+use agentz_client::ssh::LocalForward;
 
 use agent_client_protocol::v1::schema as acp;
+use agentz_protocol::Request;
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::terminal::TerminalKey;
 use agentz_protocol::thread::{
     ConnectionStatus, Elicitation, LoginInput, ThreadView, api_key_meta, gateway_meta, login_input,
     logs_in_through_terminal,
 };
-use gpui::{App, Context, Entity, Focusable, KeyBinding, SharedString, Subscription, Task, Window};
+use futures::FutureExt as _;
+use gpui::{
+    App, Context, Entity, FocusHandle, Focusable, KeyBinding, SharedString, Subscription, Task,
+    Window,
+};
 use markdown::Markdown;
 use text_input::{TextInput, TextInputEvent};
 use ui::prelude::*;
 
+use crate::page_callback::PageCallback;
 use crate::terminal_element::TerminalMode;
 use crate::terminal_entity::Terminal;
 use crate::terminal_view::TerminalView;
@@ -36,6 +44,8 @@ use crate::thread_entity::AgentThread;
 
 const KEY_CONTEXT: &str = "AgentLoginForm";
 const DIALOG_KEY_CONTEXT: &str = "LoginDialog";
+/// A thread's login card, which Tab in the message under it goes to and Escape leaves.
+const CARD_KEY_CONTEXT: &str = "LoginCard";
 /// Room for a login command's prompts, a URL and a pasted code.
 const LOGIN_TERMINAL_HEIGHT: Pixels = px(240.);
 /// A thread's login card, a little narrower than Add Account's dialog.
@@ -45,7 +55,20 @@ pub fn init(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("enter", menu::Confirm, Some(KEY_CONTEXT)),
         KeyBinding::new("escape", menu::Cancel, Some(KEY_CONTEXT)),
+        KeyBinding::new("enter", menu::Confirm, Some(DIALOG_KEY_CONTEXT)),
         KeyBinding::new("escape", menu::Cancel, Some(DIALOG_KEY_CONTEXT)),
+    ]);
+    for context in [DIALOG_KEY_CONTEXT, CARD_KEY_CONTEXT] {
+        crate::form_fields::bind_keys(context, cx);
+        crate::form_fields::bind_arrows(context, cx);
+    }
+    cx.bind_keys([
+        KeyBinding::new("enter", menu::Confirm, Some(CARD_KEY_CONTEXT)),
+        KeyBinding::new(
+            "escape",
+            crate::agent_view::FocusMessageEditor,
+            Some(CARD_KEY_CONTEXT),
+        ),
     ]);
 }
 
@@ -62,6 +85,17 @@ pub enum LoginLayout {
     Dialog,
 }
 
+/// Check Again, for a login made in another way.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LoginCheck {
+    Checking,
+    StillLoggedOut,
+}
+
+/// How long Check Again says at least that it checks, and then what it found.
+const CHECK_SHOWS_FOR: Duration = Duration::from_millis(600);
+const CHECK_RESULT_SHOWS_FOR: Duration = Duration::from_secs(5);
+
 /// Where a login stands, for the buttons under its step.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LoginStep {
@@ -77,6 +111,11 @@ pub(crate) enum LoginStep {
 pub struct AgentLogin {
     thread: Entity<AgentThread>,
     layout: LoginLayout,
+    /// How far in the agent's words start in [`LoginLayout::Rows`], under the text above them.
+    text_indent: Pixels,
+    focus_handle: FocusHandle,
+    check: Option<LoginCheck>,
+    _checking: Task<()>,
     /// For the agent's icon on a thread's card.
     agent_id: Option<AgentId>,
     /// The account the login is for, named when the agent says nothing about logging in and
@@ -101,26 +140,15 @@ pub struct AgentLogin {
     input_error: Option<SharedString>,
     /// What the agent said when it asked for a login, as markdown (Zed renders it so).
     description: Option<(SharedString, Entity<Markdown>)>,
-    /// The page from another machine ([`ThreadView::login_page`]) last opened here, so the
-    /// step stops asking to open it.
-    opened_page: Option<SharedString>,
-    /// Ports forwarded from the agent's machine for the login's page, until it's over.
-    #[cfg(not(target_family = "wasm"))]
-    forwards: Vec<HeldForward>,
-    forward_error: Option<SharedString>,
-    _forwarding: Task<()>,
+    /// The login's page opened here, and the browser's way back from it, until the login is
+    /// over.
+    page_callback: Entity<PageCallback>,
     /// The address the browser ended on, pasted back where nothing here reaches the agent's
     /// `localhost` ([`paste_back`]).
     address: Entity<TextInput>,
     address_error: Option<SharedString>,
     submitting_address: bool,
     _submitting_address: Task<()>,
-    /// The page's callback listening on this computer, for a machine reached without SSH,
-    /// until the login is over ([`crate::loopback_callback`]).
-    #[cfg(not(target_family = "wasm"))]
-    callback: Option<(SharedString, crate::loopback_callback::CallbackListener)>,
-    #[cfg(not(target_family = "wasm"))]
-    _sending_callbacks: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -152,7 +180,30 @@ impl AgentLogin {
         let api_key = cx.new(|cx| TextInput::new("sk-…", cx).masked());
         let base_url = cx.new(|cx| TextInput::new("https://", cx));
         let address = cx.new(|cx| TextInput::new("http://localhost:…/callback?code=…", cx));
+        let page_callback = cx.new(|cx| {
+            let client = thread.read(cx).client().clone();
+            let thread = thread.clone();
+            PageCallback::new(
+                client,
+                "Logged in. You can close this tab and go back to agentZ.",
+                move |address, cx| {
+                    let thread = thread.read(cx);
+                    let Some(connection) = thread.connection() else {
+                        return futures::future::ready(Err(anyhow::anyhow!("the login is over")))
+                            .boxed();
+                    };
+                    thread
+                        .client()
+                        .read(cx)
+                        .request(Request::CompleteLoginPage {
+                            connection,
+                            address,
+                        })
+                },
+            )
+        });
         let subscriptions = vec![
+            cx.observe(&page_callback, |_, _, cx| cx.notify()),
             cx.observe(&thread, |this, thread, cx| {
                 this.sync_description(cx);
                 // A login started elsewhere (another window) takes over from typing one in.
@@ -182,17 +233,15 @@ impl AgentLogin {
                 let login_done = !thread.is_authenticating()
                     && page_done
                     && this.running_terminal_login(cx).is_none();
-                if page_done {
-                    this.opened_page = None;
-                    this.clear_address(cx);
-                }
                 if login_done {
-                    #[cfg(not(target_family = "wasm"))]
-                    {
-                        this.forwards.clear();
-                        this.callback = None;
-                    }
-                    this.forward_error = None;
+                    this.page_callback
+                        .update(cx, |callback, cx| callback.close(cx));
+                } else if page_done {
+                    this.page_callback
+                        .update(cx, |callback, cx| callback.forget_page(cx));
+                }
+                if page_done {
+                    this.clear_address(cx);
                 }
                 cx.notify();
             }),
@@ -211,6 +260,11 @@ impl AgentLogin {
         let mut this = Self {
             thread,
             layout,
+            // Under the methods' icons.
+            text_indent: px(16.),
+            focus_handle: cx.focus_handle(),
+            check: None,
+            _checking: Task::ready(()),
             agent_id,
             account: None,
             login_terminal: None,
@@ -224,23 +278,21 @@ impl AgentLogin {
             headers: Vec::new(),
             input_error: None,
             description: None,
-            opened_page: None,
-            #[cfg(not(target_family = "wasm"))]
-            forwards: Vec::new(),
-            forward_error: None,
-            _forwarding: Task::ready(()),
+            page_callback,
             address,
             address_error: None,
             submitting_address: false,
             _submitting_address: Task::ready(()),
-            #[cfg(not(target_family = "wasm"))]
-            callback: None,
-            #[cfg(not(target_family = "wasm"))]
-            _sending_callbacks: Task::ready(()),
             _subscriptions: subscriptions,
         };
         this.sync_description(cx);
         this
+    }
+
+    /// Starts the agent's words this far in, where a card has its own text.
+    pub(crate) fn text_indent(mut self, indent: Pixels) -> Self {
+        self.text_indent = indent;
+        self
     }
 
     /// The agent the thread goes on with, once it switches to another.
@@ -276,6 +328,42 @@ impl AgentLogin {
         }
     }
 
+    /// Opens the session again, for a login made in another way (the agent's own CLI). The
+    /// server only answers that it asks, so the thread's status says what came of it.
+    fn check_again(&mut self, cx: &mut Context<Self>) {
+        if self.check == Some(LoginCheck::Checking) {
+            return;
+        }
+        self.check = Some(LoginCheck::Checking);
+        cx.notify();
+        self.thread
+            .update(cx, |thread, cx| thread.retry_session(cx));
+        self._checking = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(CHECK_SHOWS_FOR).await;
+                let Ok(is_checking) = this.read_with(cx, |this, cx| {
+                    this.thread.read(cx).status() == &ConnectionStatus::Connecting
+                }) else {
+                    return;
+                };
+                if !is_checking {
+                    break;
+                }
+            }
+            this.update(cx, |this, cx| {
+                this.check = Some(LoginCheck::StillLoggedOut);
+                cx.notify();
+            })
+            .ok();
+            cx.background_executor().timer(CHECK_RESULT_SHOWS_FOR).await;
+            this.update(cx, |this, cx| {
+                this.check = None;
+                cx.notify();
+            })
+            .ok();
+        });
+    }
+
     /// Log In is enabled by what's typed, and typing clears the last complaint about it.
     fn input_changed(&mut self, cx: &mut Context<Self>) {
         self.input_error = None;
@@ -290,6 +378,10 @@ impl AgentLogin {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The row picked goes with the methods, so the keys stay with the login.
+        if self.focus_handle.contains_focused(window, cx) {
+            window.focus(&self.focus_handle, cx);
+        }
         self.failure_when_chosen = self.failure(cx);
         self.chosen = Some(method.clone());
         self.chosen_started = false;
@@ -444,72 +536,14 @@ impl AgentLogin {
         Some((method_id, view.clone()))
     }
 
-    /// Opens the login's page here. Opening the page the agent asked for answers it. A page from
-    /// an agent on another machine sends the browser back to `localhost` there, so those ports
-    /// are forwarded from it first, over its SSH connection; for a machine reached without SSH
-    /// the app listens on the port itself and sends what comes back over its connection
-    /// ([`crate::loopback_callback`]), or where it can't, takes the address the browser ends
-    /// on ([`paste_back`]).
+    /// Opens the login's page here, with a way back to the agent's `localhost`, where its
+    /// login waits ([`PageCallback`]). Opening the page the agent asked for answers it.
     fn open(&mut self, wait: &LoginWait, cx: &mut Context<Self>) {
         let Some(url) = wait.url.clone() else {
             return;
         };
-        let thread = self.thread.read(cx);
-        if thread.login_page() == Some(&url) {
-            self.opened_page = Some(url.clone());
-        }
-        // A browser can't forward the machine's ports: the address a page that comes back to
-        // `localhost` there ends on is pasted back ([`paste_back`]).
-        #[cfg(target_family = "wasm")]
-        cx.open_url(&url);
-        #[cfg(not(target_family = "wasm"))]
-        let forwards = thread
-            .client()
-            .read(cx)
-            .ssh()
-            .map(|ssh| (ssh, loopback_forwards(&url)))
-            .filter(|(_, forwards)| !forwards.is_empty());
-        #[cfg(not(target_family = "wasm"))]
-        match forwards {
-            None => {
-                self.listen_for_callback(&url, cx);
-                cx.open_url(&url);
-            }
-            Some((ssh, forwards)) => {
-                self.forward_error = None;
-                let runtime = reqwest_client::runtime().handle().clone();
-                let forwarding = runtime.spawn({
-                    let runtime = runtime.clone();
-                    async move {
-                        let mut held = Vec::new();
-                        for forward in forwards {
-                            held.push(ssh.hold_forward(forward, runtime.clone()).await?);
-                        }
-                        anyhow::Ok(held)
-                    }
-                });
-                self._forwarding = cx.spawn(async move |this, cx| {
-                    let held = forwarding
-                        .await
-                        .map_err(anyhow::Error::from)
-                        .and_then(|held| held);
-                    this.update(cx, |this, cx| {
-                        match held {
-                            Ok(held) => {
-                                this.forwards.extend(held);
-                                cx.open_url(&url);
-                            }
-                            Err(error) => {
-                                log::error!("couldn't forward the login page's port: {error:#}");
-                                this.forward_error = Some(format!("{error:#}").into());
-                            }
-                        }
-                        cx.notify();
-                    })
-                    .ok();
-                });
-            }
-        }
+        self.page_callback
+            .update(cx, |callback, cx| callback.open(url, cx));
         if let Some(elicitation) = wait
             .elicitation
             .as_ref()
@@ -524,8 +558,6 @@ impl AgentLogin {
                 )
             });
         }
-        // The page from another machine is opened now.
-        cx.notify();
     }
 
     fn cancel_login(&mut self, cx: &mut Context<Self>) {
@@ -583,6 +615,12 @@ impl AgentLogin {
     }
 }
 
+impl Focusable for AgentLogin {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
 #[cfg(not(target_family = "wasm"))]
 /// The ports to forward from the agent's machine for a login page ([`loopback_ports`]).
 pub(crate) fn loopback_forwards(page: &str) -> Vec<LocalForward> {
@@ -595,7 +633,7 @@ pub(crate) fn loopback_forwards(page: &str) -> Vec<LocalForward> {
 /// The `localhost` hosts and ports a login page reaches on the agent's machine: the page's
 /// own, when it's on `localhost`, and those of the `localhost` addresses it sends the browser
 /// back to (OAuth's `redirect_uri`, and whatever else it names in its query).
-fn loopback_ports(page: &str) -> Vec<(String, u16)> {
+pub(crate) fn loopback_ports(page: &str) -> Vec<(String, u16)> {
     let Ok(page) = url::Url::parse(page) else {
         return Vec::new();
     };

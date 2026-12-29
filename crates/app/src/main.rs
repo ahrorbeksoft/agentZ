@@ -55,6 +55,7 @@ mod message_secret;
 mod model_picker;
 mod new_thread_modal;
 mod open_in_editor;
+mod page_callback;
 mod pair_modal;
 mod pairing;
 mod panel_layouts;

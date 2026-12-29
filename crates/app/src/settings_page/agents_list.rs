@@ -560,15 +560,22 @@ impl SettingsPage {
             .py_3()
             .gap_3()
             .justify_between()
-            .child(Label::new(message).color(Color::Muted))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(Label::new(message).color(Color::Muted)),
+            )
             .when(fetch_error.is_some(), |row| {
                 row.child(
-                    Button::new("retry-registry", "Retry")
-                        .style(ButtonStyle::Outlined)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.registry(cx)
-                                .update(cx, |registry, cx| registry.refresh(cx))
-                        })),
+                    div().flex_none().child(
+                        Button::new("retry-registry", "Retry")
+                            .style(ButtonStyle::Outlined)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.registry(cx)
+                                    .update(cx, |registry, cx| registry.refresh(cx))
+                            })),
+                    ),
                 )
             })
             .into_any_element()

@@ -3,7 +3,7 @@
 
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::thread::ConnectionStatus;
-use gpui::{AnyElement, App, Context, Pixels, Window, container_query, list};
+use gpui::{AnyElement, App, Context, Focusable, Pixels, Window, container_query, list};
 use ui::{WithScrollbar as _, prelude::*};
 
 use crate::quick_loading::{loading_line, shown_once_slow};
@@ -11,8 +11,8 @@ use crate::thread_inspector::INSPECTOR_GAP;
 
 use super::thread_panel::PanelPlacement;
 use super::{
-    AgentView, AllowAlways, AllowOnce, MAX_CONTENT_WIDTH, OpenParentThread, RejectOnce,
-    StartSubchat, THREAD_KEY_CONTEXT, TOOLBAR_HEIGHT, ToggleCaseSensitive, ToggleRegex,
+    AgentView, AllowAlways, AllowOnce, FocusMessageEditor, MAX_CONTENT_WIDTH, OpenParentThread,
+    RejectOnce, StartSubchat, THREAD_KEY_CONTEXT, TOOLBAR_HEIGHT, ToggleCaseSensitive, ToggleRegex,
     ToggleThreadDetails, ToggleWholeWord,
 };
 
@@ -407,6 +407,7 @@ impl Render for AgentView {
         }
         self.refocus_after_drawer(window, cx);
         self.refocus_after_files(window, cx);
+        self.refocus_after_cards(window, cx);
         self.sync_mention_query(cx);
         let menu_open = self.mention_query.is_some() || !self.matching_commands(cx).is_empty();
         self.composer
@@ -452,6 +453,12 @@ impl Render for AgentView {
             let account = self.login_account(cx);
             self.login
                 .update(cx, |login, cx| login.set_account(account, cx));
+        }
+
+        self.shows_login_card = needs_login && !has_rows;
+        // Once the login is done, the card's keys go to the message.
+        if !self.shows_login_card && self.login.focus_handle(cx).contains_focused(window, cx) {
+            window.focus(&Focusable::focus_handle(self, cx), cx);
         }
 
         let layout = ContentsLayout {
@@ -504,6 +511,9 @@ impl Render for AgentView {
                     cx.stop_propagation();
                     cx.notify();
                 }
+            }))
+            .on_action(cx.listener(|this, _: &FocusMessageEditor, window, cx| {
+                window.focus(&Focusable::focus_handle(this, cx), cx)
             }))
             .when_some(parent, |this, parent| {
                 this.on_action(cx.listener(move |this, _: &OpenParentThread, _, cx| {

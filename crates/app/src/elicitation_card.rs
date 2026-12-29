@@ -12,17 +12,18 @@ use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::thread::{Elicitation, form_questions};
 use collections::{HashMap, HashSet};
 use gpui::{
-    AnyElement, App, Context, Entity, Focusable as _, KeyBinding, SharedString, Subscription,
-    Window, div,
+    AnyElement, App, Context, Entity, FocusHandle, Focusable, KeyBinding, MouseButton,
+    SharedString, Subscription, Window, div,
 };
 use text_input::TextInput;
 use ui::{CopyButton, Tooltip, prelude::*};
 
 use crate::agent_login::login_elicitation;
+use crate::agent_view::FocusMessageEditor;
 use crate::controls::{
-    ActionButton, ActionStyle, CONTROL_TEXT_SIZE, fold_arrow, key_hint, link_host,
+    ActionButton, ActionStyle, CONTROL_TEXT_SIZE, fold_arrow, key_hint, link_host, pressable,
 };
-use crate::form_fields::{FocusNextField, FocusPreviousField};
+use crate::form_fields::tabs_within;
 use crate::project_store::ThreadStatus;
 use crate::quick_loading::loading_line;
 use crate::status_marks::render_status_icon;
@@ -37,7 +38,10 @@ const MAX_URL_DISPLAY_SEGMENT_CHARS: usize = 64;
 const TEXT_FIELD_MAX_LINES: usize = 2;
 
 pub fn init(cx: &mut App) {
-    cx.bind_keys([KeyBinding::new("enter", menu::Confirm, Some(KEY_CONTEXT))]);
+    cx.bind_keys([
+        KeyBinding::new("enter", menu::Confirm, Some(KEY_CONTEXT)),
+        KeyBinding::new("escape", FocusMessageEditor, Some(KEY_CONTEXT)),
+    ]);
     crate::form_fields::bind_keys(KEY_CONTEXT, cx);
 }
 
@@ -97,12 +101,15 @@ pub struct ElicitationCard {
     /// The agent's own questions (Claude Agent's), each a field with choices and the field
     /// for an answer of the user's own: `(field, other)`.
     questions: Option<Vec<(String, String)>>,
-    /// The question shown, of several.
+    /// The question shown, of several, and the one last drawn.
     step: usize,
+    drawn_step: usize,
     /// The "Other" fields opened from their folded line.
     opened_others: HashSet<String>,
     /// The URL's whole address, folded behind its host.
     shows_address: bool,
+    /// The card's own, which tells whether something in it has the keys.
+    focus_handle: FocusHandle,
     /// Text fields check what's in them as they lose focus, from the first render on.
     _blur_subscriptions: Option<Vec<Subscription>>,
 }
@@ -136,8 +143,10 @@ impl ElicitationCard {
             form,
             questions,
             step: 0,
+            drawn_step: 0,
             opened_others: HashSet::default(),
             shows_address: false,
+            focus_handle: cx.focus_handle(),
             _blur_subscriptions: None,
         }
     }
@@ -372,25 +381,33 @@ impl ElicitationCard {
             })
             .child(
                 h_flex().child(
-                    h_flex()
-                        .id(("elicitation-show-address", id))
-                        .debug_selector(move || format!("elicitation-show-address-{id}"))
-                        .gap_1()
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.shows_address = !this.shows_address;
-                            cx.notify();
-                        }))
-                        .child(
-                            Label::new(if shows_address {
-                                "Hide Address"
-                            } else {
-                                "Show Address"
-                            })
-                            .size(LabelSize::Small)
-                            .color(Color::Muted),
-                        )
-                        .child(fold_arrow(shows_address)),
+                    pressable(
+                        h_flex()
+                            .id(("elicitation-show-address", id))
+                            .debug_selector(move || format!("elicitation-show-address-{id}"))
+                            .gap_1()
+                            .rounded_sm(),
+                        {
+                            let card = cx.entity();
+                            move |_, cx| {
+                                card.update(cx, |this, cx| {
+                                    this.shows_address = !this.shows_address;
+                                    cx.notify();
+                                })
+                            }
+                        },
+                        cx,
+                    )
+                    .child(
+                        Label::new(if shows_address {
+                            "Hide Address"
+                        } else {
+                            "Show Address"
+                        })
+                        .size(LabelSize::Small)
+                        .color(Color::Muted),
+                    )
+                    .child(fold_arrow(shows_address)),
                 ),
             )
             .when(shows_address, |this| {
@@ -412,6 +429,16 @@ impl ElicitationCard {
                 )
             })
             .into_any_element()
+    }
+
+    /// × in the card's corner, ACP's third answer: Cancel, or once its page is open, the card
+    /// alone goes.
+    fn cancel(&mut self, cx: &mut Context<Self>) {
+        if self.elicitation.opened {
+            self.dismiss(cx)
+        } else {
+            self.respond(acp::ElicitationAction::Cancel, cx)
+        }
     }
 
     /// Submit or Open, with Decline beside it. Once the page is open, the card waits for the
@@ -440,14 +467,16 @@ impl ElicitationCard {
                 }
                 _ => false,
             };
-            // No keyboard to press ⏎ on (audit 7): touch hides the hint.
-            let touch = crate::responsive::is_touch_layout(window);
+            // No keyboard to press ⏎ on (audit 7): touch hides the hint. So does the message
+            // editor having the keys, which ⏎ then goes to.
+            let takes_keys = !crate::responsive::is_touch_layout(window)
+                && self.focus_handle.contains_focused(window, cx);
             return footer
                 .child(
                     h_flex()
                         .flex_1()
                         .gap_1()
-                        .when(is_last_step && !touch, |this| {
+                        .when(is_last_step && takes_keys, |this| {
                             this.child(
                                 div()
                                     .debug_selector(move || format!("elicitation-hint-{id}"))
@@ -515,11 +544,23 @@ impl ElicitationCard {
     }
 }
 
+impl Focusable for ElicitationCard {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
 impl Render for ElicitationCard {
     // AnyElement, not the v_flex: the phone's question card returns early.
     #[allow(refining_impl_trait_reachable)]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         self.watch_blurs(window, cx);
+        // The choice with the keys goes with its question: they stay in the card.
+        if std::mem::replace(&mut self.drawn_step, self.step) != self.step
+            && self.focus_handle.contains_focused(window, cx)
+        {
+            window.focus(&self.focus_handle, cx);
+        }
         // On a phone the agent's own questions are the dock's card (topic 11); forms and
         // URLs keep this one.
         if crate::responsive::has_phone_chrome(window) && self.questions.is_some() {
@@ -529,7 +570,6 @@ impl Render for ElicitationCard {
         let background = cx.theme().colors().panel_background;
         let id = self.elicitation.id;
         let is_url = self.elicitation.url().is_some();
-        let is_opened = self.elicitation.opened;
         // A page's card says in its title who sends you there and why, in the agent's words.
         let title = match &self.asker {
             Some(asker) => format!("{asker} asks"),
@@ -556,14 +596,14 @@ impl Render for ElicitationCard {
             acp::ElicitationMode::Url(mode) => body.child(self.render_url(&mode.url, cx)),
             _ => body,
         };
-        v_flex()
+        // Zed's elicitation card: Tab and Shift-Tab go through what's in it.
+        tabs_within(v_flex(), &self.focus_handle)
             .debug_selector(move || format!("elicitation-card-{id}"))
             .key_context(KEY_CONTEXT)
+            .track_focus(&self.focus_handle)
+            // A click beside its fields leaves the keys where they were.
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .on_action(cx.listener(|this, _: &menu::Confirm, _, cx| this.confirm(cx)))
-            // Zed's elicitation card: Tab and Shift-Tab go through its fields in the window's
-            // Tab order.
-            .on_action(|_: &FocusNextField, window, cx| window.focus_next(cx))
-            .on_action(|_: &FocusPreviousField, window, cx| window.focus_prev(cx))
             .w_full()
             .rounded(px(8.))
             .border_1()
@@ -583,18 +623,18 @@ impl Render for ElicitationCard {
                                 .truncate(),
                         ),
                     )
-                    // ACP's third answer, Cancel: the request goes away unanswered.
                     .child(
-                        IconButton::new(("elicitation-cancel", id), IconName::Close)
-                            .icon_size(IconSize::Small)
-                            .tooltip(Tooltip::text("Cancel"))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if is_opened {
-                                    this.dismiss(cx)
-                                } else {
-                                    this.respond(acp::ElicitationAction::Cancel, cx)
-                                }
-                            })),
+                        div()
+                            .on_action(
+                                cx.listener(|this, _: &menu::Confirm, _, cx| this.cancel(cx)),
+                            )
+                            .child(
+                                IconButton::new(("elicitation-cancel", id), IconName::Close)
+                                    .icon_size(IconSize::Small)
+                                    .tab_index(0isize)
+                                    .tooltip(Tooltip::text("Cancel"))
+                                    .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
+                            ),
                     ),
             )
             .child(body)

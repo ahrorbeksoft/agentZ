@@ -12,7 +12,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 
-use gpui::{App, BoxShadow, Global, Hsla, Pixels, Rgba, point, px};
+use gpui::{App, BoxShadow, Global, Hsla, Rgba, point, px};
 use serde::{Deserialize, Serialize};
 use theme::{ActiveTheme as _, Appearance, Theme};
 use util::ResultExt as _;
@@ -286,22 +286,6 @@ pub fn control_accent(cx: &App) -> ui::ControlAccent {
         mark: action.foreground,
         thumb: cx.theme().colors().background,
     }
-}
-
-/// The width of the keyboard focus ring, as t3code's `focus-visible:ring-2`.
-const FOCUS_RING_WIDTH: Pixels = px(2.);
-
-/// Keyboard focus, as t3code draws it (`focus-visible:ring-2 ring-inset ring-ring`): a 2 px ring
-/// inside the element in the theme's focus color, so it takes no room and never looks like a
-/// second pick, which is marked with a fill or the accent. Set it from `focus_visible`.
-pub fn focus_ring(cx: &App) -> Vec<BoxShadow> {
-    vec![BoxShadow {
-        color: cx.theme().colors().border_focused,
-        offset: point(px(0.), px(0.)),
-        blur_radius: px(0.),
-        spread_radius: FOCUS_RING_WIDTH,
-        inset: true,
-    }]
 }
 
 /// The colors of a change, as t3code's (#25251): added green and deleted red, so they lead,

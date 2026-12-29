@@ -14,7 +14,9 @@ use super::{
     AgentLogin, KEY_CONTEXT, LOGIN_TERMINAL_HEIGHT, LoginLayout, LoginStep, LoginWait,
     login_elicitation,
 };
-use crate::controls::{ActionButton, ActionStyle, code_boxes, field_label, link_host, text_field};
+use crate::controls::{
+    ActionButton, ActionStyle, code_boxes, field_label, link_host, reveal_button, text_field,
+};
 use crate::dialog_layout::{dialog_input, in_sheet};
 use crate::quick_loading::loading_line;
 use crate::status_marks::render_failed_icon;
@@ -213,8 +215,10 @@ impl AgentLogin {
                         .child(open),
                 )
                 .children(
-                    self.forward_error
-                        .clone()
+                    self.page_callback
+                        .read(cx)
+                        .error()
+                        .cloned()
                         .map(|error| Label::new(error).size(LabelSize::Small).color(Color::Error)),
                 )
                 .children(
@@ -268,48 +272,27 @@ impl AgentLogin {
             .clone()
             .map(|error| Label::new(error).size(LabelSize::Small).color(Color::Error));
         match login_input(method) {
-            LoginInput::ApiKey => {
-                let is_masked = self.api_key.read(cx).is_masked();
-                v_flex()
-                    .gap_1p5()
-                    .child(field_label("API key"))
-                    .child(
-                        self.credential_field(&self.api_key, has_error, window, cx)
-                            .pr_1()
-                            .child(
-                                IconButton::new(
-                                    "login-reveal-key",
-                                    if is_masked {
-                                        IconName::Eye
-                                    } else {
-                                        IconName::EyeOff
-                                    },
-                                )
-                                .icon_size(IconSize::XSmall)
-                                .tooltip(Tooltip::text(if is_masked {
-                                    "Show Key"
-                                } else {
-                                    "Hide Key"
-                                }))
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        this.api_key.update(cx, |input, cx| {
-                                            input.set_masked(!is_masked, cx)
-                                        })
-                                    },
-                                )),
-                            ),
-                    )
-                    .children(error)
-                    .child(
-                        Label::new(format!(
-                            "{agent_name} keeps the key. agentZ doesn't store it."
-                        ))
-                        .size(LabelSize::Small)
-                        .color(Color::Muted),
-                    )
-                    .into_any_element()
-            }
+            LoginInput::ApiKey => v_flex()
+                .gap_1p5()
+                .child(field_label("API key"))
+                .child(
+                    self.credential_field(&self.api_key, has_error, window, cx)
+                        .pr_1()
+                        .child(reveal_button(
+                            "login-reveal-key",
+                            std::slice::from_ref(&self.api_key),
+                            cx,
+                        )),
+                )
+                .children(error)
+                .child(
+                    Label::new(format!(
+                        "{agent_name} keeps the key. agentZ doesn't store it."
+                    ))
+                    .size(LabelSize::Small)
+                    .color(Color::Muted),
+                )
+                .into_any_element(),
             LoginInput::Gateway => v_flex()
                 .gap_4()
                 .child(
@@ -396,7 +379,7 @@ impl AgentLogin {
         let must_open = match &elicitation {
             Some(elicitation) => !elicitation.opened,
             None => thread.login_page().is_some_and(|page| {
-                url.as_ref() == Some(page) && self.opened_page.as_ref() != Some(page)
+                url.as_ref() == Some(page) && !self.page_callback.read(cx).has_opened(page)
             }),
         };
         LoginWait {
@@ -532,7 +515,7 @@ impl AgentLogin {
                         .color(Color::Muted),
                 ),
             )
-            .children(self.forward_error.clone().map(|error| {
+            .children(self.page_callback.read(cx).error().cloned().map(|error| {
                 div()
                     .max_w(px(380.))
                     .child(Label::new(error).size(LabelSize::Small).color(Color::Error))

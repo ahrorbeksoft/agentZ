@@ -163,7 +163,7 @@ impl AgentView {
     pub(super) fn accept_slash_command(
         &mut self,
         _: &AcceptSlashCommand,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.mention_query.is_some() && !self.mention_matches.is_empty() {
@@ -180,6 +180,11 @@ impl AgentView {
                 self.accept_command(&name, cx);
             }
             None if self.accept_prompt_suggestion(cx) => {}
+            // Nothing can be sent before the login over it: Tab goes on to that.
+            None if self.shows_login_card => {
+                let card = self.login.focus_handle(cx);
+                crate::form_fields::focus_next_within(&card, true, window, cx);
+            }
             None => cx.propagate(),
         }
     }

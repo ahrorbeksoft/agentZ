@@ -242,6 +242,9 @@ impl AgentPanel {
 /// An account's connection to the agent, without a session, in the account's home: whether
 /// it's logged in, and its login rows. Alive only while the agent's page is open.
 pub(super) struct AccountSession {
+    /// The machine's connection it was opened on, and ends with
+    /// ([`ServerClient::connection_number`]).
+    pub(super) connection_number: u64,
     pub(super) connection: Entity<AgentThread>,
     pub(super) login: Entity<AgentLogin>,
     pub(super) elicitation_cards: Vec<Entity<ElicitationCard>>,

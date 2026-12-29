@@ -4,13 +4,15 @@
 //! code in boxes, a dialog's frame, and the Usage and Stats sheets' large figures. And what
 //! the whole app draws one way: the arrow of what opens in place, and Stop.
 
+use std::rc::Rc;
+
 use gpui::{
     AnyElement, App, BoxShadow, ClickEvent, ElementId, Entity, Focusable as _, Font, FontWeight,
-    Hsla, SharedString, TextAlign, TextRun, Window, canvas, div, linear_color_stop,
+    Hsla, MouseButton, SharedString, TextAlign, TextRun, Window, canvas, div, linear_color_stop,
     linear_gradient, point,
 };
 use text_input::TextInput;
-use ui::prelude::*;
+use ui::{Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use crate::status_marks::render_failed_icon;
@@ -41,7 +43,7 @@ pub(crate) enum ActionSize {
     Sheet,
 }
 
-type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
 /// A text button in one of [`ActionStyle`]'s styles.
 #[derive(IntoElement)]
@@ -100,7 +102,7 @@ impl ActionButton {
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        self.on_click = Some(Box::new(handler));
+        self.on_click = Some(Rc::new(handler));
         self
     }
 }
@@ -143,6 +145,7 @@ impl RenderOnce for ActionButton {
             ActionSize::Touch => (px(40.), px(14.), px(10.), 15.),
             ActionSize::Sheet => (px(44.), px(14.), px(10.), 15.),
         };
+        let focus_ring = ui::utils::focus_ring(cx);
         h_flex()
             .id(self.id)
             .map(|this| match self.size {
@@ -172,7 +175,19 @@ impl RenderOnce for ActionButton {
                     .cursor_pointer()
                     .hover(move |style| style.bg(hover))
                     .active(move |style| style.bg(pressed))
-                    .on_click(on_click),
+                    .tab_index(0)
+                    .focus_visible(move |style| style.shadow(focus_ring))
+                    // As Zed's buttons: a click leaves the keys where they were, or they'd be
+                    // lost with a button that goes once it's pressed.
+                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                    // Enter presses the button that has the keys, not what it does around it.
+                    .on_action({
+                        let on_click = on_click.clone();
+                        move |_: &menu::Confirm, window, cx| {
+                            on_click(&ClickEvent::default(), window, cx)
+                        }
+                    })
+                    .on_click(move |event, window, cx| on_click(event, window, cx)),
                 _ => this,
             })
             .when(self.disabled, |this| this.opacity(0.45))
@@ -180,6 +195,27 @@ impl RenderOnce for ActionButton {
             .children(self.end_icon.map(|icon| icon.color(icon_color)))
             .children(self.key_binding)
     }
+}
+
+/// Makes a line or a card that's clicked a button for the keys too: a stop of the Tab order
+/// with the focus ring, which Enter and Space press. A click leaves the keys where they were.
+pub(crate) fn pressable(
+    element: gpui::Stateful<gpui::Div>,
+    on_press: impl Fn(&mut Window, &mut App) + 'static,
+    cx: &App,
+) -> gpui::Stateful<gpui::Div> {
+    let ring = ui::utils::focus_ring(cx);
+    let on_press = Rc::new(on_press);
+    element
+        .cursor_pointer()
+        .tab_index(0)
+        .focus_visible(move |style| style.shadow(ring))
+        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+        .on_action({
+            let on_press = on_press.clone();
+            move |_: &menu::Confirm, window, cx| on_press(window, cx)
+        })
+        .on_click(move |_, window, cx| on_press(window, cx))
 }
 
 /// Text on an accent or red fill: dark on a dark theme's light fills, white on a light one's.
@@ -237,6 +273,43 @@ pub(crate) fn text_field(
             frame.h_auto().min_h(FIELD_HEIGHT).py(px(2.))
         })
         .child(div().flex_1().min_w_0().child(input.clone()))
+}
+
+/// The eye in a masked field's frame that shows what's typed and hides it again: in `inputs`
+/// together, as a new password's two fields. Tests find it by its id.
+pub(crate) fn reveal_button(
+    id: impl Into<SharedString>,
+    inputs: &[Entity<TextInput>],
+    cx: &App,
+) -> AnyElement {
+    let id = id.into();
+    let is_masked = inputs
+        .first()
+        .is_some_and(|input| input.read(cx).is_masked());
+    let inputs = inputs.to_vec();
+    div()
+        .debug_selector({
+            let id = id.clone();
+            move || id.to_string()
+        })
+        .child(
+            IconButton::new(
+                id,
+                if is_masked {
+                    IconName::Eye
+                } else {
+                    IconName::EyeOff
+                },
+            )
+            .icon_size(IconSize::XSmall)
+            .tooltip(Tooltip::text(if is_masked { "Show" } else { "Hide" }))
+            .on_click(move |_, _, cx| {
+                for input in &inputs {
+                    input.update(cx, |input, cx| input.set_masked(!is_masked, cx));
+                }
+            }),
+        )
+        .into_any_element()
 }
 
 /// A field's label above it.

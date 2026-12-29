@@ -12,8 +12,10 @@ use ui::prelude::*;
 use super::{AgentLogin, DIALOG_KEY_CONTEXT, LoginLayout, LoginStep};
 use crate::controls::dialog_frame;
 use crate::dialog_layout::{
-    FooterRole, dialog_body, dialog_footer, dialog_title, dialog_width, footer_button,
+    FooterRole, dialog_body, dialog_footer, dialog_max_height, dialog_title, dialog_width,
+    footer_button,
 };
+use crate::form_fields::tabs_within;
 use crate::quick_loading::loading_line;
 use crate::settings_page::{ADD_ACCOUNT_DIALOG_WIDTH, logged_in_title};
 use crate::status_marks::render_failed_icon;
@@ -29,6 +31,8 @@ pub struct LoginDialog {
     /// login, or the account it's for.
     line: SharedString,
     focus_handle: FocusHandle,
+    /// From the first render on: what had the keys can go with its step.
+    _focus_lost: Option<Subscription>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -49,6 +53,7 @@ impl LoginDialog {
             login,
             line,
             focus_handle: cx.focus_handle(),
+            _focus_lost: None,
             _subscriptions: subscriptions,
         }
     }
@@ -71,6 +76,15 @@ impl LoginDialog {
             self.login.update(cx, |login, cx| login.back(cx));
         }
         cx.emit(DismissEvent);
+    }
+
+    /// Enter presses the main button: Done, or Log In.
+    fn confirm(&mut self, cx: &mut Context<Self>) {
+        match self.thread.read(cx).status() {
+            ConnectionStatus::Ready => cx.emit(DismissEvent),
+            ConnectionStatus::AuthRequired => self.login.update(cx, |login, cx| login.submit(cx)),
+            ConnectionStatus::Connecting | ConnectionStatus::Failed(_) => {}
+        }
     }
 
     /// The body and buttons by where the agent stands: logging in, starting again with the
@@ -222,14 +236,20 @@ impl Focusable for LoginDialog {
 
 impl Render for LoginDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self._focus_lost.is_none() {
+            self._focus_lost = Some(cx.on_focus_lost(window, |this, window, cx| {
+                window.focus(&this.focus_handle, cx)
+            }));
+        }
         let viewport = window.viewport_size();
         let agent_name = self.thread.read(cx).agent_name().clone();
         let (body, buttons) = self.render_content(window, cx);
-        div()
+        tabs_within(div(), &self.focus_handle)
             .id("login-dialog-backdrop")
             .key_context(DIALOG_KEY_CONTEXT)
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|this, _: &menu::Cancel, _, cx| this.dismiss(cx)))
+            .on_action(cx.listener(|this, _: &menu::Confirm, _, cx| this.confirm(cx)))
             .w(viewport.width)
             .h(viewport.height)
             .flex()
@@ -248,6 +268,7 @@ impl Render for LoginDialog {
                     .debug_selector(|| "login-dialog".into())
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .w(dialog_width(ADD_ACCOUNT_DIALOG_WIDTH, window))
+                    .max_h(dialog_max_height(window))
                     .text_ui(cx)
                     .child(
                         dialog_body(window)

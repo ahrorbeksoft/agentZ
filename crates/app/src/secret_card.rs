@@ -23,17 +23,18 @@ use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::thread::{SecretAnswer, SecretRequest, SecretValue};
 use collections::HashMap;
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, Focusable as _, KeyBinding, SharedString,
-    Subscription, Task, Window, div,
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, KeyBinding,
+    MouseButton, SharedString, Subscription, Task, Window, div,
 };
 use text_input::{TextInput, TextInputEvent};
-use ui::{Tooltip, prelude::*};
+use ui::prelude::*;
 
+use crate::agent_view::FocusMessageEditor;
 use crate::controls::{
-    ActionButton, ActionStyle, CONTROL_TEXT_SIZE, field_label, link_host, text_field,
+    ActionButton, ActionStyle, CONTROL_TEXT_SIZE, field_label, link_host, reveal_button, text_field,
 };
 use crate::elicitation_card::display_url_segments;
-use crate::form_fields::{FocusNextField, FocusPreviousField};
+use crate::form_fields::tabs_within;
 use crate::project_store::ThreadStatus;
 use crate::status_marks::render_status_icon;
 use crate::thread_entity::AgentThread;
@@ -47,7 +48,10 @@ const DEFAULT_PLACEHOLDER: &str = "Paste the secret";
 const SHIELD_ICON: &str = "icons/shield_check.svg";
 
 pub fn init(cx: &mut App) {
-    cx.bind_keys([KeyBinding::new("enter", menu::Confirm, Some(KEY_CONTEXT))]);
+    cx.bind_keys([
+        KeyBinding::new("enter", menu::Confirm, Some(KEY_CONTEXT)),
+        KeyBinding::new("escape", FocusMessageEditor, Some(KEY_CONTEXT)),
+    ]);
     crate::form_fields::bind_keys(KEY_CONTEXT, cx);
 }
 
@@ -114,6 +118,8 @@ pub struct SecretCard {
     send: SendSecretAnswer,
     sending: bool,
     error: Option<&'static str>,
+    /// The card's own, which tells whether something in it has the keys.
+    focus_handle: FocusHandle,
     _send: Task<()>,
     /// Save is enabled as the fields fill.
     _input_subscriptions: Vec<Subscription>,
@@ -129,6 +135,7 @@ impl SecretCard {
             send,
             sending: false,
             error: None,
+            focus_handle: cx.focus_handle(),
             _send: Task::ready(()),
             _input_subscriptions: Vec::new(),
         };
@@ -248,7 +255,12 @@ impl SecretCard {
         let placeholder = placeholder.to_string();
         cx.new(|cx| {
             let input = TextInput::new(placeholder, cx).tab_stop();
-            if secret { input.masked() } else { input }
+            // A key or a certificate is several lines, each of which counts.
+            if secret {
+                input.masked().keeps_line_breaks()
+            } else {
+                input
+            }
         })
     }
 
@@ -296,7 +308,7 @@ impl SecretCard {
             .iter()
             .zip(&typed)
             .map(|(field, value)| {
-                let value = value.expose().trim().to_string();
+                let value = SecretValue::trimmed(value.expose()).to_string();
                 (field.key.clone(), SecretValue::new(value))
             })
             .collect();
@@ -373,32 +385,17 @@ impl SecretCard {
     ) -> AnyElement {
         let id = self.request.id;
         let input = field.input.clone();
-        let is_masked = input.read(cx).is_masked();
         let frame = text_field(&input, self.error.is_some(), window, cx)
             .debug_selector(move || format!("secret-field-{id}-{position}"))
             .font_buffer(cx)
             .text_size(rems_from_px(12_f32))
             .pr_1()
             .when(field.secret, |this| {
-                this.child(
-                    div()
-                        .debug_selector(move || format!("secret-reveal-{id}-{position}"))
-                        .child(
-                            IconButton::new(
-                                SharedString::from(format!("secret-reveal-{id}-{position}")),
-                                if is_masked {
-                                    IconName::Eye
-                                } else {
-                                    IconName::EyeOff
-                                },
-                            )
-                            .icon_size(IconSize::XSmall)
-                            .tooltip(Tooltip::text(if is_masked { "Show" } else { "Hide" }))
-                            .on_click(move |_, _, cx| {
-                                input.update(cx, |input, cx| input.set_masked(!is_masked, cx))
-                            }),
-                        ),
-                )
+                this.child(reveal_button(
+                    format!("secret-reveal-{id}-{position}"),
+                    std::slice::from_ref(&input),
+                    cx,
+                ))
             });
         if self.inputs.len() == 1 {
             return frame.into_any_element();
@@ -453,6 +450,12 @@ impl SecretCard {
                     .children(display_url_segments(page)),
             )
             .into_any_element()
+    }
+}
+
+impl Focusable for SecretCard {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
     }
 }
 
@@ -543,14 +546,15 @@ impl Render for SecretCard {
                     ),
             )
             .when(several, |this| this.child(self.render_save(cx)));
-        v_flex()
+        tabs_within(v_flex(), &self.focus_handle)
             .debug_selector(move || format!("secret-card-{id}"))
             .key_context(KEY_CONTEXT)
+            .track_focus(&self.focus_handle)
+            // A click beside its fields leaves the keys where they were.
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .on_action(
                 cx.listener(|this, _: &menu::Confirm, window, cx| this.save(Some(window), cx)),
             )
-            .on_action(|_: &FocusNextField, window, cx| window.focus_next(cx))
-            .on_action(|_: &FocusPreviousField, window, cx| window.focus_prev(cx))
             .w_full()
             .rounded(px(8.))
             .border_1()

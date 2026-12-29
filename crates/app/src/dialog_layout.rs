@@ -13,7 +13,7 @@ use gpui::{
     SharedString, Window, div, px,
 };
 use text_input::TextInput;
-use ui::prelude::*;
+use ui::{ToggleButtonGroupSize, prelude::*};
 
 use crate::controls::{
     ActionButton, ActionSize, ActionStyle, CARD_CORNER_RADIUS, card_frame_style, field_label,
@@ -50,6 +50,12 @@ pub(crate) fn dialog_width(preferred: impl Into<AbsoluteLength>, window: &Window
         preferred.to_pixels(window.rem_size()),
         window.viewport_size().width,
     )
+}
+
+/// The tallest a dialog is, in the middle of the window: past it, its body scrolls over its
+/// foot.
+pub(crate) fn dialog_max_height(window: &Window) -> Pixels {
+    (window.viewport_size().height - DIALOG_MARGIN * 2.).max(px(0.))
 }
 
 /// How a dialog shows under the phone breakpoint.
@@ -94,9 +100,17 @@ pub(crate) fn dialog_surface(
             .overflow_hidden();
         match frame {
             DialogFrame::Picker => surface.elevation_3(cx),
-            DialogFrame::Card => card_frame_style(surface, cx),
+            DialogFrame::Card => card_frame_style(surface, cx).max_h(dialog_max_height(window)),
         }
     }
+}
+
+/// A sheet's words in what's a touch tall, as its buttons'.
+pub(crate) const SHEET_TEXT_SIZE: LabelSize = LabelSize::Custom(gpui::rems(15. / 16.));
+
+/// How tall a sheet's switch between its forms is: a touch, as the fields beside it.
+pub(crate) fn toggle_height() -> ToggleButtonGroupSize {
+    ToggleButtonGroupSize::Custom(rems_from_px(44_f32))
 }
 
 /// The sheet's frame: rounded top over the dimmed app, safe-area padding below. The grabber
@@ -295,15 +309,15 @@ pub(crate) fn sheet_header_action(
         .into_any_element()
 }
 
-/// A dialog's part over its foot, for its heading and what it says or asks.
-pub(crate) fn dialog_body(window: &Window) -> gpui::Div {
-    v_flex().gap_3().map(|body| {
-        if in_sheet(window) {
-            body.px_4().pt_3().pb_2()
-        } else {
-            body.p_5()
-        }
-    })
+/// A dialog's part over its foot, for its heading and what it says or asks. It scrolls where
+/// the window is too short for the dialog; a sheet scrolls whole.
+pub(crate) fn dialog_body(window: &Window) -> gpui::Stateful<gpui::Div> {
+    let body = v_flex().id("dialog-body").gap_3();
+    if in_sheet(window) {
+        body.px_4().pt_3().pb_2()
+    } else {
+        body.p_5().min_h_0().overflow_y_scroll()
+    }
 }
 
 /// A dialog's title, larger in a sheet.
@@ -355,6 +369,7 @@ pub(crate) fn dialog_footer(
         )
     } else {
         h_flex()
+            .flex_none()
             .px_5()
             .py_3()
             .gap_2()

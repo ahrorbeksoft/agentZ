@@ -111,10 +111,10 @@ pub(super) fn render_paused_limits(selector: &str) -> AnyElement {
 }
 
 /// Where a paused account's line has its limit cells, across all of them.
-pub(super) fn render_paused_cells(width: Pixels) -> AnyElement {
+pub(super) fn render_paused_cells(width: Pixels, min_width: Pixels) -> AnyElement {
     h_flex()
         .w(width)
-        .flex_none()
+        .min_w(min_width)
         .justify_end()
         .child(
             Label::new("Not read while paused")

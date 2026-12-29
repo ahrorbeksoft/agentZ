@@ -250,6 +250,82 @@ fn adding_an_account_is_a_dialog_from_login_to_result(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(cx.debug_bounds("add-account-dialog").is_none());
     assert!(sent(&removed(6)));
+
+    // The keys do it too: ↓ or Tab to a way to log in, and Enter picks it.
+    let authenticated = |id: u64| {
+        requests.borrow().iter().any(|request| {
+            matches!(
+                request,
+                Request::Authenticate {
+                    connection: ConnectionId::LoginSession(session),
+                    ..
+                } if *session == id
+            )
+        })
+    };
+    let opened = |id: u64| {
+        requests
+            .borrow()
+            .iter()
+            .filter(|request| {
+                matches!(request, Request::OpenLoginSession { account, .. }
+                    if *account == Some(AccountId(id)))
+            })
+            .count()
+    };
+    click("account-add", cx);
+    list(&mut accounts, account(7, None, None), cx);
+    cx.simulate_keystrokes("down enter");
+    cx.run_until_parked();
+    assert!(authenticated(7));
+
+    // The machine's connection ends the login session, and it opens again on the next one:
+    // the agent didn't fail to start.
+    assert_eq!(opened(7), 1);
+    let session = connection(7, cx);
+    client.update(cx, |client, cx| client.reconnect_for_test(cx));
+    session.update(cx, |session, cx| session.closed(cx));
+    cx.run_until_parked();
+    assert_eq!(opened(7), 2);
+    assert!(cx.debug_bounds("add-account-retry").is_none());
+    assert!(cx.debug_bounds("login-method-login").is_some());
+
+    // A failed change says so in the dialog, over the page it would be hidden on.
+    click("copy-settings-7", cx);
+    click("copy-settings-from-3", cx);
+    assert!(cx.debug_bounds("add-account-error").is_some());
+
+    // A login that went through keeps the account, though nothing has checked it yet and
+    // the connection drops: closing the dialog doesn't take the login with it.
+    click("login-method-login", cx);
+    let session = connection(7, cx);
+    session.update(cx, |session, cx| {
+        session.update_state_for_test(
+            |state| {
+                state.authenticating = Some(acp::AuthMethodId::new("login"));
+                state.logged_in = Some(false);
+            },
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    session.update(cx, |session, cx| {
+        session.update_state_for_test(
+            |state| {
+                state.authenticating = None;
+                state.logged_in = None;
+                state.status = ConnectionStatus::Connecting;
+            },
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    session.update(cx, |session, cx| session.closed(cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("add-account-dialog").is_none());
+    assert!(!sent(&removed(7)));
 }
 
 #[gpui::test]

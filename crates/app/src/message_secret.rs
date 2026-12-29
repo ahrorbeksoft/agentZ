@@ -19,10 +19,10 @@ use gpui::{
     KeyBinding, SharedString, Subscription, Task, Window, div,
 };
 use text_input::{TextInput, TextInputEvent};
-use ui::{Tooltip, prelude::*};
+use ui::prelude::*;
 use util::ResultExt as _;
 
-use crate::controls::field_label;
+use crate::controls::{field_label, reveal_button};
 use crate::dialog_layout::{
     DialogFrame, FooterRole, dialog_body, dialog_footer, dialog_input, dialog_surface,
     dialog_title, footer_button,
@@ -97,7 +97,13 @@ impl AddSecretDialog {
     }
 
     fn new_value_input(cx: &mut Context<Self>) -> Entity<TextInput> {
-        cx.new(|cx| TextInput::new(VALUE_PLACEHOLDER, cx).masked().tab_stop())
+        cx.new(|cx| {
+            TextInput::new(VALUE_PLACEHOLDER, cx)
+                .masked()
+                // A key or a certificate is several lines, each of which counts.
+                .keeps_line_breaks()
+                .tab_stop()
+        })
     }
 
     fn subscribe_to_value(&mut self, cx: &mut Context<Self>) {
@@ -150,7 +156,7 @@ impl AddSecretDialog {
         }
         let typed = self.value.read(cx).text().to_string();
         // A pasted `NAME=value` line saves only the key.
-        let value = detect_key(&typed).map_or(typed.trim(), |key| key.value);
+        let value = detect_key(&typed).map_or(SecretValue::trimmed(&typed), |key| key.value);
         let value = SecretValue::new(value.to_string());
         let name = self.name.read(cx).text().trim().to_string();
         // A new field in place of the typed one, whose undo would bring the value back.
@@ -186,29 +192,15 @@ impl AddSecretDialog {
     }
 
     fn render_value(&self, window: &Window, cx: &App) -> impl IntoElement {
-        let input = self.value.clone();
-        let is_masked = input.read(cx).is_masked();
         v_flex().gap_1p5().child(field_label("Value")).child(
-            dialog_input(&input, self.error.is_some(), window, cx)
+            dialog_input(&self.value, self.error.is_some(), window, cx)
                 .debug_selector(|| "add-secret-value".into())
                 .pr_1()
-                .child(
-                    div().debug_selector(|| "add-secret-reveal".into()).child(
-                        IconButton::new(
-                            "add-secret-reveal",
-                            if is_masked {
-                                IconName::Eye
-                            } else {
-                                IconName::EyeOff
-                            },
-                        )
-                        .icon_size(IconSize::XSmall)
-                        .tooltip(Tooltip::text(if is_masked { "Show" } else { "Hide" }))
-                        .on_click(move |_, _, cx| {
-                            input.update(cx, |input, cx| input.set_masked(!is_masked, cx))
-                        }),
-                    ),
-                ),
+                .child(reveal_button(
+                    "add-secret-reveal",
+                    std::slice::from_ref(&self.value),
+                    cx,
+                )),
         )
     }
 

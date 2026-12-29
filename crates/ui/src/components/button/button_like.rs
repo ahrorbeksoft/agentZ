@@ -857,7 +857,9 @@ impl RenderOnce for ButtonLike {
                                 s.border_color(cx.theme().colors().border_focused)
                             })
                         } else {
-                            this.focus_visible(focus_color)
+                            // agentZ: the fill alone barely shows on a tinted button.
+                            let ring = crate::utils::focus_ring(cx);
+                            this.focus_visible(move |style| focus_color(style).shadow(ring))
                         }
                     })
                     .active(|active| active.bg(active_background))

@@ -105,6 +105,29 @@ fn a_card_masks_its_value_and_saves_it(cx: &mut TestAppContext) {
     assert!(replaced, "the typed field, with its undo, is gone");
 }
 
+/// A private key pasted in arrives whole, its last line break too, without the blanks around
+/// it; a one-line value still loses the line break that copying brings.
+#[gpui::test]
+fn a_key_of_several_lines_is_saved_whole(cx: &mut TestAppContext) {
+    let key = "-----BEGIN KEY-----\nabc\ndef\n-----END KEY-----\n";
+    let (_, answers, cx) = open_card(secret_request(5, Vec::new()), Ok(()), cx);
+    for pasted in [format!("\n  {key}\n"), "ghp_secret\n".to_string()] {
+        click("secret-field-5-0", cx);
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(pasted));
+        cx.simulate_keystrokes("secondary-v enter");
+        cx.run_until_parked();
+    }
+    let saved: Vec<String> = answers
+        .borrow()
+        .iter()
+        .filter_map(|(_, answer)| match answer {
+            SecretAnswer::Save { values } => Some(values.get("")?.expose().to_string()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(saved, [key, "ghp_secret"]);
+}
+
 /// Decline sends Decline.
 #[gpui::test]
 fn decline_sends_decline(cx: &mut TestAppContext) {

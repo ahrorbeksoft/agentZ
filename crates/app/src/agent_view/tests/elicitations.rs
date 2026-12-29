@@ -343,4 +343,76 @@ fn tab_goes_through_a_forms_fields(cx: &mut TestAppContext) {
     assert_eq!(focused(cx), Some(1));
     cx.simulate_keystrokes("shift-tab");
     assert_eq!(focused(cx), Some(0));
+
+    // Past them are Decline and Submit, then × at the top: Tab goes round the card, and
+    // says ⏎ submits while it's in it.
+    assert!(cx.debug_bounds("elicitation-hint-1").is_some());
+    cx.simulate_keystrokes("tab tab");
+    assert_eq!(focused(cx), None);
+    cx.simulate_keystrokes("tab tab tab");
+    assert_eq!(focused(cx), Some(0));
+
+    // Escape goes back to the message editor, and so do the keys once the card is answered.
+    let in_editor = |cx: &mut VisualTestContext| {
+        view.update_in(cx, |view, window, cx| {
+            view.composer.focus_handle(cx).contains_focused(window, cx)
+        })
+    };
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(in_editor(cx));
+    assert!(cx.debug_bounds("elicitation-hint-1").is_none());
+    cx.update(|window, cx| window.focus(&first, cx));
+    cx.run_until_parked();
+    assert!(!in_editor(cx));
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(|state| state.elicitations.clear(), cx)
+    });
+    cx.run_until_parked();
+    assert!(in_editor(cx));
+}
+
+/// The login card is worked from the keyboard: Tab in the message under it goes to its first
+/// way to log in, ↓ to the next, Enter picks one, and Escape goes back to the message.
+#[gpui::test]
+fn the_login_card_takes_the_keys_from_the_message(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let method = |id: &str| {
+        acp::AuthMethod::Agent(acp::AuthMethodAgent::new(id.to_string(), id.to_string()))
+    };
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(
+            |state| {
+                state.status = ConnectionStatus::AuthRequired;
+                state.auth_methods = vec![method("one"), method("two")];
+            },
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("login-card").is_some());
+    let in_message = |cx: &mut VisualTestContext| {
+        view.update_in(cx, |view, window, cx| {
+            gpui::Focusable::focus_handle(view, cx).contains_focused(window, cx)
+        })
+    };
+    view.update_in(cx, |view, window, cx| {
+        window.focus(&gpui::Focusable::focus_handle(view, cx), cx)
+    });
+    cx.simulate_keystrokes("tab");
+    cx.run_until_parked();
+    assert!(!in_message(cx));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(in_message(cx));
+    cx.simulate_keystrokes("tab down enter");
+    cx.run_until_parked();
+    let login = view.read_with(cx, |view, _| view.login.clone());
+    let chosen = login.read_with(cx, |login, _| {
+        login
+            .chosen_method()
+            .map(|method| method.id().0.to_string())
+    });
+    assert_eq!(chosen.as_deref(), Some("two"));
 }

@@ -1,11 +1,11 @@
 //! An agent's Environment tab: the variables Shared or an account runs the agent with, edited a
 //! row at a time and saved as they change.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use agentz_protocol::accounts::SharedAccountSection;
 use agentz_protocol::agents::AgentId;
-use gpui::{AnyElement, App, Context, Entity, Subscription};
+use gpui::{AnyElement, App, Context, Entity, Focusable as _, Subscription, Window};
 use text_input::{TextInput, TextInputEvent};
 use ui::{Tooltip, prelude::*};
 
@@ -13,13 +13,14 @@ use super::agent_defaults::accounts_own_note;
 use super::agent_panel::{AccountView, env_follows, offers_shared};
 use super::rows::{render_section, render_section_with_actions};
 use super::{SettingsPage, sharing};
+use crate::controls::text_field;
 use crate::server_client::ServerClient;
 
 impl SettingsPage {
     /// A variable on the Environment tab, saved as it's typed.
     fn new_env_row(&self, key: &str, value: &str, cx: &mut Context<Self>) -> EnvRow {
         let mut row = new_variable_row(key, value, cx);
-        row._subscriptions = vec![
+        row.subscriptions = vec![
             cx.subscribe(&row.key, |this, _, _: &TextInputEvent, cx| {
                 this.save_env(cx)
             }),
@@ -72,20 +73,21 @@ impl SettingsPage {
         cx.notify();
     }
 
-    /// Writes the panel's variables to their account's settings; rows without a name are
-    /// skipped.
+    /// Writes the panel's variables to their account's settings. Rows without a name are
+    /// skipped, and of two with one name the first is kept: the other says so meanwhile, and
+    /// a name typed on through another's (`PATH` to `PATH_X`) changes nothing of it.
     pub(super) fn save_env(&mut self, cx: &mut Context<Self>) {
         let Some(panel) = self.agent_panel() else {
             return;
         };
-        let env: BTreeMap<String, String> = panel
-            .env_rows
-            .iter()
-            .filter_map(|row| {
-                let key = row.key.read(cx).text().trim().to_string();
-                (!key.is_empty()).then(|| (key, row.value.read(cx).text().to_string()))
-            })
-            .collect();
+        let mut env = BTreeMap::new();
+        for row in &panel.env_rows {
+            let key = row.key.read(cx).text().trim().to_string();
+            if !key.is_empty() {
+                env.entry(key)
+                    .or_insert_with(|| row.value.read(cx).text().to_string());
+            }
+        }
         let agent_id = panel.agent_id.clone();
         let view = panel.env_view;
         panel.client(cx).update(cx, |client, cx| {
@@ -94,12 +96,11 @@ impl SettingsPage {
     }
 
     /// The variables the agent starts with, one row each.
-    pub(super) fn render_agent_env(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_agent_env(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         const TITLE: &str = "Environment Variables";
         let Some(panel) = self.agent_panel() else {
             return div().into_any_element();
         };
-        let colors = cx.theme().colors().clone();
         let agent_name = panel.external.connection.read(cx).agent_name().clone();
         let accounts = panel.client(cx).read(cx).accounts(&panel.agent_id);
         let note = match panel.env_view {
@@ -151,57 +152,20 @@ impl SettingsPage {
             }
             shared_row = Some(row);
         }
-        let input_box = |input: Entity<TextInput>| {
-            div()
-                .h(px(28.))
-                .px_2()
-                .flex()
-                .items_center()
-                .overflow_hidden()
-                .rounded_md()
-                .border_1()
-                .border_color(colors.border)
-                .bg(colors.editor_background)
-                .child(input)
-        };
-        let mut rows: Vec<AnyElement> = panel
-            .env_rows
-            .iter()
-            .enumerate()
-            .map(|(index, row)| {
-                h_flex()
-                    .px_4()
-                    .py_2()
-                    .gap_2()
-                    .child(div().w(px(180.)).child(input_box(row.key.clone())))
-                    .child(Label::new("=").color(Color::Muted))
-                    .child(div().flex_1().min_w_0().child(input_box(row.value.clone())))
-                    .child(
-                        IconButton::new(("remove-env", index), IconName::Close)
-                            .icon_size(IconSize::Small)
-                            .tooltip(Tooltip::text("Remove Variable"))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if let Some(panel) = this.agent_panel_mut()
-                                    && index < panel.env_rows.len()
-                                {
-                                    panel.env_rows.remove(index);
-                                }
-                                this.save_env(cx);
-                                cx.notify();
-                            })),
-                    )
-                    .into_any_element()
-            })
-            .collect();
-        if rows.is_empty() {
-            rows.push(
-                div()
-                    .px_4()
-                    .py_3()
-                    .child(Label::new("No variables.").color(Color::Muted))
-                    .into_any_element(),
-            );
-        }
+        let mut rows = render_variable_rows(
+            "remove-env",
+            &panel.env_rows,
+            |this, index, cx| {
+                if let Some(panel) = this.agent_panel_mut()
+                    && index < panel.env_rows.len()
+                {
+                    panel.env_rows.remove(index);
+                }
+                this.save_env(cx);
+            },
+            window,
+            cx,
+        );
         rows.splice(0..0, shared_row);
         let add = Button::new("add-env", "Add Variable")
             .style(ButtonStyle::Subtle)
@@ -212,8 +176,10 @@ impl SettingsPage {
                     .size(IconSize::XSmall)
                     .color(Color::Muted),
             )
-            .on_click(cx.listener(|this, _, _, cx| {
+            .on_click(cx.listener(|this, _, window, cx| {
                 let row = this.new_env_row("", "", cx);
+                // So the new name can be typed straight away.
+                window.focus(&row.key.focus_handle(cx), cx);
                 if let Some(panel) = this.agent_panel_mut() {
                     panel.env_rows.push(row);
                 }
@@ -224,7 +190,10 @@ impl SettingsPage {
             .child(render_section_with_actions(
                 TITLE,
                 rows,
-                add.into_any_element(),
+                div()
+                    .debug_selector(|| "add-env".into())
+                    .child(add)
+                    .into_any_element(),
                 cx,
             ))
             .child(note)
@@ -235,7 +204,8 @@ impl SettingsPage {
 pub(super) struct EnvRow {
     pub(super) key: Entity<TextInput>,
     pub(super) value: Entity<TextInput>,
-    _subscriptions: Vec<Subscription>,
+    /// What it does as it's typed in, which its owner sets.
+    pub(super) subscriptions: Vec<Subscription>,
 }
 
 pub(super) fn new_text_input(placeholder: &str, text: &str, cx: &mut App) -> Entity<TextInput> {
@@ -250,6 +220,76 @@ pub(super) fn new_variable_row(key: &str, value: &str, cx: &mut App) -> EnvRow {
     EnvRow {
         key: new_text_input("NAME", key, cx),
         value: new_text_input("value", value, cx),
-        _subscriptions: Vec::new(),
+        subscriptions: Vec::new(),
     }
+}
+
+/// Environment variables as `NAME = value` rows with × to remove each, or "No variables.": an
+/// agent's Environment tab's and a custom agent's form's. `remove_id` names their ×.
+pub(super) fn render_variable_rows(
+    remove_id: &'static str,
+    rows: &[EnvRow],
+    on_remove: fn(&mut SettingsPage, usize, &mut Context<SettingsPage>),
+    window: &Window,
+    cx: &mut Context<SettingsPage>,
+) -> Vec<AnyElement> {
+    if rows.is_empty() {
+        return vec![
+            div()
+                .px_4()
+                .py_3()
+                .child(Label::new("No variables.").color(Color::Muted))
+                .into_any_element(),
+        ];
+    }
+    let field = |input: &Entity<TextInput>, is_invalid: bool, cx: &App| {
+        text_field(input, is_invalid, window, cx)
+            .font_buffer(cx)
+            .text_size(rems_from_px(12_f32))
+    };
+    let mut names = HashSet::new();
+    rows.iter()
+        .enumerate()
+        .map(|(index, row)| {
+            let name = row.key.read(cx).text().trim().to_string();
+            let is_duplicate = !name.is_empty() && !names.insert(name);
+            v_flex()
+                .px_4()
+                .py_2()
+                .gap_1()
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            div()
+                                .debug_selector(move || format!("{remove_id}-name-{index}"))
+                                .w(px(180.))
+                                .child(field(&row.key, is_duplicate, cx)),
+                        )
+                        .child(Label::new("=").color(Color::Muted))
+                        .child(div().flex_1().min_w_0().child(field(&row.value, false, cx)))
+                        .child(
+                            IconButton::new((remove_id, index), IconName::Close)
+                                .icon_size(IconSize::Small)
+                                .tooltip(Tooltip::text("Remove Variable"))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    on_remove(this, index, cx);
+                                    cx.notify();
+                                })),
+                        ),
+                )
+                .when(is_duplicate, |row| {
+                    row.child(
+                        div()
+                            .debug_selector(move || format!("{remove_id}-duplicate-{index}"))
+                            .child(
+                                Label::new("Duplicate name")
+                                    .size(LabelSize::Small)
+                                    .color(Color::Error),
+                            ),
+                    )
+                })
+                .into_any_element()
+        })
+        .collect()
 }

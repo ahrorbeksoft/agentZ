@@ -4,7 +4,7 @@
 //! need (`subthread_requests.rs`).
 
 use agentz_protocol::thread::ToolCall;
-use gpui::{AnyElement, App, Context};
+use gpui::{AnyElement, App, Context, EntityId, FocusHandle, Focusable, Window};
 use ui::prelude::*;
 
 use crate::secret_card::{render_secret_outcome, sync_secret_cards};
@@ -16,6 +16,31 @@ impl AgentView {
     pub(super) fn sync_secret_cards(&mut self, cx: &mut Context<Self>) {
         let thread = self.thread.clone();
         sync_secret_cards(&mut self.secret_cards, &thread, None, cx);
+    }
+
+    /// Gives the message editor the keys that a card of a question, a form or a secret had,
+    /// this thread's or a subthread's, once the card goes: answered here, or withdrawn.
+    pub(super) fn refocus_after_cards(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let subthreads = self.asking_subthreads.values();
+        let questions = self
+            .elicitation_cards
+            .iter()
+            .chain(subthreads.clone().flat_map(|asking| asking.questions()))
+            .map(|card| (card.entity_id(), card.focus_handle(cx)));
+        let secrets = self
+            .secret_cards
+            .iter()
+            .chain(subthreads.flat_map(|asking| asking.secret_cards()))
+            .map(|card| (card.entity_id(), card.focus_handle(cx)));
+        let cards: Vec<(EntityId, FocusHandle)> = questions.chain(secrets).collect();
+        let had_keys = self.card_with_keys.take();
+        self.card_with_keys = cards
+            .iter()
+            .find(|(_, focus)| focus.contains_focused(window, cx))
+            .map(|(card, _)| *card);
+        if had_keys.is_some_and(|card| cards.iter().all(|(shown, _)| *shown != card)) {
+            window.focus(&Focusable::focus_handle(self, cx), cx);
+        }
     }
 
     /// The cards, after the permissions and elicitations at the conversation's end.

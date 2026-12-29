@@ -227,7 +227,11 @@ fn a_network_machines_login_completes_when_the_browser_comes_back(cx: &mut gpui:
     let (login, cx) = open(&client, 1, page(port), cx);
     cx.run_until_parked();
     assert!(cx.debug_bounds("login-paste-address").is_some());
-    login.update(cx, |login, cx| login.listen_for_callback(&page(port), cx));
+    login.update(cx, |login, cx| {
+        login
+            .page_callback
+            .update(cx, |callback, cx| callback.listen(&page(port), cx))
+    });
     cx.run_until_parked();
     assert!(cx.debug_bounds("login-paste-address").is_none());
 
@@ -279,15 +283,127 @@ fn a_network_machines_login_completes_when_the_browser_comes_back(cx: &mut gpui:
         )
     });
     cx.run_until_parked();
-    assert!(login.read_with(cx, |login, _| login.callback.is_none()));
+    assert!(!login.read_with(cx, |login, cx| login.page_callback.read(cx).is_listening()));
 
     // A port taken here leaves the paste field.
     let taken = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
     let port = taken.local_addr().expect("its address").port();
     let (login, cx) = open(&client, 2, page(port), cx);
-    login.update(cx, |login, cx| login.listen_for_callback(&page(port), cx));
+    login.update(cx, |login, cx| {
+        login
+            .page_callback
+            .update(cx, |callback, cx| callback.listen(&page(port), cx))
+    });
     cx.run_until_parked();
-    assert!(login.read_with(cx, |login, _| login.callback.is_none()));
+    assert!(!login.read_with(cx, |login, cx| login.page_callback.read(cx).is_listening()));
     assert!(cx.debug_bounds("login-paste-address").is_some());
     drop(taken);
+}
+
+/// An SSH machine whose port can't be forwarded, as when only the relay reaches it: the app
+/// listens for the browser here, and the page opens as it would have. With that port taken
+/// here too, it says so and takes the address. A page the machine itself serves isn't opened:
+/// its address would reach whatever has the port here.
+#[gpui::test]
+fn a_login_goes_on_when_its_port_cant_be_forwarded(cx: &mut gpui::TestAppContext) {
+    use crate::machines::MachineId;
+    use crate::server_client::{ServerClient, Transport};
+
+    let client = cx.update(|cx| {
+        crate::init_for_test(cx);
+        let client = ServerClient::new_for_test(MachineId::Local, "Studio".into(), cx);
+        client.update(cx, |client, cx| {
+            client.set_online_for_test(cx);
+            client.set_transport_for_test(Transport::Ssh("devbox".into()));
+        });
+        crate::machines::init_for_test(vec![client.clone()], cx);
+        client
+    });
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+    let port = |listener: &std::net::TcpListener| {
+        listener
+            .local_addr()
+            .expect("the listener's address")
+            .port()
+    };
+    let free = {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        port(&listener)
+    };
+    let returning = |port: u16| -> SharedString {
+        format!(
+            "https://claude.ai/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A{port}\
+             %2Fcallback&state=s"
+        )
+        .into()
+    };
+    let served: SharedString = format!("http://localhost:{}/start", port(&taken)).into();
+    for (thread_id, page, opens, pastes, says_why) in [
+        (1, returning(free), true, false, false),
+        (2, returning(port(&taken)), true, true, true),
+        (3, served, false, false, true),
+    ] {
+        cx.update(|cx| cx.open_url("https://example.com/before"));
+        let (login, cx) = open(&client, thread_id, page.clone(), cx);
+        login.update(cx, |login, cx| {
+            login.page_callback.update(cx, |callback, cx| {
+                callback.forwarded(page.clone(), Err(anyhow::anyhow!("no route to host")), cx)
+            })
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            cx.opened_url().as_deref() == Some(page.as_ref()),
+            opens,
+            "{page}"
+        );
+        assert_eq!(
+            cx.debug_bounds("login-paste-address").is_some(),
+            pastes,
+            "{page}"
+        );
+        login.read_with(cx, |login, cx| {
+            assert_eq!(
+                login.page_callback.read(cx).error().is_some(),
+                says_why,
+                "{page}"
+            );
+        });
+    }
+}
+
+/// Check Again answers, though the login is as it was: that it checks, then what it found,
+/// for a moment.
+#[gpui::test]
+fn check_again_says_what_it_found(cx: &mut gpui::TestAppContext) {
+    use crate::machines::MachineId;
+    use crate::server_client::ServerClient;
+
+    let client = cx.update(|cx| {
+        crate::init_for_test(cx);
+        let client = ServerClient::new_for_test(MachineId::Local, "Studio".into(), cx);
+        crate::machines::init_for_test(vec![client.clone()], cx);
+        client
+    });
+    let (login, cx) = open(&client, 1, PAGE.into(), cx);
+    login.update(cx, |login, cx| {
+        login.thread.update(cx, |thread, cx| {
+            thread.update_state_for_test(
+                |state| {
+                    state.authenticating = None;
+                    state.login_page = None;
+                    state.status = ConnectionStatus::AuthRequired;
+                },
+                cx,
+            )
+        });
+        login.check_again(cx);
+    });
+    let check = |cx: &mut gpui::VisualTestContext| login.read_with(cx, |login, _| login.check);
+    assert!(check(cx) == Some(LoginCheck::Checking));
+    cx.executor().advance_clock(CHECK_SHOWS_FOR);
+    cx.run_until_parked();
+    assert!(check(cx) == Some(LoginCheck::StillLoggedOut));
+    cx.executor().advance_clock(CHECK_RESULT_SHOWS_FOR);
+    cx.run_until_parked();
+    assert!(check(cx).is_none());
 }
