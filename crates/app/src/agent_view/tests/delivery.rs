@@ -558,11 +558,13 @@ fn a_kept_message_the_server_has_is_dropped(cx: &mut TestAppContext) {
 }
 
 /// A new thread's first message didn't get through, and the app was closed before the server
-/// removed the thread, as it does an empty one left alone: it comes back as a draft.
+/// removed the thread, as it does an empty one left alone: it comes back as a draft. Once the
+/// server took a message in the thread, only the user can have deleted it.
 #[gpui::test]
 fn a_removed_drafts_message_comes_back_as_a_draft(cx: &mut TestAppContext) {
     let folder = tempfile::tempdir().expect("temp dir");
-    let mut before = snapshot(None);
+    let taken = snapshot(None);
+    let mut before = taken.clone();
     for thread in &mut before.threads {
         thread.is_draft = thread.id == ThreadId(2);
     }
@@ -581,7 +583,7 @@ fn a_removed_drafts_message_comes_back_as_a_draft(cx: &mut TestAppContext) {
     let client = cx.update(|_, cx| {
         let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         let projects = client.read(cx).projects().clone();
-        projects.update(cx, |store, cx| store.set_snapshot(after, cx));
+        projects.update(cx, |store, cx| store.set_snapshot(after.clone(), cx));
         client.update(cx, |client, _| {
             client.keep_unsent_messages_for_test(folder.path().to_path_buf());
             client.answer_for_test(|request| match request {
@@ -613,6 +615,18 @@ fn a_removed_drafts_message_comes_back_as_a_draft(cx: &mut TestAppContext) {
         (agent_id, *thread_id, text.as_str()),
         (&AgentId::new("mock"), ThreadId(10), "Deploy it")
     );
+
+    thread.update(cx, |thread, cx| {
+        thread.send(PromptPart::text("Then tag it"), cx)
+    });
+    cx.run_until_parked();
+    for threads in [taken, after] {
+        let projects = client.read_with(cx, |client, _| client.projects().clone());
+        projects.update(cx, |store, cx| store.set_snapshot(threads, cx));
+        client.update(cx, |client, cx| client.make_removed_drafts_again(cx));
+        cx.run_until_parked();
+    }
+    assert_eq!(sent(&client, cx).len(), 2, "it stays deleted");
 }
 
 /// Edit gives the composer back a message that didn't get through, before what was typed

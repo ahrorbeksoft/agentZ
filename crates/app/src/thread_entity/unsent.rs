@@ -116,13 +116,19 @@ pub(crate) fn removed_drafts(client: &ServerClient, cx: &App) -> Vec<RemovedDraf
             let name = path.file_name()?.to_str()?;
             let id = name.strip_prefix(&prefix)?.strip_suffix(".json")?;
             let thread_id = ThreadId(id.parse().ok()?);
-            if projects.thread(thread_id).is_some()
+            let still_there = projects.thread(thread_id);
+            if still_there.is_some_and(|thread| thread.is_draft)
                 || client.has_open_thread(ConnectionId::Thread(thread_id))
             {
                 return None;
             }
-            let saved: Saved = crate::storage::load_state(&path).state;
-            let thread = saved.draft?;
+            let mut saved: Saved = crate::storage::load_state(&path).state;
+            let thread = saved.draft.take()?;
+            if still_there.is_some() {
+                // The server took a message in it. Gone later, the user deleted it.
+                write_saved(&path, &saved);
+                return None;
+            }
             let is_of_another = saved
                 .machine_id
                 .zip(client.machine_id())
@@ -190,9 +196,13 @@ fn write(client: &ServerClient, connection: ConnectionId, messages: Vec<UnsentMe
         messages,
         draft: draft.filter(|thread| thread.is_draft).cloned(),
     };
-    serde_json::to_vec(&saved)
+    write_saved(&path, &saved);
+}
+
+fn write_saved(path: &Path, saved: &Saved) {
+    serde_json::to_vec(saved)
         .map_err(anyhow::Error::from)
-        .and_then(|json| crate::storage::write_quickly(&path, &json))
+        .and_then(|json| crate::storage::write_quickly(path, &json))
         .log_err();
 }
 
