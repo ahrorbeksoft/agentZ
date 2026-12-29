@@ -333,7 +333,11 @@ impl Server {
                 server
                     .update_thread(connection, |thread| match steer {
                         Some(id) => thread.steer_message(id, parts),
-                        None => thread.send_after_turn_as(parts, message_id),
+                        None => {
+                            // A setup showed the message until now, when its entry does.
+                            thread.set_workspace_setup(None);
+                            thread.send_after_turn_as(parts, message_id)
+                        }
                     })
                     .log_err();
             },

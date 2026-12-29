@@ -5,7 +5,7 @@
 use agentz_protocol::diff::DiffScope;
 use gpui::{App, AppContext as _, Context, Entity, Window};
 
-use super::Shell;
+use super::{Shell, ThreadView};
 use crate::diff_panel::{DiffPanel, DiffPanelEvent};
 use crate::machines::ThreadKey;
 use crate::tabbed_panel::PanelTab;
@@ -35,6 +35,26 @@ impl Shell {
         let (open_threads, panel_views) = (&self.open_threads, &self.panel_views);
         self.hidden_diff_panels
             .retain(|key, _| open_threads.contains_key(key) || panel_views.contains_key(key));
+        self.tell_changes_scope(cx);
+    }
+
+    /// Tells the thread's view whether its Changes are those against the base, which its Details
+    /// row then hides rather than shows.
+    fn tell_changes_scope(&self, cx: &mut App) {
+        let Some(panel) = &self.diff_panel else {
+            return;
+        };
+        let panel = panel.read(cx);
+        let key = ThreadKey {
+            machine: panel.client().read(cx).machine(),
+            thread: panel.thread_id(),
+        };
+        let is_against_base = panel.scope() == DiffScope::AgainstBase;
+        if let Some(ThreadView::Agent(view)) = self.open_threads.get(&key).map(|open| &open.view) {
+            view.update(cx, |view, cx| {
+                view.set_diff_against_base(is_against_base, cx)
+            });
+        }
     }
 
     /// The Changes panel while it can be seen, where it says what its key would undo.
@@ -71,7 +91,10 @@ impl Shell {
             .map(|client| cx.new(|cx| DiffPanel::new(client, key.thread, cx)));
         self._diff_panel_events = panel.as_ref().map(|panel| {
             vec![
-                cx.observe(panel, |_, _, cx| cx.notify()),
+                cx.observe(panel, |this, _, cx| {
+                    this.tell_changes_scope(cx);
+                    cx.notify();
+                }),
                 // Opened when the panel next draws, where the window is.
                 cx.subscribe(
                     panel,
@@ -87,17 +110,18 @@ impl Shell {
         self.diff_panel = panel;
     }
 
-    /// Shows the thread with its Changes tab open at its changes against the base branch, from
-    /// the details card.
-    pub(super) fn open_diff_against_base(
+    /// Shows the thread with its Changes tab open at `scope`: its changes against the base
+    /// branch from the details card, or all its turns' from the count in a terminal's header.
+    pub(super) fn open_changes_at(
         &mut self,
         thread: ThreadKey,
+        scope: DiffScope,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.show_changes_of(thread, window, cx);
         if let Some(panel) = &self.diff_panel {
-            panel.update(cx, |panel, cx| panel.set_scope(DiffScope::AgainstBase, cx));
+            panel.update(cx, |panel, cx| panel.set_scope(scope, cx));
         }
     }
 

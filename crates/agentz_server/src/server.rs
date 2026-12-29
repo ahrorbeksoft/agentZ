@@ -340,6 +340,8 @@ pub(crate) struct Server {
     pending_mention_reads: Vec<prompt_requests::PendingMentionRead>,
     /// First messages waiting for their thread's new worktree or pasture.
     workspace_setups: HashMap<ThreadId, workspace_setup::SetupRun>,
+    /// Where they're kept for the next server.
+    saved_workspace_setups: workspace_setup::SavedSetups,
     /// Threads whose new workspace's branch is renamed after their title once they have one,
     /// with the workspace.
     branches_to_name: HashMap<ThreadId, PathBuf>,

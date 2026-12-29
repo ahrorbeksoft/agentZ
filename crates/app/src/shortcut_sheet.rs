@@ -1,5 +1,6 @@
 //! The shortcut sheet, herdr's keybind help: Cmd-/ lists the shortcuts of what's focused (a
-//! terminal, its find bar, a thread's message editor, a sidebar's search), then the app's,
+//! terminal, its find bar, a thread's message editor, its changes, a file, a sidebar's search),
+//! then the app's,
 //! filtered by command or key as you type. Each key is the one that would run from where the
 //! sheet was opened, so a key another binding takes there is left out.
 
@@ -20,6 +21,7 @@ use crate::agent_view::{
     SelectPreviousThreadMatch, SendNextQueuedMessage, ToggleCaseSensitive, ToggleDictation,
     ToggleModelSelector, ToggleRegex, ToggleWholeWord,
 };
+use crate::controls::{NO_MATCHES, picker_note};
 use crate::dialog_layout::{DialogFrame, dialog_surface};
 use crate::machines::Machines;
 use crate::terminal_thread_view::{self, CloseTerminal};
@@ -28,10 +30,10 @@ use crate::terminal_view::{
     ScrollToBottom, ScrollToTop, SelectNextMatch, SelectPreviousMatch,
 };
 use crate::{
-    AddProject, BrowseFiles, GoTo, NewChat, NewThread, OpenInEditor, OpenSettings, Quit,
-    ShowShortcuts, ToggleCommandPalette, ToggleDiff, ToggleProjectSwitcher, ToggleSidePanel,
-    ToggleSidebar, ToggleTerminal, attachment_image, diff_panel, file_viewer, shell, sidebar,
-    text_size,
+    AddProject, BrowseFiles, CloseTab, GoTo, NewChat, NewThread, NextTab, OpenInEditor,
+    OpenSettings, PreviousTab, Quit, ShowShortcuts, ToggleCommandPalette, ToggleDiff,
+    ToggleFullScreen, ToggleProjectSwitcher, ToggleSidePanel, ToggleSidebar, ToggleTerminal,
+    attachment_image, diff_panel, file_viewer, shell, sidebar, text_size,
 };
 use search_folding::{SearchText as _, fold_search_text};
 
@@ -231,7 +233,7 @@ fn sheet_entries(has: impl Fn(&str) -> bool, favorites: usize, cx: &App) -> Vec<
             vec![
                 entry("Select Next Match", &SelectNextMatch),
                 entry("Select Previous Match", &SelectPreviousMatch),
-                entry("Close Search Bar", &DismissFind),
+                entry("Close Search", &DismissFind),
             ],
         ));
     }
@@ -355,6 +357,17 @@ fn sheet_entries(has: impl Fn(&str) -> bool, favorites: usize, cx: &App) -> Vec<
             ],
         ));
     }
+    if has(shell::SIDE_PANEL_KEY_CONTEXT) {
+        groups.push((
+            "Side Panel",
+            vec![
+                entry("Close Tab", &CloseTab),
+                entry("Next Tab", &NextTab),
+                entry("Previous Tab", &PreviousTab),
+                entry("Full Screen", &ToggleFullScreen),
+            ],
+        ));
+    }
     if has(shell::KEY_CONTEXT) {
         let mut general = vec![entry("New Thread…", &NewThread)];
         if Machines::chats_enabled(cx) {
@@ -365,7 +378,6 @@ fn sheet_entries(has: impl Fn(&str) -> bool, favorites: usize, cx: &App) -> Vec<
             entry("Switch Project…", &ToggleProjectSwitcher),
             entry("Toggle Sidebar", &ToggleSidebar),
             entry("Toggle Side Panel", &ToggleSidePanel),
-            entry("Reset Layout", &crate::ResetLayout),
             // The open thread's panels, and the sidebar's cards.
             entry("Toggle Changes", &ToggleDiff),
             entry("Toggle Terminal", &ToggleTerminal),
@@ -499,11 +511,7 @@ impl Render for ShortcutSheet {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let divider = cx.theme().colors().border;
         let groups = self.visible_groups(cx);
-        let empty_state = groups.is_empty().then(|| {
-            div()
-                .p_3()
-                .child(Label::new("No matching shortcuts").color(Color::Muted))
-        });
+        let empty_state = groups.is_empty().then(|| picker_note(NO_MATCHES));
         let groups =
             groups
                 .into_iter()
@@ -718,6 +726,8 @@ mod tests {
         assert!(all.contains(&"Next Message"));
         assert!(all.contains(&"Find in Thread"));
         assert!(all.contains(&"Toggle Changes"));
+        assert!(all.contains(&"New Chat"));
+        assert!(all.contains(&"Allow Once"));
 
         // In the find bar, its own keys.
         let in_find = stack(&["Shell", "AgentThread", "AgentThreadFind", "TextInput"]);
@@ -728,6 +738,37 @@ mod tests {
                 .collect()
         });
         assert_eq!(find_titles, ["Find in Thread", "General"]);
+    }
+
+    /// The side panel's tabs have their keys there, others in a terminal, whose shell has the
+    /// plain ones on Linux, and the thread's own tab leaves Close Terminal its key.
+    #[gpui::test]
+    fn the_side_panel_names_its_keys(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            crate::init_for_test(cx);
+            let close_tab = |contexts: &[&str], cx: &App| {
+                let contexts = stack(contexts);
+                shortcut_groups(&contexts, 0, cx)
+                    .iter()
+                    .find(|group| group.title == "Side Panel")
+                    .and_then(|group| {
+                        let mut shortcuts = group.shortcuts.iter();
+                        shortcuts.find(|shortcut| shortcut.label == "Close Tab")
+                    })
+                    .map(|shortcut| {
+                        shortcut.bindings[0].keystrokes()[0].unparse(cx.platform_info().os)
+                    })
+            };
+            let plain = crate::platform_keys("cmd-w", "ctrl-w");
+            let in_terminal = crate::platform_keys("cmd-w", "ctrl-shift-w");
+            let changes = close_tab(&["Shell", "SidePanel", "DiffPanel"], cx);
+            assert_eq!(changes.as_deref(), Some(plain));
+            let terminal = close_tab(&["Shell", "SidePanel", "Terminal"], cx);
+            assert_eq!(terminal.as_deref(), Some(in_terminal));
+            let own = ["Shell", "SidePanel", "TerminalThread", "Terminal"];
+            assert_eq!(close_tab(&own, cx), None);
+            assert_eq!(close_tab(&["Shell", "DiffPanel"], cx), None);
+        });
     }
 
     /// The composer's favorites have the first numbers, and the cards the rest; with no
@@ -817,7 +858,8 @@ mod tests {
             init(cx);
         });
         let (_, cx) = cx.add_window_view(|window, cx| {
-            ShortcutSheet::new(stack(&["Shell", "Terminal"]), 0, window, cx)
+            // Not in a terminal, whose shell has Ctrl-Q.
+            ShortcutSheet::new(stack(&["Shell", "DiffPanel"]), 0, window, cx)
         });
         cx.simulate_resize(gpui::size(px(1100.), px(480.)));
         cx.run_until_parked();

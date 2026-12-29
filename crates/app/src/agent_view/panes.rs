@@ -21,7 +21,10 @@ use crate::panel_layouts::{MIN_AGENT_PANEL_WIDTH, PanelLayouts, ThreadPanel};
 use crate::terminal_drawer::{TerminalDrawer, TerminalDrawerEvent};
 use crate::thread_inspector::{ThreadInspector, ThreadInspectorEvent, inspector_width};
 
-use super::{AgentView, AgentViewEvent, MAX_CONTENT_WIDTH, RESIZE_EDGE_SIZE};
+use super::{AgentView, AgentViewEvent, MAX_CONTENT_WIDTH};
+
+/// The strip along a panel's edge that drags to resize it.
+const RESIZE_EDGE_SIZE: Pixels = px(6.);
 
 /// The narrowest the conversation gets beside the details card: narrower, the card floats
 /// over the conversation from the header's button instead.
@@ -35,6 +38,38 @@ const DRAWER_HEIGHT: Pixels = px(280.);
 const MIN_DRAWER_HEIGHT: Pixels = px(100.);
 /// What the drawer leaves of the conversation.
 const MIN_CONVERSATION_HEIGHT: Pixels = px(160.);
+
+/// A strip over a panel's left border, or its right one, that drags `drag` to resize it. A
+/// double-click puts the panel back to its width.
+pub(crate) fn render_resize_edge<D: 'static>(
+    id: &'static str,
+    is_right: bool,
+    drag: D,
+    on_reset: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .debug_selector(move || id.into())
+        .absolute()
+        .map(|edge| {
+            if is_right {
+                edge.right(-RESIZE_EDGE_SIZE / 2.)
+            } else {
+                edge.left(-RESIZE_EDGE_SIZE / 2.)
+            }
+        })
+        .top_0()
+        .h_full()
+        .w(RESIZE_EDGE_SIZE)
+        .cursor_col_resize()
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(move |event, window, cx| {
+            if event.click_count() == 2 {
+                on_reset(event, window, cx);
+            }
+        })
+        .on_drag(drag, |_, _, _, cx| cx.new(|_| gpui::Empty))
+}
 
 /// The docked thread panel's left edge, being dragged to resize it.
 pub(super) struct DraggedPanelEdge {
@@ -194,29 +229,18 @@ impl AgentView {
     /// The 6 px strip over the docked panel's left border: dragging sets its width, a
     /// double-click puts it back.
     pub(super) fn render_panel_edge(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .id("thread-panel-resize-edge")
-            .debug_selector(|| "thread-panel-resize-edge".into())
-            .absolute()
-            .left(-RESIZE_EDGE_SIZE / 2.)
-            .top_0()
-            .h_full()
-            .w(RESIZE_EDGE_SIZE)
-            .cursor_col_resize()
-            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
-                if event.click_count() == 2 {
-                    PanelLayouts::set_width(this.thread_key(cx), ThreadPanel::Agent, None, cx);
-                    cx.notify();
-                }
-            }))
-            .on_drag(
-                DraggedPanelEdge {
-                    view: cx.entity_id(),
-                    started_in: Cell::new(None),
-                },
-                |_, _, _, cx| cx.new(|_| gpui::Empty),
-            )
+        render_resize_edge(
+            "thread-panel-resize-edge",
+            false,
+            DraggedPanelEdge {
+                view: cx.entity_id(),
+                started_in: Cell::new(None),
+            },
+            cx.listener(|this, _, _, cx| {
+                PanelLayouts::set_width(this.thread_key(cx), ThreadPanel::Agent, None, cx);
+                cx.notify();
+            }),
+        )
     }
 
     /// How far the conversation's column moves in from the right to stay [`CARD_CLEARANCE`]
@@ -293,6 +317,13 @@ impl AgentView {
         }
     }
 
+    pub(crate) fn set_diff_against_base(&mut self, is_against_base: bool, cx: &mut Context<Self>) {
+        if self.is_diff_against_base != is_against_base {
+            self.is_diff_against_base = is_against_base;
+            cx.notify();
+        }
+    }
+
     /// A phone's Open Terminal: opens the thread's terminals under it, focused, or closes them.
     pub(crate) fn toggle_terminal_drawer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_drawer_open {
@@ -330,6 +361,8 @@ impl AgentView {
                 this.drop_drawer(cx);
                 cx.notify();
             }
+            TerminalDrawerEvent::Starting => this.terminal_starts(cx),
+            TerminalDrawerEvent::CouldNotStart(reason) => this.terminal_failed(reason, cx),
         });
         self.drawer = Some((drawer.clone(), events));
         drawer

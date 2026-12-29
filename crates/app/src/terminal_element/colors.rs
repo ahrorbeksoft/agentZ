@@ -8,10 +8,8 @@ use gpui::{
 use theme::{ActiveTheme as _, Theme};
 use ui::utils::ensure_minimum_contrast;
 
-use super::grid_layout::GridStyle;
-
 /// Zed's `terminal.minimum_contrast` default.
-pub(super) const MINIMUM_CONTRAST: f32 = 45.;
+const MINIMUM_CONTRAST: f32 = 45.;
 
 /// Whether the application explicitly picked this foreground color and does not
 /// want it adjusted for contrast: 24-bit true color or a 256-color palette entry
@@ -32,7 +30,7 @@ pub(super) fn cell_style(
     fg: TerminalColor,
     bg: TerminalColor,
     theme: &Theme,
-    grid_style: &GridStyle,
+    font: &Font,
     contrast_cache: &mut HashMap<(Hsla, Hsla), Hsla>,
 ) -> TextRun {
     let skip_contrast = is_app_chosen_exact_color(fg);
@@ -40,10 +38,9 @@ pub(super) fn cell_style(
     let bg = convert_color(bg, theme);
 
     if !skip_contrast && !decorative {
-        let minimum_contrast = grid_style.minimum_contrast;
         fg = *contrast_cache
             .entry((fg, bg))
-            .or_insert_with(|| ensure_minimum_contrast(fg, bg, minimum_contrast));
+            .or_insert_with(|| ensure_minimum_contrast(fg, bg, MINIMUM_CONTRAST));
     }
 
     // Use a dim multiplier that stays close to the existing Alacritty look.
@@ -68,7 +65,7 @@ pub(super) fn cell_style(
     let weight = if style.has(TerminalStyle::BOLD) {
         FontWeight::BOLD
     } else {
-        grid_style.font.weight
+        font.weight
     };
     let font_style = if style.has(TerminalStyle::ITALIC) {
         FontStyle::Italic
@@ -84,7 +81,7 @@ pub(super) fn cell_style(
         font: Font {
             weight,
             style: font_style,
-            ..grid_style.font.clone()
+            ..font.clone()
         },
         underline,
         strikethrough,

@@ -81,6 +81,43 @@ async fn only_the_worktree_asked_about_is_forgotten() {
         .expect("made again");
 }
 
+/// A server stopped while git made a removed worktree again leaves part of it, locked as git
+/// locks one it's still filling: that's cleared, and the worktree made anew. One that was
+/// finished keeps what's been written there since.
+#[tokio::test]
+async fn half_of_a_worktree_made_again_is_cleared() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let repo = repository(root.path()).await;
+    let workspace = worktree(root.path(), &repo, "work").await;
+    let path = workspace.path.to_string_lossy();
+    run(
+        &repo,
+        &["worktree", "lock", "--reason", "initializing", &path],
+    )
+    .await;
+    let is_whole = is_whole_or_cleared(&repo, &workspace, &CheckedOut::default()).await;
+    assert!(is_whole.expect("looks at it"), "locked, but whole");
+    std::fs::remove_file(workspace.path.join("README.md")).expect("remove");
+    let index = run(
+        &workspace.path,
+        &["rev-parse", "--path-format=absolute", "--git-path", "index"],
+    )
+    .await;
+    std::fs::remove_file(index.trim()).expect("remove");
+
+    let is_whole = is_whole_or_cleared(&repo, &workspace, &CheckedOut::default()).await;
+    assert!(!is_whole.expect("clears it"));
+    recreate(&repo, &workspace, &CheckedOut::default())
+        .await
+        .expect("made again");
+    assert!(workspace.path.join("README.md").exists());
+
+    std::fs::write(workspace.path.join("newer.txt"), "newer\n").expect("write");
+    let is_whole = is_whole_or_cleared(&repo, &workspace, &CheckedOut::default()).await;
+    assert!(is_whole.expect("looks at it"));
+    assert!(workspace.path.join("newer.txt").exists());
+}
+
 /// t3code's 0d413237b: git deletes a worktree file by file, so a server stopped meanwhile left
 /// half of one, where the thread's next turn went on. Its folder goes in one step here, and what
 /// that leaves is deleted later.

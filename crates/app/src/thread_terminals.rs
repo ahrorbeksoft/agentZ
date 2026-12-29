@@ -179,11 +179,32 @@ pub(crate) fn ask_to_close(
     window: &mut Window,
     cx: &mut App,
 ) -> oneshot::Receiver<usize> {
+    ask_to_end(program, "Close", "closing", window, cx)
+}
+
+/// The same before starting its shell anew.
+pub(crate) fn ask_to_restart(
+    program: &str,
+    window: &mut Window,
+    cx: &mut App,
+) -> oneshot::Receiver<usize> {
+    ask_to_end(program, "Restart", "restarting", window, cx)
+}
+
+fn ask_to_end(
+    program: &str,
+    verb: &str,
+    doing: &str,
+    window: &mut Window,
+    cx: &mut App,
+) -> oneshot::Receiver<usize> {
     window.prompt(
         PromptLevel::Info,
-        &format!("Close “{program}”?"),
-        Some("It's still running, and closing the terminal ends it."),
-        &["Close", "Cancel"],
+        &format!("{verb} “{program}”?"),
+        Some(&format!(
+            "It's still running, and {doing} the terminal ends it."
+        )),
+        &[verb, "Cancel"],
         cx,
     )
 }

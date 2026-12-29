@@ -6,7 +6,7 @@
 //! it needs the user or has ended. Threads and subthreads have the same ones, and none of them
 //! moves.
 
-use gpui::{App, Hsla, px, svg};
+use gpui::{App, Hsla, svg};
 use projects::TurnFailure;
 use ui::prelude::*;
 
@@ -158,8 +158,8 @@ impl RenderOnce for CornerMark {
                 mark.debug_selector(move || selector.to_string())
             })
             .absolute()
-            .right(px(-reach - CUT_OUT))
-            .bottom(px(-reach - CUT_OUT))
+            .right(rems_from_px(-reach - CUT_OUT))
+            .bottom(rems_from_px(-reach - CUT_OUT))
             .size(rems_from_px(size + CUT_OUT * 2.))
             .flex()
             .items_center()

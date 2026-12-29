@@ -98,7 +98,8 @@ pub struct WorkspaceSetup {
     pub kind: WorkspaceKind,
     /// What its branch starts from: `main`, or `origin/main`.
     pub base: String,
-    /// The first message's text, shown as the user's until the agent has it.
+    /// The first message as the user's entry shows it ([`crate::prompt_markdown`]), until the
+    /// agent has it.
     pub message: String,
     /// The id the client that sent it gave it ([`crate::Request::Prompt`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -181,8 +182,25 @@ impl WorkspaceSetup {
         setup
     }
 
+    /// The [`Self::error`] of one the user stopped.
+    pub const STOPPED: &str = "You stopped it";
+
+    /// Whether it waits for Retry or Use Local: a step failed, or the user stopped it.
     pub fn is_failed(&self) -> bool {
         self.error.is_some()
+    }
+
+    pub fn is_stopped(&self) -> bool {
+        self.error.as_deref() == Some(Self::STOPPED)
+    }
+
+    /// Whether its steps still run, so it can be stopped.
+    pub fn is_being_made(&self) -> bool {
+        !self.is_failed()
+            && self
+                .steps
+                .iter()
+                .any(|step| step.state != SetupStepState::Done)
     }
 }
 
