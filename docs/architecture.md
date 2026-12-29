@@ -60,7 +60,9 @@ script or agent CLI ─► agentz-server call <tool> [json] ─unix socket─►
   A server that stops cuts its clients off only once nothing answers on its socket any more
   (`ServerHandle::hold_clients`): an app connects again as soon as it's cut off, and reached
   the server that was going, which hung up on it. A server that starts holds `server.lock`
-  until it listens, so of two that start at once one finds the other.
+  until it listens, so of two that start at once one finds the other; it waits 8 seconds for one
+  that hangs, and starts without the lock where a folder takes none. `stop` ends with the
+  server it asked, whoever has the socket by then, and goes after the one a handoff left.
   The turns a restart cuts short are continued once a server is back (Continuing after
   restarts, under Machines).
   `proxy` starts a remote server detached, so a dropped SSH connection never stops agents

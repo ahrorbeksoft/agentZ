@@ -89,6 +89,10 @@ pub(crate) async fn request_once(
     Ok(None)
 }
 
+/// How many servers in a row a stop goes after: one that hands off as it's asked leaves
+/// another.
+const STOP_ATTEMPTS: u32 = 5;
+
 /// Stops the server for good: through the boot service when it's installed, so the service
 /// doesn't start it again, and marked for a launcher run by hand.
 pub(crate) async fn stop() -> Result<()> {
@@ -105,35 +109,69 @@ pub(crate) async fn stop() -> Result<()> {
             Err(error) => log::warn!("couldn't stop the service: {error:#}"),
         }
     }
-    let connected = match connect_cli(&socket).await {
-        Err(error) => match error.downcast_ref::<NotAnswering>() {
-            Some(NotAnswering { pid: Some(pid) }) => {
-                bail!("{error} End it with `{}`.", end_process_command(*pid))
-            }
-            _ => return Err(error),
-        },
-        connected => connected?,
-    };
+    let mut stopped = running;
     // A launcher run by hand exits once the server does, rather than start it again; it's
     // marked even while it waits to start a server that crashed.
-    if connected
-        .as_ref()
-        .is_some_and(|(_, _, welcome)| welcome.service)
-        || service::running_launcher(paths::data_dir()).is_some()
-    {
-        service::mark_stop(paths::data_dir())?;
-    }
-    let Some((mut reader, mut writer, welcome)) = connected else {
-        match running {
-            Some(pid) => log::info!("stopped the server (pid {pid})"),
-            None => log::info!("no server is running"),
+    let mark = |by_service: bool| {
+        if by_service || service::running_launcher(paths::data_dir()).is_some() {
+            service::mark_stop(paths::data_dir())?;
         }
-        return Ok(());
+        anyhow::Ok(())
     };
+    for attempt in 1.. {
+        let (reader, writer, welcome) = match connect_cli(&socket).await {
+            Ok(Some(connected)) => connected,
+            Ok(None) => {
+                mark(false)?;
+                break;
+            }
+            Err(error) => match error.downcast_ref::<NotAnswering>() {
+                Some(NotAnswering { pid: Some(pid) }) => {
+                    bail!("{error} End it with `{}`.", end_process_command(*pid))
+                }
+                None if attempt < STOP_ATTEMPTS => {
+                    // It went as this connected: another may have taken its place.
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    continue;
+                }
+                _ => return Err(error),
+            },
+        };
+        mark(welcome.service)?;
+        let pid = welcome.pid;
+        let heard = ask_to_stop(reader, writer, &welcome).await?;
+        // It removes its socket or exits just after.
+        let deadline = Instant::now() + service::STOP_TIMEOUT;
+        while server_still_up(&socket, pid) {
+            if Instant::now() >= deadline {
+                bail!("the server didn't exit (pid {pid})");
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        stopped = Some(pid);
+        // One that handed off as it was asked passes the stop by: the server it handed to is
+        // the one to ask.
+        if heard || attempt == STOP_ATTEMPTS {
+            break;
+        }
+    }
+    match stopped {
+        Some(pid) => log::info!("stopped the server (pid {pid})"),
+        None => log::info!("no server is running"),
+    }
+    Ok(())
+}
+
+/// Asks the server to stop, and whether it said it does: it may crash, or hand off to a newer
+/// one, before it has.
+async fn ask_to_stop(
+    mut reader: Reader,
+    mut writer: Writer,
+    welcome: &ServerWelcome,
+) -> Result<bool> {
     if let Some(error) = &welcome.error {
         // It takes no requests from this binary, but stops for SIGTERM as for a request.
         log::info!("the server refused the connection ({error}), so it's sent SIGTERM");
-        drop((reader, writer));
         #[cfg(unix)]
         {
             let pid = libc::pid_t::try_from(welcome.pid).context("the server's pid")?;
@@ -145,21 +183,25 @@ pub(crate) async fn stop() -> Result<()> {
         }
         #[cfg(windows)]
         terminate_process(welcome.pid)?;
-    } else if let Some(result) = request_once(&mut reader, &mut writer, Request::Shutdown).await? {
-        result.map_err(|error| anyhow!("the server refused to stop: {}", error.message))?;
-        // The server closes the connection once it has stopped.
-        while read_message::<ServerMessage>(&mut reader).await?.is_some() {}
+        return Ok(true);
     }
-    // It removes its socket or exits just after.
-    let deadline = Instant::now() + service::STOP_TIMEOUT;
-    while server_still_up(&socket, welcome.pid) {
-        if Instant::now() >= deadline {
-            bail!("the server didn't exit (pid {})", welcome.pid);
+    let answer = match request_once(&mut reader, &mut writer, Request::Shutdown).await {
+        Ok(answer) => answer,
+        Err(error) => {
+            log::debug!("the server went before it answered: {error:#}");
+            None
         }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    log::info!("stopped the server (pid {})", welcome.pid);
-    Ok(())
+    };
+    let Some(result) = answer else {
+        return Ok(false);
+    };
+    result.map_err(|error| anyhow!("the server refused to stop: {}", error.message))?;
+    // The server closes the connection once it has stopped.
+    while matches!(
+        read_message::<ServerMessage>(&mut reader).await,
+        Ok(Some(_))
+    ) {}
+    Ok(true)
 }
 
 /// What ends a process that no longer listens to anyone.
@@ -171,9 +213,11 @@ pub(crate) fn end_process_command(pid: u32) -> String {
     }
 }
 
+/// The socket alone doesn't tell: one that crashed leaves it, and another server may listen on
+/// it by now.
 #[cfg(unix)]
-fn server_still_up(socket: &Path, _pid: u32) -> bool {
-    socket.exists()
+fn server_still_up(socket: &Path, pid: u32) -> bool {
+    socket.exists() && service::pid_is_alive(pid)
 }
 
 #[cfg(windows)]
