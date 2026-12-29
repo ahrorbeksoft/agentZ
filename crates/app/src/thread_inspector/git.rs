@@ -4,7 +4,11 @@
 use agentz_protocol::diff::DiffScope;
 use agentz_protocol::{CAPABILITY_THREAD_DIFF, Request, Response};
 use gpui::{AnyElement, App, Context, Focusable as _, Window, px};
-use ui::{Tooltip, prelude::*, utils::has_touch_sizes};
+use ui::{
+    Tooltip,
+    prelude::*,
+    utils::{TOUCH_HEIGHT, has_touch_sizes},
+};
 use util::ResultExt as _;
 
 use super::{
@@ -255,6 +259,12 @@ impl ThreadInspector {
         let colors = cx.theme().colors();
         let hover = rows::row_hover(cx);
         let branches = self.branches.clone();
+        let is_touch = has_touch_sizes(cx);
+        let (row_height, list_height) = if is_touch {
+            (TOUCH_HEIGHT, BRANCH_LIST_HEIGHT * 1.6)
+        } else {
+            (px(24.), BRANCH_LIST_HEIGHT)
+        };
         v_flex()
             .debug_selector(|| "inspector-branch-menu".into())
             .mx_1()
@@ -274,7 +284,7 @@ impl ThreadInspector {
                 Some(branches) => menu.child(
                     v_flex()
                         .id("inspector-branch-list")
-                        .max_h(BRANCH_LIST_HEIGHT)
+                        .max_h(list_height)
                         .overflow_y_scroll()
                         .children(branches.branches.into_iter().enumerate().map(
                             |(index, branch)| {
@@ -282,7 +292,7 @@ impl ThreadInspector {
                                 h_flex()
                                     .id(("inspector-branch", index))
                                     .debug_selector(move || format!("inspector-branch-{index}"))
-                                    .h(px(24.))
+                                    .h(row_height)
                                     .px_1()
                                     .gap_1p5()
                                     .rounded_sm()
@@ -322,6 +332,7 @@ impl ThreadInspector {
                     .border_t_1()
                     .border_color(colors.border)
                     .pt_1()
+                    .when(is_touch, |row| row.h(TOUCH_HEIGHT).pt_0())
                     .child(
                         Icon::new(IconName::GitBranchPlus)
                             .size(IconSize::XSmall)
