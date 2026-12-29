@@ -4807,7 +4807,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
 - **Importing threads** (`agent_thread::list_sessions`, `server/session_requests.rs`, the agent
   page's Threads tab in `settings_page/agent_threads.rs`; t3code's "Native sessions", Zed's thread import):
   opening the tab starts the agent in a scratch folder and reads every page of ACP's
-  `session/list` (`Request::ListAgentSessions`). The server matches each session's folder,
+  `session/list` (`Request::ListAgentSessions`); one that exits instead fails at once with what it
+  printed (`session_listing::ask_agent`). The server matches each session's folder,
   made canonical, to a project's folder or one of its worktrees and pastures. The tab shows one
   project's sessions at a time, newest first, with Import and Import All
   (`Request::ImportAgentSessions`). Imported sessions become archived threads, as in Zed, so
