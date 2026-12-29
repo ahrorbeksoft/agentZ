@@ -216,12 +216,12 @@ pub(crate) fn end_process_command(pid: u32) -> String {
 /// The socket alone doesn't tell: one that crashed leaves it, and another server may listen on
 /// it by now.
 #[cfg(unix)]
-fn server_still_up(socket: &Path, pid: u32) -> bool {
+pub(crate) fn server_still_up(socket: &Path, pid: u32) -> bool {
     socket.exists() && service::pid_is_alive(pid)
 }
 
 #[cfg(windows)]
-fn server_still_up(_socket: &Path, pid: u32) -> bool {
+pub(crate) fn server_still_up(_socket: &Path, pid: u32) -> bool {
     use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
     use windows_sys::Win32::System::Threading::{
         GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
