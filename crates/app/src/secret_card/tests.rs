@@ -25,6 +25,7 @@ pub(crate) fn secret_request(id: u64, fields: Vec<SecretField>) -> SecretRequest
         asked_at: SystemTime::UNIX_EPOCH,
         answered_at: None,
         files: Vec::new(),
+        setting: None,
     }
 }
 

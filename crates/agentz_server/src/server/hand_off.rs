@@ -392,7 +392,6 @@ impl Server {
             let (queued_messages, steering) = self.queues.state(thread_id);
             thread.set_queued_messages(queued_messages, steering);
             if let Some(token) = handed.token {
-                thread.restore_tool_token(&token);
                 self.tool_sessions.insert(token, thread_id);
                 give_thread_instructions(self, &mut thread, thread_id, true);
             } else {

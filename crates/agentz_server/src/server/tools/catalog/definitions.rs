@@ -74,12 +74,24 @@ fn string_array() -> Value {
     json!({"type": "array", "items": {"type": "string", "maxLength": 256}})
 }
 
-/// A name-to-string map (environment, headers): arbitrary names, secret values refused.
+/// A name-to-string map (environment, headers): arbitrary names, secret values refused but
+/// asked for (`catalog/asked_secrets.rs`).
 fn string_map() -> Value {
     json!({
         "type": "object",
-        "additionalProperties": {"type": "string", "maxLength": 4096},
-        "description": "Name to value. Entries named like a key or holding what looks like one are refused: leave those out and ask the user to enter them in Settings.",
+        "additionalProperties": {"anyOf": [
+            {"type": "string", "maxLength": 4096},
+            {
+                "type": "object",
+                "properties": {
+                    "ask": {"const": true},
+                    "label": {"type": "string", "maxLength": 80},
+                },
+                "required": ["ask"],
+                "additionalProperties": false,
+            },
+        ]},
+        "description": "Name to value. For a key or other secret give {\"ask\": true, \"label\": what to type, all of it}: the user types it in a private card and agentZ puts it here, never showing you. A literal one is refused.",
     })
 }
 
@@ -375,7 +387,7 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
         tool(
             "agentz_account_env",
             Tier::Runs,
-            "Set the environment an agent's sessions start with: `add` sets or replaces entries, `remove` takes them away. For an account that uses Shared's environment, that's the one changed, for every account that does. Secret-named entries and values that look like keys are refused.",
+            "Set the environment an agent's sessions start with: `add` sets or replaces entries, `remove` takes them away. For an account that uses Shared's environment, that's the one changed, for every account that does. A secret is asked for with {\"ask\": true} as its value.",
             json!({
                 "agentId": agent_id(),
                 "account": account(false),
@@ -493,7 +505,7 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
         tool(
             "agentz_mcp_server_save",
             Tier::Runs,
-            "Add or change an MCP server: a local one runs a command, a remote one a URL (no credentials in it). Secrets in env or headers are refused: leave those out and ask the user to enter them in Settings › MCP Servers. An edit keeps the args, env and headers it doesn't give; one it gives replaces what was there, secrets included.",
+            "Add or change an MCP server: a local one runs a command, a remote one a URL (no credentials in it). A secret in env or headers is asked for with {\"ask\": true} as its value; the server is saved once the user has typed it. An edit keeps the args, env and headers it doesn't give; one it gives replaces what was there, secrets included.",
             json!({
                 "name": text(),
                 "replacing": text(),

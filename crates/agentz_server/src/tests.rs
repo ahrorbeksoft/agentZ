@@ -90,6 +90,9 @@ mod restarts;
 mod secret_requests;
 mod server;
 mod sessions;
+// Its commands are shell commands.
+#[cfg(unix)]
+mod setup_commands;
 mod skills_found;
 mod storage;
 mod subagents;

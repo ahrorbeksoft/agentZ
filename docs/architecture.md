@@ -4139,8 +4139,9 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   EditMark, ReplacedPart}`, `checkpoints/messages.rs`, `agent_view/message_edits.rs`; t3code's
   "Edit from here", `useTimelineRewind.ts` and `TimelineUserMessageRow`, and Zed's edit overlay;
   `design/planned-ui/`, topics 7 A, 8 C, 9 B and 10 B): hovering one of the user's own sent
-  messages shows its time, a pencil ("Edit from Here") and Copy under the bubble, between turns
-  only, and where Fork is offered (not in a subthread or subchat). Edit puts the message back in
+  messages (or one of theirs an agent rewrote, theirs again once edited:
+  `ThreadView::is_users_to_edit`) shows its time, a pencil ("Edit from Here") and Copy under the
+  bubble, between turns only, and where Fork is offered (not in a subthread or subchat). Edit puts the message back in
   the composer, its mentions as chips (`message_prompt`), under a chip, "Editing your message
   from 09:45 · replaces 2 messages" with ×; everything from the message on is covered with the
   thread's color at 80%, as Zed covers what its edit replaces, and a click there, ×, or Esc
@@ -4162,8 +4163,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   opens to the replaced messages, read from the server then (`ReplacedEntries`), dimmed and
   read-only above the edited message. Editing the message again replaces the earlier edit's
   part. An agent's edit (`agentz_thread_edit`) marks the message as that agent's, as any it
-  sends (`prompts_from_agents`), so it isn't the user's to edit again nor quoted by a card as
-  what they asked. The files go back to the checkpoint the message's turn started from (Diffs,
+  sends (`prompts_from_agents`), so a card doesn't quote it as what the user asked; the user
+  can edit it again, an agent can't. The files go back to the checkpoint the message's turn started from (Diffs,
   below);
   messages sent before these marks have none, so they offer no box.
 - **Subchats** (`Request::ForkSubchat`, `Server::fork_subchat`, `projects::Thread::subchat`,
@@ -4403,7 +4404,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   form in `settings_page/custom_agent.rs`; Zed's Add Custom Agent form): agents run from a command, such as
   one installed outside the registry, kept per machine in `agents/custom.json` and live at
   once. The form has an optional name, the command, space-separated arguments (as in Zed) and
-  variables, which become the agent's Environment tab. Saving starts the agent once, only to
+  variables. Saving starts the agent once, only to
   initialize it: one that doesn't start isn't kept, and the form shows why with its stderr. A
   blank name takes the one in ACP's `agentInfo` (its title, else its name), which is also
   kept to show its version, and its icon: the registry agent whose name or id matches, since
@@ -4413,9 +4414,11 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   the server's list (`registry_snapshot`), as it does when it starts. A custom
   agent's "⋯" menu has Configure… (the form, filled in) and Remove; the ACP Registry page
   leaves them out.
-  The form keeps the variables with the agent's settings; `agentz_custom_agent_save` keeps them
-  on the command, which sessions start from, but for one that logs the agent in
-  (`Server::check_and_keep_agent`).
+  The form and `agentz_custom_agent_save` keep the variables on the command, which every
+  session starts from, under its account's Environment and what the account's home and HTTPS
+  exit set (`Server::check_and_keep_agent`). One that logs the agent in stays in the agent's
+  own settings, which no session reads; other variables there, from older saves, show in the
+  form and move to the command as it's saved.
 - **Agent icons** (`agent_icons.rs`, `registry`; `design/composer-subthreads` topic 11 A): the
   agents agentZ knows show t3code's logos (`Icons.tsx`, MIT, noted in
   `assets/icons/LICENSES`), bundled in `assets/icons/agents/`, in t3code's colors
@@ -4776,8 +4779,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   variables (`AgentAccounts::start_sharing`, as the server starts and at `AddAccount`); an
   account whose own differed then keeps its own (`AccountChoices::{own_env, own_defaults}`).
   What an account runs with is Shared's where it uses them (`AgentAccounts::with_shared`,
-  in the server's and the app's `account_settings`), and a change to it, from Settings, a
-  thread or the custom agent form, changes Shared's there (`Server::change_account_choices`).
+  in the server's and the app's `account_settings`), and a change to it, from Settings or a
+  thread, changes Shared's there (`Server::change_account_choices`).
   Turning "Use shared settings" off copies Shared's to the account; back on, its copy goes
   (`Server::use_shared_account_settings`). An account's model choices follow Shared's, the
   app's, unless it keeps its own (`agentz_protocol::models::followed`,
@@ -4787,7 +4790,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   defaults. Those set in Settings come first; a choice made in a thread becomes the default
   only for what Settings leaves as "Last used" (`AgentSettings::{last_mode,
   last_config_options}`, `AgentSettings::session_defaults`; the user's word of December 9,
-  2026, where Zed's last choice always becomes the default). Agent control lists each
+  2026, where Zed's last choice always becomes the default). A thread or task an agent starts
+  takes its thread's speed in place of the last one used (Agent and model, below). Agent control lists each
   account with its models and modes when an agent has more than one
   (`orchestrator_capabilities`' `accounts`, keyed by id; it lists only the agents agentZ
   runs, those with an account), takes an `account` (key or name) on `agentz_thread_launch`, `create_threads` and `delegate_task`, the account for new
@@ -5109,9 +5113,14 @@ as picked in `design/chats/`.
   its conversation, which the app fetches there (`Request::MentionedThread`,
   `PromptPart::Conversation`).
 - **agentZ's tools** (`server/tools.rs`'s `CHAT_TOOLS`): reading every project's threads,
-  diffs and workspaces, and delegated tasks, terminals and commands in its own folder; nothing
-  that starts or changes a project's thread. On other machines, through the app, only the
-  reading ones (`CHAT_RELAYED_TOOLS`, run there as `ToolCaller::RelayedChat`).
+  diffs and workspaces, and delegated tasks, terminals and commands in its own folder. The
+  chat itself, not its tasks or subchats, also starts threads in a project it names
+  (`agentz_thread_launch`, `create_threads`) and messages, renames, pins and archives any
+  project's threads (`CHAT_THREAD_TOOLS`; `design/agent-control-everything` topic 12, which
+  replaced `design/chats` topic 11 there); they're marked as the chat's. Its tool list has
+  only what it may call (`Server::{chat_may_call, tool_definitions}`). On other machines,
+  through the app, only the reading ones (`CHAT_RELAYED_TOOLS`, run there as
+  `ToolCaller::RelayedChat`): a change there takes the user's yes, and these tools have no card.
 - **The setting** (`AppSettings::chats`, Settings › Threads › Chats, on by default; "Threads
   for general conversation, outside every project. They show among the threads, with Chat in
   place of a project."): while it's off, chats' cards, Chats in the project picker (a picked
@@ -5440,10 +5449,10 @@ for `t3_`.
   task, not a native subagent — checked before the action builds so a denied caller
   learns nothing of what exists; it refuses secret-looking arguments (key prefixes and
   bearer tokens nested anywhere, key-like values in env/header maps, credentials in any
-  URL, literal secret fields) and `{ask: true}` secret fields before anything runs, naming
-  the argument and telling the agent to have the user enter it in Settings
-  (`catalog/arguments.rs`; the picked Secrets card isn't built); an invalid call answers with
-  the tool's schema. `Tier::Asks` raises a `SetupCard` on the thread's state
+  URL, literal secret fields) before anything runs, naming the argument and telling the agent
+  how to ask the user for it (`catalog/arguments.rs`): `{"ask": true, "label": "…"}` as a value
+  of `env`, `headers` or `add` raises the secret card (Secret requests); an invalid call answers
+  with the tool's schema. `Tier::Asks` raises a `SetupCard` on the thread's state
   (`thread/setup_card.rs`, `AgentThread::raise_setup_card`, answered as
   `Request::AnswerSetupCard` — only a `ClientKind::App` client answers) quoting the
   first line of the user's latest real message; the first answer wins, Allow runs the
@@ -5597,7 +5606,8 @@ of an owner-only file holding it, to read inside the command that needs it
 (`CLOUDFLARE_API_TOKEN="$(cat "$file")" wrangler deploy`, `sudo -S -p '' … < "$file"`).
 
 - **The rule**: the value goes once, from the card's field to the thread's server, which writes
-  it to a file and forgets it. It's never in the thread's state or events, the transcript,
+  it to a file (or the setting it's for, below) and forgets it. It's never in the thread's state
+  or events, the transcript,
   `server.log`, a handoff, an export, an error, a tool result or the agent's prompt. It travels
   in a `SecretValue` (`agentz_protocol/src/thread/secret_request.rs`), whose `Debug` prints
   `(hidden)` and which zeroizes on drop. Answering fails only with the known `SECRET_*`
@@ -5633,6 +5643,31 @@ of an owner-only file holding it, to read inside the command that needs it
   bridge is answered `waiting_for_user` once its agent is paused (`answer_secret_waits_for_hand_off`). Saving while the
   thread's agent has failed is refused (`SECRET_REQUEST_ENDED`) and leaves the card for when it's
   started again.
+- **Into a setting** (`design/agent-control-everything`, topic 16 A;
+  `tools/catalog/asked_secrets.rs`): a setup tool's `env`, `headers` or `add` takes `{"ask":
+  true, "label": "…"}` for a value (`agentz_mcp_server_save`, `agentz_account_env`,
+  `agentz_custom_agent_save`), and the server raises the same card, a field for each, at most 8.
+  Its request holds a `SecretSetting`: the tool, its arguments with the asks still in place (no
+  secret among them), whether what it changes was there, and where in Settings the values are
+  kept. Nothing of the call is done until the user saves (`Server::take_secret_answer`); then the
+  tool's own action is built again from the arguments with the typed values in their places and
+  runs, so the literal values land with them, by the same code, with no file, and the change is in
+  the activity log. The request is `Set` (`status: "saved"`, `secretsSet` naming them) only once
+  that's done: a failed save (a custom agent that doesn't start, a file that can't be written)
+  answers `SECRET_SETTING_NOT_SAVED` and leaves the card, its reason neither logged nor told, as
+  an agent may print its variables there. For the same reason a later change of a custom agent
+  that doesn't start is told without what it printed, unless the call gave all its variables
+  (`catalog/agents.rs`'s `save_error`). An agent's command, with its whole environment, is the
+  server's alone (`AgentThread::command`): no client gets it with the thread, terminal logins are
+  run by the server, and a handoff carries it beside the thread's state. Settings does show the
+  user's apps the values, in the fields that keep them, and what runs with a setting, a session's
+  agent or MCP server, has them and could print them itself. If what it changes was added or removed meanwhile, or
+  its account or agent went, nothing is saved and the card closes (`SECRET_SETTING_GONE`,
+  `SecretRequest::lost_its_setting`). Declined or closed, the call fails (`user_declined`). It
+  waits, outlives its call, a restart and a handoff, and reuses the card of the very same call as
+  `request_secret` does, but needs no turn in progress and saves while the agent has failed. A call
+  for another `machine`, and one for Shared's MCP servers, which the app keeps, is refused, naming
+  where to enter it: the value would have to be relayed.
 - **Pasted, and who may ask**: with `value` (a secret the user pasted), no card: the file at
   once. Only a thread asks (MCP, or `agentz-server call` with `AGENTZ_THREAD_ID`); a directory
   or relayed caller is refused. No agent can read or answer a card: `agentz_pending_request` and
@@ -5668,7 +5703,9 @@ of an owner-only file holding it, to read inside the command that needs it
 - **Rows** (`app/src/secret_card/outcome.rs`, topic 5 B): `OwnTool::RequestSecret` reads
   "Asking for" or "Asked for" the label with a lock; while its card waits, neither the row
   nor the running turn's live step shows, and once answered it says "You saved it · kept until Tue 15:42" with Delete Now on hover, "You declined",
-  "Request ended" or "Deleted".
+  "Request ended" or "Deleted". A setup tool's row shows the line too: "You saved it · kept in
+  Settings › MCP Servers", with nothing to delete, or "Not saved · what it was for has changed".
+  Its card's footer names the setting in place of the file.
 - **In the conversation** (`app/src/agent_view/secret_requests.rs`): cards go after
   permissions and elicitations. A subthread's card shows in its parent too, headed
   "{subthread} asks", and answers over the subthread's own machine (topic 12 B; What
@@ -5698,7 +5735,8 @@ of an owner-only file holding it, to read inside the command that needs it
 - **Tests**: `agentz_server/src/tests/secret_requests.rs` drives the mock's `secret <json>`
   and `secret-cancel <json>` prompts over MCP-over-ACP, has its calls answer
   `waiting_for_user` at once (`set_setup_times`), and searches the data folder, the
-  thread's state and `agentz_thread_read` for the value; `tests/agent_control.rs` gives up on
+  thread's state and `agentz_thread_read` for the value; `tests/catalog/asked_secrets.rs` does
+  for those that go into a setting; `tests/agent_control.rs` gives up on
   a call through the real bridge; `tests/message_secrets.rs` sends a
   message with a secret added and searches the same. `app/src/message_secret/tests.rs` and
   `agent_view/tests/message_secrets.rs` drive the dialog and the composer.
@@ -5765,6 +5803,11 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   the account learned it (`model_efforts`), failing then with `effort_unavailable`, and
   where not learned it's left for the session, which fails the launch rather than running
   at another effort (`AgentThread::require_launch_effort`).
+  The speed (`agents::is_speed_option`: ACP's `speed` category, or a setting named Speed or
+  Fast) is one set in Settings, else the calling thread's own on the same agent and model, never
+  the last pick, which may be any thread's; on another agent or model it's left to the agent's
+  own default (`replace_last_speed` in `tools/launch.rs`). A launch with no calling thread here
+  (the CLI outside a thread, a relayed call) starts as the user's own threads do.
   A task on another machine is sent the delegating thread's agent, since that machine has no
   calling thread to take it from.
 - **Ending the turn**: `delegate_task` and `delegate_tasks` return at once, with a `note`
@@ -6131,9 +6174,12 @@ t3code's workspace model, herdr's folder layout and safe removal, cow's pastures
   divider (`ProjectGit::branches`), and Fetch (`Request::FetchOrigin`, `git fetch origin`). It
   starts from what the folder has checked out. Sending the first message makes it
   (`server/workspace_setup.rs`): the message waits in `ThreadState::workspace_setup` while
-  the steps run (a fetch of an origin base, check out or copy, submodules), shown as the user's
-  message and a card of steps with their times; then the thread moves there and the agent
-  gets the message. Messages sent meanwhile queue. A failed step shows its error with Retry
+  the steps run (a fetch of an origin base, check out or copy, a pasture's `.cow.json` commands,
+  submodules), shown as the user's message and a card of steps with their times. Each command is
+  a step named as written ("Running npm ci", whole in its tooltip), listed as the copy starts
+  (`SetupStepKind::Command`, `workspaces::CommandProgress`); what it prints goes to the server's
+  log, and one that fails shows its last lines and undoes the copy, so Retry copies again. Then
+  the thread moves there and the agent gets the message. Messages sent meanwhile queue. A failed step shows its error with Retry
   (`Request::RetryWorkspaceSetup`, from that step) and Use Local (`Request::UseLocal`, the
   message goes to the folder the draft is in). Its temporary branch is renamed after the
   thread's title once it has one (`workspaces::branch_for_title`, t3code's), unless the name

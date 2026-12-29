@@ -967,6 +967,72 @@ async fn a_secret_call_on_the_acp_connection_waits_on_in_the_new_server() {
     shut_down(connection, &socket).await;
 }
 
+/// A secret card for a setting holds what the change is, so the new server makes it once the
+/// user has typed the secret, whichever server the call was made to.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_settings_secret_card_is_answered_in_the_new_server() {
+    let Some(data_dir) = start_with_the_mock(serde_json::json!({"MOCK_MCP_ACP": "1"})) else {
+        return;
+    };
+    let project_dir = tempfile::tempdir().expect("temp dir");
+    let socket = data_dir.path().join("server.sock");
+    let (connection, mut events) = connect_app(&socket).await.expect("connects");
+    let (thread, mut view) = open_thread(&connection, project_dir.path()).await;
+    // The agent gives up on its call, and the card outlives the turn.
+    prompt(
+        &connection,
+        thread,
+        r#"mcp-cancel agentz_mcp_server_save {"name": "docs", "command": "docs-server", "env": {"DOCS_TOKEN": {"ask": true}, "MODE": "fast"}}"#,
+    )
+    .await;
+    wait_for_thread(&mut events, thread, &mut view, |view| {
+        !view.is_working()
+            && agent_text(view).contains("error -32800")
+            && view.has_pending_secret_request()
+    })
+    .await;
+
+    let (connection, mut events, mut view) = hand_off(connection, &socket, thread).await;
+    assert!(view.has_pending_secret_request());
+    let response = connection
+        .request(Request::AnswerSecretRequest {
+            connection: thread,
+            request: view.secret_requests()[0].id,
+            answer: SecretAnswer::Save {
+                values: [("DOCS_TOKEN".to_string(), SecretValue::new("0451".into()))].into(),
+            },
+        })
+        .await
+        .expect("saves");
+    assert_eq!(response, Response::Ok);
+    let kept = std::fs::read(data_dir.path().join("mcp-servers.json")).expect("the servers");
+    let servers: Vec<McpServer> = serde_json::from_slice(&kept).expect("JSON");
+    let docs = servers
+        .into_iter()
+        .find(|server| server.name == "docs")
+        .expect("the server");
+    let McpTransport::Local { mut env, .. } = docs.transport else {
+        panic!("a local server");
+    };
+    env.sort();
+    assert_eq!(
+        env,
+        [
+            ("DOCS_TOKEN".to_string(), "0451".to_string()),
+            ("MODE".to_string(), "fast".to_string())
+        ]
+    );
+    wait_for_thread(&mut events, thread, &mut view, |view| {
+        !view.is_working()
+            && view.entries().iter().any(|entry| {
+                matches!(entry, Entry::UserMessage(text)
+                    if text.starts_with("The user answered your agentz_mcp_server_save card"))
+            })
+    })
+    .await;
+    shut_down(connection, &socket).await;
+}
+
 /// What a card would do stays in the server that raised it, so in the new one the card is
 /// folded and its agent told, and a new card gets a number of its own, or its answer would go
 /// to the old one.

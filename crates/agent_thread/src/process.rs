@@ -136,15 +136,15 @@ impl AgentThread {
         });
     }
 
+    /// The command the agent runs, its whole environment included: never for a client.
+    pub fn command(&self) -> Option<&AgentCommand> {
+        self.command.as_ref()
+    }
+
     /// Zed's "Reload Agent": restarts the agent and reopens the session. The thread keeps its
     /// conversation, unless it was still replaying in, when it comes again.
     pub fn reload(&mut self) {
-        // The full command, with the credential `state.command` doesn't show.
-        let Some(command) = self
-            .command
-            .clone()
-            .or_else(|| self.view.state.command.clone())
-        else {
+        let Some(command) = self.command.clone() else {
             return;
         };
         self.restart_with(command, None);
