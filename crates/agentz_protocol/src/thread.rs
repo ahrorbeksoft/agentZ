@@ -41,8 +41,8 @@ pub use message_text::{is_slash_command, trim_message_start, trim_message_text};
 pub use model_switch::{ModelChoice, ModelSwitch, TurnModelChange, note_model_change};
 pub use secret_request::{
     SECRET_ANSWER_FAILED, SECRET_NOT_STORED, SECRET_REQUEST_ANSWERED, SECRET_REQUEST_ENDED,
-    SECRET_REQUEST_GONE, SecretAnswer, SecretField, SecretRequest, SecretStatus, SecretValue,
-    is_web_address, secret_answer_error,
+    SECRET_REQUEST_GONE, SECRET_SETTING_GONE, SECRET_SETTING_NOT_SAVED, SecretAnswer, SecretField,
+    SecretRequest, SecretSetting, SecretStatus, SecretValue, is_web_address, secret_answer_error,
 };
 pub use setup_card::{SetupAnswer, SetupCard, SetupKind};
 pub use text_edit::{TextEdit, TextsEdit};
@@ -60,7 +60,6 @@ use agent_client_protocol::v1::schema as acp;
 use gpui_shared_string::SharedString;
 use serde::{Deserialize, Serialize};
 
-use crate::agents::AgentCommand;
 use projects::ThreadCreator;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -206,8 +205,6 @@ pub struct ThreadState {
     /// agent doesn't replay it: the next turn withdraws it.
     #[serde(default)]
     pub prompt_suggestion: Option<SharedString>,
-    /// The command the agent was started with, for its terminal login methods.
-    pub command: Option<AgentCommand>,
     pub cwd: PathBuf,
     pub usage: Option<ContextUsage>,
     pub cost: Option<acp::Cost>,
@@ -813,17 +810,6 @@ impl ThreadView {
             };
             Some(name.unwrap_or_else(|| current.0.to_string()))
         })
-    }
-
-    /// The command to run in a terminal for one of the agent's terminal login methods.
-    pub fn terminal_auth_command(&self, method_id: &acp::AuthMethodId) -> Option<AgentCommand> {
-        let command = self.state.command.as_ref()?;
-        let method = self
-            .state
-            .auth_methods
-            .iter()
-            .find(|method| method.id() == method_id)?;
-        terminal_login_command(command, method)
     }
 }
 

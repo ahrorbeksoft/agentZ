@@ -725,3 +725,51 @@ fn a_click_on_stop_stops_the_turn(cx: &mut TestAppContext) {
         requests.borrow()
     );
 }
+
+/// A message a connected app sent folds under the name the app gave itself, and a thread one
+/// started says so.
+#[gpui::test]
+fn a_connected_apps_message_names_it(cx: &mut TestAppContext) {
+    let app = |last: u8| -> projects::ConnectedAppId {
+        serde_json::from_value(serde_json::json!(format!(
+            "00000000-0000-0000-0000-00000000000{last}"
+        )))
+        .expect("an app's id")
+    };
+    let (id, other) = (app(7), app(8));
+    let mut snapshot = snapshot(None);
+    snapshot.connected_apps = vec![projects::ConnectedApp {
+        id,
+        name: "Claude Code".into(),
+    }];
+    let (view, cx) = open_in(snapshot, 2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![
+                Entry::UserMessage("Fix it".into()),
+                Entry::UserMessage("Mine".into()),
+            ],
+            cx,
+        );
+        thread.update_state_for_test(
+            |state| state.prompts_from_agents = vec![(0, projects::ThreadCreator::App(id))],
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("folded-message-0").is_some());
+    assert!(cx.debug_bounds("folded-message-1").is_none());
+    view.read_with(cx, |view, cx| {
+        assert_eq!(view.message_sender(0, cx).as_deref(), Some("Claude Code"));
+        let store = view.store.read(cx);
+        assert_eq!(
+            store.describe_creator(projects::ThreadCreator::App(id)),
+            "Claude Code, a connected app"
+        );
+        assert_eq!(
+            store.describe_creator(projects::ThreadCreator::App(other)),
+            "a connected app"
+        );
+    });
+}

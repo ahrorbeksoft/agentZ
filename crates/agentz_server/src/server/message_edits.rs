@@ -8,7 +8,7 @@
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::diff::RestoreAvailability;
 use agentz_protocol::thread::{
-    Entry, HandoffSource, PendingHandoff, ThreadState, ThreadView, edit_handoff, handoff_budget,
+    HandoffSource, PendingHandoff, ThreadState, ThreadView, edit_handoff, handoff_budget,
 };
 use agentz_protocol::{ConnectionId, PromptPart, Response};
 use anyhow::{Context as _, Result, anyhow};
@@ -48,7 +48,7 @@ impl Server {
         put_files_back: bool,
         from: Option<ThreadCreator>,
     ) {
-        if let Err(error) = self.check_edit(thread_id, entry) {
+        if let Err(error) = self.check_edit(thread_id, entry, from) {
             return self.respond(client, id, Err(error));
         }
         let edit = Edit {
@@ -140,9 +140,15 @@ impl Server {
         );
     }
 
-    /// Whether the user's message at `entry` can be edited now: Fork's rules (not a
+    /// Whether the message at `entry` can be edited now by the user, or by the agent `from`,
+    /// which can't edit one an agent wrote: Fork's rules (not a
     /// subthread's or subchat's), and between turns.
-    fn check_edit(&mut self, thread_id: ThreadId, entry: usize) -> Result<()> {
+    fn check_edit(
+        &mut self,
+        thread_id: ThreadId,
+        entry: usize,
+        from: Option<ThreadCreator>,
+    ) -> Result<()> {
         let thread = self.projects.thread(thread_id).context("no such thread")?;
         anyhow::ensure!(
             thread.terminal.is_none(),
@@ -168,9 +174,8 @@ impl Server {
             "the thread is working; stop it or wait for it to finish first"
         );
         anyhow::ensure!(
-            matches!(running.entries.get(entry), Some(Entry::UserMessage(_)))
-                && running.prompt_sender(entry).is_none()
-                && !running.is_task_notice(entry),
+            running.is_users_to_edit(entry)
+                && (from.is_none() || running.prompt_sender(entry).is_none()),
             "only your own messages can be edited"
         );
         Ok(())
@@ -183,7 +188,7 @@ impl Server {
     /// thread's checkpoints, the files go back once the agent has, or before the new session.
     fn start_edit_from(&mut self, edit: Edit, files: Option<Checkpoints>) {
         let (client, id, thread_id, entry) = (edit.client, edit.id, edit.thread_id, edit.entry);
-        if let Err(error) = self.check_edit(thread_id, entry) {
+        if let Err(error) = self.check_edit(thread_id, entry, edit.from) {
             return self.respond(client, id, Err(error));
         }
         let cursor = self
@@ -230,7 +235,7 @@ impl Server {
                     Err(error) => return server.respond(client, id, Err(error)),
                 };
                 // A turn may have started since, which the edit then can't be made over.
-                match server.check_edit(thread_id, entry) {
+                match server.check_edit(thread_id, entry, edit.from) {
                     Ok(()) => {
                         let result = server.replace_from(thread_id, entry, edit.prompt, edit.from);
                         server.respond(client, id, result);
@@ -278,6 +283,7 @@ impl Server {
         from: Option<ThreadCreator>,
     ) -> Result<Response> {
         self.note_rewind(thread_id, entry)?;
+        self.note_agents_edit(thread_id, entry, from)?;
         self.prompt_from(ConnectionId::Thread(thread_id), prompt, None, None, from)
     }
 
@@ -301,6 +307,20 @@ impl Server {
         }
         // Started again, the agent could load the session as it was before the rewind.
         self.agent_connections.forget(thread_id);
+        Ok(())
+    }
+
+    fn note_agents_edit(
+        &mut self,
+        thread_id: ThreadId,
+        entry: usize,
+        from: Option<ThreadCreator>,
+    ) -> Result<()> {
+        if from.is_some() {
+            self.update_thread(ConnectionId::Thread(thread_id), |thread| {
+                thread.mark_edited_by_agent(entry)
+            })?;
+        }
         Ok(())
     }
 
@@ -361,6 +381,7 @@ impl Server {
         let connection = ConnectionId::Thread(thread_id);
         self.update_thread(connection, |thread| thread.replace_from(entry))?
             .context("only your own messages can be edited")?;
+        self.note_agents_edit(thread_id, entry, from)?;
         // Saves the cut conversation, which the new agent starts with.
         self.stop_agent(thread_id);
         self.tool_sessions

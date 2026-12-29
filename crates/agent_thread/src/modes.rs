@@ -8,6 +8,14 @@ use agentz_protocol::thread::{Entry, ModeSwitch, SessionDefaults, ToolAnswer};
 use crate::{AgentThread, AgentThreadEvent, MessageKind};
 
 impl AgentThread {
+    /// Makes the setting or mode changes in `change` as a tool asked for them: they're this
+    /// thread's, and don't become what the user's new threads start with.
+    pub fn choosing_for_this_thread(&mut self, change: impl FnOnce(&mut Self)) {
+        self.chooses_for_this_thread = true;
+        change(self);
+        self.chooses_for_this_thread = false;
+    }
+
     /// Changes one of the agent's session settings at the user's request, which also makes it
     /// the agent's default. The new value shows immediately and is reverted if the agent
     /// rejects it.
@@ -19,10 +27,12 @@ impl AgentThread {
         if self.session.is_none() {
             return;
         }
-        self.emit(AgentThreadEvent::ConfigOptionChanged(
-            config_id.clone(),
-            value.clone(),
-        ));
+        if !self.chooses_for_this_thread {
+            self.emit(AgentThreadEvent::ConfigOptionChanged(
+                config_id.clone(),
+                value.clone(),
+            ));
+        }
         let before = self.current_model_choice();
         self.send_config_option(config_id, value);
         self.note_turn_model_change(before);
@@ -108,7 +118,9 @@ impl AgentThread {
         if self.session.is_none() || self.view.state.modes.is_none() {
             return;
         }
-        self.emit(AgentThreadEvent::ModeChanged(mode_id.clone()));
+        if !self.chooses_for_this_thread {
+            self.emit(AgentThreadEvent::ModeChanged(mode_id.clone()));
+        }
         self.send_mode(mode_id);
         self.end_choices_run();
     }

@@ -33,6 +33,10 @@ async fn repository(root: &Path) -> PathBuf {
     repo
 }
 
+async fn recreate(repo: &Path, workspace: &Workspace, was: &CheckedOut) -> Result<Option<String>> {
+    super::recreate(repo, workspace, was, &|_| ()).await
+}
+
 #[test]
 fn worktree_lists_are_read_as_herdr_reads_them() {
     let output = "\

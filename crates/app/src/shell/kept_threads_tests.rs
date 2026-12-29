@@ -232,6 +232,7 @@ fn a_thread_with_a_secret_typed_is_kept(cx: &mut TestAppContext) {
                         asked_at: std::time::SystemTime::UNIX_EPOCH,
                         answered_at: None,
                         files: Vec::new(),
+                        setting: None,
                     }]
                 },
                 cx,

@@ -71,6 +71,11 @@ impl AgentView {
                 .filter(|title| !title.is_empty())
                 .unwrap_or_else(|| "Agent".into()),
             ThreadCreator::Command => "agentZ CLI".into(),
+            ThreadCreator::App(app) => self
+                .store
+                .read(cx)
+                .connected_app(app)
+                .map_or_else(|| "Connected app".into(), |name| name.to_string().into()),
             // Its continuation of a turn the restart cut short.
             ThreadCreator::Server => "Server restarted".into(),
         })
@@ -90,8 +95,9 @@ impl AgentView {
         }
     }
 
-    /// t3code's folded bubble (`FoldedMessageHeader`) for a message another agent sent: its
-    /// sender and first line with a chevron, which opens the whole message under them.
+    /// t3code's folded bubble (`FoldedMessageHeader`) for a message another agent or a
+    /// connected app sent: its sender and first line with a chevron, which opens the whole
+    /// message under them.
     fn render_folded_bubble(
         &self,
         index: usize,
@@ -131,9 +137,12 @@ impl AgentView {
                     .hover(move |style| style.bg(hover))
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_message(index, cx)))
                     .child(
-                        Icon::new(IconName::Thread)
-                            .size(IconSize::Small)
-                            .color(Color::Muted),
+                        Icon::new(match self.thread.read(cx).prompt_sender(index) {
+                            Some(ThreadCreator::App(_)) => IconName::Plug,
+                            _ => IconName::Thread,
+                        })
+                        .size(IconSize::Small)
+                        .color(Color::Muted),
                     )
                     .child(
                         div()

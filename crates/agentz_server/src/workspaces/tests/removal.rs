@@ -3,7 +3,7 @@
 
 use super::super::removal::set_aside;
 use super::super::*;
-use super::{repository, run};
+use super::{recreate, repository, run};
 use agentz_protocol::workspace::WorkspaceRemoval;
 
 async fn worktree(root: &Path, repo: &Path, branch: &str) -> Workspace {

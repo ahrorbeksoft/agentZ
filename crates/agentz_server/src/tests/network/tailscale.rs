@@ -109,6 +109,7 @@ fn settings(browsers: bool, trust_tailscale: bool) -> NetworkSettings {
         browsers,
         trust_tailscale,
         https_exit: false,
+        connected_apps: true,
     }
 }
 
@@ -336,6 +337,7 @@ async fn the_tailnets_servers_that_serve_browsers_are_listed_for_a_browser() {
         browsers: true,
         trust_tailscale: true,
         https_exit: false,
+        connected_apps: true,
     };
     let peer_port = listen(&peer, &mut peer_client, browsers_only).await;
     let closed = std::net::TcpListener::bind("127.0.0.1:0")
