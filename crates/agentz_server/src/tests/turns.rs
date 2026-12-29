@@ -566,6 +566,7 @@ async fn images_are_kept_for_the_thread() {
         .ok(Request::ImageFile {
             thread_id,
             path: "cart.png".into(),
+            thumbnail: false,
         })
         .await
     else {

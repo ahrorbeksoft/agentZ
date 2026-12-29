@@ -27,7 +27,7 @@ use super::{Content, FileViewer, FileViewerEvent, Loaded};
 use crate::agent_view::{AgentView, MediaPlace, ThreadMedia};
 use crate::attachment_image::{
     AttachmentImage, CLICK_ZOOM, DRAG_DISTANCE, FileImage, MAX_ZOOM, NextImage, Press,
-    PreviousImage, ViewerLayout, decode_image, load_image, web_image, wheel_growth,
+    PreviousImage, ViewerLayout, load_image, web_image, wheel_growth,
 };
 use crate::quick_loading::{loading_ring, shown_once_slow};
 use crate::status_marks::render_failed_icon;
@@ -820,6 +820,6 @@ fn decode(
         Ok(image::ImageFormat::Gif) => ImageFormat::Gif,
         _ => format,
     };
-    let image = decode_image(format, bytes, false, svg_renderer)?;
+    let image = gpui::Image::from_bytes(format, bytes).to_image_data(svg_renderer)?;
     Ok(ReadPicture::Changed { hash, image, text })
 }

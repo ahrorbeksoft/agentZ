@@ -3847,8 +3847,9 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   `viewed_work_images`; t3code's `ViewedImagesTimelineRow` and `workEntriesViewedImages`):
   each distinct image once, in viewing order, those tools gave back and the image files
   (`png`, `jpg`, `webp`, `svg`, …) a read or another tool's locations name, fetched from the
-  thread's machine (`FileImage`, decoded at most 640 px as thumbnails in the strip and full size in
-  the viewer). Failed and stopped tools viewed nothing, and an image only a
+  thread's machine (`FileImage`, as 640 px thumbnails in the strip, which the server makes
+  (`thumbnails.rs`, turned as a photo's EXIF says; an animation goes whole), and full size in the
+  viewer). Failed and stopped tools viewed nothing, and an image only a
   running read opens is a placeholder until it's done. Each is at most 160 px high, and a
   click opens the viewer with arrows through the row's images. Markdown images in messages, thoughts and tool output
   load as t3code's `classifyMarkdownImageSource` sorts them (`classify_markdown_image`):
@@ -3856,7 +3857,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   refused before downloading when `Content-Length` says more, within 60 seconds; a local file
   at most 128 MiB, and a regular file), `agentz://attachment/` links from the store, and any other path
   (absolute, `~`, `file://`, or relative to the folder the thread works in) from the thread's
-  machine (`Request::ImageFile`, image types only, up to 32 MiB). The markdown crate's
+  machine (`Request::ImageFile`, image types only, up to 32 MiB, or a thumbnail). The markdown crate's
   `image_renderer` (added for this) draws them as t3code does: at their own size up to
   480 px, in a thin border, a 16:9 slot while loading (its row measured again once it's
   loaded), "Image unavailable · alt" for one that can't load. Composer chips show their thumbnail on hover

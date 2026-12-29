@@ -56,6 +56,7 @@ mod storage;
 mod system_open;
 mod terminal_programs;
 mod terminals;
+mod thumbnails;
 mod title_generation;
 mod transcripts;
 mod usage_history;

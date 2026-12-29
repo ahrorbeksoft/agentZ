@@ -126,8 +126,9 @@ pub(crate) struct FileImage {
 }
 
 impl FileImage {
-    /// A thumbnail sized for conversation strips and hover previews, so full-resolution
-    /// screenshots on disk don't fill the decoded image cache.
+    /// A copy sized for conversation strips and hover previews, which the server makes: a
+    /// full-resolution screenshot takes seconds to send over a slow link, and fills the decoded
+    /// image cache.
     pub fn thumbnail(&self) -> ImageSource {
         image_source(AttachmentRequest {
             machine: self.machine,
@@ -407,80 +408,6 @@ pub(crate) struct LoadFailure {
     pub while_offline: bool,
 }
 
-/// Bounds decoded thumbnails in memory, matching the server's attachment thumbnails
-/// (`640 × 640`, enough for 2× Retina conversation strips and hover previews).
-const THUMBNAIL_MAX_SIZE: u32 = 640;
-
-pub(crate) fn decode_image(
-    format: ImageFormat,
-    bytes: Vec<u8>,
-    thumbnail: bool,
-    svg_renderer: gpui::SvgRenderer,
-) -> anyhow::Result<Arc<RenderImage>> {
-    if thumbnail {
-        let static_format = match format {
-            ImageFormat::Png => Some(image::ImageFormat::Png),
-            ImageFormat::Jpeg => Some(image::ImageFormat::Jpeg),
-            ImageFormat::Bmp => Some(image::ImageFormat::Bmp),
-            ImageFormat::Tiff => Some(image::ImageFormat::Tiff),
-            ImageFormat::Ico => Some(image::ImageFormat::Ico),
-            ImageFormat::Pnm => Some(image::ImageFormat::Pnm),
-            ImageFormat::Webp | ImageFormat::Gif | ImageFormat::Svg => None,
-        };
-        if let Some(static_format) = static_format {
-            return decode_static_thumbnail(&bytes, static_format);
-        }
-        if format == ImageFormat::Webp {
-            let rendered = gpui::Image::from_bytes(format, bytes).to_image_data(svg_renderer)?;
-            return Ok(shrink_single_frame_thumbnail(rendered));
-        }
-    }
-    gpui::Image::from_bytes(format, bytes).to_image_data(svg_renderer)
-}
-
-fn decode_static_thumbnail(
-    bytes: &[u8],
-    format: image::ImageFormat,
-) -> anyhow::Result<Arc<RenderImage>> {
-    use image::ImageDecoder as _;
-
-    let mut decoder = image::ImageReader::with_format(std::io::Cursor::new(bytes), format)
-        .into_decoder()
-        .context("creating image decoder")?;
-    let orientation = decoder.orientation().context("reading image orientation")?;
-    let mut image = image::DynamicImage::from_decoder(decoder).context("decoding the image")?;
-    image.apply_orientation(orientation);
-    if image.width() > THUMBNAIL_MAX_SIZE || image.height() > THUMBNAIL_MAX_SIZE {
-        image = image.thumbnail(THUMBNAIL_MAX_SIZE, THUMBNAIL_MAX_SIZE);
-    }
-    let mut bgra = image.into_rgba8();
-    for pixel in bgra.chunks_exact_mut(4) {
-        pixel.swap(0, 2);
-    }
-    Ok(Arc::new(RenderImage::new(vec![image::Frame::new(bgra)])))
-}
-
-fn shrink_single_frame_thumbnail(image: Arc<RenderImage>) -> Arc<RenderImage> {
-    if image.frame_count() != 1 {
-        return image;
-    }
-    let size = image.size(0);
-    let (width, height) = (size.width.0 as u32, size.height.0 as u32);
-    if width <= THUMBNAIL_MAX_SIZE && height <= THUMBNAIL_MAX_SIZE {
-        return image;
-    }
-    let Some(bytes) = image.as_bytes(0) else {
-        return image;
-    };
-    let Some(buffer) = image::RgbaImage::from_raw(width, height, bytes.to_vec()) else {
-        return image;
-    };
-    let resized = image::DynamicImage::ImageRgba8(buffer)
-        .thumbnail(THUMBNAIL_MAX_SIZE, THUMBNAIL_MAX_SIZE)
-        .into_rgba8();
-    Arc::new(RenderImage::new(vec![image::Frame::new(resized)]))
-}
-
 /// Fetches an image from its thread's server ([`Request::Attachment`], [`Request::ImageFile`])
 /// and decodes it.
 pub(crate) enum AttachmentLoader {}
@@ -507,6 +434,7 @@ impl Asset for AttachmentLoader {
             RequestedImage::File(path) => Request::ImageFile {
                 thread_id: source.thread_id,
                 path: path.clone(),
+                thumbnail,
             },
         };
         let response = client.map(|client| client.read(cx).request(request));
@@ -522,7 +450,7 @@ impl Asset for AttachmentLoader {
                     .context("decoding the image's base64")?;
                 let format = ImageFormat::from_mime_type(&data.mime_type)
                     .with_context(|| format!("not an image: {}", data.mime_type))?;
-                decode_image(format, bytes, thumbnail, svg_renderer)
+                gpui::Image::from_bytes(format, bytes).to_image_data(svg_renderer)
             }
             .await;
             image.map_err(|error| {
