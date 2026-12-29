@@ -8,7 +8,7 @@
 
 use std::time::{Duration, Instant};
 
-use agentz_protocol::setup::{AppCall, ToolOrigin};
+use agentz_protocol::setup::AppCall;
 use agentz_protocol::{Event, ServerMessage, ToolResult};
 use collections::HashMap;
 use serde_json::Value;
@@ -56,12 +56,7 @@ pub(in crate::server) const NO_APP: &str =
 impl Server {
     /// Sends `call` to the latest app client, its answer going to `finish` — or fails it at
     /// once when no app relays.
-    pub(in crate::server) fn send_app_call(
-        &mut self,
-        call: AppCall,
-        from: ToolOrigin,
-        finish: Finish,
-    ) {
+    pub(in crate::server) fn send_app_call(&mut self, call: AppCall, finish: Finish) {
         // Only an app answers app calls; a peers list from another kind isn't a relay.
         let Some(client) = self
             .relays
@@ -98,11 +93,7 @@ impl Server {
         self.wake_at(deadline);
         self.send(
             client,
-            ServerMessage::Event(Event::AppCall {
-                call_id,
-                call,
-                from,
-            }),
+            ServerMessage::Event(Event::AppCall { call_id, call }),
         );
     }
 

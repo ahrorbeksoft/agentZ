@@ -9,13 +9,13 @@ use agentz_protocol::agents::{AgentId, InstallState};
 use agentz_protocol::diff::{DiffScope, DiffStatus, FileChange};
 use agentz_protocol::thread::{ConnectionStatus, Entry};
 use futures::FutureExt as _;
-use projects::{ProjectId, Thread, ThreadCreator};
+use projects::{ProjectId, Thread, ThreadCreator, ThreadId};
 use serde_json::{Value, json};
 
 use super::tasks::read_only_subagent;
 use super::{
     Arguments, Caller, DEFAULT_CHARS_PER_ITEM, DEFAULT_LIST_LIMIT, DEFAULT_PATCH_CHARS,
-    DEFAULT_READ_LIMIT, DEFAULT_WAIT, END_TURN_NOTE, FollowUp, LOAD_WAIT, MAX_BATCH_TASKS,
+    DEFAULT_READ_LIMIT, DEFAULT_WAIT, END_TURN_NOTE, Failure, FollowUp, LOAD_WAIT, MAX_BATCH_TASKS,
     MAX_BATCH_THREADS, MAX_CHARS_PER_ITEM, MAX_LAST_MESSAGE_CHARS, MAX_PATCH_CHARS,
     MAX_PROMPT_CHARS, MAX_TITLE_CHARS, MAX_WAIT, Outcome, Server, Step, account_key, created_by,
     failure, fusion, invalid, last_agent_message, plan_status, text_item, truncate,
@@ -28,6 +28,10 @@ const MAX_LIST_RESULT_BYTES: usize = 30_000;
 /// The longest text of a thread an app is given: with the rest of the answer around it, it
 /// stays under what apps show (`crate::server::MAX_APP_ANSWER_CHARS`).
 const MAX_APP_TEXT_CHARS: u64 = 40_000;
+/// The most the items of an `agentz_thread_read` page hold together, for the same limit. More
+/// than a list's, as a thread takes many pages and each costs the agent a request; even all
+/// CJK text (3 bytes a character) stays under it.
+const MAX_READ_RESULT_BYTES: usize = 60_000;
 
 impl Server {
     pub(super) fn capabilities(&mut self, caller: Caller) -> Outcome {
@@ -265,7 +269,7 @@ impl Server {
             "total": total,
         });
         // A page cut short for size resumes at the first thread left out.
-        page.truncate(rows_within_budget(shown_bytes(&list, 0), &page));
+        page.truncate(rows_within_budget(shown_bytes(&list), &page));
         let next_cursor = (cursor + page.len() < total).then_some(cursor + page.len());
         list["threads"] = Value::Array(page);
         list["nextCursor"] = json!(next_cursor);
@@ -346,6 +350,7 @@ impl Server {
         };
         let limit = if position.is_some() { 1 } else { limit };
         let mut items = Vec::new();
+        let mut bytes = 0;
         let mut has_more = false;
         for (position, entry) in agent_thread.entries().iter().enumerate().skip(start) {
             let item = match entry {
@@ -397,14 +402,16 @@ impl Server {
                 | Entry::Compaction(_)
                 | Entry::Unloaded => continue,
             };
-            if items.len() == limit {
+            // Never none, so reading on always moves on.
+            bytes += serde_json::to_string(&item).map_or(0, |item| item.len());
+            if items.len() == limit || (!items.is_empty() && bytes > MAX_READ_RESULT_BYTES) {
                 has_more = true;
                 break;
             }
             items.push(item);
         }
         if caller.app.is_some() {
-            let fitting = rows_within_budget(shown_bytes(&detail, 1), &items);
+            let fitting = rows_within_budget(shown_bytes(&detail), &items);
             has_more |= fitting < items.len();
             items.truncate(fitting);
         }
@@ -421,6 +428,35 @@ impl Server {
             "nextPosition": next_position,
             "hasMore": has_more,
         })))
+    }
+
+    /// Starts the thread's agent for a message, or says why it can't take one. `whose` is what
+    /// the caller knows it as: a "thread", or its "task".
+    pub(super) fn ready_for_message(
+        &mut self,
+        thread_id: ThreadId,
+        whose: &str,
+    ) -> Result<(), Failure> {
+        self.start(thread_id)?;
+        let refused = |reason: &str| {
+            Err(failure(
+                "thread_not_sendable",
+                format!("The {whose}'s agent {reason}"),
+            ))
+        };
+        match self.thread_status(thread_id) {
+            "failed" => return refused("failed to start."),
+            "needs_login" => return refused("needs the user to log in."),
+            _ => {}
+        }
+        if self
+            .threads
+            .get(&thread_id)
+            .is_some_and(|thread| thread.lost_history().is_some())
+        {
+            return refused("couldn't load its conversation, and the user decides how it goes on.");
+        }
+        Ok(())
     }
 
     pub(super) fn thread_send(&mut self, caller: Caller, arguments: &Arguments) -> Outcome {
@@ -463,33 +499,7 @@ impl Server {
                 "The thread is a delegated task. Use task_send, task_status or task_cancel.",
             ));
         }
-        self.start(thread_id)?;
-        match self.thread_status(thread_id) {
-            "failed" => {
-                return Err(failure(
-                    "thread_not_sendable",
-                    "The thread's agent failed to start.",
-                ));
-            }
-            "needs_login" => {
-                return Err(failure(
-                    "thread_not_sendable",
-                    "The thread's agent needs the user to log in.",
-                ));
-            }
-            _ => {}
-        }
-        if self
-            .threads
-            .get(&thread_id)
-            .is_some_and(|thread| thread.lost_history().is_some())
-        {
-            return Err(failure(
-                "thread_not_sendable",
-                "The thread's agent couldn't load its conversation, and the user decides how it \
-                 goes on.",
-            ));
-        }
+        self.ready_for_message(thread_id, "thread")?;
         let from = caller.creator();
         let delivery = if !self.is_busy(thread_id) {
             self.leave_dead_connection(thread_id);
@@ -763,8 +773,8 @@ fn rows_within_budget(envelope_bytes: usize, rows: &[Value]) -> usize {
     let mut bytes = envelope_bytes;
     let mut count = 0;
     for row in rows {
-        // A row sits two levels down in the page, after a comma and a line break.
-        bytes += shown_bytes(row, 2) + 2;
+        // A comma sits between rows.
+        bytes += shown_bytes(row) + 1;
         if count > 0 && bytes > MAX_LIST_RESULT_BYTES {
             break;
         }
@@ -773,10 +783,7 @@ fn rows_within_budget(envelope_bytes: usize, rows: &[Value]) -> usize {
     count
 }
 
-/// The bytes of `value` as an agent reads it, `depth` levels down in a result:
-/// `mcp_tools::call_result` pretty-prints it, two spaces a level.
-fn shown_bytes(value: &Value, depth: usize) -> usize {
-    let text = serde_json::to_string_pretty(value).unwrap_or_default();
-    let lines = text.matches('\n').count() + 1;
-    text.len() + lines * depth * 2
+/// The bytes of `value` as an agent reads it in a result (`mcp_tools::call_result`).
+fn shown_bytes(value: &Value) -> usize {
+    value.to_string().len()
 }

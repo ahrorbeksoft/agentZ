@@ -14,6 +14,7 @@ use gpui::{
 use projects::{ProjectIcon, ProjectId};
 use strum::IntoEnumIterator as _;
 use text_input::{TextInput, TextInputEvent};
+use ui::utils::capitalize;
 use ui::{
     HighlightedLabel, ListItem, ListItemSpacing, ListSubHeader, ToggleButtonSimple, Tooltip,
     WithScrollbar as _, prelude::*,
@@ -24,10 +25,10 @@ use unicode_segmentation::UnicodeSegmentation as _;
 use crate::controls::{field_label, key_hint, wide_choice_switch};
 use crate::dialog_layout::{
     DialogFrame, FooterRole, dialog_body, dialog_footer, dialog_heading, dialog_input,
-    dialog_surface, footer_button, in_sheet,
+    dialog_surface, footer_button, in_sheet, picker_search_row,
 };
 use crate::project_info::{
-    MONOGRAM_COLORS, automatic_monogram, monogram_swatch, monogram_text, named_color,
+    MONOGRAM_COLORS, automatic_monogram, emoji_font, monogram_swatch, monogram_text, named_color,
     render_monogram,
 };
 use crate::quick_loading::loading_line;
@@ -44,6 +45,10 @@ const GRID_COLUMNS: u16 = 10;
 const TILE_SIZE: Pixels = px(40.);
 const TILE_GAP: Pixels = px(4.);
 const CARD_PADDING: Pixels = px(16.);
+/// The least room under the tabs, so they stay under the mouse as one is picked or a search
+/// finds little: what Icons takes with its colors, its field and two rows of tiles, in pixels
+/// and in the label's text.
+const LEAST_TAB_HEIGHT: (Pixels, Rems) = (px(177.), rems(1.25));
 /// t3code's grids scroll past 16rem.
 const GRID_MAX_HEIGHT: Pixels = px(256.);
 /// t3code's search shows its first 60 icons.
@@ -113,6 +118,7 @@ const PROJECT_EMOJIS: [(&str, &str); 30] = [
 
 pub fn init(cx: &mut App) {
     cx.bind_keys([
+        KeyBinding::new("enter", menu::Confirm, Some(ICON_PICKER_KEY_CONTEXT)),
         KeyBinding::new("escape", menu::Cancel, Some(ICON_PICKER_KEY_CONTEXT)),
         KeyBinding::new("up", menu::SelectPrevious, Some(IMAGE_PICKER_KEY_CONTEXT)),
         KeyBinding::new("down", menu::SelectNext, Some(IMAGE_PICKER_KEY_CONTEXT)),
@@ -143,13 +149,7 @@ fn matching_icons(query: &str) -> Vec<IconName> {
 fn icon_label(icon: IconName) -> String {
     <&'static str>::from(icon)
         .split('_')
-        .map(|word| {
-            let mut characters = word.chars();
-            characters
-                .next()
-                .map(|first| first.to_uppercase().chain(characters).collect::<String>())
-                .unwrap_or_default()
-        })
+        .map(capitalize)
         .collect::<Vec<_>>()
         .join(" ")
 }
@@ -273,7 +273,7 @@ impl ProjectIconPicker {
         ];
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
-        Self {
+        let this = Self {
             focus_handle,
             mode,
             icon,
@@ -287,7 +287,27 @@ impl ProjectIconPicker {
             emoji_scroll: ScrollHandle::new(),
             on_save: Rc::new(on_save),
             _subscriptions: subscriptions,
+        };
+        this.focus_field(window, cx);
+        this
+    }
+
+    /// The open tab's field takes the keys, ready to type in. Not in a phone's sheet, which its
+    /// keyboard would cover.
+    fn focus_field(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if in_sheet(window) {
+            return;
         }
+        let field = match self.mode {
+            Mode::Icons => &self.search,
+            Mode::Emoji => &self.custom_emoji,
+            Mode::Monogram => {
+                self.letters
+                    .update(cx, |letters, cx| letters.select_all_text(cx));
+                &self.letters
+            }
+        };
+        window.focus(&field.focus_handle(cx), cx);
     }
 
     fn monogram(&self, cx: &App) -> Option<String> {
@@ -319,12 +339,29 @@ impl ProjectIconPicker {
         (self.on_save)(icon, window, cx);
     }
 
+    /// Enter saves as Save Icon does, but only what the tab shows: not an icon chosen before
+    /// that the search leaves out, nor an emoji other than what was typed.
+    fn confirm(&mut self, _: &menu::Confirm, window: &mut Window, cx: &mut Context<Self>) {
+        let is_shown = match self.mode {
+            Mode::Icons => matching_icons(self.search.read(cx).text()).contains(&self.icon),
+            Mode::Emoji => {
+                let typed = self.custom_emoji.read(cx).text();
+                typed.trim().is_empty() || first_emoji(typed).is_some()
+            }
+            Mode::Monogram => true,
+        };
+        if is_shown {
+            self.save(window, cx);
+        }
+    }
+
     fn cancel(&mut self, _: &menu::Cancel, _: &mut Window, cx: &mut Context<Self>) {
         cx.emit(DismissEvent);
     }
 
-    fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
+    fn set_mode(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
         self.mode = mode;
+        self.focus_field(window, cx);
         cx.notify();
     }
 
@@ -332,7 +369,7 @@ impl ProjectIconPicker {
         let tab = |label: &'static str, mode: Mode, cx: &mut Context<Self>| {
             ToggleButtonSimple::new(
                 label,
-                cx.listener(move |this, _, _, cx| this.set_mode(mode, cx)),
+                cx.listener(move |this, _, window, cx| this.set_mode(mode, window, cx)),
             )
         };
         div()
@@ -380,7 +417,7 @@ impl ProjectIconPicker {
                                 gpui::transparent_black()
                             })
                             .cursor_pointer()
-                            .tooltip(Tooltip::text(capitalized(name)))
+                            .tooltip(Tooltip::text(capitalize(name)))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.color = name;
                                 cx.notify();
@@ -427,7 +464,7 @@ impl ProjectIconPicker {
     ) -> impl IntoElement {
         // Fewer columns on a phone, where ten would crush the tiles: as many 40 px tiles,
         // 4 px apart, as fit the card's width inside its border and the dialog's padding.
-        let columns = if crate::dialog_layout::in_sheet(window) {
+        let columns = if in_sheet(window) {
             let card = window.viewport_size().width - crate::dialog_layout::DIALOG_MARGIN * 2.;
             let available = card - CARD_PADDING * 2. - px(2.);
             let fitting = ((available + TILE_GAP) / (TILE_SIZE + TILE_GAP)).floor();
@@ -507,11 +544,11 @@ impl ProjectIconPicker {
             .enumerate()
             .map(|(index, (emoji, label))| {
                 let emoji = *emoji;
-                Self::tile(
+                emoji_font(Self::tile(
                     format!("project-emoji-{index}").into(),
                     *self.emoji == *emoji,
                     cx,
-                )
+                ))
                 .debug_selector(move || format!("project-emoji-{label}"))
                 .tooltip(Tooltip::text(*label))
                 .text_size(px(20.))
@@ -575,14 +612,6 @@ impl ProjectIconPicker {
     }
 }
 
-fn capitalized(name: &str) -> String {
-    let mut characters = name.chars();
-    characters
-        .next()
-        .map(|first| first.to_uppercase().chain(characters).collect())
-        .unwrap_or_default()
-}
-
 impl Render for ProjectIconPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let can_save = self.chosen(cx).is_some();
@@ -595,6 +624,7 @@ impl Render for ProjectIconPicker {
             .key_context(ICON_PICKER_KEY_CONTEXT)
             .debug_selector(|| "project-icon-picker".into())
             .track_focus(&self.focus_handle)
+            .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(Self::cancel))
             .child(
                 dialog_body(window)
@@ -606,10 +636,18 @@ impl Render for ProjectIconPicker {
                         cx,
                     ))
                     .child(self.render_mode_tabs(window, cx))
-                    .when(self.mode != Mode::Emoji, |this| {
-                        this.child(self.render_colors(cx))
-                    })
-                    .child(body),
+                    .child(
+                        v_flex()
+                            .gap_4()
+                            .when(!in_sheet(window), |tab| {
+                                let (pixels, text) = LEAST_TAB_HEIGHT;
+                                tab.min_h(pixels + text.to_pixels(window.rem_size()))
+                            })
+                            .when(self.mode != Mode::Emoji, |tab| {
+                                tab.child(self.render_colors(cx))
+                            })
+                            .child(body),
+                    ),
             )
             .child(dialog_footer(
                 None,
@@ -890,27 +928,16 @@ impl Render for ProjectImagePicker {
             .on_action(cx.listener(Self::select_previous))
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(Self::cancel))
-            .child(
-                h_flex()
-                    .px_3()
-                    .py_2()
-                    .gap_2()
-                    .border_b_1()
-                    .border_color(divider)
-                    .child(
-                        Icon::new(IconName::MagnifyingGlass)
-                            .size(IconSize::Small)
-                            .color(Color::Muted),
-                    )
-                    .child(self.search.clone()),
-            )
+            .child(picker_search_row(&self.search, cx))
             .child(
                 // The scrollbar sits on this non-scrolling wrapper so it stays put, as in Zed.
-                div()
+                v_flex()
                     .id("project-images-scroll")
+                    .min_h_0()
                     .child(
                         v_flex()
                             .id("project-images")
+                            .min_h_0()
                             .max_h(rems(24.))
                             .overflow_y_scroll()
                             .track_scroll(&self.scroll_handle)
@@ -953,230 +980,4 @@ impl Render for ProjectImagePicker {
 }
 
 #[cfg(test)]
-mod tests {
-    use agentz_protocol::{FileEntry, FileListing};
-    use gpui::{Modifiers, TestAppContext, VisualTestContext};
-    use std::cell::RefCell;
-
-    use super::*;
-    use crate::machines::MachineId;
-
-    #[test]
-    fn icons_are_searched_by_name() {
-        assert_eq!(matching_icons(""), POPULAR_ICONS);
-        assert!(matching_icons("git branch").contains(&IconName::GitBranch));
-        assert!(matching_icons(" Git-Branch ").contains(&IconName::GitBranch));
-        assert!(matching_icons("no such icon").is_empty());
-        assert!(matching_icons("e").len() <= ICON_SEARCH_LIMIT);
-        assert_eq!(icon_label(IconName::GitBranch), "Git Branch");
-    }
-
-    #[test]
-    fn the_first_emoji_is_taken_from_what_is_pasted() {
-        assert_eq!(first_emoji(" 🚀 launch"), Some("🚀"));
-        assert_eq!(first_emoji("👩‍💻"), Some("👩‍💻"));
-        assert_eq!(first_emoji("🇺🇿"), Some("🇺🇿"));
-        assert_eq!(first_emoji("1️⃣"), Some("1️⃣"));
-        assert_eq!(first_emoji("1"), None);
-        assert_eq!(first_emoji("rocket 🚀"), None);
-        assert_eq!(first_emoji(""), None);
-    }
-
-    #[test]
-    fn a_monogram_is_one_or_two_letters_or_numbers() {
-        assert_eq!(valid_monogram(" q7 ").as_deref(), Some("Q7"));
-        assert_eq!(valid_monogram("é").as_deref(), Some("É"));
-        assert_eq!(valid_monogram("abc"), None);
-        assert_eq!(valid_monogram("a!"), None);
-        assert_eq!(valid_monogram(""), None);
-    }
-
-    fn click(selector: &'static str, cx: &mut VisualTestContext) {
-        let bounds = cx
-            .debug_bounds(selector)
-            .unwrap_or_else(|| panic!("{selector} is shown"));
-        cx.simulate_click(bounds.center(), Modifiers::none());
-        cx.run_until_parked();
-    }
-
-    fn open_icon_picker(
-        current: Option<ProjectIcon>,
-        cx: &mut TestAppContext,
-    ) -> (
-        Entity<ProjectIconPicker>,
-        Rc<RefCell<Vec<ProjectIcon>>>,
-        &mut VisualTestContext,
-    ) {
-        cx.update(|cx| {
-            crate::init_for_test(cx);
-            init(cx);
-        });
-        let saved = Rc::new(RefCell::new(Vec::new()));
-        let (picker, cx) = cx.add_window_view({
-            let saved = saved.clone();
-            move |window, cx| {
-                ProjectIconPicker::new(
-                    current.as_ref(),
-                    "shop-landing",
-                    move |icon, _, _| saved.borrow_mut().push(icon),
-                    window,
-                    cx,
-                )
-            }
-        });
-        cx.run_until_parked();
-        (picker, saved, cx)
-    }
-
-    #[gpui::test]
-    fn an_icon_is_searched_for_and_saved_in_a_color(cx: &mut TestAppContext) {
-        let (picker, saved, cx) = open_icon_picker(None, cx);
-        // The folder icon, in the project's own color, until another is chosen.
-        let (_, automatic_color) = automatic_monogram("shop-landing");
-        assert_eq!(
-            picker.read_with(cx, |picker, cx| picker.chosen(cx)),
-            Some(ProjectIcon::Icon {
-                name: "folder".into(),
-                color: automatic_color.into(),
-            })
-        );
-        assert!(cx.debug_bounds("project-icon-git_branch").is_some());
-        assert!(cx.debug_bounds("project-icon-git_commit").is_none());
-        picker.update(cx, |picker, cx| {
-            picker
-                .search
-                .update(cx, |input, cx| input.set_text("git commit", cx))
-        });
-        cx.run_until_parked();
-        click("project-icon-git_commit", cx);
-        click("project-icon-color-teal", cx);
-        click("project-icon-save", cx);
-        assert_eq!(
-            *saved.borrow(),
-            [ProjectIcon::Icon {
-                name: "git_commit".into(),
-                color: "teal".into(),
-            }]
-        );
-    }
-
-    #[gpui::test]
-    fn an_emoji_is_picked_or_pasted(cx: &mut TestAppContext) {
-        let (picker, saved, cx) = open_icon_picker(None, cx);
-        picker.update(cx, |picker, cx| picker.set_mode(Mode::Emoji, cx));
-        cx.run_until_parked();
-        // Emoji have no color.
-        assert!(cx.debug_bounds("project-icon-color-teal").is_none());
-        click("project-emoji-Rocket", cx);
-        click("project-icon-save", cx);
-        picker.update(cx, |picker, cx| {
-            picker
-                .custom_emoji
-                .update(cx, |input, cx| input.set_text("🦀 crab", cx))
-        });
-        cx.run_until_parked();
-        click("project-icon-save", cx);
-        assert_eq!(
-            *saved.borrow(),
-            [
-                ProjectIcon::Emoji {
-                    emoji: "🚀".into()
-                },
-                ProjectIcon::Emoji {
-                    emoji: "🦀".into()
-                },
-            ]
-        );
-    }
-
-    #[gpui::test]
-    fn a_monogram_opens_as_it_is_and_saves_valid_letters(cx: &mut TestAppContext) {
-        let current = ProjectIcon::Monogram {
-            text: "XY".into(),
-            color: "rose".into(),
-        };
-        let (picker, saved, cx) = open_icon_picker(Some(current.clone()), cx);
-        assert_eq!(
-            picker.read_with(cx, |picker, cx| picker.chosen(cx)),
-            Some(current)
-        );
-        assert!(cx.debug_bounds("project-monogram-letters").is_some());
-        let set_letters = |letters: &'static str, cx: &mut VisualTestContext| {
-            picker.update(cx, |picker, cx| {
-                picker
-                    .letters
-                    .update(cx, |input, cx| input.set_text(letters, cx))
-            });
-            cx.run_until_parked();
-        };
-        set_letters("abc", cx);
-        click("project-icon-save", cx);
-        assert!(saved.borrow().is_empty());
-        set_letters("q7", cx);
-        click("project-icon-save", cx);
-        assert_eq!(
-            *saved.borrow(),
-            [ProjectIcon::Monogram {
-                text: "Q7".into(),
-                color: "rose".into(),
-            }]
-        );
-    }
-
-    #[gpui::test]
-    fn an_image_file_is_picked_from_the_project_s_listing(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            crate::init_for_test(cx);
-            init(cx);
-        });
-        let client = cx.update(|cx| {
-            let client = ServerClient::new_for_test(MachineId::Remote(1), "".into(), cx);
-            client.update(cx, |client, _| {
-                client.answer_for_test(|request| match request {
-                    Request::ProjectImageFiles(ProjectId(1)) => {
-                        Some(Response::Files(FileListing {
-                            root: "/srv/demo".into(),
-                            entries: ["assets/logo.png", "public/favicon.svg"]
-                                .map(|path| FileEntry {
-                                    path: path.into(),
-                                    is_dir: false,
-                                })
-                                .into(),
-                        }))
-                    }
-                    _ => None,
-                })
-            });
-            client
-        });
-        let chosen = Rc::new(RefCell::new(Vec::new()));
-        let (picker, cx) = cx.add_window_view({
-            let chosen = chosen.clone();
-            move |window, cx| {
-                ProjectImagePicker::new(
-                    &client,
-                    ProjectId(1),
-                    "demo".into(),
-                    move |path, _, _| chosen.borrow_mut().push(path),
-                    None,
-                    window,
-                    cx,
-                )
-            }
-        });
-        cx.run_until_parked();
-        assert!(cx.debug_bounds("project-image-assets/logo.png").is_some());
-        // Files outside the project are only for this Mac's copies.
-        assert!(cx.debug_bounds("project-image-external").is_none());
-        cx.simulate_input("fav");
-        cx.run_until_parked();
-        assert!(cx.debug_bounds("project-image-assets/logo.png").is_none());
-        assert!(
-            cx.debug_bounds("project-image-public/favicon.svg")
-                .is_some()
-        );
-        cx.simulate_keystrokes("enter");
-        assert_eq!(*chosen.borrow(), [PathBuf::from("public/favicon.svg")]);
-        picker.read_with(cx, |picker, _| assert!(picker.files.is_some()));
-    }
-}
+mod tests;

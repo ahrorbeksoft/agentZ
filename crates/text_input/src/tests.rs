@@ -6,7 +6,10 @@ use gpui::{
 use super::*;
 use crate::element::runs_for;
 
+mod dictation;
 mod edit_menu;
+mod input_method;
+mod mouse;
 mod performance;
 
 struct Host(Entity<TextInput>);
@@ -393,6 +396,38 @@ fn hovering_a_chip_shows_its_preview(cx: &mut TestAppContext) {
     assert!(hovered.is_none());
 }
 
+/// A reply's chip keeps the whole answer, which would cover the window.
+#[gpui::test]
+fn a_long_texts_preview_stays_small(cx: &mut TestAppContext) {
+    let (input, cx) = input(true, cx);
+    input.update(cx, |input, cx| {
+        input.insert_chip(
+            None,
+            "Reply",
+            "icons/file.svg".into(),
+            ChipPreview::Text("a line of the answer\n".repeat(200).into()),
+            "@Reply".into(),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    let (_, bounds) = input
+        .read_with(cx, |input, _| {
+            input
+                .layout
+                .as_ref()
+                .and_then(|layout| layout.chip_bounds.first().copied())
+        })
+        .expect("the chip's bounds");
+    cx.simulate_mouse_move(bounds.center(), None, gpui::Modifiers::none());
+    cx.run_until_parked();
+    let preview = cx.debug_bounds("chip-preview").expect("the preview");
+    assert!(
+        preview.size.height > px(100.) && preview.size.height < px(400.),
+        "{preview:?}"
+    );
+}
+
 #[gpui::test]
 fn clicking_a_chip_says_so(cx: &mut TestAppContext) {
     let (input, cx) = input(true, cx);
@@ -719,13 +754,20 @@ fn word_and_line_navigation_deletion_and_input_handler_paste(cx: &mut TestAppCon
     // Select to beginning of line and replace.
     cx.dispatch_action(End);
     cx.dispatch_action(SelectToBeginningOfLine);
+    cx.executor().advance_clock(UNDO_GROUP_INTERVAL * 2);
     cx.simulate_input("replaced");
     assert_eq!(text(&input, cx), "replaced");
 
-    // Delete to beginning of line and undo.
+    // Delete to beginning of line and undo: the cursor is back, with nothing selected, and
+    // the next undo goes on to the edit before.
     cx.dispatch_action(DeleteToBeginningOfLine);
     assert_eq!(text(&input, cx), "");
     cx.dispatch_action(Undo);
+    assert_eq!(text(&input, cx), "replaced");
+    assert!(!input.read_with(cx, |input, _| input.has_selection()));
+    cx.dispatch_action(Undo);
+    assert_eq!(text(&input, cx), "hello foo");
+    cx.dispatch_action(Redo);
     assert_eq!(text(&input, cx), "replaced");
 
     // Delete to next word end from start.

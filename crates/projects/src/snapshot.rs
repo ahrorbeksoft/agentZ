@@ -5,7 +5,7 @@ use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ConnectedApp, Project, ProjectId, ProjectScope, Thread, ThreadId, ThreadOrder};
+use crate::{ConnectedApp, Project, ProjectId, Thread, ThreadId, ThreadOrder};
 
 /// The whole store as a server sends it to clients.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -13,7 +13,6 @@ use crate::{ConnectedApp, Project, ProjectId, ProjectScope, Thread, ThreadId, Th
 pub struct ProjectsSnapshot {
     pub projects: Vec<Project>,
     pub threads: Vec<Thread>,
-    pub scope: ProjectScope,
     pub thread_order: ThreadOrder,
     pub archived_expanded: bool,
     pub workspaces_expanded: bool,
@@ -88,6 +87,23 @@ fn is_zero(value: &u64) -> bool {
     *value == 0
 }
 
+/// `current` with the threads an update changed or added, only those it lists, in its order.
+pub(crate) fn merge_threads(
+    current: Vec<Thread>,
+    changed: Vec<Thread>,
+    thread_ids: Vec<ThreadId>,
+) -> Vec<Thread> {
+    let mut threads: collections::HashMap<ThreadId, Thread> = current
+        .into_iter()
+        .chain(changed)
+        .map(|thread| (thread.id, thread))
+        .collect();
+    thread_ids
+        .into_iter()
+        .filter_map(|id| threads.remove(&id))
+        .collect()
+}
+
 impl ProjectsSnapshot {
     /// What changed from this snapshot to `newer`.
     pub fn update_to(&self, newer: &ProjectsSnapshot) -> ProjectsUpdate {
@@ -119,28 +135,12 @@ impl ProjectsSnapshot {
             thread_ids,
             revision: _,
         } = update;
-        let mut threads: collections::HashMap<ThreadId, Thread> = std::mem::take(&mut self.threads)
-            .into_iter()
-            .chain(std::mem::take(&mut changed.threads))
-            .map(|thread| (thread.id, thread))
-            .collect();
-        changed.threads = thread_ids
-            .into_iter()
-            .filter_map(|id| threads.remove(&id))
-            .collect();
+        changed.threads = merge_threads(
+            std::mem::take(&mut self.threads),
+            std::mem::take(&mut changed.threads),
+            thread_ids,
+        );
         *self = changed;
-    }
-
-    /// The snapshot as clients get it, each task lean ([`crate::Task::make_lean`]).
-    pub fn for_clients(mut self) -> ProjectsSnapshot {
-        for task in self
-            .threads
-            .iter_mut()
-            .filter_map(|thread| thread.task.as_mut())
-        {
-            task.make_lean();
-        }
-        self
     }
 
     /// Everything but the threads, which a [`ProjectsUpdate`] sends only as they change.
@@ -148,7 +148,6 @@ impl ProjectsSnapshot {
         ProjectsSnapshot {
             projects: self.projects.clone(),
             threads: Vec::new(),
-            scope: self.scope,
             thread_order: self.thread_order,
             archived_expanded: self.archived_expanded,
             workspaces_expanded: self.workspaces_expanded,

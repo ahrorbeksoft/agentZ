@@ -1,5 +1,5 @@
-//! The Usage sheet's tests: a row per login across machines in its agent's group, the strip
-//! of tiles over them and the timeline under them, a row's hover card, the status line, and
+//! The Usage sheet's tests: a row per login across machines in its agent's group, what its
+//! accounts have left in the group's header and the timeline under them, a row's hover card, the status line, and
 //! the machine filter the app's settings keep.
 
 use std::cell::RefCell;
@@ -357,8 +357,6 @@ fn the_agent_card_pools_an_agents_accounts(cx: &mut TestAppContext) {
                 ("5-hour", 92),
             ]
         );
-        let most = pool::most_left(&agents[0], now).expect("an account");
-        assert_eq!(agents[0].accounts[most.account].entry.name.as_ref(), "Side");
     });
 }
 
@@ -378,7 +376,14 @@ fn a_rows_hover_card_says_when_it_was_read(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(cx.debug_bounds("usage-mock-local-1-card").is_some());
     assert!(cx.debug_bounds("usage-mock-local-1-read").is_some());
-    assert!(read_tooltip("devbox1", crate::clock::now()).starts_with("on devbox1 at "));
+    let now = crate::clock::now();
+    assert!(read_tooltip("devbox1", now).starts_with("on devbox1 at "));
+    // Another day's has the day in place of "at", as the app's other times.
+    let days_ago = read_tooltip("devbox1", now - Duration::from_secs(3 * 86_400));
+    assert!(
+        days_ago.starts_with("on devbox1 ") && !days_ago.contains(" at "),
+        "{days_ago}"
+    );
 }
 
 /// A line under the header says what's partial while a machine connects, and none shows once
@@ -583,4 +588,91 @@ fn the_pace_is_not_cut_off_three_across(cx: &mut TestAppContext) {
             "{note:?} clear of {pace:?}"
         );
     }
+}
+
+/// In a narrow window a card keeps room for its words and goes to the next line instead, and
+/// on a phone the windows go under the account's name.
+#[gpui::test]
+fn window_cards_wrap_rather_than_squeeze(cx: &mut TestAppContext) {
+    let sam = with_four_windows(account(
+        2,
+        Some("Side"),
+        "sam@example.com",
+        5.,
+        Duration::from_secs(600),
+    ));
+    let (_, cx) = usage_sheet_with(sam, cx);
+    for width in [px(640.), px(390.)] {
+        cx.simulate_resize(gpui::size(width, px(2000.)));
+        cx.run_until_parked();
+        let row = bounds(cx, "usage-mock-local-2");
+        for index in 0..4 {
+            let window = bounds(cx, format!("usage-mock-local-2-window-{index}").leak());
+            assert!(window.size.width >= px(131.), "{width:?}: {window:?}");
+            assert!(window.right() <= row.right(), "{width:?}: {window:?}");
+        }
+    }
+    let avatar = bounds(cx, "usage-mock-local-2-avatar");
+    assert!(bounds(cx, "usage-mock-local-2-windows").top() >= avatar.bottom());
+}
+
+/// An account on several machines keeps its plan readable: the machines' names give way.
+#[gpui::test]
+fn a_plan_beside_several_machines_is_whole(cx: &mut TestAppContext) {
+    // Kim's login on all three machines, named by its email, so only the plan is beside them.
+    let kim = |id| account(id, None, "kim@example.com", 5., Duration::from_secs(600));
+    let (view, cx) = usage_sheet_with(kim(2), cx);
+    cx.update(|_, cx| {
+        let proton = Machines::global(cx)
+            .read(cx)
+            .client(MachineId::Remote(2), cx)
+            .expect("proton");
+        proton.update(cx, |client, cx| {
+            client.set_accounts_for_test(
+                [(
+                    AgentId::new("mock"),
+                    AgentAccounts {
+                        accounts: vec![kim(3)],
+                        last_id: 3,
+                        ..AgentAccounts::default()
+                    },
+                )]
+                .into(),
+                cx,
+            )
+        });
+    });
+    cx.run_until_parked();
+    let plan = "Pro".to_string();
+    view.read_with(cx, |view, cx| {
+        let agents = view.usage_agents(cx);
+        let account = agents[0]
+            .accounts
+            .iter()
+            .find(|account| account.key == "mock-local-2")
+            .expect("Kim's row");
+        assert_eq!(super::rows::account_detail(account), plan);
+        assert_eq!(account.machines().count(), 3);
+    });
+    let drawn = bounds(cx, "usage-mock-local-2-detail");
+    let row = bounds(cx, "usage-mock-local-2-windows");
+    assert!(drawn.right() <= row.left());
+    let width = cx.update(|window, cx| {
+        let font_size = ui::TextSize::Small.rems(cx).to_pixels(window.rem_size());
+        window
+            .text_system()
+            .shape_line(
+                plan.clone().into(),
+                font_size,
+                &[gpui::TextRun {
+                    len: plan.len(),
+                    font: window.text_style().font(),
+                    color: gpui::black(),
+                    ..gpui::TextRun::default()
+                }],
+                None,
+            )
+            .width
+    });
+    assert!(drawn.size.width >= width - px(0.5), "{plan:?}: {drawn:?}");
 }

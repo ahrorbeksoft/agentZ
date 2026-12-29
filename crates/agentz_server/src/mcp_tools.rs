@@ -80,10 +80,9 @@ pub fn capabilities() -> Value {
 /// A tool's result as `tools/call` answers it: the value as text, and as structured content too
 /// when it's an object.
 pub fn call_result(result: ToolResult) -> Value {
-    let text =
-        serde_json::to_string_pretty(&result.value).unwrap_or_else(|_| result.value.to_string());
+    // Compact: white space would only cost the agent tokens.
     let mut tool_result = json!({
-        "content": [{"type": "text", "text": text}],
+        "content": [{"type": "text", "text": result.value.to_string()}],
         "isError": result.is_error,
     });
     if result.value.is_object() {

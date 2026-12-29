@@ -1,4 +1,5 @@
-use gpui::WindowAppearance;
+use gpui::{ForegroundExecutor, WindowAppearance};
+use gpui_apple::process_info::ProcessInfoObserver;
 use objc2::{msg_send, rc::Retained};
 use objc2_app_kit::{
     NSAppearance, NSAppearanceNameAccessibilityHighContrastAqua,
@@ -6,8 +7,31 @@ use objc2_app_kit::{
     NSAppearanceNameAccessibilityHighContrastVibrantDark,
     NSAppearanceNameAccessibilityHighContrastVibrantLight, NSAppearanceNameAqua,
     NSAppearanceNameDarkAqua, NSAppearanceNameVibrantDark, NSAppearanceNameVibrantLight,
+    NSWorkspace, NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
 };
 use objc2_foundation::{NSArray, NSString};
+
+/// System Settings › Accessibility › Display (or Motion) › Reduce motion.
+pub(crate) fn reduce_motion() -> bool {
+    NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
+}
+
+/// Calls `callback` when one of the accessibility display options changed, Reduce motion
+/// among them; the notification doesn't say which.
+pub(crate) fn observe_reduce_motion(
+    executor: &ForegroundExecutor,
+    callback: Box<dyn FnMut()>,
+) -> ProcessInfoObserver {
+    ProcessInfoObserver::observing(
+        // Workspace notifications go to the workspace's own center, not the default one.
+        NSWorkspace::sharedWorkspace().notificationCenter(),
+        // SAFETY: AppKit's notification names are valid for the life of the process.
+        unsafe { NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification },
+        None,
+        executor,
+        callback,
+    )
+}
 
 pub(crate) fn window_appearance_from_native(appearance: Option<&NSAppearance>) -> WindowAppearance {
     let Some(appearance) = appearance else {

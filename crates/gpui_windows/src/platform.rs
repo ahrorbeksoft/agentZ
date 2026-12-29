@@ -118,6 +118,7 @@ struct PlatformCallbacks {
     system_sleep: Cell<Option<Box<dyn FnMut()>>>,
     system_wake: Cell<Option<Box<dyn FnMut()>>>,
     low_power_mode_change: Cell<Option<Box<dyn FnMut()>>>,
+    reduce_motion_change: Cell<Option<Box<dyn FnMut()>>>,
     displays_changed: Cell<Option<Box<dyn FnMut()>>>,
 }
 
@@ -776,6 +777,18 @@ impl Platform for WindowsPlatform {
         system_appearance().log_err().unwrap_or_default()
     }
 
+    fn reduce_motion(&self) -> bool {
+        system_reduce_motion().log_err().unwrap_or_default()
+    }
+
+    fn on_reduce_motion_change(&self, callback: Box<dyn FnMut()>) {
+        self.inner
+            .state
+            .callbacks
+            .reduce_motion_change
+            .set(Some(callback));
+    }
+
     fn open_url(&self, url: &str) {
         if url.is_empty() {
             return;
@@ -1264,6 +1277,7 @@ impl WindowsPlatformInner {
             | WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD
             | WM_GPUI_DOCK_MENU_ACTION
             | WM_GPUI_KEYBOARD_LAYOUT_CHANGED
+            | WM_GPUI_REDUCE_MOTION_CHANGED
             | WM_GPUI_DISPLAYS_CHANGED => self.handle_gpui_events(msg, wparam, lparam),
             #[cfg(feature = "d3d11")]
             WM_GPUI_FORCE_UPDATE_WINDOW | WM_GPUI_GPU_DEVICE_LOST => {
@@ -1300,6 +1314,13 @@ impl WindowsPlatformInner {
             WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD => self.run_foreground_task(),
             WM_GPUI_DOCK_MENU_ACTION => self.handle_dock_action_event(lparam.0 as _),
             WM_GPUI_KEYBOARD_LAYOUT_CHANGED => self.handle_keyboard_layout_change(),
+            WM_GPUI_REDUCE_MOTION_CHANGED => {
+                self.with_callback(
+                    |callbacks| &callbacks.reduce_motion_change,
+                    |callback| callback(),
+                );
+                Some(0)
+            }
             WM_GPUI_DISPLAYS_CHANGED => self.handle_displays_changed(),
             #[cfg(feature = "d3d11")]
             WM_GPUI_GPU_DEVICE_LOST => self.handle_device_lost(lparam),
@@ -1779,12 +1800,21 @@ fn file_save_dialog(
     }
 
     if let Some(suggested_name) = suggested_name {
+        // SAFETY: SetFileName and SetDefaultExtension copy the supplied null-terminated strings.
         unsafe {
             dialog
-                .SetFileName(&HSTRING::from(suggested_name))
+                .SetFileName(&HSTRING::from(&suggested_name))
                 .context("failed to set file name")
-                .log_err()
-        };
+                .log_err();
+            // Only set a default extension when Windows hides extensions; when they are
+            // shown, typing "Makefile" over "a.rs" must stay "Makefile".
+            if let Some(extension) = hidden_extension(&suggested_name) {
+                dialog
+                    .SetDefaultExtension(&HSTRING::from(extension))
+                    .context("failed to set default extension")
+                    .log_err();
+            }
+        }
     }
 
     unsafe {
@@ -1801,6 +1831,19 @@ fn file_save_dialog(
     }
     let shell_item = unsafe { dialog.GetResult()? };
     shell_item_path(&shell_item).map(Some)
+}
+
+fn hidden_extension(suggested_name: &str) -> Option<&str> {
+    let extension = Path::new(suggested_name).extension()?.to_str()?;
+    if extension.is_empty() || extension.contains('\0') {
+        return None;
+    }
+    let mut state = SHELLFLAGSTATE::default();
+    // SAFETY: `state` is a valid out-parameter for `SHGetSettings`.
+    unsafe { SHGetSettings(&mut state, SSF_SHOWEXTENSIONS.0) };
+    // The mask is also the bit of `fShowExtensions` in the state.
+    let shows_extensions = (state._bitfield & SSF_SHOWEXTENSIONS.0 as i32) != 0;
+    (!shows_extensions).then_some(extension)
 }
 
 fn shell_item_path(item: &IShellItem) -> Result<PathBuf> {
@@ -2020,7 +2063,29 @@ mod tests {
     };
     use windows::core::{PCWSTR, PWSTR};
 
-    use super::{encode_arguments, username_and_password};
+    use windows::Win32::UI::Shell::{SHELLFLAGSTATE, SHGetSettings, SSF_SHOWEXTENSIONS};
+
+    use super::{encode_arguments, hidden_extension, username_and_password};
+
+    #[test]
+    fn hidden_extension_follows_shell_setting_and_ignores_missing_extensions() {
+        let mut state = SHELLFLAGSTATE::default();
+        // SAFETY: `state` is a valid out-parameter for `SHGetSettings`.
+        unsafe { SHGetSettings(&mut state, SSF_SHOWEXTENSIONS.0) };
+        let shows_extensions = (state._bitfield & SSF_SHOWEXTENSIONS.0 as i32) != 0;
+
+        assert_eq!(
+            hidden_extension("note.txt"),
+            (!shows_extensions).then_some("txt")
+        );
+        assert_eq!(
+            hidden_extension("foo.bar.rs"),
+            (!shows_extensions).then_some("rs")
+        );
+        for name in ["", "Makefile", ".gitignore", "note.", "dir.d\\Makefile"] {
+            assert_eq!(hidden_extension(name), None, "for {name:?}");
+        }
+    }
 
     #[cfg(feature = "d3d11")]
     #[test]

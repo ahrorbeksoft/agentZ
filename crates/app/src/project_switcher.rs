@@ -16,7 +16,8 @@ use ui::{
     ListSubHeader, Tooltip, WithScrollbar as _, prelude::*,
 };
 
-use crate::OpenFolder;
+use crate::AddProject;
+use crate::dialog_layout::{list_row_icon, picker_search_row};
 use crate::project_info::render_project_icon;
 use crate::sidebar::render_chat_icon;
 use crate::status_marks::render_status_icon;
@@ -88,6 +89,8 @@ impl ProjectSwitcher {
         let search = cx.new(|cx| TextInput::new("Search projects…", cx));
         let subscriptions = vec![
             cx.subscribe(&search, |this, _, _: &TextInputEvent, cx| {
+                this.selected_index = 0;
+                this.scroll_handle.scroll_to_item(0);
                 this.update_entries(cx)
             }),
             cx.observe(&machines, |this, _, cx| this.update_entries(cx)),
@@ -268,20 +271,16 @@ impl ProjectSwitcher {
                     1 => "1 project".to_string(),
                     count => format!("{count} projects"),
                 };
-                item.start_slot(
-                    Icon::new(IconName::ListTree)
-                        .size(IconSize::Small)
-                        .color(Color::Muted),
-                )
-                .child(
-                    h_flex()
-                        .min_w_0()
-                        .gap_1()
-                        .child(HighlightedLabel::new(ALL_PROJECTS_LABEL, positions))
-                        .child(Label::new(detail).color(Color::Muted))
-                        .children(check),
-                )
-                .into_any_element()
+                item.start_slot(list_row_icon(IconName::ListTree))
+                    .child(
+                        h_flex()
+                            .min_w_0()
+                            .gap_1()
+                            .child(HighlightedLabel::new(ALL_PROJECTS_LABEL, positions))
+                            .child(Label::new(detail).color(Color::Muted)),
+                    )
+                    .end_slot::<Icon>(check)
+                    .into_any_element()
             }
             Entry::Chats => {
                 let detail = match machines.chat_count(cx) {
@@ -296,9 +295,9 @@ impl ProjectSwitcher {
                             .gap_1()
                             .child(HighlightedLabel::new(CHATS_LABEL, positions))
                             .child(Label::new(detail).color(Color::Muted))
-                            .children(status)
-                            .children(check),
+                            .children(status),
                     )
+                    .end_slot::<Icon>(check)
                     .into_any_element()
             }
             Entry::Project(key) => {
@@ -342,29 +341,37 @@ impl ProjectSwitcher {
                             .id(("project-switcher-row", index))
                             .min_w_0()
                             .gap_1()
-                            .child(HighlightedLabel::new(name, positions))
+                            .child(
+                                div()
+                                    .debug_selector(move || {
+                                        format!("project-switcher-name-{index}")
+                                    })
+                                    .min_w_0()
+                                    .child(HighlightedLabel::new(name, positions).truncate()),
+                            )
                             .children(machine_icons)
                             .when(is_offline, |row| row.opacity(0.5))
                             .children(status)
-                            .children(check)
                             .tooltip(move |_, cx| {
                                 Tooltip::with_meta(tooltip_title.clone(), None, path.clone(), cx)
                             }),
                     )
                     .end_slot(
-                        IconButton::new(("project-settings", index), IconName::Settings)
-                            .icon_size(IconSize::Small)
-                            .tooltip(Tooltip::text("Project Settings"))
-                            .on_click(cx.listener(move |_, _, window, cx| {
-                                cx.stop_propagation();
-                                cx.emit(DismissEvent);
-                                // After the popover has closed and given focus back, so
-                                // settings can take it.
-                                let open_project_settings = open_project_settings.clone();
-                                window.defer(cx, move |window, cx| {
-                                    open_project_settings(id, window, cx)
-                                });
-                            })),
+                        h_flex().flex_none().gap_1().children(check).child(
+                            IconButton::new(("project-settings", index), IconName::Settings)
+                                .icon_size(IconSize::Small)
+                                .tooltip(Tooltip::text("Project Settings"))
+                                .on_click(cx.listener(move |_, _, window, cx| {
+                                    cx.stop_propagation();
+                                    cx.emit(DismissEvent);
+                                    // After the popover has closed and given focus back, so
+                                    // settings can take it.
+                                    let open_project_settings = open_project_settings.clone();
+                                    window.defer(cx, move |window, cx| {
+                                        open_project_settings(id, window, cx)
+                                    });
+                                })),
+                        ),
                     )
                     .into_any_element()
             }
@@ -403,20 +410,7 @@ impl Render for ProjectSwitcher {
             .on_action(cx.listener(Self::select_previous))
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(Self::cancel))
-            .child(
-                h_flex()
-                    .px_3()
-                    .py_2()
-                    .gap_2()
-                    .border_b_1()
-                    .border_color(divider)
-                    .child(
-                        Icon::new(IconName::MagnifyingGlass)
-                            .size(IconSize::Small)
-                            .color(Color::Muted),
-                    )
-                    .child(self.search.clone()),
-            )
+            .child(picker_search_row(&self.search, cx))
             .child(
                 // The scrollbar sits on this non-scrolling wrapper so it stays put, as in Zed.
                 div()
@@ -435,7 +429,7 @@ impl Render for ProjectSwitcher {
                                         Label::new(if has_projects {
                                             "No matching projects"
                                         } else {
-                                            "Open a folder to add your first project"
+                                            "Add your first project"
                                         })
                                         .color(Color::Muted),
                                     ),
@@ -458,17 +452,13 @@ impl Render for ProjectSwitcher {
                                 .child(
                                     h_flex()
                                         .gap_2()
-                                        .child(
-                                            Icon::new(IconName::FolderOpen)
-                                                .size(IconSize::Small)
-                                                .color(Color::Muted),
-                                        )
+                                        .child(list_row_icon(IconName::FolderOpen))
                                         .child(Label::new("Add Project…")),
                                 )
-                                .child(KeyBindingHint::for_action(&OpenFolder, cx)),
+                                .child(KeyBindingHint::for_action(&AddProject, cx)),
                         )
                         .on_click(cx.listener(|_, _, window, cx| {
-                            window.dispatch_action(Box::new(OpenFolder), cx);
+                            window.dispatch_action(Box::new(AddProject), cx);
                             cx.emit(DismissEvent);
                         })),
                 ),
@@ -567,6 +557,19 @@ mod view_tests {
                 [Entry::AllProjects, Entry::Chats, Entry::Project(_)]
             ))
         });
+        // Typing goes back to the first match, whatever was picked before.
+        cx.dispatch_action(menu::SelectNext);
+        cx.dispatch_action(menu::SelectNext);
+        switcher.update(cx, |switcher, cx| {
+            switcher
+                .search
+                .update(cx, |search, cx| search.set_text("t", cx))
+        });
+        cx.run_until_parked();
+        switcher.read_with(cx, |switcher, _| {
+            assert_eq!(switcher.entries.len(), 3);
+            assert_eq!(switcher.selected_index, 0);
+        });
         cx.dispatch_action(menu::SelectNext);
         cx.dispatch_action(menu::Confirm);
         let scope = |cx: &mut gpui::VisualTestContext| {
@@ -610,7 +613,6 @@ mod view_tests {
                     remote_name: "origin".into(),
                     remote_url: "https://github.com/ahrorbeksoft/agentZ.git".into(),
                     display_name: None,
-                    owner: Some("ahrorbeksoft".into()),
                     name: Some("agentZ".into()),
                 });
                 let projects = client.read(cx).projects().clone();

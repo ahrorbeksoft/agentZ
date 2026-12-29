@@ -186,7 +186,7 @@ impl ServerHandle {
 
 /// An answer as an app reads it.
 fn shown(value: &Value) -> String {
-    serde_json::to_string_pretty(value).unwrap_or_else(|_| value.to_string())
+    value.to_string()
 }
 
 fn arguments_of(arguments: &Value) -> Map<String, Value> {

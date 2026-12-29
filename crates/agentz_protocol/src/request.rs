@@ -6,8 +6,7 @@ use std::path::PathBuf;
 
 use agent_client_protocol::v1::schema as acp;
 use projects::{
-    PlannedWorkspace, ProjectIcon, ProjectId, ProjectScope, ThreadOrder, ThreadSection,
-    UnsentMention,
+    PlannedWorkspace, ProjectIcon, ProjectId, ThreadOrder, ThreadSection, UnsentMention,
 };
 use serde::{Deserialize, Serialize};
 
@@ -117,7 +116,6 @@ pub enum Request {
         icon: Option<ProjectIcon>,
     },
     RemoveProject(ProjectId),
-    SetScope(ProjectScope),
     SetThreadOrder(ThreadOrder),
     ToggleArchivedExpanded,
     ToggleWorkspacesExpanded,
@@ -295,8 +293,8 @@ pub enum Request {
         thread_id: ThreadId,
         path: PathBuf,
     },
-    /// Puts the thread's files back as they were before the scope's changes: before its latest
-    /// turn, or before its first. The reverted checkpoints leave the active refs but stay with
+    /// Puts the files the scope's changes touch back as they were before them: before the thread's
+    /// latest turn, or before its first. The reverted checkpoints leave the active refs but stay with
     /// the pre-revert checkpoint for [`Request::UndoRevert`] until the thread's next turn.
     /// Answers with the new [`Response::ThreadDiff`].
     RestoreCheckpoint {
@@ -304,10 +302,13 @@ pub enum Request {
         scope: DiffScope,
     },
     /// Takes back the last revert, whose pre-revert checkpoint the server keeps until the
-    /// thread's next turn. Answers with the scope's new [`Response::ThreadDiff`].
+    /// thread's next turn. Answers with the scope's new [`Response::ThreadDiff`]; or, without
+    /// `discard_changes`, where files changed since the revert, which no checkpoint has, with
+    /// those ([`Response::ChangedFiles`]) and nothing done.
     UndoRevert {
         thread_id: ThreadId,
         scope: DiffScope,
+        discard_changes: bool,
     },
     /// The local branches in the thread's checkout, for t3code's branch selector:
     /// [`Response::Branches`].
@@ -527,7 +528,6 @@ pub enum Request {
     /// ([`crate::setup::AppCall::Remote`]). Only the app may send it; it validates the
     /// schema and never relays on.
     RunApprovedTool {
-        from: crate::setup::ToolOrigin,
         name: String,
         arguments: serde_json::Value,
     },
@@ -572,9 +572,10 @@ pub enum Request {
     /// can't cut an agent's conversation, so the thread's agent goes on in a new session, on the
     /// same agent and account, whose first message, `prompt`, brings the conversation before
     /// it ([`thread::edit_handoff`]), as a fork's does. With `put_files_back`, the thread's
-    /// files go back first to the checkpoint taken as that message's turn started
-    /// ([`Request::ChangesSinceMessage`]). Not while the thread works, nor in a subthread or
-    /// subchat. [`Response::Ok`] once it's sent.
+    /// files go back to the checkpoint taken as that message's turn started
+    /// ([`Request::ChangesSinceMessage`]) before `prompt` is sent, which a turn running in its
+    /// folder refuses. Not while the thread works, nor in a subthread or subchat.
+    /// [`Response::Ok`] once it's sent.
     EditMessage {
         thread_id: ThreadId,
         entry: usize,
@@ -582,8 +583,8 @@ pub enum Request {
         #[serde(default)]
         put_files_back: bool,
     },
-    /// The files that changed since the checkpoint taken as the turn of the user's message at
-    /// `entry` started, which [`Request::EditMessage`] with `put_files_back` puts back:
+    /// The files the thread's turns changed since the checkpoint taken as the turn of the user's
+    /// message at `entry` started, which [`Request::EditMessage`] with `put_files_back` puts back:
     /// [`Response::ChangedFiles`], none when there's no such checkpoint or the thread's files
     /// can't be restored.
     ChangesSinceMessage {
@@ -836,7 +837,8 @@ pub enum Request {
     },
     /// The skills a project keeps in its checkout, each with the agents that load it
     /// (design/skills-sharing topic 3 B): [`Response::ProjectSkills`]. Asked on the project's
-    /// page and after the Skills switch changes, so the discovery is fresh.
+    /// page and after the Skills switch changes, so the discovery is fresh, and answered once
+    /// the links that asks for are made.
     ProjectSkills(ProjectId),
     /// Project settings' "Give every agent this project's skills": `on` links the project's
     /// skills into the folders the other installed agents read, in every checkout, and off
@@ -1007,6 +1009,11 @@ pub enum Request {
     RelayToolResult {
         relay_id: u64,
         result: ToolResult,
+    },
+    /// Stops a command another machine's call runs here, by the key the call gave it, since
+    /// that call is gone ([`Event::StopRelayedCommand`]).
+    StopRelayedCommand {
+        command: String,
     },
 
     /// One of the machine's artifacts, for the pages the app's own machine serves:

@@ -260,7 +260,13 @@ impl SettingsPage {
             client.clone(),
             Rc::new(move |request, cx| {
                 page.update(cx, |page, cx| {
-                    page.send_skill_request(&client, request, "Couldn't change the skill", cx)
+                    page.send_skill_request(
+                        &client,
+                        request,
+                        "Couldn't change the skill",
+                        |_| {},
+                        cx,
+                    )
                 })
                 .log_err();
             }),
@@ -354,15 +360,23 @@ impl SettingsPage {
                             .filter(|_| !is_given && skill.source.is_some()),
                         |actions, update| {
                             let name = skill.name.clone();
+                            let is_updating = self
+                                .updating_skills
+                                .contains(&(self.agents_machine, name.clone()));
                             let page = cx.weak_entity();
                             actions.child(
                                 div()
                                     .debug_selector(move || format!("skill-update-{index}"))
                                     .child(
-                                        Button::new(("skill-update", index), "Update")
-                                            .style(ButtonStyle::Outlined)
-                                            .label_size(LabelSize::Small)
-                                            .on_click(move |_, _, cx| {
+                                        Button::new(
+                                            ("skill-update", index),
+                                            if is_updating { "Updating…" } else { "Update" },
+                                        )
+                                        .style(ButtonStyle::Outlined)
+                                        .label_size(LabelSize::Small)
+                                        .disabled(is_updating)
+                                        .on_click(
+                                            move |_, _, cx| {
                                                 page.update(cx, |page, cx| {
                                                     page.update_repo_skill(
                                                         name.clone(),
@@ -371,7 +385,8 @@ impl SettingsPage {
                                                     )
                                                 })
                                                 .log_err();
-                                            }),
+                                            },
+                                        ),
                                     ),
                             )
                         },

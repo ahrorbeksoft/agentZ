@@ -6,7 +6,7 @@
 //! Under them: Check Now, Reconnect, and the last route changes (10 A, E and D).
 
 use agentz_client::routes::{Route, RouteKind};
-use gpui::{AnyElement, App, ClickEvent, Context, Entity, Render, Window};
+use gpui::{AnyElement, ClickEvent, Context, Entity, Render, Window};
 use ui::{Switch, Tooltip, prelude::*};
 
 use super::{render_route, round_trip_text};
@@ -15,7 +15,7 @@ use crate::controls::fold_arrow;
 use crate::machines::MachineId;
 use crate::quick_loading::ask_again_icon;
 use crate::server_client::{RouteSource, RouteStatus, ServerClient, route_icon};
-use crate::settings_page::SettingsPage;
+use crate::settings_page::{SettingsPage, account_tag};
 use crate::times::{format_moment, format_seconds_ago};
 
 /// A route's kind while it's dragged to a new place in an order; `machine` is `None` for the
@@ -133,24 +133,14 @@ impl SettingsPage {
                 .px_2()
                 .pb_1()
                 .gap_1()
-                .child(
-                    div()
-                        .px_1p5()
-                        .rounded_sm()
-                        .bg(cx.theme().colors().element_selected)
-                        .child(
-                            Label::new("Own order")
-                                .size(LabelSize::XSmall)
-                                .color(Color::Accent),
-                        ),
-                )
+                .child(account_tag("Own order", Color::Accent, cx))
                 .child(div().flex_1())
                 .child(
                     Button::new(("machine-routes-reset", id as usize), "Reset")
                         .style(ButtonStyle::Subtle)
                         .label_size(LabelSize::XSmall)
                         .color(Color::Muted)
-                        .tooltip(Tooltip::text("Follow the order every machine follows"))
+                        .tooltip(Tooltip::text("Follow Every Machine's Order"))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.update_machine(
                                 id,
@@ -181,7 +171,7 @@ impl SettingsPage {
                     .style(ButtonStyle::Subtle)
                     .label_size(LabelSize::Small)
                     .start_icon(ask_again_icon(IconSize::XSmall, is_checking))
-                    .tooltip(Tooltip::text("Try every route now"))
+                    .tooltip(Tooltip::text("Try Every Route Now"))
                     .on_click({
                         let client = client.clone();
                         move |_, _, cx| client.update(cx, |client, cx| client.check_routes(cx))
@@ -278,14 +268,6 @@ impl SettingsPage {
             RouteSource::Learned => Some("learned"),
             RouteSource::Paired => Some("paired"),
             RouteSource::Typed | RouteSource::Local => None,
-        };
-        let tag = |text: &'static str, color: Color, cx: &App| {
-            div()
-                .flex_none()
-                .px_1p5()
-                .rounded_sm()
-                .bg(cx.theme().colors().element_selected)
-                .child(Label::new(text).size(LabelSize::XSmall).color(color))
         };
         // Offline, pairing takes the machine's code over the server's own certificate, which
         // a WebSocket route (a Cloud Relay, a `tailscale serve` name) doesn't reach.
@@ -431,12 +413,14 @@ impl SettingsPage {
                                 )
                             }))
                             .when(in_use, |line| {
-                                line.child(tag("In use", Color::Success, cx).debug_selector(
-                                    move || format!("machine-{id}-route-{index}-in-use"),
-                                ))
+                                line.child(
+                                    account_tag("In use", Color::Success, cx).debug_selector(
+                                        move || format!("machine-{id}-route-{index}-in-use"),
+                                    ),
+                                )
                             })
                             .when(status.is_pinned, |line| {
-                                line.child(tag("Only", Color::Accent, cx))
+                                line.child(account_tag("Only", Color::Accent, cx))
                             }),
                     )
                     .children(detail.map(|detail| {

@@ -21,6 +21,8 @@ use crate::controls::{
 };
 use crate::responsive::SafeAreaInsets;
 
+/// The tallest a picker is, its list's own limit aside.
+const PICKER_HEIGHT: Rems = rems(34.);
 /// The gap a dialog keeps from the window's edges when the window is narrower than it.
 pub(crate) const DIALOG_MARGIN: Pixels = px(12.);
 /// The dimmed app left showing above a sheet.
@@ -52,6 +54,19 @@ pub(crate) fn dialog_width(preferred: impl Into<AbsoluteLength>, window: &Window
         preferred.to_pixels(window.rem_size()),
         window.viewport_size().width,
     )
+}
+
+/// How far below the window's top the shell shows a picker, near it as Zed's.
+pub(crate) const PICKER_TOP: Pixels = px(96.);
+
+/// A picker's height: at most `preferred`, and never past the bottom of a short window, less
+/// `DIALOG_MARGIN`. Its list then gets what the rest of the picker leaves it, so it scrolls to
+/// its last row: the list's non-scrolling wrapper is a `v_flex` that may shrink (`min_h_0`),
+/// and so may the list.
+pub(crate) fn picker_max_height(preferred: impl Into<AbsoluteLength>, window: &Window) -> Pixels {
+    let preferred: AbsoluteLength = preferred.into();
+    let room = window.viewport_size().height - PICKER_TOP - DIALOG_MARGIN;
+    preferred.to_pixels(window.rem_size()).min(room).max(px(0.))
 }
 
 /// How a dialog shows under the phone breakpoint.
@@ -95,7 +110,9 @@ pub(crate) fn dialog_surface(
             .w(dialog_width(preferred, window))
             .overflow_hidden();
         match frame {
-            DialogFrame::Picker => surface.elevation_3(cx),
+            DialogFrame::Picker => surface
+                .max_h(picker_max_height(PICKER_HEIGHT, window))
+                .elevation_3(cx),
             DialogFrame::Card => card_frame_style(surface, cx),
         }
     }
@@ -187,6 +204,33 @@ pub(crate) fn sheet_search_field(
                 .into_any_element()
         }))
         .child(div().flex_1().min_w_0().child(input))
+}
+
+/// A picker's search, over its list: a magnifying glass and the field, over a line.
+pub(crate) fn picker_search_row(input: &Entity<TextInput>, cx: &App) -> gpui::Div {
+    h_flex()
+        .flex_none()
+        .px_3()
+        .py_2()
+        .gap_2()
+        .border_b_1()
+        .border_color(cx.theme().colors().border)
+        .child(
+            Icon::new(IconName::MagnifyingGlass)
+                .size(IconSize::Small)
+                .color(Color::Muted),
+        )
+        .child(input.clone())
+}
+
+/// A small icon in a list's row, centered in the room a project's icon takes there, so the
+/// rows' names start at one place.
+pub(crate) fn list_row_icon(icon: IconName) -> gpui::Div {
+    h_flex()
+        .size_4()
+        .flex_none()
+        .justify_center()
+        .child(Icon::new(icon).size(IconSize::Small).color(Color::Muted))
 }
 
 /// What the shell's modal container draws around `modal` under the phone breakpoint.

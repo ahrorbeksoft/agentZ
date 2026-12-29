@@ -4,11 +4,17 @@ use std::path::Path;
 
 use anyhow::{Context as _, Result, anyhow};
 
+use super::losses::paused_operation_in;
+use super::qualify_branch;
 use crate::git::git;
 
 /// cow's `sync`: rebases (or merges) the pasture onto a branch fetched from the project. A
 /// failed rebase is undone, and the conflicting files named.
 pub(crate) async fn sync(repo: &Path, pasture: &Path, branch: &str, merge: bool) -> Result<String> {
+    // Its status can be clean, and aborting the sync's own rebase would end this one too.
+    if let Some(operation) = paused_operation_in(pasture).await? {
+        anyhow::bail!("the pasture has a {operation} paused; finish or abort it before syncing");
+    }
     // Untracked files, like the `.env` every pasture has, don't get in a rebase's way.
     let status = git(
         pasture,
@@ -21,7 +27,10 @@ pub(crate) async fn sync(repo: &Path, pasture: &Path, branch: &str, merge: bool)
         "the pasture has uncommitted changes; commit or stash them before syncing"
     );
     let repo_arg = repo.to_string_lossy();
-    git(pasture, &["fetch", "--no-tags", &repo_arg, branch], &[])
+    // `--`, as the name can be an agent's and git reads options anywhere.
+    let reference = qualify_branch(repo, branch).await;
+    let fetch = ["fetch", "--no-tags", "--", &repo_arg, &reference];
+    git(pasture, &fetch, &[])
         .await
         .with_context(|| format!("fetching `{branch}` from the project"))?;
     if merge {
@@ -62,7 +71,7 @@ pub(crate) async fn bring_back(repo: &Path, pasture: &Path, branch: &str) -> Res
     .await
     .with_context(|| format!("bringing the pasture's work to the project's `{branch}`"))?;
     Ok(format!(
-        "The project's branch `{branch}` now has the pasture's commits."
+        "The project's branch {branch} now has the pasture's commits."
     ))
 }
 

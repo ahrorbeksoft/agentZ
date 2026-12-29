@@ -5,6 +5,7 @@
 
 use collections::HashMap;
 
+use crate::snapshot::merge_threads;
 use crate::{ProjectStore, ProjectsSnapshot, ProjectsUpdate, Thread, ThreadId};
 
 #[derive(Default)]
@@ -58,7 +59,7 @@ impl ProjectStore {
             .filter_map(|id| self.thread(*id))
     }
 
-    /// Whether any thread has subthreads or subchats.
+    /// Whether the thread has subthreads or subchats.
     pub(crate) fn has_children(&self, parent: ThreadId) -> bool {
         self.index().children.contains_key(&parent)
     }
@@ -71,17 +72,12 @@ impl ProjectStore {
             thread_ids,
             revision: _,
         } = update;
-        let mut threads: HashMap<ThreadId, Thread> = std::mem::take(&mut self.threads)
-            .into_iter()
-            .chain(std::mem::take(&mut changed.threads))
-            .map(|thread| (thread.id, thread))
-            .collect();
-        self.threads = thread_ids
-            .into_iter()
-            .filter_map(|id| threads.remove(&id))
-            .collect();
+        self.threads = merge_threads(
+            std::mem::take(&mut self.threads),
+            std::mem::take(&mut changed.threads),
+            thread_ids,
+        );
         self.projects = std::mem::take(&mut changed.projects);
-        self.scope = changed.scope;
         self.thread_order = changed.thread_order;
         self.archived_expanded = changed.archived_expanded;
         self.workspaces_expanded = changed.workspaces_expanded;

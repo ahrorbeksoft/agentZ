@@ -3,23 +3,32 @@
 //! is a JSON-RPC message POSTed to the session's route on the loopback relay
 //! (`AGENTZ_MCP_PORT`, `AGENTZ_MCP_TOKEN` — put there by `mcp_servers::for_session`);
 //! the relay's answer — a JSON body or an SSE stream's `data:` payloads — comes back out
-//! as lines. The `Mcp-Session-Id` the upstream sets and the negotiated protocol version
-//! are carried on every request after the one that set them. A 2026-07-28 request names
-//! its own version in `_meta` instead, and is cancelled by closing its HTTP request; every
-//! request names its method (`Mcp-Method`) and, for a tool, prompt or resource, its target
-//! (`Mcp-Name`), as that revision's transport requires. Failures come out as JSON-RPC
-//! errors, so the agent's client never hangs waiting.
+//! as lines. Each message has a task of its own, so a call that waits holds up neither the
+//! others nor what the agent answers a server that asks it something mid-call; only
+//! `initialize` and `notifications/initialized` are finished before what follows them is sent.
+//! The `Mcp-Session-Id` the upstream sets and the negotiated protocol version are carried on
+//! every request after the one that set them, and a session that expired is opened again. A
+//! 2026-07-28 request names its own version in `_meta` instead, and is cancelled by closing
+//! its HTTP request; every request names its method (`Mcp-Method`) and, for a tool, prompt or
+//! resource, its target (`Mcp-Name`), as that revision's transport requires. Failures come out
+//! as JSON-RPC errors, so the agent's client never hangs waiting.
 
-use std::collections::VecDeque;
+use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Context as _, Result};
 use base64::Engine as _;
 use futures::channel::mpsc;
-use futures::{AsyncBufReadExt as _, AsyncReadExt as _, StreamExt as _};
-use http_client::{AsyncBody, HttpClient, HttpRequestExt as _, RedirectPolicy, Request};
+use futures::future::{BoxFuture, Shared};
+use futures::{AsyncBufReadExt as _, AsyncReadExt as _, FutureExt as _, StreamExt as _};
+use http_client::{AsyncBody, HttpClient, HttpRequestExt as _, RedirectPolicy, Request, Response};
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
+use tokio::task::AbortHandle;
+
+use super::error_response;
 
 /// Where a 2026-07-28 request names its protocol version, in place of `initialize`.
 const PROTOCOL_VERSION_META: &str = "io.modelcontextprotocol/protocolVersion";
@@ -29,7 +38,34 @@ const PROTOCOL_VERSION_META: &str = "io.modelcontextprotocol/protocolVersion";
 struct Session {
     id: Option<String>,
     protocol: Option<String>,
+    /// The agent's `initialize`, sent again to open a new session once this one expired.
+    initialize: Option<Value>,
 }
+
+/// The relay's route to the server, and what every message sent there shares.
+struct Upstream {
+    http_client: Arc<dyn HttpClient>,
+    url: String,
+    token: String,
+    name: String,
+    session: Mutex<Session>,
+    /// Held while an expired session is opened again, so calls that find it expired at once
+    /// open one between them.
+    reopening: tokio::sync::Mutex<()>,
+    outgoing: mpsc::UnboundedSender<Value>,
+}
+
+/// A request of the agent's on its way.
+struct Call {
+    task: AbortHandle,
+    /// The agent stopped waiting for it: it gets no error of ours.
+    cancelled: Arc<AtomicBool>,
+    /// A 2026-07-28 request, cancelled by closing its HTTP request.
+    cancelled_by_closing: bool,
+}
+
+/// Why a request got no answer: the error's code, and what the server did.
+type Unanswered = (i64, String);
 
 /// Runs the upstream bridge: stdin lines to the relay, answers back as lines.
 pub(crate) async fn run(name: &str) -> Result<()> {
@@ -54,7 +90,7 @@ pub(crate) async fn run(name: &str) -> Result<()> {
 
     // One writer, so a request cancelled mid-answer never leaves half a line on stdout.
     let (outgoing, mut outgoing_messages) = mpsc::unbounded::<Value>();
-    let writer = tokio::spawn(async move {
+    let mut writer = tokio::spawn(async move {
         let mut stdout = tokio::io::stdout();
         while let Some(message) = outgoing_messages.next().await {
             stdout.write_all(format!("{message}\n").as_bytes()).await?;
@@ -63,19 +99,28 @@ pub(crate) async fn run(name: &str) -> Result<()> {
         anyhow::Ok(())
     });
 
-    let mut session = Session::default();
+    let upstream = Arc::new(Upstream {
+        http_client,
+        url,
+        token,
+        name: name.to_string(),
+        session: Mutex::default(),
+        reopening: tokio::sync::Mutex::default(),
+        outgoing,
+    });
+    // The requests not answered yet, by their id.
+    let mut calls: HashMap<String, Call> = HashMap::new();
+    // Done once the last `initialize` or `notifications/initialized` is.
+    let mut opened: Shared<BoxFuture<'static, ()>> = futures::future::ready(()).boxed().shared();
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
-    // Lines read while a cancellable request was in flight, in their order.
-    let mut read_ahead: VecDeque<String> = VecDeque::new();
-    let mut stdin_open = true;
     loop {
-        let line = match read_ahead.pop_front() {
-            Some(line) => line,
-            None if stdin_open => match lines.next_line().await.context("reading stdin")? {
-                Some(line) => line,
-                None => break,
-            },
-            None => break,
+        let line = tokio::select! {
+            line = lines.next_line() => line.context("reading stdin")?,
+            // It only ends this early when stdout is gone.
+            written = &mut writer => return written.context("the stdout writer")?,
+        };
+        let Some(line) = line else {
+            break;
         };
         if line.trim().is_empty() {
             continue;
@@ -83,177 +128,344 @@ pub(crate) async fn run(name: &str) -> Result<()> {
         let message: Value = match serde_json::from_str(&line) {
             Ok(message) => message,
             Err(error) => {
-                send(
-                    &outgoing,
-                    json!({"jsonrpc": "2.0", "id": Value::Null,
-                           "error": {"code": -32700, "message": format!("parse error: {error}")}}),
-                );
+                upstream.send(error_response(
+                    Value::Null,
+                    -32700,
+                    &format!("parse error: {error}"),
+                ));
                 continue;
             }
         };
-        let forwarding = forward(
-            &http_client,
-            &url,
-            &token,
-            name,
-            line,
-            &message,
-            &mut session,
-            &outgoing,
-        );
-        // 2026-07-28 servers ignore `notifications/cancelled`: a request is cancelled by
-        // closing its HTTP request, so stdin is read on while it runs.
-        let cancellable = message
-            .get("id")
-            .filter(|_| claimed_protocol(&message).is_some());
-        let Some(id) = cancellable else {
-            forwarding.await?;
-            continue;
-        };
-        let mut forwarding = std::pin::pin!(forwarding);
-        loop {
-            tokio::select! {
-                forwarded = &mut forwarding => {
-                    forwarded?;
-                    break;
-                }
-                next = lines.next_line(), if stdin_open => match next.context("reading stdin")? {
-                    // Dropping the request closes it; a cancelled request isn't answered.
-                    Some(next) if cancels(&next, id) => break,
-                    Some(next) => read_ahead.push_back(next),
-                    None => stdin_open = false,
-                },
+        calls.retain(|_, call| !call.task.is_finished());
+        if let Some(id) = super::cancelled_request(&message).map(Value::to_string)
+            && let Some(call) = calls.get(&id)
+        {
+            call.cancelled.store(true, Ordering::Relaxed);
+            // 2026-07-28 servers ignore `notifications/cancelled`; the others are told, and
+            // the call's stream is theirs to end.
+            if call.cancelled_by_closing {
+                call.task.abort();
+                calls.remove(&id);
+                continue;
             }
         }
+
+        let method = message["method"].as_str();
+        let opens = matches!(method, Some("initialize" | "notifications/initialized"));
+        // The agent's answer to the server goes at once: what asked may be what's waited for.
+        let after = (method.is_some() || message.is_array()).then(|| opened.clone());
+        let request = request_id(&message).map(Value::to_string);
+        let cancelled_by_closing = claimed_protocol(&message).is_some();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let task = tokio::spawn({
+            let upstream = upstream.clone();
+            let cancelled = cancelled.clone();
+            async move {
+                if let Some(after) = after {
+                    after.await;
+                }
+                upstream.forward(&line, &message, &cancelled).await;
+            }
+        });
+        if let Some(id) = request {
+            calls.insert(
+                id,
+                Call {
+                    task: task.abort_handle(),
+                    cancelled,
+                    cancelled_by_closing,
+                },
+            );
+        }
+        if opens {
+            opened = task.map(|_| ()).boxed().shared();
+        }
     }
-    drop(outgoing);
+    // Calls in flight still get their answers: the writer ends once the last of them has.
+    // Nobody waits for the cancelled ones.
+    for call in calls.values() {
+        if call.cancelled.load(Ordering::Relaxed) {
+            call.task.abort();
+        }
+    }
+    drop(upstream);
     writer.await.context("the stdout writer")??;
     Ok(())
 }
 
-/// POSTs one message to the relay and sends its answer out.
-#[allow(clippy::too_many_arguments)]
-async fn forward(
-    http_client: &Arc<dyn HttpClient>,
-    url: &str,
-    token: &str,
-    name: &str,
-    line: String,
-    message: &Value,
-    session: &mut Session,
-    outgoing: &mpsc::UnboundedSender<Value>,
-) -> Result<()> {
-    let id = message.get("id").cloned();
-    if let Some(version) = message["params"]["protocolVersion"].as_str() {
-        session.protocol = Some(version.to_string());
-    }
-    let mut builder = Request::builder()
-        .method("POST")
-        .uri(url)
-        .follow_redirects(RedirectPolicy::NoFollow)
-        .header("Content-Type", "application/json")
-        .header("Accept", "application/json, text/event-stream")
-        .header("Authorization", format!("Bearer {token}"));
-    if let Some(session_id) = &session.id {
-        builder = builder.header("Mcp-Session-Id", session_id.as_str());
-    }
-    // A request's own claim holds for it alone: a 2026-07-28 discovery that fails mustn't
-    // label the `initialize` a client falls back to.
-    if let Some(protocol) = claimed_protocol(message).or(session.protocol.as_deref()) {
-        builder = builder.header("Mcp-Protocol-Version", protocol);
-    }
-    for (header, value) in routing_headers(message) {
-        builder = builder.header(header, value);
-    }
-    let request = builder.body(AsyncBody::from(line.into_bytes()))?;
-    let mut response = match http_client.send(request).await {
-        Ok(response) => response,
-        Err(error) => {
-            send(
-                outgoing,
-                json!({"jsonrpc": "2.0", "id": id.unwrap_or(Value::Null),
-                       "error": {"code": -32002,
-                                 "message": format!("\"{name}\" couldn't be reached: {error}")}}),
-            );
-            return Ok(());
+impl Upstream {
+    /// POSTs one message to the relay and sends its answer out, or an error in its place.
+    async fn forward(&self, line: &str, message: &Value, cancelled: &AtomicBool) {
+        let Err((code, what)) = self.answer(line, message).await else {
+            return;
+        };
+        if let Some(id) = request_id(message)
+            && !cancelled.load(Ordering::Relaxed)
+        {
+            let text = format!("\"{}\" {what}", self.name);
+            self.send(error_response(id.clone(), code, &text));
         }
-    };
-    if let Some(issued) = response
+    }
+
+    async fn answer(&self, line: &str, message: &Value) -> Result<(), Unanswered> {
+        let opens = message["method"] == "initialize";
+        // A session starts with a request that names none.
+        let mut session_id = if opens {
+            None
+        } else {
+            self.session.lock().id.clone()
+        };
+        let mut response = self.post(line, message, session_id.as_deref()).await?;
+        if response.status().as_u16() == 404
+            && request_id(message).is_some()
+            && let Some(expired) = &session_id
+            && let Some(reopened) = self.reopen(expired).await
+        {
+            response = self.post(line, message, reopened.as_deref()).await?;
+            session_id = reopened;
+        }
+        if response.status().is_success() {
+            let issued = issued_session(&response);
+            let mut session = self.session.lock();
+            if opens {
+                session.id = issued;
+                session.initialize = Some(message.clone());
+            } else if issued.is_some() && session.id == session_id {
+                // Not when the session was opened again meanwhile: this names the old one.
+                session.id = issued;
+            }
+        }
+        self.read_answer(&mut response, request_id(message)).await
+    }
+
+    /// Sends `message`, which `line` is, in the session `session_id`.
+    async fn post(
+        &self,
+        line: &str,
+        message: &Value,
+        session_id: Option<&str>,
+    ) -> Result<Response<AsyncBody>, Unanswered> {
+        let mut builder = Request::builder()
+            .method("POST")
+            .uri(self.url.as_str())
+            .follow_redirects(RedirectPolicy::NoFollow)
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json, text/event-stream")
+            .header("Authorization", format!("Bearer {}", self.token));
+        if let Some(session_id) = session_id {
+            builder = builder.header("Mcp-Session-Id", session_id);
+        }
+        // A request's own claim holds for it alone: a 2026-07-28 discovery that fails mustn't
+        // label the `initialize` a client falls back to, which names the one it asks for.
+        let protocol = claimed_protocol(message)
+            .or_else(|| message["params"]["protocolVersion"].as_str())
+            .map(str::to_string)
+            .or_else(|| self.session.lock().protocol.clone());
+        if let Some(protocol) = protocol {
+            builder = builder.header("Mcp-Protocol-Version", protocol);
+        }
+        for (header, value) in routing_headers(message) {
+            builder = builder.header(header, value);
+        }
+        let request = builder
+            .body(AsyncBody::from(line.to_string()))
+            .map_err(|error| (-32603_i64, format!("can't be sent this: {error}")))?;
+        let response = self
+            .http_client
+            .send(request)
+            .await
+            .map_err(|error| (-32002_i64, format!("couldn't be reached: {error}")))?;
+        Ok(response)
+    }
+
+    /// Opens a session in place of the `expired` one, as the agent opened its own, and returns
+    /// what its requests name. The agent never hears of it. `None` when it can't be opened.
+    async fn reopen(&self, expired: &str) -> Option<Option<String>> {
+        let _reopening = self.reopening.lock().await;
+        let initialize = {
+            let session = self.session.lock();
+            if session.id.as_deref() != Some(expired) {
+                // Another call opened it meanwhile.
+                return Some(session.id.clone());
+            }
+            session.initialize.clone()?
+        };
+        let id = request_id(&initialize)?;
+        let mut response = self
+            .post(&initialize.to_string(), &initialize, None)
+            .await
+            .ok()?;
+        let session_id = issued_session(&response);
+        let mut accepted = false;
+        let answered = read_messages(&mut response, |answer| {
+            if !answers(&answer, id) {
+                return false;
+            }
+            accepted = answer.get("result").is_some();
+            self.take_protocol(&answer);
+            true
+        })
+        .await;
+        if answered.is_err() || !accepted {
+            return None;
+        }
+        let initialized = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
+        self.post(
+            &initialized.to_string(),
+            &initialized,
+            session_id.as_deref(),
+        )
+        .await
+        .ok()?;
+        // Only now, so no other call goes out before the session is open, and one that finds it
+        // expired after a failure here tries again.
+        self.session.lock().id = session_id.clone();
+        Some(session_id)
+    }
+
+    /// Sends out what the relay answered the request `id`, or a message without one.
+    async fn read_answer(
+        &self,
+        response: &mut Response<AsyncBody>,
+        id: Option<&Value>,
+    ) -> Result<(), Unanswered> {
+        read_messages(response, |mut answer| {
+            let Some(id) = id else {
+                // An answer to a message that asked for none (a notification) is dropped: a
+                // lenient upstream's `id: null` result mustn't shift the request/response
+                // pairing. A request of the server's has a method, and goes through.
+                if answer.get("id").is_none() || answer.get("method").is_some() {
+                    self.send(answer);
+                }
+                return false;
+            };
+            // A server that refuses a request before reading it can't name its id.
+            if answer["jsonrpc"] == "2.0"
+                && answer.get("error").is_some()
+                && answer.get("id").is_none_or(Value::is_null)
+            {
+                answer["id"] = id.clone();
+            }
+            let answered = answers(&answer, id);
+            self.take_protocol(&answer);
+            self.send(answer);
+            answered
+        })
+        .await
+    }
+
+    /// The protocol version the server negotiated (its initialize `result`), carried on
+    /// later requests.
+    fn take_protocol(&self, answer: &Value) {
+        if let Some(version) = answer["result"]["protocolVersion"].as_str() {
+            self.session.lock().protocol = Some(version.to_string());
+        }
+    }
+
+    fn send(&self, message: Value) {
+        // Fails only once the writer has stopped, after stdout closed.
+        self.outgoing.unbounded_send(message).ok();
+    }
+}
+
+/// The session an answer names.
+fn issued_session(response: &Response<AsyncBody>) -> Option<String> {
+    response
         .headers()
         .get("mcp-session-id")
         .and_then(|value| value.to_str().ok())
-    {
-        session.id = Some(issued.to_string());
-    }
+        .map(str::to_string)
+}
+
+/// Gives `take` each message of a response, a JSON body or an event stream, until it says one
+/// was the answer.
+async fn read_messages(
+    response: &mut Response<AsyncBody>,
+    mut take: impl FnMut(Value) -> bool,
+) -> Result<(), Unanswered> {
+    let cut_off = || {
+        (
+            -32003,
+            "closed the connection before it answered".to_string(),
+        )
+    };
     let status = response.status().as_u16();
     let is_sse = response
         .headers()
         .get("content-type")
         .and_then(|value| value.to_str().ok())
         .is_some_and(|value| value.starts_with("text/event-stream"));
-    if is_sse {
-        // Buffered line reads keep multi-byte UTF-8 whole across chunk edges; each
-        // complete event's `data:` payloads join into one JSON message per line
-        // out. A request is done once its own answer arrives — the stream may stay
-        // open for server-initiated messages, but the next stdin line waits for no
-        // one.
-        let mut data = String::new();
-        let mut body = futures::io::BufReader::new(response.body_mut()).lines();
-        while let Some(event_line) = body.next().await {
-            let event_line = event_line.context("reading an event stream line")?;
-            if event_line.is_empty() {
-                if !data.is_empty()
-                    && emit_sse_data(outgoing, &data, &id, name, &mut session.protocol)
-                {
-                    data.clear();
-                    break;
-                }
-            } else if let Some(payload) = event_line.strip_prefix("data:") {
-                if !data.is_empty() {
-                    data.push('\n');
-                }
-                data.push_str(payload.trim_start());
+    if !is_sse {
+        // A JSON answer (or a bare error body's own words — the relay's terminal errors
+        // are already JSON-RPC). Notifications answered 202 carry no body.
+        let mut body = Vec::new();
+        if let Err(error) = response.body_mut().read_to_end(&mut body).await {
+            log::warn!("reading an MCP server's answer: {error:#}");
+            return Err(cut_off());
+        }
+        if body.is_empty() {
+            return Err((-32003, format!("answered {status} with nothing")));
+        }
+        if serde_json::from_slice::<Value>(&body).is_ok_and(take) {
+            return Ok(());
+        }
+        return Err((-32004, format!("answered {status} (body not shown)")));
+    }
+    // Buffered line reads keep multi-byte UTF-8 whole across chunk edges; each complete
+    // event's `data:` payloads join into one JSON message. A request is done once its own
+    // answer arrives — the stream may stay open for server-initiated messages.
+    let mut data = String::new();
+    let mut lines = futures::io::BufReader::new(response.body_mut()).lines();
+    while let Some(line) = lines.next().await {
+        let line = match line {
+            Ok(line) => line,
+            Err(error) => {
+                log::warn!("reading an MCP server's event stream: {error:#}");
+                return Err(cut_off());
             }
+        };
+        if line.is_empty() {
+            let event = std::mem::take(&mut data);
+            if event.is_empty() {
+                continue;
+            }
+            match serde_json::from_str::<Value>(&event) {
+                Ok(message) => {
+                    if take(message) {
+                        return Ok(());
+                    }
+                }
+                Err(_) => {
+                    return Err((-32004, "sent a stream message that isn't JSON".to_string()));
+                }
+            }
+        } else if let Some(payload) = line.strip_prefix("data:") {
+            if !data.is_empty() {
+                data.push('\n');
+            }
+            data.push_str(payload.trim_start());
         }
-        if !data.is_empty() {
-            emit_sse_data(outgoing, &data, &id, name, &mut session.protocol);
-        }
+    }
+    // A last event without its closing blank line counts when it's whole.
+    if serde_json::from_str::<Value>(&data).is_ok_and(take) {
         return Ok(());
     }
-    // A JSON answer (or a bare error body's own words — the relay's terminal errors
-    // are already JSON-RPC). Notifications answered 202 carry no body.
-    let mut body = Vec::new();
-    response.body_mut().read_to_end(&mut body).await?;
-    if body.is_empty() {
-        if let Some(id) = id {
-            send(
-                outgoing,
-                json!({"jsonrpc": "2.0", "id": id,
-                       "error": {"code": -32003,
-                                 "message": format!("\"{name}\" answered {status} with nothing")}}),
-            );
-        }
-        return Ok(());
-    }
-    match serde_json::from_slice::<Value>(&body) {
-        // Answers to an id-less message (a notification) are dropped: one carrying
-        // `id` is a response to a request this agent never made — a lenient
-        // upstream's `id: null` result mustn't shift the request/response pairing.
-        Ok(answer) if id.is_none() && answer.get("id").is_some() => {}
-        Ok(answer) => {
-            take_protocol(&mut session.protocol, &answer);
-            send(outgoing, answer);
-        }
-        Err(_) => {
-            send(
-                outgoing,
-                json!({"jsonrpc": "2.0", "id": id.unwrap_or(Value::Null),
-                       "error": {"code": -32004,
-                                 "message": format!("\"{name}\" answered {status} (body not shown)")}}),
-            );
-        }
-    }
-    Ok(())
+    Err(cut_off())
+}
+
+/// The id of a request, which waits for an answer: a notification has none, and an answer to
+/// the server names the server's own.
+fn request_id(message: &Value) -> Option<&Value> {
+    message
+        .get("method")
+        .and_then(|_| message.get("id"))
+        .filter(|id| !id.is_null())
+}
+
+/// Whether `message` is the answer to the request `id`. The server numbers its own requests,
+/// so one of those can have the same id.
+fn answers(message: &Value, id: &Value) -> bool {
+    message.get("id") == Some(id) && message.get("method").is_none()
 }
 
 /// The protocol version a 2026-07-28 request names for itself.
@@ -261,12 +473,6 @@ fn claimed_protocol(message: &Value) -> Option<&str> {
     message["params"]["_meta"][PROTOCOL_VERSION_META]
         .as_str()
         .filter(|version| !version.is_empty())
-}
-
-/// Whether `line` cancels the request `id`.
-fn cancels(line: &str, id: &Value) -> bool {
-    serde_json::from_str::<Value>(line)
-        .is_ok_and(|message| super::cancelled_request(&message) == Some(id))
 }
 
 /// `Mcp-Method` for every message, and `Mcp-Name` for the tool, prompt or resource a
@@ -310,50 +516,6 @@ fn routing_header_value(value: &str) -> String {
 
 fn is_plain_header_value(value: &str) -> bool {
     value.bytes().all(|byte| (0x20..=0x7e).contains(&byte))
-}
-
-/// Writes one assembled SSE `data:` payload as a compact JSON line — an answer carrying
-/// `id` to a notification is dropped (a lenient upstream mustn't shift the pairing), a
-/// payload that isn't JSON becomes a JSON-RPC error. True when the payload answers this
-/// request's `id`, so the caller stops reading the stream and returns to stdin.
-fn emit_sse_data(
-    outgoing: &mpsc::UnboundedSender<Value>,
-    data: &str,
-    id: &Option<Value>,
-    name: &str,
-    protocol: &mut Option<String>,
-) -> bool {
-    match serde_json::from_str::<Value>(data) {
-        Ok(answer) if id.is_none() && answer.get("id").is_some() => false,
-        Ok(answer) => {
-            let matched = id.is_some() && answer.get("id") == id.as_ref();
-            take_protocol(protocol, &answer);
-            send(outgoing, answer);
-            matched
-        }
-        Err(_) => {
-            send(
-                outgoing,
-                json!({"jsonrpc": "2.0", "id": id.clone().unwrap_or(Value::Null),
-                       "error": {"code": -32004,
-                                 "message": format!("\"{name}\" sent a stream message that isn't JSON")}}),
-            );
-            false
-        }
-    }
-}
-
-/// The protocol version the server negotiated (its initialize `result`), carried on
-/// later requests.
-fn take_protocol(protocol: &mut Option<String>, answer: &Value) {
-    if let Some(version) = answer["result"]["protocolVersion"].as_str() {
-        *protocol = Some(version.to_string());
-    }
-}
-
-fn send(outgoing: &mpsc::UnboundedSender<Value>, message: Value) {
-    // Fails only once the writer has stopped, after stdout closed.
-    outgoing.unbounded_send(message).ok();
 }
 
 #[cfg(test)]

@@ -71,10 +71,7 @@ fn key_path(folder: &Path) -> PathBuf {
 
 /// The SHA-256 of a certificate, in hex, as apps pin it.
 fn fingerprint(certificate: &[u8]) -> String {
-    Sha256::digest(certificate)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    super::hex(&Sha256::digest(certificate))
 }
 
 /// Makes a file only the user can read; it must not exist yet.

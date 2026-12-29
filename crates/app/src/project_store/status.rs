@@ -70,98 +70,78 @@ impl ThreadStatus {
 mod tests {
     use gpui::TestAppContext;
     use projects::TurnFailure;
-    use std::cell::RefCell;
-    use std::rc::Rc;
 
     use super::*;
-    use crate::machines::MachineId;
-    use crate::project_store::ProjectStoreEvent;
-    use crate::server_client::ServerClient;
+    use crate::project_store::tests::Demo;
 
     /// A failed turn says what went wrong until the next one starts, and asks for attention
     /// once: not again as work it left in the background ends.
     #[gpui::test]
     fn a_failed_thread_says_what_went_wrong(cx: &mut TestAppContext) {
-        let client = cx.update(|cx| {
-            crate::init_for_test(cx);
-            ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx)
-        });
-        let project_store = client.read_with(cx, |client, _| client.projects().clone());
-        let attention = Rc::new(RefCell::new(Vec::new()));
-        cx.update(|cx| {
-            let attention = attention.clone();
-            cx.subscribe(&project_store, move |_, event: &ProjectStoreEvent, _| {
-                if let ProjectStoreEvent::NeedsAttention(_, status) = event {
-                    attention.borrow_mut().push(*status);
-                }
-            })
-            .detach();
-        });
-        let dir = tempfile::tempdir().expect("temp dir");
-        let mut store = projects::ProjectStore::load(None).expect("loads");
-        let project = store.add_project(dir.path().to_path_buf());
-        let thread = store.add_thread(project, "Thread", None).expect("thread");
-        let show = |store: &projects::ProjectStore, cx: &mut TestAppContext| {
-            project_store.update(cx, |project_store, cx| {
-                project_store.set_snapshot(store.snapshot(), cx);
-                project_store.thread_status(thread)
-            })
-        };
-        show(&store, cx);
+        let mut demo = Demo::new(cx);
+        let thread = demo
+            .server
+            .add_thread(demo.project, "Thread", None)
+            .expect("thread");
+        demo.show(thread, cx);
 
-        store.set_thread_working(thread, true);
-        show(&store, cx);
-        store.set_thread_waiting(thread, true);
-        store.set_thread_working(thread, false);
-        store.set_thread_failure(thread, Some(TurnFailure::ConnectionLost));
+        demo.server.set_thread_working(thread, true);
+        demo.show(thread, cx);
+        demo.server.set_thread_waiting(thread, true);
+        demo.server.set_thread_working(thread, false);
+        demo.server
+            .set_thread_failure(thread, Some(TurnFailure::ConnectionLost));
         let failed = ThreadStatus::Failed(TurnFailure::ConnectionLost);
-        assert_eq!(show(&store, cx), Some(failed));
+        assert_eq!(demo.show(thread, cx), Some(failed));
         assert_eq!(failed.label(), "Connection lost");
-        store.set_thread_waiting(thread, false);
-        assert_eq!(show(&store, cx), Some(failed));
-        assert_eq!(*attention.borrow(), [failed]);
+        demo.server.set_thread_waiting(thread, false);
+        assert_eq!(demo.show(thread, cx), Some(failed));
+        assert_eq!(demo.attention(), [(thread, failed)]);
 
-        store.set_thread_failure(thread, None);
-        store.set_thread_working(thread, true);
-        assert_eq!(show(&store, cx), Some(ThreadStatus::Working));
-        store.set_thread_working(thread, false);
-        assert_eq!(show(&store, cx), Some(ThreadStatus::Completed));
-        assert_eq!(*attention.borrow(), [failed, ThreadStatus::Completed]);
+        demo.server.set_thread_failure(thread, None);
+        demo.server.set_thread_working(thread, true);
+        assert_eq!(demo.show(thread, cx), Some(ThreadStatus::Working));
+        demo.server.set_thread_working(thread, false);
+        assert_eq!(demo.show(thread, cx), Some(ThreadStatus::Completed));
+        assert_eq!(
+            demo.attention(),
+            [(thread, failed), (thread, ThreadStatus::Completed)]
+        );
 
         // A turn that ended on an action its agent blocked by itself needs the user until
         // they've seen it, in place of saying it finished.
-        store.set_thread_working(thread, true);
-        show(&store, cx);
-        store.set_thread_working(thread, false);
-        store.set_thread_stopped_at_block(thread, true);
-        assert_eq!(show(&store, cx), Some(ThreadStatus::AwaitingInput));
+        demo.server.set_thread_working(thread, true);
+        demo.show(thread, cx);
+        demo.server.set_thread_working(thread, false);
+        demo.server.set_thread_stopped_at_block(thread, true);
+        assert_eq!(demo.show(thread, cx), Some(ThreadStatus::AwaitingInput));
         assert_eq!(
-            attention.borrow().last(),
-            Some(&ThreadStatus::AwaitingInput)
+            demo.attention().last(),
+            Some(&(thread, ThreadStatus::AwaitingInput))
         );
-        project_store.update(cx, |project_store, cx| {
+        demo.store.update(cx, |project_store, cx| {
             project_store.mark_viewed(thread, cx);
             assert_eq!(project_store.thread_status(thread), None);
         });
 
         // Over a command it left running, whose end isn't news then.
-        store.set_thread_working(thread, true);
-        store.set_thread_stopped_at_block(thread, false);
-        show(&store, cx);
-        attention.borrow_mut().clear();
-        store.set_thread_waiting(thread, true);
-        store.set_thread_working(thread, false);
-        store.set_thread_stopped_at_block(thread, true);
-        assert_eq!(show(&store, cx), Some(ThreadStatus::AwaitingInput));
-        project_store.update(cx, |project_store, cx| {
+        demo.server.set_thread_working(thread, true);
+        demo.server.set_thread_stopped_at_block(thread, false);
+        demo.show(thread, cx);
+        demo.forget_attention();
+        demo.server.set_thread_waiting(thread, true);
+        demo.server.set_thread_working(thread, false);
+        demo.server.set_thread_stopped_at_block(thread, true);
+        assert_eq!(demo.show(thread, cx), Some(ThreadStatus::AwaitingInput));
+        demo.store.update(cx, |project_store, cx| {
             project_store.mark_viewed(thread, cx);
             assert_eq!(
                 project_store.thread_status(thread),
                 Some(ThreadStatus::Waiting)
             );
         });
-        store.set_thread_waiting(thread, false);
-        assert_eq!(show(&store, cx), None);
-        assert_eq!(*attention.borrow(), [ThreadStatus::AwaitingInput]);
+        demo.server.set_thread_waiting(thread, false);
+        assert_eq!(demo.show(thread, cx), None);
+        assert_eq!(demo.attention(), [(thread, ThreadStatus::AwaitingInput)]);
     }
 }

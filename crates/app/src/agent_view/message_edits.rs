@@ -123,9 +123,14 @@ impl AgentView {
         true
     }
 
-    /// Ends an edit whose message is gone, as when another client's edit replaced it.
+    /// Ends an edit whose message is gone, as when another client's edit replaced it. Its own
+    /// sending replaces it too, before the answer, which ends the edit.
     pub(super) fn drop_stale_edit(&mut self, cx: &App) {
-        let entry = self.editing.as_ref().map(|editing| editing.entry);
+        let entry = self
+            .editing
+            .as_ref()
+            .filter(|editing| editing.sending.is_none())
+            .map(|editing| editing.entry);
         if entry.is_some_and(|entry| {
             !matches!(
                 self.thread.read(cx).entries().get(entry),
@@ -166,6 +171,7 @@ impl AgentView {
                         if let Some(editing) = this.editing.as_mut() {
                             editing.sending = None;
                         }
+                        this.drop_stale_edit(cx);
                         this.continue_error =
                             Some(format!("Couldn't edit the message: {error:#}").into());
                     }

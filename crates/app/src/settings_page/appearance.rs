@@ -3,7 +3,7 @@
 
 use gpui::{AnyElement, Context, FontWeight, Hsla, PathBuilder, Window, canvas, point};
 use theme::{Appearance, Theme, ThemeRegistry};
-use ui::{ContextMenu, DropdownMenu, IconPosition, Switch, prelude::*};
+use ui::{ContextMenu, DropdownMenu, IconPosition, prelude::*};
 use util::ResultExt as _;
 
 use super::SettingsPage;
@@ -11,7 +11,7 @@ use super::defaults::reset_app_setting;
 use super::rows::{
     StepperButton, render_row_with_reset, render_section, render_stacked_row, render_stepper,
 };
-use crate::app_settings::ThemeMode;
+use crate::app_settings::{ReduceMotion, ThemeMode};
 use crate::settings_page::rows::SettingsSelect as _;
 use crate::text_size;
 use crate::theme_colors::{
@@ -35,7 +35,7 @@ pub(super) fn text_size_description(is_mac: bool) -> String {
 
 /// The most surfaces a row holds, the least a card takes, and the space around it.
 const SURFACE_COLUMNS: usize = 5;
-const SURFACE_MIN_WIDTH: Pixels = px(112.);
+const SURFACE_MIN_WIDTH: Pixels = px(116.);
 const SURFACE_GAP: Pixels = px(8.);
 const ACCENT_DOT: Pixels = px(11.);
 
@@ -172,7 +172,11 @@ impl SettingsPage {
                 cx,
             ),
             render_section("Text", vec![self.render_text_size_row(cx)], cx),
-            render_section("Motion", vec![self.render_reduce_motion_row(cx)], cx),
+            render_section(
+                "Motion",
+                vec![self.render_reduce_motion_row(window, cx)],
+                cx,
+            ),
         ]
     }
 
@@ -371,21 +375,33 @@ impl SettingsPage {
         )
     }
 
-    /// Zed's "Reduce Motion", in its words, as a switch.
-    fn render_reduce_motion_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let enabled = self.app_settings.read(cx).settings().reduce_motion;
+    /// Zed's "Reduce Motion", with the system's own setting to follow.
+    fn render_reduce_motion_row(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let current = self.app_settings.read(cx).settings().reduce_motion;
         let app_settings = self.app_settings.clone();
+        let menu = ContextMenu::build(window, cx, move |mut menu, _, _| {
+            for value in ReduceMotion::ALL {
+                let app_settings = app_settings.clone();
+                menu = menu.toggleable_entry(
+                    value.label(),
+                    current == value,
+                    IconPosition::End,
+                    None,
+                    move |_, cx| {
+                        app_settings.update(cx, |store, cx| {
+                            store.update(|settings| settings.reduce_motion = value, cx)
+                        })
+                    },
+                );
+            }
+            menu
+        });
         render_row_with_reset(
             "Reduce motion",
-            "Whether to reduce non-essential motion, such as loading spinners, by rendering \
-             them in a static state.",
-            Switch::new("reduce-motion", enabled.into())
-                .on_click(move |state, _, cx| {
-                    let enabled = *state == ToggleState::Selected;
-                    app_settings.update(cx, |store, cx| {
-                        store.update(|settings| settings.reduce_motion = enabled, cx)
-                    })
-                })
+            "Keeps spinners and other moving parts still.",
+            div()
+                .debug_selector(|| "reduce-motion".to_string())
+                .child(DropdownMenu::new("reduce-motion", current.label(), menu).settings_select())
                 .into_any_element(),
             reset_app_setting!(self, cx, reduce_motion),
             cx,
