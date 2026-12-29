@@ -210,15 +210,15 @@ impl SignIns {
             status.registration = Some(format!("{:?}", grant.registration.via));
             return Some(status);
         }
-        self.notes.get(&server.name).map(|note| {
-            let state = match note {
-                Note::Needs => McpSignInState::NeedsSignIn,
-                Note::ClientNeeded => McpSignInState::ClientNeeded,
-                Note::Expired => McpSignInState::Expired,
-                Note::Error(error) => McpSignInState::Error(error.clone()),
-            };
-            McpSignInStatus::new(state)
-        })
+        let state = match self.notes.get(&server.name) {
+            Some(Note::Needs) => McpSignInState::NeedsSignIn,
+            Some(Note::ClientNeeded) => McpSignInState::ClientNeeded,
+            Some(Note::Expired) => McpSignInState::Expired,
+            Some(Note::Error(error)) => McpSignInState::Error(error.clone()),
+            None if self.probed_fine.contains_key(&server.name) => McpSignInState::NotAsked,
+            None => return None,
+        };
+        Some(McpSignInStatus::new(state))
     }
 
     pub(crate) fn grant(&self, name: &str, url: &str) -> Option<&Grant> {

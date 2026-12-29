@@ -61,6 +61,7 @@ enum MachineSignIn {
     SignedIn,
     SigningIn,
     Off,
+    NotAsked,
     Needs,
 }
 
@@ -72,6 +73,7 @@ impl MachineSignIn {
         match server.sign_in.as_ref().map(|status| &status.state) {
             Some(McpSignInState::SignedIn) => Self::SignedIn,
             Some(McpSignInState::Authenticating) => Self::SigningIn,
+            Some(McpSignInState::NotAsked) => Self::NotAsked,
             _ => Self::Needs,
         }
     }
@@ -85,6 +87,7 @@ impl MachineSignIn {
             },
             Self::SigningIn => "signing in".into(),
             Self::Off => "switched off".into(),
+            Self::NotAsked => "needs no sign-in".into(),
             Self::Needs => "not signed in".into(),
         }
     }
@@ -123,6 +126,7 @@ impl SettingsPage {
         let (label, color, selector) = match &status.state {
             McpSignInState::SignedIn => ("Signed in", Color::Success, "signed-in"),
             McpSignInState::Authenticating => ("Signing in", Color::Muted, "signing-in"),
+            McpSignInState::NotAsked => return None,
             _ => ("Needs sign-in", Color::Warning, "needs-sign-in"),
         };
         let name = server.name.clone();
@@ -162,6 +166,11 @@ impl SettingsPage {
         let Some(status) = &server.sign_in else {
             return self.needs_sign_in_parts(server, parts, cx);
         };
+        // Signing in to it would only fail. Configure still offers it, as an answer that wasn't
+        // "sign in" may not have been the server's last word.
+        if status.state == McpSignInState::NotAsked {
+            return parts;
+        }
         if status.state != McpSignInState::SignedIn {
             return self.needs_sign_in_parts(server, parts, cx);
         }
@@ -225,7 +234,8 @@ impl SettingsPage {
 
     /// What a shared server's row says of its sign-ins (topic 12 A): Shared holds no
     /// token, so it lists the machines whose server of that name and address is signed
-    /// in. `None` for a server that doesn't sign in.
+    /// in. `None` for a server that doesn't sign in, by its header or by what every machine
+    /// heard from it.
     pub(super) fn shared_mcp_sign_in(&self, server: &McpServer, cx: &App) -> Option<SharedSignIn> {
         if !server.is_remote() || server.has_static_authorization() {
             return None;
@@ -236,6 +246,7 @@ impl SettingsPage {
         let local = Machines::local(cx);
         let mut signed_in_on: Vec<SharedString> = Vec::new();
         let mut authenticate_here = false;
+        let mut asked = false;
         let mut tooltip = Vec::new();
         for client in self.machines.read(cx).clients() {
             let is_local = *client == local;
@@ -256,11 +267,15 @@ impl SettingsPage {
                 client.label(),
                 state.line(found.sign_in.as_ref())
             ));
+            asked |= !matches!(state, MachineSignIn::NotAsked);
             match state {
                 MachineSignIn::SignedIn => signed_in_on.push(client.label().clone()),
                 MachineSignIn::Needs => authenticate_here |= is_local,
                 _ => {}
             }
+        }
+        if !tooltip.is_empty() && !asked {
+            return None;
         }
         Some(SharedSignIn {
             line: if signed_in_on.is_empty() {
@@ -535,7 +550,11 @@ impl SettingsPage {
                 ));
             }
             _ => {
+                let not_asked = state == Some(McpSignInState::NotAsked);
                 let (title, description) = match &state {
+                    Some(McpSignInState::NotAsked) => {
+                        ("No sign-in", "The server didn't ask for one.".to_string())
+                    }
                     Some(McpSignInState::Expired) => (
                         "Needs sign-in",
                         "The sign-in ended; sign in again.".to_string(),
@@ -555,7 +574,11 @@ impl SettingsPage {
                     .debug_selector(|| "mcp-sign-in-authenticate".into())
                     .child(
                         ActionButton::new("mcp-sign-in-authenticate", "Authenticate")
-                            .style(ActionStyle::Primary)
+                            .style(if not_asked {
+                                ActionStyle::Outline
+                            } else {
+                                ActionStyle::Primary
+                            })
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.authenticate_from_form(
                                     &server_name,

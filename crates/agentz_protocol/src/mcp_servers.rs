@@ -82,7 +82,7 @@ pub struct McpServer {
     #[serde(default)]
     pub kept_off: Vec<AgentAccount>,
     /// Where the machine's sign-in to it stands, as the server last published it
-    /// (design/mcp-auth). The server owns it: it's left out of `mcp-servers.json` and
+    /// (design/mcp-auth), `None` while the machine hasn't asked. The server owns it: it's left out of `mcp-servers.json` and
     /// ignored on [`Request::SaveMcpServer`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sign_in: Option<McpSignInStatus>,

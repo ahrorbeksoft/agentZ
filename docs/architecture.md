@@ -1876,7 +1876,9 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
     Authenticate or Log Out; Configure's Sign-in section says when it signed in and renewed,
     the access granted, the issuer and how agentZ registered. Shared holds no token: its row
     lists the machines whose server of that name and URL is signed in, each machine's state on
-    hover, with Authenticate on This Mac while This Mac isn't.
+    hover, with Authenticate on This Mac while This Mac isn't. A server that answered the
+    probe without asking (`McpSignInState::NotAsked`) offers no sign-in on its row or
+    Shared's, only in Configure.
   - *The relay*: a session's remote server is `http://127.0.0.1:<pages port>/mcp/up/<name>`
     with a credential for that session as its `Authorization`. The relay checks the
     credential, its account's reach and `Mcp-Session-Id` ownership, swaps in the grant's token
