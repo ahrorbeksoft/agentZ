@@ -11,15 +11,15 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use agent_thread::AgentThread;
-use agentz_protocol::Response;
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::terminal::TerminalKey;
+use agentz_protocol::{Request, Response};
 use anyhow::{Context as _, Result, anyhow};
 use collections::HashSet;
 use projects::ThreadId;
 
 use super::instructions::give_thread_instructions;
-use super::{ClientId, ConnectionId, FollowUp, Server};
+use super::{ClientId, ConnectionId, FollowUp, Input, Server};
 use crate::handoff::{self, AgentPipes, HandedOffThread, Handover, Manifest};
 
 /// How long threads get to pause; those that haven't by then end with this server.
@@ -312,7 +312,6 @@ impl Server {
         follow_ups: Vec<(ThreadId, Vec<FollowUp>)>,
         handover: Result<Handover>,
     ) {
-        self.handing_off = false;
         // A checkout may have ended since: the new server reads the file again once it's told
         // to take over.
         self.saved_workspace_setups.flush();
@@ -346,6 +345,7 @@ impl Server {
             }
             Err(error) => {
                 log::error!("failed to hand off: {error:#}");
+                self.handing_off = false;
                 for thread_id in &threads {
                     if let Some(thread) = self.threads.get_mut(thread_id) {
                         thread.resume();
@@ -354,9 +354,36 @@ impl Server {
                 self.resume_terminals(&keys);
                 self.queue_again(follow_ups);
                 self.resume_workspace_setups();
+                for message in std::mem::take(&mut self.held_messages) {
+                    self.handle(message);
+                }
                 reply(self, Err(error.context("handing off to the new server")));
             }
         }
+    }
+
+    /// Keeps what the user sends while the server hands off, unanswered: the new server has read
+    /// what this one kept, so a message taken now would go with this one. Once the new one took
+    /// over, this one's connections end and the app sends it there by itself; if it doesn't take
+    /// over, it goes on from here.
+    pub(super) fn hold_for_hand_off(&mut self, input: Input) -> Option<Input> {
+        let is_message = matches!(
+            &input,
+            Input::Request {
+                request: Request::Prompt { .. }
+                    | Request::QueueMessage { .. }
+                    | Request::UpdateQueuedMessage { .. }
+                    | Request::EditMessage { .. }
+                    | Request::ForkSubchat { .. }
+                    | Request::SetUnsentText { .. },
+                ..
+            }
+        );
+        if !self.handing_off || !is_message {
+            return Some(input);
+        }
+        self.held_messages.push(input);
+        None
     }
 
     /// Queues what was handed to a server that didn't take over again, before what came since.

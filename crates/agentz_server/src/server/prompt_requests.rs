@@ -23,6 +23,8 @@ use super::{ClientId, Server, kept_conversations};
 const MENTIONED_THREADS_TIMEOUT: Duration = Duration::from_secs(30);
 /// A mentioned file bigger than this goes as a link rather than its contents.
 const MENTIONED_FILE_LIMIT: u64 = 1024 * 1024;
+/// What a message says in place of an image that's gone or can't be read.
+const MISSING_IMAGE: &str = "(An image here couldn't be read.)";
 
 /// A message waiting for the threads it mentions.
 pub(super) struct PendingPrompt {
@@ -355,7 +357,11 @@ impl Server {
                         UnreadPart::Image(id) => {
                             match attached_image(attachments.clone(), id).await {
                                 Ok(part) => resolved.push(part),
-                                Err(error) => log::error!("failed to send an image: {error:#}"),
+                                // The message says so: it would look sent whole otherwise.
+                                Err(error) => {
+                                    log::error!("failed to send an image: {error:#}");
+                                    resolved.push(MessagePart::Text(MISSING_IMAGE.to_string()));
+                                }
                             }
                         }
                     }

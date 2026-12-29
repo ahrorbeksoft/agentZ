@@ -74,7 +74,11 @@ impl Server {
         );
     }
 
-    fn handle(&mut self, input: Input) {
+    pub(super) fn handle(&mut self, input: Input) {
+        #[cfg(unix)]
+        let Some(input) = self.hold_for_hand_off(input) else {
+            return;
+        };
         match input {
             Input::Connected {
                 client,

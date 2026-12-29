@@ -176,6 +176,8 @@ impl Server {
             pending_hand_off: None,
             #[cfg(unix)]
             pausing_threads: HashSet::default(),
+            #[cfg(unix)]
+            held_messages: Vec::new(),
             handed_off,
             restart: Default::default(),
             restarts_to_update: config.restarts_to_update,

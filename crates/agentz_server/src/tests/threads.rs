@@ -257,6 +257,53 @@ async fn keeps_an_agent_that_works_after_its_turn() {
     assert!(closed.exists(), "the agent kept running once it went quiet");
 }
 
+/// A new thread's first message is the server's once it says so, while what it mentions is
+/// still read too: the thread is no draft any more, which would go as the user leaves it.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_whose_message_is_still_read_is_a_thread() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    // Reading it waits for something to write to it.
+    let pipe = server.project_dir.path().join("plan");
+    child_process::output(tokio::process::Command::new("mkfifo").arg(&pipe))
+        .await
+        .expect("a pipe");
+    let mut client = server.connect().await;
+    client.ok(Request::SubscribeSession).await;
+    let thread_id = client.create_thread(&server).await;
+    let connection = ConnectionId::Thread(thread_id);
+    client.subscribe_thread(connection).await;
+    client
+        .ok(Request::Prompt {
+            connection,
+            prompt: vec![
+                PromptPart::Text("Go by ".into()),
+                PromptPart::Path(pipe.clone()),
+            ],
+            message_id: None,
+        })
+        .await;
+    // Answered once what the message changed was sent.
+    client.ok(Request::Ping).await;
+    let is_draft = client
+        .project_thread(thread_id)
+        .map(|thread| thread.is_draft);
+    let shown = client.user_messages(thread_id);
+    // First, as one still being read keeps the test from ending.
+    tokio::task::spawn_blocking(move || {
+        std::fs::OpenOptions::new().write(true).open(pipe).map(drop)
+    })
+    .await
+    .expect("opened")
+    .expect("the pipe");
+    assert_eq!((is_draft, shown.len()), (Some(false), 0));
+    client
+        .wait_until(|client| client.user_messages(thread_id).len() == 1)
+        .await;
+}
+
 /// A new thread is a draft until its first message, as in t3code: one left with nothing typed
 /// is removed, and one with typed text stays until that's cleared.
 #[tokio::test(flavor = "multi_thread")]

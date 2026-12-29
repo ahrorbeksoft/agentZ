@@ -309,6 +309,9 @@ pub(crate) struct Server {
     /// Threads whose connections are pausing to hand their agents over.
     #[cfg(unix)]
     pausing_threads: HashSet<ThreadId>,
+    /// The user's messages that came during the handoff ([`Self::hold_for_hand_off`]).
+    #[cfg(unix)]
+    held_messages: Vec<Input>,
     /// Set once it's done, as the server stops.
     handed_off: Arc<AtomicBool>,
     /// A restart to update, for a server that can't hand off: set as the server stops, and

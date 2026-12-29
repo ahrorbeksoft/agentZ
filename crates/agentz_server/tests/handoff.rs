@@ -24,7 +24,6 @@ use agentz_protocol::thread::{Entry, SecretAnswer, SecretValue, ThreadView};
 use agentz_protocol::{
     CAPABILITY_HAND_OFF, ClientKind, ConnectionId, Event, Request, Response, ToolCaller,
 };
-use futures::StreamExt as _;
 
 #[path = "support/client.rs"]
 mod client;
@@ -36,6 +35,8 @@ mod processes;
 
 #[path = "handoff/failed.rs"]
 mod failed;
+#[path = "handoff/messages.rs"]
+mod messages;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 

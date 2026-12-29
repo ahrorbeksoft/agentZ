@@ -62,6 +62,10 @@ impl Server {
         };
         // Only once it's taken: a message refused leaves the thread archived.
         self.projects.unarchive_thread(thread_id);
+        // While what it mentions is still read too, the conversation showing nothing of it: a
+        // draft goes as the user leaves it, and this message with it.
+        self.projects.set_draft(thread_id, false);
+        self.draft_due.remove(&thread_id);
         if let Some(id) = message_id {
             self.message_ids.remember(thread_id, id);
         }
