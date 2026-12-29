@@ -85,7 +85,8 @@ A phone stays a phone however it's held. The desktop's two columns had no height
 ## Everywhere
 
 - Sheets and dialogs follow the finger down from their top and close. A menu dims what's under it, and a tap beside it only closes it.
-- Back closes one thing at a time: a menu, a sheet, a dialog, Find, a file, the changes, the terminals, the thread.
+- Back closes one thing at a time: a menu, a sheet, a dialog, Find, a file, the changes, the terminals, the thread, and a picked project for all of them (picked by the user).
+- A message's long press offers Select Text, where the phone's own handles pick a part of it.
 
 ## Earlier picks this changed
 

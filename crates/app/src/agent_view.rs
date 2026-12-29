@@ -339,6 +339,9 @@ pub struct AgentView {
     /// The bottom sheet open over the window (topic 9): the phone's replacement for the
     /// desktop's popover menus.
     phone_sheet: Option<phone_sheet::PhoneSheet>,
+    /// The message shown for part of it to be selected, over its sheet.
+    #[cfg(target_family = "wasm")]
+    selectable_text: Option<crate::selectable_text::SelectableText>,
     /// Where the open sheet's content is scrolled.
     phone_sheet_scroll: ScrollHandle,
     phone_sheet_drag: crate::sheet_drag::SheetDrag,
@@ -802,6 +805,8 @@ impl AgentView {
             phone_composer_open: false,
             had_phone_dock: false,
             phone_sheet: None,
+            #[cfg(target_family = "wasm")]
+            selectable_text: None,
             phone_sheet_scroll: ScrollHandle::new(),
             phone_sheet_drag: Default::default(),
             phone_sheets_opened: 0,

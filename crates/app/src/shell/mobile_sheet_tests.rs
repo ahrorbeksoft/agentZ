@@ -9,6 +9,7 @@ use gpui::{
 use super::back_stack::{BackEntry, Layer};
 use super::mobile_tests::init_shell_with_thread;
 use super::*;
+use crate::machines::Scope;
 use crate::web_routes::Route;
 
 fn phone_with_thread(cx: &mut TestAppContext) -> (gpui::Entity<Shell>, &mut VisualTestContext) {
@@ -208,4 +209,28 @@ fn a_search_keeps_its_results_behind_an_opened_one(cx: &mut TestAppContext) {
     });
     assert!(searching);
     assert!(cx.debug_bounds("phone-row-local-10").is_some());
+}
+
+/// Back from a picked project's list goes to every project's before it leaves the app.
+#[gpui::test]
+fn back_from_a_project_goes_to_all_of_them(cx: &mut TestAppContext) {
+    let (shell, cx) = phone_with_thread(cx);
+    cx.update(|_, cx| {
+        let groups = Machines::global(cx).read(cx).project_groups(cx);
+        Machines::set_scope(Scope::Group(groups[0].key.clone()), cx);
+    });
+    cx.run_until_parked();
+    let go_back = |cx: &mut VisualTestContext| {
+        let went = shell.update_in(cx, |shell, window, cx| shell.go_back(window, cx));
+        cx.run_until_parked();
+        went
+    };
+    let scope =
+        |cx: &mut VisualTestContext| cx.update(|_, cx| Machines::global(cx).read(cx).scope(cx));
+
+    assert!(go_back(cx), "the thread first");
+    assert_ne!(scope(cx), Scope::All);
+    assert!(go_back(cx));
+    assert_eq!(scope(cx), Scope::All);
+    assert!(!go_back(cx));
 }

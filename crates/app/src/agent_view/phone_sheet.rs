@@ -16,6 +16,7 @@ use crate::sheet_drag;
 mod add;
 mod details;
 mod message_actions;
+mod select_text;
 mod snooze;
 mod thread_menu;
 mod thread_settings;
@@ -36,6 +37,10 @@ pub(crate) enum PhoneSheet {
     Snooze,
     /// A message's actions, opened by its long press or the reply footer's More.
     MessageActions {
+        entry: usize,
+    },
+    /// A message's text, to select part of.
+    SelectText {
         entry: usize,
     },
 }
@@ -82,6 +87,7 @@ impl AgentView {
             self.leave_files();
         }
         self.phone_sheet = None;
+        self.drop_selectable_text();
         cx.notify();
     }
 
@@ -110,10 +116,10 @@ impl AgentView {
         let viewport = window.viewport_size();
         let insets = crate::responsive::SafeAreaInsets::current();
         // A sheet whose message is gone (edited away, the thread reloaded) closes.
-        if let PhoneSheet::MessageActions { entry } = sheet
+        if let PhoneSheet::MessageActions { entry } | PhoneSheet::SelectText { entry } = sheet
             && !self.has_message_actions(entry, cx)
         {
-            self.phone_sheet = None;
+            self.close_phone_sheet(cx);
             return None;
         }
         let (title, has_done) = match sheet {
@@ -123,6 +129,7 @@ impl AgentView {
             PhoneSheet::Details if self.shown_file_explorer().is_some() => ("Files", true),
             PhoneSheet::Details => ("Thread details", true),
             PhoneSheet::Snooze => ("Snooze until", false),
+            PhoneSheet::SelectText { .. } => ("Select text", true),
             PhoneSheet::MessageActions { entry } => {
                 if self.message_actions_title(entry, cx) == "Message" {
                     ("Message", false)
@@ -139,6 +146,7 @@ impl AgentView {
             PhoneSheet::ThreadMenu => self.render_thread_menu_sheet(cx).into_any_element(),
             PhoneSheet::Details => self.render_details_sheet(window, cx),
             PhoneSheet::Snooze => self.render_snooze_sheet(cx).into_any_element(),
+            PhoneSheet::SelectText { .. } => self.render_select_text_sheet(window, cx),
             PhoneSheet::MessageActions { entry } => self
                 .render_message_actions_sheet(entry, cx)
                 .into_any_element(),

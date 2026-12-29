@@ -2361,7 +2361,9 @@ touch device), the shell shows its own chrome and the thread view its compact la
   machine, checkout and branch as rows under the composer (`new_thread.rs`'s
   `render_phone_place`). On touch, replies get a footer of
   44 px copy/more buttons and a long press on a bubble or reply opens the message's sheet
-  (copy, edit, resend, fork) instead of the hover bar; a tap on a tool row still toggles it.
+  (copy, select text, edit, resend, fork) instead of the hover bar; Select Text lays the message
+  over its sheet as the browser's own text (`selectable_text.rs`), for the phone's own handles and
+  Copy; a tap on a tool row still toggles it.
   Approvals, questions and forms dock over the composer (`phone_docks.rs`,
   `elicitation_card/phone.rs`) instead of rendering inline twice. The composer rests under them,
   so the turn can still be stopped or told something; while one is written they're a line over
@@ -7424,7 +7426,8 @@ leaves out): what works, how each was tried, and what's left out and why.
 - **Back on a phone** (`shell/back_stack.rs`, `shell/browser.rs`'s `sync_phone_history`):
   Android's Back, the browser's edge swipe and its Back button close what's on top (a menu, a
   dialog, a thread's sheet, the search, a Settings page, a file, Changes, the terminals, a sheet),
-  then the thread, through the threads a subthread belongs to,
+  then the thread, through the threads a subthread belongs to, then a picked project's list for
+  every project's,
   and leave the app only from the list. The history mirrors `Shell::back_stack`, one entry for
   each, so what's closed in the app takes its entry away too. Something new that opens over a
   phone's page needs a `Layer` there. Chrome skips entries made before the page was touched, so

@@ -11,6 +11,7 @@ use gpui::{Context, Window};
 
 use super::Shell;
 use super::mobile_layers::MobileLayer;
+use crate::machines::{Machines, Scope};
 use crate::web_routes::Route;
 
 /// One thing going back leaves.
@@ -25,6 +26,8 @@ pub(super) enum BackEntry {
 /// What can be over a page, from the bottom up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Layer {
+    /// The list of one project or of the chats, picked in place of all.
+    Scope,
     /// The list's search.
     Search,
     /// A thread's name being typed in the list.
@@ -105,6 +108,9 @@ impl Shell {
     /// What's shown on a phone, from the list up.
     pub(super) fn back_stack(&self, window: &Window, cx: &gpui::App) -> Vec<BackEntry> {
         let mut stack = vec![BackEntry::Page(Route::Home)];
+        if self.machines.read(cx).scope(cx) != Scope::All {
+            stack.push(BackEntry::Layer(Layer::Scope));
+        }
         if self.mobile_showing_thread
             && let Some(thread) = self.active_thread
         {
@@ -206,6 +212,7 @@ impl Shell {
                 self.sidebar
                     .update(cx, |sidebar, cx| sidebar.leave_phone_search(window, cx));
             }
+            Some(BackEntry::Layer(Layer::Scope)) => Machines::set_scope(Scope::All, cx),
             Some(BackEntry::Layer(Layer::Rename)) => {
                 self.sidebar
                     .update(cx, |sidebar, cx| sidebar.leave_phone_rename(window, cx));
