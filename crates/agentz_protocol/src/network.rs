@@ -80,19 +80,7 @@ fn default_true() -> bool {
 }
 
 impl NetworkSettings {
-    /// Automatic remote access: LAN, Tailscale, browsers (`tailscale serve` when available),
-    /// and trusting the same Tailscale user — on out of the box with no account required.
-    pub fn remote_access_on() -> Self {
-        Self {
-            this_network: true,
-            tailscale: true,
-            browsers: true,
-            trust_tailscale: true,
-            https_exit: false,
-            connected_apps: true,
-        }
-    }
-
+    /// Automatic remote access: LAN, Tailscale and browsers (`tailscale serve` when available).
     pub fn set_remote_access(&mut self, on: bool) {
         self.this_network = on;
         self.tailscale = on;

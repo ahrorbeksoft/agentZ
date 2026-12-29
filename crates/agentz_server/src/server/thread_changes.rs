@@ -209,6 +209,7 @@ impl Server {
         let stopped_at_block = thread.stopped_at_blocked_action();
         let mut logged_in_or_out = false;
         let mut logged_in_here = false;
+        let mut logout_done = false;
         let mut reported_login = None;
         let mut turn_ended = false;
         let mut subagent_events = Vec::new();
@@ -321,6 +322,7 @@ impl Server {
                         self.reader_logged_out(agent_id, account);
                     }
                 }
+                (_, AgentThreadEvent::LogoutDone) => logout_done = true,
                 (_, AgentThreadEvent::AccountReported(status)) => {
                     reported_login = Some(status.is_logged_in());
                     if let Some(agent_id) = &agent_id {
@@ -458,6 +460,9 @@ impl Server {
                 logged_in_or_out,
                 reported_login,
             );
+            if logout_done && let Some(account) = account {
+                self.end_logged_out_threads(agent_id, account, connection);
+            }
             if let Some(pools) = quota {
                 self.keep_quota(agent_id, account, &pools);
             }

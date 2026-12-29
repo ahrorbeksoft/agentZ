@@ -295,6 +295,17 @@ async fn restart_resyncs_tailscale_serve_even_when_saved_port_matches() {
     // Once synced for this process, applying again with the same port does not re-run it.
     network.apply(false).await;
     assert_eq!(fake.changes().len(), 1);
+
+    // Renamed in Tailscale, the machine is served under its new name, once.
+    fake.write(
+        "status.json",
+        &STATUS.replace("devbox1.tail", "studio.tail"),
+    );
+    for _ in 0..2 {
+        network.refresh_tailscale().await;
+        network.apply(false).await;
+        assert_eq!(fake.changes().len(), 2);
+    }
     network.stop();
 }
 

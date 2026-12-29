@@ -3,7 +3,7 @@
 //! percentage is a window, named by its length as the readers name theirs ("Session",
 //! "Weekly"), and one of a later pool after that pool ("Weekly · Opus", as Claude's reader
 //! names a model's week). A pool of money (Claude's extra usage, Codex's credits) is the
-//! account's extra usage. The snapshot leaves what the reader found of the login (email,
+//! account's extra usage, in the readers' words. The snapshot leaves what the reader found of the login (email,
 //! plan, limit resets) as it was.
 //!
 //! Every thread runs its own agent, and each pushes the limits as it last saw them, which for
@@ -17,7 +17,12 @@ use agent_client_protocol::v1::schema as acp;
 use agent_thread::parse_quota_time;
 use agentz_protocol::accounts::{AccountStatus, ExtraUsage, LimitWindow};
 
-use super::claude::format_money;
+use super::claude::{format_money, is_personal_plan, usage_credits_line};
+use super::codex::credits_left;
+
+/// The pool Claude Agent reports its usage credits in, and Codex its credits.
+const CLAUDES_EXTRA_USAGE: &str = "extra_usage";
+const CODEXS_CREDITS: &str = "credits";
 
 const HOUR: u64 = 3600;
 const DAY: u64 = 24 * HOUR;
@@ -39,8 +44,11 @@ fn apply_quota_at(status: &mut AccountStatus, pools: &[acp::QuotaPool], now: Sys
     let mut extra_usage = None;
     let mut first_pool = true;
     for pool in pools {
-        if let Some(extra) = extra_usage_of(pool) {
+        if let Some(extra) = extra_usage_of(pool, status.plan.as_deref()) {
             extra_usage = extra_usage.or(Some(extra));
+        }
+        // Not a limit of the plan's, even when the agent says it's used up.
+        if &*pool.pool_id.0 == CLAUDES_EXTRA_USAGE {
             continue;
         }
         let pool_windows: Vec<LimitWindow> = pool
@@ -56,8 +64,10 @@ fn apply_quota_at(status: &mut AccountStatus, pools: &[acp::QuotaPool], now: Sys
     status.windows = merge_windows(&status.windows, windows, now);
     status.pool = None;
     status.other_pools.clear();
-    if extra_usage.is_some() {
-        status.extra_usage = extra_usage;
+    match extra_usage {
+        Some(ExtraUsageRead::Line(line)) => status.extra_usage = Some(line),
+        Some(ExtraUsageRead::Nothing) => status.extra_usage = None,
+        None => {}
     }
 }
 
@@ -134,8 +144,9 @@ fn window(pool: &acp::QuotaPool, meter: &acp::QuotaMeter, first_pool: bool) -> O
     let used_percent = match (measured, exceeded) {
         (Some(percent), true) => percent.max(100.),
         (Some(percent), false) => percent,
-        (None, true) => 100.,
-        (None, false) => return None,
+        // A balance that's spent isn't a limit the account waits for.
+        (None, true) if is_window(meter) => 100.,
+        (None, _) => return None,
     };
     let length = meter.window.as_deref().and_then(parse_duration);
     let base = length
@@ -182,9 +193,59 @@ fn pool_name(pool_label: &str, base: &str) -> String {
     }
 }
 
-/// A pool of money, or one that's off with nothing to measure, as the extra usage the readers
-/// show: "$228.60 of $500.00 left this month", "$12.00 spent", or why it's off.
-fn extra_usage_of(pool: &acp::QuotaPool) -> Option<ExtraUsage> {
+/// What a snapshot says of the account's extra usage.
+enum ExtraUsageRead {
+    Line(ExtraUsage),
+    /// There's none to show, so what was read before goes.
+    Nothing,
+}
+
+/// The pool as the account's extra usage, worded as the readers word theirs: the two take
+/// turns on one account, the agent's while a thread of it runs. `None` for a pool that isn't
+/// money, or that says less than a reader does.
+fn extra_usage_of(pool: &acp::QuotaPool, plan: Option<&str>) -> Option<ExtraUsageRead> {
+    match &*pool.pool_id.0 {
+        CLAUDES_EXTRA_USAGE => {
+            let is_personal = plan.is_some_and(is_personal_plan);
+            let is_on = !matches!(pool.state, Some(acp::QuotaPoolState::Unavailable));
+            let line = match pool.meters.first() {
+                None if is_on => return None,
+                None => usage_credits_line(is_personal, false, None, None, ""),
+                Some(meter) => usage_credits_line(
+                    is_personal,
+                    is_on,
+                    meter.limit,
+                    meter.used,
+                    // Without one, the agent has only heard whether they can be used.
+                    meter.unit.as_deref()?,
+                ),
+            };
+            Some(line.map_or(ExtraUsageRead::Nothing, ExtraUsageRead::Line))
+        }
+        CODEXS_CREDITS => {
+            let balance = pool
+                .meters
+                .iter()
+                .find(|meter| meter.unit.as_deref() == Some("credits") && !is_window(meter))
+                .and_then(|meter| {
+                    let is_spent = matches!(meter.status, Some(acp::QuotaMeterStatus::Exceeded));
+                    Some(if is_spent { 0. } else { meter.remaining? })
+                });
+            match balance {
+                Some(balance) if balance > 0. => Some(ExtraUsageRead::Line(credits_left(balance))),
+                // Without credits, a cap on what may be spent is what's left to show.
+                _ => money_of(pool)
+                    .map(ExtraUsageRead::Line)
+                    .or_else(|| balance.map(|_| ExtraUsageRead::Nothing)),
+            }
+        }
+        _ => money_of(pool).map(ExtraUsageRead::Line),
+    }
+}
+
+/// Another agent's pool of money, or one that's off with nothing to measure: "$228.60 of
+/// $500.00 left this month", "$12.00 spent", or why it's off.
+fn money_of(pool: &acp::QuotaPool) -> Option<ExtraUsage> {
     let label = pool.label.clone().unwrap_or_else(|| "Extra usage".into());
     if pool.meters.is_empty() {
         let off = matches!(pool.state, Some(acp::QuotaPoolState::Unavailable));
@@ -198,7 +259,7 @@ fn extra_usage_of(pool: &acp::QuotaPool) -> Option<ExtraUsage> {
         .iter()
         .find(|meter| meter.unit.as_deref().is_some_and(is_currency))?;
     let currency = meter.unit.as_deref().unwrap_or("USD");
-    let money = |amount: f64| format_money(amount * 100., currency);
+    let money = |amount: f64| format_money(amount, currency);
     let period = match meter.window.as_deref().and_then(parse_duration) {
         Some(length) if length_name(length) == Some("Monthly") => " this month",
         _ => "",
@@ -213,6 +274,12 @@ fn extra_usage_of(pool: &acp::QuotaPool) -> Option<ExtraUsage> {
         _ => return None,
     };
     Some(ExtraUsage { label, summary })
+}
+
+/// Whether the meter runs over a time and starts again, as a plan's limits do and a balance
+/// doesn't.
+fn is_window(meter: &acp::QuotaMeter) -> bool {
+    meter.window.is_some()
 }
 
 /// ISO 4217's three capital letters, as ACP names a currency unit.
@@ -280,9 +347,9 @@ mod tests {
                     {"meterId": "seven_day", "label": "Weekly limit", "usedPercent": 10,
                      "window": "P7D"},
                 ]},
-                {"poolId": "extra_usage", "label": "Extra usage", "meters": [
+                {"poolId": "extra_usage", "label": "Extra usage", "state": "available", "meters": [
                     {"meterId": "monthly_cap", "label": "Monthly spend limit", "usedPercent": 40,
-                     "used": 200, "limit": 500, "unit": "USD", "window": "P1M"},
+                     "used": 200, "limit": 500, "unit": "USD"},
                 ]},
             ])),
         );
@@ -313,7 +380,7 @@ mod tests {
         assert_eq!(
             status.extra_usage,
             Some(ExtraUsage {
-                label: "Extra usage".into(),
+                label: "Usage credits".into(),
                 summary: "$300.00 of $500.00 left this month".into(),
             })
         );
@@ -437,23 +504,123 @@ mod tests {
         assert_eq!(used(&status), [("Session", 12.), ("Weekly", 40.)]);
     }
 
-    #[test]
-    fn a_pool_that_is_off_is_extra_usage_off() {
-        let mut status = AccountStatus::default();
+    /// The account's extra usage after a snapshot of `pool`, over a line read before.
+    fn extra_usage_after(plan: &str, pool: serde_json::Value) -> Option<String> {
+        let mut status = AccountStatus {
+            plan: Some(plan.into()),
+            extra_usage: Some(ExtraUsage {
+                label: "Read before".into(),
+                summary: String::new(),
+            }),
+            ..AccountStatus::default()
+        };
         apply_quota(
             &mut status,
             &pools(serde_json::json!([
                 {"poolId": "plan", "meters": [{"meterId": "five_hour", "usedPercent": 5,
                                                "window": "PT5H"}]},
-                {"poolId": "extra_usage", "label": "Extra usage", "state": "unavailable",
-                 "description": "Extra usage is not set up", "meters": []},
+                pool,
             ])),
         );
-        assert_eq!(status.windows.len(), 1);
+        assert_eq!(used(&status), [("Session", 5.)]);
+        status
+            .extra_usage
+            .map(|extra| format!("{} · {}", extra.label, extra.summary))
+    }
+
+    /// Claude Agent's extra usage pool says what its reader says, in the same words
+    /// (`accounts/claude.rs`' `usage_credits_are_read_as_claude_code_shows_them`).
+    #[test]
+    fn claudes_usage_credits_read_as_its_readers() {
+        let on = |amounts: serde_json::Value| {
+            let mut meter = serde_json::json!({"meterId": "monthly_cap",
+                "label": "Monthly spend limit"});
+            let fields = amounts.as_object().expect("fields").clone();
+            meter.as_object_mut().expect("a meter").extend(fields);
+            serde_json::json!({"poolId": "extra_usage", "label": "Extra usage",
+                "state": "available", "meters": [meter]})
+        };
+        let off = serde_json::json!({"poolId": "extra_usage", "label": "Extra usage",
+            "state": "unavailable", "description": "Extra usage is not set up", "meters": []});
         assert_eq!(
-            status.extra_usage.map(|extra| extra.summary),
-            Some("Extra usage is not set up".to_string())
+            extra_usage_after("Ultra", off.clone()).as_deref(),
+            Some("Usage credits · Off")
         );
+        assert_eq!(extra_usage_after("Team Premium", off), None);
+        assert_eq!(
+            extra_usage_after("Pro", on(serde_json::json!({"used": 12, "unit": "USD"}))).as_deref(),
+            Some("Usage credits · Unlimited")
+        );
+        assert_eq!(
+            extra_usage_after("Team", on(serde_json::json!({"used": 12, "unit": "CHF"})))
+                .as_deref(),
+            Some("Usage credits · CHF 12.00 spent")
+        );
+        // A yen has no cents.
+        assert_eq!(
+            extra_usage_after(
+                "Max",
+                on(serde_json::json!({"used": 1200, "limit": 500000, "unit": "JPY"}))
+            )
+            .as_deref(),
+            Some("Usage credits · ¥498,800 of ¥500,000 left this month")
+        );
+        // Only whether it can be used is known: no amounts, and no limit used up either.
+        assert_eq!(
+            extra_usage_after("Max", on(serde_json::json!({"status": "exceeded"}))).as_deref(),
+            Some("Read before · ")
+        );
+    }
+
+    /// Codex's credits as codex-acp reports them: a balance, with a cap on them beside it.
+    #[test]
+    fn codexs_credits_are_no_limit() {
+        let credits = |meters: serde_json::Value| {
+            extra_usage_after(
+                "Plus",
+                serde_json::json!({"poolId": "credits", "label": "Credits", "meters": meters}),
+            )
+        };
+        let balance = |remaining: f64| serde_json::json!({"meterId": "balance", "unit": "credits", "remaining": remaining});
+        let spent = serde_json::json!({"meterId": "balance", "unit": "credits", "remaining": 0,
+            "status": "exceeded"});
+        let cap = serde_json::json!({"meterId": "spend_cap", "label": "Monthly spend limit",
+            "window": "P1M", "unit": "USD", "used": 5, "limit": 20});
+        assert_eq!(
+            credits(serde_json::json!([balance(1240.)])).as_deref(),
+            Some("Credits · 1,240 left")
+        );
+        assert_eq!(credits(serde_json::json!([spent])), None);
+        // Unlimited credits have no meter, and the reader names them.
+        assert_eq!(
+            credits(serde_json::json!([])).as_deref(),
+            Some("Read before · ")
+        );
+        assert_eq!(
+            credits(serde_json::json!([balance(3.), cap])).as_deref(),
+            Some("Credits · 3 left")
+        );
+        assert_eq!(
+            credits(serde_json::json!([spent, cap])).as_deref(),
+            Some("Credits · $15.00 of $20.00 left this month")
+        );
+
+        // A cap counted in credits is a limit that resets.
+        let mut status = AccountStatus::default();
+        apply_quota(
+            &mut status,
+            &pools(serde_json::json!([
+                {"poolId": "codex", "meters": [{"meterId": "primary", "usedPercent": 5,
+                                                "window": "PT5H"}]},
+                {"poolId": "credits", "label": "Credits", "meters": [
+                    balance(30.),
+                    {"meterId": "spend_cap", "window": "P1M", "unit": "credits", "used": 5,
+                     "limit": 20},
+                ]},
+            ])),
+        );
+        assert_eq!(used(&status), [("Session", 5.), ("Monthly · Credits", 25.)]);
+        assert!(status.extra_usage.is_some());
     }
 
     #[test]

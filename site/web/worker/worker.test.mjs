@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import worker from "./index.ts";
-import { api, b64Bytes, makeEnv } from "./test_support.mjs";
+import { api, b64Bytes, makeEnv, registered } from "./test_support.mjs";
 // Cloud Relay's tests and connected apps', run with these.
 import "./apps_mcp.test.mjs";
 import "./apps_oauth.test.mjs";
@@ -50,7 +50,6 @@ test("register, prelogin, login, encrypted vault sync, conflicts, sessions, pass
   assert.equal(reg.status, 201);
   assert.equal(reg.json.user.username, "ahrorbek");
   assert.ok(reg.json.session_token);
-  assert.match(reg.headers.get("set-cookie") || "", /agentz_session=.*; Path=\/api; HttpOnly; SameSite=Lax/);
 
   // Duplicate username rejected case-insensitively
   const dup = await api(env, "POST", "/api/auth/register", {
@@ -109,6 +108,16 @@ test("register, prelogin, login, encrypted vault sync, conflicts, sessions, pass
   assert.equal(put1.status, 200);
   assert.equal(put1.json.revision, 1);
 
+  // A device that holds the latest is only told so; one with any other gets it whole.
+  const held = await api(env, "GET", "/api/sync/vault?known=1", undefined, macAuth);
+  assert.equal(held.status, 200);
+  assert.equal(held.json.revision, 1);
+  assert.equal(held.json.ciphertext, null);
+  for (const known of [0, 2]) {
+    const other = await api(env, "GET", `/api/sync/vault?known=${known}`, undefined, macAuth);
+    assert.equal(other.json.ciphertext, "ZW5jcnlwdGVkLTE=");
+  }
+
   // Stale push from second device gets 409 with latest encrypted blob
   const conflict = await api(
     env,
@@ -162,18 +171,18 @@ test("register, prelogin, login, encrypted vault sync, conflicts, sessions, pass
   assert.equal(rotated.json.vault_revision, 3);
 
   // Second device session was revoked on password change
-  const webMe = await api(env, "GET", "/api/auth/me", undefined, webAuth);
+  const webMe = await api(env, "GET", "/api/sync/vault", undefined, webAuth);
   assert.equal(webMe.status, 401);
 
   // Delete account cascades cleanly
   const deleted = await api(env, "DELETE", "/api/auth/account", { auth_key: authKey2 }, macAuth);
   assert.equal(deleted.status, 200);
 
-  const afterDelete = await api(env, "GET", "/api/auth/me", undefined, macAuth);
+  const afterDelete = await api(env, "GET", "/api/sync/vault", undefined, macAuth);
   assert.equal(afterDelete.status, 401);
 });
 
-test("signed-in sessions: listed with their times, ended from another device, and no cookie without Remember me", async () => {
+test("signed-in sessions: listed with their times, ended from another device, and short without Remember me", async () => {
   const env = makeEnv();
   const authKey = b64Bytes(32, 2);
   const reg = await api(env, "POST", "/api/auth/register", {
@@ -187,9 +196,8 @@ test("signed-in sessions: listed with their times, ended from another device, an
     remember: true,
   });
   assert.equal(reg.status, 201);
-  assert.match(reg.headers.get("set-cookie") || "", /agentz_session=/);
 
-  // A public computer's browser signs in without Remember me: no cookie outlives the tab.
+  // A public computer's browser signs in without Remember me.
   const cafe = await api(env, "POST", "/api/auth/login", {
     username: "cafe_user",
     auth_key: authKey,
@@ -198,7 +206,6 @@ test("signed-in sessions: listed with their times, ended from another device, an
     remember: false,
   });
   assert.equal(cafe.status, 200);
-  assert.equal(cafe.headers.get("set-cookie"), null);
 
   // Its session ends after 2 hours unused and 12 hours at most; the Mac's slides for 30 days.
   const row = (id) =>
@@ -341,4 +348,114 @@ test("D1 invite_codes enforces max_uses and expiry", async () => {
     auth_key: authKey,
   });
   assert.equal(second.status, 403);
+});
+
+test("a failing database answers in JSON, and never as a taken username", async () => {
+  const env = makeEnv({ INVITE_CODES: undefined });
+  const now = Math.floor(Date.now() / 1000);
+  await env.DB.prepare(
+    "INSERT INTO invite_codes (code, max_uses, uses, note, created_at, expires_at) VALUES (?, ?, 0, ?, ?, ?)"
+  )
+    .bind("one-shot-code", 1, "friend", now, now + 3600)
+    .run();
+  const register = () =>
+    api(env, "POST", "/api/auth/register", {
+      username: "alice",
+      invite_code: "one-shot-code",
+      client_salt: b64Bytes(16, 1),
+      kdf_iterations: 200000,
+      auth_key: b64Bytes(32, 2),
+    });
+
+  // D1 drops the connection as the user is written, or someone takes the name just before.
+  const { prepare } = env.DB;
+  const failInsert = (message) => {
+    env.DB.prepare = (query) => {
+      const statement = prepare(query);
+      if (query.startsWith("INSERT INTO users")) {
+        statement.run = async () => {
+          throw new Error(message);
+        };
+      }
+      return statement;
+    };
+  };
+  const logged = console.error;
+  console.error = () => {};
+  try {
+    failInsert("D1_ERROR: Network connection lost.");
+    const failed = await register();
+    assert.equal(failed.status, 500);
+    assert.match(failed.json.error, /Try again in a few minutes/);
+  } finally {
+    console.error = logged;
+  }
+  failInsert("D1_ERROR: UNIQUE constraint failed: users.username_lower: SQLITE_CONSTRAINT");
+  assert.equal((await register()).status, 409);
+
+  // The invite, given back both times, still works.
+  env.DB.prepare = prepare;
+  assert.equal((await register()).status, 201);
+});
+
+test("prelogin's salt for a name nobody has can't be worked out from the source", async () => {
+  // Two deployments without the secret: each made a pepper of its own.
+  const salts = [];
+  for (const env of [makeEnv({ PRELOGIN_PEPPER: undefined }), makeEnv({ PRELOGIN_PEPPER: undefined })]) {
+    const asked = await api(env, "POST", "/api/auth/prelogin", { username: "ghost_user" });
+    assert.equal(asked.status, 200);
+    assert.equal(Buffer.from(asked.json.client_salt, "base64").length, 16);
+    const again = await api(env, "POST", "/api/auth/prelogin", { username: "ghost_user" });
+    assert.equal(again.json.client_salt, asked.json.client_salt);
+    salts.push(asked.json.client_salt);
+  }
+  assert.notEqual(salts[0], salts[1]);
+});
+
+test("tries sent all at once count one by one, per address, until the window passes", async () => {
+  const env = makeEnv();
+  const signIns = (count, address = "198.51.100.7") =>
+    Promise.all(
+      Array.from({ length: count }, () =>
+        api(env, "POST", "/api/auth/login", {}, { "CF-Connecting-IP": address })
+      )
+    );
+  const refused = (answers) => answers.filter((answer) => answer.status === 429).length;
+
+  assert.equal(refused(await signIns(40)), 15);
+  assert.equal(refused(await signIns(1, "203.0.113.9")), 0);
+
+  // A refused try doesn't put the end of the window off.
+  await env.DB.prepare("UPDATE rate_limits SET window_start = window_start - 880").run();
+  assert.equal(refused(await signIns(1)), 1);
+  await env.DB.prepare("UPDATE rate_limits SET window_start = window_start - 40").run();
+  assert.equal(refused(await signIns(26)), 1);
+
+  const prelogins = await Promise.all(
+    Array.from({ length: 61 }, () => api(env, "POST", "/api/auth/prelogin", { username: "someone" }))
+  );
+  assert.equal(refused(prelogins), 1);
+});
+
+test("the scheduled sweep deletes ended sessions and old tries, and keeps the rest", async () => {
+  // Without Cloud Relay's configuration, which the sweep mustn't depend on.
+  const env = makeEnv();
+  const { reg, auth } = await registered(env, "sweeper");
+  const now = Math.floor(Date.now() / 1000);
+  const ended = await api(env, "POST", "/api/auth/login", { username: "sweeper", auth_key: b64Bytes(32, 2) });
+  await env.DB.prepare("UPDATE sessions SET expires_at = ? WHERE id = ?")
+    .bind(now - 1, ended.json.session_id)
+    .run();
+  // The login's try is older than any window; the registration's hour isn't over.
+  await env.DB.prepare(
+    "UPDATE rate_limits SET window_start = window_start - CASE WHEN bucket LIKE 'login:%' THEN 3600 ELSE 3000 END"
+  ).run();
+
+  await worker.scheduled({}, env);
+
+  const sessions = await env.DB.prepare("SELECT id FROM sessions").all();
+  assert.deepEqual(sessions.results, [{ id: reg.json.session_id }]);
+  const tries = await env.DB.prepare("SELECT bucket FROM rate_limits").all();
+  assert.deepEqual(tries.results, [{ bucket: "register:198.51.100.7" }]);
+  assert.equal((await api(env, "GET", "/api/sync/vault", undefined, auth)).status, 200);
 });

@@ -265,69 +265,26 @@ fn network_status() -> Result<CatalogAction, Failure> {
     ))
 }
 
-/// The switches a `network_set` call turns, named as the schema names them.
-pub(super) const SWITCHES: [(&str, &str); 5] = [
-    ("thisNetwork", "This network listens"),
-    ("tailscale", "Tailscale listens"),
-    ("browsers", "Browsers can pair"),
-    (
-        "trustTailscale",
-        "Tailscale devices of yours come in without a code",
-    ),
-    (
-        "httpsExit",
-        "Agent HTTPS exit — other machines' agents reach their vendors through this one",
-    ),
-];
-
-/// The call's switches applied over `current`, which may be newer than the card's read.
-fn settings_with(arguments: &Map<String, Value>, current: &NetworkSettings) -> NetworkSettings {
-    NetworkSettings {
-        this_network: arguments
-            .get("thisNetwork")
-            .and_then(Value::as_bool)
-            .unwrap_or(current.this_network),
-        tailscale: arguments
-            .get("tailscale")
-            .and_then(Value::as_bool)
-            .unwrap_or(current.tailscale),
-        browsers: arguments
-            .get("browsers")
-            .and_then(Value::as_bool)
-            .unwrap_or(current.browsers),
-        trust_tailscale: arguments
-            .get("trustTailscale")
-            .and_then(Value::as_bool)
-            .unwrap_or(current.trust_tailscale),
-        https_exit: arguments
-            .get("httpsExit")
-            .and_then(Value::as_bool)
-            .unwrap_or(current.https_exit),
-        // The user's alone to turn, in Settings › Sharing.
-        connected_apps: current.connected_apps,
-    }
-}
+/// The switch `network_set` turns, as its cards name it.
+pub(super) const HTTPS_EXIT: &str =
+    "Agent HTTPS exit — other machines' agents reach their vendors through this one";
 
 fn network_set(server: &Server, arguments: &Map<String, Value>) -> Result<CatalogAction, Failure> {
-    // Every switch the call leaves out keeps what the machine has — read the status first.
-    let current: NetworkSettings = server.network.status().settings;
-    let settings = settings_with(arguments, &current);
-    if settings == current {
-        return Err(invalid("Nothing changes: give a switch to turn."));
+    let Some(on) = arguments.get("httpsExit").and_then(Value::as_bool) else {
+        return Err(invalid("Give httpsExit, true or false."));
+    };
+    if server.network.status().settings.https_exit == on {
+        return Err(invalid(&format!(
+            "The Agent HTTPS exit is {} already.",
+            if on { "on" } else { "off" }
+        )));
     }
-    // The card spells out exactly what turns on or off.
-    let mut lines = Vec::new();
-    for (key, name) in SWITCHES {
-        let (before, after) = (current_field(&current, key), current_field(&settings, key));
-        if before != after {
-            lines.push(format!("{name}: {}", if after { "on" } else { "off" }));
-        }
-    }
-    let arguments = arguments.clone();
-    // The switches land on the status as it is when the call runs — a card answered late
-    // doesn't roll back what the user changed meanwhile.
+    let lines = vec![format!("{HTTPS_EXIT}: {}", if on { "on" } else { "off" })];
     let start: Start = Box::new(move |server, finish| {
-        let settings = settings_with(&arguments, &server.network.status().settings);
+        let settings = NetworkSettings {
+            https_exit: on,
+            ..server.network.status().settings
+        };
         let set = Request::Network(NetworkRequest::Set(settings));
         answered(set, |_, response| {
             matches!(
@@ -343,17 +300,6 @@ fn network_set(server: &Server, arguments: &Map<String, Value>) -> Result<Catalo
         "agentz_network_set".to_string(),
         start,
     ))
-}
-
-fn current_field(settings: &NetworkSettings, key: &str) -> bool {
-    match key {
-        "thisNetwork" => settings.this_network,
-        "tailscale" => settings.tailscale,
-        "browsers" => settings.browsers,
-        "trustTailscale" => settings.trust_tailscale,
-        "httpsExit" => settings.https_exit,
-        _ => false,
-    }
 }
 
 fn device_revoke(

@@ -127,9 +127,11 @@ impl AgentThread {
         self.view.state.login_notice = None;
     }
 
-    /// Logs out of the agent. A thread then asks to log in again, as in Zed.
+    /// Logs out of the agent, once it's connected. A thread then asks to log in again, as in
+    /// Zed.
     pub fn logout(&mut self) {
         let Some(connection) = self.connection.clone() else {
+            self.logout_once_connected = self.view.state.status == ConnectionStatus::Connecting;
             return;
         };
         if !self.supports_logout() {

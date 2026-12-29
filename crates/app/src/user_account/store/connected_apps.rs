@@ -89,7 +89,7 @@ impl UserAccountStore {
                     Err(error) if is_unauthorized(&error) => {}
                     Err(error) => {
                         log::warn!("failed to load the account's connected apps: {error:#}");
-                        this.apps.error = Some(format!("Couldn't read them: {error:#}"));
+                        this.apps.error = Some(error.to_string());
                     }
                 }
                 cx.notify();
@@ -123,7 +123,7 @@ impl UserAccountStore {
                         this.handle_session_expired(&token, format!("{error:#}"), cx);
                     }
                     Err(error) => {
-                        this.apps.error = Some(format!("Couldn't remove it: {error:#}"));
+                        this.apps.error = Some(format!("It's still connected. {error}"));
                     }
                 }
                 cx.notify();

@@ -11,6 +11,7 @@
 // provisions it again after it was reclaimed, and unlinks.
 
 import type { Env, SessionRow } from "./index.ts";
+import { errorResponse, jsonResponse, nowSecs, readJson } from "./http.ts";
 import {
   type CfConfig,
   configureTunnelIngress,
@@ -20,10 +21,15 @@ import {
   getTunnelToken,
   loadCfConfig,
   teardownCloudflareResources,
+  tunnelExists,
 } from "./relay_cloudflare.ts";
 import { machineFor, newMachineToken, signAccess, signingKey } from "./relay_access.ts";
 
-const ONLINE_WINDOW_SECS = 180;
+/**
+ * How old a machine's `last_seen_at` gets before a heartbeat that changes nothing else writes it
+ * again. Only the reclaiming of tunnels idle for a week reads it, and machines beat every minute.
+ */
+const LAST_SEEN_REFRESH_SECS = 10 * 60;
 const MACHINE_ID_RE = /^[a-zA-Z0-9._-]{4,128}$/;
 const TUNNELS_PREFIX = "/api/relay/tunnels/";
 
@@ -50,36 +56,14 @@ interface Tunnel {
   generation: number;
 }
 
-function nowSecs(): number {
-  return Math.floor(Date.now() / 1000);
-}
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: {
-      "Content-Type": "application/json; charset=utf-8",
-      "Cache-Control": "no-store",
-    },
-  });
-}
-
-function errorResponse(status: number, message: string, extra?: Record<string, unknown>): Response {
-  return jsonResponse({ error: message, ...extra }, status);
-}
-
-async function readJson<T>(request: Request): Promise<T | null> {
-  try {
-    return (await request.json()) as T;
-  } catch {
-    return null;
-  }
-}
-
 function validateMachineId(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   const trimmed = raw.trim();
   return MACHINE_ID_RE.test(trimmed) ? trimmed : null;
+}
+
+function machineName(raw: unknown): string {
+  return (typeof raw === "string" ? raw.trim() : "").slice(0, 80) || "agentZ machine";
 }
 
 function validatePort(raw: unknown): number | null {
@@ -129,6 +113,24 @@ async function tunnelRow(env: Env, machineId: string): Promise<RelayTunnelRow | 
     .first<RelayTunnelRow>();
 }
 
+function provisioningFailed(error: unknown): Response {
+  const message = error instanceof Error ? error.message : "Failed to provision tunnel.";
+  return errorResponse(502, message);
+}
+
+/** Tears a tunnel down, or logs what stays behind at Cloudflare for someone to delete there. */
+async function teardownOrLog(
+  cfg: CfConfig,
+  tunnelId: string | null,
+  dnsRecordId: string | null
+): Promise<void> {
+  try {
+    await teardownCloudflareResources(cfg, tunnelId, dnsRecordId);
+  } catch (error) {
+    console.error(`left tunnel ${tunnelId} and DNS record ${dnsRecordId} at Cloudflare`, error);
+  }
+}
+
 /**
  * The machine's tunnel, reused while Cloudflare still has it, else made again under the
  * hostname it had (`existing`, its row), or for the first time.
@@ -146,17 +148,29 @@ async function ensureTunnel(
   const label = await deriveRelayLabel(userId, machineId);
   const hostname = existing?.hostname || `${label}.${cfg.domain}`;
 
-  // Reuse existing live tunnel when present; fall back to recreating if Cloudflare dropped it.
+  // Only a tunnel Cloudflare says is gone is made again. Any other failure (its API down, too
+  // many requests, the database) leaves the tunnel and its record, which likely still work.
   if (existing?.tunnel_id) {
+    let tunnelToken: string | null = null;
+    let dnsRecordId = existing.dns_record_id;
     try {
-      if (existing.origin_port !== port) {
-        await configureTunnelIngress(cfg, existing.tunnel_id, hostname, port);
+      if (await tunnelExists(cfg, existing.tunnel_id)) {
+        if (existing.origin_port !== port) {
+          await configureTunnelIngress(cfg, existing.tunnel_id, hostname, port);
+        }
+        // Puts back a record that went missing, without which the name leads nowhere.
+        dnsRecordId = await ensureDnsRecord(cfg, hostname, existing.tunnel_id, dnsRecordId);
+        tunnelToken = await getTunnelToken(cfg, existing.tunnel_id);
       }
-      const tunnelToken = await getTunnelToken(cfg, existing.tunnel_id);
+    } catch (error) {
+      return provisioningFailed(error);
+    }
+    if (tunnelToken) {
       await env.DB.prepare(
-        "UPDATE relay_tunnels SET name = ?, origin_port = ?, last_seen_at = ?, reclaimed_at = NULL WHERE machine_id = ?"
+        "UPDATE relay_tunnels SET name = ?, dns_record_id = ?, origin_port = ?, last_seen_at = ?, " +
+          "reclaimed_at = NULL WHERE machine_id = ?"
       )
-        .bind(name, port, now, machineId)
+        .bind(name, dnsRecordId, port, now, machineId)
         .run();
       return {
         machine_id: machineId,
@@ -165,16 +179,14 @@ async function ensureTunnel(
         tunnel_token: tunnelToken,
         generation: existing.generation,
       };
-    } catch {
-      // Tunnel disappeared externally; clean up any stale DNS and recreate below.
-      await teardownCloudflareResources(cfg, existing.tunnel_id, existing.dns_record_id).catch(
-        () => {}
-      );
     }
   }
 
   const nextGeneration = (existing?.generation ?? 0) + 1;
-  const tunnelName = `agentz-${label}-g${nextGeneration}`;
+  // Cloudflare refuses a name a tunnel has already, so one left behind (a teardown that failed,
+  // an answer that was lost) would keep this machine from ever being linked again.
+  const suffix = crypto.randomUUID().slice(0, 8);
+  const tunnelName = `agentz-${label}-g${nextGeneration}-${suffix}`;
   let tunnel: { id: string; token: string } | null = null;
   let dnsRecordId: string | null = null;
   try {
@@ -183,10 +195,9 @@ async function ensureTunnel(
     dnsRecordId = await ensureDnsRecord(cfg, hostname, tunnel.id, existing?.dns_record_id ?? null);
   } catch (error) {
     if (tunnel) {
-      await teardownCloudflareResources(cfg, tunnel.id, dnsRecordId).catch(() => {});
+      await teardownOrLog(cfg, tunnel.id, dnsRecordId);
     }
-    const message = error instanceof Error ? error.message : "Failed to provision tunnel.";
-    return errorResponse(502, message);
+    return provisioningFailed(error);
   }
 
   if (existing) {
@@ -255,10 +266,13 @@ async function heartbeat(env: Env, existing: RelayTunnelRow, request: Request): 
     }
   }
 
+  const now = nowSecs();
+  const changed = name !== existing.name || (port !== null && port !== existing.origin_port);
+  if (!changed && now - existing.last_seen_at < LAST_SEEN_REFRESH_SECS) return null;
   await env.DB.prepare(
     "UPDATE relay_tunnels SET name = ?, origin_port = ?, last_seen_at = ? WHERE machine_id = ?"
   )
-    .bind(name, port ?? existing.origin_port, nowSecs(), existing.machine_id)
+    .bind(name, port ?? existing.origin_port, now, existing.machine_id)
     .run();
   return null;
 }
@@ -267,9 +281,7 @@ async function heartbeat(env: Env, existing: RelayTunnelRow, request: Request): 
 async function unlink(env: Env, existing: RelayTunnelRow): Promise<void> {
   const cfg = loadCfConfig(env);
   if (cfg) {
-    await teardownCloudflareResources(cfg, existing.tunnel_id, existing.dns_record_id).catch(
-      () => {}
-    );
+    await teardownOrLog(cfg, existing.tunnel_id, existing.dns_record_id);
   }
   await env.DB.prepare("DELETE FROM relay_tunnels WHERE machine_id = ?")
     .bind(existing.machine_id)
@@ -292,49 +304,20 @@ export async function handleRelayApi(
   const path = url.pathname;
   const method = request.method;
 
-  if (path === "/api/relay/tunnels" && method === "GET") {
-    const now = nowSecs();
-    const { results } = await env.DB.prepare(
-      "SELECT machine_id, hostname, name, tunnel_id, created_at, last_seen_at, reclaimed_at " +
-        "FROM relay_tunnels WHERE user_id = ? ORDER BY last_seen_at DESC"
-    )
-      .bind(session.user_id)
-      .all<RelayTunnelRow>();
-
-    return jsonResponse({
-      configured: loadCfConfig(env) !== null,
-      tunnels: results.map((row) => ({
-        machine_id: row.machine_id,
-        hostname: row.hostname,
-        name: row.name,
-        online: row.tunnel_id !== null && now - row.last_seen_at <= ONLINE_WINDOW_SECS,
-        created_at: row.created_at,
-        last_seen_at: row.last_seen_at,
-      })),
-    });
-  }
-
-  // A short-lived credential for one of the account's machines, by its relay hostname or id.
+  // A short-lived credential for one of the account's machines, by its relay hostname.
   if (path === "/api/relay/access" && method === "POST") {
     const key = await signingKey(env);
     if (!key) return signingNotConfigured();
-    const body = await readJson<{ hostname?: unknown; machine_id?: unknown }>(request);
+    const body = await readJson<{ hostname?: unknown }>(request);
     const hostname = typeof body?.hostname === "string" ? body.hostname.trim().toLowerCase() : "";
-    const machineId = validateMachineId(body?.machine_id);
-    if (!hostname && !machineId) {
-      return errorResponse(400, "A machine's relay hostname or machine_id is required.");
+    if (!hostname) {
+      return errorResponse(400, "A machine's relay hostname is required.");
     }
-    const row = hostname
-      ? await env.DB.prepare(
-          "SELECT machine_id, hostname FROM relay_tunnels WHERE hostname = ? AND user_id = ?"
-        )
-          .bind(hostname, session.user_id)
-          .first<{ machine_id: string; hostname: string }>()
-      : await env.DB.prepare(
-          "SELECT machine_id, hostname FROM relay_tunnels WHERE machine_id = ? AND user_id = ?"
-        )
-          .bind(machineId, session.user_id)
-          .first<{ machine_id: string; hostname: string }>();
+    const row = await env.DB.prepare(
+      "SELECT machine_id, hostname FROM relay_tunnels WHERE hostname = ? AND user_id = ?"
+    )
+      .bind(hostname, session.user_id)
+      .first<{ machine_id: string; hostname: string }>();
     if (!row) {
       return errorResponse(404, "That machine isn't linked to Cloud Relay on your account.");
     }
@@ -360,8 +343,7 @@ export async function handleRelayApi(
     if (!machineId || !port) {
       return errorResponse(400, "Valid machine_id and local port are required.");
     }
-    const name =
-      (typeof body?.name === "string" ? body.name.trim() : "").slice(0, 80) || "agentZ machine";
+    const name = machineName(body?.name);
 
     const existing = await tunnelRow(env, machineId);
     if (existing && existing.user_id !== session.user_id) {
@@ -449,8 +431,7 @@ export async function handleMachineRelayApi(
     const port = validatePort(body?.port);
     if (validateMachineId(body?.machine_id) !== machine.machine_id) return notItsOwn();
     if (!port) return errorResponse(400, "A valid local port is required.");
-    const name =
-      (typeof body?.name === "string" ? body.name.trim() : "").slice(0, 80) || "agentZ machine";
+    const name = machineName(body?.name);
     const existing = await tunnelRow(env, machine.machine_id);
     const tunnel = await ensureTunnel(
       env,
@@ -498,7 +479,7 @@ export async function deleteAllUserRelayTunnels(env: Env, userId: string): Promi
 
   if (cfg) {
     for (const row of results) {
-      await teardownCloudflareResources(cfg, row.tunnel_id, row.dns_record_id).catch(() => {});
+      await teardownOrLog(cfg, row.tunnel_id, row.dns_record_id);
     }
   }
   await env.DB.prepare("DELETE FROM relay_tunnels WHERE user_id = ?").bind(userId).run();
@@ -525,11 +506,13 @@ export async function reclaimIdleTunnels(env: Env): Promise<number> {
   for (const row of results) {
     try {
       await teardownCloudflareResources(cfg, row.tunnel_id, row.dns_record_id);
+      // Also for a machine that beat meanwhile: its tunnel is gone, and its next heartbeat has
+      // to hear that. One that got a new tunnel meanwhile keeps it.
       await env.DB.prepare(
         "UPDATE relay_tunnels SET tunnel_id = NULL, dns_record_id = NULL, reclaimed_at = ? " +
-          "WHERE machine_id = ? AND last_seen_at < ?"
+          "WHERE machine_id = ? AND tunnel_id = ?"
       )
-        .bind(now, row.machine_id, cutoff)
+        .bind(now, row.machine_id, row.tunnel_id)
         .run();
       reclaimed += 1;
     } catch {

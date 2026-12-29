@@ -12,6 +12,7 @@
 
 mod api;
 mod cloudflared;
+mod connection;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -25,12 +26,29 @@ use tokio::process::Command;
 use super::Network;
 use super::account_access::AccessKey;
 use api::{Ensured, HeartbeatError, RelayApiError, delete_tunnel, ensure_tunnel, send_heartbeat};
+use connection::{TunnelChange, TunnelConnection};
 
 const RELAY_FILE: &str = "relay.json";
 /// A second in tests, which watch heartbeats go.
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 60 });
 const STABLE_UPTIME: Duration = Duration::from_secs(30);
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
+/// The waits after a download of `cloudflared` that went on for a while and failed: each try
+/// can take tens of MB. One that fails at once, as offline, is tried again as anything else.
+const DOWNLOAD_BACKOFF: Duration = Duration::from_secs(5 * 60);
+const MAX_DOWNLOAD_BACKOFF: Duration = Duration::from_secs(60 * 60);
+/// How often `cloudflared` is asked whether it has a connection while it has none…
+const CONNECTING_POLL: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 1000 });
+/// …and once it has.
+const CONNECTED_POLL: Duration = Duration::from_millis(if cfg!(test) { 100 } else { 30_000 });
+/// How long without a connection `cloudflared` runs before it's started again. By itself it
+/// goes from QUIC to HTTP/2, on a network that blocks UDP, only when it never connected with
+/// QUIC since it started, and takes about two minutes for it. A new one also learns whether
+/// its tunnel is gone.
+const RESTART_UNCONNECTED: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 4 * 60 });
+/// How long a `cloudflared` that can't be asked is shown as connecting.
+const UNANSWERED_CONNECTS: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 15 });
+const NO_CONNECTION: &str = "No connection to Cloudflare; trying again.";
 /// Shown once the Worker no longer knows this machine's relay credential: Cloud Relay was
 /// unlinked elsewhere (the account deleted, say). A signed-in app links it again.
 const LINK_REMOVED: &str = "Cloud Relay's link to this machine was removed. Turn it on again \
@@ -480,7 +498,7 @@ impl Network {
 
     async fn relay_supervisor_loop(&self, supervisor: u64, mut cached_token: Option<String>) {
         let mut backoff = Duration::from_secs(2);
-        let mut use_http2 = false;
+        let mut download_backoff = DOWNLOAD_BACKOFF;
 
         loop {
             let stored = {
@@ -506,6 +524,7 @@ impl Network {
                 continue;
             };
 
+            let looking_since = Instant::now();
             let binary = match self.cloudflared().await {
                 Ok(path) => {
                     if let Some(mut relay) = self.supervised(supervisor) {
@@ -519,8 +538,13 @@ impl Network {
                         RelayState::Error,
                         Some(format!("cloudflared unavailable: {error:#}")),
                     );
-                    tokio::time::sleep(backoff).await;
-                    backoff = (backoff * 2).min(MAX_BACKOFF);
+                    if looking_since.elapsed() >= STABLE_UPTIME {
+                        tokio::time::sleep(download_backoff).await;
+                        download_backoff = (download_backoff * 2).min(MAX_DOWNLOAD_BACKOFF);
+                    } else {
+                        tokio::time::sleep(backoff).await;
+                        backoff = (backoff * 2).min(MAX_BACKOFF);
+                    }
                     continue;
                 }
             };
@@ -570,10 +594,15 @@ impl Network {
                 break;
             };
 
-            let protocol = if use_http2 { "http2" } else { "quic" };
+            let metrics_port = free_loopback_port();
             let mut command = Command::new(&binary);
+            command.args(["tunnel", "--no-autoupdate"]);
+            if let Some(port) = metrics_port {
+                command.args(["--metrics", &format!("127.0.0.1:{port}")]);
+            }
+            // With no protocol named: told one, `cloudflared` never tries the other.
             command
-                .args(["tunnel", "--no-autoupdate", "--protocol", protocol, "run"])
+                .arg("run")
                 .env("TUNNEL_TOKEN", &tunnel_token)
                 .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::null())
@@ -597,8 +626,10 @@ impl Network {
             };
 
             let started_at = Instant::now();
-            self.set_relay_state(supervisor, RelayState::Connected, None);
+            self.set_relay_state(supervisor, RelayState::Connecting, None);
 
+            let mut connection = TunnelConnection::new(metrics_port);
+            let mut unconnected = false;
             let mut heartbeat = tokio::time::interval(HEARTBEAT_INTERVAL);
             heartbeat.tick().await;
             let mut needs_reprovision = false;
@@ -607,6 +638,24 @@ impl Network {
             let exit_status = loop {
                 tokio::select! {
                     status = child.wait() => break Some(status),
+                    change = connection.next_change() => match change {
+                        TunnelChange::Connected => {
+                            self.set_relay_state(supervisor, RelayState::Connected, None);
+                        }
+                        TunnelChange::Lost => self.set_relay_state(
+                            supervisor,
+                            RelayState::Connecting,
+                            Some(NO_CONNECTION.into()),
+                        ),
+                        TunnelChange::GaveUp => {
+                            log::info!("starting cloudflared again: it has had no connection");
+                            unconnected = true;
+                            if let Err(error) = child.kill().await {
+                                log::debug!("killing cloudflared with no connection: {error}");
+                            }
+                            break None;
+                        }
+                    },
                     _ = async {
                         tokio::select! {
                             _ = heartbeat.tick() => {}
@@ -651,7 +700,7 @@ impl Network {
                 self.relay_link_removed(supervisor);
                 break;
             }
-            if needs_reprovision {
+            if needs_reprovision || unconnected {
                 backoff = Duration::from_secs(2);
                 continue;
             }
@@ -660,8 +709,6 @@ impl Network {
             if uptime >= STABLE_UPTIME {
                 backoff = Duration::from_secs(2);
             } else {
-                // Fast exit on QUIC often means UDP/7844 is blocked; fall back to HTTP/2.
-                use_http2 = !use_http2;
                 backoff = (backoff * 2).min(MAX_BACKOFF);
             }
             let detail = match exit_status {
@@ -734,6 +781,14 @@ impl Network {
         }
         self.poke();
     }
+}
+
+/// A port of 127.0.0.1 free just now, for `cloudflared`'s metrics.
+fn free_loopback_port() -> Option<u16> {
+    let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .map_err(|error| log::warn!("finding a port for cloudflared's metrics: {error}"))
+        .ok()?;
+    Some(listener.local_addr().ok()?.port())
 }
 
 /// The link a session's ensure answered with: the machine's credential, the account and

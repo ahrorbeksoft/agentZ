@@ -7,20 +7,15 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::time::Duration;
 
-use anyhow::{Context as _, Result};
+use anyhow::Result;
 use rusqlite::types::Value as SqlValue;
-use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
 
-use super::{Parsed, Speed, Tokens, dedupe_key, timestamp_ms, token_count};
+use super::{Parsed, Speed, Tokens, dedupe_key, files, timestamp_ms, token_count};
 
 /// The database's name in its folder.
 pub(super) const DATABASE: &str = "sessions.db";
-
-/// How long a read waits for Devin's own writes, which are short.
-const BUSY_TIMEOUT: Duration = Duration::from_millis(250);
 
 pub(super) struct DevinRead {
     pub parsed: Vec<Parsed>,
@@ -30,12 +25,7 @@ pub(super) struct DevinRead {
 
 /// The calls in the rows after `after_row`.
 pub(super) fn read(database: &Path, after_row: i64) -> Result<DevinRead> {
-    let connection = Connection::open_with_flags(
-        database,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .with_context(|| format!("opening {}", database.display()))?;
-    connection.busy_timeout(BUSY_TIMEOUT)?;
+    let connection = files::open_database(database)?;
 
     let mut sessions: HashMap<String, (Option<String>, Option<String>)> = HashMap::new();
     let mut statement = connection.prepare("SELECT * FROM sessions")?;

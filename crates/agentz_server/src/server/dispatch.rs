@@ -815,13 +815,6 @@ impl Server {
                 }
                 Ok(Response::Ok)
             }
-            Request::CheckLogin(connection) => {
-                self.update_thread(connection, |thread| thread.check_login())?;
-                if let ConnectionId::LoginSession(login_session_id) = connection {
-                    self.check_login_session_with_command(login_session_id);
-                }
-                Ok(Response::Ok)
-            }
 
             Request::OpenLoginSession { agent_id, account } => {
                 self.client(client)?;

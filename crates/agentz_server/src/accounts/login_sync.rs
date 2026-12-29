@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 use super::descriptions::{inside, remove_file};
+use crate::network::write_private;
 
 /// The long-lived token made for an account's other machines: on the source, as made; on a
 /// target, as run in [`TokenLogin::variable`].
@@ -101,10 +102,7 @@ impl LoginSync {
         match self {
             LoginSync::Never => bail!("this agent's login never leaves its machine"),
             LoginSync::KeyAccounts => bail!("only an account that logs in with an API key syncs"),
-            LoginSync::Token(_) => Ok(read_optional(&home.join(LONG_LIVED_TOKEN_FILE))?
-                .map(|token| token.trim().to_string())
-                .filter(|token| !token.is_empty())
-                .map(LoginCopy::Token)),
+            LoginSync::Token(_) => Ok(synced_token(home)?.map(LoginCopy::Token)),
             LoginSync::Files(paths) => {
                 let mut files = Vec::new();
                 for path in paths {
@@ -146,7 +144,7 @@ impl LoginSync {
                     matches!(self, LoginSync::Token(_)),
                     "this agent takes no long-lived token"
                 );
-                write_private(&home.join(LONG_LIVED_TOKEN_FILE), token)?;
+                write_private(&home.join(LONG_LIVED_TOKEN_FILE), token.as_bytes())?;
                 Ok(false)
             }
             LoginCopy::Files(files) => {
@@ -161,7 +159,7 @@ impl LoginSync {
                         "{} isn't part of this agent's login",
                         file.path
                     );
-                    write_private(&inside(home, &file.path)?, &file.contents)?;
+                    write_private(&inside(home, &file.path)?, file.contents.as_bytes())?;
                 }
                 Ok(false)
             }
@@ -203,14 +201,12 @@ impl LoginSync {
 
 /// The long-lived token a target account in `home` runs on, if it was sent one.
 pub fn synced_token(home: &Path) -> Result<Option<String>> {
-    Ok(read_optional(&home.join(LONG_LIVED_TOKEN_FILE))?
-        .map(|token| token.trim().to_string())
-        .filter(|token| !token.is_empty()))
+    read_trimmed(&home.join(LONG_LIVED_TOKEN_FILE))
 }
 
 /// Keeps the long-lived token made on the source.
 pub fn store_long_lived_token(home: &Path, token: &str) -> Result<()> {
-    write_private(&home.join(LONG_LIVED_TOKEN_FILE), token)
+    write_private(&home.join(LONG_LIVED_TOKEN_FILE), token.as_bytes())
 }
 
 /// The SHA-256 of a login, to tell when it changed.
@@ -250,7 +246,7 @@ pub fn set_target_tokens(home: &Path, tokens: &BTreeMap<String, String>) -> Resu
     if tokens.is_empty() {
         return remove_file(&path);
     }
-    write_private(&path, &serde_json::to_string_pretty(tokens)?)
+    write_private(&path, &serde_json::to_vec_pretty(tokens)?)
 }
 
 /// On a target: how it reaches the source.
@@ -263,7 +259,7 @@ pub fn pull_access(home: &Path) -> Result<Option<PullAccess>> {
 pub fn set_pull_access(home: &Path, access: &PullAccess) -> Result<()> {
     write_private(
         &home.join(PULL_ACCESS_FILE),
-        &serde_json::to_string_pretty(access)?,
+        &serde_json::to_vec_pretty(access)?,
     )
 }
 
@@ -355,33 +351,11 @@ fn read_optional(path: &Path) -> Result<Option<String>> {
     }
 }
 
-/// Writes a file only the user can read, replacing it whole, so an agent reading it never
-/// sees half of it.
-fn write_private(path: &Path, contents: &str) -> Result<()> {
-    let folder = path.parent().context("a file has a folder")?;
-    std::fs::create_dir_all(folder).with_context(|| format!("creating {}", folder.display()))?;
-    let name = path
-        .file_name()
-        .context("a file has a name")?
-        .to_string_lossy();
-    let temporary = folder.join(format!(".{name}.agentz-sync"));
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options
-        .open(&temporary)
-        .with_context(|| format!("writing {}", temporary.display()))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        file.set_permissions(std::fs::Permissions::from_mode(0o600))
-            .with_context(|| format!("writing {}", temporary.display()))?;
-    }
-    std::io::Write::write_all(&mut file, contents.as_bytes())
-        .with_context(|| format!("writing {}", temporary.display()))?;
-    drop(file);
-    std::fs::rename(&temporary, path).with_context(|| format!("writing {}", path.display()))
+/// A login kept in a file of its own, or none when it's empty.
+pub(super) fn read_trimmed(path: &Path) -> Result<Option<String>> {
+    Ok(read_optional(path)?
+        .map(|text| text.trim().to_string())
+        .filter(|text| !text.is_empty()))
 }
 
 #[cfg(test)]
