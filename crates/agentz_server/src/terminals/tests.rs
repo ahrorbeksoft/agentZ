@@ -355,6 +355,12 @@ async fn selects_scrolls_and_pastes() {
         screen_lines: 5,
         ..TerminalSize::default()
     });
+    // The terminal echoes typed text a character at a time, so the prompt can land inside a
+    // line typed before it.
+    wait_for(&mut terminal, &mut inbox, |terminal| {
+        terminal.screen_text().starts_with('$')
+    })
+    .await;
     terminal.input(TerminalInput::Bytes(
         b"for i in 1 2 3 4 5 6 7 8; do echo line$i; done\n".to_vec(),
     ));

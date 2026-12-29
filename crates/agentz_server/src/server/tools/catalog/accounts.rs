@@ -170,12 +170,17 @@ fn account_make_default(
 ) -> Result<CatalogAction, Failure> {
     let agent_id = agent(server, arguments)?;
     let account = account_named(server, &agent_id, arguments)?;
-    Ok(bare(
+    // What the user's next threads may do without asking is theirs to decide.
+    let must_ask = starts_never_asking(server, &agent_id, account);
+    let mut action = bare(
         format!(
             "Make {} {agent_id}'s account for new threads",
             account_label(server, &agent_id, account)
         ),
-        Vec::new(),
+        match must_ask {
+            true => vec!["New threads on it start in a mode that never asks.".to_string()],
+            false => Vec::new(),
+        },
         format!("agentz_account_make_default:{agent_id}:{account}"),
         request(
             Request::UpdateAccount {
@@ -185,7 +190,9 @@ fn account_make_default(
             },
             json!({"default": account.0}),
         ),
-    ))
+    );
+    action.must_ask = must_ask;
+    Ok(action)
 }
 
 fn account_color(
@@ -585,6 +592,26 @@ fn shared_has_mode(server: &Server, agent_id: &AgentId) -> bool {
                 .chain(shared.last_config_options.keys())
                 .any(|config_id| is_mode(server, agent_id, config_id))
     })
+}
+
+/// Whether new threads on the account start in a mode that never asks: its own or Shared's
+/// default, or the one picked last.
+fn starts_never_asking(server: &Server, agent_id: &AgentId, account_id: AccountId) -> bool {
+    let accounts = server.accounts.get(agent_id);
+    let Some(account) = accounts.account(account_id) else {
+        return false;
+    };
+    let defaults = accounts
+        .with_shared(Some(account_id), account.settings.clone())
+        .session_defaults();
+    defaults
+        .mode
+        .is_some_and(|mode| agent_thread::never_asks(&mode.0))
+        || defaults.config_options.iter().any(|(id, value)| {
+            is_mode(server, agent_id, &id.0)
+                && matches!(value, acp::SessionConfigOptionValue::ValueId { value }
+                    if agent_thread::never_asks(&value.0))
+        })
 }
 
 /// Whether the option is the agent's mode, how much it does without asking, or can be: one it
