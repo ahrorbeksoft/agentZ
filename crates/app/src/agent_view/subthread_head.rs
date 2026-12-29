@@ -1,62 +1,55 @@
-//! What heads an open subthread: the parent in its breadcrumb, and the breadcrumb line of one
-//! in a tab, which has no header. Under them it's a conversation as any other, which
-//! says how it stands; its composer stops it.
+//! The breadcrumb line of a thread in a tab, which has no header: its project or its parent, then
+//! its name, which opens its menu. And the parent in a subthread's breadcrumb. Under them it's a
+//! conversation as any other, which says how it stands; its composer stops it.
 
 use gpui::{AnyElement, Context};
 use ui::{Tooltip, prelude::*};
 
 use crate::machines::ThreadKey;
 
-use super::header::{MAX_THREAD_CRUMB_WIDTH, MIN_THREAD_CRUMB_WIDTH, render_thread_crumb};
-use super::{AgentView, OpenParentThread};
+use super::header::{
+    MAX_THREAD_CRUMB_WIDTH, MIN_THREAD_CRUMB_WIDTH, render_crumb_slash, render_thread_crumb,
+};
+use super::{AgentView, OpenParentThread, TOOLBAR_HEIGHT};
 
 /// A breadcrumb line narrower than this, in a small group of tabs, keeps little of the titles.
 const NARROW_CRUMB_LINE: Pixels = px(380.);
-/// A breadcrumb line in a tab, which has no header of its own.
-const CRUMB_LINE_HEIGHT: Pixels = px(34.);
 
 impl AgentView {
-    /// The breadcrumb line of a subthread in the panel's tab, which has only its mark and title:
-    /// its parent, which a click goes to, and its own title.
+    /// The breadcrumb line under the tabs: a subthread's or subchat's parent, which a click goes
+    /// to, or another thread's project, then the thread's name with its menu. The thread's own
+    /// tab is its header, so only its parent needs the line.
     pub(super) fn render_crumb_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let is_tab = self.is_panel_tab || self.is_own_tab;
-        if !is_tab || self.in_mobile_shell || !self.is_subthread(cx) {
+        if self.in_mobile_shell || !(self.is_panel_tab || self.is_own_tab) {
             return None;
         }
-        let parent = self.parent(cx)?;
-        let colors = cx.theme().colors();
+        let parent = self.parent(cx);
+        if self.is_own_tab && parent.is_none() {
+            return None;
+        }
+        let is_narrow = self.is_narrower_than(NARROW_CRUMB_LINE);
         Some(
             h_flex()
-                .debug_selector(|| "subthread-crumb-line".into())
+                .debug_selector(|| "thread-crumb-line".into())
                 .w_full()
-                .h(CRUMB_LINE_HEIGHT)
+                .h(TOOLBAR_HEIGHT)
                 .flex_none()
-                .pl_2()
-                .pr_2()
+                .px_2()
                 .gap_1()
                 .border_b_1()
-                .border_color(colors.border)
-                .child(self.render_parent_crumb(parent, true, cx))
+                .border_color(cx.theme().colors().border)
+                .map(|line| match parent {
+                    Some(parent) => line
+                        .child(self.render_parent_crumb(parent, true, cx))
+                        .child(render_crumb_slash()),
+                    None => line.children(self.render_home(!is_narrow, cx)),
+                })
                 .child(
-                    Label::new("/")
-                        .size(LabelSize::Small)
-                        .color(Color::Placeholder),
-                )
-                .child(
-                    div()
+                    h_flex()
                         .debug_selector(|| "thread-header-child-title".into())
-                        .min_w(if self.is_narrower_than(NARROW_CRUMB_LINE) {
-                            px(60.)
-                        } else {
-                            px(90.)
-                        })
-                        .px_1()
-                        .child(
-                            Label::new(self.title.clone())
-                                .size(LabelSize::Custom(rems_from_px(13_f32)))
-                                .weight(gpui::FontWeight::MEDIUM)
-                                .truncate(),
-                        ),
+                        .flex_auto()
+                        .min_w(if is_narrow { px(60.) } else { px(90.) })
+                        .child(self.render_title(cx)),
                 )
                 .into_any_element(),
         )

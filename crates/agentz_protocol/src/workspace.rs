@@ -98,7 +98,8 @@ pub struct WorkspaceSetup {
     pub kind: WorkspaceKind,
     /// What its branch starts from: `main`, or `origin/main`.
     pub base: String,
-    /// The first message's text, shown as the user's until the agent has it.
+    /// The first message as the user's entry shows it ([`crate::prompt_markdown`]), until the
+    /// agent has it.
     pub message: String,
     /// The id the client that sent it gave it ([`crate::Request::Prompt`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -184,6 +185,10 @@ impl WorkspaceSetup {
         setup
     }
 
+    /// The [`Self::error`] of one the user stopped.
+    pub const STOPPED: &str = "You stopped it";
+
+    /// Whether it waits for Retry or Use Local: a step failed, or the user stopped it.
     pub fn is_failed(&self) -> bool {
         self.error.is_some()
     }
@@ -210,24 +215,47 @@ impl WorkspaceSetup {
         self.steps != before
     }
 
-    /// Readies the step that failed to run again. A setup command's failure undid the copy it
-    /// ran in, so that and the commands before it run again too.
-    pub fn retry(&mut self) {
-        self.error = None;
-        let copies_again = self.steps.iter().any(|step| {
-            step.state == SetupStepState::Failed && matches!(step.kind, SetupStepKind::Command(_))
-        });
+    /// The copy goes with a setup command that failed or was cut short, so it and the commands
+    /// wait to run again.
+    pub fn undo_copy(&mut self) {
         for step in &mut self.steps {
-            let was_undone = copies_again
-                && matches!(
-                    step.kind,
-                    SetupStepKind::CheckOut | SetupStepKind::Command(_)
-                );
-            if step.state == SetupStepState::Failed || was_undone {
+            if matches!(
+                step.kind,
+                SetupStepKind::CheckOut | SetupStepKind::Command(_)
+            ) {
                 step.state = SetupStepState::Waiting;
                 step.took = None;
             }
         }
+    }
+
+    /// Readies the step that failed to run again, the copy with a setup command.
+    pub fn retry(&mut self) {
+        self.error = None;
+        if self.steps.iter().any(|step| {
+            step.state == SetupStepState::Failed && matches!(step.kind, SetupStepKind::Command(_))
+        }) {
+            self.undo_copy();
+        }
+        for step in &mut self.steps {
+            if step.state == SetupStepState::Failed {
+                step.state = SetupStepState::Waiting;
+                step.took = None;
+            }
+        }
+    }
+
+    pub fn is_stopped(&self) -> bool {
+        self.error.as_deref() == Some(Self::STOPPED)
+    }
+
+    /// Whether its steps still run, so it can be stopped.
+    pub fn is_being_made(&self) -> bool {
+        !self.is_failed()
+            && self
+                .steps
+                .iter()
+                .any(|step| step.state != SetupStepState::Done)
     }
 }
 

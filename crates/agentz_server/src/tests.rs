@@ -122,6 +122,7 @@ mod updates;
 mod updates_with_app;
 mod usage;
 mod usage_stats;
+mod workspace_setups;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod workspace_shells;
 mod workspaces;

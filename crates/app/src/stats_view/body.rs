@@ -82,11 +82,6 @@ impl StatsBody {
             .update(cx, |store, cx| store.ask(range, external, true, cx));
     }
 
-    /// Whether any shown machine is still scanning, which spins the toolbar's Refresh icon.
-    pub(crate) fn is_refreshing(&self, cx: &App) -> bool {
-        self.pending(cx)
-    }
-
     /// The menus' picks as the merge takes them: the machines and agents left in.
     fn stats_filter(&self, filters: &StatsFilters, cx: &App) -> StatsFilter {
         let store = self.store.read(cx);
@@ -235,8 +230,9 @@ impl StatsBody {
         })
     }
 
-    /// The machines shown whose figures are still coming.
-    fn pending(&self, cx: &App) -> bool {
+    /// Whether the figures of a machine shown are still coming, which also spins the toolbar's
+    /// Refresh icon.
+    pub(super) fn pending(&self, cx: &App) -> bool {
         let shown_machines = machine_filter(cx);
         self.store
             .read(cx)

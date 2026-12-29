@@ -232,12 +232,16 @@ fn an_image_file_is_picked_from_the_project_s_listing(cx: &mut TestAppContext) {
             client.answer_for_test(|request| match request {
                 Request::ProjectImageFiles(ProjectId(1)) => Some(Response::Files(FileListing {
                     root: "/srv/demo".into(),
-                    entries: ["assets/logo.png", "public/favicon.svg"]
-                        .map(|path| FileEntry {
-                            path: path.into(),
-                            is_dir: false,
-                        })
-                        .into(),
+                    entries: [
+                        "apps/blog/og-image.png",
+                        "assets/logo.png",
+                        "public/favicon.svg",
+                    ]
+                    .map(|path| FileEntry {
+                        path: path.into(),
+                        is_dir: false,
+                    })
+                    .into(),
                 })),
                 _ => None,
             })
@@ -263,6 +267,14 @@ fn an_image_file_is_picked_from_the_project_s_listing(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("project-image-assets/logo.png").is_some());
     // Files outside the project are only for this Mac's copies.
     assert!(cx.debug_bounds("project-image-external").is_none());
+    // A file named so comes before one with the letters across its folders' names.
+    cx.simulate_input("logo");
+    cx.run_until_parked();
+    picker.read_with(cx, |picker, _| {
+        assert_eq!(picker.path(0), Some("assets/logo.png"));
+        assert_eq!(picker.path(1), Some("apps/blog/og-image.png"));
+    });
+    cx.simulate_keystrokes("backspace backspace backspace backspace");
     cx.simulate_input("fav");
     cx.run_until_parked();
     assert!(cx.debug_bounds("project-image-assets/logo.png").is_none());

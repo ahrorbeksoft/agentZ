@@ -41,7 +41,9 @@ pub(crate) use free_branch::free_branch;
 pub(crate) use losses::{Loss, losses};
 pub(crate) use pastures::{CommandProgress, ReportCommands, clean_build_output, is_build_output};
 use pastures::{PostClone, Switch, copy_project, create_pasture, finish_pasture, switch_copy};
-pub(crate) use removal::{delete, delete_leftovers, is_leftover, may_be_away, remove, why_ask};
+pub(crate) use removal::{
+    delete, delete_leftovers, is_leftover, is_whole_or_cleared, may_be_away, remove, why_ask,
+};
 use removal::{forget_deleted_worktree_of, forget_worktree};
 pub(crate) use sync::{bring_back, sync};
 

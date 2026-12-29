@@ -10,10 +10,11 @@
 //! shown again, in the same place.
 //!
 //! `text.rs` holds the file's text and wraps it, `colors.rs` colors it, `lines.rs` draws it,
-//! `render.rs` draws the header and what isn't lines, `find.rs` finds in it, and `media.rs` has
-//! the pictures and videos.
+//! `render.rs` draws the header and what isn't lines, `context_menu.rs` has its right-click
+//! menu, `find.rs` finds in it, and `media.rs` has the pictures and videos.
 
 mod colors;
+mod context_menu;
 pub(crate) mod find;
 mod lines;
 pub(crate) mod media;
@@ -163,6 +164,10 @@ pub struct FileViewer {
     markdown: Option<Entity<Markdown>>,
     is_preview: bool,
     selection: Option<LineSelection>,
+    /// The menu a right click or a long press opened.
+    menu: Option<context_menu::OpenMenu>,
+    /// The thread whose panel shows the file has a composer to add its lines to.
+    has_composer: bool,
     /// A mouse button is down on a line: moving over others reaches them.
     is_selecting: bool,
     find: Option<FindBar>,
@@ -251,6 +256,8 @@ impl FileViewer {
             reveal: None,
             markdown: None,
             selection: None,
+            menu: None,
+            has_composer: true,
             is_selecting: false,
             find: None,
             scroll: UniformListScrollHandle::new(),

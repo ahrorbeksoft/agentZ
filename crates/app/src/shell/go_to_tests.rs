@@ -97,3 +97,61 @@ fn go_to_finds_what_threads_said_and_opens_find_at_it(cx: &mut TestAppContext) {
         assert_eq!(find.as_deref(), Some("session token"));
     });
 }
+
+/// A thread listed for its project, not its title, may have said what's typed too.
+#[gpui::test]
+fn go_to_searches_threads_only_their_project_matches(cx: &mut TestAppContext) {
+    init_places(cx);
+    answer_searches(cx);
+    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
+    shell.update_in(cx, |shell, window, cx| {
+        window.focus(&shell.focus_handle, cx)
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("secondary-p");
+    cx.simulate_input("demo");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(200));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("go-to-Fix the login").is_some());
+    assert!(cx.debug_bounds("go-to-message-0").is_some());
+}
+
+/// Enter opens the thread named as typed, not one listed around it that only has the letters.
+#[gpui::test]
+fn go_to_puts_the_closest_title_first(cx: &mut TestAppContext) {
+    init_places(cx);
+    cx.update(|cx| {
+        let store = Machines::local(cx).read(cx).projects().clone();
+        store.update(cx, |store, cx| {
+            let mut threads = store.threads().to_vec();
+            for (id, title) in [(4, "Find an index"), (6, "File the taxes")] {
+                let mut thread = threads[0].clone();
+                thread.id = projects::ThreadId(id);
+                thread.title = title.into();
+                threads.push(thread);
+            }
+            threads.sort_by_key(|thread| thread.id.0);
+            let snapshot = projects::ProjectsSnapshot {
+                projects: store.projects().to_vec(),
+                threads,
+                ..Default::default()
+            };
+            store.set_snapshot(snapshot, cx);
+        });
+    });
+    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
+    shell.update_in(cx, |shell, window, cx| {
+        window.focus(&shell.focus_handle, cx)
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("secondary-p");
+    cx.simulate_input("fix");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("go-to-Find an index").is_some());
+    assert!(cx.debug_bounds("go-to-File the taxes").is_some());
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let opened = shell.read_with(cx, |shell, _| shell.active_thread);
+    assert_eq!(opened.expect("a thread is open").thread.0, 5);
+}
