@@ -363,18 +363,22 @@ impl ArtifactStore {
             .ok()
             .filter(|position| self.artifacts[*position].latest() == version)
         {
-            // What there is of it goes: it holds room on a disk that may have none.
-            let folder = match before {
+            // What there is of it goes: it holds room on a disk that may have none, and the
+            // next version, which takes its number, would show its pictures' small copies.
+            let folders = match before {
                 Some(before) => {
                     self.artifacts[position] = before;
-                    self.files_folder(&id, version)
+                    let copies = self.thumbnails_folder(&id).join(version.to_string());
+                    vec![self.files_folder(&id, version), copies]
                 }
                 None => {
                     self.artifacts.remove(position);
-                    self.folder.join(&id.0)
+                    vec![self.folder.join(&id.0)]
                 }
             };
-            self.writes.remove_dir_all(folder).log_err();
+            for folder in folders {
+                self.writes.remove_dir_all(folder).log_err();
+            }
             self.sort();
             self.revision += 1;
         }
@@ -521,12 +525,17 @@ impl ArtifactStore {
 
     /// A small copy of a version's picture, made once ([`Thumbnail::read`]).
     pub fn thumbnail(&self, id: &ArtifactId, version: u32, name: &str) -> Result<Thumbnail> {
-        self.writes.flush();
+        let picture = self.file_path(id, version, name)?;
         Ok(Thumbnail {
-            picture: self.file_path(id, version, name)?,
-            folder: self.folder.join(&id.0).join("thumbnails"),
+            unwritten: self.writes.queued(&picture),
+            picture,
+            folder: self.thumbnails_folder(id),
             version,
         })
+    }
+
+    fn thumbnails_folder(&self, id: &ArtifactId) -> PathBuf {
+        self.folder.join(&id.0).join("thumbnails")
     }
 
     /// Where a file of a version is kept.

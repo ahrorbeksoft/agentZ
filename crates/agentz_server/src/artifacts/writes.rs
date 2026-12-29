@@ -132,11 +132,15 @@ impl ArtifactWrites {
 
     /// The file as its last write leaves it, written already or not.
     pub(crate) fn read(&self, path: &Path) -> std::io::Result<Vec<u8>> {
-        let queued = self.queued.lock().get(path).cloned();
-        match queued {
+        match self.queued(path) {
             Some(bytes) => Ok(bytes.to_vec()),
             None => std::fs::read(path),
         }
+    }
+
+    /// The file's bytes while they're waiting to be written; without any, it's on the disk.
+    pub(crate) fn queued(&self, path: &Path) -> Option<Arc<Vec<u8>>> {
+        self.queued.lock().get(path).cloned()
     }
 
     pub(crate) fn remove_dir_all(&self, folder: PathBuf) -> Result<()> {

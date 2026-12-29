@@ -3,6 +3,7 @@
 //! folder, apart from the version's own files, which are what the agent published.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
 use util::ResultExt as _;
@@ -10,6 +11,8 @@ use util::ResultExt as _;
 /// Where a picture and its copy are.
 pub(crate) struct Thumbnail {
     pub(super) picture: PathBuf,
+    /// The picture while it's waiting to be written, as a design just published.
+    pub(super) unwritten: Option<Arc<Vec<u8>>>,
     pub(super) folder: PathBuf,
     pub(super) version: u32,
 }
@@ -24,13 +27,20 @@ impl Thumbnail {
         if let Ok(png) = std::fs::read(&kept) {
             return Ok(png);
         }
-        let picture = std::fs::read(&self.picture)
-            .with_context(|| format!("reading {}", self.picture.display()))?;
+        // It's kept once the picture is: until then there may be no folder to keep it in.
+        let is_written = self.unwritten.is_none();
+        let picture = match &self.unwritten {
+            Some(bytes) => bytes.to_vec(),
+            None => std::fs::read(&self.picture)
+                .with_context(|| format!("reading {}", self.picture.display()))?,
+        };
         match crate::thumbnails::top_of_page(&picture) {
             Ok(Some(png)) => {
-                self.keep(&folder, &kept, &png)
-                    .context("keeping a picture's small copy")
-                    .log_err();
+                if is_written {
+                    self.keep(&folder, &kept, &png)
+                        .context("keeping a picture's small copy")
+                        .log_err();
+                }
                 Ok(png)
             }
             Ok(None) => Ok(picture),

@@ -191,6 +191,9 @@ fn a_publish_reads_back_before_its_on_the_disk() {
     let read_file = |store: &ArtifactStore, version| store.read_file(&id, version, "Table.png");
     assert_eq!(read_file(&store, 1).expect("v1's"), b"old");
     assert_eq!(read_file(&store, 2).expect("v2's"), b"new");
+    // A card asks for its small copy the moment it's published.
+    let small = store.thumbnail(&id, 2, "Table.png").expect("v2's");
+    assert_eq!(small.read().expect("too small to scale"), b"new");
 
     drop(store);
     write_what_is_queued();
@@ -217,8 +220,15 @@ fn a_version_that_isnt_written_is_taken_back() {
         id: Some(id.clone()),
         ..document(title, "two")
     };
+    // A card that showed it meanwhile had its pictures' small copies made.
+    let copies = folder.join("thumbnails").join("2");
+    std::fs::create_dir_all(&copies).expect("a folder");
     assert!(store.publish_now(again("Renamed")).is_err());
     assert_eq!(store.get(&id).cloned(), before);
+    assert!(
+        !copies.exists(),
+        "the next version's would be taken for its"
+    );
     let reloaded = ArtifactStore::load_for_test(temp.path());
     assert_eq!(reloaded.get(&id).cloned(), before);
 
