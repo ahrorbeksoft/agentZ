@@ -280,6 +280,8 @@ impl ServerClient {
 
     /// Takes the session and the open threads as they are now into the copy.
     fn take_in_local_copy(&mut self, cx: &mut Context<Self>) {
+        let has_session = self.local_copy.copy.session.is_some();
+        let accounts = has_session.then(|| self.accounts_snapshot());
         if let Some(session) = &mut self.local_copy.copy.session
             && let Some(projects_revision) = self.local_copy.projects_revision
         {
@@ -288,7 +290,7 @@ impl ServerClient {
             session.projects_thread_ids = None;
             let registry = self.registry.read(cx);
             session.registry = Some((**registry).clone());
-            session.accounts = self.accounts.clone();
+            session.accounts = accounts.unwrap_or_default();
         }
         let threads: Vec<ThreadCopy> = self
             .threads

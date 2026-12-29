@@ -1,6 +1,7 @@
 //! The notice of an account's usage limit: what's used up and when it resets, using a
 //! limit reset, going on with another account, snoozing or continuing at the reset.
 
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use agentz_protocol::accounts::{
@@ -291,7 +292,7 @@ impl AgentView {
 /// agent's error.
 pub(super) struct LimitReached {
     agent_id: AgentId,
-    accounts: AgentAccounts,
+    accounts: Arc<AgentAccounts>,
     /// `None` being the External one.
     account: Option<AccountId>,
     pub(super) window: LimitWindow,

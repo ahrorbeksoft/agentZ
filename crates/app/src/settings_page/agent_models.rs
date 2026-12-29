@@ -343,7 +343,7 @@ pub(super) fn models_own_note(
     let names: Vec<String> = accounts
         .listed()
         .into_iter()
-        .filter(|&account| client.account_settings(agent_id, account).models.is_some())
+        .filter(|&account| client.own_model_preferences(agent_id, account).is_some())
         .map(|account| account_entry(accounts, account).name.to_string())
         .collect();
     match names.len() {

@@ -10,7 +10,7 @@ use web_time::Instant;
 use agentz_client::Connection;
 #[cfg(not(target_family = "wasm"))]
 use agentz_client::ssh::{Ssh, UploadProgress};
-use agentz_protocol::accounts::{AgentAccount, AgentAccounts};
+use agentz_protocol::accounts::AgentAccount;
 use agentz_protocol::agents::{AgentId, AgentSettings, InstallState};
 use agentz_protocol::artifacts::{
     Artifact, ArtifactRequest, Artifacts, DesignDefaults, DesignSettings, PageTheme,
@@ -76,6 +76,7 @@ pub(crate) use routes::is_relay_address;
 pub use routes::{FoundRoute, RouteSource, RouteStatus, route_icon, route_mark};
 #[cfg(not(target_family = "wasm"))]
 pub(crate) use server_binary::{release_server_binary, server_binary};
+pub use session_state::SharedAccounts;
 
 const MIN_RETRY_DELAY: Duration = Duration::from_millis(250);
 const MAX_RETRY_DELAY: Duration = Duration::from_secs(5);
@@ -201,7 +202,7 @@ pub struct ServerClient {
     registry: Entity<AgentRegistryStore>,
     agent_settings: BTreeMap<AgentId, AgentSettings>,
     /// Each agent's accounts, for those that have any of agentZ's or a read of the External one.
-    accounts: BTreeMap<AgentId, AgentAccounts>,
+    accounts: SharedAccounts,
     /// Raised whenever `agent_settings` or `accounts` change, so views that derive from them
     /// (the model picker) redo their work only then, not on every notification.
     settings_revision: u64,
