@@ -5077,7 +5077,9 @@ Claude Code's artifacts, kept on each machine, as picked in `design/artifacts/` 
   `none`: a topic is decided once something is wanted or none is, `DesignTopic::answer`).
   Changing one clears Submitted. A new version carries them over by variant name
   (`carry_over`): a changed variant is marked Changed, a new one New, a gone one takes its
-  pick with it (`dropped`, `gone`), and the design waits for a Submit again. A topic that
+  pick with it (`dropped`, `gone`), and the design waits for a Submit again. Topics are matched
+  by title, or by place when the old title is gone (a rename), so one put in front of others
+  leaves them their picks. A topic that
   changes between pick one and pick any keeps only its comments.
 - **Submit** (`ArtifactRequest::Submit`, `Server::submit_design`): marks the version decided,
   and with "Also send to …" (on at first) puts a short message in the thread as the user's,

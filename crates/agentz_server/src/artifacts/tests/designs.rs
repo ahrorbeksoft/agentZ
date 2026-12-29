@@ -117,6 +117,56 @@ fn picks_carry_over_to_the_next_version_by_name() {
     assert!(store.set_picks(&id, 1, 0, TopicPicks::default()).is_err());
 }
 
+/// A topic put in front of others leaves them their picks, and one renamed in its place keeps
+/// its own.
+#[test]
+fn a_topic_keeps_its_picks_wherever_it_moves() {
+    let design = |titles: &[&str]| Design {
+        topics: titles
+            .iter()
+            .map(|title| DesignTopic {
+                title: title.to_string(),
+                variants: vec![variant("A", ""), variant("B", "")],
+                ..DesignTopic::default()
+            })
+            .collect(),
+        ..Design::default()
+    };
+    let pick = |key: &str| TopicPicks {
+        pick: Some(key.to_string()),
+        comments: [("B".to_string(), "Rounder.".to_string())].into(),
+        ..TopicPicks::default()
+    };
+    let old = design(&["Plans", "Discount"]);
+    let old_picks = DesignPicks {
+        topics: vec![pick("B"), pick("A")],
+        ..DesignPicks::default()
+    };
+    let carried = |titles: &[&str]| {
+        let mut new = design(titles);
+        let picks = carry_over(&old, &old_picks, 1, &mut new, &[], |_| None);
+        assert_eq!(picks.dropped, Vec::<String>::new());
+        assert_eq!(new.gone, Vec::<String>::new());
+        let new_variants: Vec<bool> = new
+            .topics
+            .iter()
+            .map(|topic| topic.variants[0].change == Some(VariantChange::New))
+            .collect();
+        (picks.topics, new_variants)
+    };
+    assert_eq!(
+        carried(&["Header", "Plans", "Discount"]),
+        (
+            vec![TopicPicks::default(), pick("B"), pick("A")],
+            vec![true, false, false]
+        )
+    );
+    assert_eq!(
+        carried(&["The plans page", "Discount"]),
+        (vec![pick("B"), pick("A")], vec![false, false])
+    );
+}
+
 #[test]
 fn the_agent_reads_the_design_with_its_picks_as_text() {
     let topic = DesignTopic {

@@ -1,7 +1,7 @@
 //! Checking a design before it's published, and carrying the user's picks over to its next
 //! version by variant name, apart from the store that keeps them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use agentz_protocol::artifacts::{
     Design, DesignPicks, DesignTopic, TODAY, TopicPicks, VariantChange,
@@ -19,7 +19,7 @@ pub(super) fn check_design(design: &Design, files: &[(String, Vec<u8>)]) -> Resu
         !design.topics.is_empty(),
         "a design needs at least one topic"
     );
-    let mut topics = std::collections::HashSet::new();
+    let mut topics = HashSet::new();
     let mut words = design.intro.len();
     for (index, topic) in design.topics.iter().enumerate() {
         let number = index + 1;
@@ -42,7 +42,7 @@ pub(super) fn check_design(design: &Design, files: &[(String, Vec<u8>)]) -> Resu
             "topic {number} ({}) is multi, so it has no today's version",
             topic.title
         );
-        let mut names = std::collections::HashSet::new();
+        let mut names = HashSet::new();
         for variant in topic.today.iter().chain(&topic.variants) {
             ensure!(
                 !variant.name.trim().is_empty(),
@@ -124,18 +124,22 @@ pub(super) fn carry_over(
     };
     let mut gone = Vec::new();
     let mut matched = vec![false; old.topics.len()];
+    let titles: HashSet<String> = design
+        .topics
+        .iter()
+        .map(|topic| topic.title.clone())
+        .collect();
     for (index, topic) in design.topics.iter_mut().enumerate() {
         let old_index = old
             .topics
             .iter()
             .position(|old_topic| old_topic.title == topic.title)
             .or_else(|| {
-                // A renamed topic in the same place is the same topic.
+                // A renamed topic in the same place is the same topic. One whose title is still
+                // in the design wasn't renamed: this is a new topic put in front of it.
                 old.topics
                     .get(index)
-                    .filter(|old_topic| {
-                        !design_has_title(&topic.title, &old.topics) && !old_topic.title.is_empty()
-                    })
+                    .filter(|old_topic| !titles.contains(&old_topic.title))
                     .map(|_| index)
             })
             .filter(|old_index| !matched[*old_index]);
@@ -242,10 +246,6 @@ pub(super) fn carry_over(
         picks.carried_from = Some(old_version);
     }
     picks
-}
-
-fn design_has_title(title: &str, topics: &[DesignTopic]) -> bool {
-    topics.iter().any(|topic| topic.title == title)
 }
 
 /// A topic's picks as the page sent them, checked against the design: only its variants, the
