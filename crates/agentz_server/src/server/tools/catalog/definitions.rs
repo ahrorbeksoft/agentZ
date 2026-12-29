@@ -850,12 +850,12 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
         tool(
             "agentz_thread_snooze",
             Tier::Runs,
-            "Snooze a thread until a time, hiding it meanwhile.",
+            "Snooze a thread, hiding it until a time or, without until, until the user wakes it. It also comes back when it needs the user.",
             json!({
                 "threadId": thread_id(),
-                "until": {"type": "string", "maxLength": 64, "description": "RFC 3339, such as \"2026-03-01T09:00:00Z\"."},
+                "until": {"type": "string", "maxLength": 64, "description": "RFC 3339, such as \"2026-03-01T09:00:00Z\". Leave it out to snooze indefinitely."},
             }),
-            &["threadId", "until"],
+            &["threadId"],
         ),
         tool(
             "agentz_thread_wake",

@@ -110,7 +110,11 @@ impl Server {
         // A second Start replaces the attempt under way, and invalidating bumps the
         // generation so an answer still in flight can't land on the newer attempt.
         let generation = self.mcp_auth.invalidate_attempt(name);
-        let (redirect_uri, inbox, abort) = mcp_auth::start_callback_listener()?;
+        let (redirect_uri, inbox, abort) =
+            mcp_auth::start_callback_listener(mcp_auth::CallbackSite {
+                server: name.to_string(),
+                data_dir: self.data_dir.clone(),
+            })?;
         let http_client = self.http_client.clone();
         let callback_name = name.to_string();
         self.forward(inbox, move |request| {
@@ -361,7 +365,7 @@ impl Server {
         generation: u64,
         pending: mcp_auth::Pending,
         callback: mcp_auth::OAuthCallback,
-        browser_reply: Option<oneshot::Sender<mcp_auth::CallbackAnswer>>,
+        browser_reply: Option<oneshot::Sender<u16>>,
         requester: Option<(ClientId, u64)>,
     ) {
         let http_client = self.http_client.clone();
@@ -775,18 +779,10 @@ enum StartOutcome {
     ClientNeeded,
 }
 
-/// Writes the attempt's answer to the browser: `200` for a kept grant, anything else the
-/// failure page (the design's "only show success on success").
-fn answer_callback(reply: oneshot::Sender<mcp_auth::CallbackAnswer>, status: u16) {
-    let page = if status == 200 {
-        mcp_auth::success_page()
-    } else {
-        mcp_auth::failure_page()
-    };
-    if reply
-        .send(mcp_auth::CallbackAnswer { status, page })
-        .is_err()
-    {
+/// Answers the attempt's browser: `200` for a kept grant, anything else the failure page (the
+/// design's "only show success on success").
+fn answer_callback(reply: oneshot::Sender<u16>, status: u16) {
+    if reply.send(status).is_err() {
         log::debug!("a sign-in callback's browser went away unanswered");
     }
 }

@@ -287,6 +287,7 @@ pub(crate) fn render_extra_usage(
 ) -> AnyElement {
     let selector = format!("extra-usage-{key}");
     let button_selector = format!("extra-usage-manage-{key}");
+    let summary_selector = format!("extra-usage-summary-{key}");
     h_flex()
         .debug_selector(move || selector)
         .gap_2()
@@ -302,9 +303,20 @@ pub(crate) fn render_extra_usage(
         )
         .child(
             div().flex_1().min_w_0().child(
-                Label::new(extra_usage.summary.clone())
-                    .size(LabelSize::Small)
-                    .truncate(),
+                h_flex().child(
+                    div()
+                        .id(SharedString::from(format!("extra-usage-summary-{key}")))
+                        .debug_selector(move || summary_selector)
+                        .min_w_0()
+                        .child(
+                            Label::new(extra_usage.summary.clone())
+                                .size(LabelSize::Small)
+                                .truncate(),
+                        )
+                        .when_some(extra_usage.note.clone(), |summary, note| {
+                            summary.tooltip(Tooltip::text(note))
+                        }),
+                ),
             ),
         )
         .children(manage_page.map(|url| {
@@ -660,7 +672,7 @@ mod tests {
         let hours = |hours: u64| Duration::from_secs(hours * 3600);
         // A 10-hour window with `elapsed` hours gone.
         let window = |used_percent: f64, elapsed: u64| LimitWindow {
-            label: "Session".into(),
+            label: "5-hour".into(),
             used_percent,
             resets_at: Some(now + hours(10 - elapsed)),
             length: Some(hours(10)),

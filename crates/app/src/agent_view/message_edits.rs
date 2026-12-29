@@ -472,7 +472,11 @@ impl AgentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let mark = *self.thread.read(cx).edit_mark(index)?;
+        let mark = *self
+            .thread
+            .read(cx)
+            .edit_mark(index)
+            .filter(|mark| mark.has_divider())?;
         let replaced = self.replaced_messages.get(&mark.made_at);
         let words = divider_words(
             IconName::Pencil,

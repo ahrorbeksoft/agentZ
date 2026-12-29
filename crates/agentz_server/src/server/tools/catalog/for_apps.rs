@@ -23,8 +23,9 @@ const OPEN_APPS_TOOLS: [&str; 6] = [
     "agentz_thread_mark_unread",
 ];
 
-/// It says something else in the user's own name, which an app never does.
-const AS_THE_USER: &str = "agentz_thread_edit";
+/// They say something in the user's own name, which an app never does: another message in place
+/// of theirs, and "Continue." once a limit resets.
+const AS_THE_USER: [&str; 2] = ["agentz_thread_edit", "agentz_thread_continue_at_reset"];
 
 /// How much a connected app needs to be let do for this [`CALL_TOOL`] call. One that names no
 /// tool is let through, to hear so.
@@ -42,7 +43,7 @@ pub(in crate::server::tools) fn app_level_needed(arguments: &Map<String, Value>)
 /// Whether an app of this level can run the tool, for the search.
 pub(super) fn is_for_app(tool: &Tool, level: AppLevel) -> bool {
     !OPEN_APPS_TOOLS.contains(&tool.name)
-        && tool.name != AS_THE_USER
+        && !AS_THE_USER.contains(&tool.name)
         && match tool.tier {
             Tier::Read => true,
             Tier::Runs => level >= AppLevel::Full,
@@ -75,16 +76,20 @@ pub(super) fn refuse_app(
     if OPEN_APPS_TOOLS.contains(&tool.name) {
         return Err(only_the_open_app(tool.name));
     }
-    if tool.name == AS_THE_USER {
+    if AS_THE_USER.contains(&tool.name) {
         return Err(failure(
             "capability_denied",
-            "Only the user changes what they said. Say it with agentz_thread_send.",
+            "That speaks as the user. Say it with agentz_thread_send.",
         ));
     }
     // Its first message would be the user's, and passes what holds an app back.
-    if tool.name == "agentz_thread_fork_subchat" && arguments.contains_key("prompt") {
+    if tool.name == "agentz_thread_fork_subchat"
+        && ["prompt", "draft"]
+            .iter()
+            .any(|words| arguments.contains_key(*words))
+    {
         return Err(invalid(
-            "Make it without prompt, then send its first message with agentz_thread_send.",
+            "Make it without prompt or draft, then send its first message with agentz_thread_send.",
         ));
     }
     Ok(())

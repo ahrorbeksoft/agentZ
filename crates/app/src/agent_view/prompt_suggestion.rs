@@ -36,7 +36,6 @@ impl AgentView {
             && thread.elicitations().is_empty()
             && thread.pending_handoffs().is_empty()
             && self.editing.is_none()
-            && !self.is_archived
             && self.composer.read(cx).text().is_empty()
             && self.takes_messages(cx)
             && !self.needs_login(cx);

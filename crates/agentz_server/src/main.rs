@@ -497,6 +497,7 @@ async fn serve(
             handed_over,
         },
     )?;
+    let clients_held = server.hold_clients()?;
     #[cfg(unix)]
     if let Some(takeover) = takeover {
         let ready = tokio::task::spawn_blocking(move || takeover.ready())
@@ -562,11 +563,14 @@ async fn serve(
     if let Some(mut restart) = server.take_restart() {
         // Every instance of the pipe closed, those waiting for a client and those connected,
         // or Windows refuses to make it again for the new server.
-        listener.close().await;
+        // The socket's file goes first: a server started in between would take it for one left
+        // behind and make its own, which this would then remove.
         #[cfg(unix)]
         std::fs::remove_file(socket).log_err();
+        listener.close().await;
         remove_own_pid_file();
         restart.answer_restarting();
+        drop(clients_held);
         connections.close_all().await;
         restart_command::carry_out(restart, socket).await;
         log::info!("stopped");
@@ -575,12 +579,17 @@ async fn serve(
     // A server that took over listens on it now, and writes its own pid file: checking the
     // file's pid before removing it would race with that write and remove the new one's.
     if server.handed_off() {
+        // It takes those that connect again.
+        listener.close().await;
+        drop(clients_held);
         // The client that asked for the handoff hears that it worked.
         connections.finish().await;
     } else {
         #[cfg(unix)]
         std::fs::remove_file(socket).log_err();
+        listener.close().await;
         remove_own_pid_file();
+        drop(clients_held);
     }
     log::info!("stopped");
     Ok(())

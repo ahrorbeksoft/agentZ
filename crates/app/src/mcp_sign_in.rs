@@ -272,7 +272,7 @@ impl McpSignInDialog {
     /// here, the paste field is the way.
     #[cfg(not(target_family = "wasm"))]
     fn listen_for_callback(&mut self, url: &str, cx: &mut Context<Self>) {
-        use crate::loopback_callback::{Callback, listen, send_hits};
+        use crate::loopback_callback::{AnswerPages, Callback, listen, send_hits};
 
         if matches!(
             self.client.read(cx).transport(),
@@ -285,7 +285,12 @@ impl McpSignInDialog {
         };
         match listen(
             &callback,
-            "Signed in. You can close this tab and go back to agentZ.",
+            AnswerPages {
+                theme: crate::shell::artifact_pages::page_theme(cx),
+                worked: format!("Signed in to {}", self.server),
+                failed: "The sign-in didn't work",
+                shows_reason: false,
+            },
         ) {
             Ok((listener, hits)) => {
                 self.callback_listener = Some(listener);

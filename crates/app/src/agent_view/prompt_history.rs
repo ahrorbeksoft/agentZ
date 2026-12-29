@@ -95,8 +95,7 @@ impl AgentView {
     /// whose rows they move through, nor while chips are still being made or marked up, which
     /// putting a prompt in their place would lose.
     fn recalls_prompts(&self, cx: &App) -> bool {
-        !self.is_archived
-            && self.mention_query.is_none()
+        self.mention_query.is_none()
             && !self.has_matching_commands(cx)
             && self.uploads.is_empty()
             && self.marked_chips.is_empty()

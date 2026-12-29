@@ -346,12 +346,21 @@ fn an_edit_leaves_a_divider_that_opens_to_what_it_replaced(cx: &mut TestAppConte
     thread.update(cx, |thread, cx| {
         thread.update_state_for_test(
             |state| {
-                state.edits = vec![EditMark {
-                    entry: 2,
-                    messages: 2,
-                    made_at,
-                    by_agent: false,
-                }]
+                state.edits = vec![
+                    // As a fork keeps an agent's edit: with nothing to open.
+                    EditMark {
+                        entry: 0,
+                        messages: 0,
+                        made_at,
+                        by_agent: true,
+                    },
+                    EditMark {
+                        entry: 2,
+                        messages: 2,
+                        made_at,
+                        by_agent: false,
+                    },
+                ]
             },
             cx,
         )

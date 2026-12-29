@@ -18,7 +18,12 @@ use crate::machine_kind;
 use super::{Client, ClientId, Input, Server};
 
 impl Server {
-    pub(crate) async fn run(mut self, mut inbox: mpsc::UnboundedReceiver<Input>) {
+    /// Runs the server until it stops. Its clients' connections end as what this returns is
+    /// dropped, not before.
+    pub(crate) async fn run(
+        mut self,
+        mut inbox: mpsc::UnboundedReceiver<Input>,
+    ) -> impl Send + 'static {
         while let Some(input) = inbox.next().await {
             self.handle(input);
             // Take whatever else has arrived, so a burst of agent output is sent as one update.
@@ -44,6 +49,8 @@ impl Server {
             self.restarts.flush();
         }
         log::info!("shutting down");
+        // The inbox too: a client whose request finds it gone hangs up.
+        (std::mem::take(&mut self.clients), inbox)
     }
 
     pub(super) fn forward<T: Send + 'static>(
@@ -590,6 +597,11 @@ impl Server {
             Request::SnoozeThread { thread_id, until } => {
                 self.existing_thread(thread_id)?;
                 self.projects.snooze_thread(thread_id, until)?;
+                Ok(Response::Ok)
+            }
+            Request::KeepSnoozed(thread_id) => {
+                self.existing_thread(thread_id)?;
+                self.projects.keep_snoozed(thread_id);
                 Ok(Response::Ok)
             }
             Request::WakeThread(thread_id) => {
