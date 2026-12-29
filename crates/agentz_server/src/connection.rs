@@ -3,8 +3,8 @@
 
 use agentz_protocol::server_status::ConnectedClient;
 use agentz_protocol::{
-    ClientHello, ClientMessage, MessageReader, MessageWriter, PROTOCOL_VERSION, ServerMessage,
-    ServerWelcome, read_message, write_message,
+    ClientHello, ClientMessage, ErrorResponse, MessageReader, MessageWriter, PROTOCOL_VERSION,
+    ServerMessage, ServerWelcome, TooLarge, read_message, write_message,
 };
 use std::sync::Arc;
 use std::time::Duration;
@@ -99,7 +99,7 @@ pub(crate) async fn serve(
 
     let write = async {
         while let Some(message) = outgoing_messages.next().await {
-            message_writer.write(&mut writer, &message).await?;
+            send(&mut message_writer, &mut writer, message).await?;
         }
         anyhow::Ok(())
     };
@@ -135,6 +135,29 @@ pub(crate) async fn serve(
     result
 }
 
+/// Sends one message. An answer too large for a frame is answered with that error, so the
+/// request fails alone. A too large event ends the connection: left out, the client would
+/// follow a state it doesn't have.
+async fn send(
+    message_writer: &mut MessageWriter,
+    writer: &mut (impl AsyncWrite + Unpin),
+    message: ServerMessage,
+) -> Result<()> {
+    let sent = message_writer.write(writer, &message).await;
+    match (sent, message) {
+        (Err(error), ServerMessage::Response { id, .. }) if error.is::<TooLarge>() => {
+            log::error!("the answer to request {id}: {error}");
+            let result = Err(ErrorResponse {
+                message: "The answer is too large to send.".into(),
+            });
+            message_writer
+                .write(writer, &ServerMessage::Response { id, result })
+                .await
+        }
+        (sent, _) => sent,
+    }
+}
+
 /// Ends a refused client's connection, taking what it had already sent until it hangs up
 /// too. It sent its first requests with its hello, and closing with those unread resets the
 /// connection, which can take the welcome that says why along: the client then takes this
@@ -146,5 +169,57 @@ async fn hang_up(reader: &mut (impl AsyncRead + Unpin), writer: &mut (impl Async
     };
     if let Ok(Err(error)) = tokio::time::timeout(REFUSED_CLIENT_TIMEOUT, hanging_up).await {
         log::debug!("a refused client went: {error}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use agentz_protocol::browser_files::BrowserFilesResponse;
+    use agentz_protocol::{Event, MAX_FRAME_SIZE, Response};
+
+    use super::*;
+
+    /// One answer too large for a frame fails its request, not the connection every thread and
+    /// terminal of the machine is on.
+    #[tokio::test]
+    async fn a_too_large_answer_fails_only_its_request() {
+        let mut writer = MessageWriter::new(true);
+        let mut reader = MessageReader::new(true);
+        let mut sent = Vec::new();
+        let file = BrowserFilesResponse::File {
+            name: "big.bin".into(),
+            data: "a".repeat(MAX_FRAME_SIZE),
+        };
+        let answer = |id, response| ServerMessage::Response {
+            id,
+            result: Ok(response),
+        };
+        let too_large = answer(1, Response::BrowserFiles(file));
+        send(&mut writer, &mut sent, too_large)
+            .await
+            .expect("goes on");
+        send(&mut writer, &mut sent, answer(2, Response::Ok))
+            .await
+            .expect("sends");
+
+        let mut received = sent.as_slice();
+        let mut next = async || {
+            let mut heard = || {};
+            let message = reader.read::<ServerMessage>(&mut received, &mut heard);
+            message.await.expect("reads").expect("a message")
+        };
+        assert!(matches!(
+            next().await,
+            ServerMessage::Response {
+                id: 1,
+                result: Err(_)
+            }
+        ));
+        assert_eq!(next().await, answer(2, Response::Ok));
+
+        // Without this event the client would hold something else than the server thinks.
+        let event =
+            ServerMessage::Event(Event::AlwaysAllowedTools(vec!["a".repeat(MAX_FRAME_SIZE)]));
+        assert!(send(&mut writer, &mut sent, event).await.is_err());
     }
 }

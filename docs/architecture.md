@@ -6871,7 +6871,7 @@ leaves out): what works, how each was tried, and what's left out and why.
   revealing a folder) goes, for a machine on the browser's own computer (paired at
   `127.0.0.1`), to its server, which opens or reveals it there (`OpenWithSystem`, `Reveal`),
   and Open In lists that server's editors, as t3code's local server opens them. Another
-  computer's would open on its screen, so its server reads the file (`ReadFile`, up to 64 MB)
+  computer's would open on its screen, so its server reads the file (`ReadFile`, up to 47 MB)
   and `browser_files::show` opens it in a new tab from a `blob:` URL: pictures, PDFs, video
   and audio as themselves, other text as plain text (an HTML or SVG file would run as the
   page's origin, which keeps the device tokens), anything else as a download. Reveal is

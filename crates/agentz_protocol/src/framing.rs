@@ -14,6 +14,21 @@ use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 /// Long threads with big tool outputs are the largest messages.
 pub const MAX_FRAME_SIZE: usize = 64 * 1024 * 1024;
 
+/// A message over [`MAX_FRAME_SIZE`], found before anything of it was compressed or written:
+/// the connection can go on without it.
+#[derive(Clone, Copy, Debug)]
+pub struct TooLarge {
+    pub bytes: usize,
+}
+
+impl std::fmt::Display for TooLarge {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "message of {} bytes is over the limit", self.bytes)
+    }
+}
+
+impl std::error::Error for TooLarge {}
+
 /// Writes one length-prefixed JSON message.
 pub async fn write_message(
     writer: &mut (impl AsyncWrite + Unpin),
@@ -86,11 +101,9 @@ impl MessageWriter {
     /// itself (a WebSocket's messages).
     pub fn bodies(&mut self, message: &impl Serialize) -> Result<Vec<Vec<u8>>> {
         let json = serde_json::to_vec(message).context("encoding a message")?;
-        anyhow::ensure!(
-            json.len() <= MAX_FRAME_SIZE,
-            "message of {} bytes is over the limit",
-            json.len()
-        );
+        if json.len() > MAX_FRAME_SIZE {
+            return Err(TooLarge { bytes: json.len() }.into());
+        }
         match self {
             Self::Plain => Ok(vec![json]),
             Self::Compressed(compressor) => compressor.encode(&json),

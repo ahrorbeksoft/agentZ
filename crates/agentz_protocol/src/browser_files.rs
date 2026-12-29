@@ -54,8 +54,12 @@ pub enum BrowserFilesRequest {
     Reveal(PathBuf),
 }
 
-/// The largest file [`BrowserFilesRequest::ReadFile`] sends.
-pub const MAX_READ_FILE_SIZE: u64 = 64 << 20;
+/// The largest file [`BrowserFilesRequest::ReadFile`] sends: a multiple of a megabyte whose
+/// base64, a third larger, still fits in the one frame that answers.
+pub const MAX_READ_FILE_SIZE: u64 = 47 << 20;
+const _: () = assert!(
+    MAX_READ_FILE_SIZE.div_ceil(3) * 4 + (64 << 10) <= crate::framing::MAX_FRAME_SIZE as u64
+);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum BrowserFilesResponse {
