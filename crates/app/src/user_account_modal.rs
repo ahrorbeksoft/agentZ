@@ -466,7 +466,7 @@ impl Render for UserAccountModal {
             ),
             UserAccountModalMode::ChangePassword => (
                 "Change Password",
-                "Re-encrypts your cloud vault with your new password and signs out other devices.",
+                "Re-encrypts your cloud vault with your new password. Signs out your other devices and disconnects your connected apps.",
                 "Update Password",
                 "Re-encrypting vault…",
             ),

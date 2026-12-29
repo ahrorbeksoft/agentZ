@@ -53,6 +53,7 @@ impl Server {
                 }
                 folder
             }
+            None if caller.app.is_some() => self.app_folder(caller, arguments)?.0,
             None => caller
                 .thread_id
                 .and_then(|thread_id| self.projects.thread_folder(thread_id))

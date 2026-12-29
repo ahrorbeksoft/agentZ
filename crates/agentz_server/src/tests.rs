@@ -55,6 +55,8 @@ mod browser_files;
 mod catalog;
 mod compacted_switch;
 #[cfg(unix)]
+mod connected_apps;
+#[cfg(unix)]
 mod dead_connections;
 mod diffs;
 #[cfg(unix)]
@@ -90,6 +92,9 @@ mod restarts;
 mod secret_requests;
 mod server;
 mod sessions;
+// Its commands are shell commands.
+#[cfg(unix)]
+mod setup_commands;
 mod skills_found;
 mod storage;
 mod subagents;

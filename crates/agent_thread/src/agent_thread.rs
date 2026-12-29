@@ -477,8 +477,9 @@ fn next_generation() -> u64 {
 pub struct AgentThread {
     /// What clients see.
     view: ThreadView,
-    /// The command the agent runs, kept for [`Self::reload`]: `view.state.command` shows a
-    /// copy without the agentZ tool credential, which never leaves the server.
+    /// The command the agent runs, for [`Self::reload`] and its terminal logins. Never in
+    /// `view`, which clients and the transcript get: its environment holds agentZ's tool
+    /// credential, the account's key and whatever secrets the user gave the agent.
     command: Option<AgentCommand>,
     /// Answers to the permission requests in `view`, by tool call.
     permission_responders: Vec<(acp::ToolCallId, Responder<acp::RequestPermissionResponse>)>,
@@ -723,6 +724,8 @@ pub struct AgentThread {
     synthesizes_yolo: bool,
     /// The user chose agentZ's YOLO ([`Self::synthesizes_yolo`]).
     synthetic_yolo: bool,
+    /// Whether a choice made now is this thread's alone ([`Self::choosing_for_this_thread`]).
+    chooses_for_this_thread: bool,
     /// What the agent still asks for in a mode that approves everything is allowed without the
     /// user ([`Self::set_approves_in_bypass`]).
     approves_in_bypass: bool,
@@ -856,6 +859,9 @@ pub struct AgentSnapshot {
     pending_title: Option<String>,
     mcp_servers: Vec<acp::McpServer>,
     defaults: SessionDefaults,
+    /// [`AgentThread::command`].
+    #[serde(default)]
+    command: Option<AgentCommand>,
     /// [`AgentThread::choices`].
     #[serde(default)]
     choices: Option<SessionDefaults>,
@@ -1079,6 +1085,7 @@ impl AgentThread {
             steers_with_prompts: false,
             synthesizes_yolo: false,
             synthetic_yolo: false,
+            chooses_for_this_thread: false,
             approves_in_bypass: false,
             confirmed_mode: None,
             shown_requests: HashSet::new(),

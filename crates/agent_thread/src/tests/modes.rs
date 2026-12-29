@@ -197,6 +197,22 @@ async fn offers_yolo_to_antigravity() {
         current_mode(&thread.thread).as_deref(),
         Some("accept-edits")
     );
+
+    // One a tool picks is the thread's alone: nothing says to start the next in it.
+    let before = thread.events.len();
+    thread.update(|thread| {
+        thread.choosing_for_this_thread(|thread| {
+            thread.set_mode(acp::SessionModeId::new("plan"));
+        });
+    });
+    assert_eq!(current_mode(&thread.thread).as_deref(), Some("plan"));
+    let made_default = |event: &AgentThreadEvent| {
+        matches!(
+            event,
+            AgentThreadEvent::ModeChanged(_) | AgentThreadEvent::ConfigOptionChanged(..)
+        )
+    };
+    assert!(!thread.events[before..].iter().any(made_default));
 }
 
 /// A saved YOLO default applies to a new session of `agy acp`, as agentZ's own mode.

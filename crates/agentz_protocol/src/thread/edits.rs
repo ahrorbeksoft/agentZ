@@ -15,6 +15,9 @@ pub struct EditMark {
     /// The user's messages and the agents' replies it replaced, as the divider counts them.
     pub messages: usize,
     pub made_at: SystemTime,
+    /// An agent rewrote the user's message (`agentz_thread_edit`), rather than the user.
+    #[serde(default)]
+    pub by_agent: bool,
 }
 
 /// What an edit replaced, kept with the thread's transcript, apart from its state: clients
@@ -54,5 +57,14 @@ impl ThreadView {
             .iter()
             .rev()
             .find(|mark| mark.entry == index)
+    }
+
+    /// Whether the message at `index` is the user's to edit: one they sent, or one of theirs
+    /// an agent rewrote, which is theirs again once they edit it.
+    pub fn is_users_to_edit(&self, index: usize) -> bool {
+        matches!(self.entries.get(index), Some(Entry::UserMessage(_)))
+            && !self.is_task_notice(index)
+            && (self.prompt_sender(index).is_none()
+                || self.edit_mark(index).is_some_and(|mark| mark.by_agent))
     }
 }

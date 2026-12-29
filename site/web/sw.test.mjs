@@ -86,6 +86,16 @@ function load({ refuses = () => false, missing = [], windows = [] } = {}) {
     listeners.install({ waitUntil: (promise) => (done = promise) });
     await done;
   };
+  /** Whether the worker answers this navigation itself. */
+  worker.answersPage = (path) => {
+    let answered = false;
+    listeners.fetch({
+      request: { method: "GET", mode: "navigate", url: `https://agent.example${path}`, headers: new Headers() },
+      respondWith: () => (answered = true),
+      waitUntil: () => {},
+    });
+    return answered;
+  };
   worker.get = async (path) => {
     const waits = [];
     let answer;
@@ -137,6 +147,12 @@ test("a build whose files are gone already neither takes over nor keeps the page
 
   await worker.get(gone);
   assert.ok(!worker.stores.get(`agentz-assets-${BUILD}`).has(gone));
+});
+
+test("the page that lets a connected app in always comes from the network", () => {
+  const worker = load();
+  assert.ok(worker.answersPage("/settings"));
+  assert.ok(!worker.answersPage("/oauth/authorize?client_id=x"));
 });
 
 function appWindow(url) {

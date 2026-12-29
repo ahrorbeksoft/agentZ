@@ -30,13 +30,8 @@ pub(super) fn remote_card(
     let subject_text = subject.as_ref().map_or("", |(_, text)| text.as_str());
     // A rename's `name` is the new one, so it's a line rather than what's renamed.
     let titled = subject.as_ref().filter(|_| !tool.name.ends_with("_rename"));
-    let mut lines: Vec<String> = arguments
-        .iter()
-        .filter(|(key, _)| {
-            *key != "machine" && titled.is_none_or(|(titled, _)| *titled != key.as_str())
-        })
-        .map(|(key, value)| format!("{}: {}", argument_name(tool, key), shown(key, value)))
-        .collect();
+    let left_out = titled.map_or("machine", |(titled, _)| *titled);
+    let mut lines = argument_lines(tool, arguments, &["machine", left_out]);
     lines.push(format!(
         "Runs {} on {machine} through the app; its server checks and runs it.",
         tool.name
@@ -53,6 +48,19 @@ pub(super) fn remote_card(
         lines,
         format!("{}:{machine}:{}", tool.name, subject_text.trim()),
     )
+}
+
+/// The call's arguments in words, one each, but for those in `left_out`.
+pub(super) fn argument_lines(
+    tool: &Tool,
+    arguments: &Map<String, Value>,
+    left_out: &[&str],
+) -> Vec<String> {
+    arguments
+        .iter()
+        .filter(|(key, _)| !left_out.contains(&key.as_str()))
+        .map(|(key, value)| format!("{}: {}", argument_name(tool, key), shown(key, value)))
+        .collect()
 }
 
 /// What the tool does, as a title: its description's first clause, but where that one isn't a

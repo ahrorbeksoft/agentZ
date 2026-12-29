@@ -3,6 +3,8 @@
 // against Cloudflare D1. All synced settings, machines, and device tokens arrive as opaque
 // AES-256-GCM ciphertext; this Worker never sees plaintext passwords or vault contents.
 
+import { handleMcp } from "./apps_mcp.ts";
+import { deleteExpiredApps, endUsersApps, handleAppsApi, wellKnown } from "./apps_oauth.ts";
 import { errorResponse, jsonResponse, nowSecs, readJson } from "./http.ts";
 import {
   deleteAllUserRelayTunnels,
@@ -46,6 +48,8 @@ export interface Env {
   CF_API_BASE_URL?: string;
   /** Ed25519 private key (PKCS #8 DER, base64) signing Cloud Relay access (relay_access.ts). */
   RELAY_SIGNING_KEY?: string;
+  /** Set once connected apps are let in (apps_oauth.ts); without it their paths answer 404. */
+  CONNECTED_APPS?: string;
 }
 
 const SESSION_TTL_SECS = 30 * 24 * 60 * 60;
@@ -663,6 +667,9 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
         "UPDATE users SET client_salt = ?, kdf_iterations = ?, server_salt = ?, auth_hash = ?, updated_at = ? WHERE id = ?"
       ).bind(kdf.clientSalt, kdf.kdfIterations, newServerSalt, newAuthHash, now, user.id)
     );
+    // Also those of an app allowed with the old password while this ran: approving one needs
+    // the hash this replaces.
+    statements.push(endUsersApps(env, user.id));
     // Revoke other devices because their cached vault key is now stale.
     statements.push(
       env.DB.prepare("DELETE FROM sessions WHERE user_id = ? AND id != ?").bind(
@@ -690,6 +697,7 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
     await env.DB.batch([
       env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(user.id),
       env.DB.prepare("DELETE FROM sync_vaults WHERE user_id = ?").bind(user.id),
+      endUsersApps(env, user.id),
       env.DB.prepare("DELETE FROM users WHERE id = ?").bind(user.id),
     ]);
     return jsonResponse({ ok: true });
@@ -792,15 +800,45 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
     return handleRelayApi(request, env, auth.session);
   }
 
+  if (path === "/api/apps" || path.startsWith("/api/apps/")) {
+    return handleAppsApi(request, env, {
+      withinLoginLimit: () => withinRateLimit(env, "login", request),
+      userOf: (username, authKey) => userWithPassword(env.DB, username, authKey),
+      session: async () => {
+        const auth = await authenticate(request, env.DB);
+        return auth instanceof Response ? auth : auth.session;
+      },
+    });
+  }
+
   return errorResponse(404, "Not found.");
+}
+
+/** The user of this name whose password this key is made from, or null. */
+async function userWithPassword(
+  db: D1Database,
+  username: unknown,
+  authKey: unknown
+): Promise<UserRow | null> {
+  const name = validateUsername(username);
+  if (!name || typeof authKey !== "string") return null;
+  const user = await db
+    .prepare("SELECT * FROM users WHERE username_lower = ?")
+    .bind(name.toLowerCase())
+    .first<UserRow>();
+  if (!user || !(await verifyAuthKey(authKey, user.server_salt, user.auth_hash))) return null;
+  return user;
 }
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
-    if (url.pathname.startsWith("/api/")) {
+    const isApps = url.pathname === "/mcp" || url.pathname.startsWith("/.well-known/");
+    if (isApps || url.pathname.startsWith("/api/")) {
       // D1 drops a query now and then. Uncaught, Cloudflare answers with a page of HTML.
       try {
+        if (url.pathname === "/mcp") return await handleMcp(request, env);
+        if (isApps) return await wellKnown(request, env);
         return await handleApi(request, env);
       } catch (error) {
         console.error(`${request.method} ${url.pathname}:`, error);
@@ -815,6 +853,7 @@ export default {
   async scheduled(_controller: unknown, env: Env): Promise<void> {
     try {
       await deleteExpired(env);
+      await deleteExpiredApps(env);
     } finally {
       await reclaimIdleTunnels(env);
     }

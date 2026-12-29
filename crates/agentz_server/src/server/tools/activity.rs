@@ -1,4 +1,5 @@
-//! The activity log: what agents changed through the setup catalog, newest last, kept in
+//! The activity log: what agents changed through the setup catalog and what connected apps did,
+//! newest last, kept in
 //! `activity.jsonl` in the server's data directory (at most [`CAP`] entries, ordered writes
 //! like the other stores). Each entry says what changed and where in Settings it shows
 //! ([`SettingsPlace`]); raw arguments and credentials are never logged.
@@ -8,8 +9,7 @@ use std::path::PathBuf;
 use std::time::SystemTime;
 
 use agentz_protocol::setup::{Activity, SettingsPlace};
-use projects::OrderedWrites;
-use projects::ThreadId;
+use projects::{ConnectedAppId, OrderedWrites, ThreadId};
 use util::ResultExt as _;
 
 use super::Server;
@@ -69,7 +69,10 @@ impl Activities {
 
 /// What a logged change was, for [`Server::log_activity`].
 pub(in crate::server) struct Change {
-    pub thread_id: ThreadId,
+    /// The thread that made it, or that a connected app did it to.
+    pub thread_id: Option<ThreadId>,
+    /// The connected app that did it.
+    pub app: Option<ConnectedAppId>,
     pub tool: &'static str,
     pub summary: String,
     /// The user confirmed it in a card first.
@@ -79,11 +82,16 @@ pub(in crate::server) struct Change {
 }
 
 impl Server {
-    /// Logs a catalog change and queues its file write, answering its id.
+    /// Logs a change and queues its file write, answering its id.
     pub(in crate::server) fn log_activity(&mut self, change: Change) -> u64 {
         let (thread_title, agent) = self
             .projects
-            .thread(change.thread_id)
+            .threads()
+            .iter()
+            .find(|thread| Some(thread.id) == change.thread_id)
+            // An app's summary names the thread where it may: a new one's title is what the
+            // app typed, and a terminal's the command it runs.
+            .filter(|_| change.app.is_none())
             .map(|thread| {
                 (
                     thread.title.clone(),
@@ -91,6 +99,10 @@ impl Server {
                 )
             })
             .unwrap_or_default();
+        let app = change
+            .app
+            .and_then(|app| self.projects.connected_app(app))
+            .map(str::to_string);
         let id = self.activities.next_id;
         self.activities.next_id += 1;
         self.activities.entries.push(Activity {
@@ -99,6 +111,7 @@ impl Server {
             thread_id: change.thread_id,
             thread_title,
             agent,
+            app,
             tool: change.tool.to_string(),
             summary: change.summary,
             allowed: change.allowed,
@@ -156,7 +169,8 @@ mod tests {
             serde_json::to_vec(&Activity {
                 id,
                 at: SystemTime::UNIX_EPOCH,
-                thread_id: ThreadId(1),
+                thread_id: Some(ThreadId(1)),
+                app: None,
                 thread_title: String::new(),
                 agent: "mock".to_string(),
                 tool: "agentz_skill_create".to_string(),

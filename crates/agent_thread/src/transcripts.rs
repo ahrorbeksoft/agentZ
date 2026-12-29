@@ -490,6 +490,18 @@ impl AgentThread {
         (changed, notify)
     }
 
+    /// Notes that the edit just made at `entry` is an agent's, so the user can still edit the
+    /// message it leaves there.
+    pub fn mark_edited_by_agent(&mut self, entry: usize) {
+        let kept = self.replaced.iter_mut().map(|part| &mut part.mark);
+        for mark in self.view.state.edits.iter_mut().chain(kept) {
+            if mark.entry == entry {
+                mark.by_agent = true;
+            }
+        }
+        self.entry_changed(entry);
+    }
+
     /// Cuts the conversation before the user message at `entry`, for an edit of it: what
     /// comes from there on is kept to show where it was ([`ThreadState::edits`]), and the
     /// records of the turns, marks and times there go. The server then starts the agent again
@@ -517,6 +529,7 @@ impl AgentThread {
             entry,
             messages: replaced_message_count(&entries),
             made_at: SystemTime::now(),
+            by_agent: false,
         };
         let state = &mut self.view.state;
         state

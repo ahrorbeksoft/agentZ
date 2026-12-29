@@ -29,6 +29,10 @@ const SEARCH_TERMS: &[(&str, &[&str])] = &[
         "agent::FindInThread",
         &["find", "search", "messages", "plans"],
     ),
+    (
+        "agentz::ConnectApp",
+        &["mcp", "claude code", "claude.ai", "chatgpt", "codex"],
+    ),
     // What it was called before.
     ("agentz::AddProject", &["open folder"]),
 ];

@@ -25,6 +25,7 @@ use super::crypto::{
 use super::vault::{AccountSync, SyncCategories, VaultPayload, merge_vaults};
 
 mod browser;
+mod connected_apps;
 #[cfg(test)]
 pub(crate) use browser::sign_out_confirmation;
 pub(crate) use browser::sign_out_or_confirm;
@@ -123,6 +124,7 @@ pub(crate) struct UserAccountStore {
     edited_at: Option<i64>,
     sessions: Vec<DeviceSession>,
     loading_sessions: bool,
+    apps: connected_apps::AppsState,
     pending_push: Option<Task<()>>,
     _poll_task: Task<()>,
     #[cfg(target_family = "wasm")]
@@ -159,7 +161,11 @@ impl UserAccountStore {
             // Once shortly after startup if already signed in, then every minute.
             cx.background_executor().timer(Duration::from_secs(2)).await;
             while this
-                .update(cx, |this, cx| this.sync(SyncReason::Poll, cx))
+                .update(cx, |this, cx| {
+                    // Again where the account's server couldn't be asked before.
+                    this.learn_connected_apps(cx);
+                    this.sync(SyncReason::Poll, cx)
+                })
                 .is_ok()
             {
                 cx.background_executor().timer(POLL_INTERVAL).await;
@@ -185,6 +191,7 @@ impl UserAccountStore {
             last_captured: None,
             edited_at: None,
             sessions: Vec::new(),
+            apps: Default::default(),
             loading_sessions: false,
             pending_push: None,
             _poll_task: poll_task,
@@ -265,6 +272,7 @@ impl UserAccountStore {
         self.session = None;
         self.reset_sync();
         self.sessions.clear();
+        self.apps = Default::default();
         self.loading_sessions = false;
         self.status = status;
         self.update_account(cx, |account| *account = AccountSync::default());
@@ -383,6 +391,7 @@ impl UserAccountStore {
             if this.persist {
                 keep_signed_in_data(remember)?;
             }
+            this.apps = Default::default();
             this.session = Some(session);
             anyhow::Ok(this.write_session(cx))
         })??;
@@ -490,6 +499,7 @@ impl UserAccountStore {
             None => {
                 self.reset_sync();
                 self.sessions.clear();
+                self.apps = Default::default();
                 self.status = status_of(Some(&next));
                 self.session = Some(next);
                 cx.notify();
@@ -533,6 +543,7 @@ impl UserAccountStore {
         };
         self.loading_sessions = true;
         cx.notify();
+        self.refresh_connected_apps(cx);
         let api = self.api.clone();
         cx.spawn(async move |this, cx| {
             let result = api.list_sessions(&token).await;
