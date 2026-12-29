@@ -35,7 +35,7 @@ pub(super) fn text_size_description(is_mac: bool) -> String {
 
 /// The most surfaces a row holds, the least a card takes, and the space around it.
 const SURFACE_COLUMNS: usize = 5;
-const SURFACE_MIN_WIDTH: Pixels = px(112.);
+const SURFACE_MIN_WIDTH: Pixels = px(116.);
 const SURFACE_GAP: Pixels = px(8.);
 const ACCENT_DOT: Pixels = px(11.);
 

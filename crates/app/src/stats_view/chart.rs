@@ -61,8 +61,8 @@ fn nice_ceiling(peak: f64) -> f64 {
     nice_step * 3.
 }
 
-/// A gridline's figure. Under $10 it keeps its cents; zero renders as "0".
-/// A figure of the axis up to `ceiling`: with cents on all of them or on none.
+/// A gridline's figure on an axis up to `ceiling`. Under $10 all of them have cents, over it
+/// none; zero renders as "0".
 fn axis_label(metric: StatsMetric, value: f64, ceiling: f64) -> String {
     if value <= 0. {
         return "0".to_string();

@@ -695,7 +695,6 @@ pub fn is_sidebar_hidden(cx: &App) -> bool {
 
 #[cfg(test)]
 mod tests {
-
     use super::{AppSettings, MachineProfile, PlaySound, read_settings};
 
     /// A file from before the in-another-app choice and the volume keeps its sounds' choices,
