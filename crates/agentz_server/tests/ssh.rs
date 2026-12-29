@@ -13,6 +13,10 @@ use agentz_client::ssh::{Connected, RemotePlatform, Ssh};
 use agentz_protocol::agents::{AgentId, InstallState, RegistrySnapshot};
 use agentz_protocol::{ClientKind, Event, Request, Response};
 
+#[path = "support/server_dir.rs"]
+mod server_dir;
+use server_dir::ServerDir;
+
 /// Newer than the binary these install, which answers `--version` with its own.
 const VERSION: &str = "99.0.0-test";
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -152,10 +156,7 @@ fn newer_server(directory: &Path) -> PathBuf {
 async fn replaces_an_install_cut_short() {
     let scratch = tempfile::tempdir().expect("temp dir");
     let home = scratch.path().join("home");
-    let data_dir = tempfile::Builder::new()
-        .prefix("azssh")
-        .tempdir_in("/tmp")
-        .expect("data dir");
+    let data_dir = ServerDir::new();
     let installed = home.join(".agentz/server");
     std::fs::create_dir_all(&installed).expect("install dir");
     let binary = std::fs::read(env!("CARGO_BIN_EXE_agentz-server")).expect("reads the server");
@@ -191,11 +192,7 @@ async fn connects_installs_and_reconnects_over_ssh() {
     let scratch = tempfile::tempdir().expect("temp dir");
     let home = scratch.path().join("home");
     std::fs::create_dir(&home).expect("home");
-    // Short, for the server's socket path.
-    let data_dir = tempfile::Builder::new()
-        .prefix("azssh")
-        .tempdir_in("/tmp")
-        .expect("data dir");
+    let data_dir = ServerDir::new();
     let project = scratch.path().join("project");
     std::fs::create_dir(&project).expect("project");
     let program = fake_ssh(scratch.path(), &home, data_dir.path());
@@ -293,10 +290,7 @@ async fn hands_off_to_a_newer_version() {
     let scratch = tempfile::tempdir().expect("temp dir");
     let home = scratch.path().join("home");
     std::fs::create_dir(&home).expect("home");
-    let data_dir = tempfile::Builder::new()
-        .prefix("azssh")
-        .tempdir_in("/tmp")
-        .expect("data dir");
+    let data_dir = ServerDir::new();
     let program = fake_ssh(scratch.path(), &home, data_dir.path());
     let ssh = Ssh::with_program(program, "devbox").expect("valid target");
 
@@ -338,10 +332,7 @@ async fn an_older_app_leaves_a_newer_server_installed() {
     let scratch = tempfile::tempdir().expect("temp dir");
     let home = scratch.path().join("home");
     std::fs::create_dir(&home).expect("home");
-    let data_dir = tempfile::Builder::new()
-        .prefix("azssh")
-        .tempdir_in("/tmp")
-        .expect("data dir");
+    let data_dir = ServerDir::new();
     let program = fake_ssh(scratch.path(), &home, data_dir.path());
     let ssh = Ssh::with_program(program, "devbox").expect("valid target");
 

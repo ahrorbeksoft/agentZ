@@ -11,13 +11,17 @@ use agentz_client::bare::{BareConnection, BareResult};
 use agentz_protocol::ClientKind;
 use agentz_protocol::bare::{BareResponse, UpdateFailure, UpdateStage, UpdateStep};
 use agentz_server::restart_update::{self, RestartOutcome};
+use agentz_server::service;
 use anyhow::{Context as _, Result, bail};
 use reqwest_client::ReqwestClient;
 
 use crate::VERSION;
+use crate::server_requests::server_still_up;
 
 /// How long the new server has to answer once the old one handed off.
 const TAKEOVER_TIMEOUT: Duration = Duration::from_secs(10);
+/// How many servers in a row an update goes after, each on its way out as it was asked.
+const UPDATE_ATTEMPTS: u32 = 5;
 /// How long a restart may take to say how it went: the server stopping, the new one starting
 /// (30 seconds at most), and when that fails, the one before put back (20) and started (30).
 const RESTART_TIMEOUT: Duration = Duration::from_secs(120);
@@ -25,15 +29,56 @@ const RESTART_TIMEOUT: Duration = Duration::from_secs(120);
 /// `latest` is `Some` with `--latest`, holding the version asked for, if any.
 pub(crate) async fn update(stop_running_turns: bool, latest: Option<Option<String>>) -> Result<()> {
     let socket = paths::server_socket();
-    let Some(mut connection) = connect(&socket).await? else {
-        return match latest {
-            Some(version) => install_without_server(version).await,
-            None => {
+    let mut went = None;
+    for _ in 0..UPDATE_ATTEMPTS {
+        let Some(connection) = connect(&socket).await? else {
+            if let Some(pid) = went {
+                println!(
+                    "The server (pid {pid}) was stopping, so it wasn't updated, and none runs \
+                     now. `agentz-server start` starts it again."
+                );
+            } else if latest.is_none() {
                 println!("No server is running on {}.", socket.display());
-                Ok(())
             }
+            return match latest {
+                Some(version) => install_without_server(version).await,
+                None => Ok(()),
+            };
         };
-    };
+        let pid = connection.welcome().pid;
+        if update_server(connection, &socket, stop_running_turns, latest.clone()).await?
+            == Asked::Answered
+        {
+            return Ok(());
+        }
+        // Another may listen on its socket already, which it handed off to or that was
+        // started since: that one is asked then.
+        let deadline = Instant::now() + service::STOP_TIMEOUT;
+        while server_still_up(&socket, pid) {
+            if Instant::now() >= deadline {
+                bail!("the server (pid {pid}) is stopping, but hasn't exited");
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        went = Some(pid);
+    }
+    bail!("each server asked was stopping; try again")
+}
+
+#[derive(PartialEq)]
+enum Asked {
+    Answered,
+    /// The server was on its way out, so it did nothing.
+    Stopping,
+}
+
+/// Has the server at the other end update, and says how it went.
+async fn update_server(
+    mut connection: BareConnection,
+    socket: &std::path::Path,
+    stop_running_turns: bool,
+    latest: Option<Option<String>>,
+) -> Result<Asked> {
     let old_pid = connection.welcome().pid;
     let result = match latest {
         Some(version) => {
@@ -53,12 +98,15 @@ pub(crate) async fn update(stop_running_turns: bool, latest: Option<Option<Strin
     // Hung up at once: a restarting server can't make its pipe again while a client holds
     // it.
     drop(connection);
+    if matches!(&result, Err(failure) if failure.stopping) {
+        return Ok(Asked::Stopping);
+    }
     match outcome(result, old_pid)? {
         Outcome::Done(message) => println!("{message}"),
-        Outcome::HandedOff => wait_for_new_server(&socket, old_pid).await?,
-        Outcome::Restarting => wait_for_restart(&socket, old_pid).await?,
+        Outcome::HandedOff => wait_for_new_server(socket, old_pid).await?,
+        Outcome::Restarting => wait_for_restart(socket, old_pid).await?,
     }
-    Ok(())
+    Ok(Asked::Answered)
 }
 
 /// What became of the update the server answered.

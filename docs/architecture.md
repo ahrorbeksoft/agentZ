@@ -6852,7 +6852,9 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   and Keep Running or Restart Server, which restarts it directly, applying the update and
   stopping what runs there. `agentz-server update` sends the same handoff
   from the command line, prints the outcome (the new server's pid), and fails with the reason,
-  the old server still running, when it can't; with no server running it says so.
+  the old server still running, when it can't; with no server running it says so. One that was
+  stopping as it was asked (`UpdateFailure::stopping`) is waited out, and the next one asked,
+  if another took its place.
 - **A server's own download** (`self_update.rs`, `bare_connection.rs`; `design/updates/`
   topics 7 A, 8 A and 10 D): `BareRequest::UpdateTo { version }` has the server read the
   release of `version` (the newest with none) from `AGENTZ_RELEASES_URL` or GitHub, download
