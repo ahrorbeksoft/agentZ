@@ -71,8 +71,6 @@ use connection::maintain_connection;
 pub use machine_load::MachineLoadFeed;
 #[cfg(not(target_family = "wasm"))]
 pub(crate) use network::{keep_token, this_mac_name};
-#[cfg(target_family = "wasm")]
-pub(crate) use routes::is_relay_address;
 pub use routes::{FoundRoute, RouteSource, RouteStatus, route_icon, route_mark};
 #[cfg(not(target_family = "wasm"))]
 pub(crate) use server_binary::{release_server_binary, server_binary};

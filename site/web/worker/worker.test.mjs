@@ -107,6 +107,16 @@ test("register, prelogin, login, encrypted vault sync, conflicts, sessions, pass
   assert.equal(put1.status, 200);
   assert.equal(put1.json.revision, 1);
 
+  // A device that holds the latest is only told so; one with any other gets it whole.
+  const held = await api(env, "GET", "/api/sync/vault?known=1", undefined, macAuth);
+  assert.equal(held.status, 200);
+  assert.equal(held.json.revision, 1);
+  assert.equal(held.json.ciphertext, null);
+  for (const known of [0, 2]) {
+    const other = await api(env, "GET", `/api/sync/vault?known=${known}`, undefined, macAuth);
+    assert.equal(other.json.ciphertext, "ZW5jcnlwdGVkLTE=");
+  }
+
   // Stale push from second device gets 409 with latest encrypted blob
   const conflict = await api(
     env,
@@ -339,4 +349,52 @@ test("D1 invite_codes enforces max_uses and expiry", async () => {
     auth_key: authKey,
   });
   assert.equal(second.status, 403);
+});
+
+test("a failing database answers in JSON, and never as a taken username", async () => {
+  const env = makeEnv({ INVITE_CODES: undefined });
+  const now = Math.floor(Date.now() / 1000);
+  await env.DB.prepare(
+    "INSERT INTO invite_codes (code, max_uses, uses, note, created_at, expires_at) VALUES (?, ?, 0, ?, ?, ?)"
+  )
+    .bind("one-shot-code", 1, "friend", now, now + 3600)
+    .run();
+  const register = () =>
+    api(env, "POST", "/api/auth/register", {
+      username: "alice",
+      invite_code: "one-shot-code",
+      client_salt: b64Bytes(16, 1),
+      kdf_iterations: 200000,
+      auth_key: b64Bytes(32, 2),
+    });
+
+  // D1 drops the connection as the user is written, or someone takes the name just before.
+  const { prepare } = env.DB;
+  const failInsert = (message) => {
+    env.DB.prepare = (query) => {
+      const statement = prepare(query);
+      if (query.startsWith("INSERT INTO users")) {
+        statement.run = async () => {
+          throw new Error(message);
+        };
+      }
+      return statement;
+    };
+  };
+  const logged = console.error;
+  console.error = () => {};
+  try {
+    failInsert("D1_ERROR: Network connection lost.");
+    const failed = await register();
+    assert.equal(failed.status, 500);
+    assert.match(failed.json.error, /Try again in a few minutes/);
+  } finally {
+    console.error = logged;
+  }
+  failInsert("D1_ERROR: UNIQUE constraint failed: users.username_lower: SQLITE_CONSTRAINT");
+  assert.equal((await register()).status, 409);
+
+  // The invite, given back both times, still works.
+  env.DB.prepare = prepare;
+  assert.equal((await register()).status, 201);
 });

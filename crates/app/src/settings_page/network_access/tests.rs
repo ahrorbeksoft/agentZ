@@ -450,3 +450,51 @@ fn a_machine_using_this_one_says_which_accounts_and_when_it_last_did() {
     };
     assert_eq!(unused.line(now), "Not used yet");
 }
+
+/// Turning Cloud Relay off takes its address out of the account and the saved machine, also
+/// when Settings is closed before the machine has answered: every device tried the dead route
+/// for good otherwise.
+#[gpui::test]
+fn a_relay_turned_off_goes_with_settings_closed(cx: &mut TestAppContext) {
+    use crate::app_settings::{AppSettingsStore, MachineProfile};
+    use crate::user_account::fake::FakeAccount;
+
+    let account = FakeAccount::default().device(cx);
+    let client = cx.update(|cx| {
+        let client = sharing_client(MachineId::Remote(1), "Devbox 1", &Rc::default(), None, cx);
+        crate::machines::init_for_test(vec![client.clone()], cx);
+        AppSettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(
+                |settings| {
+                    settings.machines = vec![MachineProfile {
+                        id: 1,
+                        machine_id: Some("devbox".into()),
+                        addresses: vec!["t-0123456789ab.1lc.uz".into(), "10.0.0.4:7400".into()],
+                        ..MachineProfile::default()
+                    }]
+                },
+                cx,
+            )
+        });
+        client
+    });
+    account.update(cx, |account, cx| account.sign_in_for_test("alex", cx));
+    let page = cx.new(SettingsPage::new);
+    page.update(cx, |page, cx| {
+        page.toggle_cloud_relay(
+            client,
+            false,
+            Some("devbox".into()),
+            Some("t-0123456789ab.1lc.uz".into()),
+            cx,
+        )
+    });
+    let gone = page.downgrade();
+    drop(page);
+    cx.run_until_parked();
+    assert!(gone.upgrade().is_none(), "Settings is closed");
+    cx.update(|cx| {
+        let settings = AppSettingsStore::global(cx).read(cx).settings();
+        assert_eq!(settings.machines[0].addresses, ["10.0.0.4:7400"]);
+    });
+}
