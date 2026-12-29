@@ -18,7 +18,7 @@ use crate::agent_login::{
     AgentLogin, CARD_WIDTH, LoginLayout, LoginStep, PARTS_GAP, back_button, login_foot, login_head,
     login_line,
 };
-use crate::controls::{ActionButton, ActionSize};
+use crate::controls::{ActionButton, ActionSize, error_line};
 use crate::dialog_layout::{
     DialogFrame, FooterRole, dialog_body, dialog_surface, footer_button, in_sheet,
 };
@@ -64,6 +64,8 @@ impl AddingStep {
 pub struct AccountDialog {
     page: WeakEntity<SettingsPage>,
     focus_handle: FocusHandle,
+    /// What had the keys can go with its step.
+    _focus_lost: Subscription,
 }
 
 impl EventEmitter<DismissEvent> for AccountDialog {}
@@ -91,6 +93,11 @@ impl Render for AccountDialog {
             .key_context(ACCOUNT_DIALOG_KEY_CONTEXT)
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|_, _: &menu::Cancel, _, cx| cx.emit(DismissEvent)))
+            .on_action(cx.listener(|this, _: &menu::Confirm, _, cx| {
+                this.page
+                    .update(cx, |page, cx| page.confirm_account_dialog(cx))
+                    .log_err();
+            }))
             .children(content)
     }
 }
@@ -169,6 +176,7 @@ impl SettingsPage {
             DialogContent::Adding(AddingAccount {
                 account: None,
                 login: None,
+                has_logged_in: false,
             }),
             window,
             cx,
@@ -192,10 +200,15 @@ impl SettingsPage {
         let dialog = cx.new(|cx| AccountDialog {
             page,
             focus_handle: cx.focus_handle(),
+            _focus_lost: cx.on_focus_lost(window, |this: &mut AccountDialog, window, cx| {
+                window.focus(&this.focus_handle, cx)
+            }),
         });
         window.focus(&dialog.focus_handle(cx), cx);
         let released = cx.observe_release(&dialog, |this, _, cx| this.account_dialog_closed(cx));
         if let Some(panel) = self.agent_panel_mut() {
+            // The dialog says what fails while it's open; what failed before is over.
+            panel.account_error = None;
             panel.dialog = Some(AccountDialogState {
                 view: dialog.downgrade(),
                 content,
@@ -218,7 +231,36 @@ impl SettingsPage {
         }
     }
 
+    /// Enter presses Add Account's main button: Done, or Log In for a key or a gateway. An
+    /// account's card has none.
+    fn confirm_account_dialog(&mut self, cx: &mut Context<Self>) {
+        let Some(panel) = self.agent_panel() else {
+            return;
+        };
+        let Some(adding) = panel.adding() else {
+            return;
+        };
+        let Some(id) = adding.account else {
+            return;
+        };
+        let accounts = panel.client(cx).read(cx).accounts(&panel.agent_id);
+        let is_duplicate = accounts
+            .duplicate
+            .as_ref()
+            .is_some_and(|duplicate| duplicate.account == id);
+        let is_logged_in = panel.session(Some(id)).is_some_and(|session| {
+            AccountState::of(session.connection.read(cx)) == AccountState::LoggedIn
+        });
+        if is_duplicate || is_logged_in {
+            self.close_account_dialog(cx);
+        } else if let Some(login) = adding.login.clone() {
+            login.update(cx, |login, cx| login.submit(cx));
+        }
+    }
+
     /// An account added for a login that didn't finish is empty, so it goes with the dialog.
+    /// One that logged in stays, whatever its session says now: that ends with the machine's
+    /// connection, and says nothing of the login until the agent's own check answers.
     fn account_dialog_closed(&mut self, cx: &mut Context<Self>) {
         let Some(panel) = self.agent_panel_mut() else {
             return;
@@ -228,7 +270,9 @@ impl SettingsPage {
         };
         cx.notify();
         let DialogContent::Adding(AddingAccount {
-            account: Some(id), ..
+            account: Some(id),
+            has_logged_in,
+            ..
         }) = dialog.content
         else {
             return;
@@ -237,7 +281,10 @@ impl SettingsPage {
         let is_logged_in = panel.session(Some(id)).is_some_and(|session| {
             AccountState::of(session.connection.read(cx)) == AccountState::LoggedIn
         });
-        if accounts.account(id).is_some() && !is_logged_in {
+        let is_known_logged_in =
+            accounts.logged_in(Some(id)) == Some(true) || accounts.status(Some(id)).is_some();
+        if accounts.account(id).is_some() && !is_logged_in && !has_logged_in && !is_known_logged_in
+        {
             self.remove_account(id, cx);
         }
     }
@@ -336,12 +383,21 @@ impl SettingsPage {
                 Some(
                     dialog_surface(DialogFrame::Card, ACCOUNT_DIALOG_WIDTH, window, cx)
                         .debug_selector(|| "account-dialog".into())
-                        .py_1()
-                        .child(card)
-                        .children(
-                            elicitation_cards(account)
-                                .into_iter()
-                                .map(|card| div().px_4().pb_3().child(card)),
+                        .child(
+                            // Scrolls where the window is too short for it; a sheet scrolls
+                            // whole.
+                            v_flex()
+                                .id("account-dialog-scroll")
+                                .py_1()
+                                .when(!in_sheet(window), |content| {
+                                    content.min_h_0().overflow_y_scroll()
+                                })
+                                .child(card)
+                                .children(
+                                    elicitation_cards(account)
+                                        .into_iter()
+                                        .map(|card| div().px_4().pb_3().child(card)),
+                                ),
                         )
                         .into_any_element(),
                 )
@@ -366,7 +422,13 @@ impl SettingsPage {
                                 .gap(PARTS_GAP)
                                 .child(login_head(Some(&panel.agent_id), title, line, window, cx))
                                 .child(body)
-                                .children(elicitations),
+                                .children(elicitations)
+                                .children(panel.account_error.clone().map(|error| {
+                                    div()
+                                        .debug_selector(|| "add-account-error".into())
+                                        .pt_2()
+                                        .child(error_line(error))
+                                })),
                         )
                         .child(login_foot(back, buttons, window, cx))
                         .into_any_element(),
@@ -706,7 +768,24 @@ pub(super) struct AddingAccount {
     /// The account the server made for the login, once it answers.
     pub(super) account: Option<AccountId>,
     /// The account's login in the dialog, once its session opens.
-    login: Option<Entity<AgentLogin>>,
+    pub(super) login: Option<Entity<AgentLogin>>,
+    /// Whether a login made here went through, before anything has checked it.
+    pub(super) has_logged_in: bool,
+}
+
+impl SettingsPage {
+    /// Says what a change to an account failed with, by its card or in its dialog.
+    pub(super) fn show_account_error(
+        &mut self,
+        failure: &str,
+        error: &anyhow::Error,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(panel) = self.agent_panel_mut() {
+            panel.account_error = Some(format!("{failure}: {error:#}").into());
+            cx.notify();
+        }
+    }
 }
 
 /// Where an account's card is drawn.

@@ -332,7 +332,9 @@ impl AgentThread {
     /// A card asking the user to sign `server` in, shown after `tool_call_id`'s entry —
     /// or the conversation's end when the call isn't an entry of it (`requested_by`
     /// still names it). `waiting` while the call holds on the answer; a mid-thread
-    /// notice that holds nothing comes `waiting: false`.
+    /// notice that holds nothing comes `waiting: false`. One still unanswered that holds
+    /// nothing goes, rather than showing twice, and the message it owed the agent with it to
+    /// a notice; a call hears of the sign-in itself.
     pub fn add_mcp_sign_in_card(
         &mut self,
         server: &str,
@@ -349,6 +351,12 @@ impl AgentThread {
                 })
             })
             .map_or(self.view.entries.len(), |position| position + 1);
+        let mut owes_message = false;
+        self.view.state.mcp_sign_in_cards.retain(|card| {
+            let is_asked_again = card.server == server && !card.signed_in && !card.waiting;
+            owes_message |= is_asked_again && card.notify_on_sign_in;
+            !is_asked_again
+        });
         self.view.state.mcp_sign_in_cards.push(McpSignInCard {
             entry,
             server: server.to_string(),
@@ -357,7 +365,7 @@ impl AgentThread {
             turn_started_at: self.view.state.turn_started_at,
             waiting,
             signed_in: false,
-            notify_on_sign_in: false,
+            notify_on_sign_in: owes_message && !waiting,
             url_fingerprint,
         });
         self.conversation_revision += 1;
@@ -374,25 +382,10 @@ impl AgentThread {
         url_fingerprint: String,
         turn_started_at: SystemTime,
     ) -> bool {
-        let end = self.view.entries.len();
-        let cards = &mut self.view.state.mcp_sign_in_cards;
-        if cards
-            .iter()
-            .any(|card| card.server == server && card.turn_started_at == Some(turn_started_at))
-        {
+        if self.view.state.mcp_sign_in_cards.iter().any(|card| {
+            card.server == server && (card.waiting || card.turn_started_at == Some(turn_started_at))
+        }) {
             return false;
-        }
-        if let Some(card) = cards
-            .iter_mut()
-            .rev()
-            .find(|card| card.server == server && card.requested_by.is_none() && !card.signed_in)
-        {
-            card.entry = end;
-            card.turn_started_at = Some(turn_started_at);
-            card.url = url;
-            card.url_fingerprint = url_fingerprint;
-            self.conversation_revision += 1;
-            return true;
         }
         self.add_mcp_sign_in_card(server, url, url_fingerprint, None, false);
         true

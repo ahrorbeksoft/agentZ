@@ -429,6 +429,8 @@ impl Server {
         }
         if let Some(agent_id) = &agent_id {
             if logged_in_here {
+                // Here too, as the account may still have been taken for logged in.
+                self.forget_logins_needed(agent_id, account);
                 self.keep_key_of_login(connection, agent_id, account);
                 // The new login has its own identity and limits, and with a key, maybe its
                 // own reader.

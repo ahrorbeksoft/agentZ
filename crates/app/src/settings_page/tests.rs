@@ -51,6 +51,7 @@ mod search;
 mod server_update;
 mod snooze_options;
 mod synced_exits;
+mod user_account;
 
 pub(super) fn listing(id: &str, name: &str, install_state: InstallState) -> AgentListing {
     AgentListing {
@@ -130,33 +131,40 @@ impl DialogHost {
     }
 }
 
-fn modal_layer<V: Render>(dialog: &Entity<V>) -> impl IntoElement {
-    div()
-        .absolute()
-        .inset_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .occlude()
-        .child(dialog.clone())
+fn modal_layer<V: Render>(dialog: &Entity<V>, cx: &App) -> impl IntoElement + use<V> {
+    crate::form_fields::keyboard_scope(
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .occlude()
+            .child(dialog.clone()),
+        cx,
+    )
 }
 
 impl Render for DialogHost {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()
             .relative()
             .child(self.page.clone())
-            .children(self.dialog.as_ref().map(|(dialog, _)| modal_layer(dialog)))
+            .children(
+                self.dialog
+                    .as_ref()
+                    .map(|(dialog, _)| modal_layer(dialog, cx)),
+            )
             .children(
                 self.import_dialog
                     .as_ref()
-                    .map(|(dialog, _)| modal_layer(dialog)),
+                    .map(|(dialog, _)| modal_layer(dialog, cx)),
             )
             .children(
                 self.github_dialog
                     .as_ref()
-                    .map(|(dialog, _)| modal_layer(dialog)),
+                    .map(|(dialog, _)| modal_layer(dialog, cx)),
             )
     }
 }

@@ -466,7 +466,7 @@ impl Server {
         let ConnectionId::Thread(thread_id) = connection else {
             return Err(not_stored());
         };
-        let value = value.expose().trim();
+        let value = SecretValue::trimmed(value.expose());
         if self.projects.thread(thread_id).is_none()
             || value.is_empty()
             || value.chars().count() > MAX_VALUE_CHARS

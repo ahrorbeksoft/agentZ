@@ -127,12 +127,11 @@ fn a_settings_choices_are_listed_with_their_groups_and_found_by_value() {
             ),
         ]
     );
-    let name = |options: &acp::SessionConfigSelectOptions, value: &str| {
-        select_choice_name(options, &acp::SessionConfigValueId::new(value))
-            .map(|name| name.to_string())
+    let name = |options, value: &str| {
+        agentz_protocol::agents::choice_name(options, &acp::SessionConfigValueId::new(value))
     };
-    assert_eq!(name(&ungrouped, "deep").as_deref(), Some("Deep"));
-    assert_eq!(name(&grouped, "five").as_deref(), Some("Five"));
+    assert_eq!(name(&ungrouped, "deep"), Some("Deep"));
+    assert_eq!(name(&grouped, "five"), Some("Five"));
     assert_eq!(name(&grouped, "unknown"), None);
 }
 

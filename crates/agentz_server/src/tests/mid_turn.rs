@@ -64,8 +64,8 @@ async fn an_agent_picked_while_the_turn_runs_answers_the_next_message() {
         .await;
 
     let choices = vec![
-        ("model".to_string(), "haiku".to_string()),
-        ("effort".to_string(), "low".to_string()),
+        ("model".to_string(), "haiku".into()),
+        ("effort".to_string(), "low".into()),
     ];
     client
         .ok(switch_request(thread_id, work, choices.clone()))

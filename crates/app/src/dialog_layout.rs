@@ -57,6 +57,12 @@ pub(crate) fn dialog_width(preferred: impl Into<AbsoluteLength>, window: &Window
     )
 }
 
+/// The tallest a dialog is, in the middle of the window: past it, its body scrolls over its
+/// foot.
+pub(crate) fn dialog_max_height(window: &Window) -> Pixels {
+    (window.viewport_size().height - DIALOG_MARGIN * 2.).max(px(0.))
+}
+
 /// How far below the window's top the shell shows a picker, near it as Zed's.
 pub(crate) const PICKER_TOP: Pixels = px(96.);
 
@@ -116,7 +122,7 @@ pub(crate) fn dialog_surface(
             DialogFrame::Picker => surface
                 .max_h(picker_max_height(PICKER_HEIGHT, window))
                 .elevation_3(cx),
-            DialogFrame::Card => card_frame_style(surface, cx),
+            DialogFrame::Card => card_frame_style(surface, cx).max_h(dialog_max_height(window)),
         }
     }
 }

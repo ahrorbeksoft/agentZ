@@ -194,7 +194,7 @@ impl AgentView {
     }
 
     /// Whether the login's card is in the thread's middle, where Tab goes.
-    fn shows_login_card(&self, cx: &App) -> bool {
+    pub(super) fn shows_login_card(&self, cx: &App) -> bool {
         self.needs_login(cx) && self.thread.read(cx).entries().is_empty()
     }
 
@@ -219,7 +219,7 @@ impl AgentView {
             }
             None if self.accept_prompt_suggestion(cx) => {}
             None if self.shows_login_card(cx) => {
-                window.focus(&self.login_focus, cx);
+                window.focus(&self.login.focus_handle(cx), cx);
                 window.focus_next_in_scope(true, cx);
             }
             None => cx.propagate(),

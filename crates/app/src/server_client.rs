@@ -1038,6 +1038,13 @@ impl ServerClient {
         self.holds_unanswered_for_test = true;
     }
 
+    /// Fails every request from now on, as unconnected.
+    #[cfg(test)]
+    pub fn fail_requests_for_test(&mut self) {
+        self.answer_for_test = None;
+        self.holds_unanswered_for_test = false;
+    }
+
     /// Gives a test client's server a feature, as its welcome would.
     #[cfg(test)]
     pub fn add_capability_for_test(&mut self, capability: &str) {

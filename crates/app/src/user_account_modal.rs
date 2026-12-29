@@ -4,7 +4,7 @@
 
 use gpui::{
     App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
-    KeyBinding, Subscription, Task, img,
+    KeyBinding, MouseButton, Subscription, Task, img,
 };
 use text_input::{TextInput, TextInputEvent};
 use ui::{Checkbox, ToggleState, Tooltip, prelude::*};
@@ -15,7 +15,7 @@ use crate::dialog_layout::{
     DialogFrame, SHEET_TITLE_SIZE, dialog_body, dialog_input, dialog_surface, in_sheet,
 };
 use crate::user_account::{
-    ApiError, FirstSyncChoice, PendingFirstSync, UserAccountStore, WrongPassword,
+    ApiError, FirstSyncChoice, PendingFirstSync, UserAccountStore, WrongVaultKey,
 };
 
 const KEY_CONTEXT: &str = "UserAccountModal";
@@ -61,8 +61,8 @@ impl Mistake {
     /// What the account server or the way there said, under the field it's about.
     fn of(error: &anyhow::Error, mode: UserAccountModalMode) -> Self {
         let not_current =
-            || Self::in_field(Field::CurrentPassword, "That isn't your current password.");
-        if mode == UserAccountModalMode::ChangePassword && error.is::<WrongPassword>() {
+            || Self::in_field(Field::CurrentPassword, "Current password is incorrect.");
+        if mode == UserAccountModalMode::ChangePassword && error.is::<WrongVaultKey>() {
             return not_current();
         }
         let Some(answer) = error.downcast_ref::<ApiError>() else {
@@ -142,7 +142,7 @@ impl UserAccountModal {
         let current_password_input = cx.new(|cx| TextInput::new("", cx).masked());
         let password_input = cx.new(|cx| TextInput::new("", cx).masked());
         let confirm_password_input = cx.new(|cx| TextInput::new("", cx).masked());
-        let subscriptions = [
+        let mut subscriptions: Vec<Subscription> = [
             &invite_code_input,
             &username_input,
             &current_password_input,
@@ -159,6 +159,18 @@ impl UserAccountModal {
             })
         })
         .into();
+        // It doesn't close while a change is on its way.
+        if let Some(store) = UserAccountStore::try_global(cx) {
+            subscriptions.push(cx.observe(&store, |_, _, cx| cx.notify()));
+        }
+        // Another dialog can take its place meanwhile: the change is seen through without it.
+        subscriptions.push(cx.on_release(|this, cx| {
+            if this.is_committing(cx)
+                && let Some(submitting) = this.submitting.take()
+            {
+                submitting.detach();
+            }
+        }));
 
         let this = Self {
             mode,
@@ -180,6 +192,19 @@ impl UserAccountModal {
         };
         window.focus(&this.focus_handle(cx), cx);
         this
+    }
+
+    /// Whether a new password or account is on its way, which the server may have taken already.
+    fn is_committing(&self, cx: &App) -> bool {
+        self.submitting.is_some()
+            && UserAccountStore::try_global(cx).is_some_and(|store| store.read(cx).is_committing())
+    }
+
+    /// Escape and the ×: not while a change is being made.
+    fn dismiss(&mut self, cx: &mut Context<Self>) {
+        if !self.is_committing(cx) {
+            cx.emit(DismissEvent);
+        }
     }
 
     /// What signing in asks the account to do: the desktop app always remembers it.
@@ -425,6 +450,7 @@ impl UserAccountModal {
             // Tab goes on to the next field, past it.
             div()
                 .id(SharedString::from(format!("user-account-show-{label}")))
+                .debug_selector(move || format!("user-account-show-{label}"))
                 .flex_none()
                 .map(|eye| {
                     if sheet {
@@ -436,6 +462,8 @@ impl UserAccountModal {
                 .rounded_sm()
                 .cursor_pointer()
                 .skip_tab_scope()
+                // The field keeps the keyboard.
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                 .hover(|style| style.bg(cx.theme().colors().ghost_element_hover))
                 .tooltip(Tooltip::text(if is_masked {
                     "Show Password"
@@ -649,7 +677,7 @@ impl UserAccountModal {
             .group(CARD_GROUP)
             .relative()
             .on_action(cx.listener(Self::confirm))
-            .on_action(cx.listener(|_, _: &menu::Cancel, _, cx| cx.emit(DismissEvent)))
+            .on_action(cx.listener(|this, _: &menu::Cancel, _, cx| this.dismiss(cx)))
     }
 
     fn card_body(window: &Window) -> gpui::Stateful<Div> {
@@ -676,7 +704,7 @@ impl UserAccountModal {
             })
             .hover(|style| style.bg(cx.theme().colors().ghost_element_hover))
             .tooltip(Tooltip::text("Close"))
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))
+            .on_click(cx.listener(|this, _, _, cx| this.dismiss(cx)))
             .child(
                 Icon::new(IconName::Close)
                     .size(IconSize::Small)
@@ -805,54 +833,4 @@ fn muted(text: impl Into<SharedString>) -> Label {
 }
 
 #[cfg(test)]
-mod tests {
-    use http_client::StatusCode;
-
-    use super::*;
-
-    /// A mistake is said in plain words under the field it's about, and what isn't the user's
-    /// under the button.
-    #[test]
-    fn what_the_server_says_goes_to_its_field() {
-        let told = |status: u16, message: &str, mode| {
-            let error = anyhow::Error::new(ApiError {
-                status: StatusCode::from_u16(status).expect("a status"),
-                message: message.into(),
-            });
-            let mistake = Mistake::of(&error, mode);
-            (mistake.field, mistake.text.to_string())
-        };
-        use UserAccountModalMode::*;
-        assert_eq!(
-            told(401, "Invalid username or password.", SignIn),
-            (
-                Some(Field::Password),
-                "Wrong username or password.".to_string()
-            )
-        );
-        assert_eq!(
-            told(400, "Enter a valid username.", SignIn).0,
-            Some(Field::Username)
-        );
-        let refused = Mistake::of(&WrongPassword.into(), ChangePassword);
-        assert_eq!(refused.field, Some(Field::CurrentPassword));
-        assert_eq!(
-            told(409, "That username is already taken.", CreateAccount).0,
-            Some(Field::Username)
-        );
-        assert_eq!(
-            told(403, "Invalid or expired invite code.", CreateAccount).0,
-            Some(Field::InviteCode)
-        );
-        assert_eq!(
-            told(401, "Current password is incorrect.", ChangePassword).0,
-            Some(Field::CurrentPassword)
-        );
-        // A session that ended isn't a wrong password.
-        assert_eq!(
-            told(401, "Session expired or signed out.", ChangePassword).0,
-            None
-        );
-        assert_eq!(told(429, "Too many sign-in attempts.", SignIn).0, None);
-    }
-}
+mod tests;

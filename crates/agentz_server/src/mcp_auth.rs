@@ -455,7 +455,7 @@ pub(crate) async fn probe(
     let mut response = http_client
         .send(request)
         .await
-        .map_err(|_| anyhow!("the server couldn't be reached"))?;
+        .map_err(|_| anyhow!("The server didn't answer."))?;
     if response.status() == http_client::http::StatusCode::UNAUTHORIZED {
         let challenge = response
             .headers()

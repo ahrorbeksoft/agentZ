@@ -1,6 +1,6 @@
 //! Right docked column and side flyout of the 3-column model picker (`design/model-picker-5`,
 //! sized by `design/model-picker-6`):
-//! - Aligned 36 px header: `"Thinking"` (or `"Effort"`) + active model name.
+//! - Aligned 36 px header: `"Thinking"` + active model name.
 //! - Vertical 28 px Effort radio list, or quiet `"No effort levels"` when the model has none
 //!   (topic 3 A).
 //! - Hairline + single canonical Mode (topic 2 A, fixing t3code's duplicate access bug) and
@@ -41,17 +41,9 @@ impl ModelPicker {
         let surface_bg = cx.theme().colors().surface_background.opacity(0.45);
         let target = self.options_target(cx);
         let data = target.map(|target| self.target_data(target));
-        let has_effort = data.is_some_and(|data| {
-            data.effort
-                .as_ref()
-                .is_some_and(|effort| match &effort.kind {
-                    SettingKind::Levels { levels, .. } => !levels.is_empty(),
-                    SettingKind::Switch { .. } => false,
-                })
-        });
-        let heading = if has_effort { "Thinking" } else { "Effort" };
         // Another agent's settings are what its new threads start with, not the composer's: the
-        // header says so where it names the composer's model, until one of its models is picked.
+        // header says so where it names the composer's model. What's changed there goes with the
+        // model picked there.
         let other_agent = target
             .and_then(|target| self.targets.get(target))
             .filter(|target| !target.is_current)
@@ -81,7 +73,7 @@ impl ModelPicker {
                     .border_b_1()
                     .border_color(border)
                     .child(
-                        Label::new(heading)
+                        Label::new("Thinking")
                             .size(LabelSize::Small)
                             .color(Color::Muted),
                     )
@@ -113,7 +105,7 @@ impl ModelPicker {
             )
             .when_some(other_agent, |header, agent| {
                 header.tooltip(Tooltip::text(format!(
-                    "What new {agent} threads start with. Pick a model to use it here."
+                    "What new {agent} threads start with. What you change goes with the model you pick."
                 )))
             });
 
@@ -253,12 +245,13 @@ impl ModelPicker {
                     ),
                 )
                 .when(is_active, |row| row.child(accent_check()))
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(cx.listener(move |this, _, window, cx| {
                     this.open_flyout = None;
                     this.set_target_setting(
                         target,
                         id.clone(),
                         acp::SessionConfigOptionValue::value_id(value.clone()),
+                        window,
                         cx,
                     );
                 }))
@@ -489,12 +482,13 @@ impl ModelPicker {
                     .when(!is_on, |track| track.justify_start())
                     .child(div().size(sized(12.)).rounded_full().bg(knob)),
             )
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_click(cx.listener(move |this, _, window, cx| {
                 this.open_flyout = None;
                 this.set_target_setting(
                     target,
                     id.clone(),
                     acp::SessionConfigOptionValue::boolean(!is_on),
+                    window,
                     cx,
                 );
             }))
@@ -547,7 +541,7 @@ impl ModelPicker {
                         )
                     })
                     .collect::<Vec<_>>();
-                (SharedString::from("Agent mode"), rows)
+                (SharedString::from("Mode"), rows)
             }
             FlyoutKey::Setting(target, setting_id) => {
                 let target = *target;
@@ -604,6 +598,9 @@ impl ModelPicker {
             .id("model-picker-flyout")
             .relative()
             .debug_selector(|| "picker-flyout".into())
+            // It lies over the thread, whose composer took the keys of a click that fell
+            // through: Escape then stopped the turn.
+            .occlude()
             .w(sized(FLYOUT_WIDTH))
             .elevation_3(cx)
             .rounded(sized(CARD_RADIUS))
@@ -672,9 +669,9 @@ impl ModelPicker {
             choice.description.clone(),
             is_selected,
             false,
-            cx.listener(move |this, _, _, cx| {
+            cx.listener(move |this, _, window, cx| {
                 this.open_flyout = None;
-                this.set_target_mode(target, value.clone(), cx);
+                this.set_target_mode(target, value.clone(), window, cx);
             }),
             cx,
         )
@@ -698,12 +695,13 @@ impl ModelPicker {
             None,
             is_selected,
             false,
-            cx.listener(move |this, _, _, cx| {
+            cx.listener(move |this, _, window, cx| {
                 this.open_flyout = None;
                 this.set_target_setting(
                     target,
                     id.clone(),
                     acp::SessionConfigOptionValue::boolean(fast),
+                    window,
                     cx,
                 );
             }),
@@ -731,12 +729,13 @@ impl ModelPicker {
             description,
             is_selected,
             false,
-            cx.listener(move |this, _, _, cx| {
+            cx.listener(move |this, _, window, cx| {
                 this.open_flyout = None;
                 this.set_target_setting(
                     target,
                     id.clone(),
                     acp::SessionConfigOptionValue::value_id(value.clone()),
+                    window,
                     cx,
                 );
             }),

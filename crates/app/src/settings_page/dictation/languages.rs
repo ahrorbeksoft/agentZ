@@ -321,7 +321,7 @@ impl SettingsPage {
                 menu = menu.toggleable_entry(
                     label,
                     variant.code == current.code,
-                    IconPosition::Start,
+                    IconPosition::End,
                     None,
                     move |_, cx| {
                         app_settings.update(cx, |store, cx| {

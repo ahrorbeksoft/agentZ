@@ -5,17 +5,17 @@ use std::collections::BTreeMap;
 
 use agentz_protocol::agents::{AgentCommand, AgentId, AgentListing, CustomAgentChange};
 use gpui::{AnyElement, App, Context, Entity, Focusable, Task, Window};
-use text_input::TextInput;
-use ui::{Tooltip, prelude::*};
+use text_input::{TextInput, TextInputEvent};
+use ui::prelude::*;
 use util::ResultExt as _;
 
-use super::agent_env::{EnvRow, new_text_input, new_variable_row};
+use super::agent_env::{EnvRow, new_text_input, new_variable_row, render_variable_rows};
 use super::kept_forms::{KeptForms, field_texts};
-use super::mistakes::{Mistake, mistake_in, row_field, with_mistake};
-use super::rows::{render_empty_row, render_row, render_section, render_section_with_actions};
+use super::mistakes::{Mistake, row_field};
+use super::rows::{render_row, render_section, render_section_with_actions};
 use super::{AgentsPage, SettingsPage};
 use crate::command_args;
-use crate::controls::{ActionButton, ActionStyle, error_line, text_field};
+use crate::controls::{ActionButton, ActionStyle, error_line};
 
 impl SettingsPage {
     /// Opens Add Custom Agent, or the form for the custom agent given, filled in from it.
@@ -62,7 +62,7 @@ impl SettingsPage {
             args: new_text_input("--flag value", &command_args::join(&command.args), cx),
             env: env
                 .iter()
-                .map(|(key, value)| new_variable_row(key, value, cx))
+                .map(|(key, value)| Self::new_form_variable(key, value, cx))
                 .collect(),
             mistake: None,
             error: None,
@@ -72,6 +72,14 @@ impl SettingsPage {
         form.opened_with = field_texts(form.fields(), cx);
         self.show_agents_page(AgentsPage::CustomAgent(form), window, cx);
         window.focus(&name.focus_handle(cx), cx);
+    }
+
+    /// A variable of the form, which says as it's typed that its name is another's.
+    fn new_form_variable(key: &str, value: &str, cx: &mut Context<Self>) -> EnvRow {
+        let mut row = new_variable_row(key, value, cx);
+        row.subscriptions =
+            vec![cx.subscribe(&row.key, |_, _, _: &TextInputEvent, cx| cx.notify())];
+        row
     }
 
     /// Back to where the form was opened from: the agent's page, or the installed agents.
@@ -184,12 +192,6 @@ impl SettingsPage {
         let AgentsPage::CustomAgent(form) = &self.agents_page else {
             return Vec::new();
         };
-        let field = |input: &Entity<TextInput>, cx: &App| {
-            let is_wrong = mistake_in(form.mistake.as_ref(), input, cx).is_some();
-            text_field(input, is_wrong, window, cx)
-                .font_buffer(cx)
-                .text_size(rems_from_px(12_f32))
-        };
         let agent = render_section(
             "Agent",
             vec![
@@ -215,39 +217,20 @@ impl SettingsPage {
             cx,
         );
 
-        let mut variables: Vec<AnyElement> = form
-            .env
-            .iter()
-            .enumerate()
-            .map(|(index, row)| {
-                let fields = h_flex()
-                    .gap_2()
-                    .child(div().w(px(180.)).child(field(&row.key, cx)))
-                    .child(Label::new("=").color(Color::Muted))
-                    .child(div().flex_1().min_w_0().child(field(&row.value, cx)))
-                    .child(
-                        IconButton::new(("custom-agent-remove-env", index), IconName::Close)
-                            .icon_size(IconSize::Small)
-                            .tooltip(Tooltip::text("Remove Variable"))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if let AgentsPage::CustomAgent(form) = &mut this.agents_page
-                                    && index < form.env.len()
-                                {
-                                    form.env.remove(index);
-                                }
-                                cx.notify();
-                            })),
-                    );
-                let message = mistake_in(form.mistake.as_ref(), &row.key, cx);
-                with_mistake(fields, message)
-                    .px_4()
-                    .py_2()
-                    .into_any_element()
-            })
-            .collect();
-        if variables.is_empty() {
-            variables.push(render_empty_row("No variables."));
-        }
+        let variables = render_variable_rows(
+            "custom-agent-remove-env",
+            &form.env,
+            form.mistake.as_ref(),
+            |this, index, _| {
+                if let AgentsPage::CustomAgent(form) = &mut this.agents_page
+                    && index < form.env.len()
+                {
+                    form.env.remove(index);
+                }
+            },
+            window,
+            cx,
+        );
         let add_variable = Button::new("custom-agent-add-env", "Add Variable")
             .style(ButtonStyle::Subtle)
             .label_size(LabelSize::Small)
@@ -258,7 +241,7 @@ impl SettingsPage {
                     .color(Color::Muted),
             )
             .on_click(cx.listener(|this, _, window, cx| {
-                let row = new_variable_row("", "", cx);
+                let row = Self::new_form_variable("", "", cx);
                 // So the new name can be typed straight away.
                 window.focus(&row.key.focus_handle(cx), cx);
                 if let AgentsPage::CustomAgent(form) = &mut this.agents_page {

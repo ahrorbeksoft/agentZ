@@ -5,7 +5,7 @@
 use gpui::{App, ClickEvent, Stateful, Window};
 use ui::prelude::*;
 
-use crate::theme_colors::focus_ring;
+use ui::utils::focus_ring;
 
 /// The words between two lines, as wide as the conversation's column.
 pub(super) fn divider_line(words: impl IntoElement, cx: &App) -> Div {

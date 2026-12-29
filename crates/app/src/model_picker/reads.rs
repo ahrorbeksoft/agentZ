@@ -7,15 +7,23 @@
 //! and the new one takes its place as the account's settings change.
 
 use agentz_protocol::thread::ConnectionStatus;
-use gpui::{AppContext as _, Context, Entity, Subscription};
+use gpui::{App, AppContext as _, Context, Entity, SharedString, Subscription};
 
 use super::ModelPicker;
 use crate::thread_entity::AgentThread;
 
-/// An agent started to learn what it offers, until its session opens or can't.
-pub(super) struct OfferRead {
-    _session: Entity<AgentThread>,
-    _done: Subscription,
+/// An agent started to learn what it offers.
+pub(super) enum OfferRead {
+    /// Until its session opens or can't.
+    Running {
+        _session: Entity<AgentThread>,
+        _done: Subscription,
+    },
+    Done,
+    /// It asked for a login, which its account wasn't known to lack.
+    LoggedOut,
+    /// Why it couldn't start. Opening the tab again tries again.
+    Failed(SharedString),
 }
 
 impl ModelPicker {
@@ -24,7 +32,10 @@ impl ModelPicker {
     /// started logged out may begin a login by itself. An account whose login is unknown starts
     /// too when nothing is known of its models yet, as Settings' agent page does.
     pub(super) fn read_offers(&mut self, target: usize, cx: &mut Context<Self>) {
-        if self.offer_reads.contains_key(&target) {
+        if !matches!(
+            self.offer_reads.get(&target),
+            None | Some(OfferRead::Failed(_))
+        ) {
             return;
         }
         let Some(picker_target) = self.targets.get(target) else {
@@ -59,22 +70,67 @@ impl ModelPicker {
         // The server keeps what the session offers in the account's settings, which the
         // picker reads again as they change; the agent itself is stopped once it has told.
         let done = cx.observe(&session, move |this, session, cx| {
-            if *session.read(cx).status() != ConnectionStatus::Connecting {
-                this.offer_reads.insert(target, None);
-                cx.notify();
-            }
+            let read = match session.read(cx).status() {
+                ConnectionStatus::Connecting => return,
+                ConnectionStatus::Ready => OfferRead::Done,
+                ConnectionStatus::AuthRequired => OfferRead::LoggedOut,
+                ConnectionStatus::Failed(error) => OfferRead::Failed(error.clone()),
+            };
+            this.offer_reads.insert(target, read);
+            cx.notify();
         });
         self.offer_reads.insert(
             target,
-            Some(OfferRead {
+            OfferRead::Running {
                 _session: session,
                 _done: done,
-            }),
+            },
         );
+    }
+
+    /// Whether the target can't start without a login: its account is logged out, or it has
+    /// none.
+    pub(super) fn needs_login(&self, target: usize, cx: &App) -> bool {
+        if matches!(self.offer_reads.get(&target), Some(OfferRead::LoggedOut)) {
+            return true;
+        }
+        self.targets.get(target).is_some_and(|target| {
+            let accounts = self.client.read(cx).agent_accounts(&target.agent_id);
+            target.account.is_none()
+                || accounts.and_then(|accounts| accounts.logged_in(target.account)) == Some(false)
+        })
     }
 
     /// Whether this target's agent is still starting to read what it offers.
     pub(super) fn is_reading_offers(&self, target: usize) -> bool {
-        matches!(self.offer_reads.get(&target), Some(Some(_)))
+        matches!(
+            self.offer_reads.get(&target),
+            Some(OfferRead::Running { .. })
+        )
+    }
+
+    /// Why this target's agent couldn't start to say what it offers.
+    pub(super) fn read_failure(&self, target: usize) -> Option<&SharedString> {
+        match self.offer_reads.get(&target) {
+            Some(OfferRead::Failed(error)) => Some(error),
+            _ => None,
+        }
+    }
+
+    /// In place of the models of the agent the composer is on, which hasn't listed any: what
+    /// it waits for, as the thread under the picker says it.
+    pub(super) fn no_models_line(&self, target: usize, cx: &App) -> SharedString {
+        let name = self
+            .targets
+            .get(target)
+            .map(|target| target.agent_name.clone())
+            .unwrap_or_default();
+        match self.thread.read(cx).status() {
+            ConnectionStatus::AuthRequired => format!("Log in to {name} to see its models").into(),
+            ConnectionStatus::Failed(_) => format!("{name} couldn't start").into(),
+            ConnectionStatus::Connecting | ConnectionStatus::Ready => {
+                "Models load when this agent starts".into()
+            }
+        }
     }
 }

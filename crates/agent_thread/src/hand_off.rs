@@ -241,6 +241,11 @@ impl AgentThread {
         this.adopted_process = Some(ProcessGuard(process));
         let is_working = snapshot.view.is_working();
         this.view = snapshot.view;
+        // So did the wait of a call for a sign-in: received again, it asks on a card in this
+        // one's place, and if it isn't, the sign-in tells the agent.
+        for card in &mut this.view.state.mcp_sign_in_cards {
+            card.notify_on_sign_in |= std::mem::take(&mut card.waiting);
+        }
         // The message to retry stayed with the server it came from.
         this.view.state.failed_message = None;
         this.has_conversation = true;

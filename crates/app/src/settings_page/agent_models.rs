@@ -63,13 +63,6 @@ impl ModelGroup {
             Self::Hidden
         }
     }
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::All => "All",
-            Self::Hidden => "Hidden from picker",
-        }
-    }
 }
 
 /// A model's row on its way to another place in its group.
@@ -393,21 +386,14 @@ impl SettingsPage {
             };
             let session = panel.session(account).unwrap_or(&panel.external);
             let connection = session.connection.read(cx);
-            let message = |text: String| {
-                div()
-                    .px_4()
-                    .py_3()
-                    .child(Label::new(text).color(Color::Muted))
-                    .into_any_element()
-            };
             let row = match (connection.status(), connection.logged_in()) {
                 (_, Some(false)) => {
-                    message(format!("Log in to {agent_name} to see its models here."))
+                    render_empty_row(format!("Log in to {agent_name} to see its models here."))
                 }
                 (ConnectionStatus::Connecting, _) => {
                     render_loading_row(format!("Loading {agent_name}'s models…"))
                 }
-                _ => message(format!("{agent_name} doesn't offer a choice of models.")),
+                _ => render_empty_row(format!("{agent_name} doesn't offer a choice of models.")),
             };
             return vec![ContentRow::section(render_section(TITLE, vec![row], cx))];
         }
@@ -558,13 +544,11 @@ impl SettingsPage {
                 continue;
             }
             let follows_group = !pieces.is_empty();
-            // With no favorites group here, All needs no name; Hidden still does.
-            let label = (group != ModelGroup::All).then(|| group.label());
-            if let Some(label) = label {
-                let selector = format!("models-group-{}", label.to_lowercase().replace(' ', "-"));
+            // All comes first and needs no name.
+            if group == ModelGroup::Hidden {
                 pieces.push(
                     div()
-                        .debug_selector(move || selector)
+                        .debug_selector(|| "models-group-hidden-from-picker".into())
                         .px_4()
                         .pt(px(10.))
                         .pb_1()
@@ -572,7 +556,7 @@ impl SettingsPage {
                             piece.border_t_1().border_color(colors.border)
                         })
                         .child(
-                            Label::new(label)
+                            Label::new("Hidden from picker")
                                 .size(LabelSize::XSmall)
                                 .color(Color::Placeholder),
                         )
@@ -595,9 +579,6 @@ impl SettingsPage {
                     div()
                         .when(index + 1 < count, |piece| {
                             piece.border_b_1().border_color(colors.border)
-                        })
-                        .when(follows_group && label.is_none() && index == 0, |piece| {
-                            piece.border_t_1().border_color(colors.border)
                         })
                         .child(row)
                         .into_any_element(),

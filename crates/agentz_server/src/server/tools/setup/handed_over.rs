@@ -74,7 +74,6 @@ fn card_title(kind: &SetupKind) -> String {
     match kind {
         SetupKind::Confirm { title, .. } => title.clone(),
         SetupKind::Login { name, .. } => format!("Sign in to {name} here?"),
-        SetupKind::McpSignIn { server, .. } => format!("{server} needs you to sign in"),
         SetupKind::Pairing { browsers: true, .. } => "Pair a browser?".to_string(),
         SetupKind::Pairing {
             browsers: false, ..

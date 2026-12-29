@@ -144,7 +144,21 @@ impl SyncTargetsPicker {
                 machine_id,
             }
         };
-        self.source.read(cx).send(Request::AccountSync(request), cx);
+        let failure = if on {
+            format!("Couldn't sync to {}", target.label)
+        } else {
+            format!("Couldn't stop syncing to {}", target.label)
+        };
+        let change = self.source.read(cx).request(Request::AccountSync(request));
+        let page = self.page.clone();
+        // It says so by the account, though the dropdown may have closed by then.
+        cx.spawn(async move |_, cx| {
+            if let Err(error) = change.await {
+                page.update(cx, |page, cx| page.show_account_error(&failure, &error, cx))
+                    .log_err();
+            }
+        })
+        .detach();
     }
 
     /// The route switch: through this machine at once if its exit is on, else after asking.

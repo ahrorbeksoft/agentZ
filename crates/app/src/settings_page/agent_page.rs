@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use agentz_protocol::accounts::{AccountChoice, AccountId};
 use agentz_protocol::agents::{AgentId, AgentListing, AgentSessions};
+use agentz_protocol::thread::ConnectionStatus;
 use gpui::{AnyElement, App, Context, Entity, Focusable, Window};
 use text_input::{TextInput, TextInputEvent};
 use ui::{ContextMenu, DropdownMenu, PopoverMenu, ScrollableHandle as _, Tooltip, prelude::*};
@@ -53,7 +54,7 @@ impl SettingsPage {
             v_flex()
                 .gap(px(22.))
                 .child(self.render_agent_heading(listing.as_ref(), cx))
-                .child(self.render_agent_tabs(panel.tab, cx))
+                .child(self.render_agent_tabs(panel.tab, window, cx))
                 .into_any_element(),
         );
         let content = match panel.tab {
@@ -182,11 +183,9 @@ impl SettingsPage {
                         menu
                     };
                     let verb = if is_custom { "Remove" } else { "Uninstall" };
-                    menu.entry(format!("{verb} {name}…"), None, move |window, cx| {
-                        page.update(cx, |page, cx| {
-                            page.confirm_uninstall(&id, &name, window, cx)
-                        })
-                        .log_err();
+                    menu.entry(format!("{verb} {name}…"), None, move |_, cx| {
+                        page.update(cx, |page, cx| page.confirm_uninstall(&id, &name, cx))
+                            .log_err();
                     })
                 }))
             })
@@ -243,10 +242,22 @@ impl SettingsPage {
     }
 
     /// Account, Defaults, Models, Environment and Threads, underlined when chosen.
-    fn render_agent_tabs(&self, current: AgentTab, cx: &mut Context<Self>) -> AnyElement {
+    fn render_agent_tabs(
+        &self,
+        current: AgentTab,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let colors = cx.theme().colors().clone();
         h_flex()
-            .gap_5()
+            // The five words fit the narrowest window so.
+            .map(|tabs| {
+                if crate::responsive::is_phone(window) {
+                    tabs.gap_2()
+                } else {
+                    tabs.gap_5()
+                }
+            })
             .border_b_1()
             .border_color(colors.border)
             .children(
@@ -279,9 +290,11 @@ impl SettingsPage {
                         } else {
                             colors.text_muted
                         })
+                        // On the open tab too, whose words have that color already: taken away
+                        // with the click, the one left kept looking pointed at.
+                        .hover(|style| style.text_color(colors.text))
                         .when(!is_current, |this| {
                             this.cursor_pointer()
-                                .hover(|style| style.text_color(colors.text))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.select_agent_tab(tab, cx);
                                     this.scroll_content_to_top();
@@ -540,19 +553,63 @@ impl SettingsPage {
                 .and_then(|panel| panel.session_mut(account))
             {
                 sync_elicitation_cards(&mut session.elicitation_cards, &connection, None, cx);
+                let was_authenticating = std::mem::replace(
+                    &mut session.was_authenticating,
+                    connection.read(cx).is_authenticating(),
+                );
+                this.note_adding_login(account, was_authenticating, &connection, cx);
             }
             cx.notify()
         });
         AccountSession {
+            connection_number: client.read(cx).connection_number(),
             connection,
             login,
             elicitation_cards: Vec::new(),
+            was_authenticating: false,
             _subscription: subscription,
         }
     }
 
+    /// Whether Add Account's login went through: a session is no word of it, as it ends with
+    /// the machine's connection, and an agent whose login a command checks says nothing until
+    /// that has run.
+    fn note_adding_login(
+        &mut self,
+        account: Option<AccountId>,
+        was_authenticating: bool,
+        connection: &Entity<AgentThread>,
+        cx: &App,
+    ) {
+        let Some(adding) = self
+            .agent_panel_mut()
+            .and_then(|panel| panel.adding_mut())
+            .filter(|adding| account.is_some() && adding.account == account)
+        else {
+            return;
+        };
+        let connection = connection.read(cx);
+        // Back forgets the method, where a login that went through keeps it.
+        let has_method = adding
+            .login
+            .as_ref()
+            .is_some_and(|login| login.read(cx).chosen_method().is_some());
+        if was_authenticating
+            && !connection.is_authenticating()
+            && connection.auth_error().is_none()
+            && has_method
+        {
+            adding.has_logged_in = true;
+        } else if connection.logged_in() == Some(false)
+            && connection.status() != &ConnectionStatus::Connecting
+        {
+            adding.has_logged_in = false;
+        }
+    }
+
     /// Gives each of the agent's agentZ accounts a login session, and stops those of the
-    /// accounts that are gone.
+    /// accounts that are gone. A session ends with the machine's connection, so after a
+    /// reconnect each opens again.
     pub(super) fn sync_account_sessions(&mut self, cx: &mut Context<Self>) {
         let Some(panel) = self.agent_panel() else {
             return;
@@ -568,12 +625,19 @@ impl SettingsPage {
             .iter()
             .map(|account| account.id)
             .collect();
+        let connection_number = client.read(cx).connection_number();
+        let is_online = client.read(cx).is_online();
+        // Not every one that failed: an agent that can't start would start again and again.
+        let has_ended =
+            |session: &AccountSession| is_online && session.connection_number != connection_number;
         let missing: Vec<AccountId> = listed
             .iter()
             .copied()
-            .filter(|id| !panel.accounts.contains_key(id))
+            .filter(|id| panel.accounts.get(id).is_none_or(&has_ended))
             .collect();
-        let is_unchanged = missing.is_empty() && panel.accounts.len() == listed.len();
+        let external_ended = has_ended(&panel.external);
+        let is_unchanged =
+            missing.is_empty() && !external_ended && panel.accounts.len() == listed.len();
         // With one account left, the page shows its card, and its dialog closes.
         let shows_card = client.read(cx).accounts(&agent_id).listed().len() <= 1;
         let has_account_dialog = panel
@@ -594,7 +658,18 @@ impl SettingsPage {
                 (id, session)
             })
             .collect();
+        let external = external_ended
+            .then(|| self.open_account_session(&client, &agent_id, None, &agent_name, cx));
         if let Some(panel) = self.agent_panel_mut() {
+            if let Some(external) = external {
+                panel.external = external;
+            }
+            // Add Account's dialog follows the new session.
+            if let Some(adding) = panel.adding_mut()
+                && opened.iter().any(|(id, _)| adding.account == Some(*id))
+            {
+                adding.login = None;
+            }
             panel.accounts.retain(|id, _| listed.contains(id));
             panel.accounts.extend(opened);
             if panel
@@ -665,18 +740,6 @@ impl SettingsPage {
         cx.notify();
     }
 
-    /// Starts the agent again for its page, on the tab that was open.
-    pub(super) fn reopen_agent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(account) = self.agent_panel() else {
-            return;
-        };
-        let id = account.agent_id.clone();
-        let tab = account.tab;
-        let name = account.external.connection.read(cx).agent_name().clone();
-        self.open_agent(&id, &name, window, cx);
-        self.select_agent_tab(tab, cx);
-    }
-
     /// Shows one of the agent page's tabs. Threads lists the account's sessions the first time,
     /// and again after the agent couldn't list them. Environment reads the account's variables
     /// again, which Copy settings from may have changed.
@@ -732,7 +795,6 @@ impl SettingsPage {
         &mut self,
         id: &AgentId,
         name: &SharedString,
-        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let registry = self.registry(cx);

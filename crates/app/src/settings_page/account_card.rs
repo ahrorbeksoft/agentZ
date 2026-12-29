@@ -28,6 +28,7 @@ use super::{ACCOUNT_RENAME_KEY_CONTEXT, AVATAR_SIZE, MENU_AVATAR_SIZE, SettingsP
 use crate::agent_login::{PARTS_GAP, login_line};
 use crate::controls::{
     ACCOUNT_COLORS, ActionButton, ActionStyle, account_badge, account_color, avatar, color_hex,
+    error_line,
 };
 use crate::machines::MachineId;
 use crate::settings_page::rows::SettingsSelect as _;
@@ -185,7 +186,9 @@ impl SettingsPage {
             if failure.is_some() {
                 actions.push(
                     ActionButton::new(SharedString::from(format!("account-retry-{id}")), "Retry")
-                        .on_click(cx.listener(|this, _, window, cx| this.reopen_agent(window, cx)))
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.restart_account_session(id, cx)),
+                        )
                         .into_any_element(),
                 );
             }
@@ -195,7 +198,11 @@ impl SettingsPage {
                     .child(
                         ActionButton::new(
                             SharedString::from(format!("account-cancel-{id}")),
-                            "Cancel",
+                            // The dialog's × leaves it as it is.
+                            match place {
+                                CardPlace::Page => "Cancel",
+                                CardPlace::Dialog => "Remove",
+                            },
                         )
                         .style(ActionStyle::Ghost)
                         // Nothing is in its folder yet, so it goes without asking.
@@ -346,14 +353,20 @@ impl SettingsPage {
             .child(avatar);
 
         let mut actions: Vec<AnyElement> = Vec::new();
-        if state == AccountState::Failed {
+        if let Some(id) = account.filter(|_| state == AccountState::Failed) {
             actions.push(
-                ActionButton::new(
-                    SharedString::from(format!("account-retry-{selector}")),
-                    "Retry",
-                )
-                .on_click(cx.listener(|this, _, window, cx| this.reopen_agent(window, cx)))
-                .into_any_element(),
+                div()
+                    .debug_selector(move || format!("account-retry-{id}"))
+                    .child(
+                        ActionButton::new(
+                            SharedString::from(format!("account-retry-{id}")),
+                            "Retry",
+                        )
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.restart_account_session(id, cx)),
+                        ),
+                    )
+                    .into_any_element(),
             );
         }
         // A paused account's read is old and isn't read again, so it isn't shown.
@@ -498,6 +511,23 @@ impl SettingsPage {
             },
         )
         .when(paused, |card| card.child(render_paused_limits(&selector)))
+        // In its dialog, which hides the page's own line.
+        .children(
+            panel
+                .account_error
+                .clone()
+                .filter(|_| place == CardPlace::Dialog)
+                .map(|error| {
+                    div()
+                        .debug_selector(|| "account-dialog-error".into())
+                        .pl(CARD_INDENT)
+                        .pr_4()
+                        .pb_3()
+                        .child(error_line(error))
+                }),
+        )
+        // Right under what says it isn't logged in, not among the account's settings.
+        .when(shows_login, |card| card.child(session.login.clone()))
         .when(
             enabled_row.is_some()
                 || network_exit_row.is_some()
@@ -516,7 +546,6 @@ impl SettingsPage {
                 )
             },
         )
-        .when(shows_login, |card| card.child(session.login.clone()))
         .into_any_element()
     }
 
@@ -857,7 +886,7 @@ fn build_account_menu(
     if menu.can_log_out {
         let name = menu.name.clone();
         context_menu = context_menu.item(
-            ContextMenuEntry::new("Log Out")
+            ContextMenuEntry::new("Log Out…")
                 .icon(IconName::Exit)
                 .icon_color(Color::Muted)
                 .handler(on_page(page, move |page, _, cx| {

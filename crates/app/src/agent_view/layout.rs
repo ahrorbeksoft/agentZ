@@ -4,8 +4,8 @@
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::thread::ConnectionStatus;
 use gpui::{
-    AnyElement, App, Context, Pixels, ScrollEvent, ScrollSource, TouchPhase, Window, canvas,
-    container_query, list,
+    AnyElement, App, Context, Focusable, Pixels, ScrollEvent, ScrollSource, TouchPhase, Window,
+    canvas, container_query, list,
 };
 use ui::{WithScrollbar as _, prelude::*};
 
@@ -14,8 +14,8 @@ use crate::thread_inspector::INSPECTOR_GAP;
 
 use super::thread_panel::PanelPlacement;
 use super::{
-    AgentView, AllowAlways, AllowOnce, MAX_CONTENT_WIDTH, OpenParentThread, RejectOnce,
-    StartSubchat, THREAD_KEY_CONTEXT, TOOLBAR_HEIGHT, ToggleCaseSensitive, ToggleRegex,
+    AgentView, AllowAlways, AllowOnce, FocusMessageEditor, MAX_CONTENT_WIDTH, OpenParentThread,
+    RejectOnce, StartSubchat, THREAD_KEY_CONTEXT, TOOLBAR_HEIGHT, ToggleCaseSensitive, ToggleRegex,
     ToggleThreadDetails, ToggleWholeWord,
 };
 
@@ -254,28 +254,7 @@ impl AgentView {
                                                     .py_8()
                                                     .items_center()
                                                     .justify_center()
-                                                    .child(
-                                                        div()
-                                                            .w_full()
-                                                            .key_context(
-                                                                crate::agent_login::DIALOG_KEY_CONTEXT,
-                                                            )
-                                                            .track_focus(&self.login_focus)
-                                                            // Escape gives the keys back to the
-                                                            // message box.
-                                                            .on_action(cx.listener(
-                                                                |this, _: &menu::Cancel, window, cx| {
-                                                                    window.focus(
-                                                                        &gpui::Focusable::focus_handle(
-                                                                            &this.composer,
-                                                                            cx,
-                                                                        ),
-                                                                        cx,
-                                                                    )
-                                                                },
-                                                            ))
-                                                            .child(self.login.clone()),
-                                                    ),
+                                                    .child(self.login.clone()),
                                             ),
                                         cx,
                                     ))
@@ -462,6 +441,7 @@ impl Render for AgentView {
         }
         self.refocus_after_drawer(window, cx);
         self.refocus_after_files(window, cx);
+        self.refocus_after_cards(window, cx);
         // The panel comes and goes with its button and with the room there is.
         self.tell_explorer_if_shown(cx);
         self.sync_mention_query(cx);
@@ -509,6 +489,11 @@ impl Render for AgentView {
             let account = self.login_account(cx);
             self.login
                 .update(cx, |login, cx| login.set_account(account, cx));
+        }
+
+        // Once the login is done, the card's keys go to the message.
+        if !self.shows_login_card(cx) && self.login.focus_handle(cx).contains_focused(window, cx) {
+            window.focus(&Focusable::focus_handle(self, cx), cx);
         }
 
         let layout = ContentsLayout {
@@ -565,6 +550,9 @@ impl Render for AgentView {
                     this.close_floating_panel(cx);
                     cx.stop_propagation();
                 }
+            }))
+            .on_action(cx.listener(|this, _: &FocusMessageEditor, window, cx| {
+                window.focus(&Focusable::focus_handle(this, cx), cx)
             }))
             .when_some(parent, |this, parent| {
                 this.on_action(cx.listener(move |this, _: &OpenParentThread, _, cx| {

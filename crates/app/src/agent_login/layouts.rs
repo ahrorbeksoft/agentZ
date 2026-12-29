@@ -10,12 +10,13 @@ use markdown::{MarkdownElement, MarkdownFont, MarkdownStyle};
 use ui::{Tooltip, prelude::*};
 
 use super::ways::{self, Way};
-use super::{AgentLogin, CARD_WIDTH, LoginLayout};
+use super::{AgentLogin, CARD_KEY_CONTEXT, CARD_WIDTH, LoginCheck, LoginLayout};
 use crate::agent_icons::agent_logo_or;
 use crate::controls::{
     ActionButton, ActionSize, ActionStyle, CARD_CORNER_RADIUS, error_line, fold_arrow, icon_tile,
 };
 use crate::dialog_layout::{FooterRole, SHEET_TITLE_SIZE, dialog_footer, footer_button, in_sheet};
+use crate::quick_loading::loading_line;
 
 /// Between a login's parts: its head, its button and what's under it.
 pub(crate) const PARTS_GAP: Pixels = px(14.);
@@ -109,14 +110,12 @@ impl AgentLogin {
     fn render_description(&self, window: &Window, cx: &App) -> Option<AnyElement> {
         let (_, markdown) = self.description.as_ref()?;
         let mut style = MarkdownStyle::themed(MarkdownFont::Agent, window, cx);
-        style.base_text_style.font_size = rems_from_px(12_f32).into();
+        let font_size = rems_from_px(12_f32);
+        style.base_text_style.font_size = font_size.into();
+        // The text takes its size from its container, which the element sets over its parent's.
+        style.container_style.text.font_size = Some(font_size.into());
         style.base_text_style.color = cx.theme().colors().text_muted;
-        Some(
-            div()
-                .text_size(rems_from_px(12_f32))
-                .child(MarkdownElement::new(markdown.clone(), style))
-                .into_any_element(),
-        )
+        Some(MarkdownElement::new(markdown.clone(), style).into_any_element())
     }
 
     /// The picked method while its step shows: its name, or for a key or a gateway, whose
@@ -192,24 +191,7 @@ impl AgentLogin {
                     .text_center()
                     .child(Label::new(line).size(LabelSize::Small).color(Color::Muted))
             }));
-        let check_again = has_terminal_method.then(|| {
-            h_flex()
-                .child(
-                    Label::new("Logged in another way?")
-                        .size(LabelSize::Small)
-                        .color(Color::Muted),
-                )
-                .child(
-                    Button::new("login-retry", "Check Again")
-                        .style(ButtonStyle::Transparent)
-                        .label_size(LabelSize::Small)
-                        .color(Color::Accent)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.thread
-                                .update(cx, |thread, cx| thread.retry_session(cx));
-                        })),
-                )
-        });
+        let check_again = has_terminal_method.then(|| self.render_check_again(cx));
         if others.is_empty() {
             return v_flex()
                 .gap(PARTS_GAP)
@@ -264,6 +246,37 @@ impl AgentLogin {
                     .children(check_again.filter(|_| is_open).map(|line| line.pt_1())),
             )
             .into_any_element()
+    }
+
+    /// For a login made elsewhere: Check Again, that it checks, then what it found while that's
+    /// still nothing.
+    fn render_check_again(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let row = h_flex()
+            .debug_selector(|| "login-check-again".into())
+            .gap_1();
+        let words = match self.check {
+            Some(LoginCheck::Checking) => return row.child(loading_line("Checking…")),
+            Some(LoginCheck::StillLoggedOut) => "Still logged out.",
+            None => "Logged in another way?",
+        };
+        row.child(Label::new(words).size(LabelSize::Small).color(Color::Muted))
+            .child(
+                div()
+                    .id("login-retry")
+                    // Room for the focus ring around the words, which stay in line.
+                    .px_1()
+                    .mx(px(-4.))
+                    .rounded_sm()
+                    .cursor_pointer()
+                    .text_color(cx.theme().colors().text_accent)
+                    .hover(|link| link.underline())
+                    .child(
+                        Label::new("Check Again")
+                            .size(LabelSize::Small)
+                            .color(Color::Accent),
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| this.check_again(window, cx))),
+            )
     }
 
     /// One of the other ways: its icon in a tile, its name, what it does and a chevron.
@@ -400,16 +413,19 @@ impl AgentLogin {
 
 impl Render for AgentLogin {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.refocus_after_step(window, cx);
         let content = match self.layout {
             LoginLayout::Rows => self.render_rows(window, cx),
             LoginLayout::Card => self.render_card(window, cx),
             LoginLayout::Dialog => self.render_dialog(window, cx),
         };
         div()
+            // What had the keys goes as a step takes the ways' place, so they stay here.
+            .track_focus(&self.focus_handle)
             .w_full()
             .text_ui(cx)
             .when(self.layout == LoginLayout::Card, |this| {
-                this.flex().justify_center()
+                this.key_context(CARD_KEY_CONTEXT).flex().justify_center()
             })
             .child(content)
     }

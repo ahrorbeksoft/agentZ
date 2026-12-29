@@ -12,7 +12,10 @@ use ui::{
 use util::ResultExt as _;
 
 use super::header::PageHeader;
-use super::rows::{ContentRow, render_empty_row, render_loading_row, render_rows, render_section};
+use super::rows::{
+    ContentRow, not_connected_line, render_empty_row, render_loading_row, render_rows,
+    render_section,
+};
 use super::search::searchable;
 use super::sharing::MachineScope;
 use super::{AgentsPage, CONTENT_WIDTH, RegistryFilter, SettingsPage};
@@ -174,9 +177,15 @@ impl SettingsPage {
                         Icon::new(IconName::Plus)
                             .size(IconSize::XSmall)
                             .color(Color::Muted),
+                    )
+                    .end_icon(
+                        Icon::new(IconName::ChevronDown)
+                            .size(IconSize::XSmall)
+                            .color(Color::Muted),
                     ),
             )
             .anchor(gpui::Anchor::TopRight)
+            .offset(gpui::point(px(0.), px(4.)))
             .menu(move |window, cx| {
                 let page = page.clone();
                 Some(ContextMenu::build(window, cx, move |menu, _, _| {
@@ -464,9 +473,7 @@ impl SettingsPage {
                 let uninstall = {
                     let id = id.clone();
                     let name = agent.name().clone();
-                    cx.listener(move |this, _, window, cx| {
-                        this.confirm_uninstall(&id, &name, window, cx)
-                    })
+                    cx.listener(move |this, _, _, cx| this.confirm_uninstall(&id, &name, cx))
                 };
                 actions.push(
                     row_button(element_id("uninstall"), "Uninstall")
@@ -535,9 +542,21 @@ impl SettingsPage {
     /// In place of a list of agents: the registry loading, failing to load (with Retry), or
     /// `empty` once it has loaded.
     fn render_agents_message(&self, empty: &str, cx: &mut Context<Self>) -> AnyElement {
+        let client = self.agents_client(cx);
         let registry = self.registry(cx);
         let registry = registry.read(cx);
-        let has_agents = !registry.agents().is_empty();
+        // Its list comes with its connection, so an empty one says nothing yet.
+        if registry.agents().is_empty() && !client.read(cx).is_session_loaded() {
+            let label = self.machines.read(cx).label(self.agents_machine, cx);
+            return div()
+                .debug_selector(|| "agents-not-connected".into())
+                .px_4()
+                .py_3()
+                .child(not_connected_line(client.read(cx), &label))
+                .into_any_element();
+        }
+        // The registry's own: a custom agent is there without it, and said nothing was wrong.
+        let has_agents = registry.agents().iter().any(|agent| !agent.is_custom());
         let fetch_error = registry.fetch_error().filter(|_| !has_agents);
         if registry.is_fetching() && !has_agents {
             return render_loading_row("Loading agents from the ACP Registry…");
@@ -555,15 +574,22 @@ impl SettingsPage {
             .py_3()
             .gap_3()
             .justify_between()
-            .child(Label::new(message).color(Color::Muted))
-            .when(fetch_error.is_some(), |row| {
-                row.child(row_button("retry-registry", "Retry").on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.registry(cx)
-                            .update(cx, |registry, cx| registry.refresh(cx))
-                    },
-                )))
-            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(Label::new(message).color(Color::Muted)),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .child(row_button("retry-registry", "Retry").on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.registry(cx)
+                                .update(cx, |registry, cx| registry.refresh(cx))
+                        },
+                    ))),
+            )
             .into_any_element()
     }
 

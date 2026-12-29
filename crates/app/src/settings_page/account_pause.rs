@@ -10,6 +10,7 @@ use util::ResultExt as _;
 use super::SettingsPage;
 use super::account_card::{CARD_INDENT, card_row};
 use super::account_entries::account_selector;
+use super::accounts_tab::usage_cells;
 use super::rows::{render_row_description, render_row_title};
 
 /// How faint a paused account's avatar and name are.
@@ -99,10 +100,9 @@ pub(super) fn render_paused_limits(selector: &str) -> AnyElement {
 }
 
 /// Where a paused account's line has its limit cells, across all of them.
-pub(super) fn render_paused_cells(width: Pixels) -> AnyElement {
-    h_flex()
-        .w(width)
-        .flex_none()
+pub(super) fn render_paused_cells(width: Pixels, min_width: Pixels) -> AnyElement {
+    usage_cells(width, min_width)
+        .flex()
         .justify_end()
         .child(
             Label::new("Not read while paused")

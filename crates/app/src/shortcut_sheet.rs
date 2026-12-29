@@ -806,6 +806,7 @@ mod tests {
     const LEFT_OUT: &[&str] = &[
         // Named by range, or keys that only mean something in what they're in.
         "agent::PickFavorite",
+        "agent::FocusMessageEditor",
         "sidebar::OpenCard",
         "shortcut_sheet::ScrollSheetPageUp",
         "shortcut_sheet::ScrollSheetPageDown",

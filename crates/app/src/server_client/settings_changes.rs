@@ -39,6 +39,7 @@ impl UnconfirmedChange {
             AgentSettingsChange::SetDefaultConfigOption { .. }
             | AgentSettingsChange::SetLastConfigOption { .. }
             | AgentSettingsChange::SetDefaultMode(_)
+            | AgentSettingsChange::SetLastMode(_)
             | AgentSettingsChange::SetDefaultFusion(_) => Some(SharedAccountSection::Defaults),
             // Each account's own, never Shared's.
             AgentSettingsChange::SetLoginMethod(_)

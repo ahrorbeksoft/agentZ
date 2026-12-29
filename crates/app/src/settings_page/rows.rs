@@ -13,6 +13,7 @@ use super::search::{is_kept, searchable, searched_section, section_rows, wrap_se
 use super::{CONTENT_WIDTH, SECTION_SPACING, SettingsPage};
 use crate::controls::{ActionButton, FIELD_HEIGHT};
 use crate::quick_loading::loading_line;
+use crate::server_client::{MachineStatus, ServerClient};
 
 /// The narrowest a row's words get beside its control.
 const TEXT_MIN_WIDTH: Rems = rems(11.);
@@ -48,6 +49,18 @@ pub(super) fn render_empty_row(words: impl Into<SharedString>) -> AnyElement {
         .py_3()
         .child(Label::new(words).size(LabelSize::Small).color(Color::Muted))
         .into_any_element()
+}
+
+/// In place of what a machine would tell, while it can't be asked.
+pub(super) fn not_connected_line(client: &ServerClient, label: &str) -> AnyElement {
+    match client.status() {
+        MachineStatus::Connecting => loading_line(format!("Connecting to {label}…"))
+            .label_size(LabelSize::Default)
+            .into_any_element(),
+        _ => Label::new(format!("{label} isn't connected."))
+            .color(Color::Muted)
+            .into_any_element(),
+    }
 }
 
 /// The account card's first row: a status dot or what failed's icon, what it means and why, and

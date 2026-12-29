@@ -371,7 +371,7 @@ list, most of them unused (`unused_workspace_dependencies` is allowed).
 | `registry` | `AgentRegistryStore`: the ACP Registry (`index.rs`), installs (binary archives, or npm) and launch commands (`install.rs`), from what each was installed as until it's updated (`install_record.rs`); an agent stays installed while it updates and when that fails, with the reason; `node_runtime.rs` finds or downloads Node.js. |
 | `paths` | Data locations (`AGENTZ_DATA_DIR` overrides). |
 | `window_pictures` | Copying a picture for behind the window into `backgrounds/`: turned, scaled down and once more softened (HEIC through `sips`). The app copies the desktop's; the server, a browser's. |
-| `text_input` | The text field: one line that scrolls sideways to keep the cursor in view, or several that wrap and grow from a resting height (`min_lines`) to a limit, then scroll (`multi_line` with line breaks, as the composer's; `wrapping` without, as a form's text field's). The composer's chips, and the copy that takes them along (`CopiedChip`). Its text and undo (the latest 200 edits, within 16 MB of text) are in `content.rs`, layout and painting in `element.rs` (the text is shaped once a frame, its measured lines kept for the layout, and only the lines in view are painted), keys and the mouse in `actions.rs`, the input method in `input_handler.rs`, and the edit menu in `edit_menu.rs`: every input asks for the software keyboard when it's tapped (`Window::request_virtual_keyboard`, a no-op off touch web), a drag goes on selecting past the input's edges, on Linux a mouse selection goes to the selection clipboard and a middle click pastes it, as in Zed's editor (never from a masked input), and a right-click or a long press opens the one menu every input shares (Cut, Copy, Paste, Paste as Plain Text where the owner pastes, Select All). A long press first selects the word under the finger, and on a touch screen the input keeps focus while the menu is up, the rows finger-sized without key hints. |
+| `text_input` | The text field: one line that scrolls sideways to keep the cursor in view, or several that wrap and grow from a resting height (`min_lines`) to a limit, then scroll (`multi_line` with line breaks, as the composer's; `wrapping` without, as a form's text field's; `keeps_line_breaks`, one line that keeps the pasted ones and draws them as spaces, a secret's). The composer's chips, and the copy that takes them along (`CopiedChip`). Its text and undo (the latest 200 edits, within 16 MB of text) are in `content.rs`, layout and painting in `element.rs` (the text is shaped once a frame, its measured lines kept for the layout, and only the lines in view are painted), keys and the mouse in `actions.rs`, the input method in `input_handler.rs`, and the edit menu in `edit_menu.rs`: every input asks for the software keyboard when it's tapped (`Window::request_virtual_keyboard`, a no-op off touch web), a drag goes on selecting past the input's edges, on Linux a mouse selection goes to the selection clipboard and a middle click pastes it, as in Zed's editor (never from a masked input), and a right-click or a long press opens the one menu every input shares (Cut, Copy, Paste, Paste as Plain Text where the owner pastes, Select All). A long press first selects the word under the finger, and on a touch screen the input keeps focus while the menu is up, the rows finger-sized without key hints. |
 | `search_folding` | Matching typed text ignoring case and accents (t3code's `foldSearchText`), for the app's searches and the server's search of threads' messages alike: `fold_search_text`, `fuzzy_match`, and `folded_range`, where a match in the folded text is in the text as written. `ranking.rs` puts what matches in order, one way for every picker (`SearchQuery`, `MatchRank`) and for files (`rank_files`). |
 | `theme_json` | The bundled JSON themes in `assets/themes`. |
 
@@ -1660,8 +1660,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   default, tooltip "Reset to Default", which puts the default back. agentZ knows the default of
   the settings in its own settings file (`reset_app_setting!`, against `AppSettings::default()`:
   General, Threads, Subthreads, Appearance, Notifications, Artifacts' auto-open and design
-  defaults) and of Thread order (`ThreadOrder::default()`, on the server); Keep running, the
-  picture, Thread titles, Storage's rules, a project's own design defaults and the pages built
+  defaults) and of Thread order (`ThreadOrder::default()`, on the server); Keep running,
+  Thread titles, Storage's rules, a project's own design defaults and the pages built
   from data show none.
 - **Settings** (`settings_page.rs`, `settings_page/nav.rs`, `settings_page/header.rs`,
   `settings_page/rows.rs`, a module per page beside them, t3code's layout; `design/settings-2`
@@ -1691,7 +1691,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   obscuring email addresses behind a click-to-toggle blur of made-up letters, never the email's
   own, and masking tooltips as `a•••••b@domain` — combining repositories, Keep running,
   Experimental), Appearance (Zed's theme modes, the
-  text size, a picture behind the window, and Zed's Reduce motion: System, On or Off,
+  text size, and Zed's Reduce motion: System, On or Off,
   see Reduce motion), Notifications (sounds and
   system notifications, see Attention states), Permissions (macOS only, below). Threads:
   Threads (order, sending, thinking, the Working group, auto-archive, the composer's usage
@@ -1864,8 +1864,12 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   login already listed; a read that fails says why (`Account::read_error`) with Retry
   (`Request::RefreshUsage`), and Done keeps the account. Then it's "Account added": a
   small card with the account's email, plan and limits, where its settings were copied from,
-  and Done. Cancel, Escape or, before a login is under way, the backdrop remove an account that isn't logged in
-  (`SettingsPage::account_dialog_closed`). The server refuses a login that's an account
+  and Done. Cancel, Escape or, before a login is under way, the backdrop remove an account that never logged in
+  (`SettingsPage::account_dialog_closed`): not one whose login went through and hasn't been
+  checked yet, nor one whose session only ended with the machine's connection
+  (`AddingAccount::has_logged_in`). That connection ends every account's session on the page,
+  and `sync_account_sessions` opens each again on the next one. What a change to an account
+  failed with is said in the dialog that's open, or else on the page. The server refuses a login that's an account
   already listed: the first read to find an account Add Account made logged in
   (`Server::added_accounts`, so an account kept from before is never taken for one), with
   another listed account's email on the same plan (`AgentAccounts::listed_with_login`: one
@@ -1973,9 +1977,9 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   skill of its own by that name, naming the accounts when only some do. Add Skill is Add from
   Folder… (a folder on this Mac, sent in base64 up to 32 MB without `.git`, `.DS_Store` or
   linked folders, `Request::AddSkill`) and Create a Skill (Zed's form and checks, Enter making
-  a new line in its content, `Request::CreateSkill`). An agent's form card
-  in a thread goes through its fields and checkboxes with Tab in the window's Tab order, as Zed's
-  elicitation card does (`FocusNextField`). The server writes a skill into a hidden
+  a new line in its content, `Request::CreateSkill`). A card in the conversation, an agent's form
+  or question or a secret's, goes through everything in it that takes the keys, buttons too, with
+  Tab (`form_fields::tabs_within`). The server writes a skill into a hidden
   folder and moves it in place, then links each skill on its own into every account's skills
   folder (`skills::sync`): the first of its agent's `AgentDescription::skills_folders` that
   isn't `~/.agents/skills`, which many agents read whatever their home and agentZ never writes
@@ -2079,14 +2083,15 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
     Zed's URL checks), registers in Zed's order (agentZ's client metadata document at
     `https://agent.1lc.uz/oauth/client-metadata.json`, from `site/web/oauth/`, then DCR, then
     a Client ID the user adds, asked for only once a sign-in fails for want of one,
-    `ClientNeeded`), and answers the page to open (PKCE, `resource`). The app opens it; on an
-    SSH machine it forwards the callback's port over the SSH connection first, as
-    `agent_login::loopback_forwards` does for agents' logins. For a machine reached over the
-    network, Tailscale or the relay, the native app listens on the callback's port itself
-    and sends what the browser brings as `Complete` over its connection
-    (`loopback_callback`, as agents' logins do). The dialog's field also takes the address
-    the browser lands on (`Complete`), checked the same way: the only way in the web app,
-    which can't listen, and where the port is taken on the user's computer. The browser ends
+    `ClientNeeded`), and answers the page to open (PKCE, `resource`). The app opens it, and gets
+    the browser back as an agent's login does (`page_callback.rs`: This Mac's own, a forward
+    over SSH, or listening on the port itself and sending what the browser brings as
+    `Complete` over its connection). The dialog then says "Approve access in your browser."
+    and waits, closing by itself. It asks for the address the browser lands on (`Complete`,
+    checked the same way) only where nothing takes it back: in the web app, which can't
+    listen, and where the port is taken on the user's computer. A sign-in that couldn't start,
+    failed or ran out says so alone, with Retry, which asks for a page anew; closed before the
+    server has answered with one, it's cancelled there too. The browser ends
     on "Signed in to linear" or "The sign-in didn't work", one page for both listeners
     (`agentz_protocol::sign_in_page`), in the theme the app last sent; without one it follows
     the browser's. The grant goes in
@@ -2124,10 +2129,16 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
     one still unanswered from an earlier turn moves down to the new turn rather than showing
     twice. It's a neutral box with an amber ⚠, as it only warns, and a Filled 22 px Authenticate
     (`design/thread-callouts`, 3 D).
-    `Server::wait_for_mcp_sign_in` is the seam for an agent's add call
-    (`design/agent-control-everything` decides that tool; it has no caller but tests yet): the
-    call waits on a card (Not Now, Sign In), returns "added and signed in", or after Not Now or
-    10 minutes returns without it, and a later sign-in messages the agent.
+    An agent asks for a sign-in with `agentz_mcp_server_sign_in`
+    (`Server::wait_for_mcp_sign_in`): the call waits on a card at the conversation's end (Not
+    Now, Sign In), answers once signed in (at once when it is already), or without it after Not
+    Now or 50 seconds (`waiting_for_user`), and a later sign-in messages the agent. A second ask
+    while a card waits raises no other, one after that moves the card down, as a thread shows
+    one unanswered card for a server, and after Not Now it's refused until the user's next
+    message. A call whose agent is gone (the turn was stopped) ends unheard: only the sign-in
+    itself starts a turn then. The server that hands over keeps the wait, so the card holds
+    nothing in the new one (`AgentThread::adopt`), where the call, received again, asks on one
+    in its place.
   - *`${NAME}`*: a local server's variables and a remote one's headers may name the machine's
     environment (the server's login shell's), filled when a session starts; a row names what
     isn't set ("GITHUB_TOKEN isn't set on proton.").
@@ -3382,7 +3393,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
     `28 px` model rows with `16 px` icons (`model_picker::{followed_preferences,
     picker_models}`; hidden models stay out except the active one, dimmed and tagged Hidden).
   - Right `176 px` docked column (`model_picker/render/controls.rs`): `36 px` header aligned on
-    the same top rule (`Thinking` / `Effort` + active model name), vertical `28 px` Effort radio
+    the same top rule (`Thinking` + active model name), vertical `28 px` Effort radio
     list (or calm `"No effort levels"` on models without Effort, topic 3 A; on Favorites and
     Search, bound to the active thread's model), hairline, one single canonical Mode (topic 2
     A, fixing t3code's duplicate `Session Mode` + `Permissions` bug) and Speed, each a `22 px`
@@ -3417,8 +3428,13 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
     images." over it (`render_no_images_notice`, a Warning notice on the thread and the
     new thread screen) — a warning only; the send isn't blocked.
   A setting or mode of the thread's target changes its session; another target has no session,
-  so config choices go to the account's last choices (`AgentSettingsChange::SetLastConfigOption`)
-  and legacy modes to `default_mode`, which its next session starts from. ↑, ↓ and Enter pick;
+  so what's picked on its tab is kept while the picker is open (`TabPicks`) and goes with the
+  model picked there, over Settings' defaults (`projects::ConfigValueChoices`: a select's
+  value, a switch, or a mode of an agent whose modes are ACP's session modes). The account
+  remembers it as its last choice too (`SetLastConfigOption`, `SetLastMode`) unless Settings
+  has a default for it, which only Settings changes. A tab whose agent has listed no models has
+  one row in their place, "Log In to …" or "Start with …", which moves the thread to that agent
+  by click or Enter, with why it couldn't start to list them under it. ↑, ↓ and Enter pick;
   ← and → step between left-rail tabs when search is empty; and Escape closes an open flyout,
   clears search, or dismisses the picker. A pick, by click or Enter, leaves the picker open, as
   t3code's docked picker does: only a click outside or Escape closes it. A pick is only a pick:
@@ -3430,12 +3446,13 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   (`Request::SwitchAgent`) or makes a draft again with it, which opens the picker again on the
   new draft from its first frame (`NewThreadScreen::open_model_menu`, with where the chip was:
   `ui::PopoverMenuHandle::show_on_first_layout` opens it as the new chip is laid out, where
-  opening it after drawing left one frame without it). Opening another agent's tab changes nothing: only a model clicked there switches the composer, and its default model shows no ✓ or highlight (the picker opens on the composer's own tab, its model highlighted). Its settings column says "For new threads" there, as what's set in it is what that agent's new threads start with, the composer's own tile carries an accent ring (a dot there means a thread is working) (Escape closes the picker from any tab). It reads what it
+  opening it after drawing left one frame without it). Opening another agent's tab changes nothing: only a model clicked there switches the composer, and its default model shows no ✓ or highlight (the picker opens on the composer's own tab, its model highlighted). Its settings column says "For new threads" there: it shows what that agent's new threads start with, and what's changed in it goes with the model picked there, the composer's own tile carries an accent ring (the dot at an icon's corner means a thread is working) (Escape closes the picker from any tab). It reads what it
   offers again (`model_picker/reads.rs`): the server starts it once on that account when it's
   known logged in, or when login is unknown and no models are known yet, with no prompt
   (`Request::OpenLoginSession`, as Settings' agent page does), learns its options and stops it;
   the tab shows the account's last offer until the new one replaces it, or "Loading models…"
-  while a target with none is read. Favorites are global (`AppSettings::favorite_models`),
+  while a target with none is read; one that couldn't start is tried again as its tab is opened
+  again. Favorites are global (`AppSettings::favorite_models`),
   one ordered list of agent, model and the account of an agent with several; in the ★ Favorites
   tab dragging rows orders them and plain muted ⌘1–⌘9 hints mark the first nine. Settings' Models tab keeps
   its stars writing the same list but has no favorites list of its own.
@@ -4774,7 +4791,10 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
 - **Logins that take something** (`agentz_protocol::thread::login_input`, `agent_login/steps.rs`):
   a method's `_meta` asks for an API key (`api-key`, Codex's) or an LLM gateway (`gateway`,
   Claude Agent's and Codex's; `initialize` sets `auth._meta.gateway`). The form's answer goes
-  back in `authenticate`'s `_meta` under the same key. Keys are masked (`TextInput::set_masked`).
+  back in `authenticate`'s `_meta` under the same key. Keys are masked (`TextInput::set_masked`),
+  and forgotten once the server took them. A login the machine didn't take (it's offline, or
+  updating its server) says why, with Retry; a key's or a gateway's step comes back with what
+  was typed (`AgentLogin::not_started`).
 - **Browser and device logins**: an agent may ask the client to open a page (a URL
   elicitation, Codex's device login), or print a link and a one-time code
   (`agentz_protocol::thread::login_code`). The login panel shows the code in boxes, Copy Code
@@ -4795,10 +4815,16 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   row under the login terminal. Otherwise they run the real program. Open forwards the ports of
   the `localhost` addresses the page names (`redirect_uri`) through the machine's shared SSH
   connection (`ssh -O forward`), then opens it; the forward is cancelled 30 seconds after the
-  login ends, so a fixed port (Codex's 1455) isn't left taken on the Mac.
+  login ends, so a fixed port (Codex's 1455) isn't left taken on the Mac. `-O` never starts a
+  connection, and a machine reached over the network or the relay has none ten minutes after
+  its last SSH command, so `Ssh::forward` checks the one there is and starts one where there's
+  none. Agents' logins and MCP sign-ins open their page and get the browser back through one
+  `PageCallback` (`app/src/page_callback.rs`): the forward; where that fails, the app
+  listening here as for a machine without SSH (below); and where that can't be either, why in
+  red over the paste field. A page the machine serves itself isn't opened without its port.
 - **Browser logins started from another computer** (`server/login_pages.rs`,
   `ConnectedClient::remote`, `ClientHello::over_ssh`, `login_callback`,
-  `Request::CompleteLoginPage`, `agent_login/paste_back.rs`): on any machine, a login a
+  `Request::CompleteLoginPage`): on any machine, a login a
   client on another computer started hands its page to the clients as on an SSH machine,
   since the browser that would open is where the user isn't (the user's laptop logging in
   to Claude Agent on their Mac over the network). The server knows a client came over the
@@ -4814,10 +4840,12 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   brings back as `CompleteLoginPage` over its connection, whatever its route, and answers
   the browser with a small page in the app's theme (`agentz_protocol::sign_in_page`): "Logged
   in", or the server's error. Other paths get a 404. The listener closes 30 seconds
-  after the login ends or fails, as a forward does. Where the app can't listen (the web
+  after the login ends or fails, as a forward does, or at once when its card or dialog goes,
+  which leaves the port to the same login started again. Where the app can't listen (the web
   app, or the port is taken on the user's computer), the browser lands on nothing and the
   page doesn't load: the login step shows MCP sign-in's paste field under Copy Link and
-  Open ("If the page doesn't load after you log in, copy its address and paste it here"),
+  Open ("If the page doesn't load after you log in, copy its address and paste it here"; the
+  field and what's wrong with it are `PageCallback`'s for both),
   until a listener is up, and a full address goes as `CompleteLoginPage`. The server checks the
   connection is logging in and the address is its page's own loopback `redirect_uri` (scheme,
   host, port and path; a login card's paste-back makes the same checks), then replays it with
@@ -5283,7 +5311,10 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   `waiting_row`).
 - **Controls** (`controls.rs`): the login, account and input-request surfaces' buttons with a
   solid accent or red fill, fields with a focus ring, avatars, icon tiles and code boxes,
-  where `ui`'s styles fall short. And what the whole app draws one way
+  where `ui`'s styles fall short. A button, and a line or a card that's clicked (`pressable`),
+  is a stop of the Tab order with the theme's focus ring: Enter and Space press the one with
+  the keys, Enter in a field presses the dialog's main button, and a click leaves the keys
+  where they were. And what the whole app draws one way
   (`design/consistency/`): `fold_arrow`, the arrow of whatever opens in place, › closed and ⌄
   open, 12 px and gray (`ui`'s `Disclosure` and the agent panel's `rows::fold_chevron` are the
   same), where a ⌄ that doesn't change is a menu's; and Stop, `stop_button` (gray, 18 px tall,
@@ -5830,9 +5861,9 @@ for `t3_`.
   the checks the login panel's paste-back makes (`login_callback`). A
   pairing card's Allow makes a pairing offer whose code goes back only in that app's
   answer (`Response::Network(Pairing)`), never into the card, transcript or log, and
-  folds to "Paired <device>" once one uses it. The MCP sign-in card is a seam
-  (`start_mcp_sign_in`, `MCP_SIGN_IN_AVAILABLE`): design/mcp-auth's flow isn't here
-  yet, so the tool answers `not_available`. Not Now, Deny and Cancel fold every kind
+  folds to "Paired <device>" once one uses it. `agentz_mcp_server_sign_in` waits on the
+  MCP sign-ins' own card instead (`mcp_cards.rs`, MCP sign-in above), as long as a call waits
+  on any card. Not Now, Deny and Cancel fold every kind
   and refuse it again until the user's next message. In the app (`setup_card.rs`,
   `setup_card/kinds.rs`, `agent_view/setup_cards.rs`) open cards sit at the
   conversation's end with the other requests and count for the waiting pill (a change to
@@ -6037,7 +6068,8 @@ of an owner-only file holding it, to read inside the command that needs it
   {host}" with the
   full address under it (`SecretRequest::page`: `url`, or the one http(s) link in the reason),
   and a field for each value (`TextInput::masked`, with the eye to show and hide it, plain for
-  `secret: false`) in its body; Save Securely beside a single field or in the footer for
+  `secret: false`) in its body; a masked one keeps what's pasted whole, line breaks too
+  (`TextInput::keeps_line_breaks`), as a private key needs them; Save Securely beside a single field or in the footer for
   several, and a footer with the shield, where the values go, and Decline. `SecretCard` is
   standalone: it answers through a `SendSecretAnswer`, and `for_thread` sends over the
   thread's own client (`AgentThread::answer_secret_request`, whose errors are only the
@@ -7821,9 +7853,11 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
     (`tools/connected_apps/definitions.rs`), which fails while `app_tools.json` is another; write
     it with `AGENTZ_WRITE_APP_TOOLS=1 cargo test -p agentz_server definitions`.
 - **Client-side E2E vault** (`crates/app/src/user_account/{crypto,vault,api,store}.rs`): derives
-  a 32-byte master key via PBKDF2-HMAC-SHA256 (`ring` on native, Web Crypto `SubtleCrypto` on
-  wasm32) and splits it with SHA-256 domain separation into `auth_key` and `vault_key`. Encrypts
-  machines/routes/cert-pins/the desktop app's device tokens, appearance & app preferences, default agent behavior,
+  a 32-byte master key via PBKDF2-HMAC-SHA256 (`ring` on native, off the UI's thread; Web Crypto
+  `SubtleCrypto` on wasm32), with the rounds the account server names only within
+  `crypto::KDF_ITERATIONS`, so it can't ask for a few to try passwords with, and splits it with
+  SHA-256 domain separation into `auth_key` and `vault_key`. Encrypts
+  machines/routes/cert-pins/the desktop app's device tokens, appearance & app preferences, model preferences,
   and shared skills/instructions/MCP metadata before upload.
   *One sync* (`store/sync.rs`) does it all: two seconds after a synced setting changes here,
   each minute, on Sync Now and on signing in, one at a time. It gets the vault (the minute's
@@ -7856,8 +7890,19 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
   leaves out) is in the vault by the id each machine's server reports. Desktop filters out its
   own `machine_id` locally and keeps its own profile apart (`AccountSync::this_machine`), for
   browsers and other devices; Cloud Relay's route is an edit to it like any other.
-  First sign-in prompts Merge / Use Cloud / Keep Local only when local state differs from
-  the cloud vault. The question is kept with the session (`asks_first_sync`), so putting it off
+  *Model preferences* (`store/model_defaults.rs`, topic 4 D): the models the user hid and their
+  order are each machine's own. The vault holds this computer's machine's (in a browser the first
+  one paired), merged an agent at a time and sent as they change there, and a machine reached for
+  the first time that has none is given them once (`StoredAccountSession::given_models`), never
+  over its own. Neither side counts as having none before it's known: a machine's session has to
+  have loaded, and the vault to have been read since the app started. The base says whose models
+  it has (`AccountSync::models_machine`): in a browser the first machine can become another,
+  which changed nothing by having others, and adds only the agents the account has nothing for,
+  as a first sync does.
+  First sign-in prompts Merge / Use Cloud / Keep Local only when signing in would lose
+  something here: a machine, Shared's settings, or any synced preference that's neither the
+  default nor the cloud's (`needs_first_sync_choice`). Decided later, Settings › Account's
+  Choose… opens the same question. It's kept with the session (`asks_first_sync`), so putting it off
   changes neither side, after a restart too, and it's asked again there and in a browser's
   other tabs; each answer is only another base to merge from (`start_syncing`). Explicit web
   sign-out clears synced browser machines/tokens; `401` expiry clears
@@ -7886,7 +7931,13 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
   picture is `controls::avatar` everywhere, with a dot for the sync there), and Settings › Account with profile, per-category sync
   switches, Connected apps (the address, each app with Remove, and Connect an App…, also in the
   command palette), and Signed-in devices: each session's name, kind, when it signed in and was last
-  seen, or This device, with End on the others.
+  seen, or This device, with Sign Out on the others, and under them why they couldn't be loaded
+  or one signed out. What's wrong with the form is said under
+  the field it's about, which takes the keys; what the account server says is over the foot.
+  While a new account or password is on its way (`UserAccountStore::is_committing`) the dialog
+  doesn't close and nothing syncs, as the server may have it already, and it's seen through should
+  another dialog take its place: the key that opens the vault from then on comes with it. A vault
+  this device's key doesn't open any more says that the password was changed and to sign in again.
 - **Public computers** (the user's decision of December 16, 2026; `crates/app/src/browser_data.rs`,
   `crates/app/src/web_storage.rs`, `crates/app/src/user_account/store/browser.rs`): the web's
   sign-in form has **Remember me**, unticked to start with (the desktop app always remembers).

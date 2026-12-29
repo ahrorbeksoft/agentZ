@@ -3,7 +3,7 @@
 //! - Left 40 px icon rail: Favorites star + every agent/account with colored square tiles for
 //!   multi-account agents, right-edge accent active bar, and quiet ⚙ Manage Models at bottom.
 //! - Middle column: cross-agent search over a hairline and scrollable models (zero usage).
-//! - Right 176 px docked column: Thinking/Effort vertical radio levels (or quiet "No effort
+//! - Right 176 px docked column: Thinking vertical radio levels (or quiet "No effort
 //!   levels"), hairline, single canonical Mode row opening a side flyout, Speed row, and inline
 //!   switches (such as Ultracode), all on one 28 px line each.
 //!
@@ -13,6 +13,7 @@
 
 mod data;
 pub(crate) mod devin;
+mod picks;
 mod reads;
 mod render;
 
@@ -22,12 +23,15 @@ use std::rc::Rc;
 
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::accounts::{AccountId, AgentAccounts};
-use agentz_protocol::agents::{AgentId, AgentSettings, select_offers};
+use agentz_protocol::agents::{
+    AgentId, AgentSettings, choice_name, choices, select_choices_of, select_offers,
+};
 use agentz_protocol::models::{self, FavoriteModel, ModelPreferences};
 use gpui::{
     App, Bounds, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding,
     KeyContext, MouseDownEvent, Pixels, ScrollHandle, Subscription, Window,
 };
+use projects::ConfigValue;
 use text_input::{TextInput, TextInputEvent};
 use ui::prelude::*;
 
@@ -38,9 +42,10 @@ use crate::thread_entity::AgentThread;
 #[cfg(test)]
 pub(crate) use data::rebuilds_for_test;
 pub(crate) use data::{
-    FavoriteEntry, ModeChoiceValue, ModeSetting, PickerTarget, Setting, SettingKind, TargetData,
-    resolve_favorite_entries,
+    FavoriteEntry, ModeChoiceValue, ModeSetting, PickerTarget, Setting, SettingKind, SettingLevel,
+    TargetData, resolve_favorite_entries, setting_levels,
 };
+pub(crate) use picks::{TabPicks, config_option_value, set_target_mode, set_target_setting};
 #[cfg(test)]
 pub(crate) use render::renders_for_test;
 
@@ -127,89 +132,23 @@ pub(crate) fn select_choices(
     acp::SessionConfigValueId,
     SharedString,
 )> {
-    select_choices_with_descriptions(options)
-        .into_iter()
-        .map(|(group, value, name, _)| (group, value, name))
+    grouped_choices(options)
+        .map(|(group, choice)| (group, choice.value.clone(), choice.name.clone().into()))
         .collect()
 }
 
-/// A select setting's choices with their optional descriptions.
-pub(crate) fn select_choices_with_descriptions(
+/// A select setting's choices, each with its group's name, which its choices share: a list of
+/// models is long, and its groups are few.
+pub(crate) fn grouped_choices(
     options: &acp::SessionConfigSelectOptions,
-) -> Vec<(
-    Option<SharedString>,
-    acp::SessionConfigValueId,
-    SharedString,
-    Option<SharedString>,
-)> {
-    match options {
-        acp::SessionConfigSelectOptions::Ungrouped(options) => options
-            .iter()
-            .map(|choice| {
-                (
-                    None,
-                    choice.value.clone(),
-                    choice.name.clone().into(),
-                    choice.description.clone().map(SharedString::from),
-                )
-            })
-            .collect(),
-        acp::SessionConfigSelectOptions::Grouped(groups) => groups
-            .iter()
-            .flat_map(|group| {
-                let group_name: SharedString = group.name.clone().into();
-                group.options.iter().map(move |choice| {
-                    (
-                        Some(group_name.clone()),
-                        choice.value.clone(),
-                        choice.name.clone().into(),
-                        choice.description.clone().map(SharedString::from),
-                    )
-                })
-            })
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
-/// A select setting's choices borrowed, each with its `_meta`, for folds that read more
-/// than the name (Devin's image flag).
-pub(crate) fn raw_choices(
-    options: &acp::SessionConfigSelectOptions,
-) -> Vec<(
-    Option<SharedString>,
-    &acp::SessionConfigValueId,
-    &str,
-    Option<&acp::Meta>,
-)> {
-    match options {
-        acp::SessionConfigSelectOptions::Ungrouped(options) => options
-            .iter()
-            .map(|choice| {
-                (
-                    None,
-                    &choice.value,
-                    choice.name.as_str(),
-                    choice.meta.as_ref(),
-                )
-            })
-            .collect(),
-        acp::SessionConfigSelectOptions::Grouped(groups) => groups
-            .iter()
-            .flat_map(|group| {
-                let group_name: SharedString = group.name.clone().into();
-                group.options.iter().map(move |choice| {
-                    (
-                        Some(group_name.clone()),
-                        &choice.value,
-                        choice.name.as_str(),
-                        choice.meta.as_ref(),
-                    )
-                })
-            })
-            .collect(),
-        _ => Vec::new(),
-    }
+) -> impl Iterator<Item = (Option<SharedString>, &acp::SessionConfigSelectOption)> {
+    let mut current: Option<SharedString> = None;
+    choices(options).map(move |(group, choice)| {
+        if current.as_deref() != group {
+            current = group.map(|group| group.to_string().into());
+        }
+        (current.clone(), choice)
+    })
 }
 
 /// The name of a select setting's current choice.
@@ -217,15 +156,8 @@ pub(crate) fn current_choice_name(option: &acp::SessionConfigOption) -> Option<S
     let acp::SessionConfigKind::Select(select) = &option.kind else {
         return None;
     };
-    Some(
-        raw_choices(&select.options)
-            .into_iter()
-            .find(|(_, value, _, _)| **value == select.current_value)
-            .map_or_else(
-                || select.current_value.0.to_string().into(),
-                |(_, _, name, _)| name.into(),
-            ),
-    )
+    let name = choice_name(&select.options, &select.current_value);
+    Some(name.unwrap_or(&select.current_value.0).to_string().into())
 }
 
 /// The model preferences the account's pickers follow: its own while it keeps them, else
@@ -234,7 +166,6 @@ pub(crate) fn followed_preferences(
     client: &ServerClient,
     agent_id: &AgentId,
     account: Option<AccountId>,
-    _cx: &App,
 ) -> ModelPreferences {
     // Borrowed: this runs for every target each time the picker's data is read, and the
     // agent's accounts hold every account's settings.
@@ -303,18 +234,17 @@ pub(crate) fn picker_models(
     keep: Option<&acp::SessionConfigValueId>,
 ) -> Vec<PickerModel> {
     let mut group_ranks: HashMap<Option<SharedString>, usize> = HashMap::new();
-    let mut models: Vec<PickerModel> = raw_choices(options)
-        .into_iter()
-        .filter_map(|(group, value, name, meta)| {
+    let mut models: Vec<PickerModel> = grouped_choices(options)
+        .filter_map(|(group, choice)| {
             let ranks = group_ranks.len();
             group_ranks.entry(group.clone()).or_insert(ranks);
-            let is_hidden = !preferences.is_shown(&value.0);
-            (!is_hidden || keep == Some(value)).then(|| PickerModel {
+            let is_hidden = !preferences.is_shown(&choice.value.0);
+            (!is_hidden || keep == Some(&choice.value)).then(|| PickerModel {
                 group,
-                value: value.clone(),
-                name: name.into(),
+                value: choice.value.clone(),
+                name: choice.name.clone().into(),
                 suffix: None,
-                takes_images: devin::takes_images(meta),
+                takes_images: devin::takes_images(choice.meta.as_ref()),
                 is_hidden,
             })
         })
@@ -337,7 +267,7 @@ pub(crate) fn session_start_options(settings: &AgentSettings) -> Vec<acp::Sessio
 /// starts.
 pub(crate) fn session_start_options_with_overrides(
     settings: &AgentSettings,
-    overrides: &[(String, String)],
+    overrides: &[(String, ConfigValue)],
 ) -> Vec<acp::SessionConfigOption> {
     let mut options = settings.known_config_options.clone();
     let apply_picks = |options: &mut [acp::SessionConfigOption]| {
@@ -351,13 +281,10 @@ pub(crate) fn session_start_options_with_overrides(
                 }
             }
             for (config_id, value) in overrides {
-                if option.id.0.as_ref() == config_id {
-                    set_config_value(
-                        option,
-                        &acp::SessionConfigOptionValue::value_id(acp::SessionConfigValueId::new(
-                            value.clone(),
-                        )),
-                    );
+                if option.id.0.as_ref() == config_id
+                    && let Some(value) = config_option_value(value)
+                {
+                    set_config_value(option, &value);
                 }
             }
         }
@@ -417,11 +344,7 @@ fn offer_model_efforts(options: &mut [acp::SessionConfigOption], settings: &Agen
     else {
         return false;
     };
-    let offered: Vec<_> = select_choices(&select.options)
-        .into_iter()
-        .map(|(_, value, name)| (value.0.to_string(), name.to_string()))
-        .collect();
-    if offered == *efforts || efforts.is_empty() {
+    if select_choices_of(select) == *efforts || efforts.is_empty() {
         return false;
     }
     select.options = acp::SessionConfigSelectOptions::Ungrouped(
@@ -475,6 +398,7 @@ pub(crate) enum RestoredTab {
 #[derive(Clone, Debug)]
 pub(crate) struct PickerSnapshot {
     pub search: String,
+    pub picks: TabPicks,
     pub tab: RestoredTab,
     pub selected_index: Option<usize>,
     pub models_scroll: gpui::Point<Pixels>,
@@ -512,6 +436,8 @@ pub struct ModelPicker {
     pub(super) thread: Entity<AgentThread>,
     pub(super) client: Entity<ServerClient>,
     pub(super) targets: Vec<PickerTarget>,
+    /// What was picked on the tabs without a session, until a model there takes it along.
+    picks: TabPicks,
     /// Each target's models, effort, mode and settings, by index in `targets`.
     data: Vec<data::TargetData>,
     /// The global favorites resolved against `data`.
@@ -537,8 +463,8 @@ pub struct ModelPicker {
     pub(super) rail_scroll: ScrollHandle,
     pub(super) models_scroll: ScrollHandle,
     pub(super) options_scroll: ScrollHandle,
-    /// The tabs whose agent was started to read what it offers now: running, or done.
-    offer_reads: HashMap<usize, Option<reads::OfferRead>>,
+    /// The tabs whose agent was started to read what it offers now, and how that went.
+    offer_reads: HashMap<usize, reads::OfferRead>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -608,6 +534,11 @@ impl ModelPicker {
             thread,
             client,
             targets: input.targets,
+            picks: input
+                .restore
+                .as_ref()
+                .map(|restore| restore.picks.clone())
+                .unwrap_or_default(),
             data: Vec::new(),
             favorites: Vec::new(),
             search_query: initial_query,
@@ -678,6 +609,7 @@ impl ModelPicker {
         };
         PickerSnapshot {
             search: self.search.read(cx).text().to_string(),
+            picks: self.picks.clone(),
             tab,
             selected_index: self.selected_index,
             models_scroll: self.models_scroll.offset(),
@@ -854,6 +786,13 @@ impl ModelPicker {
     }
 
     fn confirm(&mut self, _: &menu::Confirm, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.search_active(cx)
+            && let PickerTab::Target(target) = self.active_tab
+            && self.offers_agent(target)
+        {
+            self.choose_agent(target, window, cx);
+            return;
+        }
         let Some(selected) = self.selected_index else {
             return;
         };
@@ -944,7 +883,7 @@ impl ModelPicker {
         let Some(model_option) = &self.target_data(target).model_option else {
             return;
         };
-        let choices = vec![(model_option.0.to_string(), model.0.to_string())];
+        let choices = vec![(model_option.0.to_string(), ConfigValue::from(&*model.0))];
         self.pick(target, choices, window, cx);
     }
 
@@ -963,11 +902,11 @@ impl ModelPicker {
         let Some(model_option) = &self.target_data(target).model_option else {
             return;
         };
-        let mut choices = vec![(model_option.0.to_string(), model.0.to_string())];
+        let mut choices = vec![(model_option.0.to_string(), ConfigValue::from(&*model.0))];
         if let Some(effort) = &self.target_data(target).effort
             && let data::SettingKind::Levels { current, .. } = &effort.kind
         {
-            choices.push((effort.id.0.to_string(), current.0.to_string()));
+            choices.push((effort.id.0.to_string(), ConfigValue::from(&*current.0)));
         }
         self.pick(target, choices, window, cx);
     }
@@ -995,6 +934,7 @@ impl ModelPicker {
         let Some(target) = self.targets.get(target).cloned() else {
             return;
         };
+        let choices = self.picks.go_with(&target, choices, &self.client, cx);
         (self.pick_model)(target, choices, window, cx);
     }
 
@@ -1044,19 +984,65 @@ impl ModelPicker {
         (self.manage_models)(agent_id, window, cx);
     }
 
+    /// The row of a tab that lists no models: moves the draft or the thread to that agent and
+    /// account, where its login shows, or it starts and lists them.
+    pub(super) fn choose_agent(
+        &mut self,
+        target: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // What shows next is in the thread, under the picker.
+        cx.emit(DismissEvent);
+        self.pick(target, Vec::new(), window, cx);
+    }
+
+    /// Whether a tab that lists no models offers its agent itself: not the one the composer
+    /// is on already, nor one being read.
+    pub(super) fn offers_agent(&self, target: usize) -> bool {
+        self.target_data(target).models.is_empty()
+            && !self.is_reading_offers(target)
+            && self
+                .targets
+                .get(target)
+                .is_some_and(|target| !target.is_current)
+    }
+
     /// Sets the target's canonical Mode, either via its ACP `mode` config option or its legacy
     /// session modes.
     pub(super) fn set_target_mode(
         &mut self,
         target: usize,
         value: ModeChoiceValue,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(target) = self.targets.get(target).cloned() else {
+        let Some(info) = self.targets.get(target).cloned() else {
             return;
         };
-        set_target_mode(&self.thread, &self.client, &target, value, cx);
-        cx.notify();
+        set_target_mode(
+            &self.thread,
+            &self.client,
+            &info,
+            &mut self.picks,
+            value,
+            cx,
+        );
+        self.settle_pick(target, window, cx);
+    }
+
+    /// Shows what was picked on a tab without a session. The composer's own agent takes it
+    /// along at once: no model is picked there again before its session opens.
+    fn settle_pick(&mut self, target: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(info) = self.targets.get(target) else {
+            return;
+        };
+        if info.is_current && !info.has_session {
+            let info = self.picks.over(info);
+            self.picks.forget(&info);
+            (self.pick_model)(info.clone(), info.pending_choices, window, cx);
+        }
+        self.rebuild(cx);
     }
 
     /// The current target's setting changes its session. Another target has no session here,
@@ -1066,13 +1052,44 @@ impl ModelPicker {
         target: usize,
         id: acp::SessionConfigId,
         value: acp::SessionConfigOptionValue,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(target) = self.targets.get(target).cloned() else {
+        let Some(info) = self.targets.get(target).cloned() else {
             return;
         };
-        set_target_setting(&self.thread, &self.client, &target, id, value, cx);
-        cx.notify();
+        set_target_setting(
+            &self.thread,
+            &self.client,
+            &info,
+            &mut self.picks,
+            id,
+            value,
+            cx,
+        );
+        self.settle_pick(target, window, cx);
+    }
+
+    /// Picks a setting on a tab, as its row does.
+    #[cfg(test)]
+    pub(crate) fn pick_setting_for_test(
+        &mut self,
+        target: usize,
+        id: acp::SessionConfigId,
+        value: acp::SessionConfigOptionValue,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_target_setting(target, id, value, window, cx);
+    }
+
+    /// The effort a tab shows checked.
+    #[cfg(test)]
+    pub(crate) fn effort_for_test(&self, target: usize) -> Option<String> {
+        match &self.target_data(target).effort.as_ref()?.kind {
+            SettingKind::Levels { current, .. } => Some(current.0.to_string()),
+            SettingKind::Switch { .. } => None,
+        }
     }
 
     fn dismiss_on_mouse_down_out(
@@ -1087,81 +1104,6 @@ impl ModelPicker {
             .is_some_and(|bounds| bounds.contains(&event.position));
         if !in_flyout {
             cx.emit(DismissEvent);
-        }
-    }
-}
-
-/// [`ModelPicker::set_target_setting`], shared with the phone's thread settings sheet, which
-/// has no picker of its own: the current target's setting changes its session; another
-/// target's account remembers the choice for the session picking one of its models starts.
-pub(crate) fn set_target_setting(
-    thread: &Entity<AgentThread>,
-    client: &Entity<ServerClient>,
-    target: &PickerTarget,
-    id: acp::SessionConfigId,
-    value: acp::SessionConfigOptionValue,
-    cx: &mut App,
-) {
-    if target.has_session {
-        // A click on what's already set would only ask the agent to set it again.
-        if !has_value(thread.read(cx).config_options(), &id, &value) {
-            thread.update(cx, |thread, cx| thread.set_config_option(id, value, cx));
-        }
-    } else {
-        client.update(cx, |client, cx| {
-            client.update_account_settings(
-                &target.agent_id,
-                target.account,
-                |settings| {
-                    settings.last_config_options.insert(id.0.to_string(), value);
-                },
-                cx,
-            )
-        });
-    }
-}
-
-/// [`ModelPicker::set_target_mode`], shared with the phone's sheet: the target's canonical
-/// Mode, either via its ACP `mode` config option or its legacy session modes.
-pub(crate) fn set_target_mode(
-    thread: &Entity<AgentThread>,
-    client: &Entity<ServerClient>,
-    target: &PickerTarget,
-    value: ModeChoiceValue,
-    cx: &mut App,
-) {
-    match value {
-        ModeChoiceValue::ConfigValue { config_id, value } => {
-            set_target_setting(
-                thread,
-                client,
-                target,
-                config_id,
-                acp::SessionConfigOptionValue::value_id(value),
-                cx,
-            );
-        }
-        ModeChoiceValue::Legacy(mode_id) => {
-            if target.has_session {
-                let already_set = thread
-                    .read(cx)
-                    .modes()
-                    .is_some_and(|modes| modes.current_mode_id == mode_id);
-                if !already_set {
-                    thread.update(cx, |thread, cx| thread.set_mode(mode_id, cx));
-                }
-            } else {
-                client.update(cx, |client, cx| {
-                    client.update_account_settings(
-                        &target.agent_id,
-                        target.account,
-                        |settings| {
-                            settings.default_mode = Some(mode_id);
-                        },
-                        cx,
-                    )
-                });
-            }
         }
     }
 }

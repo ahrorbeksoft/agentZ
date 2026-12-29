@@ -499,7 +499,7 @@ impl SettingsPage {
             .into_any_element()
     }
 
-    /// Moves `dragged` before `target` in the machine's own order, which it gets now.
+    /// Moves `dragged` to where `target` is in the machine's own order, which it gets now.
     fn move_machine_route_kind(
         &mut self,
         id: u64,
@@ -562,7 +562,8 @@ impl SettingsPage {
     }
 }
 
-/// The order with `dragged` moved to just before `target`.
+/// The order with `dragged` moved to where `target` is: before it when it was dragged up, after
+/// it when down.
 pub(in crate::settings_page) fn moved_before(
     order: &[RouteKind],
     dragged: RouteKind,
@@ -576,9 +577,7 @@ pub(in crate::settings_page) fn moved_before(
         return order;
     };
     order.remove(from);
-    // Dragged down, it lands after the target; up, before it.
-    let to = if from < to { to } else { to.min(order.len()) };
-    order.insert(to.min(order.len()), dragged);
+    order.insert(to, dragged);
     order
 }
 

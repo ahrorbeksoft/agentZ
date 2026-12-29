@@ -87,6 +87,8 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("pagedown", send_keystroke("pagedown"), context),
         KeyBinding::new("escape", send_keystroke("escape"), context),
         KeyBinding::new("enter", send_keystroke("enter"), context),
+        KeyBinding::new("tab", send_keystroke("tab"), context),
+        KeyBinding::new("shift-tab", send_keystroke("shift-tab"), context),
         KeyBinding::new("ctrl-c", send_keystroke("ctrl-c"), context),
         KeyBinding::new("ctrl-r", send_keystroke("ctrl-r"), context),
         KeyBinding::new("ctrl-backspace", send_keystroke("ctrl-w"), context),

@@ -9,7 +9,8 @@ use gpui::{App, Context, Window};
 
 use crate::app_settings::AppSettingsStore;
 use crate::model_picker::{
-    FavoriteEntry, ModelChoices, PickerTarget, TargetData, has_value, resolve_favorite_entries,
+    FavoriteEntry, ModelChoices, PickerTarget, TabPicks, TargetData, config_option_value,
+    has_value, resolve_favorite_entries,
 };
 use crate::settings_page::{account_entries, account_entry};
 
@@ -195,8 +196,13 @@ impl AgentView {
     fn set_session_choices(&mut self, choices: ModelChoices, cx: &mut Context<Self>) {
         self.thread.update(cx, |thread, cx| {
             for (config_id, value) in choices {
+                if let projects::ConfigValue::SessionMode { mode } = &value {
+                    thread.set_mode(acp::SessionModeId::new(mode.clone()), cx);
+                }
+                let Some(value) = config_option_value(&value) else {
+                    continue;
+                };
                 let config_id = acp::SessionConfigId::new(config_id);
-                let value = acp::SessionConfigOptionValue::value_id(value);
                 if !has_value(thread.config_options(), &config_id, &value) {
                     thread.set_config_option(config_id, value, cx);
                 }
@@ -313,12 +319,9 @@ impl AgentView {
         else {
             return;
         };
-        self.pick_model_target(
-            picker,
-            target,
-            vec![(model_option.0.to_string(), entry.value.0.to_string())],
-            cx,
-        );
+        let choices = vec![(model_option.0.to_string(), (&*entry.value.0).into())];
+        let choices = TabPicks::default().go_with(&target, choices, &self.client, cx);
+        self.pick_model_target(picker, target, choices, cx);
     }
 
     /// ⌘1–⌘9 picks the favorite with that number, without opening the menu.
@@ -328,10 +331,11 @@ impl AgentView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.pick_favorite(self.favorites_picker(cx), Some(action.0), cx);
+        self.pick_favorite(self.picker_kind(cx), Some(action.0), cx);
     }
 
-    fn favorites_picker(&self, cx: &App) -> PickerFor {
+    /// What a pick outside the picker's own menu is for: the draft, or the thread it became.
+    pub(super) fn picker_kind(&self, cx: &App) -> PickerFor {
         if self.thread.read(cx).entries().is_empty() && !self.is_fresh_fork(cx) {
             PickerFor::NewThread
         } else {
@@ -342,7 +346,7 @@ impl AgentView {
     /// How many favorites this thread's composer picks from, so how many of ⌘1–⌘9 it takes
     /// from the sidebar's cards.
     pub(crate) fn favorite_count(&self, cx: &App) -> usize {
-        let targets = self.model_picker_targets(self.favorites_picker(cx), cx);
+        let targets = self.model_picker_targets(self.picker_kind(cx), cx);
         self.favorite_entries(&targets, cx).0.len()
     }
 }

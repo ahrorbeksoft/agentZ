@@ -121,7 +121,7 @@ impl Server {
             .iter()
             .chain(&spec.effort)
             .chain(&spec.mode_option)
-            .map(|(config_id, value)| (config_id.0.to_string(), value.clone()))
+            .map(|(config_id, value)| (config_id.0.to_string(), value.clone().into()))
             .collect();
         self.switch_agent(
             task,

@@ -39,6 +39,7 @@ impl UserAccountStore {
             categories: Default::default(),
             asks_first_sync: false,
             remembered: true,
+            given_models: Default::default(),
         });
         self.status = super::SyncStatus::Idle;
         cx.notify();

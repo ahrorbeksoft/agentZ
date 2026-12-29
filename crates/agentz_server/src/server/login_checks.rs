@@ -4,6 +4,7 @@
 use agentz_protocol::accounts::AccountId;
 use agentz_protocol::agents::AgentId;
 use anyhow::Context as _;
+use projects::{ThreadId, TurnFailure};
 use util::ResultExt as _;
 
 use super::Server;
@@ -62,12 +63,40 @@ impl Server {
             }
         };
         if let Some(logged_in) = found {
-            self.accounts.update(agent_id, |accounts| {
-                accounts.set_logged_in(account, logged_in)
-            });
-            if !logged_in {
-                self.synced_login_refused(agent_id, account);
-            }
+            self.record_login(agent_id, account, logged_in);
+        }
+    }
+
+    /// Keeps what a check found of the account's login.
+    fn record_login(&mut self, agent_id: &AgentId, account: Option<AccountId>, logged_in: bool) {
+        let was_logged_in = self.accounts.get(agent_id).logged_in(account) == Some(true);
+        self.accounts.update(agent_id, |accounts| {
+            accounts.set_logged_in(account, logged_in)
+        });
+        if !logged_in {
+            self.synced_login_refused(agent_id, account);
+        } else if !was_logged_in {
+            self.forget_logins_needed(agent_id, account);
+        }
+    }
+
+    /// The account is logged in again, in whichever thread or in Settings, so none of its
+    /// threads says that it needs a login any more. The message that didn't go for want of it
+    /// stays in the conversation, with its Retry.
+    pub(super) fn forget_logins_needed(&mut self, agent_id: &AgentId, account: Option<AccountId>) {
+        let waiting: Vec<ThreadId> = self
+            .projects
+            .threads()
+            .iter()
+            .filter(|thread| {
+                thread.failure == Some(TurnFailure::LoginNeeded)
+                    && thread.agent_id.as_deref() == Some(&*agent_id.0)
+                    && thread.account == account
+            })
+            .map(|thread| thread.id)
+            .collect();
+        for thread_id in waiting {
+            self.projects.set_thread_failure(thread_id, None);
         }
     }
 
@@ -96,12 +125,7 @@ impl Server {
             else {
                 return;
             };
-            server.accounts.update(&agent_id, |accounts| {
-                accounts.set_logged_in(account, logged_in)
-            });
-            if !logged_in {
-                server.synced_login_refused(&agent_id, account);
-            }
+            server.record_login(&agent_id, account, logged_in);
             let connections: Vec<agentz_protocol::ConnectionId> = server
                 .login_sessions
                 .iter_mut()

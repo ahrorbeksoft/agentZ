@@ -1,8 +1,9 @@
 //! The cards that are their own yes (`Tier::Card`, `design/agent-control-everything` topics
-//! 2, 3 and 5): signing an account in here, signing in to an MCP server, and pairing a
-//! device. The card stays up while the user does its step; a failed step keeps it with Try
-//! again, and the agent hears only success or a no (Not Now, Deny, Cancel), which refuses
-//! the same ask until the user's next message, as a Confirm's no does.
+//! 2, 3 and 5): signing an account in here and pairing a device. Signing in to an MCP server
+//! asks on that sign-in's own card (`mcp_cards.rs`). The card stays up while the user does its
+//! step; a failed step keeps it with Try again, and the agent hears only success or a no (Not
+//! Now, Deny, Cancel), which refuses the same ask until the user's next message, as a
+//! Confirm's no does.
 //!
 //! A login card's Sign In opens a login session the card owns (no client does, so it
 //! outlives the app that clicked), which every app shows as the Login round's card by
@@ -16,6 +17,7 @@ use agentz_protocol::network::{NetworkRequest, NetworkResponse};
 use agentz_protocol::setup::{SettingsPlace, settings_place};
 use agentz_protocol::thread::{ConnectionStatus, SetupKind};
 use agentz_protocol::{ConnectionId, Request, Response};
+use futures::channel::oneshot;
 use projects::ThreadId;
 use serde_json::{Map, Value, json};
 
@@ -26,17 +28,8 @@ use crate::server::tools::invalid;
 
 mod paste_back;
 
-/// What the MCP sign-in needs from `design/mcp-auth`'s flow, the same one as Settings'
-/// Authenticate. That round's server side isn't in this build yet: until it lands, the tool
-/// says so before raising a card, and a card's Sign In fails the same way.
-fn start_mcp_sign_in(_server: &mut Server, name: &str) -> Result<(), String> {
-    Err(format!(
-        "Signing in to {name} needs agentZ's MCP sign-in, which this build doesn't have yet."
-    ))
-}
-
-/// Whether this build can sign in to MCP servers ([`start_mcp_sign_in`]).
-const MCP_SIGN_IN_AVAILABLE: bool = false;
+/// Asks on the MCP sign-ins' own card (`mcp_cards.rs`).
+pub(in crate::server) const MCP_SIGN_IN_TOOL: &str = "agentz_mcp_server_sign_in";
 
 impl Server {
     /// Raises the card of a `Tier::Card` tool for `thread_id`, its call waiting on it as a
@@ -55,10 +48,7 @@ impl Server {
                 Ok(None) => return Some(Ok(json!({"loggedIn": true}))),
                 Err(failure) => return Some(Err(failure)),
             },
-            "agentz_mcp_server_sign_in" => match self.mcp_sign_in_prompt(arguments) {
-                Ok(prompt) => prompt,
-                Err(failure) => return Some(Err(failure)),
-            },
+            MCP_SIGN_IN_TOOL => return self.raise_mcp_sign_in(thread_id, arguments, waiting),
             "agentz_device_pair" => match self.pairing_prompt(arguments) {
                 Ok(prompt) => prompt,
                 Err(failure) => return Some(Err(failure)),
@@ -115,9 +105,65 @@ impl Server {
         }))
     }
 
-    /// "linear needs you to sign in", for a remote server of this machine's.
-    fn mcp_sign_in_prompt(&self, arguments: &Map<String, Value>) -> Result<SetupPrompt, Failure> {
+    /// Asks the user to sign in to a remote server of this machine's, its call waiting on the
+    /// thread's sign-in card (`mcp_cards.rs`); a server signed in already answers at once.
+    fn raise_mcp_sign_in(
+        &mut self,
+        thread_id: ThreadId,
+        arguments: &Map<String, Value>,
+        waiting: (ClientId, u64),
+    ) -> Option<Result<Value, Failure>> {
         let name = arg::text(arguments, "name");
+        if let Err(failure) = self.check_mcp_sign_in(&name, arguments) {
+            return Some(Err(failure));
+        }
+        if let Err(failure) = self.check_not_refused(thread_id, MCP_SIGN_IN_TOOL, &name) {
+            return Some(Err(failure));
+        }
+        if self.waits_for_mcp_sign_in(thread_id, &name) {
+            // The ask is up already.
+            return Some(Ok(json!({
+                "status": "waiting_for_user",
+                "threadId": thread_id.0,
+                "server": name,
+            })));
+        }
+        // The call's own id in the thread isn't known here, so its card goes at the end of
+        // the conversation, where the call is.
+        let (client, call) = waiting;
+        let tool_call_id = format!("sign-in-{client}-{call}");
+        let (reply, answered) = oneshot::channel();
+        if let Err(error) = self.wait_for_mcp_sign_in(thread_id, tool_call_id, name.clone(), reply)
+        {
+            return Some(Err(failure("orchestration_error", format!("{error:#}"))));
+        }
+        self.spawn_then(answered, move |server, answered| {
+            let is_signed_in = answered
+                .as_ref()
+                .is_ok_and(|answer| answer["signedIn"] == json!(true));
+            // Its caller is gone (the user stopped the turn): that nobody signed in is no
+            // reason to start another.
+            if !is_signed_in && !server.clients.contains_key(&client) {
+                return;
+            }
+            let result = answered.map_err(|_| {
+                failure(
+                    "orchestration_error",
+                    format!("The thread ended before {name} was signed in."),
+                )
+            });
+            server.finish_setup(
+                thread_id,
+                Some(waiting),
+                format!("{name} needs you to sign in"),
+                result,
+            );
+        });
+        None
+    }
+
+    /// Whether `name` is a server the user can sign in to here.
+    fn check_mcp_sign_in(&self, name: &str, arguments: &Map<String, Value>) -> Result<(), Failure> {
         if arguments.get("scope").and_then(Value::as_str) == Some("shared") {
             return Err(invalid(
                 "Shared's MCP servers sign in on each machine; name this machine's.",
@@ -126,33 +172,20 @@ impl Server {
         let Some(server) = self.mcp_servers.iter().find(|server| server.name == name) else {
             return Err(invalid(format!("There's no MCP server {name}.")));
         };
-        let agentz_protocol::mcp_servers::McpTransport::Remote { url, .. } = &server.transport
-        else {
+        if !matches!(
+            server.transport,
+            agentz_protocol::mcp_servers::McpTransport::Remote { .. }
+        ) {
             return Err(invalid(format!(
                 "{name} isn't a remote server; only those sign in in a browser."
             )));
-        };
-        if !MCP_SIGN_IN_AVAILABLE {
-            return Err(failure(
-                "not_available",
-                format!(
-                    "Signing in to {name} needs agentZ's MCP sign-in, which this build doesn't \
-                     have yet."
-                ),
-            ));
         }
-        Ok(SetupPrompt {
-            tool: "agentz_mcp_server_sign_in",
-            title: format!("{name} needs you to sign in"),
-            kind: SetupKind::McpSignIn {
-                server: name.clone(),
-                url: url.clone(),
-                started: false,
-                error: None,
-            },
-            target: format!("agentz_mcp_server_sign_in:{name}"),
-            machine: self.machine.hostname.clone(),
-        })
+        if !crate::mcp_auth::can_sign_in(server) {
+            return Err(invalid(format!(
+                "{name} has an Authorization header of its own, so it takes no sign-in."
+            )));
+        }
+        Ok(())
     }
 
     /// "Pair a device with proton?": refused at once while nothing listens, since a code
@@ -191,21 +224,6 @@ pub(in crate::server) fn answer_interactive(
         SetupKind::Login {
             agent_id, account, ..
         } => open_card_login(server, key, agent_id, account),
-        SetupKind::McpSignIn { server: name, .. } => {
-            let error = start_mcp_sign_in(server, &name).err();
-            set_card_kind(server, key, |kind| {
-                if let SetupKind::McpSignIn {
-                    started,
-                    error: shown,
-                    ..
-                } = kind
-                {
-                    *started = error.is_none();
-                    *shown = error.clone();
-                }
-            });
-            Ok(Response::Ok)
-        }
         SetupKind::Pairing { browsers, .. } => start_pairing(server, key, browsers),
         SetupKind::Confirm { .. } => anyhow::bail!("that answer doesn't fit this card"),
     }
@@ -467,7 +485,6 @@ fn succeed(
 fn card_place(kind: &SetupKind) -> Option<SettingsPlace> {
     match kind {
         SetupKind::Login { agent_id, .. } => Some(SettingsPlace::Agent(agent_id.clone())),
-        SetupKind::McpSignIn { .. } => settings_place("agentz_mcp_server_sign_in", &Map::new()),
         SetupKind::Pairing { .. } => settings_place("agentz_device_pair", &Map::new()),
         SetupKind::Confirm { .. } => None,
     }

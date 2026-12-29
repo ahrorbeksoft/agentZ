@@ -19,11 +19,11 @@ use super::account_sync;
 use super::agent_panel::{AccountRename, AccountState};
 use super::rows::{ContentRow, render_loading_row, render_section_title, render_status_row};
 use super::{
-    ACCOUNT_SPACING, LINE_AVATAR_SIZE, SECTION_SPACING, SettingsPage, SettingsPageEvent,
-    USAGE_COLUMN_GAP, USAGE_COLUMN_WIDTH,
+    ACCOUNT_COLUMN_WIDTH, ACCOUNT_SPACING, LINE_AVATAR_SIZE, SECTION_SPACING, SettingsPage,
+    SettingsPageEvent, USAGE_COLUMN_GAP, USAGE_COLUMN_MIN_WIDTH, USAGE_COLUMN_WIDTH,
 };
 use crate::confirm_dialog::ConfirmRequest;
-use crate::controls::status_dot;
+use crate::controls::{error_line, status_dot};
 use crate::status_marks::render_failed_icon;
 use crate::usage_limits::render_limit_cell;
 
@@ -155,12 +155,12 @@ impl SettingsPage {
             .child(render_section_title("Accounts"))
             .child(div().debug_selector(|| "account-add".into()).child(add))
             .into_any_element();
-        let error = panel.account_error.clone().map(|error| {
-            Label::new(error)
-                .size(LabelSize::Small)
-                .color(Color::Error)
-                .into_any_element()
-        });
+        // A dialog over the page says it itself.
+        let error = panel
+            .account_error
+            .clone()
+            .filter(|_| panel.dialog.is_none())
+            .map(|error| error_line(error).into_any_element());
         let line_count = lines.len();
         std::iter::once(ContentRow::section(header))
             .chain(
@@ -217,18 +217,14 @@ impl SettingsPage {
             }
         }
         let column = |child: Option<AnyElement>| {
-            div()
-                .w(USAGE_COLUMN_WIDTH)
-                .flex_none()
-                .min_w_0()
-                .children(child)
+            usage_cells(USAGE_COLUMN_WIDTH, USAGE_COLUMN_MIN_WIDTH).children(child)
         };
         let head = h_flex()
             .px_4()
             .py_2()
             .gap(USAGE_COLUMN_GAP)
             .child(
-                div().flex_1().min_w_0().child(
+                account_column(div()).child(
                     Label::new("Account")
                         .size(LabelSize::XSmall)
                         .color(Color::Muted),
@@ -283,7 +279,11 @@ impl SettingsPage {
             // One note across the cells, since its usage isn't read.
             let paused_cells = is_paused.then(|| {
                 let cells = columns.len().max(1) as f32;
-                render_paused_cells(USAGE_COLUMN_WIDTH * cells + USAGE_COLUMN_GAP * (cells - 1.))
+                let gaps = USAGE_COLUMN_GAP * (cells - 1.);
+                render_paused_cells(
+                    USAGE_COLUMN_WIDTH * cells + gaps,
+                    USAGE_COLUMN_MIN_WIDTH * cells + gaps,
+                )
             });
             let line_selector = format!("account-line-{selector}");
             let line = h_flex()
@@ -295,9 +295,7 @@ impl SettingsPage {
                 .cursor_pointer()
                 .hover(|line| line.bg(colors.element_hover))
                 .child(
-                    h_flex()
-                        .flex_1()
-                        .min_w_0()
+                    account_column(h_flex())
                         .gap_3()
                         .when(is_paused, |name| name.opacity(PAUSED_OPACITY))
                         .child(render_entry_avatar(&entry, LINE_AVATAR_SIZE, cx))
@@ -593,6 +591,20 @@ pub(crate) fn logged_in_title(
         Some(subject) => format!("Logged in with {subject}").into(),
         None => "Logged in".into(),
     }
+}
+
+/// The accounts table's first column, in its head and its lines alike.
+fn account_column(cell: Div) -> Div {
+    cell.flex_grow(1.)
+        .flex_shrink(1.)
+        .flex_basis(ACCOUNT_COLUMN_WIDTH)
+        .min_w_0()
+}
+
+/// A window's cell in the accounts table, or one across several. In a narrow window it gives
+/// way before the account's name does.
+pub(super) fn usage_cells(width: Pixels, min_width: Pixels) -> Div {
+    div().w(width).min_w(min_width).flex_shrink(100.)
 }
 
 /// The rest of what the agent said about the account: how it's logged in (when the title
