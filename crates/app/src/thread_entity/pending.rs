@@ -13,15 +13,17 @@
 //! connection dropped before the answer goes once. Its delivery shows only where it's needed
 //! (the user's word of December 16, 2026): "Sending…" once a second has passed without the
 //! server's answer, "Not read yet" while the server holds it but the agent hasn't taken it in,
-//! and "Not sent · Retry" when it didn't get through.
+//! and "Not sent · Retry" when it didn't get through. Until the server has it, it's kept on
+//! this device (`unsent.rs`).
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use agentz_protocol::thread::{Entry, QueuedMessage};
 use agentz_protocol::{ConnectionId, PromptPart, Request, Response};
 use gpui::{Context, Task};
 
 use super::AgentThread;
+use super::unsent::UnsentMessage;
 
 /// How long a message goes without the server's answer before it says "Sending…".
 pub const SENDING_AFTER: Duration = Duration::from_secs(1);
@@ -48,6 +50,9 @@ pub struct PendingMessage {
     pub text: String,
     /// Sent to the queue rather than the conversation.
     pub queued: bool,
+    pub(super) sent_at: SystemTime,
+    /// Kept from before the thread was opened: the server may have it after all.
+    restored: bool,
     state: PendingState,
     /// A second has passed without the server's answer.
     slow: bool,
@@ -72,6 +77,8 @@ pub(super) struct PendingSteer {
 #[derive(Default)]
 pub(super) struct Local {
     pub(super) messages: Vec<PendingMessage>,
+    /// Those of them kept on this device, as last written.
+    pub(super) saved_unsent: Vec<UnsentMessage>,
     pub(super) steers: Vec<PendingSteer>,
     /// The entries the server sent: those after them are this app's messages.
     pub(super) server_entries: usize,
@@ -82,6 +89,39 @@ pub(super) struct Local {
 }
 
 impl PendingMessage {
+    /// One kept from before the thread was opened.
+    pub(super) fn restored(message: UnsentMessage) -> Self {
+        let UnsentMessage {
+            id,
+            prompt,
+            text,
+            queued,
+            sent_at,
+        } = message;
+        Self {
+            id,
+            prompt,
+            text,
+            queued,
+            sent_at,
+            restored: true,
+            state: PendingState::Failed,
+            slow: false,
+            _request: Task::ready(()),
+        }
+    }
+
+    /// To keep on this device while the server doesn't have it.
+    pub(super) fn unsent(&self) -> Option<UnsentMessage> {
+        (self.state != PendingState::Delivered).then(|| UnsentMessage {
+            id: self.id,
+            prompt: self.prompt.clone(),
+            text: self.text.clone(),
+            queued: self.queued,
+            sent_at: self.sent_at,
+        })
+    }
+
     /// Its delivery, as the message shows it.
     pub fn delivery(&self) -> Option<Delivery> {
         match self.state {
@@ -124,10 +164,13 @@ impl AgentThread {
             prompt,
             text,
             queued,
+            sent_at: crate::clock::now(),
+            restored: false,
             state: PendingState::Sending,
             slow: false,
             _request: Task::ready(()),
         });
+        self.save_unsent(cx);
         let index = self.local.messages.len() - 1;
         self.request_pending(index, cx);
         self.place_local();
@@ -431,7 +474,8 @@ impl AgentThread {
     }
 
     /// Drops the messages the thread shows now, and marks as not sent those the server took
-    /// but lost (its agent stopped before taking it in).
+    /// but lost (its agent stopped before taking it in). One whose answer never came, which the
+    /// server holds after all, waits to be read rather than to be sent again.
     fn drop_landed(&mut self) {
         let state = &self.view.state;
         // Until the thread's window is in, what it shows isn't the server's yet.
@@ -457,22 +501,30 @@ impl AgentThread {
                 .iter()
                 .any(|mark| mark.id == id && mark.entry.is_none())
         };
-        let mut lost = Vec::new();
-        self.local.messages.retain(|message| {
+        let mut settled = Vec::new();
+        let mut messages = std::mem::take(&mut self.local.messages);
+        messages.retain(|message| {
             if !live {
                 return true;
             }
-            if shown(message.id) {
+            if shown(message.id) || (message.restored && self.shows_since(message)) {
                 return false;
             }
-            if message.state == PendingState::Delivered && !held(message.id) {
-                lost.push(message.id);
+            match (message.state, held(message.id)) {
+                (PendingState::Delivered, false) => {
+                    settled.push((message.id, PendingState::Failed));
+                }
+                (PendingState::Failed, true) => {
+                    settled.push((message.id, PendingState::Delivered));
+                }
+                _ => {}
             }
             true
         });
-        for id in lost {
+        self.local.messages = messages;
+        for (id, state) in settled {
             if let Some(message) = self.pending_mut(id) {
-                message.state = PendingState::Failed;
+                message.state = state;
             }
         }
     }
@@ -481,6 +533,7 @@ impl AgentThread {
     pub(super) fn settle_local(&mut self, cx: &mut Context<Self>) {
         self.strip_local();
         self.place_local();
+        self.save_unsent(cx);
         cx.notify();
     }
 

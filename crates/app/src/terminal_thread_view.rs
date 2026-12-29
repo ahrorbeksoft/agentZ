@@ -163,10 +163,15 @@ impl TerminalThreadView {
         self.changes_asked_for = Some(completed_at);
         let request = load_change_stat(client, self.thread_id);
         self._changes_load = cx.spawn(async move |this, cx| {
-            let Some(changes) = request.await else {
-                return;
-            };
+            let changes = request.await;
             this.update(cx, |this, cx| {
+                let Some(changes) = changes else {
+                    // Lost with the connection, they're asked for again once it's back.
+                    if this.client.read(cx).connection().is_none() {
+                        this.changes_asked_for = None;
+                    }
+                    return;
+                };
                 let store = this.client.read(cx).projects().clone();
                 store.update(cx, |store, _| store.keep_changes(this.thread_id, changes));
                 if this.changes != changes {

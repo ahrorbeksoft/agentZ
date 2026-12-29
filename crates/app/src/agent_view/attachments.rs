@@ -44,6 +44,15 @@ pub(super) fn image_format(path: &Path) -> Option<gpui::ImageFormat> {
     })
 }
 
+fn ensure_fits(size: u64) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        size <= MAX_ATTACHMENT_SIZE as u64,
+        "it's larger than {} MB",
+        MAX_ATTACHMENT_SIZE >> 20
+    );
+    Ok(())
+}
+
 impl AgentView {
     /// Zed's paste: images become Image chips and copied files mentions, unless pasted as
     /// plain text.
@@ -243,6 +252,12 @@ impl AgentView {
         if let Some(format) = image_format(&path)
             && self.thread.read(cx).supports_images()
         {
+            let is_too_large =
+                std::fs::metadata(&path).is_ok_and(|file| file.len() > MAX_ATTACHMENT_SIZE as u64);
+            if is_too_large {
+                self.image_too_large(cx);
+                return;
+            }
             match std::fs::read(&path) {
                 Ok(bytes) => self.insert_image(format, bytes, cx),
                 Err(error) => {
@@ -318,10 +333,7 @@ impl AgentView {
             return;
         }
         if bytes.len() > MAX_ATTACHMENT_SIZE {
-            self.attachment_failed(
-                format!("The image is larger than {} MB.", MAX_ATTACHMENT_SIZE >> 20),
-                cx,
-            );
+            self.image_too_large(cx);
             return;
         }
         let image = Arc::new(gpui::Image::from_bytes(format, bytes));
@@ -358,6 +370,13 @@ impl AgentView {
         self.uploads.insert(chip, upload);
     }
 
+    fn image_too_large(&mut self, cx: &mut Context<Self>) {
+        self.attachment_failed(
+            format!("The image is larger than {} MB.", MAX_ATTACHMENT_SIZE >> 20),
+            cx,
+        );
+    }
+
     /// Sends a file of this Mac to the thread's machine, and mentions where it's kept there.
     fn upload_file(&mut self, path: PathBuf, label: String, cx: &mut Context<Self>) {
         let preview = ChipPreview::Text(compact_path(&path).into());
@@ -366,7 +385,11 @@ impl AgentView {
             label,
             preview,
             failure,
-            move || Ok(std::fs::read(&path)?),
+            move || {
+                // Before it's all read.
+                ensure_fits(std::fs::metadata(&path)?.len())?;
+                Ok(std::fs::read(&path)?)
+            },
             cx,
         );
     }
@@ -389,12 +412,8 @@ impl AgentView {
                 let data = cx
                     .background_spawn(async move {
                         let bytes = read()?;
-                        anyhow::ensure!(
-                            bytes.len() <= MAX_ATTACHMENT_SIZE,
-                            "it's larger than {} MB",
-                            MAX_ATTACHMENT_SIZE >> 20
-                        );
-                        Ok(encode_base64(&bytes))
+                        ensure_fits(bytes.len() as u64)?;
+                        anyhow::Ok(encode_base64(&bytes))
                     })
                     .await?;
                 let response = client
@@ -469,9 +488,20 @@ impl AgentView {
         cx.notify();
     }
 
+    /// Why files the user gave were left out.
+    #[cfg(target_family = "wasm")]
+    pub(crate) fn attachments_refused(&mut self, reasons: &[String], cx: &mut Context<Self>) {
+        if !reasons.is_empty() {
+            self.attachment_failed(reasons.join(" "), cx);
+        }
+    }
+
     pub(crate) fn attachment_failed(&mut self, error: String, cx: &mut Context<Self>) {
         log::error!("{error}");
-        self.attachment_error = Some(error.into());
+        let error = SharedString::from(error);
+        // Dismissed before, it's news again: the user tried again.
+        self.dismissed_errors.remove(&error);
+        self.attachment_error = Some(error);
         cx.notify();
     }
 }

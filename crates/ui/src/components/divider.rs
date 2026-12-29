@@ -17,9 +17,11 @@ enum DividerDirection {
 /// The color of a [`Divider`].
 #[derive(Default)]
 pub enum DividerColor {
+    /// The default, where Zed's is `BorderVariant`: some themes have that darker than the
+    /// panel, and a divider in it reads as a groove among the other lines.
+    #[default]
     Border,
     BorderFaded,
-    #[default]
     BorderVariant,
 }
 

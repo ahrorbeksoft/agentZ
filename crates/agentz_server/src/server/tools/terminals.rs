@@ -216,6 +216,8 @@ impl Server {
         let source = source(arguments)?;
         let text = self.terminal_text(&key, &source);
         let mut result = self.terminal_summary(&key);
+        // For the call's row, which is given the text cut short.
+        result["lines"] = json!(text.trim_end().lines().count());
         result["text"] = json!(text);
         Ok(Step::Done(result))
     }
@@ -244,13 +246,18 @@ impl Server {
             .number("timeoutMs")?
             .map_or(DEFAULT_TERMINAL_WAIT, Duration::from_millis)
             .min(MAX_WAIT);
-        let text = self.terminal_text(&key, &source);
-        let matched = pattern.is_some_and(|pattern| text.contains(pattern));
         let exited = self
             .terminals
             .running
             .get(&key)
             .is_none_or(|running| running.terminal.exit().is_some());
+        // Tried again after everything the server takes in, from any thread, so the text is
+        // read only for something.
+        if pattern.is_none() && !exited && !timed_out {
+            return Ok(Step::Wait(timeout));
+        }
+        let text = self.terminal_text(&key, &source);
+        let matched = pattern.is_some_and(|pattern| text.contains(pattern));
         if !matched && !exited && !timed_out {
             return Ok(Step::Wait(timeout));
         }
@@ -462,7 +469,7 @@ pub(super) fn definitions() -> Vec<Value> {
         json!({
             "name": "agentz_terminal_read",
             "title": "Read an agentZ terminal",
-            "description": "Read a terminal's text, with its status, command and folder. Starts a drawer or terminal thread that isn't running yet.",
+            "description": "Read a terminal's text and how many lines it has, with its status, command and folder. Starts a drawer or terminal thread that isn't running yet.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

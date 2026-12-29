@@ -4171,12 +4171,10 @@ impl TableState {
         self.col_index += 1;
     }
 
+    /// A head is aligned as its column, where Zed centers it over cells that start at the left.
     fn current_cell_alignment(&self) -> Option<Alignment> {
         if self.alignments.is_empty() {
             return None;
-        }
-        if self.in_head {
-            return Some(Alignment::Center);
         }
         self.alignments.get(self.col_index).copied()
     }

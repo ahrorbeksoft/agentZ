@@ -9,12 +9,14 @@ use agentz_protocol::agents::AgentId;
 use agentz_protocol::models::ModelPreferences;
 use agentz_protocol::network::RelayLinkGrant;
 use gpui::{Entity, TestAppContext};
+use serde_json::Value;
 
 use crate::app_settings::{AppSettings, AppSettingsStore, MachineProfile, ThemeMode};
 use crate::machines::MachineId;
 use crate::server_client::ServerClient;
 use crate::user_account::fake::FakeAccount;
-use crate::user_account::{FirstSyncChoice, SyncStatus, UserAccountStore};
+use crate::user_account::{FirstSyncChoice, SyncStatus, UserAccountStore, WrongPassword};
+use crate::user_account_modal::{UserAccountModal, UserAccountModalMode};
 
 const PASSWORD: &str = "supersecret123";
 
@@ -81,12 +83,28 @@ fn restart(
     store: Entity<UserAccountStore>,
     cx: &mut TestAppContext,
 ) -> Entity<UserAccountStore> {
+    let saved = settings_file(cx).to_string();
+    restart_with(account, store, &saved, cx)
+}
+
+/// What the settings' file holds.
+fn settings_file(cx: &mut TestAppContext) -> Value {
+    serde_json::to_value(settings(cx)).expect("the settings' file")
+}
+
+/// As [`restart`], the settings' file having become `saved`.
+fn restart_with(
+    account: &FakeAccount,
+    store: Entity<UserAccountStore>,
+    saved: &str,
+    cx: &mut TestAppContext,
+) -> Entity<UserAccountStore> {
     let session = store.read_with(cx, |store, _| store.kept_session_for_test());
-    let saved = serde_json::to_string(&settings(cx)).expect("the settings' file");
-    let read: AppSettings = serde_json::from_str(&saved).expect("read again");
     drop(store);
     let store = account.connect(cx);
-    change(cx, |settings| *settings = read);
+    cx.update(|cx| {
+        AppSettingsStore::global(cx).update(cx, |store, cx| store.read_for_test(saved, cx))
+    });
     store.update(cx, |store, cx| store.start_with_for_test(session, cx));
     store
 }
@@ -140,6 +158,68 @@ async fn a_change_reaches_the_other_device_and_then_both_rest(
     assert_eq!(account.vault_downloads, downloads);
     assert!(account.vault_reads > downloads, "it did ask");
     assert_eq!(drawn.get(), 0, "nothing is drawn again for it");
+}
+
+/// Put off, the question of how to combine two setups stays, and the dialog asks it again;
+/// nothing goes up until it's answered.
+#[gpui::test]
+async fn the_dialog_asks_how_to_combine_until_its_answered(
+    mac: &mut TestAppContext,
+    laptop: &mut TestAppContext,
+) {
+    fn open(cx: &mut TestAppContext) -> &mut gpui::VisualTestContext {
+        use gpui::AppContext as _;
+
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let modal =
+                cx.new(|cx| UserAccountModal::new(UserAccountModalMode::SignIn, window, cx));
+            crate::form_fields::ScopeForTest(modal.into())
+        });
+        cx.run_until_parked();
+        cx
+    }
+
+    fn press(selector: &'static str, cx: &mut TestAppContext) {
+        let cx = open(cx);
+        let choice = cx.debug_bounds(selector).expect("the choice is shown");
+        cx.simulate_click(choice.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+    }
+
+    let account = FakeAccount::default();
+    let mac_store = account.device(mac);
+    change(mac, |settings| {
+        settings.machines = vec![machine(1, "devbox")]
+    });
+    sign_up(&mac_store, mac).await;
+    let laptop_store = account.device(laptop);
+    change(laptop, |settings| {
+        settings.machines = vec![machine(1, "nas")]
+    });
+    assert!(sign_in(&laptop_store, laptop).await);
+    let writes = account.lock().vault_writes;
+
+    press("first-sync-later", laptop);
+    laptop_store.read_with(laptop, |store, _| assert!(store.has_pending_first_sync()));
+    assert_eq!(account.lock().vault_writes, writes);
+
+    // The keyboard goes from the first choice to the last.
+    let dialog = open(laptop);
+    dialog.simulate_keystrokes("tab tab tab");
+    crate::form_fields::press_focused(dialog);
+    laptop_store.read_with(laptop, |store, _| assert!(!store.has_pending_first_sync()));
+    a_minute_later(laptop);
+    a_minute_later(mac);
+    let names: Vec<String> = mac.read(|cx| {
+        AppSettingsStore::global(cx)
+            .read(cx)
+            .settings()
+            .machines
+            .iter()
+            .map(|machine| machine.label.clone())
+            .collect()
+    });
+    assert_eq!(names, ["nas"], "the account is a copy of the laptop");
 }
 
 /// A machine removed, renamed or switched off on one device is on the other too, and stays
@@ -216,9 +296,7 @@ async fn a_change_that_never_went_up_survives_a_restart(
     mac_store.read_with(mac, |store, _| {
         assert_eq!(
             store.status(),
-            &SyncStatus::Error(
-                "Couldn't reach agentZ's servers. Check your connection and try again.".into()
-            )
+            &SyncStatus::Error("Can't reach agent.1lc.uz. Check your connection.".into())
         );
     });
     account.lock().unreachable = false;
@@ -244,6 +322,68 @@ async fn a_change_that_never_went_up_survives_a_restart(
     a_minute_later(mac);
     assert!(labels(mac).is_empty());
     assert!(labels(laptop).is_empty());
+}
+
+/// Settings that couldn't be read whole, as after going back a release, start with defaults and
+/// a machine missing: none of it goes up as changed or removed here, not even by an app that's
+/// started again before it could sync, and the account's come back.
+#[gpui::test]
+async fn settings_that_couldnt_be_read_come_back_from_the_account(
+    mac: &mut TestAppContext,
+    laptop: &mut TestAppContext,
+) {
+    let account = FakeAccount::default();
+    let mut mac_store = account.device(mac);
+    change(mac, |settings| {
+        settings.theme_mode = ThemeMode::Light;
+        settings.machines = vec![machine(1, "devbox"), machine(2, "proton")];
+    });
+    sign_up(&mac_store, mac).await;
+    let laptop_store = account.device(laptop);
+    sign_in(&laptop_store, laptop).await;
+
+    let mut expected = vec!["devbox".to_string(), "proton".into()];
+    for (added, text_size, starts_again) in [("nas", 18., false), ("pi", 20., true)] {
+        mac_store.update(mac, |store, cx| store.close_for_test(cx));
+        // Another device goes on meanwhile, and this one's file has a machine that's only here.
+        change(laptop, |settings| settings.text_size = text_size);
+        a_minute_later(laptop);
+        change(mac, |settings| settings.machines.push(machine(9, added)));
+        expected.push(added.into());
+        expected.sort();
+        // What it last had from the account, beside them, is as unreadable.
+        let mut saved = settings_file(mac);
+        saved["theme_mode"] = "from-the-future".into();
+        saved["machines"][1] = "a later build's".into();
+        let base = &mut saved["account"]["base"];
+        base["preferences"]["theme_mode"] = "from-the-future".into();
+        base["machines"]["profiles"][1] = "a later build's".into();
+        account.lock().unreachable = starts_again;
+        mac_store = restart_with(&account, mac_store, &saved.to_string(), mac);
+        // Something fills in for what's missing, as a machine's own settings do.
+        change(mac, |settings| {
+            assert_eq!(settings.theme_mode, ThemeMode::default());
+            assert_eq!(settings.machines.len(), expected.len() - 1);
+            settings.theme_mode = ThemeMode::Dark;
+        });
+        a_minute_later(mac);
+        if starts_again {
+            mac_store.update(mac, |store, cx| store.close_for_test(cx));
+            account.lock().unreachable = false;
+            mac_store = restart(&account, mac_store, mac);
+        }
+        for _ in 0..3 {
+            a_minute_later(mac);
+        }
+
+        for device in [&mut *mac, &mut *laptop] {
+            assert_eq!(settings(device).theme_mode, ThemeMode::Light);
+            assert_eq!(settings(device).text_size, text_size);
+            let mut names: Vec<String> = labels(device).into_iter().map(|(_, name)| name).collect();
+            names.sort();
+            assert_eq!(names, expected);
+        }
+    }
 }
 
 /// Putting off how to combine the two setups changes neither, after a restart too, which asks
@@ -475,7 +615,8 @@ async fn a_new_password_takes_along_what_hasnt_gone_up(
             .await
     };
     change(mac, |settings| settings.text_size = 18.);
-    assert!(change_password("wrong", mac).await.is_err());
+    let refused = change_password("wrong", mac).await.expect_err("refused");
+    assert!(refused.is::<WrongPassword>(), "{refused:#}");
     change_password(PASSWORD, mac).await.expect("changed");
 
     let laptop_store = account.device(laptop);
@@ -530,7 +671,7 @@ async fn failures_are_said_plainly(cx: &mut TestAppContext) {
         http_client::StatusCode::OK,
         "<html>Welcome to our Wi-Fi</html>".into(),
     ));
-    let unreachable = "Couldn't reach agentZ's servers. Check your connection and try again.";
+    let unreachable = "Can't reach agent.1lc.uz. Check your connection.";
     assert_eq!(says(PASSWORD).await, unreachable);
     account.lock().unreachable = true;
     assert_eq!(says(PASSWORD).await, unreachable);

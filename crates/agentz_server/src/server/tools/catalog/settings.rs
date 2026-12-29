@@ -17,6 +17,7 @@ use projects::ThreadOrder;
 
 use agentz_protocol::setup::APP_SETTING_KEYS;
 
+use super::super::pages::with_page;
 use super::{
     CatalogAction, Failure, Server, Tool, answered, arg, bare, invalid, request, usage, via_app,
 };
@@ -625,7 +626,9 @@ fn activity_list(
     arguments: &Map<String, Value>,
 ) -> Result<CatalogAction, Failure> {
     let since = arg::opt_int(arguments, "since");
-    let entries = server.activities.since(since);
+    let page = arg::page(arguments);
+    let mut entries = server.activities.since(since);
+    entries.reverse();
     Ok(bare(
         String::new(),
         Vec::new(),
@@ -633,11 +636,8 @@ fn activity_list(
         Box::new(move |server: &mut Server, finish| {
             finish(
                 server,
-                Ok(json!({
-                    "activity": entries
-                        .iter()
-                        .map(|entry| serde_json::to_value(entry).unwrap_or_default())
-                        .collect::<Vec<_>>(),
+                Ok(with_page(json!({}), "activity", &entries, page, |entry| {
+                    serde_json::to_value(entry).unwrap_or_default()
                 })),
             );
         }),

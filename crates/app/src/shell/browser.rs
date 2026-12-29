@@ -29,6 +29,7 @@ impl Shell {
         };
         view.update(cx, |view, cx| match transfer {
             Transfer::Files(files) => view.attach_browser_files(files, window, cx),
+            Transfer::Refused(reasons) => view.attachments_refused(&reasons, cx),
             Transfer::Folder(name) => view.attachment_failed(
                 format!("{name} is a folder, which a browser can't attach. Drop its files."),
                 cx,
@@ -265,12 +266,12 @@ impl Shell {
 
 impl Shell {
     /// t3code's favicon badge in a browser: the count of threads waiting on the user, on the
-    /// tab's icon, as the dock's badge shows it for the desktop app.
+    /// tab's icon.
     pub(super) fn sync_badge(&self, cx: &gpui::App) {
         thread_local! {
             static SHOWN: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
         }
-        let count = self.waiting_thread_count(cx);
+        let count = self.machines.read(cx).waiting_threads(cx).count();
         if SHOWN.with(|shown| shown.replace(Some(count))) == Some(count) {
             return;
         }

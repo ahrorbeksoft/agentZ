@@ -10,10 +10,16 @@ use super::super::SettingsPage;
 use crate::machines::MachineId;
 use crate::shared_settings::{self, SkillConflictChoice};
 
+/// The names of a machine's own skills that are Shared's too, not answered yet.
+pub(super) struct MachineConflicts {
+    machine: MachineId,
+    label: SharedString,
+    names: Vec<String>,
+}
+
 impl SettingsPage {
-    /// The machines with their lists loaded that have a skill of their own named `name`, not
-    /// answered yet, with their labels.
-    fn skill_conflict_machines(&self, name: &str, cx: &App) -> Vec<(MachineId, SharedString)> {
+    /// The machines with their lists loaded that have skills of their own named as Shared's.
+    pub(super) fn skill_conflicts(&self, cx: &App) -> Vec<MachineConflicts> {
         let shared = self.shared_settings(cx);
         self.machines
             .read(cx)
@@ -21,12 +27,11 @@ impl SettingsPage {
             .iter()
             .map(|client| client.read(cx))
             .filter(|client| client.is_session_loaded())
-            .filter(|client| {
-                shared_settings::skill_conflicts(shared, client.machine(), client.skills())
-                    .iter()
-                    .any(|conflict| conflict == name)
+            .map(|client| MachineConflicts {
+                machine: client.machine(),
+                label: client.label().clone(),
+                names: shared_settings::skill_conflicts(shared, client.machine(), client.skills()),
             })
-            .map(|client| (client.machine(), client.label().clone()))
             .collect()
     }
 
@@ -35,12 +40,15 @@ impl SettingsPage {
         &self,
         index: usize,
         name: &str,
+        conflicts: &[MachineConflicts],
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        self.skill_conflict_machines(name, cx)
-            .into_iter()
+        conflicts
+            .iter()
+            .filter(|conflicts| conflicts.names.iter().any(|conflict| conflict == name))
             .enumerate()
-            .map(|(position, (machine, label))| {
+            .map(|(position, MachineConflicts { machine, label, .. })| {
+                let machine = *machine;
                 let id = format!("{index}-{position}");
                 let keep_name = name.to_string();
                 let use_name = name.to_string();

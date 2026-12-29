@@ -5,11 +5,20 @@
 use agentz_protocol::{Request, Response};
 use gpui::{AnyElement, Context};
 use ui::{Switch, prelude::*};
+use util::ResultExt as _;
 
-use super::SettingsPage;
+use super::restart_updates::restart_stops_message;
 use super::rows::render_row_with_status;
+use super::{SettingsPage, SettingsPageEvent};
 use crate::boot_service::{self, ServiceHost};
+use crate::confirm_dialog::ConfirmRequest;
 use crate::machines::MachineId;
+
+/// What turning the service off asks while something runs, on this computer and in a machine's
+/// dialog alike.
+pub(crate) const TURN_OFF_TITLE: &str = "Turn off Keep running?";
+pub(crate) const TURN_OFF_MESSAGE: &str = "Removing the service restarts the server.";
+pub(crate) const TURN_OFF_LABEL: &str = "Turn Off";
 
 impl SettingsPage {
     /// Reads the service's state, and since when this Mac's server runs.
@@ -93,6 +102,31 @@ impl SettingsPage {
         cx.notify();
     }
 
+    /// The switch. Removing the service stops the server with everything in it, which asks
+    /// first; with nothing running it goes at once.
+    fn choose_keep_running(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        let stops = (!enabled)
+            .then(|| {
+                let client = self.machines.read(cx).client(MachineId::Local, cx)?;
+                restart_stops_message(client.read(cx), cx)
+            })
+            .flatten();
+        let Some(stops) = stops else {
+            self.set_keep_running(enabled, cx);
+            return;
+        };
+        let page = cx.weak_entity();
+        cx.emit(SettingsPageEvent::Confirm(ConfirmRequest::restart_server(
+            TURN_OFF_TITLE,
+            format!("{TURN_OFF_MESSAGE} {stops}"),
+            TURN_OFF_LABEL,
+            move |_, cx| {
+                page.update(cx, |page, cx| page.set_keep_running(false, cx))
+                    .log_err();
+            },
+        )));
+    }
+
     pub(super) fn render_keep_running_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let keep_running = &self.keep_running;
         let description = if cfg!(windows) {
@@ -130,7 +164,7 @@ impl SettingsPage {
             Switch::new("keep-running", keep_running.is_on().into())
                 .disabled(keep_running.changing_to.is_some())
                 .on_click(cx.listener(|this, state, _, cx| {
-                    this.set_keep_running(*state == ToggleState::Selected, cx)
+                    this.choose_keep_running(*state == ToggleState::Selected, cx)
                 }))
                 .into_any_element(),
             cx,

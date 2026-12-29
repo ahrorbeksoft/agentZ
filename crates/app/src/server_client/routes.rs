@@ -16,7 +16,7 @@ use gpui::Context;
 use web_time::Instant;
 
 use super::network::{KeptToken, this_mac_name};
-use super::{ServerClient, Transport};
+use super::{Retry, ServerClient, Transport};
 use crate::app_settings::{MachineProfile, SavedRoute};
 
 /// How many of a machine's route changes are kept (topic 10 D).
@@ -66,6 +66,17 @@ pub(super) struct RouteNote {
     pub(super) reason: Option<String>,
     pub(super) needs_pairing: bool,
     pub(super) tried_at: SystemTime,
+}
+
+impl RouteNote {
+    /// Whether both say the same where they're shown: round trips are in whole milliseconds.
+    fn reads_as(&self, other: &Self) -> bool {
+        let shown = |note: &Self| note.round_trip.map(|round_trip| round_trip.as_millis());
+        self.answers == other.answers
+            && self.reason == other.reason
+            && self.needs_pairing == other.needs_pairing
+            && shown(self) == shown(other)
+    }
 }
 
 /// One change of the route a machine is reached over (topic 10 D).
@@ -415,20 +426,28 @@ impl ServerClient {
     }
 
     /// The routes found on the network for the machine. One above the route in use is tried
-    /// at once, so the app moves up by itself (you come home).
+    /// at once, so the app moves up by itself (you come home), and a machine that's away is
+    /// tried again as a way to it shows up (it woke).
     pub(crate) fn set_found_routes(&mut self, found: Vec<FoundRoute>, cx: &mut Context<Self>) {
         if self.transport == Transport::Local || self.routes.found == found {
             return;
         }
-        self.routes.found = found;
-        let in_use = self.routes.in_use.as_ref().map(|route| route.kind);
-        let higher = self
-            .routes
-            .found
-            .iter()
-            .any(|found| in_use.is_none_or(|in_use| found.route.kind < in_use));
-        if higher && let Some(probe_now) = &self.routes.probe_now {
-            probe_now.unbounded_send(false).ok();
+        let before = std::mem::replace(&mut self.routes.found, found);
+        let gained = |route: &Route| !before.iter().any(|known| known.route == *route);
+        if self.is_online() {
+            // In the user's order, not the kinds' own.
+            let in_use = self.routes.in_use.as_ref();
+            let found = &self.routes.found;
+            let higher = self
+                .routes_to_try()
+                .iter()
+                .take_while(|route| Some(*route) != in_use)
+                .any(|route| found.iter().any(|found| found.route == *route));
+            if higher && let Some(probe_now) = &self.routes.probe_now {
+                probe_now.unbounded_send(false).ok();
+            }
+        } else if self.routes.found.iter().any(|found| gained(&found.route)) {
+            self.stop_waiting(Retry::Found);
         }
         cx.notify();
     }
@@ -556,17 +575,23 @@ impl ServerClient {
             Some(failure) if !answers => (Some(failure.reason), failure.needs_pairing),
             _ => (None, false),
         };
-        self.routes.statuses.insert(
-            route.clone(),
-            RouteNote {
-                answers,
-                round_trip,
-                reason,
-                needs_pairing,
-                tried_at: crate::clock::now(),
-            },
-        );
-        cx.notify();
+        let note = RouteNote {
+            answers,
+            round_trip,
+            reason,
+            needs_pairing,
+            tried_at: crate::clock::now(),
+        };
+        // A check every half minute that found what the last one did changes nothing shown, and
+        // everything that watches the machines would be drawn again for it.
+        let is_news = self
+            .routes
+            .statuses
+            .insert(route.clone(), note.clone())
+            .is_none_or(|before| !before.reads_as(&note));
+        if is_news {
+            cx.notify();
+        }
     }
 
     /// What the connection is asked to probe, for tests: `true` for Check Now.
@@ -577,11 +602,9 @@ impl ServerClient {
         requests
     }
 
-    /// Whether the wait before the next attempt is cut short, for tests.
+    /// Whether and why the wait before the next attempt is cut short, for tests.
     #[cfg(test)]
-    pub(crate) fn retry_requests_for_test(
-        &mut self,
-    ) -> futures::channel::oneshot::Receiver<impl std::fmt::Debug + use<>> {
+    pub(crate) fn retry_requests_for_test(&mut self) -> futures::channel::oneshot::Receiver<Retry> {
         let (retry_now, requests) = futures::channel::oneshot::channel();
         self.retry_now = Some(retry_now);
         requests

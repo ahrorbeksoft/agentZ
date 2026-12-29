@@ -5,7 +5,7 @@
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::attachments::AttachmentId;
 use agentz_protocol::thread::{
-    Compaction, ContextUsage, Entry, ImageSize, KeyedPlan, PlanContent, PlanItem, SessionNotice,
+    Compaction, ContextUsage, Entry, ImageSize, KeyedPlan, PlanContent, PlanItem,
 };
 use anyhow::Context as _;
 use base64::Engine as _;
@@ -221,14 +221,7 @@ impl AgentThread {
                 }
             }
             acp::SessionUpdate::Notice(notice) => {
-                let id = self.next_notice_id;
-                self.next_notice_id += 1;
-                self.view.state.notices.push(SessionNotice {
-                    id,
-                    severity: notice.severity,
-                    title: notice.title,
-                    description: notice.description,
-                });
+                self.add_notice(notice.severity, notice.title, notice.description);
             }
             acp::SessionUpdate::CompactionUpdate(update) => self.apply_compaction_update(update),
             acp::SessionUpdate::CompactionSummaryChunk(chunk) => {
@@ -394,6 +387,9 @@ impl AgentThread {
     pub(crate) fn push_entry(&mut self, entry: Entry) {
         self.last_chunk_message_id = None;
         self.entry_changed(self.view.entries.len());
+        if matches!(entry, Entry::UserMessage(_)) {
+            self.user_message_revision = self.conversation_revision;
+        }
         self.view.entries.push(entry);
     }
 
@@ -473,13 +469,26 @@ pub(crate) fn is_conversation_update(update: &acp::SessionUpdate) -> bool {
     )
 }
 
-/// An image's size, read from its header.
+/// An image's size as it shows, read from its header: a photo's EXIF tag can turn it.
 fn image_size(bytes: &[u8]) -> Option<ImageSize> {
-    let (width, height) = image::ImageReader::new(std::io::Cursor::new(bytes))
+    use image::ImageDecoder as _;
+    use image::metadata::Orientation;
+
+    let mut decoder = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .ok()?
-        .into_dimensions()
+        .into_decoder()
         .ok()?;
+    let (mut width, mut height) = decoder.dimensions();
+    if matches!(
+        decoder.orientation(),
+        Ok(Orientation::Rotate90
+            | Orientation::Rotate270
+            | Orientation::Rotate90FlipH
+            | Orientation::Rotate270FlipH)
+    ) {
+        std::mem::swap(&mut width, &mut height);
+    }
     Some(ImageSize {
         width,
         height,

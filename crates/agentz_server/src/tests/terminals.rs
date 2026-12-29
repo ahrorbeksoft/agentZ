@@ -105,6 +105,12 @@ async fn agents_drive_terminals_through_tools() {
             .as_str()
             .is_some_and(|text| text.contains("sum-42"))
     );
+    assert_eq!(
+        read["lines"].as_u64(),
+        read["text"]
+            .as_str()
+            .map(|text| text.trim_end().lines().count() as u64)
+    );
 
     assert_eq!(
         client

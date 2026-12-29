@@ -14,7 +14,7 @@ use agentz_protocol::title_generation::{
 use anyhow::{Context as _, Result, anyhow};
 use serde_json::{Value, json};
 
-use crate::agent_settings::{read_json, write_json};
+use crate::agent_settings::write_json;
 
 /// t3code's timeout for a CLI's text generation.
 const GENERATION_TIMEOUT: Duration = Duration::from_secs(180);
@@ -110,8 +110,8 @@ fn path(data_dir: &Path) -> PathBuf {
     data_dir.join("title-generation.json")
 }
 
-pub(crate) fn load(data_dir: &Path) -> Result<TitleGeneration> {
-    Ok(read_json(&path(data_dir))?.unwrap_or_default())
+pub(crate) fn load(data_dir: &Path) -> TitleGeneration {
+    projects::load_state(&path(data_dir)).state
 }
 
 pub(crate) fn save(data_dir: &Path, settings: &TitleGeneration) -> Result<()> {

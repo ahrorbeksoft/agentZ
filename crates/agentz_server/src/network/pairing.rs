@@ -61,25 +61,10 @@ impl Refusal {
 }
 
 impl Devices {
-    /// None yet, saved in `folder`, for when the file couldn't be read.
-    pub(crate) fn empty(folder: &Path) -> Self {
-        Self {
-            path: folder.join("devices.json"),
-            devices: Vec::new(),
-        }
-    }
-
-    pub(crate) fn load(folder: &Path) -> Result<Self> {
+    pub(crate) fn load(folder: &Path) -> Self {
         let path = folder.join("devices.json");
-        let devices = match std::fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .with_context(|| format!("parsing {}", path.display()))?,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-            Err(error) => {
-                return Err(error).with_context(|| format!("reading {}", path.display()));
-            }
-        };
-        Ok(Self { path, devices })
+        let devices = projects::load_state(&path).state;
+        Self { path, devices }
     }
 
     fn save(&self) -> Result<()> {
@@ -394,7 +379,7 @@ mod tests {
     #[test]
     fn devices_keep_only_token_hashes_and_expire_unused() {
         let folder = tempfile::tempdir().expect("temporary folder");
-        let mut devices = Devices::load(folder.path()).expect("empty");
+        let mut devices = Devices::load(folder.path());
         let (device, token) = devices
             .add("Safari on iPhone", DeviceKind::Browser, NOW)
             .expect("added");
@@ -402,7 +387,7 @@ mod tests {
         assert!(!saved.contains(&token));
         assert!(saved.contains(&token_hash(&token)));
 
-        let mut devices = Devices::load(folder.path()).expect("loaded");
+        let mut devices = Devices::load(folder.path());
         assert_eq!(devices.authenticate(&token, NOW + 1), Ok(device.id.clone()));
         assert_eq!(
             devices.authenticate("another", NOW + 1),
@@ -418,11 +403,6 @@ mod tests {
             Err(Refusal::Unused)
         );
         assert!(!devices.contains(&device.id));
-        assert!(
-            Devices::load(folder.path())
-                .expect("loaded")
-                .list(|_| false)
-                .is_empty()
-        );
+        assert!(Devices::load(folder.path()).list(|_| false).is_empty());
     }
 }

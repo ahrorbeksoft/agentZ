@@ -10,7 +10,7 @@ use web_time::Instant;
 use agentz_client::Connection;
 #[cfg(not(target_family = "wasm"))]
 use agentz_client::ssh::{Ssh, UploadProgress};
-use agentz_protocol::accounts::{AgentAccount, AgentAccounts};
+use agentz_protocol::accounts::AgentAccount;
 use agentz_protocol::agents::{AgentId, AgentSettings};
 use agentz_protocol::artifacts::{
     Artifact, ArtifactRequest, Artifacts, DesignDefaults, DesignSettings, PageTheme,
@@ -75,6 +75,7 @@ pub(crate) use network::{keep_token, this_mac_name};
 pub use routes::{FoundRoute, RouteSource, RouteStatus, route_icon, route_mark};
 #[cfg(not(target_family = "wasm"))]
 pub(crate) use server_binary::{release_server_binary, server_binary};
+pub use session_state::SharedAccounts;
 
 const MIN_RETRY_DELAY: Duration = Duration::from_millis(250);
 const MAX_RETRY_DELAY: Duration = Duration::from_secs(5);
@@ -135,11 +136,14 @@ pub enum MachineStatus {
 
 /// Why the wait before reconnecting was cut short.
 #[derive(Debug, PartialEq)]
-enum Retry {
+pub(crate) enum Retry {
     /// The user fixed what needed attention: the backoff starts over.
     Asked,
     /// The Mac woke: the network may need a moment, and the backoff stays.
     Woke,
+    /// A way to the machine showed up: the backoff starts over, and until it connects it says
+    /// why it's away, as nobody asked.
+    Found,
 }
 
 /// What came of asking a server to update.
@@ -177,11 +181,15 @@ pub enum ServerClientEvent {
         call_id: u64,
         call: agentz_protocol::setup::AppCall,
     },
+    /// The title the user asked for didn't come, and why.
+    TitleFailed(String),
     /// The server's activity log changed ([`Event::ActivityChanged`]).
     ActivityChanged,
     /// Where the machine's server said it listens, to keep as its routes
     /// (`design/connections`, topic 7 D).
     LearnedAddresses(Vec<String>),
+    /// The server's files that couldn't be read whole as it started, to tell the user of.
+    UnreadableFiles(Vec<projects::UnreadableFile>),
 }
 
 pub struct ServerClient {
@@ -206,7 +214,7 @@ pub struct ServerClient {
     agent_settings: BTreeMap<AgentId, AgentSettings>,
     /// Each agent's accounts, for those that have any, with `settings_changes` over the
     /// server's.
-    accounts: BTreeMap<AgentId, AgentAccounts>,
+    accounts: SharedAccounts,
     settings_changes: settings_changes::SettingsChanges,
     /// Raised whenever `agent_settings` or `accounts` change, so views that derive from them
     /// (the model picker) redo their work only then, not on every notification.
@@ -294,6 +302,9 @@ pub struct ServerClient {
     prefetched: first_flight::Prefetched,
     /// The machine's session and threads as last held, drawn at once and resumed from.
     local_copy: local_copy::LocalCopy,
+    /// Where the threads' unsent messages are kept (`thread_entity/unsent.rs`). `None` in a
+    /// test that keeps none.
+    unsent_messages_folder: Option<std::path::PathBuf>,
     /// The ways the machine is reached, and how each did when last tried.
     routes: routes::RouteState,
     #[cfg(test)]
@@ -391,6 +402,7 @@ impl ServerClient {
                 network: Default::default(),
                 prefetched: Default::default(),
                 local_copy: Default::default(),
+                unsent_messages_folder: crate::thread_entity::unsent::folder(),
                 routes: Default::default(),
                 #[cfg(test)]
                 sent_for_test: Default::default(),
@@ -774,8 +786,12 @@ impl ServerClient {
     /// Tries again now instead of waiting out the backoff, as after fixing what needed
     /// attention.
     pub fn retry(&mut self) {
+        self.stop_waiting(Retry::Asked);
+    }
+
+    fn stop_waiting(&mut self, why: Retry) {
         if let Some(retry_now) = self.retry_now.take() {
-            retry_now.send(Retry::Asked).ok();
+            retry_now.send(why).ok();
         }
     }
 
@@ -807,9 +823,7 @@ impl ServerClient {
         if let Some(probe_now) = &self.routes.probe_now {
             probe_now.unbounded_send(false).ok();
         }
-        if let Some(retry_now) = self.retry_now.take() {
-            retry_now.send(Retry::Woke).ok();
-        }
+        self.stop_waiting(Retry::Woke);
     }
 
     /// Whether the connected server has the feature. An older server lacks newer ones.
@@ -961,6 +975,16 @@ impl ServerClient {
         self.restore_local_copy(copy, cx);
     }
 
+    pub(crate) fn unsent_messages_folder(&self) -> Option<&std::path::Path> {
+        self.unsent_messages_folder.as_deref()
+    }
+
+    /// Has the threads' unsent messages kept in `folder`.
+    #[cfg(test)]
+    pub fn keep_unsent_messages_for_test(&mut self, folder: std::path::PathBuf) {
+        self.unsent_messages_folder = Some(folder);
+    }
+
     /// How the machine is reached, for a test that needs it to be over SSH.
     #[cfg(test)]
     pub fn set_transport_for_test(&mut self, transport: Transport) {
@@ -1016,6 +1040,12 @@ impl ServerClient {
         cx.notify();
     }
 
+    #[cfg(test)]
+    pub fn set_current_for_test(&mut self, cx: &mut Context<Self>) {
+        self.is_outdated = false;
+        cx.notify();
+    }
+
     /// Refused by a server of a newer protocol running `version`, as a connection would be.
     #[cfg(test)]
     pub fn set_newer_server_for_test(&mut self, version: &str, cx: &mut Context<Self>) {
@@ -1028,6 +1058,12 @@ impl ServerClient {
     pub fn set_status_for_test(&mut self, status: MachineStatus, cx: &mut Context<Self>) {
         self.status = status;
         cx.notify();
+    }
+
+    /// Takes in what the server would send.
+    #[cfg(test)]
+    pub fn receive_for_test(&mut self, event: Event, cx: &mut Context<Self>) {
+        self.handle_event(event, cx);
     }
 
     /// Reads as connected, though a test client has no connection.

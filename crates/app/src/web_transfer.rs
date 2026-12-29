@@ -7,22 +7,26 @@
 //! already, so only other pasted files are taken here. A browser can't give a folder's files
 //! by a drop, so a dropped folder is refused, as t3code's web app refuses one.
 
-use anyhow::{Context as _, Result, anyhow};
+use agentz_protocol::attachments::MAX_ATTACHMENT_SIZE;
+use anyhow::{Context as _, Result};
 use futures::StreamExt as _;
 use futures::channel::mpsc;
 use gpui::{App, AsyncApp, WeakEntity};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast as _, JsValue};
-use wasm_bindgen_futures::JsFuture;
 
-use crate::browser_files::PickedFile;
+use crate::browser_files::{self, PickedFile};
 use crate::shell::Shell;
+
+use crate::web_storage::js_error;
 
 /// What the page handed over.
 pub enum Transfer {
     Files(Vec<PickedFile>),
     /// A folder was dropped, by its name.
     Folder(String),
+    /// Why files were left out.
+    Refused(Vec<String>),
 }
 
 /// Listens to the page's drops and pastes for as long as it's open, handing the files to the
@@ -187,27 +191,21 @@ fn send_when_read(files: Vec<web_sys::File>, sender: mpsc::UnboundedSender<Trans
     }
     wasm_bindgen_futures::spawn_local(async move {
         let mut read = Vec::new();
+        let mut refused = Vec::new();
         for file in files {
             let path = file_path_for(&file);
-            match JsFuture::from(file.array_buffer()).await {
-                Ok(buffer) => read.push(PickedFile {
-                    path,
-                    bytes: js_sys::Uint8Array::new(&buffer).to_vec(),
-                }),
-                Err(error) => log::error!("couldn't read {}: {:#}", file.name(), js_error(error)),
+            match browser_files::read(&file, Some(MAX_ATTACHMENT_SIZE)).await {
+                Ok(bytes) => read.push(PickedFile { path, bytes }),
+                Err(reason) => refused.push(reason),
             }
+        }
+        if !refused.is_empty() {
+            sender.unbounded_send(Transfer::Refused(refused)).ok();
         }
         if !read.is_empty() {
             sender.unbounded_send(Transfer::Files(read)).ok();
         }
     });
-}
-
-fn js_error(error: JsValue) -> anyhow::Error {
-    anyhow!(
-        "{}",
-        error.as_string().unwrap_or_else(|| format!("{error:?}"))
-    )
 }
 
 /// Hands the transfer to the shell, in its window.

@@ -12,6 +12,7 @@ use markdown::{MarkdownFont, MarkdownStyle};
 use ui::{ScrollAxes, prelude::*};
 
 use crate::animated_height::{Motion, animated_height};
+use crate::privacy;
 use crate::project_store::ThreadStatus;
 use crate::quick_loading::loading_line;
 use crate::status_marks::render_status_icon;
@@ -132,6 +133,16 @@ impl AgentView {
             }
             _ => false,
         };
+        // A command run on another machine says it printed nothing as the agent's own do.
+        let no_output = no_output
+            || says_nothing_back
+                && matches!(
+                    &kind,
+                    ToolCallKind::Own {
+                        tool: tool_calls::OwnTool::CommandRun,
+                        ..
+                    }
+                );
         // A call with nothing to show has no chevron (design/tool-calls-4, topic 7).
         let has_content = shows_sent
             || shows_lines
@@ -571,9 +582,9 @@ impl AgentView {
             }
             None => {
                 let with_header = single_diff_in_row(tool_call, kind).is_none();
-                for (diff_index, diff) in tool_call.diffs.iter().enumerate() {
-                    output.push(self.render_file_diff(
-                        diff,
+                for diff_index in 0..tool_call.diffs.len() {
+                    output.extend(self.render_file_diff(
+                        tool_call,
                         (index, diff_index),
                         with_header,
                         folder.as_deref(),
@@ -708,12 +719,21 @@ impl AgentView {
             .text_size(rems_from_px(12_f32))
             .line_height(rems_from_px(20_f32))
             .text_color(work_row_color(cx))
-            .children(parts.into_iter().map(|part| {
+            .children(parts.into_iter().enumerate().map(|(line, part)| {
                 match part {
                     OwnPart::Line(spans) => h_flex()
                         .min_w_0()
                         .gap_1()
-                        .children(spans.into_iter().map(span))
+                        .children(spans.into_iter().enumerate().map(|(at, words)| {
+                            let text = words.text.clone();
+                            // An account can go by its email.
+                            privacy::blur_if_email(
+                                format!("tool-call-{index}-{line}-{at}"),
+                                &text,
+                                span(words),
+                                cx,
+                            )
+                        }))
                         .into_any_element(),
                     OwnPart::Thread(line) => thread(line).into_any_element(),
                     OwnPart::Printed(text) => div()

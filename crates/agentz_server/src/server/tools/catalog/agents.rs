@@ -11,6 +11,7 @@ use agentz_protocol::agents::{
 };
 use agentz_protocol::{Request, Response};
 
+use super::super::pages::with_page;
 use super::{
     CatalogAction, Failure, Server, Start, Tool, agent, answered, arg, bare, failure, invalid,
     request, shown_args,
@@ -307,28 +308,33 @@ fn agent_sessions_list(
 ) -> Result<CatalogAction, Failure> {
     let agent_id = agent(server, arguments)?;
     let account = arg::account(arguments, "account")?;
+    let page = arg::page(arguments);
+    let title_contains = arg::opt_text(arguments, "titleContains").map(|text| text.to_lowercase());
     Ok(bare(
         String::new(),
         Vec::new(),
         String::new(),
         answered(
             Request::ListAgentSessions { agent_id, account },
-            |_, response| match response {
-                Response::AgentSessions(AgentSessions::Listed(sessions)) => Some(json!({
-                    "sessions": sessions
-                        .iter()
-                        .map(|session| json!({
-                            "sessionId": session.session_id,
-                            "title": session.title,
-                            "cwd": session.cwd,
-                            "updatedAt": session
-                                .updated_at
-                                .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
-                                .map(|age| age.as_secs()),
-                            "projectId": session.project_id.map(|id| id.0),
-                        }))
-                        .collect::<Vec<_>>(),
-                })),
+            move |_, response| match response {
+                Response::AgentSessions(AgentSessions::Listed(mut sessions)) => {
+                    if let Some(text) = &title_contains {
+                        sessions.retain(|session| {
+                            session
+                                .title
+                                .as_ref()
+                                .is_some_and(|title| title.to_lowercase().contains(text))
+                        });
+                    }
+                    sessions.sort_by_key(|session| std::cmp::Reverse(session.updated_at));
+                    Some(with_page(
+                        json!({}),
+                        "sessions",
+                        &sessions,
+                        page,
+                        session_row,
+                    ))
+                }
                 Response::AgentSessions(AgentSessions::Unsupported) => {
                     Some(json!({"unsupported": true}))
                 }
@@ -339,6 +345,19 @@ fn agent_sessions_list(
             },
         ),
     ))
+}
+
+fn session_row(session: &AgentSession) -> Value {
+    json!({
+        "sessionId": session.session_id,
+        "title": session.title,
+        "cwd": session.cwd,
+        "updatedAt": session
+            .updated_at
+            .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|age| age.as_secs()),
+        "projectId": session.project_id.map(|id| id.0),
+    })
 }
 
 fn agent_sessions_import(

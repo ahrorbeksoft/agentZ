@@ -5,12 +5,11 @@
 use agentz_protocol::Response;
 use agentz_protocol::thread::{Entry, without_handoff};
 use agentz_protocol::title_generation::TitleGeneration;
-use anyhow::{Context as _, Result, anyhow};
+use anyhow::{Result, anyhow};
 use projects::ThreadId;
 
 use super::{ClientId, Server, thread_title_from_prompt};
 use crate::title_generation::{self, Speaker};
-use crate::transcripts;
 
 /// How often a thread's title may fail before the CLI isn't asked for it any more: one that's
 /// logged out or uninstalled would otherwise run after every turn.
@@ -54,15 +53,15 @@ impl Server {
     /// Whether the agent's own `title` for the thread should show: not once one was generated.
     /// While one is being written it's kept, for a CLI that fails.
     pub(super) fn takes_agents_title(&mut self, thread_id: ThreadId, title: &str) -> bool {
-        if !self.generated_titles.contains(&thread_id) {
-            return true;
-        }
         if let Some(title_try) = self.title_tries.get_mut(&thread_id)
             && title_try.asking
         {
             title_try.agents_title = Some(title.to_string());
+            return false;
         }
-        false
+        self.projects
+            .thread(thread_id)
+            .is_none_or(|thread| !thread.has_generated_title)
     }
 
     /// Asks the chosen CLI for a title, from the thread's first message, once its first turn
@@ -70,15 +69,13 @@ impl Server {
     pub(super) fn title_after_first_turn(&mut self, thread_id: ThreadId) {
         let settings = self.title_generation.settings.clone();
         if !settings.enabled
-            || self.generated_titles.contains(&thread_id)
-            || self
-                .title_tries
-                .get(&thread_id)
-                .is_some_and(|title_try| title_try.failures >= MAX_TITLE_FAILURES)
+            || self.title_tries.get(&thread_id).is_some_and(|title_try| {
+                title_try.asking || title_try.failures >= MAX_TITLE_FAILURES
+            })
             || self
                 .projects
                 .thread(thread_id)
-                .is_none_or(|thread| thread.has_custom_title)
+                .is_none_or(|thread| thread.has_custom_title || thread.has_generated_title)
         {
             return;
         }
@@ -99,7 +96,6 @@ impl Server {
         else {
             return;
         };
-        self.generated_titles.insert(thread_id);
         self.title_tries.entry(thread_id).or_default().asking = true;
         let search_path = self.title_generation_path.clone();
         self.spawn_then(
@@ -110,7 +106,7 @@ impl Server {
                 Ok(title) => {
                     server.title_tries.remove(&thread_id);
                     // Kept as the automatic title, so it never replaces the user's own.
-                    server.projects.rename_thread(thread_id, title);
+                    server.projects.set_generated_title(thread_id, title);
                     server.name_branch_after_title(thread_id);
                 }
                 Err(error) => {
@@ -133,7 +129,6 @@ impl Server {
     /// The CLI gave no title: the agent's shows, now or when it gives one, and the CLI is asked
     /// again after the next turn unless it failed too often.
     fn title_failed(&mut self, thread_id: ThreadId) {
-        self.generated_titles.remove(&thread_id);
         let title_try = self.title_tries.entry(thread_id).or_default();
         title_try.failures += 1;
         title_try.asking = false;
@@ -160,26 +155,16 @@ impl Server {
             .threads
             .get(&thread_id)
             .map(|thread| title_messages(thread.entries()));
-        let data_dir = self.data_dir.clone();
-        let transcript_saver = self.transcript_saver.handle();
+        let transcript = self.read_transcript(thread_id);
         let search_path = self.title_generation_path.clone();
         self.spawn_then(
             async move {
                 let messages = match loaded {
                     Some(messages) => messages,
-                    None => {
-                        let read = move || {
-                            if let Some(saver) = transcript_saver {
-                                saver.flush_thread(thread_id);
-                            }
-                            transcripts::load(&data_dir, thread_id)
-                        };
-                        tokio::task::spawn_blocking(read)
-                            .await
-                            .context("reading the transcript")??
-                            .map(|transcript| title_messages(&transcript.entries))
-                            .unwrap_or_default()
-                    }
+                    None => transcript
+                        .await?
+                        .map(|transcript| title_messages(&transcript.entries))
+                        .unwrap_or_default(),
                 };
                 let contents = title_generation::thread_context(&messages);
                 if contents.is_empty() {
@@ -190,10 +175,9 @@ impl Server {
             },
             move |server, result| {
                 let result = result.map(|title| {
-                    // It has its title now, whatever came of the one after its first turn.
-                    server.generated_titles.insert(thread_id);
+                    // It has its title now, whatever comes of the one after its first turn.
                     server.title_tries.remove(&thread_id);
-                    server.projects.rename_thread(thread_id, title);
+                    server.projects.set_generated_title(thread_id, title);
                     // Asked for, the new title shows even over a name the user gave.
                     if server
                         .projects

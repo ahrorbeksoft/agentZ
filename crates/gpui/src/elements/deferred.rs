@@ -47,7 +47,10 @@ impl Element for Deferred {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, ()) {
-        let layout_id = self.child.as_mut().unwrap().request_layout(window, cx);
+        // What's drawn over the app, as a menu, answers its own keys.
+        let layout_id = window.with_tab_scope(None, |window| {
+            self.child.as_mut().unwrap().request_layout(window, cx)
+        });
         (layout_id, ())
     }
 

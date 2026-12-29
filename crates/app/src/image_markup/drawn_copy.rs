@@ -6,6 +6,8 @@ use std::io::Cursor;
 use anyhow::Context as _;
 use gpui::{DevicePixels, SvgRenderer, SvgSize, size};
 
+use crate::attachment_image::decode_upright;
+
 use super::{Mark, PIN_TEXT_SIZE, Shape, TEXT_LINE_HEIGHT, arrow_head};
 
 fn xml_escape(text: &str) -> String {
@@ -100,9 +102,11 @@ pub(crate) fn draw_marks(
     marks: &[Mark],
     svg_renderer: &SvgRenderer,
 ) -> anyhow::Result<Vec<u8>> {
-    let mut image = image::load_from_memory(original)
-        .context("decoding the image")?
-        .to_rgba8();
+    // The marks are where they were drawn, on the image turned upright.
+    let reader = image::ImageReader::new(Cursor::new(original))
+        .with_guessed_format()
+        .context("reading the image")?;
+    let mut image = decode_upright(reader)?.into_rgba8();
     let (width, height) = image.dimensions();
     let svg = marks_svg(marks, width, height);
     let tree = svg_renderer

@@ -151,9 +151,9 @@ impl AgentView {
                     false,
                     cx,
                 )
-                .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
                     this.close_phone_sheet(cx);
-                    copy_as_markdown(&client, thread_id, cx);
+                    copy_as_markdown(&client, thread_id, window, cx);
                 }))
                 .into_any_element(),
             );

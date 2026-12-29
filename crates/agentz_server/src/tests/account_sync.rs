@@ -274,8 +274,16 @@ async fn long_lived_tokens_sync_with_the_sources_identity_and_stop_when_revoked(
         },
     )
     .await;
+    // An address of a network it isn't on takes the connection and never answers, which held
+    // up the one that does by ten seconds.
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("a listener");
+    let mut addresses = vec![silent.local_addr().expect("its address").to_string()];
+    addresses.extend(access.addresses.iter().cloned());
+    let asked_at = std::time::Instant::now();
     let refused = agentz_client::network::pull_synced_login(
-        &access.addresses[0],
+        &addresses,
         &on_source.welcome.machine.id,
         &access.fingerprint,
         &access.token,
@@ -283,6 +291,7 @@ async fn long_lived_tokens_sync_with_the_sources_identity_and_stop_when_revoked(
     )
     .await
     .expect("the source answers");
+    assert!(asked_at.elapsed() < Duration::from_secs(8));
     assert!(matches!(
         refused,
         agentz_client::network::PulledLogin::Stopped

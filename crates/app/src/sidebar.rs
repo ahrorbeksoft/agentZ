@@ -91,7 +91,9 @@ use selection::CardSelection;
 pub(crate) use switching::JUMP_HINT_DELAY;
 pub use switching::{Direction, NextThread, OpenCard, PreviousThread};
 use thread_list_rows::ThreadListRowKey;
-pub(crate) use thread_menu::{add_project, delete_thread_detail, terminal_project_to_add};
+pub(crate) use thread_menu::{
+    add_project, delete_thread_detail, terminal_project_to_add, threads_deleted_with,
+};
 use undo::{RefusalNotice, UndoNotice};
 
 /// How often relative activity times ("5m") are re-rendered.
@@ -293,7 +295,13 @@ impl Sidebar {
                     MachinesEvent::Undoable(thread, undo) => {
                         this.offer_undo(*thread, undo.clone(), cx)
                     }
-                    MachinesEvent::Refused(machine) => this.show_refusal(*machine, cx),
+                    MachinesEvent::Refused(machine) => {
+                        let machine = this.machines.read(cx).label(*machine, cx);
+                        this.show_refusal(format!("{machine} is offline, so nothing changed"), cx)
+                    }
+                    MachinesEvent::TitleFailed(reason) => {
+                        this.show_refusal(format!("Couldn't title the thread: {reason}"), cx)
+                    }
                     _ => {}
                 },
             ),
@@ -452,17 +460,7 @@ impl Render for Sidebar {
                 }),
             )
             .child(self.render_header(window, cx))
-            // Chats need no project, nor do terminals.
-            .child(
-                if has_projects
-                    || Machines::chats_enabled(cx)
-                    || self.machines.read(cx).has_threads(cx)
-                {
-                    self.render_threads(has_projects, window, cx)
-                } else {
-                    self.render_empty_state().into_any_element()
-                },
-            )
+            .child(self.render_threads(has_projects, window, cx))
             .children(self.render_held_thread(window, cx))
             .children(self.render_card_menu())
             .children(self.render_refusal_notice(cx))

@@ -4,7 +4,10 @@
 //! ([`Request::ThreadMarkdown`]), copied, or written to a file named after the thread and
 //! opened in the editor the panel's Open in names.
 
+#[cfg(not(target_family = "wasm"))]
 use std::path::{Path, PathBuf};
+#[cfg(not(target_family = "wasm"))]
+use std::time::Duration;
 
 use agentz_protocol::{Request, Response};
 #[cfg(not(target_family = "wasm"))]
@@ -12,7 +15,7 @@ use anyhow::Context as _;
 use anyhow::{Result, bail};
 #[cfg(not(target_family = "wasm"))]
 use gpui::ClipboardItem;
-use gpui::{App, Entity};
+use gpui::{App, AsyncWindowContext, Entity, PromptLevel};
 use projects::ThreadId;
 use ui::{ContextMenu, ContextMenuEntry, prelude::*};
 #[cfg(not(target_family = "wasm"))]
@@ -33,11 +36,13 @@ pub(crate) fn with_markdown_items(
 ) -> ContextMenu {
     let copy = {
         let client = client.clone();
-        move |_: &mut Window, cx: &mut App| copy_as_markdown(&client, thread, cx)
+        move |window: &mut Window, cx: &mut App| copy_as_markdown(&client, thread, window, cx)
     };
     let open = {
         let client = client.clone();
-        move |_: &mut Window, cx: &mut App| open_as_markdown(&client, thread, title.clone(), cx)
+        move |window: &mut Window, cx: &mut App| {
+            open_as_markdown(&client, thread, title.clone(), window, cx)
+        }
     };
     menu.item(
         ContextMenuEntry::new("Copy as Markdown")
@@ -68,18 +73,44 @@ fn read_markdown(
     }
 }
 
-pub(crate) fn copy_as_markdown(client: &Entity<ServerClient>, thread: ThreadId, cx: &mut App) {
+pub(crate) fn copy_as_markdown(
+    client: &Entity<ServerClient>,
+    thread: ThreadId,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let markdown = read_markdown(client, thread, cx);
     // Safari takes a copy only as its click is handled, before the server's answer.
     #[cfg(target_family = "wasm")]
-    gpui_web::write_text_when_ready(markdown);
-    #[cfg(not(target_family = "wasm"))]
-    cx.spawn(async move |cx| {
-        let markdown = markdown.await?;
-        cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(markdown)));
-        anyhow::Ok(())
-    })
-    .detach_and_log_err(cx);
+    let copied = {
+        let (failed, failure) = futures::channel::oneshot::channel();
+        gpui_web::write_text_when_ready(async move {
+            let markdown = markdown.await;
+            if let Err(error) = &markdown {
+                failed.send(format!("{error:#}")).ok();
+            }
+            markdown
+        });
+        async move {
+            match failure.await {
+                Ok(reason) => Err(anyhow::anyhow!(reason)),
+                Err(_) => Ok(()),
+            }
+        }
+    };
+    window
+        .spawn(cx, async move |cx| {
+            #[cfg(target_family = "wasm")]
+            let copied = copied.await;
+            #[cfg(not(target_family = "wasm"))]
+            let copied = async {
+                let markdown = markdown.await?;
+                cx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string(markdown)))
+            }
+            .await;
+            say_if_failed("Couldn't copy the thread", copied, cx);
+        })
+        .detach();
 }
 
 /// Writes the thread's Markdown to a file named after it on this Mac and opens it in the
@@ -89,58 +120,122 @@ pub(crate) fn open_as_markdown(
     client: &Entity<ServerClient>,
     thread: ThreadId,
     title: SharedString,
+    window: &mut Window,
     cx: &mut App,
 ) {
-    let markdown = read_markdown(client, thread, cx);
-    // A browser has no files of its own: it shows the Markdown in a tab.
-    #[cfg(target_family = "wasm")]
-    {
-        cx.spawn(async move |_| {
-            let markdown = markdown.await?;
-            let path = markdown_path(Path::new(""), &title, thread);
-            let name = path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            crate::browser_files::show(&name, markdown.as_bytes())
+    let client = client.clone();
+    window
+        .spawn(cx, async move |cx| {
+            let opened = write_and_open(&client, thread, title, cx).await;
+            say_if_failed("Couldn't open the thread", opened, cx);
         })
-        .detach_and_log_err(cx);
-    }
-    #[cfg(not(target_family = "wasm"))]
-    cx.spawn(async move |cx| {
-        let markdown = markdown.await?;
-        let path = markdown_path(&std::env::temp_dir(), &title, thread);
-        let write_path = path.clone();
-        cx.background_spawn(async move {
-            if let Some(folder) = write_path.parent() {
-                std::fs::create_dir_all(folder)
-                    .with_context(|| format!("creating {}", folder.display()))?;
-            }
-            std::fs::write(&write_path, markdown)
-                .with_context(|| format!("writing {}", write_path.display()))
-        })
-        .await?;
-        let open = cx.update(|cx| {
-            let machine = Machines::local(cx).read(cx).machine();
-            match Choices::of(machine, cx).preferred() {
-                Some(editor) => Some(open_in_editor::open(machine, &path, editor, None, cx)),
-                None => {
-                    cx.open_with_system(&path);
-                    None
-                }
-            }
-        });
-        if let Some(open) = open {
-            open.await.log_err();
-        }
-        anyhow::Ok(())
-    })
-    .detach_and_log_err(cx);
+        .detach();
 }
 
-/// Where a thread's Markdown is written: `agentZ/<title>.md` in the temporary folder, its
-/// title made a safe file name, or the thread's number for a thread without one.
-pub(crate) fn markdown_path(temp_dir: &Path, title: &str, thread: ThreadId) -> PathBuf {
+/// Says why it failed: nothing else would tell that nothing was copied or opened.
+fn say_if_failed(title: &str, result: Result<()>, cx: &mut AsyncWindowContext) {
+    let Err(error) = result else {
+        return;
+    };
+    log::error!("{title}: {error:#}");
+    let said = cx.update(|window, cx| {
+        window.prompt(
+            PromptLevel::Critical,
+            title,
+            Some(&format!("{error:#}")),
+            &["OK"],
+            cx,
+        )
+    });
+    if said.is_err() {
+        log::info!("the window closed before it could say so");
+    }
+}
+
+/// A browser has no files of its own: it shows the Markdown in a tab.
+#[cfg(target_family = "wasm")]
+async fn write_and_open(
+    client: &Entity<ServerClient>,
+    thread: ThreadId,
+    title: SharedString,
+    cx: &mut AsyncWindowContext,
+) -> Result<()> {
+    let markdown = cx
+        .update(|_, cx| read_markdown(client, thread, cx))?
+        .await?;
+    crate::browser_files::show(&markdown_name(&title, thread), markdown.as_bytes())
+}
+
+#[cfg(not(target_family = "wasm"))]
+async fn write_and_open(
+    client: &Entity<ServerClient>,
+    thread: ThreadId,
+    title: SharedString,
+    cx: &mut AsyncWindowContext,
+) -> Result<()> {
+    let markdown = cx
+        .update(|_, cx| read_markdown(client, thread, cx))?
+        .await?;
+    let path = exports_dir().join(markdown_name(&title, thread));
+    let write_path = path.clone();
+    cx.background_spawn(async move { write_export(&write_path, &markdown) })
+        .await?;
+    let open = cx.update(|_, cx| {
+        let machine = Machines::local(cx).read(cx).machine();
+        match Choices::of(machine, cx).preferred() {
+            Some(editor) => Some(open_in_editor::open(machine, &path, editor, None, cx)),
+            None => {
+                cx.open_with_system(&path);
+                None
+            }
+        }
+    })?;
+    match open {
+        Some(open) => open.await,
+        None => Ok(()),
+    }
+}
+
+/// Where threads' Markdown is written: in the data directory, as a temporary folder can be one
+/// every account of the computer reads.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn exports_dir() -> PathBuf {
+    if cfg!(test) {
+        return std::env::temp_dir().join("agentz-test-exports");
+    }
+    paths::data_dir().join("exports")
+}
+
+/// Writes one, and lets go of those a week old: the editor has the file open for a while.
+#[cfg(not(target_family = "wasm"))]
+fn write_export(path: &Path, markdown: &str) -> Result<()> {
+    const KEPT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+    let folder = path.parent().context("the export has no folder")?;
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder
+        .create(folder)
+        .with_context(|| format!("creating {}", folder.display()))?;
+    for old in std::fs::read_dir(folder)?.flatten() {
+        let is_old = old
+            .metadata()
+            .and_then(|file| file.modified())
+            .is_ok_and(|written| written.elapsed().is_ok_and(|age| age > KEPT));
+        if is_old {
+            std::fs::remove_file(old.path()).log_err();
+        }
+    }
+    std::fs::write(path, markdown).with_context(|| format!("writing {}", path.display()))
+}
+
+/// The most bytes of a name: a file's can have 255.
+const MAX_NAME: usize = 200;
+
+/// What a thread's Markdown is called: `<title>.md`, its title made a safe file name, or the
+/// thread's number for a thread without one.
+pub(crate) fn markdown_name(title: &str, thread: ThreadId) -> String {
     let name: String = title
         .chars()
         .map(|character| match character {
@@ -150,12 +245,11 @@ pub(crate) fn markdown_path(temp_dir: &Path, title: &str, thread: ThreadId) -> P
         })
         .collect();
     let name = name.trim().trim_start_matches('.');
-    let name = if name.is_empty() {
-        format!("Thread {}", thread.0)
-    } else {
-        name.chars().take(120).collect()
-    };
-    temp_dir.join("agentZ").join(format!("{name}.md"))
+    if name.is_empty() {
+        return format!("Thread {}.md", thread.0);
+    }
+    let short: String = name.chars().take(120).collect();
+    format!("{}.md", &short[..short.floor_char_boundary(MAX_NAME)])
 }
 
 #[cfg(test)]
@@ -164,22 +258,40 @@ mod tests {
 
     #[test]
     fn the_file_is_named_after_the_thread() {
-        let temp = Path::new("/tmp");
+        let name = |title: &str| markdown_name(title, ThreadId(3));
+        assert_eq!(name("Fix the login"), "Fix the login.md");
+        assert_eq!(name("src/main.rs: tidy"), "src-main.rs- tidy.md");
+        assert_eq!(name("  "), "Thread 3.md");
+        assert_eq!(name("..hidden"), "hidden.md");
+        // A title in another script can be three bytes a character, and a name has 255.
+        let long = name(&"漢".repeat(120));
+        assert!(long.len() <= 255 && long.ends_with("漢.md"), "{long}");
+    }
+
+    /// Nobody else on the computer reads them, and an old one goes.
+    #[cfg(unix)]
+    #[test]
+    fn exports_are_the_users_own() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let data = tempfile::tempdir().expect("a folder");
+        let folder = data.path().join("exports");
+        write_export(&folder.join("old.md"), "Old").expect("written");
+        std::fs::File::open(folder.join("old.md"))
+            .and_then(|file| {
+                file.set_modified(std::time::SystemTime::now() - Duration::from_secs(8 * 86_400))
+            })
+            .expect("made old");
+        write_export(&folder.join("new.md"), "New").expect("written");
+        assert!(!folder.join("old.md").exists());
         assert_eq!(
-            markdown_path(temp, "Fix the login", ThreadId(3)),
-            Path::new("/tmp/agentZ/Fix the login.md")
+            std::fs::read_to_string(folder.join("new.md")).expect("read"),
+            "New"
         );
-        assert_eq!(
-            markdown_path(temp, "src/main.rs: tidy", ThreadId(3)),
-            Path::new("/tmp/agentZ/src-main.rs- tidy.md")
-        );
-        assert_eq!(
-            markdown_path(temp, "  ", ThreadId(3)),
-            Path::new("/tmp/agentZ/Thread 3.md")
-        );
-        assert_eq!(
-            markdown_path(temp, "..hidden", ThreadId(3)),
-            Path::new("/tmp/agentZ/hidden.md")
-        );
+        let mode = std::fs::metadata(&folder)
+            .expect("a folder")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o700);
     }
 }

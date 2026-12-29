@@ -68,6 +68,9 @@ pub(super) struct SetupRun {
     /// Local another setup can wait for the same thread while an earlier one's step still runs.
     #[serde(skip)]
     stop: Option<Arc<watch::Sender<bool>>>,
+    /// Stop came while a setup command ran, whose copy goes with it, so Retry starts over.
+    #[serde(skip)]
+    ends_command: bool,
 }
 
 impl SetupRun {
@@ -158,6 +161,7 @@ impl Server {
                 checkout_interrupted: false,
                 is_busy: false,
                 stop: None,
+                ends_command: false,
             },
         );
         self.save_workspace_setups();
@@ -306,6 +310,7 @@ impl Server {
                 checkout_interrupted: false,
                 is_busy: false,
                 stop: None,
+                ends_command: false,
             },
         );
         self.save_workspace_setups();
@@ -326,6 +331,7 @@ impl Server {
         };
         // A server that ends before the step does can't tell any more that it ran.
         run.checkout_interrupted |= run.setup.is_copying();
+        run.ends_command |= run.setup.runs_command();
         run.setup.stop();
         if let Some(stop) = &run.stop {
             stop.send_replace(true);
@@ -343,8 +349,10 @@ impl Server {
             .context("the thread's workspace isn't being made")?;
         anyhow::ensure!(run.setup.is_failed(), "the workspace is still being made");
         run.setup.retry();
-        // Not ended yet, it goes on as if it was never stopped.
-        if let Some(stop) = &run.stop {
+        // Still being copied, it goes on as if it was never stopped.
+        if !run.ends_command
+            && let Some(stop) = &run.stop
+        {
             stop.send_replace(false);
         }
         // The step it was stopped in still runs, and goes on with the rest once it ends:
@@ -474,6 +482,17 @@ impl Server {
             .projects
             .thread(thread_id)
             .is_some_and(|thread| thread.in_workspaces());
+        // After a restart, a folder there again takes other threads.
+        let is_shared = self
+            .workspace_setups
+            .get(&thread_id)
+            .and_then(|run| run.remake.as_ref())
+            .is_some_and(|(workspace, _)| {
+                self.projects
+                    .threads_in_folder(&workspace.path)
+                    .iter()
+                    .any(|other| *other != thread_id)
+            });
         let Some(run) = self.workspace_setups.get_mut(&thread_id) else {
             return;
         };
@@ -563,11 +582,13 @@ impl Server {
             SetupStepKind::CheckOut if run.remake.is_some() => {
                 let remake = run.remake.clone();
                 let interrupted = run.checkout_interrupted;
-                let has_commands = run
-                    .setup
-                    .steps
-                    .iter()
-                    .any(|step| matches!(step.kind, SetupStepKind::Command(_)));
+                // Its commands may not have run, but another thread may have worked there since.
+                let has_commands = !is_shared
+                    && run
+                        .setup
+                        .steps
+                        .iter()
+                        .any(|step| matches!(step.kind, SetupStepKind::Command(_)));
                 async move {
                     let (mut workspace, was) = remake.context("nothing to make again")?;
                     let is_whole = interrupted
@@ -632,6 +653,7 @@ impl Server {
             // It ended here, so what it left is known, whatever Stop noted.
             run.checkout_interrupted = was_interrupted;
             run.stop = None;
+            run.ends_command = false;
             server.workspace_setup_step_ended(thread_id, index, result);
         });
     }
@@ -660,7 +682,10 @@ impl Server {
                 }
             }
             // Stopped as it started, it's ended.
-            CommandProgress::Started(_) if run.setup.is_failed() => return,
+            CommandProgress::Started(_) if run.setup.is_failed() => {
+                run.ends_command = true;
+                return;
+            }
             CommandProgress::Started(index) => {
                 let step = run
                     .setup
