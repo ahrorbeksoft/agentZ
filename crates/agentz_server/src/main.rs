@@ -590,6 +590,9 @@ async fn serve(
         listener.close().await;
         remove_own_pid_file();
         drop(clients_held);
+        // The client that asked for the stop hears that it worked: exiting drops what the
+        // connections still had to write.
+        connections.close_all().await;
     }
     log::info!("stopped");
     Ok(())

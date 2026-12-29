@@ -2,7 +2,8 @@
 //! (round topic 8 A in `design/windows/`) can close every one before it starts the new
 //! server: Windows can't make a named pipe again while any instance of it is open, the server's
 //! end of a client's connection included, and the new server then failed with "Access is
-//! denied".
+//! denied". A server that stops for good closes them the same way, so the client that asked
+//! for it gets its answer.
 
 use std::time::Duration;
 
@@ -11,7 +12,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 
-/// How long the clients that asked for the restart have to hang up once they've heard it.
+/// How long the clients have to hang up once they've heard that the server stops or restarts.
 const HANG_UP_GRACE: Duration = Duration::from_secs(1);
 /// How long closing the rest may take.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -63,14 +64,15 @@ impl LocalConnections {
         }
     }
 
-    /// Closes every connection, once the clients that heard the restart had a moment to hang
-    /// up themselves, and waits until each has let go of its end.
+    /// Closes every connection of a server that stops or restarts, once each has written its
+    /// last answer and the clients had a moment to hang up themselves, and waits until each
+    /// has let go of its end.
     pub(crate) async fn close_all(mut self) {
         let hung_up = async { while self.tasks.join_next().await.is_some() {} };
         if tokio::time::timeout(HANG_UP_GRACE, hung_up).await.is_ok() {
             return;
         }
-        log::info!("closing {} connections to restart", self.tasks.len());
+        log::info!("closing the {} connections left", self.tasks.len());
         self.close.send_replace(true);
         let closed = async { while self.tasks.join_next().await.is_some() {} };
         if tokio::time::timeout(CLOSE_TIMEOUT, closed).await.is_err() {
