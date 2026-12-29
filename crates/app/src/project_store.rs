@@ -66,6 +66,9 @@ pub enum ProjectStoreEvent {
     /// The user snoozed, archived or unpinned the thread from this app, which offers to undo
     /// it for a moment.
     Undoable(ThreadId, ThreadUndo),
+    /// The user discarded a thread's draft from this app, with what its composer typed last and
+    /// hasn't saved yet.
+    DraftDiscarded(ThreadId),
     /// The user changed something of a machine that isn't connected, which was left as it was.
     Refused,
 }
@@ -852,8 +855,17 @@ impl ProjectStore {
         self.send_change(Request::DeleteThread(id), cx)
     }
 
-    /// Keeps what's typed in the thread's composer, and the mentions in it, on its machine;
-    /// `None` discards it. Only reads the app, so a closing view can still save.
+    /// Discards what's typed in the thread, on its machine and in its composer here; the machine
+    /// removes a draft left with nothing.
+    pub fn discard_draft(&mut self, id: ThreadId, cx: &mut Context<Self>) {
+        if !self.take_change(cx) {
+            return;
+        }
+        self.set_unsent_text(id, None, Vec::new(), cx);
+        cx.emit(ProjectStoreEvent::DraftDiscarded(id));
+    }
+
+    /// Keeps what's typed in the thread's composer, and the mentions in it, on its machine. Only reads the app, so a closing view can still save.
     pub fn set_unsent_text(
         &self,
         id: ThreadId,

@@ -629,6 +629,8 @@ impl Machines {
                         undo.clone(),
                     )),
                     ProjectStoreEvent::Refused => cx.emit(MachinesEvent::Refused(machine)),
+                    // Its composer's to follow.
+                    ProjectStoreEvent::DraftDiscarded(_) => {}
                 }),
             ],
         );

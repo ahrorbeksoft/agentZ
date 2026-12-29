@@ -136,7 +136,7 @@ use crate::image_markup::MarkedImage;
 use crate::machines::ThreadKey;
 use crate::model_picker::ModelPicker;
 use crate::panel_layouts::PanelLayouts;
-use crate::project_store::ProjectStore;
+use crate::project_store::{ProjectStore, ProjectStoreEvent};
 use crate::registry_store::AgentRegistryStore;
 use crate::server_client::ServerClient;
 use crate::terminal_drawer::TerminalDrawer;
@@ -733,6 +733,11 @@ impl AgentView {
                 this.sync_asked_steps(cx);
                 this.schedule_find_rescan(cx);
                 cx.notify();
+            }),
+            cx.subscribe(&store, |this, _, event: &ProjectStoreEvent, cx| {
+                if matches!(event, ProjectStoreEvent::DraftDiscarded(id) if *id == this.thread_id) {
+                    this.discard_unsent_text(cx);
+                }
             }),
             // The agent's display name and icon come from the registry, which may load later.
             cx.observe(&registry, |_, _, cx| cx.notify()),

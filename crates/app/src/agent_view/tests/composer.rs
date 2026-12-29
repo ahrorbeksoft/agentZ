@@ -40,6 +40,31 @@ fn unsent_text_comes_back_and_goes_when_discarded(cx: &mut TestAppContext) {
     assert!(view.read_with(cx, |view, cx| view.is_untouched_draft(cx)));
 }
 
+/// A draft discarded in this app stays so, though what was typed last wasn't saved yet.
+#[gpui::test]
+fn a_discarded_draft_takes_what_was_typed_last(cx: &mut TestAppContext) {
+    let (view, cx) = open(3, false, cx);
+    let requests = record_requests(&view, cx);
+    view.update(cx, |view, cx| view.type_for_test("Fix the login page", cx));
+    let store = view.read_with(cx, |view, _| view.store.clone());
+    store.update(cx, |store, cx| store.discard_draft(ThreadId(3), cx));
+    cx.run_until_parked();
+    store.update(cx, |store, cx| store.set_snapshot(snapshot(None), cx));
+    cx.executor().advance_clock(UNSENT_TEXT_SAVE_DELAY * 2);
+    cx.run_until_parked();
+    let text = view.read_with(cx, |view, cx| view.composer.read(cx).text().to_string());
+    assert_eq!(text, "");
+    let saved: Vec<Option<String>> = requests
+        .borrow()
+        .iter()
+        .filter_map(|request| match request {
+            Request::SetUnsentText { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(saved, [None]);
+}
+
 /// What's typed while the machine is gone, or just before it went, is saved once it's back.
 #[gpui::test]
 fn text_typed_offline_is_saved_once_back(cx: &mut TestAppContext) {

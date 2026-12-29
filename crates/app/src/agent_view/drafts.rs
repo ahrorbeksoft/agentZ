@@ -427,7 +427,21 @@ impl AgentView {
         }
     }
 
-    /// Empties the composer when its text was discarded elsewhere, such as from the sidebar.
+    /// Empties the composer as the user discards the thread's draft in this app. What was typed
+    /// last goes too, though its save hasn't gone out: the machine's word alone can't tell it
+    /// from text typed after a message was sent from another device.
+    pub(super) fn discard_unsent_text(&mut self, cx: &mut Context<Self>) {
+        self._save_unsent_text = Task::ready(());
+        self.saved_unsent = UnsentDraft::default();
+        if let Some(behind) = self.draft_behind_edit() {
+            *behind = ComposerDraft::default();
+            return;
+        }
+        self.composer
+            .update(cx, |composer, cx| composer.set_text("", cx));
+    }
+
+    /// Empties the composer when its text was discarded elsewhere, such as on another device.
     pub(super) fn follow_discarded_unsent_text(&mut self, cx: &mut Context<Self>) {
         let Some(thread) = self.store.read(cx).thread(self.thread_id) else {
             return;
@@ -444,20 +458,14 @@ impl AgentView {
         let was_saved_here = before == self.saved_unsent.text;
         if self.editing.is_some() {
             if was_saved_here {
-                self.saved_unsent = UnsentDraft::default();
-                if let Some(behind) = self.draft_behind_edit() {
-                    *behind = ComposerDraft::default();
-                }
+                self.discard_unsent_text(cx);
             }
             return;
         }
-        let is_discarded = was_saved_here && !self.has_unsaved_text(cx);
-        self.saved_unsent = UnsentDraft::default();
-        if is_discarded {
-            self._save_unsent_text = Task::ready(());
-            self.composer
-                .update(cx, |composer, cx| composer.set_text("", cx));
+        if was_saved_here && !self.has_unsaved_text(cx) {
+            self.discard_unsent_text(cx);
         } else {
+            self.saved_unsent = UnsentDraft::default();
             // What went is another's: a message sent from another device, or the one sent here
             // before this one was typed. This composer's text stays, and is kept again.
             self.save_unsent_text(cx);
