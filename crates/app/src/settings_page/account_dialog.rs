@@ -649,7 +649,7 @@ pub(super) struct AccountDialogState {
 
 /// What an agent's account dialog shows.
 pub(super) enum DialogContent {
-    /// An account's whole card, `None` being the External account.
+    /// An account's whole card.
     Account(Option<AccountId>),
     Adding(AddingAccount),
 }

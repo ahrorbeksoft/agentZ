@@ -1596,9 +1596,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   a login status badge, the version and registry links, Update when there is one, and a "⋯"
   menu with Uninstall. Below it are Account, Defaults (for new threads), Environment and Threads
   tabs (Threads is described under Agent threads).
-  Account is a card: the login methods while logged out, or the account the agent reported
-  with Change Account and Log Out (both described under Agent threads). For an agent that can
-  have more accounts (its listing's `accounts`), Account shows its one account as a card
+  Account says why agentZ doesn't run an agent it can't keep accounts for. For any other (its
+  listing's `accounts`), Account shows its one account as a card
   (usage round topic 4): the avatar in the account's color, its name (Rename's, else its
   email), its plan, when its limits were read
   ("read 2m ago") before a ⋯ menu (Rename in place, Use for New Threads, Color, Refresh Usage,
@@ -4436,16 +4435,11 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
 - **The account** (`agentz_protocol::thread::AuthStatus`): Claude Agent and Codex report their
   login, unasked, with `_auth/status_update` (the account's email, plan and how it's logged
   in). The Account card shows it, or "Logged in" with the method agentZ logged in with.
-- **Where the login came from** (`AgentSettings::{login_method, login_identity}`,
-  `settings_page::accounts_tab::render_login_source`; the user chose the note under the card from three
-  designs): agents often find a login their own CLI made, which they share. The server records
-  each login agentZ makes, per agent and machine, with the first account reported after it
-  (`AuthStatus::identity`). It forgets it when the agent is logged out (by agentZ, or asking for
-  a login) or reports another account. While logged in with nothing recorded, the note under
-  the Account card is a callout: "External login", found on that machine, and that
-  logging out here logs out the CLI too. Otherwise it says "Logged in from agentZ with <method>".
-  It's on the card of an agent that can't have accounts, which agentZ no longer runs (see
-  Accounts).
+- **How an account logged in** (`AgentSettings::{login_method, login_identity}`): the server
+  records each login agentZ makes, per account, with the first identity reported after it
+  (`AuthStatus::identity`). It forgets it when the account is logged out (by agentZ, or its
+  agent asking for a login) or reports another identity. An account whose agent reports none
+  goes by the method.
 - **Accounts** (`agentz_protocol::accounts`, `agentz_server::accounts`,
   `server/account_requests.rs`; the accounts round in `design/accounts/`, being built as its
   `progress.md` says): every login is one agentZ keeps (the user's word of December 8, 2026):
