@@ -46,6 +46,10 @@ const DURABLE_WRITE: [&str; 4] = [
     "-c",
     "core.fsyncMethod=fsync",
 ];
+/// What's written only to be compared is gone in a moment: it needn't survive a crash, nor be
+/// small. Compressing was most of the time a refresh of Changes took, each time again, with
+/// large files no checkpoint has yet.
+const TEMPORARY_WRITE: [&str; 4] = ["-c", "core.looseCompression=0", "-c", "pack.compression=0"];
 /// The private index isn't one the user's hooks are told of (`post-index-change`) either.
 const INDEX_CONFIG: [&str; 4] = ["-c", "core.fsmonitor=false", NO_HOOKS[0], NO_HOOKS[1]];
 const AUTHOR: [(&str, &str); 4] = [
@@ -267,11 +271,10 @@ impl Checkpoints {
         let index_value = index.to_string_lossy().into_owned();
         let mut env = vec![("GIT_INDEX_FILE", index_value.as_str())];
         env.extend(AUTHOR);
-        // What's gone in a moment needn't survive a crash.
         let write: &[&str] = match objects {
             Some(objects) => {
                 env.extend(objects.env());
-                &[]
+                &TEMPORARY_WRITE
             }
             None => &DURABLE_WRITE,
         };
