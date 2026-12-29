@@ -4,7 +4,7 @@
 //! all go through it, one at a time.
 
 use anyhow::{Context as _, Result, anyhow};
-use gpui::{App, Context, TaskExt as _};
+use gpui::{App, Context};
 
 use super::super::api::{AccountApi, PutVaultResult, RemoteVault, is_unauthorized};
 use super::super::crypto::{decode_vault_key, decrypt_vault, encrypt_vault};
@@ -458,7 +458,9 @@ impl UserAccountStore {
                 account.this_machine = this_machine;
             }
         });
-        self.edited_at = None;
+        // The question may have waited while another device went on: what it changed meanwhile
+        // isn't in `held`, and this device's setup goes over that too.
+        self.edited_at = (choice == FirstSyncChoice::PushLocal).then(unix_now);
         if let Some(session) = &mut self.session {
             session.asks_first_sync = false;
         }
@@ -496,6 +498,8 @@ impl UserAccountStore {
 /// are its machine's, which that device may be, so it leaves them.
 #[cfg(not(target_family = "wasm"))]
 fn forget_removed_skills(before: &AppSettings, next: &AppSettings, cx: &App) {
+    use gpui::TaskExt as _;
+
     use crate::shared_settings::skill_files;
 
     for skill in &before.shared.skills {

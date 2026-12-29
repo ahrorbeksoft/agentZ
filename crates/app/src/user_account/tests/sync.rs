@@ -278,6 +278,9 @@ async fn an_unanswered_first_sync_changes_nothing(
     assert_eq!(labels(laptop).len(), 2);
     assert_eq!(account.lock().vault_writes, writes);
 
+    // Meanwhile the other changes the same thing, which keeping this one's goes over.
+    change(mac, |settings| settings.text_size = 20.);
+    a_minute_later(mac);
     laptop_store.update(laptop, |store, cx| {
         store.resolve_first_sync(FirstSyncChoice::PushLocal, cx)
     });

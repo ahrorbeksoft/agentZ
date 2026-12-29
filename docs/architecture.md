@@ -7126,15 +7126,15 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
   *The merge* (`vault/merge.rs`) is three-way: what this device last had from the account (the
   base), what it has now (`vault::capture_vault`), and what the account has. What only one side
   changed is taken from it, a preference, a machine's field or address, a shared skill or MCP
-  server at a time: a machine missing on one side and in the base was removed there, and its
-  device token goes with it. What both changed is taken from the later (each section's
-  `updated_at`, and the time of the edit here). The base is what the settings looked like after
-  the last sync, and is kept in `settings.json` itself (`AppSettings::account`, `AccountSync`),
-  so that the two always match: a change made offline, or right before quitting, is still one
-  after a restart, and a browser's tabs can't pair one's settings with another's base. With no
-  base, the first sync or settings that couldn't be read, machines of both sides stay and a
-  setting at its default yields to one that was set; where both are, a desktop app keeps its
-  own and a browser takes the account's.
+  server, what's kept for one machine at a time: a machine missing on one side and in the base
+  was removed there, and its device token goes with it. What both changed is taken from the
+  later (each section's `updated_at`, and the time of the edit here). The base is what the
+  settings looked like after the last sync, and is kept in `settings.json` itself
+  (`AppSettings::account`, `AccountSync`), so that the two always match: a change made offline,
+  or right before quitting, is still one after a restart, and a browser's tabs can't pair one's
+  settings with another's base. With no base, the first sync or settings that couldn't be read,
+  machines of both sides stay and a setting at its default yields to one that was set; where
+  both are, a desktop app keeps its own and a browser takes the account's.
   A vault an app of 0.8.3 or before wrote (`VAULT_VERSION` 1) has everything stamped as changed
   at every sync, so a desktop app keeps its own settings over it.
   *Machines' numbers* are each device's own (`MachineProfile::id`), and This Mac is another

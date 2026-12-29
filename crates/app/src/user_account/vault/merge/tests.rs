@@ -220,8 +220,14 @@ fn shared_is_merged_a_skill_and_a_machine_at_a_time() {
         settings
             .shared
             .set_own(MachineId::Remote(1), SharedSection::Instructions, true);
+        let devbox = settings.shared.sharing_mut(MachineId::Remote(1));
+        devbox.skills_given.insert("deploy".into(), 2);
     });
-    let remote = account(device(&[("review", 3), ("test", 1)], "linear"));
+    let remote = account(|settings| {
+        device(&[("review", 3), ("test", 1)], "linear")(settings);
+        let devbox = settings.shared.sharing_mut(MachineId::Remote(1));
+        devbox.skills_given.insert("review".into(), 3);
+    });
     let merged = merge(Some(&base), &local, Some(THEIRS_AT + 1), &remote);
     let setup = merged.shared_setup.expect("shared setup");
     assert_eq!(
@@ -236,6 +242,50 @@ fn shared_is_merged_a_skill_and_a_machine_at_a_time() {
     let devbox = &setup.machines["id-devbox"];
     assert!(devbox.mcp_servers_given.contains("linear"));
     assert_eq!(devbox.own.get(&SharedSection::Instructions), Some(&true));
+    assert_eq!(
+        devbox.skills_given,
+        BTreeMap::from([("deploy".into(), 2), ("review".into(), 3)])
+    );
+}
+
+/// A device's side leaves out what's kept for machines it doesn't have. A change it makes to
+/// another machine's doesn't take that from the account.
+#[test]
+fn a_change_here_keeps_what_the_account_has_for_a_machine_only_elsewhere() {
+    let project = |machine, project| {
+        GroupKey::of_project(crate::machines::ProjectKey {
+            machine,
+            project: projects::ProjectId(project),
+        })
+    };
+    let change = |settings: &mut AppSettings, machine: MachineId| {
+        settings
+            .project_grouping_overrides
+            .insert(project(machine, 5), ProjectGroupingMode::Separate);
+        settings.usage_filters.machines.set_shown(&machine, false);
+    };
+    let base = side(|settings| settings.machines = vec![machine("devbox")]);
+    let local = side(|settings| {
+        settings.machines = vec![machine("devbox")];
+        change(settings, MachineId::Remote(1));
+    });
+    let remote = account(|settings| {
+        settings.machines = vec![machine("nas")];
+        change(settings, MachineId::Remote(1));
+    });
+    let merged = merge(Some(&base), &local, Some(THEIRS_AT + 1), &remote);
+    let merged = preferences(&merged);
+    assert_eq!(
+        merged.project_grouping_overrides.keys().collect::<Vec<_>>(),
+        [
+            &GroupKey("id-devbox/5".into()),
+            &GroupKey("id-nas/5".into())
+        ]
+    );
+    assert_eq!(
+        merged.usage_hides_machines.iter().collect::<Vec<_>>(),
+        ["id-devbox", "id-nas"]
+    );
 }
 
 /// With nothing known of what either had before: machines of both, and this device's

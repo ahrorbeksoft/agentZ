@@ -3,7 +3,7 @@
 //! has. What only one side changed is taken from it, down to one preference, one machine's
 //! address or one shared skill. What both changed is taken from the later one.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context as _, Result};
 use serde::{Serialize, de::DeserializeOwned};
@@ -288,7 +288,23 @@ impl Section for SyncedPreferences {
     }
 
     fn merge(base: &Self, local: &Self, remote: &Self, local_is_newer: bool) -> Result<Self> {
-        merge_fields(base, local, remote, local_is_newer)
+        Ok(Self {
+            // An entry at a time: this device's side leaves out those of machines it doesn't
+            // have, which a change to another's mustn't take from the account.
+            project_grouping_overrides: merge_map(
+                &base.project_grouping_overrides,
+                &local.project_grouping_overrides,
+                &remote.project_grouping_overrides,
+                local_is_newer,
+            ),
+            usage_hides_machines: merge_set(
+                &base.usage_hides_machines,
+                &local.usage_hides_machines,
+                &remote.usage_hides_machines,
+                local_is_newer,
+            ),
+            ..merge_fields(base, local, remote, local_is_newer)?
+        })
     }
 }
 
@@ -343,8 +359,8 @@ impl Section for SyncedSharedSetup {
             |server| server.name.clone(),
         );
 
-        // A machine at a time, and of one both changed, a field at a time: two devices note
-        // what they gave their machines at once.
+        // A machine at a time, and of one both changed, a note at a time: two devices write
+        // down what they gave it at once.
         let mut machines = BTreeMap::new();
         let unset = MachineSharing::default();
         for name in local.machines.keys().chain(remote.machines.keys()) {
@@ -357,12 +373,12 @@ impl Section for SyncedSharedSetup {
                 remote.machines.get(name),
             );
             let merged = match (here, there) {
-                (Some(here), Some(there)) => Some(merge_fields(
+                (Some(here), Some(there)) => Some(merge_sharing(
                     before.unwrap_or(&unset),
                     here,
                     there,
                     local_is_newer,
-                )?),
+                )),
                 _ => pick(&before, &here, &there, local_is_newer).cloned(),
             };
             if let Some(merged) = merged {
@@ -374,6 +390,35 @@ impl Section for SyncedSharedSetup {
             shared,
             machines,
         })
+    }
+}
+
+fn merge_sharing(
+    base: &MachineSharing,
+    local: &MachineSharing,
+    remote: &MachineSharing,
+    local_is_newer: bool,
+) -> MachineSharing {
+    MachineSharing {
+        own: merge_map(&base.own, &local.own, &remote.own, local_is_newer),
+        skills_given: merge_map(
+            &base.skills_given,
+            &local.skills_given,
+            &remote.skills_given,
+            local_is_newer,
+        ),
+        mcp_servers_given: merge_set(
+            &base.mcp_servers_given,
+            &local.mcp_servers_given,
+            &remote.mcp_servers_given,
+            local_is_newer,
+        ),
+        skill_conflicts: merge_map(
+            &base.skill_conflicts,
+            &local.skill_conflicts,
+            &remote.skill_conflicts,
+            local_is_newer,
+        ),
     }
 }
 
@@ -468,6 +513,46 @@ fn merge_list<T: Clone + PartialEq>(
             );
             pick(&before, &here, &there, local_is_newer).cloned()
         })
+        .collect()
+}
+
+/// Merges a map a key at a time.
+fn merge_map<K: Clone + Ord, T: Clone + PartialEq>(
+    base: &BTreeMap<K, T>,
+    local: &BTreeMap<K, T>,
+    remote: &BTreeMap<K, T>,
+    local_is_newer: bool,
+) -> BTreeMap<K, T> {
+    local
+        .keys()
+        .chain(remote.keys())
+        .filter_map(|key| {
+            let (before, here, there) = (base.get(key), local.get(key), remote.get(key));
+            let value = pick(&before, &here, &there, local_is_newer).cloned()?;
+            Some((key.clone(), value))
+        })
+        .collect()
+}
+
+/// Merges a set an item at a time: what one side added or removed since `base`.
+fn merge_set<T: Clone + Ord>(
+    base: &BTreeSet<T>,
+    local: &BTreeSet<T>,
+    remote: &BTreeSet<T>,
+    local_is_newer: bool,
+) -> BTreeSet<T> {
+    let has = |set: &BTreeSet<T>, item: &T| set.contains(item);
+    local
+        .union(remote)
+        .filter(|item| {
+            *pick(
+                &has(base, item),
+                &has(local, item),
+                &has(remote, item),
+                local_is_newer,
+            )
+        })
+        .cloned()
         .collect()
 }
 
