@@ -16,8 +16,10 @@ mod reverts;
 /// A server whose agents get agentZ's tools: the mock agent and an agent-control descriptor
 /// (its bridge and socket are never used: the calls here run as the session's own).
 fn catalog_server() -> Option<TestServer> {
-    let command = mock_agent()?;
-    let data_dir = tempfile::tempdir().expect("temp dir");
+    catalog_server_with(tempfile::tempdir().expect("temp dir"), mock_agent()?)
+}
+
+fn catalog_server_with(data_dir: tempfile::TempDir, command: AgentCommand) -> Option<TestServer> {
     let control = crate::AgentControl {
         executable: PathBuf::from("/bin/false"),
         socket: data_dir.path().join("server.sock"),

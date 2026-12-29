@@ -9,6 +9,7 @@ use ui::{Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use super::super::kept_forms::{KeptForms, field_texts};
+use super::super::rows::render_empty_row;
 use super::super::sharing::MachineScope;
 use super::super::skills::render_error;
 use super::super::{
@@ -449,13 +450,7 @@ impl SettingsPage {
             })
             .collect();
         if items.is_empty() {
-            items.push(
-                div()
-                    .px_4()
-                    .py_3()
-                    .child(Label::new("None.").color(Color::Muted))
-                    .into_any_element(),
-            );
+            items.push(render_empty_row("None."));
         }
         let add = div()
             .debug_selector(move || add_id.into())

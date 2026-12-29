@@ -12,6 +12,7 @@ use super::*;
 use crate::dictation::session::{DictationPhase, DictationSession};
 
 mod fn_key;
+mod handover;
 mod sending;
 mod vocabulary;
 

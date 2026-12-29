@@ -51,6 +51,9 @@ pub(super) struct AccountSyncState {
     pulling: HashMap<(AgentId, AccountId), Vec<targets::PullWaiter>>,
     /// On a target: when each account last asked its source.
     pulled_at: HashMap<(AgentId, AccountId), Instant>,
+    /// On a target: when each account last had its login from its source, which the source's
+    /// app also pushes.
+    stored_at: HashMap<(AgentId, AccountId), Instant>,
 }
 
 impl Server {

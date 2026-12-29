@@ -12,7 +12,7 @@ use ui::{
 use util::ResultExt as _;
 
 use super::header::PageHeader;
-use super::rows::{ContentRow, render_loading_row, render_section};
+use super::rows::{ContentRow, render_empty_row, render_loading_row, render_section};
 use super::search::searchable;
 use super::{AgentsPage, CONTENT_WIDTH, RegistryFilter, SettingsPage};
 use crate::agent_icons::agent_logo_or;
@@ -532,6 +532,9 @@ impl SettingsPage {
         } else {
             empty.to_string().into()
         };
+        if fetch_error.is_none() {
+            return render_empty_row(message);
+        }
         h_flex()
             .px_4()
             .py_3()

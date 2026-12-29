@@ -422,8 +422,14 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
         tool(
             "agentz_agent_sessions_list",
             Tier::Read,
-            "List an account's sessions saved on the agent's side, which starts the agent for a moment.",
-            json!({"agentId": agent_id(), "account": account(true)}),
+            "List an account's sessions saved on the agent's side, newest first, a page at a time, which starts the agent for a moment.",
+            json!({
+                "agentId": agent_id(),
+                "account": account(true),
+                "titleContains": text(),
+                "limit": integer(),
+                "cursor": integer(),
+            }),
             &["agentId", "account"],
         ),
         tool(
@@ -1111,8 +1117,8 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
         tool(
             "agentz_activity_list",
             Tier::Read,
-            "What agents changed lately: each one's thread, tool, summary, whether the user confirmed, and where in Settings it shows.",
-            json!({"since": integer()}),
+            "What agents changed lately, newest first, a page at a time: each one's thread, tool, summary, whether the user confirmed, and where in Settings it shows.",
+            json!({"since": integer(), "limit": integer(), "cursor": integer()}),
             &[],
         ),
     ]

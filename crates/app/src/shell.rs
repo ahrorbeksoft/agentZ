@@ -112,6 +112,7 @@ mod tests;
 mod thread_drop_tests;
 mod thread_places;
 mod title_bar;
+mod unreadable_files;
 mod updates;
 
 use attention::thread_from_notification_tag;
@@ -350,6 +351,8 @@ pub struct Shell {
     mobile_showing_thread: bool,
     /// Phone left-edge swipe back from a pushed thread (`design/mobile-view`, topic 14 A).
     edge_swipe: EdgeSwipe,
+    /// Files that couldn't be read, still to tell the user of (`unreadable_files.rs`).
+    unreadable_files: unreadable_files::UnreadableFiles,
     /// Whether the overlay sidebar drawer is open where it can't sit inline: a touch tablet
     /// held upright, or a narrow desktop window.
     tablet_drawer_open: bool,
@@ -479,6 +482,7 @@ impl Shell {
                 this.sync_panel(cx);
                 this.open_pending_draft(window, cx);
                 this.mark_shown_threads_viewed(window, cx);
+                this.tell_of_own_unreadable_files(window, cx);
                 cx.notify();
             }),
             cx.subscribe_in(
@@ -507,6 +511,10 @@ impl Shell {
                     }
                     MachinesEvent::ArtifactPublished(machine, artifact) => {
                         this.open_published_artifact(*machine, artifact, window, cx)
+                    }
+                    MachinesEvent::UnreadableFiles(machine, files) => {
+                        let label = this.machine_label_elsewhere(*machine, cx);
+                        this.tell_of_unreadable_files(label, files.clone(), window, cx)
                     }
                 },
             ),
@@ -601,6 +609,7 @@ impl Shell {
         // Machines give it to each server as it connects, and the observers above as it
         // changes.
         artifact_pages::push_page_theme(&machines, cx);
+        cx.defer_in(window, Self::tell_of_own_unreadable_files);
         Self {
             focus_handle: cx.focus_handle(),
             machines,
@@ -650,6 +659,7 @@ impl Shell {
             should_move_window: false,
             mobile_showing_thread: false,
             edge_swipe: EdgeSwipe::default(),
+            unreadable_files: Default::default(),
             tablet_drawer_open: false,
             _subscriptions: subscriptions,
         }

@@ -4,7 +4,9 @@
 //! make one; and deleting its build output, as cow's `clean` does.
 
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(target_os = "linux")]
+use std::path::PathBuf;
 
 use agentz_protocol::workspace::PastureSupport;
 #[cfg(target_os = "macos")]

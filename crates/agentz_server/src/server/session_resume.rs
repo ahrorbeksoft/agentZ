@@ -70,6 +70,7 @@ impl Server {
             auto_archive_days: self.auto_archive_days,
             design_settings: self.artifacts.design_settings().clone(),
             always_allowed_tools: self.always_allowed_tools.clone(),
+            unreadable_files: self.unreadable_files.clone(),
         }))
     }
 }

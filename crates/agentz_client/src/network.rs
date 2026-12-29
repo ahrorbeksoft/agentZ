@@ -14,6 +14,8 @@ use agentz_protocol::network::{
 };
 use agentz_protocol::{ClientKind, Request, read_message, write_message};
 use anyhow::{Context as _, Result, anyhow, bail};
+use futures::StreamExt as _;
+use futures::stream::FuturesUnordered;
 use parking_lot::Mutex;
 use rustls::DigitallySignedStruct;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
@@ -292,21 +294,46 @@ pub enum PulledLogin {
     Stopped,
 }
 
-/// Asks the source's server at `address` (account sync) for an account's login with the
-/// target's `token`, over TLS pinned to `fingerprint`, once its machine id is checked: the
-/// token never reaches another server that took the address.
+/// A stream to the machine's server at the first of its `addresses` that answers as it, over
+/// TLS pinned to `fingerprint`. They're tried all at once: an address of a network this
+/// machine isn't on is often dropped without an answer, and would hold up the one that works.
+async fn reach(
+    addresses: &[String],
+    machine_id: &str,
+    fingerprint: &str,
+) -> Result<tokio_rustls::client::TlsStream<TcpStream>> {
+    let mut attempts: FuturesUnordered<_> = addresses
+        .iter()
+        .map(|address| async move {
+            let (mut stream, _) = connect_tls(address, Some(fingerprint)).await?;
+            let identity = identify(&mut stream).await?;
+            if identity.machine_id != machine_id {
+                bail!("{address} is another machine's server ({})", identity.name);
+            }
+            Ok(stream)
+        })
+        .collect();
+    let mut errors = Vec::new();
+    while let Some(attempt) = attempts.next().await {
+        match attempt {
+            Ok(stream) => return Ok(stream),
+            Err(error) => errors.push(format!("{error:#}")),
+        }
+    }
+    bail!("{}", errors.join("; "))
+}
+
+/// Asks the source's server (account sync) for an account's login with the target's `token`,
+/// once, at the first of its `addresses` that answers ([`reach`]): the token never reaches
+/// another server that took an address, nor is a renewal asked for twice.
 pub async fn pull_synced_login(
-    address: &str,
+    addresses: &[String],
     machine_id: &str,
     fingerprint: &str,
     token: &str,
     pull: SyncPull,
 ) -> Result<PulledLogin> {
-    let (mut stream, _) = connect_tls(address, Some(fingerprint)).await?;
-    let identity = identify(&mut stream).await?;
-    if identity.machine_id != machine_id {
-        bail!("{address} is another machine's server ({})", identity.name);
-    }
+    let mut stream = reach(addresses, machine_id, fingerprint).await?;
     let hello = NetworkHello::SyncedLogin {
         token: token.to_string(),
         pull,

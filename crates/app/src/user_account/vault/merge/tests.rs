@@ -8,6 +8,7 @@ use super::*;
 use crate::app_settings::{AppSettings, SavedRoute, ThemeMode};
 use crate::machines::{GroupKey, MachineId, ProjectGroupingMode};
 use crate::shared_settings::{SharedSection, SharedSkill};
+use agentz_client::routes::RouteKind;
 use agentz_protocol::instructions::Instructions;
 
 const THEIRS_AT: i64 = 200;
@@ -153,7 +154,7 @@ fn a_removed_machine_goes_with_its_token_and_an_added_one_stays() {
 #[test]
 fn a_machine_is_merged_a_field_at_a_time() {
     let route = |address: &str| SavedRoute {
-        kind: agentz_client::routes::RouteKind::Tailscale,
+        kind: RouteKind::Tailscale,
         address: address.into(),
     };
     let saved = MachineProfile {
@@ -318,6 +319,66 @@ fn a_first_merge_keeps_both_sides_and_no_default_replaces_a_setting() {
         .instructions
         .expect("instructions");
     assert_eq!(instructions.text, "Answer briefly.");
+}
+
+/// Settings that couldn't be read whole have defaults where they weren't, and machines
+/// missing: the account keeps its own preferences, routes and machines over them, whether or
+/// not what this device last had of it could be read, and still gets what was added here.
+#[test]
+fn settings_not_read_whole_never_replace_the_accounts() {
+    let skill = |name: &str| SharedSkill {
+        name: name.into(),
+        description: String::new(),
+        revision: 1,
+    };
+    let routes = Some(vec![RouteKind::Relay, RouteKind::Ssh]);
+    let in_full = |settings: &mut AppSettings| {
+        settings.theme_mode = ThemeMode::Dark;
+        settings.machines = vec![
+            MachineProfile {
+                route_order: routes.clone(),
+                ..machine("devbox")
+            },
+            machine("proton"),
+        ];
+        settings.shared.skills = vec![skill("review")];
+        settings.shared.instructions = Some(Instructions {
+            text: "Answer briefly.".into(),
+            also_agents_own: false,
+        });
+    };
+    let last_had = side(in_full);
+    let remote = account(in_full);
+    let unread = side(|settings| {
+        settings.theme_mode = ThemeMode::Light;
+        settings.machines = vec![machine("devbox"), machine("nas")];
+        settings.shared.skills = vec![skill("written-here")];
+    });
+
+    for known in [Some(&last_had), None] {
+        let base = unread.clone().as_base_of_unread(known);
+        let merged = merge(Some(&base), &unread, None, &remote);
+        assert_eq!(preferences(&merged), preferences(&remote));
+        let route_orders: Vec<_> = machines(&merged)
+            .profiles
+            .iter()
+            .map(|profile| (profile.label.as_str(), profile.route_order.clone()))
+            .collect();
+        assert_eq!(
+            route_orders,
+            [("devbox", routes.clone()), ("nas", None), ("proton", None)]
+        );
+        let shared = merged.shared_setup.expect("shared setup").shared;
+        let theirs = &remote.shared_setup.as_ref().expect("shared setup").shared;
+        assert_eq!(shared.instructions, theirs.instructions);
+        assert_eq!(shared.skills, [skill("review"), skill("written-here")]);
+    }
+
+    // Removed on another device since, what this one last had goes here too.
+    let removed_there = account(|settings| settings.machines = vec![machine("proton")]);
+    let base = unread.clone().as_base_of_unread(Some(&last_had));
+    let merged = merge(Some(&base), &unread, None, &removed_there);
+    assert_eq!(labels(&merged), ["nas", "proton"]);
 }
 
 /// An app from before stamped all it had as changed at every sync. The desktop app keeps its

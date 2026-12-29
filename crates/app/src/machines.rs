@@ -204,6 +204,8 @@ pub enum MachinesEvent {
     ShowThread(ThreadKey),
     /// A machine's agent published an artifact, or a new version of one.
     ArtifactPublished(MachineId, Artifact),
+    /// Files a machine's server couldn't read whole as it started.
+    UnreadableFiles(MachineId, Vec<projects::UnreadableFile>),
     /// Regenerate Title didn't give one, and why.
     TitleFailed(String),
 }
@@ -597,6 +599,9 @@ impl Machines {
                     }
                     ServerClientEvent::ArtifactPublished(artifact) => {
                         cx.emit(MachinesEvent::ArtifactPublished(machine, artifact.clone()))
+                    }
+                    ServerClientEvent::UnreadableFiles(files) => {
+                        cx.emit(MachinesEvent::UnreadableFiles(machine, files.clone()))
                     }
                 }),
                 cx.observe(&registry, |_, _, cx| cx.notify()),

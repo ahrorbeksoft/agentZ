@@ -179,12 +179,7 @@ pub(crate) fn prices_only(document: Value) -> Value {
 
 /// The prices the user set on this machine.
 pub(crate) fn load_set_prices(data_dir: &Path) -> BTreeMap<String, ModelPrice> {
-    crate::agent_settings::read_json(&set_prices_path(data_dir))
-        .unwrap_or_else(|error| {
-            log::warn!("{error:#}");
-            None
-        })
-        .unwrap_or_default()
+    projects::load_state(&set_prices_path(data_dir)).state
 }
 
 pub(crate) fn save_set_prices(

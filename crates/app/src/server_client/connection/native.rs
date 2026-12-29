@@ -26,7 +26,7 @@ use super::super::network::{keep_token, load_tokens};
 use super::super::routes::{ConnectionPlan, RouteFailure};
 use super::super::server_binary::{remote_server_binary, server_binary};
 use super::super::{MachineStatus, PING_TIMEOUT, ServerClient, VERSION};
-use super::{Connected, Probe, ProbeNote};
+use super::{Connected, Probe, ProbeDepth, ProbeNote};
 
 /// A network route this Mac has no token for: Pair fixes it (`design/connections` 10 B).
 #[derive(Debug)]
@@ -161,13 +161,12 @@ impl Connector {
         })
     }
 
-    /// `full` checks SSH below the route in use too (Check Now).
     pub(in crate::server_client) fn probe(
         &self,
         this: &WeakEntity<ServerClient>,
         connection: &Connection,
         in_use: &Route,
-        full: bool,
+        depth: ProbeDepth,
         cx: &mut AsyncApp,
     ) -> Fuse<LocalBoxFuture<'static, Probe>> {
         start_probe(
@@ -176,7 +175,7 @@ impl Connector {
             connection,
             in_use,
             &self.http_client,
-            full,
+            depth,
             cx,
         )
     }
@@ -413,7 +412,7 @@ async fn connect_network(
 }
 
 /// Measures the round trip over the route in use, tries the routes above it (the first that
-/// connects is moved to), and checks the network routes below it, and with `full` SSH too.
+/// connects is moved to), and checks the routes below it that `depth` says.
 /// A route in use that's no longer to be tried (switched off, or another held) has every
 /// route tried, so the connection leaves it.
 fn start_probe(
@@ -422,7 +421,7 @@ fn start_probe(
     connection: &Connection,
     in_use: &Route,
     http_client: &Arc<dyn HttpClient>,
-    full: bool,
+    depth: ProbeDepth,
     cx: &mut AsyncApp,
 ) -> Fuse<LocalBoxFuture<'static, Probe>> {
     let (plan, first) = this
@@ -493,12 +492,12 @@ fn start_probe(
                 })
                 .collect();
             let below = plan.routes.get(current + 1..).unwrap_or_default();
-            for route in below {
-                if route.kind.is_network() {
-                    notes.push(check_network_route(&probe_runtime, &plan, route).await);
-                } else if full && route.kind == RouteKind::Ssh {
-                    notes.push(check_ssh_route(route).await);
-                }
+            for route in below.iter().filter(|route| depth.checks(route)) {
+                notes.push(if route.kind == RouteKind::Ssh {
+                    check_ssh_route(route).await
+                } else {
+                    check_network_route(&probe_runtime, &plan, route).await
+                });
             }
             (attempt.connected.map(|(_, connected)| connected), notes)
         });

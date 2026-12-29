@@ -17,9 +17,9 @@ use text_input::TextInput;
 use ui::{ContextMenu, ContextMenuEntry, PopoverMenu, Switch, ToggleState, Tooltip, prelude::*};
 use util::ResultExt as _;
 
-use super::accounts_menu::{KeptOffItem, account_groups, render_accounts_menu};
+use super::accounts_menu::{AccountGroup, KeptOffItem, account_groups, render_accounts_menu};
 use super::header::PageHeader;
-use super::rows::render_row_title;
+use super::rows::{render_empty_row, render_row_title};
 use super::search::wrap_section;
 use super::sharing::{MachineScope, count_summary};
 use super::skills::{join_with_and, render_error};
@@ -121,19 +121,15 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         match &self.mcp_servers_page {
-            McpServersPage::List => self.render_mcp_server_list(window, cx),
+            McpServersPage::List => self.render_mcp_server_list(cx),
             McpServersPage::Form(form) => self.render_mcp_server_form(form, window, cx),
         }
     }
 
     /// A machine's servers, after "Use shared settings" once Shared is offered.
-    fn render_mcp_server_list(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    fn render_mcp_server_list(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let machine = match self.lists_view(SharedSection::McpServers, cx) {
-            MachineScope::Shared => return self.render_shared_mcp_server_list(window, cx),
+            MachineScope::Shared => return self.render_shared_mcp_server_list(cx),
             MachineScope::Machine(machine) => machine,
         };
         let servers = self.agents_client(cx).read(cx).mcp_servers().to_vec();
@@ -153,13 +149,23 @@ impl SettingsPage {
             ));
         } else {
             let agents = self.mcp_agents(cx);
+            let groups = account_groups(
+                self.registry(cx).read(cx).agents(),
+                self.agents_client(cx).read(cx),
+                |agent| {
+                    agents
+                        .iter()
+                        .find(|other| other.id == *agent.id())
+                        .is_some_and(|agent| agent.gets())
+                },
+            );
             rows.extend(servers.iter().enumerate().map(|(index, server)| {
                 let row = if self.is_given_mcp_server(&server.name, cx) {
                     ServerRow::Given
                 } else {
                     ServerRow::Own
                 };
-                self.render_mcp_server_row(index, server, &agents, row, window, cx)
+                self.render_mcp_server_row(index, server, &agents, &groups, row, cx)
             }));
         }
         let list = render_section(
@@ -175,22 +181,20 @@ impl SettingsPage {
     }
 
     /// Shared's servers, which every machine that uses shared settings is given.
-    fn render_shared_mcp_server_list(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    fn render_shared_mcp_server_list(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let servers = self.shared_settings(cx).mcp_servers.clone();
         let rows = if servers.is_empty() {
             vec![render_no_servers(
                 "No shared MCP servers yet. Click \"Add Server\" to get started.",
             )]
         } else {
+            let no_groups = Rc::default();
             servers
                 .iter()
                 .enumerate()
                 .map(|(index, server)| {
-                    self.render_mcp_server_row(index, server, &[], ServerRow::Shared, window, cx)
+                    let row = ServerRow::Shared;
+                    self.render_mcp_server_row(index, server, &[], &no_groups, row, cx)
                 })
                 .collect()
         };
@@ -270,28 +274,18 @@ impl SettingsPage {
         index: usize,
         server: &McpServer,
         agents: &[McpAgent],
+        groups: &Rc<Vec<AccountGroup>>,
         row: ServerRow,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let accounts_menu = if row == ServerRow::Shared {
             None
         } else {
             let client = self.agents_client(cx);
-            let groups = account_groups(
-                self.registry(cx).read(cx).agents(),
-                client.read(cx),
-                |agent| {
-                    agents
-                        .iter()
-                        .find(|other| other.id == *agent.id())
-                        .is_some_and(|agent| agent.gets())
-                },
-            );
             let page = cx.weak_entity();
             render_accounts_menu(
                 KeptOffItem::McpServer(server.name.clone()),
-                groups,
+                groups.clone(),
                 client,
                 Rc::new(move |request, cx| {
                     page.update(cx, |page, cx| {
@@ -299,7 +293,6 @@ impl SettingsPage {
                     })
                     .log_err();
                 }),
-                window,
                 cx,
             )
         };
@@ -556,15 +549,9 @@ impl SettingsPage {
 
 /// What a list without servers says.
 fn render_no_servers(message: &'static str) -> AnyElement {
-    h_flex()
+    div()
         .debug_selector(|| "mcp-servers-empty".into())
-        .p_4()
-        .justify_center()
-        .child(
-            Label::new(message)
-                .size(LabelSize::Small)
-                .color(Color::Muted),
-        )
+        .child(render_empty_row(message))
         .into_any_element()
 }
 

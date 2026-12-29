@@ -119,8 +119,7 @@ pub fn init(cx: &mut App) {
     let path = (!cfg!(test)).then(|| paths::data_dir().join("panel-widths.json"));
     let saved = path
         .as_deref()
-        .and_then(|path| crate::storage::read(path).log_err().flatten())
-        .and_then(|bytes| serde_json::from_slice(&bytes).log_err())
+        .map(|path| crate::storage::load_state(path).state)
         .unwrap_or_default();
     let layouts = cx.new(|cx| PanelLayouts::new(saved, path, cx));
     cx.set_global(GlobalPanelLayouts(layouts));

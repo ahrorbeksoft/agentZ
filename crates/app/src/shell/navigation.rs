@@ -546,6 +546,9 @@ impl Shell {
                     {
                         let draft = draft.clone();
                         view.update(cx, |view, cx| view.set_composer_draft(draft, cx));
+                    } else if draft.has_dictation() {
+                        // A terminal thread has no composer for the words still coming.
+                        crate::dictation::session::DictationSession::cancel(cx);
                     }
                 }
             },

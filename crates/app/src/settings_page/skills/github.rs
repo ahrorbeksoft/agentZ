@@ -17,9 +17,8 @@ use super::super::account_entries::account_tag;
 use super::super::sharing::MachineScope;
 use super::super::{ACCOUNT_DIALOG_KEY_CONTEXT, SettingsPage, SettingsPageEvent};
 use super::render_error;
-use crate::controls::field_label;
 use crate::dialog_layout::{
-    DialogFrame, FooterRole, dialog_body, dialog_footer, dialog_input, dialog_line, dialog_surface,
+    DialogFrame, FooterRole, dialog_body, dialog_field, dialog_footer, dialog_line, dialog_surface,
     dialog_title, footer_button,
 };
 use crate::quick_loading::loading_line;
@@ -319,15 +318,13 @@ impl AddFromGitHubDialog {
 
 impl Render for AddFromGitHubDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let body: AnyElement = match &self.found {
-            Some(found) if found.skills.is_empty() => div()
-                .pt_3()
-                .child(
-                    Label::new("No skills in that repository.")
-                        .size(LabelSize::Small)
-                        .color(Color::Muted),
-                )
-                .into_any_element(),
+        let body: Option<AnyElement> = match &self.found {
+            Some(found) if found.skills.is_empty() => Some(
+                Label::new("No skills in that repository.")
+                    .size(LabelSize::Small)
+                    .color(Color::Muted)
+                    .into_any_element(),
+            ),
             Some(found) => {
                 let mut rows = v_flex()
                     .id("github-skills-list")
@@ -346,14 +343,15 @@ impl Render for AddFromGitHubDialog {
                         rows = rows.child(self.render_repo_skill(index, &found.skills[index], cx));
                     }
                 }
-                rows.into_any_element()
+                Some(rows.into_any_element())
             }
-            None if self.loading => h_flex()
-                .debug_selector(|| "github-skills-loading".into())
-                .pt_3()
-                .child(loading_line("Reading the repository…"))
-                .into_any_element(),
-            None => div().into_any_element(),
+            None if self.loading => Some(
+                h_flex()
+                    .debug_selector(|| "github-skills-loading".into())
+                    .child(loading_line("Reading the repository…"))
+                    .into_any_element(),
+            ),
+            None => None,
         };
         let count = self.checked.len();
         let label = if self.adding {
@@ -382,20 +380,21 @@ impl Render for AddFromGitHubDialog {
                 dialog_body(window)
                     .child(dialog_title("Add skills from GitHub", window, cx))
                     .child(
-                        v_flex()
-                            .gap_1()
-                            .child(field_label("Repository"))
-                            .child(
-                                dialog_input(&self.repository, false, window, cx)
-                                    .debug_selector(|| "github-repo-field".into()),
-                            )
-                            .child(dialog_line(
+                        dialog_field(
+                            "Repository",
+                            Some(
                                 "owner/repo, a URL, or a folder in it. Skills run with your \
-                                 agents' permissions: add only from sources you trust.",
-                            ))
-                            .children(status.map(dialog_line)),
+                                 agents' permissions: add only from sources you trust."
+                                    .into(),
+                            ),
+                            self.repository.clone(),
+                            window,
+                            cx,
+                        )
+                        .debug_selector(|| "github-repo-field".into())
+                        .children(status.map(dialog_line)),
                     )
-                    .child(body)
+                    .children(body)
                     .children(self.error.clone().map(|error| {
                         div()
                             .pt_2()

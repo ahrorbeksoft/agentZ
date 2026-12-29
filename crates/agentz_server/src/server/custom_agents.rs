@@ -2,7 +2,6 @@
 //! Settings › Agents as with Zed's Add Custom Agent. They live in `agents/custom.json`.
 
 use std::collections::BTreeMap;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use agent_client_protocol::v1::schema as acp;
@@ -12,6 +11,7 @@ use anyhow::{Context as _, Result, anyhow, bail};
 
 use super::{ClientId, Server};
 use crate::CustomAgent;
+use crate::agent_settings::write_json;
 
 /// What an agent that didn't start fails with, before what it said and printed, which may hold
 /// its variables.
@@ -141,7 +141,7 @@ impl Server {
                 accounts,
             },
         );
-        write_custom_agents(&self.data_dir, &agents)?;
+        write_json(&crate::custom_agents_path(&self.data_dir), &agents)?;
         self.custom_agents = agents;
         self.change_account_choices(&agent_id, None, |settings| settings.env = login_env);
         self.registry_changed = true;
@@ -153,7 +153,7 @@ impl Server {
         agents
             .remove(agent_id)
             .with_context(|| format!("there's no custom agent {agent_id}"))?;
-        write_custom_agents(&self.data_dir, &agents)?;
+        write_json(&crate::custom_agents_path(&self.data_dir), &agents)?;
         self.custom_agents = agents;
         self.registry_changed = true;
         Ok(Response::Ok)
@@ -214,18 +214,6 @@ pub(super) fn custom_agent_version(agent: &CustomAgent) -> String {
         .map(|info| info.version.trim().to_string())
         .filter(|version| !version.is_empty())
         .unwrap_or_else(|| "custom".to_string())
-}
-
-fn write_custom_agents(data_dir: &Path, agents: &BTreeMap<AgentId, CustomAgent>) -> Result<()> {
-    let path = crate::custom_agents_path(data_dir);
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .with_context(|| format!("creating {}", parent.display()))?;
-    }
-    let json = serde_json::to_vec_pretty(agents)?;
-    projects::write_durably(&path, &path.with_extension("json.tmp"), |file| {
-        file.write_all(&json)
-    })
 }
 
 /// People type `~/…` as in a shell, which the agent's process wouldn't expand.

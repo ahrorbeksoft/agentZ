@@ -170,6 +170,8 @@ pub struct ThreadInspector {
     open_beside: HashSet<ThreadId>,
     /// The panel floats over the conversation, as a card.
     is_floating: bool,
+    /// [`Self::set_shown`].
+    is_shown: bool,
     /// The family's subthreads at work, followed for their latest line.
     followed: lineage_tree::FollowedSubthreads,
     /// The lineage row whose card shows beside it, after hovering it for a moment.
@@ -218,6 +220,7 @@ impl ThreadInspector {
             previous_expanded: false,
             open_beside: HashSet::default(),
             is_floating: false,
+            is_shown: false,
             followed: HashMap::default(),
             card_row: None,
             card_delay: None,
@@ -225,7 +228,6 @@ impl ThreadInspector {
             _branches_load: Task::ready(()),
             _subscriptions: subscriptions,
         };
-        this.load_base_changes(cx);
         this.sync_followed_subthreads(cx);
         this
     }

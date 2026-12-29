@@ -32,10 +32,9 @@ use crate::dialog_layout::{
 };
 use crate::quick_loading::loading_line;
 use crate::server_client::ServerClient;
+use crate::settings_page::ADD_ACCOUNT_DIALOG_WIDTH;
 
 const KEY_CONTEXT: &str = "McpSignInDialog";
-/// The mock's (`web-app-B`).
-const DIALOG_WIDTH: Pixels = px(470.);
 /// No attempt outlives the server's own expiry, so the dialog doesn't watch longer.
 const WATCH: Duration = Duration::from_secs(11 * 60);
 
@@ -463,7 +462,7 @@ impl Focusable for McpSignInDialog {
 impl Render for McpSignInDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let body = self.body(window, cx);
-        dialog_surface(DialogFrame::Card, DIALOG_WIDTH, window, cx)
+        dialog_surface(DialogFrame::Card, ADD_ACCOUNT_DIALOG_WIDTH, window, cx)
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus_handle)
             .debug_selector(|| "mcp-sign-in-dialog".into())

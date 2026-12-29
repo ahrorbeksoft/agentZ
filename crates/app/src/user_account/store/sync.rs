@@ -9,8 +9,9 @@ use gpui::{App, Context};
 use super::super::api::{AccountApi, PutVaultResult, RemoteVault, is_unauthorized};
 use super::super::crypto::{decode_vault_key, decrypt_vault, encrypt_vault};
 use super::super::vault::{
-    AccountSync, SyncedAgentDefaults, VaultPayload, apply_vault_to_settings, capture_vault,
-    is_self_machine, keep_vault_tokens, load_local_tokens, merge_vaults, needs_first_sync_choice,
+    AccountSync, SyncCategories, SyncedAgentDefaults, VaultPayload, apply_vault_to_settings,
+    capture_vault, is_self_machine, keep_vault_tokens, load_local_tokens, merge_vaults,
+    needs_first_sync_choice,
 };
 use super::{
     DEBOUNCE_PUSH, FirstSyncChoice, PendingFirstSync, SyncStatus, UserAccountStore, unix_now,
@@ -349,13 +350,17 @@ impl UserAccountStore {
         let Some(store) = AppSettingsStore::try_global(cx) else {
             return;
         };
-        let settings = store.read(cx).settings();
+        let store = store.read(cx);
+        let settings = store.settings();
         let captured = self.capture(settings, cx);
         if self.last_captured.as_ref() == Some(&captured) {
             return;
         }
         if captured.differs_from(settings.account.base.as_deref()) {
-            self.edited_at = Some(unix_now());
+            // What fills in for settings that couldn't be read, as this machine's own do for
+            // the shared ones, never counts as newer than the account's before those are in.
+            let fills_in = self.held.is_none() && !store.were_read_whole();
+            self.edited_at = (!fills_in).then(unix_now);
             self.schedule_push(cx);
         } else {
             // Changed back before it went up.
@@ -478,6 +483,33 @@ impl UserAccountStore {
         let mut settings = settings.clone();
         settings.account.this_machine = None;
         Some(self.capture(&settings, cx))
+    }
+
+    /// As the app starts: settings that couldn't be read whole hold defaults, which mustn't
+    /// read as changes made here ([`VaultPayload::as_base_of_unread`]). Kept in the settings,
+    /// so it holds after another start too, whose file is whole again.
+    pub(super) fn settle_unread_settings(&mut self, cx: &mut Context<Self>) {
+        let is_synced = self
+            .session
+            .as_ref()
+            .is_some_and(|session| !session.asks_first_sync);
+        let Some(store) = AppSettingsStore::try_global(cx).filter(|_| is_synced) else {
+            return;
+        };
+        let store = store.read(cx);
+        if store.were_read_whole() {
+            return;
+        }
+        let settings = store.settings();
+        let base = capture_vault(
+            settings,
+            // One that's switched off now can be switched on later.
+            &SyncCategories::default(),
+            None,
+            local_machine_id(cx).as_deref(),
+        )
+        .as_base_of_unread(settings.account.base.as_deref());
+        self.update_account(cx, |account| account.base = Some(base.into()));
     }
 
     /// Changes what the settings keep of the sync.

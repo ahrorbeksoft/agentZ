@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use agentz_protocol::accounts::{AccountId, AgentAccount, AgentAccounts, SharedAccountSection};
 use agentz_protocol::agents::{AgentId, AgentSettings};
@@ -26,6 +27,9 @@ use crate::terminal_entity::Terminal;
 use crate::thread_entity::AgentThread;
 
 use super::{ServerClient, ServerClientEvent};
+
+/// Each agent's accounts on a machine ([`ServerClient::accounts`]).
+pub type SharedAccounts = BTreeMap<AgentId, Arc<AgentAccounts>>;
 
 impl ServerClient {
     pub fn agent_settings(&self, agent_id: &str) -> AgentSettings {
@@ -139,15 +143,15 @@ impl ServerClient {
         }
     }
 
-    /// The agent's accounts.
-    pub fn accounts(&self, agent_id: &AgentId) -> AgentAccounts {
+    /// The agent's accounts. Shared, as views ask for them on every frame: each account has its
+    /// agent's whole model list.
+    pub fn accounts(&self, agent_id: &AgentId) -> Arc<AgentAccounts> {
         self.accounts.get(agent_id).cloned().unwrap_or_default()
     }
 
-    /// The agent's accounts, borrowed: [`Self::accounts`] without cloning every account's
-    /// settings. `None` while it has none.
+    /// [`Self::accounts`], or `None` while the agent has none.
     pub fn agent_accounts(&self, agent_id: &AgentId) -> Option<&AgentAccounts> {
-        self.accounts.get(agent_id)
+        self.accounts.get(agent_id).map(|accounts| &**accounts)
     }
 
     /// The account's own model preferences, if it keeps its own
@@ -174,8 +178,16 @@ impl ServerClient {
     }
 
     /// Every agent's accounts on the machine.
-    pub fn all_accounts(&self) -> &BTreeMap<AgentId, AgentAccounts> {
+    pub fn all_accounts(&self) -> &SharedAccounts {
         &self.accounts
+    }
+
+    /// Every agent's accounts as the server sends and the local copy keeps them.
+    pub(super) fn accounts_snapshot(&self) -> BTreeMap<AgentId, AgentAccounts> {
+        self.accounts
+            .iter()
+            .map(|(agent_id, accounts)| (agent_id.clone(), (**accounts).clone()))
+            .collect()
     }
 
     /// [`AgentAccounts::thread_color`], as `#rrggbb`.

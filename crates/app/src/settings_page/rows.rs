@@ -37,6 +37,15 @@ pub(super) fn render_loading_row(words: impl Into<SharedString>) -> AnyElement {
         .into_any_element()
 }
 
+/// What a list with nothing in it says.
+pub(super) fn render_empty_row(words: impl Into<SharedString>) -> AnyElement {
+    div()
+        .px_4()
+        .py_3()
+        .child(Label::new(words).size(LabelSize::Small).color(Color::Muted))
+        .into_any_element()
+}
+
 /// The account card's first row: a status dot or what failed's icon, what it means and why, and
 /// what to do about it.
 pub(super) fn render_status_row(

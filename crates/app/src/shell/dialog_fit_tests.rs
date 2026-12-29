@@ -316,7 +316,7 @@ fn dialogs_keep_their_width_on_desktop(cx: &mut TestAppContext) {
     assert!(shell_window.cx.debug_bounds("sheet-header").is_none());
     shell_window.dismiss();
 
-    // New Thread: rems(36.).
+    // The pickers are one width, New Thread and the command palette here.
     shell_window.open_new_thread();
     let modal = shell_window.bounds("new-thread-modal");
     assert_eq!(modal.size.width, rems(36.).to_pixels(rem_size));

@@ -64,6 +64,10 @@ impl AgentView {
             })
             .flatten();
         let panel_shows = panel.is_some();
+        if let Some(inspector) = &self.inspector {
+            let is_shown = panel_shows && !self.is_on_new_thread_screen && !self.is_kept;
+            inspector.update(cx, |inspector, cx| inspector.set_shown(is_shown, cx));
+        }
         let card_clearance = if is_card && panel_shows {
             self.card_clearance(window)
         } else {

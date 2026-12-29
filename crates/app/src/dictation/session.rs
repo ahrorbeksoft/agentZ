@@ -10,6 +10,8 @@
 //! vocabulary as it was when the dictation started spells the user's terms in the words heard
 //! and in the cleaned ones.
 
+mod handover;
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -27,6 +29,8 @@ use crate::dictation::vocabulary::Vocabulary;
 use crate::dictation::{self, ErrorCode, MicrophoneClaim, Recording, SourceEvent};
 use crate::machines::ThreadKey;
 use crate::sound::{self, Sound};
+
+pub(crate) use handover::NewPlace;
 
 /// As t3code's `HOLD_THRESHOLD_MS`: letting the shortcut go before this leaves voice input on
 /// in Auto mode; after it, letting go finishes.
@@ -857,12 +861,16 @@ impl DictationSession {
         if shown {
             return true;
         }
+        self.fail_as_edited(cx);
+        false
+    }
+
+    fn fail_as_edited(&mut self, cx: &mut Context<Self>) {
         self.fail(
             ErrorCode::DraftChanged,
             "The draft changed while voice input was running. The rest of the transcript was not added.",
             cx,
         );
-        false
     }
 
     /// Takes the words shown so far back out, as nothing was dictated.

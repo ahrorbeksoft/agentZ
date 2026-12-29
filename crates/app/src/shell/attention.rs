@@ -11,28 +11,6 @@ use crate::project_store::ThreadStatus;
 use crate::sound;
 
 impl Shell {
-    /// The threads waiting on the user, which the browser tab's icon counts.
-    #[cfg(target_family = "wasm")]
-    pub(super) fn waiting_thread_count(&self, cx: &App) -> usize {
-        let machines = self.machines.read(cx);
-        machines
-            .active_threads(cx)
-            .into_iter()
-            .filter_map(|(machine, thread)| {
-                machines
-                    .projects(machine, cx)?
-                    .read(cx)
-                    .thread_status(thread.id)
-            })
-            .filter(|status| {
-                matches!(
-                    status,
-                    ThreadStatus::PendingApproval | ThreadStatus::AwaitingInput
-                )
-            })
-            .count()
-    }
-
     /// The thread's sound, as the settings say, and a system notification while agentZ isn't
     /// focused, as t3code notifies.
     pub(super) fn notify_attention(
