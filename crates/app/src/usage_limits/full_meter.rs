@@ -15,7 +15,7 @@ use super::{format_resets_in, limit_tooltip, pace, pace_note};
 use crate::controls::render_figure_text;
 use crate::theme_colors::words_on_tint;
 
-const METER_GAP: Pixels = px(8.);
+pub(crate) const METER_GAP: Pixels = px(8.);
 const METER_HEIGHT: Pixels = px(6.);
 /// How much of the red the "Used up" pill has behind its words.
 const USED_UP_TINT: f32 = 0.16;
@@ -133,6 +133,8 @@ fn render_full_meter(
         .tooltip(limit_tooltip(window, now))
         .child(
             h_flex()
+                // The pill is lower than a figure; the bars side by side line up all the same.
+                .min_h(HeadlineSize::XSmall.line_height())
                 .gap_2()
                 .justify_between()
                 .child(

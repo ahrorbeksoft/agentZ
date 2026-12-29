@@ -283,6 +283,7 @@ impl SettingsPage {
                 div().debug_selector(|| "skill-cancel".into()).child(
                     ActionButton::new("skill-cancel", "Cancel")
                         .style(ActionStyle::Ghost)
+                        .touch_on_phone()
                         .on_click(cx.listener(|this, _, _, cx| this.close_skill_form(cx))),
                 ),
             )
@@ -290,6 +291,7 @@ impl SettingsPage {
                 div().debug_selector(|| "skill-save".into()).child(
                     ActionButton::new("skill-save", if is_saving { "Saving…" } else { "Save" })
                         .style(ActionStyle::Primary)
+                        .touch_on_phone()
                         .disabled(is_saving)
                         .on_click(cx.listener(|this, _, _, cx| this.save_skill_form(cx))),
                 ),

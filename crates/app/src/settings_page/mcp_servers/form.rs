@@ -378,6 +378,7 @@ impl SettingsPage {
                 div().debug_selector(|| "mcp-server-cancel".into()).child(
                     ActionButton::new("mcp-server-cancel", "Cancel")
                         .style(ActionStyle::Ghost)
+                        .touch_on_phone()
                         .on_click(cx.listener(|this, _, _, cx| this.close_mcp_server_form(cx))),
                 ),
             )
@@ -388,6 +389,7 @@ impl SettingsPage {
                         if is_saving { "Saving…" } else { "Save" },
                     )
                     .style(ActionStyle::Primary)
+                    .touch_on_phone()
                     .disabled(is_saving)
                     .on_click(cx.listener(|this, _, _, cx| this.save_mcp_server_form(cx))),
                 ),

@@ -387,7 +387,7 @@ impl SettingsPage {
         let row = h_flex()
             .pl(px(38.))
             .pr_4()
-            .py(px(9.))
+            .py(px(9.5))
             .gap_6()
             .justify_between()
             .child(div().min_w_0().child(render_row_title(name).truncate()))

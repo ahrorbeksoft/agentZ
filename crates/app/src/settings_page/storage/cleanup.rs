@@ -454,8 +454,8 @@ impl SettingsPage {
             render_row_with_note(
                 "Clean build output of idle pastures",
                 self.cleanup_set_on(CleanupRule::BuildOutput, &rules, on_shared, cx),
-                "Deletes target, .build, DerivedData and .turbo in a pasture whose thread has \
-                 been idle this long, keeping the pasture.",
+                "Deletes what builds left behind (target, .build, DerivedData, .turbo) in a \
+                 pasture whose thread has been idle this long.",
                 div()
                     .debug_selector(|| "cleanup-build-output".into())
                     .child(

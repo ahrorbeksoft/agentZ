@@ -15,7 +15,7 @@ pub(crate) mod model_limits;
 mod popover;
 pub(crate) mod refresh;
 
-pub(crate) use full_meter::render_full_meters;
+pub(crate) use full_meter::{METER_GAP, render_full_meters};
 pub(crate) use popover::{LimitResetAction, UsagePopover};
 
 use std::time::SystemTime;

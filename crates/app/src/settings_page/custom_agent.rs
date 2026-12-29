@@ -276,6 +276,7 @@ impl SettingsPage {
                 div().debug_selector(|| "custom-agent-cancel".into()).child(
                     ActionButton::new("custom-agent-cancel", "Cancel")
                         .style(ActionStyle::Ghost)
+                        .touch_on_phone()
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.close_custom_agent_form(window, cx)
                         })),
@@ -289,6 +290,7 @@ impl SettingsPage {
                         if is_saving { "Starting…" } else { "Save" },
                     )
                     .style(ActionStyle::Primary)
+                    .touch_on_phone()
                     .disabled(is_saving)
                     .on_click(
                         cx.listener(|this, _, window, cx| this.save_custom_agent_form(window, cx)),

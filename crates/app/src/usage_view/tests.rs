@@ -529,11 +529,16 @@ fn meters_stay_in_a_narrow_window(cx: &mut TestAppContext) {
             assert!(card.size.width >= px(131.), "{card:?} at {width:?}");
         }
     }
-    // Under the account at the narrowest.
-    cx.simulate_resize(gpui::size(px(320.), px(3000.)));
-    cx.run_until_parked();
-    let avatar = bounds(cx, "usage-mock-local-2-avatar");
-    assert!(bounds(cx, "usage-mock-local-2-window-0").top() > avatar.bottom());
+    // Under the account where only one would fit beside it, two across once there's room.
+    for (width, two_across) in [(px(320.), false), (px(460.), true)] {
+        cx.simulate_resize(gpui::size(width, px(3000.)));
+        cx.run_until_parked();
+        let avatar = bounds(cx, "usage-mock-local-2-avatar");
+        let first = bounds(cx, "usage-mock-local-2-window-0");
+        let second = bounds(cx, "usage-mock-local-2-window-1");
+        assert!(first.top() > avatar.bottom(), "{width:?}");
+        assert_eq!(first.top() == second.top(), two_across, "{width:?}");
+    }
 }
 
 /// Three windows side by side, the first running out: at the sheet's narrowest and widest its

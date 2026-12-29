@@ -157,7 +157,12 @@ impl UsageView {
                 NoLimits::NoAgents { .. } | NoLimits::NoneReported { .. }
             );
         if has_button {
-            focus_next_button(&[self.button_focus.clone()], forward, window, cx);
+            focus_next_button(
+                std::slice::from_ref(&self.button_focus),
+                forward,
+                window,
+                cx,
+            );
         } else {
             cx.propagate();
         }

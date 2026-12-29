@@ -175,11 +175,7 @@ impl SettingsPage {
                         v_flex()
                             .gap_0p5()
                             .child(Label::new(format!("@{username}")))
-                            .child(
-                                Label::new(host.to_string())
-                                    .size(LabelSize::Small)
-                                    .color(Color::Muted),
-                            ),
+                            .child(Label::new(host).size(LabelSize::Small).color(Color::Muted)),
                     ),
             )
             .child(

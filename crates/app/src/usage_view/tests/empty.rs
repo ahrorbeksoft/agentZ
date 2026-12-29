@@ -139,7 +139,7 @@ fn no_limits_offers_an_account(cx: &mut TestAppContext) {
     let mock = AgentId::new("mock");
     assert_eq!(
         *asked.borrow(),
-        [("add account", MachineId::Remote(1), Some(mock.clone()))]
+        [("add account", MachineId::Remote(1), Some(mock))]
     );
 
     let registry = cx.update(|_, cx| {

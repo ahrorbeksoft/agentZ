@@ -229,3 +229,19 @@ fn full_meters_wrap_at_one_width(cx: &mut TestAppContext) {
     }
     assert!((cards[1].top() - cards[0].bottom() - px(8.)).abs() < px(1.));
 }
+
+/// A window that's used up has a pill in place of its number, lower than one.
+#[gpui::test]
+fn bars_side_by_side_line_up(cx: &mut TestAppContext) {
+    let (view, cx) = meters(cx);
+    show(&view, vec![window(62.), window(100.)], cx);
+    let bar = |index: usize, cx: &mut VisualTestContext| {
+        let selector: &'static str = format!("limit-dialog-bar-{index}").leak();
+        cx.debug_bounds(selector).expect("a window's bar")
+    };
+    let (left, used_up) = (bar(0, cx), bar(1, cx));
+    assert!(
+        (left.top() - used_up.top()).abs() < px(0.5),
+        "{left:?} {used_up:?}"
+    );
+}

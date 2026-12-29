@@ -25,7 +25,7 @@ use crate::settings_page::{
 };
 use crate::theme_colors::soft_card_shadow;
 use crate::usage_limits::model_limits::tone_of;
-use crate::usage_limits::{render_full_meters, windows_with_pool_labels};
+use crate::usage_limits::{METER_GAP, render_full_meters, windows_with_pool_labels};
 
 /// Figures that may still change: a read under way, or one from a machine that can't be
 /// reached (topic 17 A of `design/usage-stats`).
@@ -264,6 +264,12 @@ impl UsageView {
                         move || format!("{key}-windows")
                     })
                     .flex_1()
+                    // Under the account once only one would fit beside it.
+                    .flex_basis(if windows.len() > 1 {
+                        LEAST_METER_WIDTH * 2. + METER_GAP
+                    } else {
+                        LEAST_METER_WIDTH
+                    })
                     .min_w(LEAST_METER_WIDTH)
                     .when(is_dimmed, |windows| windows.opacity(DIMMED_OPACITY))
                     .child(render_full_meters(
