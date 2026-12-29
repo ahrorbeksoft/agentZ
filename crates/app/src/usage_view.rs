@@ -10,9 +10,11 @@
 //! thread panel meters'.
 //!
 //! `accounts.rs` merges the machines' accounts, `pool.rs` adds an agent's up, `rows.rs` draws
-//! the groups and rows, and `hover_card.rs` a row's hover card.
+//! the groups and rows, `hover_card.rs` a row's hover card, and `empty.rs` what the page says
+//! with no limits to show (`design/december-29` topic 7b).
 
 mod accounts;
+mod empty;
 mod hover_card;
 mod pool;
 mod rows;
@@ -37,12 +39,14 @@ use util::ResultExt as _;
 use crate::agent_icons::agent_logo;
 use crate::app_settings::AppSettingsStore;
 use crate::confirm_dialog::ConfirmRequest;
+use crate::form_fields::{FocusNextField, FocusPreviousField};
 use crate::machines::{MachineId, Machines};
+use crate::names::join_names;
 use crate::quick_loading::loading_line;
 use crate::settings_page::{SETTINGS_CORNER_RADIUS, counts_as_installed};
 use crate::sheet_header::{
-    self, CloseSheet, MachineFilter, Reach, join_names, machine_filter, machine_reach,
-    machine_state, render_sheet_header,
+    self, CloseSheet, MachineFilter, Reach, machine_filter, machine_reach, machine_state,
+    render_sheet_header,
 };
 use crate::usage_limits::refresh::{READ_TIMEOUT, ReadMark};
 use crate::usage_timeline::{TimelineAccount, TimelineAgent, TimelineZoom, UsageTimeline};
@@ -71,6 +75,16 @@ pub enum UsageViewEvent {
         machine: MachineId,
         agent_id: AgentId,
     },
+    /// Settings › Agents' registry on the machine, with no agent installed to show limits of.
+    InstallAgent {
+        machine: MachineId,
+    },
+    /// Settings › Agents on the machine, to add an account that has limits: to `agent_id`,
+    /// with its dialog open, when it's the only agent that can report them.
+    AddAccount {
+        machine: MachineId,
+        agent_id: Option<AgentId>,
+    },
 }
 
 /// One machine's account of an agent.
@@ -84,6 +98,8 @@ struct Refresh {
 
 pub struct UsageView {
     focus_handle: FocusHandle,
+    /// The button of the message shown with no limits.
+    button_focus: FocusHandle,
     machines: Entity<Machines>,
     timeline_zoom: TimelineZoom,
     /// The timeline's tracks' width when last drawn.
@@ -126,6 +142,7 @@ impl UsageView {
         });
         Self {
             focus_handle: cx.focus_handle(),
+            button_focus: cx.focus_handle(),
             machines,
             timeline_zoom: TimelineZoom::default(),
             timeline_width: px(488.),
@@ -151,14 +168,17 @@ impl UsageView {
 
     /// The agents and their accounts on the machines shown.
     fn usage_agents(&self, cx: &App) -> Vec<UsageAgent> {
-        let shown = self.shown_machines(cx);
+        self.usage_agents_on(&self.shown_machines(cx), cx)
+    }
+
+    fn usage_agents_on(&self, on: &[MachineId], cx: &App) -> Vec<UsageAgent> {
         let machines: Vec<MachineAccounts> = self
             .machines
             .read(cx)
             .clients()
             .iter()
             .map(|client| client.read(cx))
-            .filter(|client| shown.contains(&client.machine()))
+            .filter(|client| on.contains(&client.machine()))
             .map(|client| MachineAccounts {
                 machine: client.machine(),
                 agents: client
@@ -486,14 +506,42 @@ impl UsageView {
         )
     }
 
+    /// The agents' cards and the timeline, in the page that scrolls.
+    fn render_page(
+        &self,
+        agents: &[UsageAgent],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let sections = self.render_body(agents, cx);
+        div()
+            .id("usage-body-scroll")
+            .flex_1()
+            .min_h_0()
+            .child(
+                v_flex()
+                    .id("usage-body")
+                    .size_full()
+                    .px(px(24.))
+                    .py(px(20.))
+                    .gap(px(16.))
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    // Each its own height, not shrunk to fit the sheet: the body scrolls.
+                    .children(sections.into_iter().map(|section| {
+                        v_flex()
+                            .flex_none()
+                            .w_full()
+                            .max_w(px(960.))
+                            .mx_auto()
+                            .child(section)
+                    })),
+            )
+            .vertical_scrollbar_for(&self.scroll, window, cx)
+            .into_any_element()
+    }
+
     fn render_body(&self, agents: &[UsageAgent], cx: &mut Context<Self>) -> Vec<AnyElement> {
-        if agents.is_empty() {
-            return vec![
-                Label::new("No agent on these machines reports its accounts' limits.")
-                    .color(Color::Muted)
-                    .into_any_element(),
-            ];
-        }
         let now = crate::clock::now();
         let mut sections: Vec<AnyElement> = agents
             .iter()
@@ -580,11 +628,32 @@ impl Render for UsageView {
         let agents = self.usage_agents(cx);
         let header = self.render_header(window, cx);
         let status = self.render_status_line(cx);
-        let body = self.render_body(&agents, cx);
+        let body = if agents.is_empty() {
+            let why = self.no_limits(cx);
+            div()
+                .flex_1()
+                .min_h_0()
+                .children(self.render_no_limits(why, cx))
+                .into_any_element()
+        } else {
+            self.render_page(&agents, window, cx)
+        };
+        // The message went, or its button did, and with it what had the keys.
+        if !self.has_empty_button(cx) && self.button_focus.is_focused(window) {
+            cx.defer_in(window, |this, window, cx| {
+                window.focus(&this.focus_handle, cx)
+            });
+        }
         v_flex()
             .key_context(sheet_header::KEY_CONTEXT)
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|_, _: &CloseSheet, _, cx| cx.emit(UsageViewEvent::Close)))
+            .on_action(cx.listener(|this, _: &FocusNextField, window, cx| {
+                this.focus_button(true, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &FocusPreviousField, window, cx| {
+                this.focus_button(false, window, cx)
+            }))
             .size_full()
             // A narrow window is all the sheet's, as Settings fills it.
             .when(!crate::responsive::is_phone(window), |sheet| {
@@ -597,32 +666,6 @@ impl Render for UsageView {
             .overflow_hidden()
             .child(header)
             .children(status)
-            .child(
-                div()
-                    .id("usage-body-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .child(
-                        v_flex()
-                            .id("usage-body")
-                            .size_full()
-                            .px(px(24.))
-                            .py(px(20.))
-                            .gap(px(16.))
-                            .overflow_y_scroll()
-                            .track_scroll(&self.scroll)
-                            // Each its own height, not shrunk to fit the sheet: the body
-                            // scrolls.
-                            .children(body.into_iter().map(|section| {
-                                v_flex()
-                                    .flex_none()
-                                    .w_full()
-                                    .max_w(px(960.))
-                                    .mx_auto()
-                                    .child(section)
-                            })),
-                    )
-                    .vertical_scrollbar_for(&self.scroll, window, cx),
-            )
+            .child(body)
     }
 }

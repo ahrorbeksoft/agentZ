@@ -133,7 +133,7 @@ fn waking_retries_and_checks_machines_over_ssh(cx: &mut TestAppContext) {
         assert!(client.woke_at.is_some());
     });
     assert_eq!(retry_requested.try_recv(), Ok(Some(Retry::Woke)));
-    assert_eq!(check_requests.try_recv(), Ok(()));
+    assert_eq!(check_requests.try_recv(), Ok(CheckConnection::Woke));
 }
 
 /// t3code's `NetworkChanged`: joining another network tries the routes above the one in use
@@ -156,7 +156,7 @@ fn a_network_change_probes_checks_and_retries(cx: &mut TestAppContext) {
         client.network_changed();
     });
     assert_eq!(probe_requests.try_recv().ok(), Some(false));
-    assert_eq!(check_requests.try_recv(), Ok(()));
+    assert_eq!(check_requests.try_recv(), Ok(CheckConnection::Woke));
     assert_eq!(retry_requested.try_recv(), Ok(Some(Retry::Woke)));
 }
 

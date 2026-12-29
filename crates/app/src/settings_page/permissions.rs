@@ -21,6 +21,7 @@ use super::rows::{
 use super::search::searchable;
 use super::{Section, SettingsPage};
 use crate::machines::MachineId;
+use crate::settings_page::rows::row_button;
 
 /// t3code's `MAC_PERMISSION_SETTINGS_URLS`.
 fn settings_url(permission: MacPermission) -> &'static str {
@@ -179,12 +180,11 @@ impl SettingsPage {
             Some(false) | None => div()
                 .debug_selector(move || format!("{}-open-settings", selector(permission)))
                 .child(
-                    Button::new(selector(permission), "Open System Settings")
-                        .style(ButtonStyle::Outlined)
-                        .label_size(LabelSize::Small)
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                    row_button(selector(permission), "Open System Settings").on_click(
+                        cx.listener(move |this, _, _, cx| {
                             this.open_system_settings(permission, cx)
-                        })),
+                        }),
+                    ),
                 )
                 .into_any_element(),
         };

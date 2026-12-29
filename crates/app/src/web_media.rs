@@ -1,6 +1,6 @@
 //! Sound and speech in the web app: the page's audio plays the sounds the desktop app plays
 //! with the system's player (`sound.rs`), and its speech synthesis reads replies aloud as
-//! the system's voice does (`agent_view/reply_footer.rs`).
+//! the system's voice does (`agent_view/read_aloud.rs`).
 
 use std::cell::RefCell;
 use std::collections::HashMap;

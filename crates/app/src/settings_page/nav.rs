@@ -194,12 +194,14 @@ impl SettingsPage {
 
     pub(super) fn render_nav(
         &self,
+        reveals_open_page: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let colors = cx.theme().colors().clone();
         let is_phone = crate::responsive::is_phone(window);
         let mut items = Vec::new();
+        let mut open_page = None;
         for (heading, pages) in PAGES {
             let pages: Vec<_> = pages
                 .iter()
@@ -210,6 +212,9 @@ impl SettingsPage {
             }
             items.push(render_nav_heading(heading));
             for (label, icon, section) in pages {
+                if *section == self.section {
+                    open_page = Some(items.len());
+                }
                 items.push(self.render_nav_item(
                     *label,
                     Some(*icon),
@@ -231,6 +236,9 @@ impl SettingsPage {
         }
         for page in projects {
             let icon = render_project_icon(page.machine, &page.project, px(16.), cx);
+            if page.section == self.section {
+                open_page = Some(items.len());
+            }
             items.push(self.render_nav_item(
                 page.title,
                 None,
@@ -241,6 +249,11 @@ impl SettingsPage {
                 cx,
             ));
         }
+        if let Some(index) = open_page.filter(|_| reveals_open_page) {
+            self.nav_scroll.scroll_to_item(index);
+        }
+        // An empty list's padding alone overflows it, for a scrollbar as tall as the list.
+        let has_items = !items.is_empty();
         v_flex()
             .key_context(super::NAV_KEY_CONTEXT)
             .on_action(cx.listener(|this, _: &menu::SelectNext, window, cx| {
@@ -298,7 +311,10 @@ impl SettingsPage {
                     .border_color(colors.border)
                     .child(self.render_search_box(window, cx)),
             )
-            .child(
+            .child(if is_phone && self.shows_no_results() {
+                // No page beside the list to say it on.
+                self.render_no_results()
+            } else {
                 // The scrollbar belongs to this non-scrolling wrapper, as in Zed, so it stays put
                 // while the list moves.
                 div()
@@ -317,8 +333,11 @@ impl SettingsPage {
                             .gap_1()
                             .children(items),
                     )
-                    .vertical_scrollbar_for(&self.nav_scroll, window, cx),
-            )
+                    .when(has_items, |list| {
+                        list.vertical_scrollbar_for(&self.nav_scroll, window, cx)
+                    })
+                    .into_any_element()
+            })
     }
 
     fn render_nav_item(
@@ -352,11 +371,8 @@ impl SettingsPage {
                 let id = id.clone();
                 move || id.to_string()
             })
-            .h(if is_phone {
-                crate::responsive::TOUCH_TARGET_MIN
-            } else {
-                px(32.)
-            })
+            .h(rems(2.))
+            .when(is_phone, |item| item.h(crate::responsive::TOUCH_TARGET_MIN))
             .px_2p5()
             .gap_2()
             .rounded_lg()

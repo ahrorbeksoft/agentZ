@@ -76,30 +76,22 @@ fn shows_the_agents_notices_and_compactions(cx: &mut TestAppContext) {
         );
     });
     cx.run_until_parked();
-    // Tall enough that opening the summary keeps its collapse button inside the window.
-    cx.simulate_resize(gpui::size(px(1200.), px(1000.)));
-    cx.run_until_parked();
-    click_on("compaction-1", cx);
+    click_on("compaction-line-1", cx);
     assert!(view.read_with(cx, |view, _| view.expanded_compactions.contains(&1)));
-
-    // The expanded summary's full-width icon button says it collapses it.
-    let compaction = cx.debug_bounds("compaction-1").expect("the compaction");
-    assert!(cx.debug_bounds("tooltip-Collapse Summary").is_none());
     // The completed summary appends to the empty markdown made while the compaction ran.
-    // Let that coalesced append and parse finish before pointing at the strip it moves.
     cx.executor()
         .advance_clock(super::super::entries::MARKDOWN_APPEND_DELAY);
     cx.run_until_parked();
-    let collapse = cx
-        .debug_bounds("compaction-summary-collapse-1")
-        .expect("the collapse button")
-        .center();
-    cx.simulate_mouse_move(collapse, None, gpui::Modifiers::none());
-    cx.executor().advance_clock(Duration::from_secs(1));
-    cx.run_until_parked();
-    assert!(cx.debug_bounds("tooltip-Collapse Summary").is_some());
-    cx.simulate_mouse_move(compaction.center(), None, gpui::Modifiers::none());
-    cx.run_until_parked();
+    let line = cx.debug_bounds("compaction-line-1").expect("the line");
+    let card = cx.debug_bounds("compaction-card-1").expect("the summary");
+    assert!(card.top() >= line.bottom(), "{card:?} under {line:?}");
+    assert!(
+        cx.debug_bounds("compaction-show-less-1").is_none(),
+        "a short summary closes by its line alone"
+    );
+    // The line closes it again.
+    click_on("compaction-line-1", cx);
+    assert!(cx.debug_bounds("compaction-card-1").is_none());
 
     thread.update(cx, |thread, cx| {
         thread.update_state_for_test(
@@ -220,21 +212,75 @@ fn an_opened_compaction_scrolls_into_view(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     assert_eq!(compaction_index, 41);
-    click_on("compaction-41", cx);
+    click_on("compaction-line-41", cx);
     cx.executor()
         .advance_clock(super::super::entries::MARKDOWN_APPEND_DELAY);
     cx.run_until_parked();
-    let collapse = cx
-        .debug_bounds("compaction-summary-collapse-41")
-        .expect("the collapse button");
+    let card = cx.debug_bounds("compaction-card-41").expect("the summary");
     let conversation = cx
         .debug_bounds("agent-conversation")
         .expect("the conversation");
     assert!(
-        collapse.bottom() <= conversation.bottom(),
-        "{collapse:?} outside {conversation:?}"
+        card.bottom() <= conversation.bottom(),
+        "{card:?} outside {conversation:?}"
     );
     assert!(cx.debug_bounds("scroll-to-end").is_none());
+}
+
+/// A compaction's summary taller than the conversation's view ends in Show Less, so it can be
+/// closed from its end.
+#[gpui::test]
+fn a_summary_taller_than_the_view_closes_from_its_end(cx: &mut TestAppContext) {
+    use agentz_protocol::thread::Compaction;
+
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let mut compaction = Compaction::new(acp::CompactionId::new("compaction-tall"));
+    compaction.status = acp::CompactionStatus::Completed;
+    compaction.summary = "- Kept a part of the plan.\n".repeat(60);
+    let mut entries = vec![
+        Entry::UserMessage("/compact".into()),
+        Entry::Compaction(compaction),
+    ];
+    for index in 0..20 {
+        entries.push(Entry::UserMessage(format!("Fix part {index}")));
+        entries.push(Entry::AgentMessage(format!("Fixed part {index}.")));
+    }
+    thread.update(cx, |thread, cx| thread.set_entries_for_test(entries, cx));
+    cx.simulate_resize(gpui::size(px(1200.), px(500.)));
+    cx.run_until_parked();
+    // The conversation opens at its end.
+    view.update(cx, |view, cx| {
+        view.list_state.scroll_to(gpui::ListOffset {
+            item_ix: 0,
+            offset_in_item: px(0.),
+        });
+        cx.notify();
+    });
+    cx.run_until_parked();
+    click_on("compaction-line-1", cx);
+    cx.run_until_parked();
+    let height = cx
+        .debug_bounds("compaction-1")
+        .expect("the compaction")
+        .size
+        .height;
+    view.update(cx, |view, cx| {
+        view.list_state.scroll_to(gpui::ListOffset {
+            item_ix: view.entry_row(1),
+            offset_in_item: height - px(200.),
+        });
+        cx.notify();
+    });
+    cx.run_until_parked();
+    click_on("compaction-show-less-1", cx);
+    assert!(cx.debug_bounds("compaction-card-1").is_none());
+    // Its line stays in view, not what comes after it.
+    let line = cx.debug_bounds("compaction-line-1").expect("the line");
+    let conversation = cx
+        .debug_bounds("agent-conversation")
+        .expect("the conversation");
+    assert!(conversation.contains(&line.center()), "{line:?}");
 }
 
 /// An archived thread takes no messages, so there's nothing to start.
@@ -273,6 +319,65 @@ fn an_error_callout_copies_and_dismisses(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(cx.debug_bounds("copy-error").is_some());
     assert!(cx.debug_bounds("dismiss-error").is_some());
+
+    // Tried again, the same failure shows again.
+    click_on("dismiss-error", cx);
+    assert!(cx.debug_bounds("copy-error").is_none());
+    for status in [
+        ConnectionStatus::Connecting,
+        ConnectionStatus::Failed("Permission denied".into()),
+    ] {
+        thread.update(cx, |thread, cx| thread.set_status_for_test(status, cx));
+        cx.run_until_parked();
+    }
+    assert!(cx.debug_bounds("copy-error").is_some());
+}
+
+/// A closed error uncovers the one behind it, and one that happens again after it was closed
+/// shows again.
+#[gpui::test]
+fn a_dismissed_error_hides_no_other(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(vec![Entry::UserMessage("Build it".into())], cx);
+        thread.set_status_for_test(ConnectionStatus::Failed("No such file".into()), cx);
+    });
+    let opening_failed = |cx: &mut VisualTestContext| {
+        view.update(cx, |view, cx| {
+            view.continue_error = Some("Couldn't open in Zed: it isn't running".into());
+            cx.notify();
+        });
+        cx.run_until_parked();
+    };
+    let copied = |cx: &mut VisualTestContext| {
+        click_on("copy-error", cx);
+        let copied = cx.read_from_clipboard().and_then(|item| item.text());
+        cx.executor().advance_clock(Duration::from_secs(3));
+        cx.run_until_parked();
+        copied
+    };
+    opening_failed(cx);
+    view.update(cx, |view, cx| {
+        view.attachment_error = Some("The picture is too big".into());
+        cx.notify();
+    });
+    cx.run_until_parked();
+    for error in [
+        "No such file",
+        "Couldn't open in Zed: it isn't running",
+        "The picture is too big",
+    ] {
+        assert_eq!(copied(cx).as_deref(), Some(error));
+        click_on("dismiss-error", cx);
+    }
+    assert!(cx.debug_bounds("composer-error").is_none());
+
+    opening_failed(cx);
+    assert_eq!(
+        copied(cx).as_deref(),
+        Some("Couldn't open in Zed: it isn't running")
+    );
 }
 
 /// A JSON error shows its message and status, cut to that until Show Full Error opens the
@@ -329,11 +434,15 @@ fn a_long_error_is_cut_until_opened(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("toggle-full-error").is_none());
 }
 
-/// A message the agent wanted a login for is marked "Not sent" under it, with Retry, which
-/// works once the agent is ready. A message whose turn failed before any reply has it too.
+/// A message the agent wanted a login for is marked "Not sent" under it, with Log In, which
+/// opens the login's dialog, and Retry once the agent is ready. A message whose turn failed before any reply has it too.
 #[gpui::test]
 fn failed_messages_have_retry(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
+    cx.update(|window, cx| {
+        let view = view.clone();
+        window.replace_root(cx, |_, cx| LoginHost::new(view, cx));
+    });
     let thread = view.read_with(cx, |view, _| view.thread.clone());
     let client = view.read_with(cx, |view, _| view.client.clone());
     let retries = |cx: &mut VisualTestContext| {
@@ -353,9 +462,12 @@ fn failed_messages_have_retry(cx: &mut TestAppContext) {
         );
     });
     cx.run_until_parked();
-    let retry = cx.debug_bounds("retry-message").expect("Retry");
-    cx.simulate_click(retry.center(), gpui::Modifiers::none());
+    assert!(cx.debug_bounds("retry-message").is_none());
+    click("log-in-to-send", cx);
+    assert!(cx.debug_bounds("login-dialog").is_some());
+    cx.simulate_keystrokes("escape");
     cx.run_until_parked();
+    assert!(cx.debug_bounds("login-dialog").is_none());
     assert_eq!(retries(cx), 0, "not before the agent is logged in");
 
     thread.update(cx, |thread, cx| {
@@ -627,6 +739,54 @@ fn an_empty_threads_login_is_a_card(cx: &mut TestAppContext) {
         "still unfolded, where Back came from"
     );
     assert!(cx.debug_bounds("login-back").is_none());
+}
+
+/// In a window too short for it, an empty thread's login scrolls over the composer, from the
+/// card's top to its last line.
+#[gpui::test]
+fn a_login_taller_than_its_room_scrolls(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(
+            |state| {
+                state.status = ConnectionStatus::AuthRequired;
+                state.auth_methods = (0..8)
+                    .map(|index| {
+                        acp::AuthMethod::Agent(acp::AuthMethodAgent::new(
+                            format!("way-{index}"),
+                            format!("Way {index}"),
+                        ))
+                    })
+                    .collect();
+            },
+            cx,
+        )
+    });
+    cx.simulate_resize(gpui::size(px(1000.), px(1400.)));
+    cx.run_until_parked();
+    click("login-other-ways", cx);
+    let room = cx.debug_bounds("agent-conversation").expect("its room");
+    let card = cx.debug_bounds("login-card").expect("the login");
+    assert!(
+        (card.center().y - room.center().y).abs() < px(12.),
+        "in the middle where it fits: {card:?} in {room:?}"
+    );
+
+    cx.simulate_resize(gpui::size(px(1000.), px(420.)));
+    cx.run_until_parked();
+    let room = cx.debug_bounds("agent-conversation").expect("its room");
+    let card = cx.debug_bounds("login-card").expect("the login");
+    assert!(card.size.height > room.size.height, "{card:?} in {room:?}");
+    assert!(card.top() >= room.top(), "its top shows first: {card:?}");
+    cx.simulate_event(gpui::ScrollEvent {
+        position: room.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-10_000.))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    let card = cx.debug_bounds("login-card").expect("the login");
+    assert!(card.bottom() <= room.bottom(), "{card:?} in {room:?}");
 }
 
 /// After a message, the login is a notice over the composer, and the message that didn't go is

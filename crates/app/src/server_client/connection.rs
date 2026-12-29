@@ -32,9 +32,9 @@ use super::relay_access;
 #[cfg(target_family = "wasm")]
 use super::web::{Connector, InstallOver};
 use super::{
-    ATTENTION_RETRY_DELAY, MAX_RETRY_DELAY, MIN_RETRY_DELAY, MachineStatus, REMOTE_MAX_RETRY_DELAY,
-    REMOTE_MIN_RETRY_DELAY, Retry, STABLE_CONNECTION_PERIOD, ServerClient, ServerClientEvent,
-    Transport, WAKE_RECOVERY_PERIOD, WAKE_RETRY_DELAY,
+    ATTENTION_RETRY_DELAY, CheckConnection, MAX_RETRY_DELAY, MIN_RETRY_DELAY, MachineStatus,
+    REMOTE_MAX_RETRY_DELAY, REMOTE_MIN_RETRY_DELAY, Retry, STABLE_CONNECTION_PERIOD, ServerClient,
+    ServerClientEvent, Transport, WAKE_RECOVERY_PERIOD, WAKE_RETRY_DELAY,
 };
 #[cfg(not(target_family = "wasm"))]
 use native::{Connector, InstallOver};
@@ -364,7 +364,13 @@ impl ServerClient {
 
 /// How often, while connected, the round trip is measured and the routes above the one in
 /// use are tried (t3code moves back up as a route answers).
-const PROBE_INTERVAL: Duration = Duration::from_secs(30);
+/// A browser does so more seldom, for a phone's battery: each try opens a connection over every
+/// route above, and it tries at once anyway when its network changes or its page shows again.
+const PROBE_INTERVAL: Duration = if cfg!(target_family = "wasm") {
+    Duration::from_secs(180)
+} else {
+    Duration::from_secs(30)
+};
 
 /// Which of the routes below the one in use a probe checks, besides trying those above it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -610,8 +616,13 @@ pub(super) async fn maintain_connection(
                             })
                             .detach();
                         }
-                        _ = check_requests.next() => {
-                            if liveness.ping_now(Instant::now()) {
+                        check = check_requests.next() => {
+                            let now = Instant::now();
+                            let pings = match check {
+                                Some(CheckConnection::AnswerDue) => liveness.answer_is_due(now),
+                                Some(CheckConnection::Woke) | None => liveness.ping_now(now),
+                            };
+                            if pings {
                                 drop(connection.request(Request::Ping));
                             }
                         }

@@ -186,7 +186,8 @@ impl AgentView {
             .child(
                 h_flex()
                     .id("queue-summary")
-                    .gap_1()
+                    // No gap after the arrow's button, whose padding is one: the words start
+                    // where the messages' do.
                     .cursor_pointer()
                     .child(Disclosure::new("queue-disclosure", expanded))
                     .child(Label::new(title).size(LabelSize::Small).color(Color::Muted))
@@ -400,7 +401,7 @@ impl AgentView {
                                 .child(
                                     Button::new(("send-queued-now", index), "Send Now")
                                         .label_size(LabelSize::Small)
-                                        .when(is_next, |this| this.style(ButtonStyle::Outlined))
+                                        .style(ButtonStyle::Outlined)
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.list_state.scroll_to_end();
                                             this.thread.update(cx, |thread, cx| {
@@ -577,7 +578,7 @@ impl AgentView {
         true
     }
 
-    /// The bar above the message editor: plan, edited files and queued messages. What the
+    /// The bar above the message editor: the plan and queued messages. What the
     /// agent left running ends the conversation instead. Subthreads aren't listed there:
     /// they're rows under the parent in the sidebar and cards in the conversation
     /// (`design/subthreads-machines/decisions.md`, topic 3).

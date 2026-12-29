@@ -257,10 +257,10 @@ fn the_line_of_a_stoppable_subagent_has_stop(cx: &mut TestAppContext) {
     );
 }
 
-/// Ctrl-minus and Minimize both open the parent, and the command palette offers it only in
-/// a subthread.
+/// Zed's Go Back and the parent's name in the header both open the parent, and the command
+/// palette offers it only in a subthread. Off macOS Ctrl-minus is the text size's.
 #[gpui::test]
-fn ctrl_minus_opens_the_parent(cx: &mut TestAppContext) {
+fn go_back_opens_the_parent(cx: &mut TestAppContext) {
     let (view, cx) = open_in(subthreads_snapshot(&[10]), 10, false, cx);
     let opened = opened_threads(&view, cx);
     cx.update(|window, cx| {
@@ -273,12 +273,16 @@ fn ctrl_minus_opens_the_parent(cx: &mut TestAppContext) {
             .collect();
         assert!(actions.contains(&"agent::OpenParentThread"));
     });
-    cx.simulate_keystrokes("ctrl--");
+    if !cfg!(target_os = "macos") {
+        cx.simulate_keystrokes("ctrl--");
+        assert!(opened.borrow().is_empty(), "it makes the text smaller");
+    }
+    cx.simulate_keystrokes(crate::platform_keys("ctrl--", "ctrl-alt--"));
     assert_eq!(*opened.borrow(), vec![ThreadId(2)]);
-    let minimize = cx
+    let parent = cx
         .debug_bounds("thread-header-parent")
         .expect("the way back");
-    cx.simulate_click(minimize.center(), gpui::Modifiers::none());
+    cx.simulate_click(parent.center(), gpui::Modifiers::none());
     assert_eq!(*opened.borrow(), vec![ThreadId(2); 2]);
 }
 

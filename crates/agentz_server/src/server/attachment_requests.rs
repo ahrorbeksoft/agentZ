@@ -31,7 +31,8 @@ impl Server {
             | Request::CopyAttachment { thread_id, .. }
             | Request::Attachment { thread_id, .. }
             | Request::ImageFile { thread_id, .. }
-            | Request::UploadFile { thread_id, .. } => *thread_id,
+            | Request::UploadFile { thread_id, .. }
+            | Request::ReadUploadedFile { thread_id, .. } => *thread_id,
             _ => {
                 return self.respond(
                     client,
@@ -42,6 +43,14 @@ impl Server {
         };
         if let Err(error) = self.existing_thread(thread_id) {
             return self.respond(client, request_id, Err(error));
+        }
+        if matches!(
+            request,
+            Request::AddAttachment { .. }
+                | Request::CopyAttachment { .. }
+                | Request::UploadFile { .. }
+        ) {
+            self.attachment_kept_for_draft(thread_id);
         }
         let attachments = self.attachments_for_thread(thread_id);
         let copied_from = match &request {
@@ -73,6 +82,12 @@ impl Server {
                 attachments
                     .add_file(&name, &bytes)
                     .map(Response::UploadedFile)
+            }
+            Request::ReadUploadedFile { path, .. } => {
+                let bytes = attachments.read_file(&path)?;
+                Ok(Response::UploadedFileData(bytes.map(|bytes| {
+                    base64::engine::general_purpose::STANDARD.encode(bytes)
+                })))
             }
             _ => Err(anyhow!("not an attachment request")),
         };

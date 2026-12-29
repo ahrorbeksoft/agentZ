@@ -269,6 +269,15 @@ pub const LOCAL_MACHINE_NAME: &str = if cfg!(target_family = "wasm") {
     "This Computer"
 };
 
+/// [`LOCAL_MACHINE_NAME`] inside a sentence.
+pub const LOCAL_MACHINE_IN_SENTENCE: &str = if cfg!(target_family = "wasm") {
+    "this browser"
+} else if cfg!(target_os = "macos") {
+    "this Mac"
+} else {
+    "this computer"
+};
+
 pub fn init(cx: &mut App) {
     let settings = AppSettingsStore::global(cx);
     let machines = cx.new(|cx| {
@@ -629,6 +638,8 @@ impl Machines {
                         undo.clone(),
                     )),
                     ProjectStoreEvent::Refused => cx.emit(MachinesEvent::Refused(machine)),
+                    // Its views' to follow.
+                    ProjectStoreEvent::Deleting(_) | ProjectStoreEvent::DraftDiscarded(_) => {}
                 }),
             ],
         );

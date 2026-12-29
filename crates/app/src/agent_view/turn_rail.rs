@@ -269,14 +269,14 @@ impl AgentView {
         let previous_button = self.render_turn_button(
             "previous-turn",
             IconName::ChevronUp,
-            "Previous turn",
+            "Previous Turn",
             buttons_fit.then_some(previous),
             cx,
         );
         let next_button = self.render_turn_button(
             "next-turn",
             IconName::ChevronDown,
-            "Next turn",
+            "Next Turn",
             buttons_fit.then_some(next),
             cx,
         );

@@ -6,13 +6,13 @@
 //! Under them: Check Now, Reconnect, and the last route changes (10 A, E and D).
 
 use agentz_client::routes::{Route, RouteKind};
-use gpui::{AnyElement, ClickEvent, Context, Entity, Render, Window};
+use gpui::{AnyElement, ClickEvent, Context, Entity, Render, Task, Window};
 use ui::{Switch, Tooltip, prelude::*};
 
 use super::{render_route, round_trip_text};
 use crate::app_settings::SavedRoute;
 use crate::controls::fold_arrow;
-use crate::machines::MachineId;
+use crate::machines::{LOCAL_MACHINE_IN_SENTENCE, MachineId};
 use crate::quick_loading::ask_again_icon;
 use crate::server_client::{RouteSource, RouteStatus, ServerClient, route_icon};
 use crate::settings_page::{SettingsPage, account_tag};
@@ -50,6 +50,22 @@ impl Render for DraggedRouteKindView {
             .child(Icon::new(route_icon(self.kind)).size(IconSize::XSmall))
             .child(Label::new(self.kind.label()).size(LabelSize::Small))
     }
+}
+
+/// Pair on a route, until it's known whether it worked; by the machine and the route's own
+/// address, since the list is made anew as routes are learned.
+pub(in crate::settings_page) enum RoutePairing {
+    Trying(#[allow(dead_code)] Task<()>),
+    /// Why, and how the route was as Pair was clicked: once that has changed, the failure is
+    /// out of date.
+    Failed(SharedString, PairedFrom),
+}
+
+/// Whether the machine was connected, and why the route didn't answer.
+#[derive(Clone, PartialEq)]
+pub(in crate::settings_page) struct PairedFrom {
+    is_online: bool,
+    reason: Option<String>,
 }
 
 /// What a route's line says at its right: its round trip, or one word for why not.
@@ -262,6 +278,7 @@ impl SettingsPage {
     ) -> AnyElement {
         let route = status.route.clone();
         let kind = route.kind;
+        let saved = SavedRoute::of(&route);
         let element = |name: &str| SharedString::from(format!("machine-{id}-route-{index}-{name}"));
         let in_use = status.in_use;
         let dimmed = status.is_off || (any_pinned && !status.is_pinned);
@@ -274,8 +291,22 @@ impl SettingsPage {
         };
         // Offline, pairing takes the machine's code over the server's own certificate, which
         // a WebSocket route (a Cloud Relay, a `tailscale serve` name) doesn't reach.
-        let can_pair =
-            status.needs_pairing && (client.read(cx).is_online() || !route.is_websocket());
+        // A browser pairs offline only from Add Machine.
+        let can_pair = status.needs_pairing
+            && (client.read(cx).is_online()
+                || (!route.is_websocket() && !cfg!(target_family = "wasm")));
+        let paired_from = PairedFrom {
+            is_online: client.read(cx).is_online(),
+            reason: status.reason.clone(),
+        };
+        let pairing = self.route_pairings.get(&(id, saved.clone()));
+        let is_pairing = matches!(pairing, Some(RoutePairing::Trying(_)));
+        let pair_error = match pairing {
+            Some(RoutePairing::Failed(error, from)) if can_pair && *from == paired_from => {
+                Some(error.clone())
+            }
+            _ => None,
+        };
         let detail = status
             .reason
             .clone()
@@ -286,9 +317,9 @@ impl SettingsPage {
                     .map(|at| format_seconds_ago(at, crate::clock::now()))
                     .unwrap_or_default();
                 let fix = if can_pair {
-                    " Pair lets this Mac in."
+                    format!(" Pair lets {LOCAL_MACHINE_IN_SENTENCE} in.")
                 } else {
-                    ""
+                    String::new()
                 };
                 format!("{reason} · {when}.{fix}")
             });
@@ -296,16 +327,21 @@ impl SettingsPage {
         let pair = can_pair.then(|| {
             let client = client.clone();
             let route = route.clone();
-            Button::new(element("pair"), "Pair")
-                .style(ButtonStyle::Subtle)
-                .label_size(LabelSize::Small)
-                .start_icon(Icon::new(IconName::Lock).size(IconSize::XSmall))
-                .tooltip(Tooltip::text("Let this Mac in on this route"))
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.pair_route(client.clone(), route.clone(), window, cx)
-                }))
+            Button::new(
+                element("pair"),
+                if is_pairing { "Pairing…" } else { "Pair" },
+            )
+            .disabled(is_pairing)
+            .style(ButtonStyle::Subtle)
+            .label_size(LabelSize::Small)
+            .start_icon(Icon::new(IconName::Lock).size(IconSize::XSmall))
+            .tooltip(Tooltip::text(format!(
+                "Let {LOCAL_MACHINE_IN_SENTENCE} in on this route"
+            )))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.pair_route(id, client.clone(), route.clone(), paired_from.clone(), cx)
+            }))
         });
-        let saved = SavedRoute::of(&route);
         let pin = (kind != RouteKind::Local).then(|| {
             let saved = saved.clone();
             let pinned = status.is_pinned;
@@ -426,11 +462,18 @@ impl SettingsPage {
                                 line.child(account_tag("Only", Color::Accent, cx))
                             }),
                     )
-                    .children(detail.map(|detail| {
-                        Label::new(detail)
-                            .size(LabelSize::XSmall)
-                            .color(Color::Placeholder)
-                    })),
+                    .children(match (pair_error, detail) {
+                        (Some(error), _) => Some(
+                            Label::new(error)
+                                .size(LabelSize::XSmall)
+                                .color(Color::Error),
+                        ),
+                        (None, detail) => detail.map(|detail| {
+                            Label::new(detail)
+                                .size(LabelSize::XSmall)
+                                .color(Color::Placeholder)
+                        }),
+                    }),
             )
             .child(
                 div()
@@ -475,18 +518,47 @@ impl SettingsPage {
     /// offline, with the machine's code, as Add Machine › Pair does.
     fn pair_route(
         &mut self,
+        id: u64,
         client: Entity<ServerClient>,
         route: Route,
-        window: &mut Window,
+        from: PairedFrom,
         cx: &mut Context<Self>,
     ) {
-        if client.read(cx).is_online() {
-            let paired = client.update(cx, |client, cx| client.pair_over_connection(cx));
-            cx.spawn_in(window, async move |_, _| paired.await)
-                .detach_and_log_err(cx);
-            return;
-        }
-        self.pair_with_code(route, cx);
+        let key = (id, SavedRoute::of(&route));
+        let paired = if client.read(cx).is_online() {
+            client.update(cx, |client, cx| client.pair_over_connection(cx))
+        } else {
+            #[cfg(not(target_family = "wasm"))]
+            {
+                self.pair_with_code(route, cx)
+            }
+            #[cfg(target_family = "wasm")]
+            {
+                return;
+            }
+        };
+        let trying = cx.spawn({
+            let key = key.clone();
+            async move |this, cx| {
+                let result = paired.await;
+                this.update(cx, |this, cx| {
+                    match result {
+                        Ok(()) => this.route_pairings.remove(&key),
+                        Err(error) => {
+                            log::error!("pairing on a route failed: {error:#}");
+                            let error = format!("{error:#}").into();
+                            this.route_pairings
+                                .insert(key, RoutePairing::Failed(error, from))
+                        }
+                    };
+                    cx.notify();
+                })
+                .ok();
+            }
+        });
+        self.route_pairings
+            .insert(key, RoutePairing::Trying(trying));
+        cx.notify();
     }
 }
 

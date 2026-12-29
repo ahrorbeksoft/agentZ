@@ -8,15 +8,22 @@ use projects::Project;
 use ui::{Switch, ToggleState, prelude::*};
 use util::ResultExt as _;
 
-use super::SettingsPage;
 use super::rows::{
     render_empty_row, render_loading_row, render_row, render_row_description,
     render_row_with_details, render_section_with_actions,
 };
 use super::search::wrap_section;
 use super::skills::render_error;
+use super::{Section, SettingsPage};
 use crate::agent_icons::agent_logo_or;
 use crate::machines::ProjectKey;
+
+/// Why a project's skills couldn't be read.
+pub(super) struct SkillsError {
+    message: SharedString,
+    /// Its machine wasn't connected, so they're read once it is.
+    asks_again: bool,
+}
 
 impl SettingsPage {
     /// Asks the copy's machine for the project's skills afresh — a checkout's folders change
@@ -24,19 +31,55 @@ impl SettingsPage {
     pub(super) fn load_project_skills(&mut self, key: ProjectKey, cx: &mut Context<Self>) {
         self.project_skills = Default::default();
         self.project_skills_for = None;
+        self.project_skills_error = None;
         let Some(store) = self.machines.read(cx).projects(key.machine, cx) else {
             return;
         };
         let task = store.update(cx, |store, cx| store.project_skills(key.project, cx));
         self._project_skills_load = Some(cx.spawn(async move |this, cx| {
-            let skills = task.await.unwrap_or_default();
+            let skills = task.await;
             this.update(cx, |this, cx| {
-                this.project_skills = skills;
+                match skills {
+                    Ok(skills) => this.project_skills = skills,
+                    Err(error) => {
+                        log::error!("reading a project's skills failed: {error:#}");
+                        let is_connected = this
+                            .machines
+                            .read(cx)
+                            .client(key.machine, cx)
+                            .is_some_and(|client| client.read(cx).is_session_loaded());
+                        this.project_skills_error = Some(SkillsError {
+                            message: format!("Couldn't read the project's skills: {error:#}")
+                                .into(),
+                            asks_again: !is_connected,
+                        });
+                    }
+                }
                 this.project_skills_for = Some(key);
                 cx.notify();
             })
             .log_err();
         }));
+    }
+
+    /// Reads them again once the machine that wasn't connected is.
+    pub(super) fn retry_project_skills(&mut self, cx: &mut Context<Self>) {
+        let Section::Project(key) = self.section else {
+            return;
+        };
+        let is_connected = self
+            .machines
+            .read(cx)
+            .client(key.machine, cx)
+            .is_some_and(|client| client.read(cx).is_session_loaded());
+        if is_connected
+            && self
+                .project_skills_error
+                .as_ref()
+                .is_some_and(|error| error.asks_again)
+        {
+            self.load_project_skills(key, cx);
+        }
     }
 
     /// The section after Repository: the skills the checkout keeps, the "Give every agent"
@@ -139,6 +182,14 @@ impl SettingsPage {
                 "project-skills-loading",
                 render_loading_row("Looking for skills…"),
             ));
+        } else if let Some(error) = &self.project_skills_error {
+            rows.push(
+                div()
+                    .px_4()
+                    .py_3()
+                    .child(render_error(error.message.clone(), "project-skills-unread"))
+                    .into_any_element(),
+            );
         } else if self.project_skills.skills.is_empty() && agentz_skills.is_empty() {
             rows.push(render_empty_row(
                 "No skills yet — the project's skills folders are empty, and agentZ has none.",

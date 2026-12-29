@@ -279,6 +279,16 @@ pub(crate) fn is_unauthorized(error: &anyhow::Error) -> bool {
 fn api_error(status: StatusCode, body: &[u8]) -> anyhow::Error {
     let message = match serde_json::from_slice::<ApiErrorBody>(body) {
         Ok(body) if !body.error.is_empty() => body.error,
+        // Its check for bots, which only a page itself could pass.
+        _ if matches!(
+            status,
+            StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS
+        ) && body.trim_ascii_start().starts_with(b"<") =>
+        {
+            "Cloudflare turned this connection away, as it does what it takes for a bot. Try \
+             again in a moment, or from another network."
+                .into()
+        }
         // Cloudflare's own page, when the service itself didn't answer.
         _ => {
             log::warn!(

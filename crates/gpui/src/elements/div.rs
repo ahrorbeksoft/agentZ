@@ -3742,6 +3742,24 @@ impl Interactivity {
             }
         }
 
+        // A finger has no hover and is down only for a moment before its tap is known to be one,
+        // so what it's on looks pressed meanwhile, or hovered if it has no look for that.
+        if let Some(hitbox) = hitbox
+            && window.is_touch_pressing()
+        {
+            if let Some(group_hover) = self.group_hover_style.as_ref()
+                && GroupHitboxes::get(&group_hover.group, cx)
+                    .is_some_and(|group| group.is_hovered(window))
+            {
+                style.refine(&group_hover.style);
+            }
+            if let Some(pressed) = self.active_style.as_ref().or(self.hover_style.as_ref())
+                && hitbox.is_hovered(window)
+            {
+                style.refine(pressed);
+            }
+        }
+
         if let Some(hitbox) = hitbox {
             if let Some(drag) = cx.active_drag.take() {
                 let mut can_drop = true;
@@ -7287,6 +7305,131 @@ mod tests {
             assert_eq!(handle.max_offset(), point(px(300.), px(300.)));
             assert_eq!(handle.offset(), expected.map(px));
         }
+    }
+
+    #[gpui::test]
+    fn a_tap_beside_what_glides_counts(cx: &mut TestAppContext) {
+        struct View(Rc<RefCell<Vec<&'static str>>>, ScrollHandle);
+
+        impl Render for View {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let clicked = |name| {
+                    let clicks = self.0.clone();
+                    move |_: &ClickEvent, _: &mut Window, _: &mut App| {
+                        clicks.borrow_mut().push(name)
+                    }
+                };
+                div()
+                    .size_full()
+                    .child(
+                        div()
+                            .id("list")
+                            .h(px(300.))
+                            .overflow_y_scroll()
+                            .track_scroll(&self.1)
+                            .child(div().id("row").h(px(9000.)).on_click(clicked("row"))),
+                    )
+                    .child(div().id("box").h(px(50.)).on_click(clicked("box")))
+            }
+        }
+
+        let clicks = Rc::new(RefCell::new(Vec::new()));
+        let scroll = ScrollHandle::new();
+        let (_, cx) = cx.add_window_view({
+            let (clicks, scroll) = (clicks.clone(), scroll.clone());
+            |_, _| View(clicks, scroll)
+        });
+        cx.simulate_resize(size(px(200.), px(350.)));
+        cx.run_until_parked();
+        let mut id = 0;
+        let mut touch = |phase, y: f32| {
+            if phase == TouchPhase::Started {
+                id += 1;
+            }
+            cx.simulate_event(crate::TouchEvent {
+                id: crate::TouchId(id),
+                phase,
+                position: point(px(10.), px(y)),
+                predicted_position: None,
+                force: None,
+            });
+            // The recognizer reads the finger's speed by the real clock.
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        for (y, expected) in [(320., vec!["box"]), (150., vec!["box"])] {
+            touch(TouchPhase::Started, 280.);
+            for y in [240., 200., 150., 100.] {
+                touch(TouchPhase::Moved, y);
+            }
+            touch(TouchPhase::Ended, 100.);
+            touch(TouchPhase::Started, y);
+            touch(TouchPhase::Ended, y);
+            assert_eq!(*clicks.borrow(), expected, "tapped at {y}");
+        }
+        assert!(scroll.offset().y < px(-100.), "it scrolled");
+    }
+
+    #[gpui::test]
+    fn a_finger_shows_what_it_presses_until_it_moves_or_lifts(cx: &mut TestAppContext) {
+        struct View(Rc<Cell<usize>>);
+
+        impl Render for View {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let quads = self.0.clone();
+                div().size_full().child(
+                    div()
+                        .id("row")
+                        .size(px(50.))
+                        .hover(|style| style.bg(crate::rgb(0xff0000)))
+                        .child(canvas(
+                            |_, _, _| {},
+                            move |_, _, window, _| {
+                                // The row's background is the only quad there is.
+                                quads.set(window.next_frame.scene.quads.len());
+                            },
+                        )),
+                )
+            }
+        }
+
+        let quads = Rc::new(Cell::new(0));
+        let (_, cx) = cx.add_window_view({
+            let quads = quads.clone();
+            |_, _| View(quads)
+        });
+        let touch = |cx: &mut crate::VisualTestContext, id, phase, y| {
+            cx.simulate_event(crate::TouchEvent {
+                id: crate::TouchId(id),
+                phase,
+                position: point(px(10.), px(y)),
+                predicted_position: None,
+                force: None,
+            });
+            cx.run_until_parked();
+        };
+        let wait = |cx: &mut crate::VisualTestContext| {
+            cx.executor().advance_clock(Duration::from_millis(60));
+            cx.run_until_parked();
+        };
+        let is_pressed = || quads.get() > 0;
+
+        touch(cx, 1, TouchPhase::Started, 10.);
+        assert!(!is_pressed(), "a scroll may start here");
+        wait(cx);
+        assert!(is_pressed());
+        touch(cx, 1, TouchPhase::Ended, 10.);
+        assert!(!is_pressed());
+
+        touch(cx, 2, TouchPhase::Started, 10.);
+        wait(cx);
+        touch(cx, 2, TouchPhase::Moved, 30.);
+        assert!(!is_pressed(), "the finger scrolls");
+        touch(cx, 2, TouchPhase::Ended, 30.);
+
+        touch(cx, 3, TouchPhase::Started, 10.);
+        touch(cx, 3, TouchPhase::Moved, 30.);
+        wait(cx);
+        assert!(!is_pressed(), "it scrolled before it pressed");
     }
 
     #[gpui::test]

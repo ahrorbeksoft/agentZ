@@ -16,9 +16,11 @@ use gpui::{AnyElement, Context, Entity, Window};
 use ui::{ContextMenu, DropdownMenu, prelude::*};
 use util::ResultExt as _;
 
+use super::account_card::card_row;
 use super::account_entries::account_selector;
 use super::rows::on_page;
-use super::{AVATAR_SIZE, SettingsPage, SettingsPageEvent};
+use super::rows::{render_row_description, render_row_title};
+use super::{SettingsPage, SettingsPageEvent};
 use crate::confirm_dialog::ConfirmRequest;
 use crate::machines::{MachineId, network_exits};
 use crate::server_client::ServerClient;
@@ -80,7 +82,9 @@ impl SettingsPage {
                             .into_any_element()
                     },
                     on_page(&page, move |page, _, cx| {
-                        page.set_network_exit(account, None, cx)
+                        if let Some(whose) = page.exit_account(account, cx) {
+                            page.set_network_exit(whose, None, cx)
+                        }
                     }),
                 );
                 for choice in choices {
@@ -142,56 +146,43 @@ impl SettingsPage {
         let description = format!(
             "Where {agent_name}'s requests leave from. git, npm and the rest always go direct."
         );
-        h_flex()
-            .pl(px(16.) + AVATAR_SIZE + px(12.))
-            .pr_4()
-            .py(px(4.))
-            .gap_6()
-            .justify_between()
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .child(Label::new("Network exit").size(LabelSize::Small))
-                    .child(
-                        Label::new(description)
-                            .size(LabelSize::XSmall)
-                            .color(Color::Muted),
-                    )
-                    .children(exit_error.map(|error| {
-                        div()
-                            .debug_selector({
-                                let selector = selector.clone();
-                                move || format!("network-exit-error-{selector}")
-                            })
-                            .child(
-                                Label::new(error.to_string())
-                                    .size(LabelSize::XSmall)
-                                    .color(Color::Error),
-                            )
-                    })),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .debug_selector({
-                        let id = id.clone();
-                        move || id
-                    })
-                    .child(
-                        DropdownMenu::new_with_element(
-                            SharedString::from(id),
-                            h_flex()
-                                .gap_1p5()
-                                .child(Icon::new(icon).size(IconSize::Small).color(Color::Muted))
-                                .child(Label::new(label))
-                                .into_any_element(),
-                            menu,
+        card_row(
+            v_flex()
+                .gap_0p5()
+                .child(render_row_title("Network exit"))
+                .child(render_row_description(description))
+                .children(exit_error.map(|error| {
+                    div()
+                        .debug_selector({
+                            let selector = selector.clone();
+                            move || format!("network-exit-error-{selector}")
+                        })
+                        .child(
+                            Label::new(error.to_string())
+                                .size(LabelSize::Small)
+                                .color(Color::Error),
                         )
-                        .settings_select(),
-                    ),
-            )
-            .into_any_element()
+                }))
+                .into_any_element(),
+            div()
+                .debug_selector({
+                    let id = id.clone();
+                    move || id
+                })
+                .child(
+                    DropdownMenu::new_with_element(
+                        SharedString::from(id),
+                        h_flex()
+                            .gap_1p5()
+                            .child(Icon::new(icon).size(IconSize::Small).color(Color::Muted))
+                            .child(Label::new(label))
+                            .into_any_element(),
+                        menu,
+                    )
+                    .settings_select(),
+                )
+                .into_any_element(),
+        )
     }
 
     /// The exit's machine as the app names it, else as its server did.
@@ -230,26 +221,36 @@ impl SettingsPage {
         let Some(source) = self.machines.read(cx).client(machine, cx) else {
             return;
         };
+        let Some(whose) = self.exit_account(account, cx) else {
+            return;
+        };
         if source.read(cx).https_exit() {
-            self.set_network_exit(account, Some(source), cx);
+            self.set_network_exit(whose, Some(source), cx);
             return;
         }
         let name = source.read(cx).label().to_string();
         let page = cx.weak_entity();
         let request = ConfirmRequest::turn_on_https_exit(&name, move |_, cx| {
-            let source = source.clone();
-            page.update(cx, |page, cx| {
-                page.turn_on_exit_then_set(account, source, cx)
-            })
-            .log_err();
+            let (whose, source) = (whose.clone(), source.clone());
+            page.update(cx, |page, cx| page.turn_on_exit_then_set(whose, source, cx))
+                .log_err();
         });
         cx.emit(SettingsPageEvent::Confirm(request));
+    }
+
+    /// The open agent's account, on the machine the page shows.
+    fn exit_account(&self, account: AccountId, cx: &App) -> Option<ExitAccount> {
+        Some(ExitAccount {
+            agent_id: self.agent_panel()?.agent_id.clone(),
+            account,
+            target: self.agents_client(cx),
+        })
     }
 
     /// Turn On: the exit's switch on that machine, then the account through it.
     fn turn_on_exit_then_set(
         &mut self,
-        account: AccountId,
+        whose: ExitAccount,
         source: Entity<ServerClient>,
         cx: &mut Context<Self>,
     ) {
@@ -257,8 +258,8 @@ impl SettingsPage {
         cx.spawn(async move |this, cx| {
             let turned_on = turned_on.await;
             this.update(cx, |this, cx| match turned_on {
-                Ok(()) => this.set_network_exit(account, Some(source), cx),
-                Err(error) => this.show_network_exit_error(&error, cx),
+                Ok(()) => this.set_network_exit(whose, Some(source), cx),
+                Err(error) => this.show_network_exit_error(&whose, &error, cx),
             })
             .log_err();
         })
@@ -270,75 +271,89 @@ impl SettingsPage {
     /// picker's route switch: one setting, shown in both places (topic 3 C).
     fn set_network_exit(
         &mut self,
-        account: AccountId,
+        whose: ExitAccount,
         source: Option<Entity<ServerClient>>,
         cx: &mut Context<Self>,
     ) {
-        let Some(panel) = self.agent_panel() else {
-            return;
-        };
-        let agent_id = panel.agent_id.clone();
-        let target = self.agents_client(cx);
-        self.tell_sync_source(&agent_id, account, source.as_ref(), cx);
+        tell_sync_source(&whose, source.as_ref(), cx);
+        let ExitAccount {
+            agent_id,
+            account,
+            target,
+        } = whose.clone();
         let set = match &source {
             Some(source) => network_exits::exit_through(source, &target, agent_id, account, cx),
             None => network_exits::exit_direct(&target, agent_id, account, cx),
         };
         cx.spawn(async move |this, cx| {
             if let Err(error) = set.await {
-                this.update(cx, |this, cx| this.show_network_exit_error(&error, cx))
-                    .log_err();
+                this.update(cx, |this, cx| {
+                    this.show_network_exit_error(&whose, &error, cx)
+                })
+                .log_err();
             }
         })
         .detach();
     }
 
-    /// A synced account's exit changed here: its source's route switch for this machine
-    /// follows, while the app has the source.
-    fn tell_sync_source(
-        &self,
-        agent_id: &AgentId,
-        account: AccountId,
-        exit: Option<&Entity<ServerClient>>,
-        cx: &mut Context<Self>,
-    ) {
-        let target = self.agents_client(cx);
-        let from = target
-            .read(cx)
-            .accounts(agent_id)
-            .account(account)
-            .and_then(|found| found.synced_from.clone())
-            .filter(|from| !from.stopped);
-        let (Some(from), Some(machine_id)) = (from, target.read(cx).machine_id()) else {
-            return;
-        };
-        let Some(source) = super::account_sync::connected_client(&from.machine_id, cx) else {
-            return;
-        };
-        let on = exit.is_some_and(|exit| exit.read(cx).machine_id() == Some(from.machine_id));
-        let request = source
-            .read(cx)
-            .request(Request::AccountSync(AccountSyncRequest::SetRoute {
-                agent_id: agent_id.clone(),
-                account: from.account,
-                machine_id,
-                on,
-            }));
-        cx.background_spawn(async move { request.await.log_err() })
-            .detach();
-    }
-
     pub(super) fn show_network_exit_error(
         &mut self,
+        whose: &ExitAccount,
         error: &anyhow::Error,
         cx: &mut Context<Self>,
     ) {
-        if let Some(panel) = self.agent_panel_mut() {
+        let is_open = self.agents_client(cx) == whose.target;
+        if let Some(panel) = self
+            .agent_panel_mut()
+            .filter(|panel| is_open && panel.agent_id == whose.agent_id)
+        {
             panel.account_error =
                 Some(format!("Couldn't change the Network exit: {error:#}").into());
             cx.notify();
+        } else {
+            log::error!(
+                "couldn't change {}'s Network exit: {error:#}",
+                whose.agent_id.0
+            );
         }
     }
+}
+
+/// The account an exit is set for, as picked: turning another machine's exit on takes a while,
+/// and by then the page can show another agent, whose accounts count from 1 too.
+#[derive(Clone)]
+pub(super) struct ExitAccount {
+    pub(super) agent_id: AgentId,
+    pub(super) account: AccountId,
+    pub(super) target: Entity<ServerClient>,
+}
+
+/// A synced account's exit changed here: its source's route switch for this machine follows,
+/// while the app has the source.
+fn tell_sync_source(whose: &ExitAccount, exit: Option<&Entity<ServerClient>>, cx: &mut App) {
+    let target = whose.target.read(cx);
+    let from = target
+        .accounts(&whose.agent_id)
+        .account(whose.account)
+        .and_then(|found| found.synced_from.clone())
+        .filter(|from| !from.stopped);
+    let (Some(from), Some(machine_id)) = (from, target.machine_id()) else {
+        return;
+    };
+    let Some(source) = super::account_sync::connected_client(&from.machine_id, cx) else {
+        return;
+    };
+    let on = exit.is_some_and(|exit| exit.read(cx).machine_id() == Some(from.machine_id));
+    let request = source
+        .read(cx)
+        .request(Request::AccountSync(AccountSyncRequest::SetRoute {
+            agent_id: whose.agent_id.clone(),
+            account: from.account,
+            machine_id,
+            on,
+        }));
+    cx.background_spawn(async move { request.await.log_err() })
+        .detach();
 }
 
 fn render_exit_entry(

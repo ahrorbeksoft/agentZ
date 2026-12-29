@@ -3372,6 +3372,7 @@ dependencies = [
  "cosmic-text",
  "criterion",
  "etagere",
+ "futures",
  "gpui",
  "gpui_apple",
  "gpui_util",

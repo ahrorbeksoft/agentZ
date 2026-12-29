@@ -173,7 +173,11 @@ fn custom_agents_are_added_and_configured_from_a_form(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("agent-row-custom-opencode").is_some());
     let form_error = |page: &Entity<SettingsPage>, cx: &mut gpui::VisualTestContext| {
         page.read_with(cx, |page, _| match &page.agents_page {
-            AgentsPage::CustomAgent(form) => form.error.as_ref().map(|error| error.to_string()),
+            AgentsPage::CustomAgent(form) => form
+                .mistake
+                .as_ref()
+                .map(|mistake| mistake.message.to_string())
+                .or_else(|| form.error.as_ref().map(|error| error.to_string())),
             _ => None,
         })
     };
@@ -199,7 +203,7 @@ fn custom_agents_are_added_and_configured_from_a_form(cx: &mut TestAppContext) {
         form_error(&page, cx).as_deref(),
         Some("Command is required.")
     );
-    assert!(cx.debug_bounds("custom-agent-error").is_some());
+    assert!(cx.debug_bounds("field-mistake").is_some());
 
     // The server starts the agent to check it; its answer shows in the form.
     page.update(cx, |page, cx| {

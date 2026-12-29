@@ -21,6 +21,7 @@ mod browser_data;
 #[cfg(target_family = "wasm")]
 mod browser_files;
 mod clock;
+mod command_args;
 mod command_palette;
 mod confirm_dialog;
 mod connect_app_modal;
@@ -35,6 +36,7 @@ mod elicitation_card;
 mod file_explorer;
 mod file_urls;
 mod file_viewer;
+mod find_bar;
 mod fixed_rows;
 mod followed_tab;
 mod form_fields;
@@ -56,6 +58,7 @@ mod mcp_sign_in;
 mod mention_menu;
 mod message_secret;
 mod model_picker;
+mod names;
 mod new_thread_modal;
 mod open_in_editor;
 mod pair_modal;
@@ -83,6 +86,7 @@ mod shortcut_sheet;
 mod show_more;
 mod sidebar;
 mod sidebar_drawer;
+mod sizes;
 mod slide_drag;
 mod slider;
 mod snooze;
@@ -445,7 +449,10 @@ fn run(application: gpui::Application, http_client: Arc<dyn http_client::HttpCli
                 log::error!("failed to load fonts: {error:#}");
             }
             #[cfg(target_family = "wasm")]
-            web_fonts::init(cx);
+            {
+                web_fonts::init(cx);
+                text_size::watch_system_scale(cx);
+            }
             init_theme(cx);
             diagnostics::init(cx);
             text_input::init(cx);
@@ -511,7 +518,10 @@ fn run(application: gpui::Application, http_client: Arc<dyn http_client::HttpCli
                     if let Err(error) = web_transfer::listen(shell.downgrade(), cx) {
                         log::error!("couldn't take dropped files: {error:#}");
                     }
-                    shell.update(cx, |shell, cx| shell.listen_to_history(window, cx));
+                    shell.update(cx, |shell, cx| {
+                        shell.listen_to_history(window, cx);
+                        shell.keep_all_when_hidden(window, cx);
+                    });
                 }
                 shell
             });

@@ -606,14 +606,18 @@ impl Terminal {
         }
     }
 
-    /// The processes in the terminal's session: everything started in it that didn't leave.
+    /// The processes in the terminal's session: everything started in it that didn't leave. None
+    /// once its process ended: an ended terminal stays as long as its thread, and the system may
+    /// have given the process's number, and the session's with it, to another one since.
     /// Windows has no sessions: a terminal's processes are its job object's, ended with it.
     #[cfg(unix)]
     fn session_processes(&self) -> Vec<u32> {
+        if self.exit.is_some() {
+            return Vec::new();
+        }
         // SAFETY: the descriptor is the PTY's, open while the terminal runs.
-        let from_terminal = (self.exit.is_none())
-            .then(|| unsafe { libc::tcgetsid(self.pty_fd) })
-            .filter(|session| *session > 0);
+        let from_terminal =
+            Some(unsafe { libc::tcgetsid(self.pty_fd) }).filter(|session| *session > 0);
         // SAFETY: `getsid` only reads.
         let session = from_terminal.or_else(|| {
             let pid = self.child_pid? as libc::pid_t;
@@ -632,8 +636,12 @@ impl Terminal {
     /// Zed does: on macOS the child is `login`, which runs as root, so its own process
     /// information can't be read.
     pub(crate) fn foreground_process_group_id(&self) -> Option<u32> {
+        // Its process's number may be another one's by now.
+        if self.exit.is_some() {
+            return None;
+        }
         #[cfg(unix)]
-        if self.exit.is_none() {
+        {
             // SAFETY: the descriptor is the PTY's, open while the terminal runs.
             let group = unsafe { libc::tcgetpgrp(self.pty_fd) };
             if group > 0 {

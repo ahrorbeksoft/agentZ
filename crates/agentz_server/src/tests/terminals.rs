@@ -320,3 +320,41 @@ async fn deleting_a_terminal_thread_ends_everything_it_started() {
     .await;
     assert!(ended.is_ok(), "process {pid} outlived its terminal");
 }
+
+/// Subscribing answers with the whole screen, and every change since comes after it. One that
+/// came before was lost: the client had no screen to put it on, and the server doesn't send
+/// the same lines again, so a terminal opened as its shell started stayed blank.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_screens_changes_come_after_the_screen() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    client.ok(Request::SubscribeSession).await;
+    let project_id = client.add_project(server.project_dir.path()).await;
+    let Response::ThreadCreated(thread_id) = client
+        .ok(Request::CreateTerminalThread {
+            project_id,
+            command: TerminalCommand {
+                command: Some("i=0; while :; do i=$((i+1)); echo $i; done".into()),
+            },
+            workspace: Default::default(),
+        })
+        .await
+    else {
+        panic!("expected a thread");
+    };
+    let key = TerminalKey::Thread(thread_id);
+    client.subscribe_terminal(key.clone()).await;
+    for _ in 0..500 {
+        client.ok(Request::UnsubscribeTerminal(key.clone())).await;
+        client.terminals.remove(&key);
+        client.events.clear();
+        client.subscribe_terminal(key.clone()).await;
+        let is_early = client.events.iter().any(
+            |event| matches!(event, Event::TerminalFrame { terminal, .. } if *terminal == key),
+        );
+        assert!(!is_early, "a change came before the screen");
+    }
+    client.ok(Request::CloseTerminal(key)).await;
+}

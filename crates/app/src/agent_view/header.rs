@@ -185,8 +185,13 @@ impl AgentView {
                 }))
             })
             .trigger(TitleButton::new(title, move |window, cx| {
-                view.update(cx, |view, cx| view.start_rename(window, cx))
-                    .log_err();
+                view.update(cx, |view, cx| {
+                    // The double-click's first click opened the menu. Only here: Rename in the
+                    // menu runs while the menu is being updated, and it closes by itself.
+                    view.title_menu.hide(cx);
+                    view.start_rename(window, cx)
+                })
+                .log_err();
             }))
             .anchor(gpui::Anchor::TopLeft)
             .offset(gpui::point(px(0.), px(4.)))
@@ -322,13 +327,8 @@ impl AgentView {
     }
 
     pub(crate) fn start_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // The double-click's first click opened the menu.
-        self.title_menu.hide(cx);
-        if !self
-            .store
-            .clone()
-            .update(cx, |store, cx| store.take_change(cx))
-        {
+        let store = self.store.clone();
+        if !store.update(cx, |store, cx| store.take_change(cx)) {
             return;
         }
         if self.is_phone() {

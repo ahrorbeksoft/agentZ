@@ -8,7 +8,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use gpui::{App, AppContext as _, Context, Entity, Global, Pixels, Task, px};
 use projects::ThreadId;
@@ -68,13 +68,17 @@ impl Widths {
     }
 }
 
-/// How a thread's panels were left.
+/// How a thread's panels were left, and its limit notice.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 struct ThreadLayout {
     #[serde(default, skip_serializing_if = "Widths::is_empty")]
     widths: Widths,
     #[serde(default, skip_serializing_if = "is_default")]
     tabs: PanelTabs,
+    /// When the turn whose limit notice the user closed ended: it stays closed on this device
+    /// until another turn stops at a limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    closed_limit_notice: Option<SystemTime>,
 }
 
 fn is_default(tabs: &PanelTabs) -> bool {
@@ -103,8 +107,41 @@ struct Saved {
     threads: BTreeMap<String, ThreadLayout>,
 }
 
+impl Saved {
+    /// These, as another tab of the web app saved them, with what changed here from `before`
+    /// to `now`: a thread's panels whole, each other width by itself.
+    fn with_changes(mut self, before: &Saved, now: &Saved) -> Self {
+        if now.side_panel != before.side_panel {
+            self.side_panel = now.side_panel;
+        }
+        if now.sidebar != before.sidebar {
+            self.sidebar = now.sidebar;
+        }
+        for panel in [ThreadPanel::Agent, ThreadPanel::Tabbed] {
+            let width = now.shared.get(panel);
+            if width != before.shared.get(panel) {
+                self.shared.set(panel, width);
+            }
+        }
+        for slug in before.threads.keys().chain(now.threads.keys()) {
+            let layout = now.threads.get(slug);
+            if layout == before.threads.get(slug) {
+                continue;
+            }
+            match layout {
+                Some(layout) => self.threads.insert(slug.clone(), layout.clone()),
+                None => self.threads.remove(slug),
+            };
+        }
+        self
+    }
+}
+
 pub struct PanelLayouts {
     saved: Saved,
+    /// The layouts as last read or written here, which another tab may have changed in the
+    /// file since; `None` where only this app writes it ([`crate::storage::IS_SHARED`]).
+    written: Option<Saved>,
     /// `None` in tests, which never touch the user's files.
     path: Option<PathBuf>,
     writes: projects::OrderedWrites,
@@ -121,7 +158,11 @@ pub fn init(cx: &mut App) {
         .as_deref()
         .map(|path| crate::storage::load_state(path).state)
         .unwrap_or_default();
-    let layouts = cx.new(|cx| PanelLayouts::new(saved, path, cx));
+    let layouts = cx.new(|cx| {
+        let mut layouts = PanelLayouts::new(saved, path, cx);
+        layouts.written = crate::storage::IS_SHARED.then(|| layouts.saved.clone());
+        layouts
+    });
     cx.set_global(GlobalPanelLayouts(layouts));
 }
 
@@ -135,6 +176,11 @@ fn shares_widths(cx: &App) -> bool {
         .settings()
         .panel_widths
         == PanelWidths::Shared
+}
+
+fn read(path: &Path) -> Option<Saved> {
+    let bytes = crate::storage::read(path).log_err().flatten()?;
+    serde_json::from_slice(&bytes).log_err()
 }
 
 fn write(write: projects::OrderedWrite, path: &Path, saved: &Saved) {
@@ -152,6 +198,7 @@ impl PanelLayouts {
         .detach();
         Self {
             saved,
+            written: None,
             path,
             writes: projects::OrderedWrites::default(),
             save: None,
@@ -274,6 +321,23 @@ impl PanelLayouts {
         })
     }
 
+    /// When the turn ended whose limit notice was closed in `key`'s thread.
+    pub fn closed_limit_notice(key: ThreadKey, cx: &App) -> Option<SystemTime> {
+        Self::global(cx)
+            .read(cx)
+            .saved
+            .threads
+            .get(&thread_slug(key))?
+            .closed_limit_notice
+    }
+
+    pub fn set_closed_limit_notice(key: ThreadKey, ended_at: Option<SystemTime>, cx: &mut App) {
+        Self::global(cx).update(cx, |layouts, cx| {
+            layouts.thread(key).closed_limit_notice = ended_at;
+            layouts.changed(cx);
+        });
+    }
+
     /// Closes `tab` in every thread's panel that has it: what it showed is gone.
     pub fn remove_tab(tab: &PanelTab, cx: &mut App) {
         Self::global(cx).update(cx, |layouts, cx| {
@@ -281,6 +345,22 @@ impl PanelLayouts {
             for layout in layouts.saved.threads.values_mut() {
                 if layout.tabs.find(tab).is_some() {
                     layout.tabs.remove(tab);
+                    has_changed = true;
+                }
+            }
+            if has_changed {
+                layouts.changed(cx);
+            }
+        });
+    }
+
+    /// Shows `tab` where `gone` was, in every thread's panel that has it.
+    pub fn replace_tab(gone: &PanelTab, tab: &PanelTab, cx: &mut App) {
+        Self::global(cx).update(cx, |layouts, cx| {
+            let mut has_changed = false;
+            for layout in layouts.saved.threads.values_mut() {
+                if layout.tabs.find(gone).is_some() {
+                    layout.tabs.replace(gone, tab.clone());
                     has_changed = true;
                 }
             }
@@ -335,6 +415,9 @@ impl PanelLayouts {
         let write = self.writes.next();
         self.save = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SAVE_AFTER).await;
+            let Ok(false) = this.update(cx, |this, _| this.write_shared(&path)) else {
+                return;
+            };
             let Ok(saved) = this.read_with(cx, |this, _| this.saved.clone()) else {
                 return;
             };
@@ -343,13 +426,36 @@ impl PanelLayouts {
         }));
     }
 
+    /// Writes what changed here into the layouts as they're stored now, where other tabs write
+    /// them too; false where only this app does. What the others changed shows once the page
+    /// loads again: a panel doesn't move under the user.
+    fn write_shared(&mut self, path: &Path) -> bool {
+        let Some(before) = &self.written else {
+            return false;
+        };
+        let merged = match read(path) {
+            Some(stored) => stored.with_changes(before, &self.saved),
+            None => self.saved.clone(),
+        };
+        let result = serde_json::to_vec(&merged)
+            .map_err(anyhow::Error::from)
+            .and_then(|json| crate::storage::write(path, &json));
+        // One that failed goes with the next.
+        if result.log_err().is_some() {
+            self.written = Some(self.saved.clone());
+        }
+        true
+    }
+
     /// A change still resting would be lost with the app.
     fn save_before_quitting(&mut self) {
         if self.save.take().is_none_or(|save| save.is_ready()) {
             return;
         }
-        if let Some(path) = &self.path {
-            write(self.writes.next(), path, &self.saved);
+        if let Some(path) = self.path.clone()
+            && !self.write_shared(&path)
+        {
+            write(self.writes.next(), &path, &self.saved);
         }
     }
 }
@@ -377,6 +483,71 @@ mod tests {
         let saved: Saved =
             serde_json::from_slice(&std::fs::read(&path).expect("the file")).expect("the widths");
         assert_eq!(saved.sidebar, Some(340.));
+    }
+
+    /// Two tabs of the web app save what each changed: the other's widths and threads stay, a
+    /// thread forgotten goes, and what a tab still holds as it was isn't written back.
+    #[gpui::test]
+    fn two_tabs_keep_each_others_layouts(cx: &mut TestAppContext) {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let path = folder.path().join("panel-widths.json");
+        let layout = |width: f32| ThreadLayout {
+            widths: Widths {
+                agent: Some(width),
+                tabbed: None,
+            },
+            tabs: PanelTabs::default(),
+            closed_limit_notice: None,
+        };
+        let start = Saved {
+            sidebar: Some(300.),
+            threads: [
+                ("local/1".to_string(), layout(250.)),
+                ("local/2".to_string(), layout(250.)),
+            ]
+            .into(),
+            ..Saved::default()
+        };
+        std::fs::write(&path, serde_json::to_vec(&start).expect("the layouts"))
+            .expect("writes the file");
+        let open_tab = |cx: &mut TestAppContext| {
+            cx.new(|cx| {
+                let mut layouts = PanelLayouts::new(start.clone(), Some(path.clone()), cx);
+                layouts.written = Some(start.clone());
+                layouts
+            })
+        };
+        let first = open_tab(cx);
+        let second = open_tab(cx);
+
+        first.update(cx, |layouts, cx| {
+            layouts.saved.sidebar = Some(400.);
+            layouts.saved.threads.insert("local/3".into(), layout(330.));
+            layouts.changed(cx);
+        });
+        cx.run_until_parked();
+        cx.executor().advance_clock(SAVE_AFTER * 2);
+        cx.run_until_parked();
+        second.update(cx, |layouts, cx| {
+            layouts.saved.shared.tabbed = Some(700.);
+            layouts.saved.threads.insert("local/1".into(), layout(280.));
+            layouts.saved.threads.remove("local/2");
+            layouts.changed(cx);
+        });
+        cx.run_until_parked();
+        cx.executor().advance_clock(SAVE_AFTER * 2);
+        cx.run_until_parked();
+
+        let saved = read(&path).expect("the layouts");
+        assert_eq!(saved.sidebar, Some(400.));
+        assert_eq!(saved.shared.tabbed, Some(700.));
+        assert_eq!(
+            saved.threads,
+            BTreeMap::from([
+                ("local/1".to_string(), layout(280.)),
+                ("local/3".to_string(), layout(330.)),
+            ])
+        );
     }
 
     /// The file as agentZ left it before the side panel was the app's own keeps every width

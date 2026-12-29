@@ -24,6 +24,7 @@ pub mod reads;
 mod row_parts;
 mod sentence;
 mod small_calls;
+pub mod terminal_text;
 mod titles;
 mod tool_words;
 mod usage_view;
@@ -214,13 +215,11 @@ pub fn is_subagent(tool_call: &ToolCall) -> bool {
     tool_call.subthread.is_some()
 }
 
-/// The artifact a finished `agentz_document_publish` or `agentz_design_publish` made and the
-/// version it was, from its answer. Its row is the artifact's card, which shows apart from the
-/// work around it, as a subagent's does.
-pub fn published_artifact(tool_call: &ToolCall) -> Option<(ArtifactId, u32)> {
-    // Told apart by name before the answer is parsed, as most calls aren't one.
+/// Whether the call's title may be of a publish: asked before its answer is searched or parsed,
+/// as most calls aren't one.
+pub fn may_publish(tool_call: &ToolCall) -> bool {
     let title = tool_call.title.as_str();
-    if ![
+    [
         "document_publish",
         "design_publish",
         "Publish a document",
@@ -228,8 +227,14 @@ pub fn published_artifact(tool_call: &ToolCall) -> Option<(ArtifactId, u32)> {
     ]
     .iter()
     .any(|name| title.contains(name))
-        && !is_mcp_proxy_title(title)
-    {
+        || is_mcp_proxy_title(title)
+}
+
+/// The artifact a finished `agentz_document_publish` or `agentz_design_publish` made and the
+/// version it was, from its answer. Its row is the artifact's card, which shows apart from the
+/// work around it, as a subagent's does.
+pub fn published_artifact(tool_call: &ToolCall) -> Option<(ArtifactId, u32)> {
+    if !may_publish(tool_call) {
         return None;
     }
     let ToolCallKind::Own {
@@ -499,19 +504,6 @@ pub fn command_from_input(tool_call: &ToolCall) -> Option<String> {
     ]
     .iter()
     .find_map(|key| text_in(input.get(*key)))
-}
-
-/// A size on disk as people read it: "212 KB", "1.4 MB".
-pub fn format_bytes(bytes: u64) -> String {
-    const KB: u64 = 1024;
-    const MB: u64 = 1024 * 1024;
-    if bytes < KB {
-        format!("{bytes} B")
-    } else if bytes < MB {
-        format!("{} KB", (bytes + KB / 2) / KB)
-    } else {
-        format!("{:.1} MB", bytes as f64 / MB as f64)
-    }
 }
 
 /// The file a read or an edit is of, for its icon: the one place it names, or the one file it

@@ -21,6 +21,8 @@ use http_client::HttpClient;
 use ui::SharedString;
 use util::ResultExt as _;
 
+use crate::machines::LOCAL_MACHINE_IN_SENTENCE;
+
 use super::super::first_flight::FirstRequests;
 use super::super::network::{keep_token, load_tokens};
 use super::super::routes::{ConnectionPlan, RouteFailure};
@@ -34,7 +36,10 @@ struct NotPaired;
 
 impl std::fmt::Display for NotPaired {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("this Mac isn't paired with it")
+        write!(
+            formatter,
+            "{LOCAL_MACHINE_IN_SENTENCE} isn't paired with it"
+        )
     }
 }
 

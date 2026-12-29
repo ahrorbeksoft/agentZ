@@ -288,8 +288,8 @@ impl Render for AddSecretDialog {
                         }
                         None => div().child(
                             Label::new(
-                                "Kept out of chat, in a private file this agent's commands can \
-                                 read for 24 hours.",
+                                "Kept out of chat, in a private file only this thread's commands \
+                                 can read, for 24 hours.",
                             )
                             .size(LabelSize::Small)
                             .color(Color::Muted),

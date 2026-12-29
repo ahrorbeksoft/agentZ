@@ -33,7 +33,21 @@ pub(crate) fn humanize_token_count(count: u64) -> String {
 }
 
 pub(crate) fn diff_stat(added: usize, removed: usize) -> impl IntoElement {
-    DiffStat { added, removed }
+    DiffStat {
+        added,
+        removed,
+        shows_zero: true,
+    }
+}
+
+/// [`diff_stat`] for a tool call's row, without a count of zero: muted, it's still brighter
+/// than the row's own gray, and a created file has nothing removed to say.
+pub(super) fn row_diff_stat(added: usize, removed: usize) -> impl IntoElement {
+    DiffStat {
+        added,
+        removed,
+        shows_zero: added == 0 && removed == 0,
+    }
 }
 
 /// Lines added in green and removed in red, a count of zero muted, as t3code's (#25251).
@@ -41,6 +55,7 @@ pub(crate) fn diff_stat(added: usize, removed: usize) -> impl IntoElement {
 pub(crate) struct DiffStat {
     added: usize,
     removed: usize,
+    shows_zero: bool,
 }
 
 impl RenderOnce for DiffStat {
@@ -50,16 +65,20 @@ impl RenderOnce for DiffStat {
         let removed = theme_colors::diff_count_color(self.removed, colors.deleted, cx);
         h_flex()
             .gap_1()
-            .child(
-                Label::new(format!("+{}", self.added))
-                    .size(LabelSize::Small)
-                    .color(Color::Custom(added)),
-            )
-            .child(
-                Label::new(format!("−{}", self.removed))
-                    .size(LabelSize::Small)
-                    .color(Color::Custom(removed)),
-            )
+            .when(self.shows_zero || self.added > 0, |this| {
+                this.child(
+                    Label::new(format!("+{}", self.added))
+                        .size(LabelSize::Small)
+                        .color(Color::Custom(added)),
+                )
+            })
+            .when(self.shows_zero || self.removed > 0, |this| {
+                this.child(
+                    Label::new(format!("−{}", self.removed))
+                        .size(LabelSize::Small)
+                        .color(Color::Custom(removed)),
+                )
+            })
     }
 }
 

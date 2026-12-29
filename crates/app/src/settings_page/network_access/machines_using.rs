@@ -13,10 +13,12 @@ use gpui::{AnyElement, App, Context, Entity, WeakEntity};
 use ui::prelude::*;
 use util::ResultExt as _;
 
+use super::SharingPart;
 use crate::server_client::ServerClient;
 use crate::settings_page::SettingsPage;
 use crate::settings_page::account_sync::{connected_client, machine_label};
 use crate::settings_page::rows::render_section;
+use crate::settings_page::rows::row_button;
 use crate::times::format_ago;
 
 /// A machine using this one, as its line says.
@@ -148,7 +150,7 @@ impl SettingsPage {
             "Your machines using {}",
             label.replacen("This ", "this ", 1)
         );
-        Some(render_section(title, rows, cx))
+        Some(self.with_error(SharingPart::Machines, render_section(title, rows, cx)))
     }
 }
 
@@ -191,9 +193,7 @@ fn render_machine(
             div()
                 .debug_selector(move || format!("sharing-machine-revoke-{index}"))
                 .child(
-                    Button::new(("sharing-machine-revoke", index), "Revoke")
-                        .style(ButtonStyle::Subtle)
-                        .label_size(LabelSize::Small)
+                    row_button(("sharing-machine-revoke", index), "Revoke")
                         .on_click(move |_, _, cx| revoke_machine(&page, &client, &machine_id, cx)),
                 ),
         )
@@ -230,7 +230,7 @@ fn revoke_machine(
     cx.spawn(async move |cx| {
         let error = revoked.await.err();
         page.update(cx, |page, cx| {
-            page.sharing_page.error = error.map(|error| format!("{error:#}").into());
+            page.sharing_page.finished(SharingPart::Machines, error);
             cx.notify();
         })
         .log_err();

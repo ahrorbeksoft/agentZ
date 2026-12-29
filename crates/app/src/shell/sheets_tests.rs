@@ -1,6 +1,10 @@
 //! Usage and Stats as sheets: the sidebar foot's buttons that open them, what closes them,
 //! the focus they give back, and the Stats header's picks the app's settings keep.
 
+use agentz_protocol::accounts::AccountSupport;
+use agentz_protocol::agents::{
+    AgentId, AgentListing, InstallState, RegistryAgentMetadata, RegistrySnapshot,
+};
 use gpui::{Modifiers, TestAppContext, VisualTestContext, point};
 
 use super::settings_sheet_tests::{shell_with_a_terminal, terminal_is_focused};
@@ -265,6 +269,104 @@ fn the_stats_header_picks_are_remembered(cx: &mut TestAppContext) {
     open(cx);
     assert_eq!(filters(cx).range, StatsRange::Week);
     assert_eq!(filters(cx).metric, StatsMetric::Tokens);
+}
+
+/// An agent that can report limits.
+fn mock_listing(install_state: InstallState) -> AgentListing {
+    AgentListing {
+        metadata: RegistryAgentMetadata {
+            id: AgentId::new("mock"),
+            name: "Mock".into(),
+            description: "Mock, for tests".into(),
+            version: "1.0.0".into(),
+            repository: None,
+            website: None,
+            license_url: None,
+            icon: None,
+        },
+        supports_current_platform: true,
+        install_state,
+        custom_command: None,
+        accounts: Some(AccountSupport {
+            folder: "/tmp/agentz-test/accounts/mock".into(),
+            reads_usage: true,
+            ..AccountSupport::default()
+        }),
+    }
+}
+
+/// Usage with no limits to show: Install an Agent… opens Settings' registry in its place, and
+/// with an agent that can report limits Add Account… opens the agent's page with Add Account's
+/// dialog over it.
+#[gpui::test]
+fn the_empty_usage_pages_lead_to_settings(cx: &mut TestAppContext) {
+    let (shell, cx) = shell_with_a_terminal(cx);
+    let client = cx.update(|_, cx| Machines::local(cx));
+    client.update(cx, |client, cx| {
+        client.hold_unanswered_for_test();
+        client.set_session_loaded_for_test(cx)
+    });
+    let registry = client.read_with(cx, |client, _| client.registry().clone());
+    let list_mock = |install_state: InstallState, cx: &mut VisualTestContext| {
+        registry.update(cx, |registry, cx| {
+            registry.set_snapshot(
+                RegistrySnapshot {
+                    agents: vec![mock_listing(install_state)],
+                    is_fetching: false,
+                    fetch_error: None,
+                },
+                cx,
+            )
+        });
+        shell.update_in(cx, |shell, window, cx| {
+            shell.open_usage(&OpenUsage, window, cx)
+        });
+        cx.run_until_parked();
+    };
+    let click = |selector: &'static str, cx: &mut VisualTestContext| {
+        let button = bounds(cx, selector);
+        cx.simulate_click(button.center(), Modifiers::none());
+        cx.run_until_parked();
+    };
+    list_mock(InstallState::NotInstalled, cx);
+    click("usage-install-agent", cx);
+    assert_eq!(shown_sheet(&shell, cx), Some("settings"));
+    assert!(cx.debug_bounds("registry-card-mock").is_some());
+
+    let installed = InstallState::Installed {
+        version: "1.0.0".into(),
+        update_available: false,
+        is_updating: false,
+        update_error: None,
+    };
+    list_mock(installed, cx);
+    assert_eq!(shown_sheet(&shell, cx), Some("usage"));
+    click("usage-add-account", cx);
+    assert_eq!(shown_sheet(&shell, cx), Some("settings"));
+    assert!(cx.debug_bounds("add-account-dialog").is_some());
+}
+
+/// Activity & Cost's New Thread closes the sheet first, then does what New Thread does: here,
+/// with no agent installed, that's Settings › Agents.
+#[gpui::test]
+fn the_empty_stats_page_starts_a_thread(cx: &mut TestAppContext) {
+    let (shell, cx) = shell_with_a_terminal(cx);
+    let client = cx.update(|_, cx| Machines::local(cx));
+    client.update(cx, |client, cx| client.set_online_for_test(cx));
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open_stats(&OpenStats, window, cx)
+    });
+    cx.run_until_parked();
+    shell.update(cx, |shell, cx| {
+        let Some((super::sheets::UsageSheet::Stats(view), _)) = &shell.usage_sheet else {
+            panic!("Stats is open");
+        };
+        view.update(cx, |_, cx| {
+            cx.emit(crate::stats_view::StatsViewEvent::NewThread)
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(shown_sheet(&shell, cx), Some("settings"));
 }
 
 /// The browser's Back from a sheet leaves the thread under it as it was, a file in its place or

@@ -833,8 +833,6 @@ fn render_discard_draft_button(
         .tooltip(Tooltip::text("Discard Draft"))
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
-            store
-                .read(cx)
-                .set_unsent_text(thread_id.thread, None, Vec::new(), cx);
+            store.update(cx, |store, cx| store.discard_draft(thread_id.thread, cx));
         })
 }

@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use crate::app_settings::{
     AppSettings, AppSettingsStore, ReduceMotion, SnoozeOption, check_snooze_options,
 };
+use crate::text_size::{MAX_TEXT_SIZE, MIN_TEXT_SIZE};
 
 /// Reads one whitelisted `AppSettings` key, answering `{key: value}`.
 pub(super) fn get_setting(key: &str, cx: &App) -> Result<Value> {
@@ -115,7 +116,7 @@ fn check_setting_range(key: &str, value: &Value) -> Result<()> {
         return check_snooze_options(&options).map_err(|error| anyhow!(error));
     }
     let range = match key {
-        "text_size" => Some((4.0, 64.0)),
+        "text_size" => Some((f64::from(MIN_TEXT_SIZE), f64::from(MAX_TEXT_SIZE))),
         "sound_volume" => Some((0.0, 1.0)),
         _ => None,
     };
@@ -208,5 +209,7 @@ mod tests {
         assert!(check_setting_range("sound_volume", &json!("loud")).is_err());
         assert!(check_setting_range("text_size", &json!(12.0)).is_ok());
         assert!(check_setting_range("text_size", &json!(2.0)).is_err());
+        // Past what the app shows.
+        assert!(check_setting_range("text_size", &json!(40.0)).is_err());
     }
 }

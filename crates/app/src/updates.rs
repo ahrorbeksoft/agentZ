@@ -144,7 +144,7 @@ pub(crate) struct Updates {
     caught_up_with: Option<catch_up::LocalServer>,
     #[cfg(not(target_family = "wasm"))]
     catch_up_task: Option<Task<()>>,
-    /// Restart to Update was asked for, in a test, where nothing relaunches.
+    /// Update was asked for, in a test, where nothing relaunches.
     #[cfg(test)]
     restarted_for_test: bool,
     /// What the restart in a test carried of the composers.
@@ -603,7 +603,7 @@ impl Updates {
         this.update(cx, |this, cx| {
             this.app = match result {
                 Ok(()) => {
-                    log::info!("installed agentZ {version}; it opens on Restart to Update");
+                    log::info!("installed agentZ {version}; it opens on Update");
                     AppUpdate::Ready { version }
                 }
                 Err(error) => {

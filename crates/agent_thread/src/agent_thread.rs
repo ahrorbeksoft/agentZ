@@ -153,6 +153,9 @@ pub enum AgentThreadEvent {
     },
     /// The user changed the session's mode; Zed keeps it as the agent's default.
     ModeChanged(acp::SessionModeId),
+    /// The session entered Plan mode from this mode, by the user's choice or the agent's, or
+    /// left Plan mode (`None`).
+    ModeBeforePlan(Option<String>),
     /// The agent took a message with handoffs that went with it
     /// ([`ThreadState::pending_handoffs`]).
     HandoffSent,

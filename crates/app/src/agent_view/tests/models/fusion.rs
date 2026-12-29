@@ -414,6 +414,36 @@ fn the_sidekick_flyout_picks_a_pair(cx: &mut TestAppContext) {
     assert!(shown("model-picker", cx));
 }
 
+/// A phone's Thread settings change the sidekick too, one the lead can't pair with inert.
+#[gpui::test]
+fn a_phones_sheet_picks_a_sidekick(cx: &mut TestAppContext) {
+    let (view, cx) = open_devin(2, cx);
+    let options = devin_options("fusion-claude-sonnet-5-5-high-sidekick-swe-2-medium");
+    let client = install_devin(&view, options.clone(), |_| {}, cx);
+    offer_models(&view, options, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_status_for_test(ConnectionStatus::Ready, cx)
+    });
+    cx.simulate_window_resize(cx.window_handle(), gpui::size(px(390.), px(844.)));
+    cx.run_until_parked();
+    click_on("phone-composer-pill", cx);
+    click_on("phone-model-chip", cx);
+    view.update(cx, |view, cx| {
+        view.phone_sheet_scroll.scroll_to_bottom();
+        cx.notify();
+    });
+    cx.run_until_parked();
+
+    click_on("phone-sheet-sidekick-2", cx);
+    assert!(config_values_sent(&client, "model", cx).is_empty());
+    click_on("phone-sheet-sidekick-1", cx);
+    assert_eq!(
+        config_values_sent(&client, "model", cx),
+        ["fusion-claude-sonnet-5-5-high-sidekick-swe-2-high"]
+    );
+}
+
 /// A lead row's pick keeps the account's remembered sidekick for it, else its default
 /// pairing's sidekick when that pairs with the lead, else the lead's first pairing — the
 /// account the target names, live session or not.
@@ -815,7 +845,6 @@ fn the_chip_label_splits_a_pairing() {
         &options,
         ModelGrammar::Devin,
     );
-    assert!(label.fusion);
     assert_eq!(label.model_name.as_ref(), "Claude Opus 5.5");
     assert_eq!(label.rest.as_deref(), Some("+ SWE-2 High · High"));
 
@@ -827,7 +856,6 @@ fn the_chip_label_splits_a_pairing() {
         &options,
         ModelGrammar::Devin,
     );
-    assert!(!label.fusion);
     assert_eq!(label.model_name.as_ref(), "SWE-2");
     assert_eq!(label.rest.as_deref(), Some("· High"));
 
@@ -837,6 +865,5 @@ fn the_chip_label_splits_a_pairing() {
         &options,
         ModelGrammar::Plain,
     );
-    assert!(!label.fusion);
     assert_eq!(label.model_name.as_ref(), "SWE-2 High");
 }

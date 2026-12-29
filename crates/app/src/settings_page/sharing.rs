@@ -1,5 +1,5 @@
-//! Settings' Shared (design/settings-2, topic 2): the machine picker of Thread titles, Skills,
-//! MCP Servers and Storage starts with Shared, what every machine that doesn't set its own
+//! Settings' Shared (design/settings-2, topic 2): the machine picker, one for every page,
+//! starts with Shared, what every machine that doesn't set its own
 //! takes. On Shared, a row some machine sets differently says "Set on Devbox 1", whose popover
 //! lists each machine's value and opens the machines that set their own. On one machine, each
 //! section starts with a "Use shared settings" switch: off, the machine keeps a copy to change;
@@ -16,8 +16,9 @@ use super::Section;
 use super::SettingsPage;
 use super::header::PageHeader;
 use super::render_row;
-use super::skills::join_with_and;
+use super::rows::{render_section, render_section_with_note};
 use crate::machines::{MachineId, Machines};
+use crate::names::sets_its_own;
 use crate::settings_page::rows::SettingsSelect as _;
 use crate::shared_settings::{
     SharedAutoArchive, SharedGeneralSettings, SharedMachineSettings, SharedSection,
@@ -58,22 +59,21 @@ impl SettingsPage {
         });
     }
 
-    /// General, Threads, Subthreads and Artifacts' scope for server-side settings: Shared or a
-    /// machine's own when more than one machine is connected; with one machine, that machine's
-    /// server directly.
+    /// What General, Threads, Subthreads, Thread titles and Artifacts show of server-side
+    /// settings: Shared or a machine's own when there's more than one machine; with one, that
+    /// machine's server directly.
     pub(super) fn behavior_view(&self, cx: &App) -> MachineScope {
-        let machines = self.machines.read(cx);
-        if machines.clients().len() <= 1 {
-            return MachineScope::Machine(Machines::local(cx).read(cx).machine());
-        }
-        match self.behavior_scope {
-            MachineScope::Machine(machine) if machines.client(machine, cx).is_none() => {
-                MachineScope::Shared
-            }
-            scope => scope,
+        if !self.has_multiple_machines(cx) {
+            MachineScope::Machine(only_machine(cx))
+        } else if self.shows_shared {
+            MachineScope::Shared
+        } else {
+            MachineScope::Machine(self.agents_machine)
         }
     }
 
+    /// Whether Settings offers a machine, or Shared, to pick. `Machines::has_remotes` isn't it:
+    /// a browser's one machine is a remote, yet nobody to share with.
     pub(super) fn has_multiple_machines(&self, cx: &App) -> bool {
         self.machines.read(cx).clients().len() > 1
     }
@@ -89,33 +89,17 @@ impl SettingsPage {
             self.render_scope_picker(
                 picker_id,
                 self.behavior_view(cx),
-                |this, scope, cx| {
-                    this.behavior_scope = scope;
-                    cx.notify();
-                },
+                |this, scope, cx| this.show_scope(scope, cx),
                 window,
                 cx,
             )
         }))
     }
 
-    /// Thread titles' view: Shared or a machine's once there's more than this Mac, which alone
-    /// changes its own (and Shared, while it follows it).
-    pub(super) fn titles_view(&self, cx: &App) -> MachineScope {
-        let machines = self.machines.read(cx);
-        match self.titles_scope {
-            _ if !machines.has_remotes() => MachineScope::Machine(MachineId::Local),
-            MachineScope::Machine(machine) if machines.client(machine, cx).is_none() => {
-                MachineScope::Shared
-            }
-            scope => scope,
-        }
-    }
-
     /// Storage's view, which opens on a machine, since its sizes are each machine's.
     pub(super) fn storage_view(&self, cx: &App) -> MachineScope {
-        if !self.machines.read(cx).has_remotes() {
-            MachineScope::Machine(MachineId::Local)
+        if !self.has_multiple_machines(cx) {
+            MachineScope::Machine(only_machine(cx))
         } else if self.storage_shared {
             MachineScope::Shared
         } else {
@@ -123,12 +107,12 @@ impl SettingsPage {
         }
     }
 
-    /// Skills' or MCP Servers' view. With only this Mac, Shared is still offered while it has
+    /// Skills', MCP Servers' or Instructions' view. With only this Mac, Shared is still offered while it has
     /// any, since its items show on This Mac only to be changed there.
     pub(super) fn lists_view(&self, section: SharedSection, cx: &App) -> MachineScope {
         if !self.offers_shared_list(section, cx) {
-            MachineScope::Machine(MachineId::Local)
-        } else if self.lists_shared {
+            MachineScope::Machine(only_machine(cx))
+        } else if self.shows_shared {
             MachineScope::Shared
         } else {
             MachineScope::Machine(self.agents_machine)
@@ -137,7 +121,7 @@ impl SettingsPage {
 
     pub(super) fn offers_shared_list(&self, section: SharedSection, cx: &App) -> bool {
         let shared = self.shared_settings(cx);
-        self.machines.read(cx).has_remotes()
+        self.has_multiple_machines(cx)
             || match section {
                 SharedSection::Skills => !shared.skills.is_empty(),
                 SharedSection::McpServers => !shared.mcp_servers.is_empty(),
@@ -155,19 +139,23 @@ impl SettingsPage {
 
     /// Storage's picker: Shared's cleanup rules, or a machine's storage.
     pub(super) fn show_storage(&mut self, scope: MachineScope, cx: &mut Context<Self>) {
-        self.storage_shared = scope == MachineScope::Shared;
-        if let MachineScope::Machine(machine) = scope {
-            self.set_agents_machine(machine, cx);
+        match scope {
+            // Only Storage's own: its Shared has the cleanup rules alone.
+            MachineScope::Shared => self.storage_shared = true,
+            MachineScope::Machine(_) => self.show_scope(scope, cx),
         }
         self.storage_page.error = None;
         self.sync_storage_watch(cx);
         cx.notify();
     }
 
-    /// Skills' and MCP Servers' picker.
-    pub(super) fn show_lists(&mut self, scope: MachineScope, cx: &mut Context<Self>) {
-        self.lists_shared = scope == MachineScope::Shared;
+    /// A page's picker. Every page then shows what was picked, so the settings of another
+    /// machine than the one just picked aren't changed by mistake. Agents, Sharing and Storage
+    /// are each machine's own, and show the machine last picked while Shared is.
+    pub(super) fn show_scope(&mut self, scope: MachineScope, cx: &mut Context<Self>) {
+        self.shows_shared = scope == MachineScope::Shared;
         if let MachineScope::Machine(machine) = scope {
+            self.storage_shared = false;
             self.set_agents_machine(machine, cx);
         }
         self.skill_error = None;
@@ -271,16 +259,6 @@ impl SettingsPage {
         summary: impl Into<SharedString>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let follows = !self.sets_own(machine, section, cx);
-        let description: SharedString = if follows {
-            summary.into()
-        } else {
-            format!(
-                "{} sets its own.",
-                self.machines.read(cx).label(machine, cx)
-            )
-            .into()
-        };
         let id = match section {
             SharedSection::ThreadTitles => "use-shared-titles",
             SharedSection::CleanupRules => "use-shared-cleanup",
@@ -291,6 +269,29 @@ impl SettingsPage {
             SharedSection::AutoArchive => "use-shared-auto-archive",
             SharedSection::Subthreads => "use-shared-subthreads",
             SharedSection::DesignDefaults => "use-shared-design-defaults",
+        };
+        self.render_use_shared_row_as(id, machine, section, summary, cx)
+    }
+
+    /// [`Self::render_use_shared_row`] with an id of its own, for a section's settings drawn
+    /// in two groups, each starting with the switch.
+    pub(super) fn render_use_shared_row_as(
+        &self,
+        id: &'static str,
+        machine: MachineId,
+        section: SharedSection,
+        summary: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let follows = !self.sets_own(machine, section, cx);
+        let description: SharedString = if follows {
+            summary.into()
+        } else {
+            format!(
+                "{} sets its own.",
+                self.machines.read(cx).label(machine, cx)
+            )
+            .into()
         };
         let page = cx.weak_entity();
         render_row(
@@ -332,10 +333,25 @@ impl SettingsPage {
             })
             .map(|client| client.label().to_string())
             .collect();
-        match names.len() {
-            0 => None,
-            1 => Some(format!("{} sets its own.", join_with_and(names))),
-            _ => Some(format!("{} set their own.", join_with_and(names))),
+        sets_its_own(&names)
+    }
+
+    /// A section of `section`'s settings: on Shared, with [`Self::own_note`] under it.
+    pub(super) fn render_shareable_section(
+        &self,
+        title: &'static str,
+        rows: Vec<AnyElement>,
+        scope: MachineScope,
+        section: SharedSection,
+        cx: &App,
+    ) -> AnyElement {
+        let note = match scope {
+            MachineScope::Shared => self.own_note(section, cx),
+            MachineScope::Machine(_) => None,
+        };
+        match note {
+            Some(note) => render_section_with_note(title, rows, note, cx),
+            None => render_section(title, rows, cx),
         }
     }
 
@@ -440,6 +456,12 @@ impl SettingsPage {
                 .into_any_element(),
         )
     }
+}
+
+/// The machine with nothing to pick from, by the id its settings are kept under: a browser's
+/// isn't `MachineId::Local`.
+fn only_machine(cx: &App) -> MachineId {
+    Machines::local(cx).read(cx).machine()
 }
 
 /// Whether a machine that sets its own of `section` has something other than Shared's. A
@@ -619,7 +641,7 @@ pub(super) mod tests {
         click("set-on-title-provider", cx);
         click("set-on-machine-Devbox 1", cx);
         assert_eq!(
-            page.read_with(cx, |page, cx| page.titles_view(cx)),
+            page.read_with(cx, |page, cx| page.behavior_view(cx)),
             MachineScope::Machine(DEVBOX)
         );
         assert!(cx.debug_bounds("title-provider").is_some());

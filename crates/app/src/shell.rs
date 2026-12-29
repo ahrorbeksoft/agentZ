@@ -36,6 +36,7 @@ use crate::{AddProject, NewThread, OpenSettings};
 mod account_menu;
 pub(crate) mod artifact_pages;
 mod attention;
+mod back_stack;
 #[cfg(target_family = "wasm")]
 mod browser;
 mod changes_panel;
@@ -393,7 +394,25 @@ impl Shell {
                     .chain(this.panel_views.keys())
                     .map(|key| (*key, this.thread(*key, cx)))
                     .collect();
-                let is_live = |key: ThreadKey| threads.get(&key).is_some_and(Option::is_some);
+                // A draft with text its machine doesn't have stays until it's made again there.
+                let gone: Vec<_> = this
+                    .open_threads
+                    .iter()
+                    .chain(&this.panel_views)
+                    .filter(|(key, _)| this.is_deleted(**key, cx))
+                    .filter_map(|(key, open_thread)| match &open_thread.view {
+                        ThreadView::Agent(view) => Some((*key, view.clone())),
+                        ThreadView::Terminal(_) => None,
+                    })
+                    .collect();
+                let rescued: Vec<ThreadKey> = gone
+                    .into_iter()
+                    .filter(|(_, view)| view.update(cx, |view, cx| view.rescue_draft(cx)))
+                    .map(|(key, _)| key)
+                    .collect();
+                let is_live = |key: ThreadKey| {
+                    threads.get(&key).is_some_and(Option::is_some) || rescued.contains(&key)
+                };
                 for key in threads.keys().filter(|key| !is_live(**key)) {
                     if this.is_deleted(*key, cx) {
                         PanelLayouts::forget(*key, cx);
@@ -794,6 +813,7 @@ impl Render for Shell {
         #[cfg(target_family = "wasm")]
         {
             self.sync_route(window, cx);
+            self.sync_phone_history(window, cx);
             self.sync_badge(cx);
         }
         self.sync_window(window, cx);

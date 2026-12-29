@@ -49,6 +49,7 @@ pub(crate) fn animated_height(
     AnimatedHeight {
         id: id.into(),
         motion,
+        closed_height: px(0.),
         child: child.into_any_element(),
     }
 }
@@ -56,6 +57,8 @@ pub(crate) fn animated_height(
 pub(crate) struct AnimatedHeight {
     id: ElementId,
     motion: Motion,
+    /// How tall it is while [`Motion::Toggle`] or [`Motion::Held`] has it closed.
+    closed_height: Pixels,
     child: AnyElement,
 }
 
@@ -79,17 +82,17 @@ impl HeightState {
     }
 
     /// The toggled element's height at `now`: None when it's the content's own.
-    fn toggle_height(&self, now: Instant) -> Option<Pixels> {
+    fn toggle_height(&self, now: Instant, closed_height: Pixels) -> Option<Pixels> {
         let open = self.open.unwrap_or(true);
         let target = if open {
             self.natural.unwrap_or_default()
         } else {
-            px(0.)
+            closed_height
         };
         match (self.toggled, self.toggle_progress(now)) {
             (Some((from, _)), Some(progress)) => Some(from + (target - from) * ease_out(progress)),
             _ if open => None,
-            _ => Some(px(0.)),
+            _ => Some(closed_height),
         }
     }
 }
@@ -111,6 +114,12 @@ pub(crate) struct HeightLayout {
 }
 
 impl AnimatedHeight {
+    /// Shows that much of the content while it's closed, rather than nothing.
+    pub(crate) fn closed_height(mut self, height: Pixels) -> Self {
+        self.closed_height = height;
+        self
+    }
+
     /// The height to lay out at `now` (None for the content's own), and whether it's still
     /// moving.
     fn height(&self, state: &mut HeightState, now: Instant, cx: &App) -> (Option<Pixels>, bool) {
@@ -119,7 +128,7 @@ impl AnimatedHeight {
             Motion::Held(open) => {
                 state.open = Some(open);
                 state.toggled = None;
-                (state.toggle_height(now), false)
+                (state.toggle_height(now, self.closed_height), false)
             }
             Motion::Toggle(open) => {
                 if state.open != Some(open) {
@@ -129,7 +138,7 @@ impl AnimatedHeight {
                         .is_some()
                         .then(|| {
                             state
-                                .toggle_height(now)
+                                .toggle_height(now, self.closed_height)
                                 .unwrap_or(state.natural.unwrap_or_default())
                         })
                         .filter(|_| !reduce_motion);
@@ -140,7 +149,7 @@ impl AnimatedHeight {
                     state.toggled = None;
                 }
                 let moving = state.toggle_progress(now).is_some();
-                (state.toggle_height(now), moving)
+                (state.toggle_height(now, self.closed_height), moving)
             }
             Motion::Appear(started) => {
                 let progress = progress(started, now);

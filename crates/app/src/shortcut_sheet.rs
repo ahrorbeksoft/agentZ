@@ -233,8 +233,8 @@ fn sheet_entries(has: impl Fn(&str) -> bool, favorites: usize, cx: &App) -> Vec<
         groups.push((
             "Find in Terminal",
             vec![
-                entry("Select Next Match", &SelectNextMatch),
-                entry("Select Previous Match", &SelectPreviousMatch),
+                entry("Next Match", &SelectNextMatch),
+                entry("Previous Match", &SelectPreviousMatch),
                 entry("Close Search", &DismissFind),
             ],
         ));
@@ -339,8 +339,8 @@ fn sheet_entries(has: impl Fn(&str) -> bool, favorites: usize, cx: &App) -> Vec<
         groups.push((
             "Find in Thread",
             vec![
-                entry("Select Next Match", &SelectNextThreadMatch),
-                entry("Select Previous Match", &SelectPreviousThreadMatch),
+                entry("Next Match", &SelectNextThreadMatch),
+                entry("Previous Match", &SelectPreviousThreadMatch),
                 entry("Match Case Sensitivity", &ToggleCaseSensitive),
                 entry("Match Whole Words", &ToggleWholeWord),
                 entry("Use Regular Expressions", &ToggleRegex),
