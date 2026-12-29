@@ -543,6 +543,14 @@ impl AgentThread {
         Some(mark)
     }
 
+    /// The thread's next session is another agent's or account's: how full the last one's
+    /// context was says nothing of it.
+    pub fn forget_context_usage(&mut self) {
+        if self.view.state.usage.take().is_some() {
+            self.conversation_revision += 1;
+        }
+    }
+
     /// What the edit made at `made_at` replaced.
     pub fn replaced_entries(&self, made_at: SystemTime) -> Option<&[Entry]> {
         self.replaced
