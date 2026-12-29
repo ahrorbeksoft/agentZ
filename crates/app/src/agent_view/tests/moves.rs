@@ -8,6 +8,7 @@ use crate::confirm_dialog::ConfirmRequest;
 use crate::machines::thread_moves::test_support::{
     asked, change, machine, move_id, moved_from, moving, snapshot, thread,
 };
+use crate::machines::thread_moves::{Destination, NewMove};
 use crate::server_client::MachineStatus;
 
 const DEVBOX: MachineId = MachineId::Remote(1);
@@ -229,7 +230,7 @@ fn another_apps_move_shows(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_failed_move_says_why(cx: &mut TestAppContext) {
     let failed = MoveState::Failed {
-        reason: "Its disk is full".into(),
+        reason: "its disk is full".into(),
     };
     let (mac, _devbox) = machines(moving(thread(5), 1, "devbox", failed), None, cx);
     let (view, events, cx) = open_with_events(&mac, 5, cx);
@@ -258,6 +259,45 @@ fn a_failed_move_says_why(cx: &mut TestAppContext) {
             id: move_id(1),
             why: Release::Dismissed
         }]
+    );
+}
+
+/// The newest failure shows, also one that ended before the thread's machine heard of it, which
+/// still has the one before.
+#[gpui::test]
+fn the_newest_failure_shows(cx: &mut TestAppContext) {
+    let failed = MoveState::Failed {
+        reason: "Its disk is full".into(),
+    };
+    let (mac, _devbox) = machines(moving(thread(5), 1, "vps", failed), None, cx);
+    let (view, _events, cx) = open_with_events(&mac, 5, cx);
+    cx.update(|_, cx| {
+        Machines::global(cx).update(cx, |machines, cx| {
+            machines.move_thread(
+                NewMove {
+                    key: ThreadKey {
+                        machine: MachineId::Local,
+                        thread: ThreadId(5),
+                    },
+                    to: DEVBOX,
+                    destination: Destination::Chat,
+                    agent_id: AgentId::new("mock"),
+                    account: AccountChoice::Default,
+                    same_login: false,
+                },
+                cx,
+            )
+        })
+    });
+    cx.run_until_parked();
+    let words = view.read_with(cx, |view, cx| view.failed_move_words(cx));
+    assert_eq!(
+        words,
+        Some((
+            "Couldn't move to devbox".into(),
+            "Not connected to mac. Everything is still here.".into(),
+            Some(DEVBOX)
+        ))
     );
 }
 

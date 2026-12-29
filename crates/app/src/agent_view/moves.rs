@@ -158,7 +158,11 @@ impl AgentView {
         let machines = Machines::try_global(cx)?;
         let machines = machines.read(cx);
         let own = machines.failed_move(key);
-        let (label, reason, to, has_cloned) = match self.moving_to(cx) {
+        // The thread's machine may still say why an earlier one failed.
+        let told = self
+            .moving_to(cx)
+            .filter(|_| own.is_none_or(|own| !own.is_untold));
+        let (label, reason, to, has_cloned) = match told {
             Some(ThreadMove {
                 id,
                 machine,
@@ -182,7 +186,14 @@ impl AgentView {
                 (machines.label(to, cx), reason, Some(to), has_cloned)
             }
         };
-        let mut description = String::from(reason.trim());
+        // Some come from an error, which begins small.
+        let mut letters = reason.trim().chars();
+        let mut description: String = letters
+            .next()
+            .into_iter()
+            .flat_map(char::to_uppercase)
+            .chain(letters)
+            .collect();
         if !description.ends_with(['.', '!', '?']) {
             description.push('.');
         }

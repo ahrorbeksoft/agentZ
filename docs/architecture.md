@@ -6932,9 +6932,29 @@ and taken only from apps.
   clone made beside its folder and renamed once it's whole, then added. git is never asked for a
   login: one it needs fails with git's words. A login in the URL stays where it is
   (`without_login`).
+- **In the app** (`app/src/machines/thread_moves.rs`): Move to Another Machine… in a thread's menus,
+  the ⇄ in the details' machine row and the palette's action, for a thread that can go and with
+  another machine in the app (`Machines::offers_move`), dimmed while it works. The dialog
+  (`move_thread_dialog.rs` around `MoveThreadForm`) lists the machines with the project's folder,
+  another agent it would run, "Not there yet" with the folder to clone into, or why one can't
+  (`machines/move_places.rs`), and what Check says stays and stops. `Machines::move_thread` runs it,
+  in this app only, so it must stay open; a thread is `Moving` in every list meanwhile, from the
+  clone on (`ProjectStore::set_local_move`), and the bar in the composer's place says how far it is
+  (`agent_view/moves.rs`). It opens there if it was on screen, once that machine's list has it.
+- **One card a thread**: `Machines::moved_copies` says where the copy that stayed is listed, for
+  every list, search and count: nowhere while the thread it became is known, that machine offline
+  or not; in Archived once that one was deleted; as a thread when the app doesn't have the machine.
+  The "Moved" line (`Row::Moved`) leads to it, and it leads back, or goes on here once the user
+  confirmed that there may be two. Words typed in another app's composer meanwhile are added to
+  what isn't sent there (`send_words_after`).
+- **Couldn't move**: a notice says why, with Try Again, and the thread is failed in the list
+  (`TurnFailure::CouldNotMove`). What was queued may be meant for the other machine, so it waits
+  until the user closes the notice, writes or sends it now. A failure before the thread's machine
+  heard of the move (a clone's) is this app's alone (`FailedMove::is_untold`).
 - **Tests**: `tests/thread_moves/` moves threads between two servers with the mock agent and breaks
   the move at each step in four ways; `crates/agentz_server/tests/thread_moves.rs` kills a real
-  server in the middle of an import.
+  server in the middle of an import. The app's run with clients that answer as servers do
+  (`machines/thread_moves/test_support.rs`).
 
 ### Network access
 
