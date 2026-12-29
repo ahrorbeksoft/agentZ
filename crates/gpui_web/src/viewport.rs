@@ -242,11 +242,16 @@ impl WebViewport {
     /// Releasing at once would resize the canvas to the page a still-closing
     /// keyboard has shrunk, and a hold retaken before it finished closing
     /// would measure that page as keyboard-free.
-    pub(crate) fn release_canvas_height(&mut self) {
-        if let Some(held) = &mut self.held_layout {
-            held.release_deadline
-                .get_or_insert_with(|| js_sys::Date::now() + KEYBOARD_CLOSE_TIMEOUT_MS);
+    /// Returns whether there was a hold to end.
+    pub(crate) fn release_canvas_height(&mut self) -> bool {
+        let Some(held) = &mut self.held_layout else {
+            return false;
+        };
+        if held.release_deadline.is_some() {
+            return false;
         }
+        held.release_deadline = Some(js_sys::Date::now() + KEYBOARD_CLOSE_TIMEOUT_MS);
+        true
     }
 
     fn restore_canvas_height(&mut self, canvas: &web_sys::HtmlCanvasElement) {

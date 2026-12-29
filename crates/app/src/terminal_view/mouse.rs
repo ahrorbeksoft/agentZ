@@ -320,6 +320,9 @@ impl TerminalView {
         if lines == 0 {
             return;
         }
+        // What it scrolls comes back from the machine later; a fling goes on only while its
+        // steps ask for a frame.
+        cx.notify();
         let modes = self.modes(cx);
         if self.mouse_mode(event.shift, cx) {
             let Some(point) = self.point(event.position, cx) else {

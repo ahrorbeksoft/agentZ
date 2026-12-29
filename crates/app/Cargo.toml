@@ -121,6 +121,7 @@ web-sys = { workspace = true, features = [
     "History",
     "HtmlAnchorElement",
     "HtmlAudioElement",
+    "HtmlElement",
     "HtmlInputElement",
     "HtmlMediaElement",
     "IdbDatabase",

@@ -27,7 +27,7 @@ const QUIET_BEFORE_PING: Duration = if cfg!(target_family = "wasm") {
 /// connections off while it's in the background without telling it, so most of them are dead by
 /// then, and connecting again costs a round trip or two: far less than waiting out the usual
 /// timeout with the thread standing still.
-const TIMEOUT_AFTER_WAKING_IN_A_BROWSER: Duration = Duration::from_secs(4);
+const TIMEOUT_AFTER_WAKING_IN_A_BROWSER: Duration = Duration::from_secs(3);
 
 /// How long after a ping with nothing coming in the connection is given up on.
 fn timeout(route: RouteKind) -> Duration {
@@ -107,9 +107,11 @@ impl Liveness {
     }
 
     /// Asked to check now, as the computer or the page woke: a ping that must be answered, or
-    /// followed by anything, within the timeout, a short one in a browser. `false` when one is out already.
+    /// followed by anything, within the timeout, a short one in a browser. `false`
+    /// when one is out already, except in a browser: that one may be from before the page
+    /// slept, so another goes out and counts from now.
     pub(super) fn ping_now(&mut self, now: Instant) -> bool {
-        if self.pinged_at.is_some() {
+        if self.pinged_at.is_some() && self.waking_timeout == self.timeout {
             return false;
         }
         self.pinged_at = Some(now);
@@ -197,8 +199,15 @@ mod tests {
 
         let mut dead = woken();
         assert!(dead.ping_now(start));
-        assert_eq!(dead.check(quiet, at(3)), Verdict::Fine);
-        assert_eq!(dead.check(quiet, at(4)), Verdict::Dead);
+        assert_eq!(dead.check(quiet, at(2)), Verdict::Fine);
+        assert_eq!(dead.check(quiet, at(3)), Verdict::Dead);
+
+        // As one the page's own timers pinged before it heard that it woke.
+        let mut pinged = woken();
+        assert_eq!(pinged.check(quiet, start), Verdict::Ping);
+        assert!(pinged.ping_now(at(1)));
+        assert_eq!(pinged.check(quiet, at(3)), Verdict::Fine);
+        assert_eq!(pinged.check(quiet, at(4)), Verdict::Dead);
 
         // One that answered is kept, and gets the relay's own patience again.
         let mut alive = woken();

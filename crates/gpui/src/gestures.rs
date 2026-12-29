@@ -1089,8 +1089,12 @@ impl TouchGestureRecognizer {
         if momentum.without_effect < MOMENTUM_WITHOUT_EFFECT {
             return None;
         }
-        let position = momentum.position;
-        self.momentum = None;
+        self.end_momentum()
+    }
+
+    /// Ends the fling where it is, with the step that says so.
+    pub(crate) fn end_momentum(&mut self) -> Option<RecognizedTouchGesture> {
+        let position = self.momentum.take()?.position;
         Some(RecognizedTouchGesture::Scroll(scroll_event(
             position,
             Point::default(),

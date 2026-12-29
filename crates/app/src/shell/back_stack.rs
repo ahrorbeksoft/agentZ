@@ -4,6 +4,9 @@
 //! from the list. `browser.rs` keeps the browser's history as deep as [`Shell::back_stack`], so
 //! there's an entry for each to take away.
 
+// Natively only its tests use it.
+#![cfg_attr(not(any(test, target_family = "wasm")), allow(dead_code))]
+
 use gpui::{Context, Window};
 
 use super::Shell;
@@ -22,16 +25,20 @@ pub(super) enum BackEntry {
 /// What can be over a page, from the bottom up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Layer {
+    /// The list's search.
+    Search,
     /// The thread's terminals in its place.
     Terminals,
     /// The thread's Changes in its place.
     Changes,
     /// A file over the thread, or over its changes.
     File,
-    /// A page of Settings pushed over its list.
+    /// A page of Settings pushed over its list, or over another of its pages.
     SettingsPage,
     /// The thread's own sheet: its menu, its settings, what to add, a message's actions.
     ThreadSheet,
+    /// The thread's own login dialog or an image of it, over the whole window.
+    ThreadOverlay,
     /// A dialog, a picker or a form.
     Dialog,
     /// A menu.
@@ -78,7 +85,6 @@ fn is_menu_focused(window: &Window) -> bool {
         .is_some_and(|context| context.contains("menu"))
 }
 
-#[cfg_attr(not(any(test, target_family = "wasm")), allow(dead_code))]
 impl Shell {
     /// What's shown on a phone, from the list up.
     pub(super) fn back_stack(&self, window: &Window, cx: &gpui::App) -> Vec<BackEntry> {
@@ -103,19 +109,34 @@ impl Shell {
             if self.mobile_file().is_some() {
                 stack.push(BackEntry::Layer(Layer::File));
             }
+        } else if self.sidebar.read(cx).is_searching_on_phone(window, cx) {
+            stack.push(BackEntry::Layer(Layer::Search));
         }
         if let Some((page, _)) = &self.settings_page {
             stack.push(BackEntry::Page(Route::Settings));
-            if page.read(cx).has_phone_page() {
-                stack.push(BackEntry::Layer(Layer::SettingsPage));
-            }
+            // One for each level, as each Back closes one: an entry added after a Back, with
+            // no touch in between, is one Chrome may skip.
+            let pages = page.read(cx).phone_page_depth();
+            stack.extend(std::iter::repeat_n(
+                BackEntry::Layer(Layer::SettingsPage),
+                pages,
+            ));
         } else if self.usage_sheet.is_some() {
             stack.push(BackEntry::Page(self.current_route(window)));
-        } else if self.phone_sheet_view(cx).is_some() {
-            stack.push(BackEntry::Layer(Layer::ThreadSheet));
+        } else if let Some(view) = self.phone_thread_view() {
+            if view.read(cx).has_phone_sheet() {
+                stack.push(BackEntry::Layer(Layer::ThreadSheet));
+            }
+            if view.read(cx).has_overlay() {
+                stack.push(BackEntry::Layer(Layer::ThreadOverlay));
+            }
         }
         if self.shown_modal().is_some() {
             stack.push(BackEntry::Layer(Layer::Dialog));
+            // A confirmation the account dialog asks for gives it back.
+            if self.account_dialog.is_some() && self.confirm_dialog.is_some() {
+                stack.push(BackEntry::Layer(Layer::Dialog));
+            }
         }
         if is_menu_focused(window) {
             stack.push(BackEntry::Layer(Layer::Menu));
@@ -123,14 +144,13 @@ impl Shell {
         stack
     }
 
-    /// The open thread's view, while it shows a sheet of its own.
-    fn phone_sheet_view(
-        &self,
-        cx: &gpui::App,
-    ) -> Option<gpui::Entity<crate::agent_view::AgentView>> {
-        let open = self.open_threads.get(&self.active_thread?)?;
-        match &open.view {
-            super::ThreadView::Agent(view) if view.read(cx).has_phone_sheet() => Some(view.clone()),
+    /// The thread's view a phone shows.
+    fn phone_thread_view(&self) -> Option<gpui::Entity<crate::agent_view::AgentView>> {
+        if !self.mobile_showing_thread {
+            return None;
+        }
+        match &self.open_threads.get(&self.active_thread?)?.view {
+            super::ThreadView::Agent(view) => Some(view.clone()),
             _ => None,
         }
     }
@@ -144,14 +164,23 @@ impl Shell {
             }
             Some(BackEntry::Layer(Layer::Dialog)) => self.dismiss_modal(window, cx),
             Some(BackEntry::Layer(Layer::ThreadSheet)) => {
-                if let Some(view) = self.phone_sheet_view(cx) {
+                if let Some(view) = self.phone_thread_view() {
                     view.update(cx, |view, cx| view.close_phone_sheet(cx));
+                }
+            }
+            Some(BackEntry::Layer(Layer::ThreadOverlay)) => {
+                if let Some(view) = self.phone_thread_view() {
+                    view.update(cx, |view, cx| view.close_overlay(window, cx));
                 }
             }
             Some(BackEntry::Layer(Layer::SettingsPage)) => {
                 if let Some((page, _)) = &self.settings_page {
                     page.update(cx, |page, cx| page.mobile_back(window, cx));
                 }
+            }
+            Some(BackEntry::Layer(Layer::Search)) => {
+                self.sidebar
+                    .update(cx, |sidebar, cx| sidebar.leave_phone_search(window, cx));
             }
             Some(BackEntry::Layer(Layer::Changes | Layer::Terminals | Layer::File))
             | Some(BackEntry::Page(Route::Thread(_))) => self.mobile_back(window, cx),

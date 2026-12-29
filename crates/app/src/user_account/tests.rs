@@ -188,3 +188,33 @@ async fn a_session_ends_with_the_account_and_not_with_a_failure(cx: &mut gpui::T
     });
     assert_eq!(account.lock().logouts, 0);
 }
+
+/// Cloudflare's check for bots is a page, which no one should be shown the source of, nor take
+/// for a wrong password.
+#[gpui::test]
+async fn a_page_in_place_of_an_answer_reads_as_what_it_is(_: &mut gpui::TestAppContext) {
+    use super::api::{AccountApi, is_unauthorized};
+    use http_client::{AsyncBody, FakeHttpClient, Response, StatusCode};
+
+    for (status, said) in [
+        (StatusCode::FORBIDDEN, "turned this connection away"),
+        (
+            StatusCode::BAD_GATEWAY,
+            "couldn't reach the server (HTTP 502)",
+        ),
+    ] {
+        let http = FakeHttpClient::create(move |_| async move {
+            Ok(Response::builder()
+                .status(status)
+                .body(AsyncBody::from(
+                    "<!DOCTYPE html><title>Just a moment...</title>",
+                ))
+                .unwrap())
+        });
+        let api = AccountApi::with_base_url(http, "https://agent.1lc.uz");
+        let error = api.prelogin("alice").await.expect_err("no answer");
+        let shown = format!("{error:#}");
+        assert!(shown.contains(said) && !shown.contains('<'), "{shown}");
+        assert!(!is_unauthorized(&error));
+    }
+}

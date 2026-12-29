@@ -110,8 +110,12 @@ impl Sidebar {
         if event.source != ScrollSource::Touch {
             return;
         }
-        if event.touch_phase == TouchPhase::Started && self.phone_row_swipe.take().is_some() {
-            cx.notify();
+        if event.touch_phase == TouchPhase::Started {
+            // What's searched for stays, and the list gets the keyboard's room.
+            window.dismiss_virtual_keyboard();
+            if self.phone_row_swipe.take().is_some() {
+                cx.notify();
+            }
         }
         let Some(step) = self.phone_pan.step(event) else {
             return;

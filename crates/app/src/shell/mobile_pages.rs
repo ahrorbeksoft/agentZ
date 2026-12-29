@@ -33,7 +33,7 @@ impl Shell {
                 .bg(cx.theme().colors().panel_background)
                 .pl(insets.left)
                 .pr(insets.right)
-                .child(self.render_mobile_home_page(cx))
+                .child(self.render_mobile_home_page(window, cx))
                 .into_any_element();
         }
 
@@ -53,7 +53,7 @@ impl Shell {
             } else if let Some(parent) = self.mobile_parent(cx) {
                 self.render_mobile_parent_page(parent, main_background, cx)
             } else {
-                self.render_mobile_home_page(cx)
+                self.render_mobile_home_page(window, cx)
             };
             render_edge_swipe(
                 // Both pages have a header with the same buttons, told apart by their page's id.
@@ -98,8 +98,10 @@ impl Shell {
             .into_any_element()
     }
 
-    fn render_mobile_home_page(&self, cx: &mut Context<Self>) -> AnyElement {
-        let is_list = self.shows_mobile_list(cx);
+    fn render_mobile_home_page(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        // Searching, the results have the room over the keyboard.
+        let is_list =
+            self.shows_mobile_list(cx) && !self.sidebar.read(cx).is_searching_on_phone(window, cx);
         let body = self.render_mobile_home_body(cx);
         let page = self.render_mobile_page(self.render_mobile_home_header(cx), None, body);
         div()

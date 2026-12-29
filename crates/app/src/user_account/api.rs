@@ -254,16 +254,24 @@ pub(crate) fn is_unauthorized(error: &anyhow::Error) -> bool {
 fn api_error(status: StatusCode, body: &[u8]) -> anyhow::Error {
     let message = match serde_json::from_slice::<ApiErrorBody>(body) {
         Ok(body) if !body.error.is_empty() => body.error,
-        // Cloudflare's own page, when the service itself didn't answer.
+        // Cloudflare's own page, when the service itself didn't answer: a check for bots, which
+        // only a page itself could pass, or an error of its own.
         _ => {
             log::warn!(
                 "the account service answered HTTP {status}: {}",
                 String::from_utf8_lossy(&body[..body.len().min(200)])
             );
-            format!(
-                "agentZ's servers have a problem (HTTP {}). Try again in a few minutes.",
-                status.as_u16()
-            )
+            match status {
+                StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS => {
+                    "Cloudflare turned this connection away, as it does what it takes for a bot. \
+                     Try again in a moment, or from another network."
+                        .into()
+                }
+                _ => format!(
+                    "agentZ's servers have a problem (HTTP {}). Try again in a few minutes.",
+                    status.as_u16()
+                ),
+            }
         }
     };
     anyhow::Error::new(ApiError { status, message })

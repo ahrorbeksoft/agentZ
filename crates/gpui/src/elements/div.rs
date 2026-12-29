@@ -7234,6 +7234,68 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_tap_beside_what_glides_counts(cx: &mut TestAppContext) {
+        struct View(Rc<RefCell<Vec<&'static str>>>, ScrollHandle);
+
+        impl Render for View {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let clicked = |name| {
+                    let clicks = self.0.clone();
+                    move |_: &ClickEvent, _: &mut Window, _: &mut App| {
+                        clicks.borrow_mut().push(name)
+                    }
+                };
+                div()
+                    .size_full()
+                    .child(
+                        div()
+                            .id("list")
+                            .h(px(300.))
+                            .overflow_y_scroll()
+                            .track_scroll(&self.1)
+                            .child(div().id("row").h(px(9000.)).on_click(clicked("row"))),
+                    )
+                    .child(div().id("box").h(px(50.)).on_click(clicked("box")))
+            }
+        }
+
+        let clicks = Rc::new(RefCell::new(Vec::new()));
+        let scroll = ScrollHandle::new();
+        let (_, cx) = cx.add_window_view({
+            let (clicks, scroll) = (clicks.clone(), scroll.clone());
+            |_, _| View(clicks, scroll)
+        });
+        cx.simulate_resize(size(px(200.), px(350.)));
+        cx.run_until_parked();
+        let mut id = 0;
+        let mut touch = |phase, y: f32| {
+            if phase == TouchPhase::Started {
+                id += 1;
+            }
+            cx.simulate_event(crate::TouchEvent {
+                id: crate::TouchId(id),
+                phase,
+                position: point(px(10.), px(y)),
+                predicted_position: None,
+                force: None,
+            });
+            // The recognizer reads the finger's speed by the real clock.
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        for (y, expected) in [(320., vec!["box"]), (150., vec!["box"])] {
+            touch(TouchPhase::Started, 280.);
+            for y in [240., 200., 150., 100.] {
+                touch(TouchPhase::Moved, y);
+            }
+            touch(TouchPhase::Ended, 100.);
+            touch(TouchPhase::Started, y);
+            touch(TouchPhase::Ended, y);
+            assert_eq!(*clicks.borrow(), expected, "tapped at {y}");
+        }
+        assert!(scroll.offset().y < px(-100.), "it scrolled");
+    }
+
+    #[gpui::test]
     fn a_finger_shows_what_it_presses_until_it_moves_or_lifts(cx: &mut TestAppContext) {
         struct View(Rc<Cell<usize>>);
 

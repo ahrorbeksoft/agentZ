@@ -8,6 +8,9 @@
 //! pixels, follow. Terminals follow in step, 2 px under the text, as t3code's 12 px terminal
 //! sits beside its 14 px text: one size for the whole app, with nothing of their own to keep.
 
+#[cfg(target_family = "wasm")]
+mod system_scale;
+
 use std::time::Duration;
 
 use gpui::{AnyElement, App, Global, KeyBinding, Pixels, Window, actions, px};
@@ -59,24 +62,38 @@ pub fn text_size(cx: &App) -> f32 {
         .clamp(MIN_TEXT_SIZE, MAX_TEXT_SIZE)
 }
 
+/// The app's text size as it's drawn: on a phone, larger or smaller with the system's.
+fn drawn_text_size(cx: &App) -> f32 {
+    #[cfg(target_family = "wasm")]
+    return text_size(cx) * system_scale::get();
+    #[cfg(not(target_family = "wasm"))]
+    text_size(cx)
+}
+
+/// Follows the text size a phone's system is set to.
+#[cfg(target_family = "wasm")]
+pub fn watch_system_scale(cx: &mut App) {
+    system_scale::watch(cx);
+}
+
 /// The UI font's size, which the theme's settings give menus and markdown.
 pub fn ui_font_size(cx: &App) -> Pixels {
-    px(text_size(cx))
+    px(drawn_text_size(cx))
 }
 
 /// The code font's size, beside the text.
 pub fn code_font_size(cx: &App) -> Pixels {
-    px(text_size(cx) + CODE_SIZE_OFFSET)
+    px(drawn_text_size(cx) + CODE_SIZE_OFFSET)
 }
 
 /// The terminals' font size, beside the text.
 pub fn terminal_font_size(cx: &App) -> Pixels {
-    px(text_size(cx) + TERMINAL_SIZE_OFFSET)
+    px(drawn_text_size(cx) + TERMINAL_SIZE_OFFSET)
 }
 
 /// The window's rem for the text size.
 pub fn rem_size(cx: &App) -> Pixels {
-    px(DEFAULT_REM_SIZE * text_size(cx) / DEFAULT_TEXT_SIZE)
+    px(DEFAULT_REM_SIZE * drawn_text_size(cx) / DEFAULT_TEXT_SIZE)
 }
 
 /// Sizes the window's rems for the text size. The shell calls it as it renders, as Zed's

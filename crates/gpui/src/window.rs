@@ -6796,6 +6796,13 @@ impl Window {
         if !self.touch_prediction_enabled {
             event.predicted_position = None;
         }
+        if event.phase == crate::TouchPhase::Started
+            && self.touch_gestures.has_momentum()
+            && !self.is_scrolled_area_at(event.position, cx)
+            && let Some(end) = self.touch_gestures.end_momentum()
+        {
+            self.dispatch_recognized_touch_gesture(end, cx);
+        }
         let recognized_gestures = self.touch_gestures.handle_event(&event);
         if event.phase == crate::TouchPhase::Started
             && let Some(touch_drag) = self.touch_gestures.offer_touch_drag(event.id)

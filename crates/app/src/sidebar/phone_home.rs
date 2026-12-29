@@ -586,6 +586,7 @@ impl Sidebar {
             colors.panel_background
         };
 
+        let pressed = colors.element_active;
         let is_shelved = row.is_shelved();
         // With all projects listed the project tells rows apart, its agent small at the end of
         // the second line, as on the desktop's cards; in one project the agent does.
@@ -754,6 +755,8 @@ impl Sidebar {
                 this.border_b_1().border_color(colors.border)
             })
             .cursor_pointer()
+            // Opaque, as the row slides over its tiles.
+            .active(move |style| style.bg(background.blend(pressed)))
             .on_click(cx.listener(move |this, _, _, cx| {
                 if raised {
                     return;
