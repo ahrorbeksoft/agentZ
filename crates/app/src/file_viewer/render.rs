@@ -9,6 +9,7 @@ use markdown::MarkdownElement;
 use projects::{ProjectStore, ThreadId};
 use ui::{ContextMenu, KeyBinding, PopoverMenu, Tooltip, WithScrollbar as _, prelude::*};
 
+use crate::controls::text_field;
 use crate::quick_loading::{loading_line, shown_once_slow};
 
 use super::find::{FIND_KEY_CONTEXT, FindMode};
@@ -75,7 +76,7 @@ impl Render for FileViewer {
                         })),
                 )
             })
-            .children(self.render_find(cx))
+            .children(self.render_find(window, cx))
             .child(div().flex_1().min_h_0().child(body))
     }
 }
@@ -350,7 +351,7 @@ impl FileViewer {
             .into_any_element()
     }
 
-    fn render_find(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_find(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let find = self.find.as_ref()?;
         let focus = find.query.focus_handle(cx);
         let count = match find.mode {
@@ -377,15 +378,9 @@ impl FileViewer {
                 .border_b_1()
                 .border_color(colors.border)
                 .child(
-                    h_flex()
+                    text_field(&find.query, false, window, cx)
                         .flex_1()
-                        .min_w_0()
-                        .h_6()
-                        .px_1p5()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(colors.border)
-                        .child(div().flex_1().min_w_0().child(find.query.clone())),
+                        .flex_shrink_0(),
                 )
                 .child(Label::new(count).size(LabelSize::Small).color(Color::Muted))
                 .when(find.mode == FindMode::Text, |this| {

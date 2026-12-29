@@ -8,11 +8,12 @@ use std::collections::BTreeSet;
 
 use agentz_protocol::agents::AgentId;
 use gpui::{AnyElement, Context, FontWeight, Hsla, relative};
-use ui::{ToggleButtonGroup, ToggleButtonGroupStyle, ToggleButtonSimple, prelude::*};
+use ui::{ToggleButtonSimple, prelude::*};
 
 use super::StatsView;
 use super::filters::{StatsBreakdown, StatsMetric};
 use super::format::{self, Names};
+use crate::controls::choice_switch;
 use crate::machines::MachineId;
 use crate::settings_page::{
     SETTINGS_CORNER_RADIUS, render_row_description, render_row_title, render_section_title,
@@ -50,7 +51,7 @@ pub(super) fn lines(
     names: &Names,
     cx: &App,
 ) -> Vec<Line> {
-    let accent = cx.theme().colors().text_accent;
+    let accent = cx.theme().colors().border_focused;
     let plain = |name: SharedString, icon: Option<IconName>, kind: &str| Look {
         name,
         icon: icon.map(Icon::new),
@@ -168,18 +169,13 @@ pub(super) fn render_breakdown(
     cx: &mut Context<StatsView>,
 ) -> AnyElement {
     let colors = cx.theme().colors().clone();
-    let switch = ToggleButtonGroup::single_row(
+    let switch = choice_switch(
         "stats-breakdown-switch",
         StatsBreakdown::ALL.map(|breakdown| {
             ToggleButtonSimple::new(breakdown.label(), move |_, _, cx| {
                 StatsView::update_filters(|filters| filters.breakdown = breakdown, cx)
             })
         }),
-    )
-    .style(ToggleButtonGroupStyle::Outlined)
-    .label_size(LabelSize::Small)
-    .auto_width()
-    .selected_index(
         StatsBreakdown::ALL
             .iter()
             .position(|each| *each == breakdown)

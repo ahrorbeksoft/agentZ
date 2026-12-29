@@ -9,7 +9,6 @@ use std::rc::Rc;
 use agentz_protocol::workspace::WorkspaceRemoval;
 use gpui::{AnyElement, App, Context, Entity, PromptLevel, Window};
 use projects::{Project, ProjectIcon, Workspace};
-use text_input::TextInput;
 use ui::{ContextMenu, DropdownMenu, IconPosition, Switch, prelude::*};
 use util::ResultExt as _;
 
@@ -17,6 +16,7 @@ use super::header::PageHeader;
 use super::rows::{on_page, render_row, render_section, render_section_with_note};
 use super::search::wrap_section;
 use super::{Section, SettingsPage, SettingsPageEvent};
+use crate::controls::text_field;
 use crate::machines::{GroupKey, MachineId, Machines, ProjectGroupingMode, ProjectKey};
 use crate::project_icon_picker::{ProjectIconPicker, ProjectImagePicker};
 use crate::project_info::{render_project_icon, workspace_icon};
@@ -522,7 +522,6 @@ impl SettingsPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let colors = cx.theme().colors().clone();
         let copies = self.group_members(key, cx);
         let (shared_key, shared) = copies
             .first()
@@ -537,19 +536,6 @@ impl SettingsPage {
             Some(ProjectIcon::Image { path }) => path.display().to_string().into(),
         };
         let has_icon = copies.iter().any(|(_, copy)| copy.icon.is_some());
-        let input_box = |input: Entity<TextInput>, width: Pixels| {
-            div()
-                .w(width)
-                .h(px(28.))
-                .px_2()
-                .flex()
-                .items_center()
-                .rounded_md()
-                .border_1()
-                .border_color(colors.border)
-                .bg(colors.editor_background)
-                .child(input)
-        };
         let icon_controls = h_flex()
             .gap_2()
             .child(
@@ -649,7 +635,9 @@ impl SettingsPage {
                 render_row(
                     "Name",
                     "Shown in the sidebar and thread lists. Leave it empty for the folder name.",
-                    input_box(self.name_input.clone(), px(256.)).into_any_element(),
+                    text_field(&self.name_input, false, window, cx)
+                        .w(px(256.))
+                        .into_any_element(),
                     cx,
                 ),
                 render_row(

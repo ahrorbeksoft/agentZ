@@ -15,6 +15,7 @@ use gpui::{
 use ui::{Tooltip, prelude::*};
 
 use super::{AgentsPage, Section, SettingsPage, mcp_servers, skills};
+use crate::controls::search_field;
 
 /// One bit for each of the query's words.
 type WordSet = u64;
@@ -156,16 +157,11 @@ impl Element for SearchHit {
     }
 }
 
-/// A row the search finds by its title and description.
-pub(super) fn searchable(
-    title: &str,
-    description: &str,
-    element: AnyElement,
-    cx: &App,
-) -> AnyElement {
+/// A row the search finds by `texts`: its title, its description, what there is to pick in it.
+pub(super) fn searchable(texts: &[&str], element: AnyElement, cx: &App) -> AnyElement {
     match cx.try_global::<SearchScope>() {
         Some(scope) => SearchHit {
-            hit: Hit::Row(scope.matched(&[title, description])),
+            hit: Hit::Row(scope.matched(texts)),
             element: Some(element),
         }
         .into_any_element(),
@@ -396,27 +392,17 @@ impl SettingsPage {
     }
 
     /// Zed's search field atop the sections list, with Clear while it holds a query.
-    pub(super) fn render_search_box(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = cx.theme().colors().clone();
+    pub(super) fn render_search_box(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let has_query = !self.search_input.read(cx).text().is_empty();
-        h_flex()
+        search_field(&self.search_input, window, cx)
             .debug_selector(|| "settings-search".into())
             .w_full()
-            .h(px(28.))
-            .pl_2()
-            .pr_0p5()
-            .gap_1p5()
             .flex_none()
-            .rounded_md()
-            .border_1()
-            .border_color(colors.border)
-            .bg(colors.editor_background)
-            .child(
-                Icon::new(IconName::MagnifyingGlass)
-                    .size(IconSize::Small)
-                    .color(Color::Muted),
-            )
-            .child(div().flex_1().min_w_0().child(self.search_input.clone()))
+            .pr_0p5()
             .when(has_query, |search| {
                 search.child(
                     div()

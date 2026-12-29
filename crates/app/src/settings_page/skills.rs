@@ -25,9 +25,9 @@ use super::rows::render_row_title;
 use super::search::wrap_section;
 use super::sharing::{MachineScope, count_summary};
 use super::{SettingsPage, account_entry, account_tag, on_page, render_section};
+use crate::controls::error_line;
 use crate::machines::MachineId;
 use crate::shared_settings::{self, SharedSection, SharedSkill};
-use crate::status_marks::render_failed_icon;
 
 pub(super) use form::SkillForm;
 pub(crate) use github::AddFromGitHubDialog;
@@ -627,12 +627,8 @@ fn short_commit(commit: &str) -> &str {
 }
 
 pub(super) fn render_error(error: SharedString, selector: &'static str) -> AnyElement {
-    h_flex()
+    error_line(error)
         .debug_selector(move || selector.into())
-        .gap_2()
-        .items_start()
-        .child(render_failed_icon())
-        .child(Label::new(error).size(LabelSize::Small).color(Color::Error))
         .into_any_element()
 }
 

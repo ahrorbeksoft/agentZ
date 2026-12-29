@@ -19,7 +19,7 @@ use super::super::{ACCOUNT_DIALOG_KEY_CONTEXT, SettingsPage, SettingsPageEvent};
 use super::render_error;
 use crate::controls::field_label;
 use crate::dialog_layout::{
-    DialogFrame, FooterRole, dialog_body, dialog_footer, dialog_input, dialog_surface,
+    DialogFrame, FooterRole, dialog_body, dialog_footer, dialog_input, dialog_line, dialog_surface,
     dialog_title, footer_button,
 };
 use crate::quick_loading::loading_line;
@@ -298,14 +298,14 @@ impl AddFromGitHubDialog {
             .child(
                 div().flex_1().min_w_0().child(
                     Label::new(skill.description.clone())
-                        .size(LabelSize::XSmall)
+                        .size(LabelSize::Small)
                         .color(Color::Muted)
                         .truncate(),
                 ),
             )
             .child(
                 Label::new(skill.path.clone())
-                    .size(LabelSize::XSmall)
+                    .size(LabelSize::Small)
                     .color(Color::Muted),
             )
             .into_any_element()
@@ -333,7 +333,7 @@ impl Render for AddFromGitHubDialog {
                     rows = rows.child(
                         div().pt_2().pb_px().child(
                             Label::new(Self::group_label(&found.skills[indices[0]].path))
-                                .size(LabelSize::XSmall)
+                                .size(LabelSize::Small)
                                 .color(Color::Muted),
                         ),
                     );
@@ -375,26 +375,21 @@ impl Render for AddFromGitHubDialog {
             .on_action(cx.listener(|this, _: &menu::Confirm, _, cx| this.load(cx)))
             .child(
                 dialog_body(window)
-                    .gap_1()
                     .child(dialog_title("Add skills from GitHub", window, cx))
-                    .child(field_label("Repository"))
                     .child(
-                        dialog_input(&self.repository, false, window, cx)
-                            .debug_selector(|| "github-repo-field".into()),
+                        v_flex()
+                            .gap_1()
+                            .child(field_label("Repository"))
+                            .child(
+                                dialog_input(&self.repository, false, window, cx)
+                                    .debug_selector(|| "github-repo-field".into()),
+                            )
+                            .child(dialog_line(
+                                "owner/repo, a URL, or a folder in it. Skills run with your \
+                                 agents' permissions: add only from sources you trust.",
+                            ))
+                            .children(status.map(dialog_line)),
                     )
-                    .child(
-                        Label::new(
-                            "owner/repo, a URL, or a folder in it. Skills run with your agents' \
-                             permissions: add only from sources you trust.",
-                        )
-                        .size(LabelSize::XSmall)
-                        .color(Color::Muted),
-                    )
-                    .children(status.map(|status| {
-                        Label::new(status)
-                            .size(LabelSize::XSmall)
-                            .color(Color::Muted)
-                    }))
                     .child(body)
                     .children(self.error.clone().map(|error| {
                         div()

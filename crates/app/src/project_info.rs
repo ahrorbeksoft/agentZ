@@ -20,6 +20,7 @@ use ui::{StyledImage as _, prelude::*};
 use crate::attachment_image::{LoadFailure, is_online};
 use crate::image_assets::{ImageAssetKey, note_image_asset};
 use crate::machines::{MachineId, Machines};
+use crate::theme_colors::words_on_tint;
 
 /// A worktree's or pasture's icon, wherever workspaces are listed.
 pub fn workspace_icon(kind: WorkspaceKind) -> IconName {
@@ -170,7 +171,7 @@ pub fn render_project_icon(
         }
         Some(ProjectIcon::Monogram { text, color }) => {
             let color = named_color(color, cx).unwrap_or_else(|| monogram_color(&name, is_light));
-            return render_monogram(monogram_text(text).into(), color, font_family, size)
+            return render_monogram(monogram_text(text).into(), color, font_family, size, cx)
                 .into_any_element();
         }
         Some(ProjectIcon::Image { .. }) | None => {}
@@ -178,10 +179,12 @@ pub fn render_project_icon(
     let text = SharedString::from(monogram(&name));
     let color = monogram_color(&name, is_light);
     let Some(image) = favicon(machine, project.id, cx) else {
-        return render_monogram(text, color, font_family, size).into_any_element();
+        return render_monogram(text, color, font_family, size, cx).into_any_element();
     };
-    let placeholder =
-        move || render_monogram(text.clone(), color, font_family.clone(), size).into_any_element();
+    let letters = words_on_tint(color, MONOGRAM_TINT, cx);
+    let placeholder = move || {
+        monogram_tile(text.clone(), color, letters, font_family.clone(), size).into_any_element()
+    };
     img(image)
         .size(size)
         .flex_none()
@@ -230,10 +233,27 @@ pub fn render_emoji(emoji: SharedString, size: Pixels) -> Div {
         .child(emoji)
 }
 
-/// t3code draws the monogram on a 16px tile with 8.25px text and a 25% corner radius.
+/// The color's share in a monogram's tile, as t3code's.
+const MONOGRAM_TINT: f32 = 0.14;
+
+/// t3code draws the monogram on a 16px tile with 8.25px text and a 25% corner radius. The
+/// letters are the smallest text in the app, so theirs is a shade that reads on the tile, where
+/// t3code has the tile's own.
 pub fn render_monogram(
     text: SharedString,
     color: Hsla,
+    font_family: SharedString,
+    size: Pixels,
+    cx: &App,
+) -> Div {
+    let letters = words_on_tint(color, MONOGRAM_TINT, cx);
+    monogram_tile(text, color, letters, font_family, size)
+}
+
+fn monogram_tile(
+    text: SharedString,
+    color: Hsla,
+    letters: Hsla,
     font_family: SharedString,
     size: Pixels,
 ) -> Div {
@@ -244,8 +264,8 @@ pub fn render_monogram(
         .items_center()
         .justify_center()
         .rounded(size * 0.25)
-        .bg(color.opacity(0.14))
-        .text_color(color)
+        .bg(color.opacity(MONOGRAM_TINT))
+        .text_color(letters)
         .text_size(size * (8.25 / 16.))
         .line_height(size)
         .font_weight(FontWeight::BOLD)

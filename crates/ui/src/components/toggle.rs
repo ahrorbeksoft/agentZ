@@ -172,8 +172,8 @@ impl Checkbox {
         }
 
         match self.style.clone() {
-            ToggleStyle::Ghost => cx.theme().colors().border,
-            ToggleStyle::ElevationBased(_) => cx.theme().colors().border,
+            // agentZ: an empty box shows, which a theme's hairline doesn't.
+            ToggleStyle::Ghost | ToggleStyle::ElevationBased(_) => crate::control_accent(cx).edge,
             ToggleStyle::Custom(color) => color.opacity(0.3),
         }
     }
@@ -306,9 +306,10 @@ pub enum SwitchColor {
 impl SwitchColor {
     fn get_colors(&self, is_on: bool, cx: &App) -> (Hsla, Hsla) {
         if !is_on {
+            // agentZ: an edge that shows, since the track is hardly another color than its card.
             return (
                 cx.theme().colors().element_disabled,
-                cx.theme().colors().border,
+                crate::control_accent(cx).edge,
             );
         }
 
@@ -471,6 +472,11 @@ impl RenderOnce for Switch {
             base_color
         };
         let (bg_color, border_color) = self.color.get_colors(is_on, cx);
+        let border_color = if self.disabled && !is_on {
+            cx.theme().colors().border
+        } else {
+            border_color
+        };
 
         let bg_hover_color = if is_on {
             bg_color.blend(base_color.opacity(0.16 * adjust_ratio))

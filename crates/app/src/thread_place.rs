@@ -24,7 +24,7 @@ pub(crate) fn render_place(
     washes: bool,
     cx: &App,
 ) -> Div {
-    let accent = cx.theme().colors().text_accent;
+    let accent = cx.theme().colors().border_focused;
     let place = div()
         .flex()
         .items_center()
