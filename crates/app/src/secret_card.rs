@@ -43,9 +43,6 @@ pub use outcome::render_secret_outcome;
 const KEY_CONTEXT: &str = "SecretCard";
 /// t3code's placeholder for a single value.
 const DEFAULT_PLACEHOLDER: &str = "Paste the secret";
-/// The footer's shield, as t3code's privacy line has.
-const SHIELD_ICON: &str = "icons/shield_check.svg";
-
 pub fn init(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("enter", menu::Confirm, Some(KEY_CONTEXT))]);
     crate::form_fields::bind_keys(KEY_CONTEXT, cx);
@@ -522,7 +519,8 @@ impl Render for SecretCard {
             .border_t_1()
             .border_color(border)
             .child(
-                Icon::from_path(SHIELD_ICON)
+                // As t3code's privacy line has.
+                Icon::new(IconName::ShieldCheck)
                     .size(IconSize::XSmall)
                     .color(Color::Muted),
             )

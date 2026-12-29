@@ -890,26 +890,17 @@ fn remote_card(
         .unwrap_or_default();
     // What it changes there, spelled out where the tool can say it.
     let mut lines: Vec<String> = match tool.name {
-        "agentz_network_set" => {
-            const SWITCHES: [(&str, &str); 5] = [
-                ("thisNetwork", "listen on this network"),
-                ("tailscale", "join Tailscale"),
-                ("browsers", "serve its browsers"),
-                ("trustTailscale", "trust its Tailscale account"),
-                ("httpsExit", "run the HTTPS exit"),
-            ];
-            SWITCHES
-                .iter()
-                .filter_map(|(key, description)| {
-                    arguments.get(*key).and_then(Value::as_bool).map(|on| {
-                        format!(
-                            "Turns {machine}'s {description} switch {}.",
-                            if on { "on" } else { "off" }
-                        )
-                    })
-                })
-                .collect()
-        }
+        "agentz_network_set" => arguments
+            .get("httpsExit")
+            .and_then(Value::as_bool)
+            .map(|on| {
+                format!(
+                    "Turns {machine}'s Agent HTTPS exit {}.",
+                    if on { "on" } else { "off" }
+                )
+            })
+            .into_iter()
+            .collect(),
         _ => Vec::new(),
     };
     lines.push(format!(

@@ -1,7 +1,6 @@
 //! Connections over a byte stream on a tokio runtime: this machine's socket, or SSH's proxy.
 
 use std::path::Path;
-use std::sync::Arc;
 use std::time::Duration;
 
 use agentz_protocol::network::NetworkWelcome;
@@ -153,7 +152,8 @@ impl Connection {
                 incoming: incoming_receiver,
                 pipeline,
             },
-            Arc::new([writing.abort_handle(), reading.abort_handle()]),
+            writing.abort_handle(),
+            reading.abort_handle(),
         );
         Ok(Started {
             connection,

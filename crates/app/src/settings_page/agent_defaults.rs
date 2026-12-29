@@ -474,12 +474,12 @@ fn defaults_summary(
                     match (grammar, choice) {
                         (
                             agentz_protocol::models::ModelGrammar::Devin,
-                            acp::SessionConfigOptionValue::ValueId { value },
+                            acp::SessionConfigOptionValue::ValueId { .. },
                         ) if option.category == Some(acp::SessionConfigOptionCategory::Model) => {
                             agentz_protocol::models::devin::pairing_names(&name)
                                 .map(|(lead, sidekick)| format!("{lead} + {sidekick}"))
                                 .unwrap_or_else(|| {
-                                    agentz_protocol::models::devin::display_name(&value.0, &name)
+                                    agentz_protocol::models::devin::display_name(&name)
                                 })
                         }
                         _ => name,

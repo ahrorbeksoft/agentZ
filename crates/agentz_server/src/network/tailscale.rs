@@ -1,20 +1,26 @@
 //! Tailscale here (round topics 3 C and 6 A), through its CLI
-//! ([`agentz_client::tailscale`]): `tailscale status` read every 30 seconds while network
-//! access is on or Sharing shows it, for the tailnet address the listener takes and what
+//! ([`agentz_client::tailscale`]): `tailscale status` read while Sharing is open, once this
+//! machine's tailnet address came, went or changed, and else every 10 minutes, for the tailnet
+//! address the listener takes and what
 //! Sharing says; `tailscale whois` for who comes in over the tailnet, let in with no code when
 //! it's this machine's own Tailscale user; and `tailscale serve` turned on for browsers with
 //! the Browsers switch, and off with it.
 
-use std::net::IpAddr;
-use std::time::Duration;
+use std::net::{IpAddr, Ipv4Addr};
+use std::time::{Duration, Instant};
 
 use agentz_client::tailscale::{Status, Tailscale};
 use agentz_protocol::network::{DeviceId, DeviceKind, TailscaleState as State, TailscaleStatus};
 
-use super::{Network, now, save_settings};
+use super::{Network, addresses, now, save_settings};
 
-/// How often Tailscale is read again while it matters.
-const REFRESH_INTERVAL: Duration = Duration::from_secs(30);
+/// How often this machine's addresses are looked at, which starts no process.
+const LOOK_INTERVAL: Duration = Duration::from_secs(30);
+/// How often `tailscale status` is read with nothing changed that the addresses show: HTTPS
+/// certificates turned on, say, or a Tailscale with no interface of its own.
+const READ_INTERVAL: Duration = Duration::from_secs(10 * 60);
+/// How old the status may be that says whose Tailscale account comes in with no code.
+const TRUSTED_AGE: Duration = Duration::from_secs(60);
 
 /// What the server knows of Tailscale here.
 #[derive(Default)]
@@ -22,14 +28,26 @@ pub(super) struct TailscaleState {
     installed: bool,
     /// The last `tailscale status`; `None` when it failed, as when the daemon is stopped.
     status: Option<Status>,
-    /// Whether this server process has synced `tailscale serve` to its current port yet.
-    /// Not saved on disk, so a fresh process heals any stale `tailscale serve` target.
-    serve_synced: bool,
+    /// When it was read, and the tailnet address the interfaces had then.
+    read: Option<(Instant, Option<Ipv4Addr>)>,
+    /// The machine's name when this server process turned `tailscale serve` on, which goes on
+    /// serving that name once the machine has another. Not saved on disk, so a fresh process
+    /// heals any stale `tailscale serve` target.
+    served_name: Option<String>,
     /// Why `tailscale serve` couldn't be turned on or off.
     serve_error: Option<String>,
 }
 
 impl TailscaleState {
+    /// Whether to read `tailscale status` again, the interfaces having `address` now.
+    fn is_due(&self, address: Option<Ipv4Addr>) -> bool {
+        // The address can be there a moment before Tailscale says it runs.
+        let starting = address.is_some() && self.address().is_none();
+        self.read.is_none_or(|(at, before)| {
+            before != address || starting || at.elapsed() >= READ_INTERVAL
+        })
+    }
+
     /// This machine's tailnet IPv4 address, while Tailscale runs.
     pub(super) fn address(&self) -> Option<IpAddr> {
         self.status.as_ref()?.address()
@@ -85,6 +103,7 @@ impl Network {
     /// changed.
     pub(crate) async fn refresh_tailscale(&self) -> bool {
         let cli = self.tailscale_cli();
+        let address = addresses::tailnet();
         let status = match &cli {
             Some(cli) => match cli.status().await {
                 Ok(status) => Some(status),
@@ -100,6 +119,7 @@ impl Network {
         let before = (state.tailscale.status(served), state.tailscale.address());
         state.tailscale.installed = cli.is_some();
         state.tailscale.status = status;
+        state.tailscale.read = Some((Instant::now(), address));
         let after = (state.tailscale.status(served), state.tailscale.address());
         let changed = before != after;
         if changed {
@@ -108,26 +128,51 @@ impl Network {
         changed
     }
 
-    /// Reads Tailscale every [`REFRESH_INTERVAL`] while network access is on or Sharing
-    /// shows it, and listens and serves anew when it changed (it started, or its address
-    /// moved), until the server stops.
+    /// Looks every [`LOOK_INTERVAL`] whether Tailscale was installed, started, stopped or got
+    /// another address, and listens, serves and announces anew when something changed, until
+    /// the server stops.
     pub(super) async fn keep_up_with_tailscale(&self) {
         loop {
-            tokio::time::sleep(REFRESH_INTERVAL).await;
+            tokio::time::sleep(LOOK_INTERVAL).await;
             if self.server().is_none() {
                 return;
             }
-            let matters = {
+            let installed = self.find_tailscale();
+            let due = installed || {
+                let address = addresses::tailnet();
                 let state = self.inner.state.lock();
-                state.settings.switches.is_on() || !state.watchers.is_empty()
+                // Sharing shows what it says.
+                !state.watchers.is_empty() || state.tailscale.is_due(address)
             };
-            if matters && self.refresh_tailscale().await {
+            if due && self.refresh_tailscale().await {
                 self.apply(false).await;
-            } else if self.settings().https_exit {
-                // The exit listens on this network's addresses, which may have changed.
+                continue;
+            }
+            // Both name this network's addresses, which may have changed.
+            if self.settings().https_exit {
                 self.apply_exit(false).await;
             }
+            self.sync_announcement();
         }
+    }
+
+    /// [`Self::apply`], beside what the caller goes on with: a listener's own connections, which
+    /// applying may close, wait for nothing of it.
+    fn apply_soon(&self) {
+        let network = self.clone();
+        self.inner
+            .runtime
+            .spawn(async move { network.apply(false).await });
+    }
+
+    /// Looks for the CLI where there was none; whether it's there now. Tests give theirs.
+    fn find_tailscale(&self) -> bool {
+        let mut cli = self.inner.tailscale_cli.lock();
+        if cfg!(test) || cli.is_some() {
+            return false;
+        }
+        *cli = Tailscale::find();
+        cli.is_some()
     }
 
     /// Turns `tailscale serve` on for the listener's port while Browsers is on and Tailscale
@@ -137,7 +182,7 @@ impl Network {
             return;
         };
         let port = self.port();
-        let (browsers, served, serve_synced, can_serve) = {
+        let (browsers, served, served_name, name, can_serve) = {
             let state = self.inner.state.lock();
             let can_serve = state
                 .tailscale
@@ -147,12 +192,20 @@ impl Network {
             (
                 state.settings.switches.browsers,
                 state.settings.served,
-                state.tailscale.serve_synced,
+                state.tailscale.served_name.clone(),
+                state
+                    .tailscale
+                    .status
+                    .as_ref()
+                    .and_then(|status| Some(status.this_node.as_ref()?.dns_name.clone()))
+                    .filter(|name| !name.is_empty()),
                 can_serve,
             )
         };
         let (result, served) = match (browsers, port) {
-            (true, Some(port)) if can_serve && (served != Some(port) || !serve_synced) => {
+            (true, Some(port))
+                if can_serve && name.is_some() && (served != Some(port) || served_name != name) =>
+            {
                 log::info!("turning on tailscale serve for port {port}");
                 (cli.serve_on(port).await, Some(port))
             }
@@ -167,7 +220,7 @@ impl Network {
         match result {
             Ok(()) => {
                 state.tailscale.serve_error = None;
-                state.tailscale.serve_synced = served.is_some();
+                state.tailscale.served_name = name.filter(|_| served.is_some());
                 state.settings.served = served;
                 if let Err(error) = save_settings(&self.inner.folder, &state.settings) {
                     log::error!("{error:#}");
@@ -190,6 +243,17 @@ impl Network {
         name: String,
         kind: DeviceKind,
     ) -> Result<(DeviceId, Option<String>), String> {
+        // The account may have been switched since it was last read.
+        let stale = self
+            .inner
+            .state
+            .lock()
+            .tailscale
+            .read
+            .is_none_or(|(at, _)| at.elapsed() >= TRUSTED_AGE);
+        if stale && self.refresh_tailscale().await {
+            self.apply_soon();
+        }
         let (trusts, own) = {
             let state = self.inner.state.lock();
             (
@@ -249,5 +313,33 @@ impl Network {
         );
         self.poke();
         Ok((device.id, Some(token)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_status_is_read_when_the_tailnet_address_changes_or_seldom() {
+        let address = Some(Ipv4Addr::new(100, 101, 7, 12));
+        let mut state = TailscaleState::default();
+        assert!(state.is_due(None), "never read");
+        state.read = Some((Instant::now(), address));
+        assert!(state.is_due(address), "it doesn't run yet");
+        state.status = Some(Status {
+            backend_state: "Running".into(),
+            this_node: Some(agentz_client::tailscale::Node {
+                addresses: address.map(IpAddr::V4).into_iter().collect(),
+                ..Default::default()
+            }),
+            ..Status::default()
+        });
+        assert!(!state.is_due(address));
+        assert!(state.is_due(None), "Tailscale stopped");
+        state.read = Instant::now()
+            .checked_sub(READ_INTERVAL)
+            .map(|at| (at, address));
+        assert!(state.is_due(address));
     }
 }

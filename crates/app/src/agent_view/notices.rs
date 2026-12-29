@@ -677,6 +677,10 @@ pub(super) fn is_long_error(text: &str) -> bool {
     json_error_message(text).is_some() || can_expand(text, text)
 }
 
+fn without_full_stop(text: &str) -> &str {
+    text.trim_end().trim_end_matches('.')
+}
+
 /// What stands in the composer's place while the thread's machine isn't connected. A thread
 /// kept in the machine's local copy shows while the app first connects, which reads as
 /// connecting, not offline (`server_client/local_copy.rs`).
@@ -686,8 +690,17 @@ pub(super) fn offline_text(label: &str, status: &MachineStatus) -> String {
             "Update {label} to open. Its server runs agentZ {server_version}, too old for this \
              app. Update it in Settings › Machines."
         ),
-        MachineStatus::Attention { error, .. } | MachineStatus::Reconnecting(error) => {
-            format!("{label} is offline. {error}. New messages can be sent once it reconnects.")
+        MachineStatus::Reconnecting(error) => format!(
+            "{label} is offline: {}. New messages can be sent once it reconnects.",
+            without_full_stop(error)
+        ),
+        // Retrying won't help until something is done, which the hint says.
+        MachineStatus::Attention { error, hint } => {
+            let offline = format!("{label} is offline: {}.", without_full_stop(error));
+            match hint {
+                Some(hint) => format!("{offline} {}.", without_full_stop(hint)),
+                None => offline,
+            }
         }
         MachineStatus::Connecting => {
             format!("Connecting to {label}… New messages can be sent once it's connected.")
@@ -695,5 +708,28 @@ pub(super) fn offline_text(label: &str, status: &MachineStatus) -> String {
         MachineStatus::Online => {
             format!("{label} is offline. New messages can be sent once it reconnects.")
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_offline_machine_says_why_in_one_sentence() {
+        let refused = MachineStatus::Reconnecting("connecting to devbox1: refused".into());
+        assert_eq!(
+            offline_text("devbox1", &refused),
+            "devbox1 is offline: connecting to devbox1: refused. New messages can be sent once it \
+             reconnects."
+        );
+        let unpaired = MachineStatus::Attention {
+            error: "This browser isn't paired with it.".into(),
+            hint: Some("Add it again with a new code.".into()),
+        };
+        assert_eq!(
+            offline_text("devbox1", &unpaired),
+            "devbox1 is offline: This browser isn't paired with it. Add it again with a new code."
+        );
     }
 }

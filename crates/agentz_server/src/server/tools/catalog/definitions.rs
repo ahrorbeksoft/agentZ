@@ -610,15 +610,11 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
         tool(
             "agentz_network_set",
             Tier::Asks,
-            "Turn this machine's network switches on or off: listening on this network, joining Tailscale, browser access, trusting Tailscale, the HTTPS exit.",
+            "Turn this machine's Agent HTTPS exit on or off. Listening on this network, over Tailscale and for browsers is always on and can't be turned off.",
             json!({
-                "thisNetwork": boolean(),
-                "tailscale": boolean(),
-                "browsers": boolean(),
-                "trustTailscale": boolean(),
                 "httpsExit": boolean(),
             }),
-            &[],
+            &["httpsExit"],
         ),
         tool(
             "agentz_device_pair",

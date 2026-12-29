@@ -339,7 +339,7 @@ fn outdated_web_build_blocks_machine_updates(cx: &mut TestAppContext) {
             updates.set_web_reload(
                 Some(WebVersion {
                     build: "deadbeef".into(),
-                    version: Some("0.7.2".into()),
+                    version: "0.7.2".into(),
                 }),
                 cx,
             );

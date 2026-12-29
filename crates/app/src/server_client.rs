@@ -118,6 +118,7 @@ pub enum Transport {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum MachineStatus {
+    /// With no failure yet: at first, just after a drop, or when asked to connect again.
     Connecting,
     Online,
     /// Retrying after the error.
@@ -190,6 +191,9 @@ pub struct ServerClient {
     transport: Transport,
     connection: Option<Connection>,
     status: MachineStatus,
+    /// Connecting again after a failure, which `status` goes on telling: the machine is as
+    /// unreachable while it's tried as while the next try is waited for.
+    is_trying: bool,
     /// The machine's server is older than the one installed there now, and keeps running
     /// until the user restarts it.
     is_outdated: bool,
@@ -333,6 +337,7 @@ impl ServerClient {
                 transport,
                 connection: None,
                 status: MachineStatus::Connecting,
+                is_trying: false,
                 is_outdated: false,
                 newer_server: None,
                 projects,
@@ -453,7 +458,7 @@ impl ServerClient {
 
     /// Whether it's being connected to now, rather than waiting to try again.
     pub fn is_connecting(&self) -> bool {
-        self.status == MachineStatus::Connecting
+        self.status == MachineStatus::Connecting || self.is_trying
     }
 
     /// Whether what's kept of the machine's settings is the server's, this connection.
@@ -545,8 +550,7 @@ impl ServerClient {
     #[cfg(not(target_family = "wasm"))]
     /// How far installing the server on the machine is, while connecting to it.
     pub fn upload_progress(&self) -> Option<UploadProgress> {
-        self.upload_progress
-            .filter(|_| self.status == MachineStatus::Connecting)
+        self.upload_progress.filter(|_| self.is_connecting())
     }
 
     pub fn is_outdated(&self) -> bool {

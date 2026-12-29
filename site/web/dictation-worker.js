@@ -6,16 +6,22 @@
 import init, * as speech from "./__SPEECH_JS__";
 
 const MODELS = "agentz-dictation-models";
-const ready = init({ module_or_path: new URL("./__SPEECH_WASM__", import.meta.url) });
+
+// The recognizer's module, asked for again after it didn't load.
+let recognizer = null;
+function ready() {
+  recognizer ??= init({ module_or_path: new URL("./__SPEECH_WASM__", import.meta.url) }).catch(
+    (error) => {
+      recognizer = null;
+      throw error;
+    },
+  );
+  return recognizer;
+}
+ready().catch(() => {});
 
 function modelKey(name) {
   return `/dictation-models/${name}`;
-}
-
-async function cachedNames() {
-  const cache = await caches.open(MODELS);
-  const keys = await cache.keys();
-  return keys.map((request) => new URL(request.url).pathname.replace("/dictation-models/", ""));
 }
 
 async function cachedBytes(name) {
@@ -32,8 +38,8 @@ function hex(buffer) {
 }
 
 // Downloads one gzipped model file, checks it and keeps it unzipped, reporting its progress.
-async function install(file) {
-  const response = await fetch(file.url);
+async function install(file, signal) {
+  const response = await fetch(file.url, { signal });
   if (!response.ok) {
     throw new Error(`the server answered ${response.status}`);
   }
@@ -62,6 +68,9 @@ async function install(file) {
   const unzipped = await new Response(
     gzip.stream().pipeThrough(new DecompressionStream("gzip")),
   ).arrayBuffer();
+  // Removed and picked again: the old file's removal comes first.
+  await removals;
+  signal.throwIfAborted();
   const cache = await caches.open(MODELS);
   await cache.put(
     modelKey(file.installed),
@@ -71,7 +80,7 @@ async function install(file) {
 
 // Loads what a dictation needs that the recognizer doesn't have yet.
 async function load(files) {
-  await ready;
+  await ready();
   const loaded = new Set(speech.loadedPacks());
   const missing = files.packs.filter((pack) => !loaded.has(pack.id));
   if (missing.length > 0) {
@@ -99,32 +108,56 @@ function tell(told) {
   postMessage({ type: "told", told });
 }
 
-// The worker's messages run one at a time, in order, so a push never overtakes its start.
+// A dictation's messages run one at a time, in order, so a push never overtakes its start.
 let queue = Promise.resolve();
+// The last removal in the queue.
+let removals = Promise.resolve();
+// The downloads under way, by the name they're kept under. They run beside the queue, or a
+// dictation would wait for another language's pack.
+const installs = new Map();
 
 onmessage = (event) => {
   const message = event.data;
+  if (message.type === "install") {
+    startInstall(message.file);
+    return;
+  }
+  if (message.type === "remove") {
+    for (const name of message.names) {
+      installs.get(name)?.abort();
+      installs.delete(name);
+    }
+  }
   queue = queue.then(() => handle(message)).catch((error) => {
     postMessage({ type: "error", request: message.type, message: String(error?.message ?? error) });
   });
+  if (message.type === "remove") {
+    removals = queue;
+  }
 };
+
+async function startInstall(file) {
+  const controller = new AbortController();
+  installs.set(file.installed, controller);
+  let answer = { type: "installed", name: file.name };
+  try {
+    await install(file, controller.signal);
+  } catch (error) {
+    answer = { type: "install_failed", name: file.name, message: String(error?.message ?? error) };
+  }
+  // A download that was called off tells nothing: its file may be downloading again.
+  if (controller.signal.aborted) {
+    return;
+  }
+  installs.delete(file.installed);
+  postMessage(answer);
+}
 
 async function handle(message) {
   if (message.type === "push" || message.type === "stop" || message.type === "cancel") {
-    await ready;
+    await ready();
   }
   switch (message.type) {
-    case "files":
-      postMessage({ type: "files", names: await cachedNames() });
-      break;
-    case "install":
-      try {
-        await install(message.file);
-        postMessage({ type: "installed", name: message.file.name });
-      } catch (error) {
-        postMessage({ type: "install_failed", name: message.file.name, message: String(error?.message ?? error) });
-      }
-      break;
     case "remove": {
       const cache = await caches.open(MODELS);
       for (const name of message.names) {

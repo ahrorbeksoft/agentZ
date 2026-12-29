@@ -399,9 +399,9 @@ for the server's designated requirement, so it survives updates as the app's doe
 
 - **CI** (`.github/workflows/ci.yml`, `ci-macos.yml`, `ci-windows.yml`): every push to main
   and every pull request runs AGENTS.md's Check list on Linux, with clippy's warnings as
-  errors (clippy, the app's tests and the rest's in a job each, with cargo-nextest,
-  `.config/nextest.toml`), and checks the web app compiles for the browser and the accounts
-  Worker's tests pass; `ci-macos.yml` runs clippy and the tests where the macOS-only code compiles, and
+  errors (clippy, the app's tests with the UI crates', and the rest's in a job each, with
+  cargo-nextest, `.config/nextest.toml`), and checks the web app compiles for the browser and
+  the tests of the accounts Worker, the service worker and the dictation worker pass; `ci-macos.yml` runs clippy and the tests where the macOS-only code compiles, and
   `ci-windows.yml` the portable crates' tests and the Windows server and app builds. The
   shared setup is in `.github/actions/` (Rust and its build cache, the web tools, publishing
   the web app). Build caches are saved from main only, even from a failed job. A push that
@@ -563,8 +563,9 @@ for the server's designated requirement, so it survives updates as the app's doe
   `window.__AGENTZ_BUILD_HASH__` against `/version.json` (written by `tooling/build-web.sh` with
   `Cache-Control: no-cache, no-store, must-revalidate`) on start, every 5 minutes, on
   focus/visibility, and right before starting an update; an outdated page cannot update machines
-  or agents and shows "Reload to Update", which triggers `reg.update()`, posts `SKIP_WAITING` to
-  the service worker, drops `agentz-assets-*`/`agentz-wasm-*` caches, and reloads.
+  or agents and shows "Reload to Update", which triggers `reg.update()`,
+  drops the other builds' `agentz-assets-*`/`agentz-wasm-*` caches (the deployed build's is
+  being filled by its service worker), and reloads.
   Hovering it lists what it reaches ("This app 0.5.0 → 0.5.1", "This Mac … Its server, with
   the app", "devbox1 0.4.9 → 0.5.1"); clicking opens "Update 3 machines?" with each one's
   versions, the app "restarts last", the turns running on each (on a server that restarts
@@ -587,7 +588,7 @@ for the server's designated requirement, so it survives updates as the app's doe
   the Update again for what's still out of date; while a server failed the app waits ("ready,
   restarts last"), but a failed agent doesn't keep it from restarting. A failed hand-off still asks at once in today's dialog (`restart_after_failed_handoff`).
 - **Website** (`site/`, `.github/workflows/pages.yml`): the landing page on GitHub Pages,
-  published when `site/` changes: the hero with the agents' icons from the ACP Registry
+  published by hand (`gh workflow run pages.yml`): the hero with the agents' icons from the ACP Registry
   (`site/images/agents/`), then a section per feature, each with a window and a detail cut out
   of one (`site/images/`). Its screenshots show demo data only: custom agents running the mock
   agent under real agents' names (so they get the registry's icons) with scripted turns and
@@ -2156,7 +2157,8 @@ another keystroke (🌐↵, ⌘⇧↵): the composer has the key context `dictat
   `dictation-lid`), behind the `native` feature. `step.rs` is the same dictation driven one
   push at a time on one thread, for the browser: `crates/speech_worker` builds it to wasm with
   SIMD, and `site/web/dictation-worker.js` runs it in a Web Worker, which also downloads the
-  models into the page's Cache Storage (`agentz-dictation-models`). `route.rs` picks the pack
+  models into the page's Cache Storage (`agentz-dictation-models`), beside a dictation rather
+  than before it. A worker that breaks is ended, and the next message starts another. `route.rs` picks the pack
   and languages, starting in the language tinylid was last sure of. tinylid listens at 1, 2, 5
   and 10 s of speech and after pauses, and a sure verdict for another language replays the
   capture in that language's pack. At the stop, an unconfirmed language gets one verdict on all
@@ -3073,7 +3075,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
     doesn't make; a pick sends the pair's value, and on the thread's own session the
     current effort rides along on the model's answer (`AgentThread::set_fusion_sidekick`,
     Session settings). A model whose `supportsImages` `_meta` flag is `false` carries a
-    crossed-out image icon (`icons/image_off.svg`, "Takes no images"), and a composer
+    crossed-out image icon (`IconName::ImageOff`, "Takes no images"), and a composer
     holding image mentions while the current model takes none warns "This model takes no
     images." over it (`render_no_images_notice`, a Warning notice on the thread and the
     new thread screen) — a warning only; the send isn't blocked.
@@ -4065,7 +4067,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   part. The files go back to the checkpoint the message's turn started from (Diffs, below);
   messages sent before these marks have none, so they offer no box.
 - **Subchats** (`Request::ForkSubchat`, `Server::fork_subchat`, `projects::Thread::subchat`,
-  `agentz_client::Connection::fork_subchat`; t3code's side chat, `useSideChat.ts` and
+  t3code's side chat, `useSideChat.ts` and
   `prepareSideChatContext`): a thread on the same agent and account, in the same folder, beside
   another that goes on undisturbed, even mid-turn. `Thread::parent` is that thread, so it opens
   under it with a subthread's lineage, and goes with it when it's deleted. It starts with none
@@ -6224,6 +6226,7 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   end of ssh's input); `proxy` over stdio, which ends with ssh's exit rather than its output's
   end (`SshOutput`: see the pipe pitfall in `AGENTS.md`). States:
   Online, Reconnecting (backoff to 2 minutes), Attention (the error and the command to run).
+  A machine tried again keeps showing the failure until it connects (`ServerClient::is_trying`).
 - **Stuck connections** (herdr's handshake deadlines, shared-connection recovery and wake
   recovery): the server's welcome must come within 5 seconds on this Mac and a minute over
   SSH (`Connection::new`), or the connection is closed and tried again. Before connecting,
@@ -6559,7 +6562,7 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   stop, launchd's `bootout`), marks the stop for a launcher run by hand, then sends
   `Request::Shutdown` to whatever still answers, or SIGTERM to a server that refuses this
   binary's protocol. `agentz-server uninstall` stops it all and removes the service,
-  `~/.agentz/server/agentz-server` with its SHA-256 and the `~/.local/bin` link, and keeps the
+  `~/.agentz/server/agentz-server` with its SHA-256 (and ConPTY's files on Windows) and the `~/.local/bin` link, and keeps the
   data directory, which it names.
   Settings › General › Keep running (`boot_service.rs`, `settings_page/keep_running.rs`; topic
   7 A) runs `service install` or `uninstall` through the server beside the app and reads
@@ -6576,7 +6579,8 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   file's version now, what runs in it (turns, live terminals, agent processes, and the
   connected clients by kind, version and the machine their hello names), the service, and the
   log; then each problem by name with the command that fixes it: `not-running`,
-  `socket-stale`, `protocol-mismatch` (`stop`), `update-installed` (the file changed since the
+  `socket-stale`, `not-answering` (it takes connections and says nothing for 5 seconds: the
+  command that ends its process), `protocol-mismatch` (`stop`), `update-installed` (the file changed since the
   server started, by its SHA-256 or else its modification time: `update`), and the service's
   `service-stopped`, `service-disabled`, `linger-disabled` and `launcher-outdated` (`service
   restart`). `--json` prints the same as one object. It exits 0 when the server runs with no
@@ -6620,7 +6624,8 @@ picks); t3code's remote access is the model for pairing, routes and discovery. T
   MagicDNS name, disabled HTTPS certs or non-operator user) and prints an offer whose address
   is the machine's tailnet DNS name/IP with the port (as does plain `agentz-server pair` when
   Tailscale is the only switch on); otherwise the address is this network's first address with
-  the port, or `127.0.0.1` with Browsers alone. In the desktop app (`machine_modal.rs`,
+  the port. A code for browsers with nothing served by Tailscale names `127.0.0.1`, and `pair
+  --browsers` says that only a browser on this computer can use it. In the desktop app (`machine_modal.rs`,
   `machine_modal/pairing.rs`), Add Machine reuses `pairing.rs` and the decided Pair layout (9 A
   and 13 B): pasting the link or printed line into any field switches to Pair, fills Address and
   Code, pairs directly over TLS, keeps the device token and pinned certificate fingerprint, and
@@ -6681,7 +6686,8 @@ picks); t3code's remote access is the model for pairing, routes and discovery. T
   that follows finds nothing to move to, and the routes are tried again in order; while
   waiting to reconnect, a change to the routes is tried at once. A machine
   added over SSH that's on a network route still has its server installed and updated over
-  SSH, in the background. A machine added by pairing (Found) has no SSH target
+  SSH, in the background. An app never installs its server over a newer one there
+  (`agentz-server --version`). A machine added by pairing (Found) has no SSH target
   (`Transport::Network`). Settings › Machines' line names the route in use and its round
   trip ("This network · 192.168.1.40 · 3 ms · Connected"), then "4 routes", which opens the
   machine's routes under its row (`settings_page/machine_routes.rs`).
@@ -6737,24 +6743,33 @@ picks); t3code's remote access is the model for pairing, routes and discovery. T
   (`bonjour/dns_sd.rs`); on Linux and Windows with agentZ's own small mDNS responder and
   browser (`bonjour/mdns.rs`, `bonjour/packets.rs`), not Avahi, which headless machines
   (devbox1, a VPS) often lack, nor Windows' DNS-SD API, which the plan doesn't name: it
+  announces the addresses the machine has now, looked at every 30 seconds, goes on after the
+  computer sleeps,
   shares port 5353 with Avahi or Windows' DNS Client where they run, and browses with
   one-shot queries from its own port.
 - **Found** (topic 2 A; `discovery.rs`, `machines/found.rs`): the app browses Bonjour and,
-  where Tailscale runs, asks every online tailnet peer on port 7400 who it is (every 60
-  seconds and on wake). Servers whose machine id is a saved machine's become routes of that
+  where Tailscale runs, asks every online tailnet peer on port 7400 who it is: on
+  wake and a network change, every 60 seconds while Found was shown in the last 10 minutes or a
+  machine can't be reached, and else every 10 minutes. Servers whose machine id is a saved machine's become routes of that
   machine; the rest show under Settings › Machines' Found with where they are and their
   version, and Add pairs with a code (`machine_modal/pairing.rs`) and saves a machine with
   its id and the addresses it paired at.
 - **Tailscale** (topic 6 A; `agentz_client/src/tailscale.rs`, `network/tailscale.rs`): the
   server runs the `tailscale` CLI (`AGENTZ_TAILSCALE`, else `PATH`, else the app's path on
   macOS; empty for none, as tests set it) for `status --json` (running, signed in as whom,
-  this machine's name and address, MagicDNS and HTTPS certificates) every 30 seconds. With
-  Tailscale on, it listens on the tailnet address. With Trust my Tailscale account on (the
+  this machine's name and address, MagicDNS and HTTPS certificates) while Sharing is open, once
+  this machine's interfaces have another tailnet address or none (looked at every 30 seconds,
+  with no process started, as is whether Tailscale was installed meanwhile), and else every 10
+  minutes. With Tailscale on, it listens on the tailnet address. With Trust my Tailscale account on (the
   default, topic 3 C), a device over Tailscale that `tailscale whois` names as this
   machine's Tailscale user (never a tagged device) gets a token with no code; through
-  `tailscale serve`, its `Tailscale-User-Login` header says who. With Browsers on and
+  `tailscale serve`, its `Tailscale-User-Login` header says who, believed on Linux only when
+  the connection is root's, `tailscaled`'s user's or this user's own
+  (`network/loopback_peer.rs`), as any program could send it. The account is read again first
+  when it was last read over a minute ago. With Browsers on and
   Tailscale running with MagicDNS and HTTPS certificates, the server turns on `tailscale
-  serve --bg --https=443 http://127.0.0.1:<port>`, and turns it off (`serve --https=443 off`)
+  serve --bg --https=443 http://127.0.0.1:<port>`, again when the machine is renamed in
+  Tailscale, and turns it off (`serve --https=443 off`)
   when Browsers go off. Sharing shows where it's served, or says why not with a link to
   install Tailscale or to the tailnet's DNS settings (`settings_page/network_access/tailscale.rs`).
 
@@ -7002,8 +7017,9 @@ leaves out): what works, how each was tried, and what's left out and why.
     (stale-while-revalidate), so a start after the first sends no request for code. A newer
     deploy brings a newer `sw.js`, whose install downloads that build in the background while
     the older one runs, so the start after it is instant too, then drops the older cache
-    (and the `agentz-wasm-*` caches older pages kept). A page from an older build whose
-    module is gone reloads once.
+    (and the `agentz-wasm-*` caches older pages kept). A page whose JS doesn't load, or
+    from an older build whose module is gone, reloads once; the assets answer the page in
+    place of a file they don't have, which the Worker and `sw.js` take as missing.
   `site/web/wrangler.jsonc` publishes that folder as a Cloudflare Worker's static assets on
   agent.1lc.uz, the Worker answering `/api/*` and `/wasm/*`; unknown paths (`/pair`) load
   the app. The 1lc.uz zone's
@@ -7045,7 +7061,10 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
   `heartbeat`, `DELETE`, plus scheduled idle reclamation). `ensure` reuses the machine's tunnel,
   puts back a DNS record that went missing, and makes a tunnel again only when Cloudflare says
   it's gone: any other failure answers 502 and touches nothing. `agentz-server` runs `cloudflared`
-  pointing at `http://127.0.0.1:<port>` (auto-downloading if not on `PATH`) and marks what comes
+  pointing at `http://127.0.0.1:<port>` (auto-downloading if not on `PATH`, and replacing
+  one it downloaded over 6 months ago) and shows Connected only while its `/ready` says it has a
+  connection (`network/relay/connection.rs`). It chooses QUIC or HTTP/2 by itself, and is
+  started again, its tunnel ensured anew, after 4 minutes with none. The server marks what comes
   through it (loopback with Cloudflare's `cf-ray`, which wins over a `Tailscale-User-Login`
   anyone could send) as `DeviceRoute::Relay`. Desktop and web try routes in order (`Local` →
   `ThisNetwork` → `Tailscale` → `Relay` → `Ssh`), the desktop connecting to
