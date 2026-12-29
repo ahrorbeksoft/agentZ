@@ -567,7 +567,9 @@ pub(crate) async fn ask(
         )
     })?;
     // The CLI needs only the prompt, not anything of the checkout.
-    let directory = std::env::temp_dir().join(format!("agentz-title-{}", uuid::Uuid::new_v4()));
+    // Stats knows the run's history by this name.
+    let marker = crate::usage_history::TITLE_RUN_MARKER;
+    let directory = std::env::temp_dir().join(format!("{marker}{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&directory)
         .with_context(|| format!("creating {}", directory.display()))?;
     let result = run(settings, &program, &directory, prompt, field, search_path).await;
