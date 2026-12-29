@@ -34,7 +34,7 @@ pub(super) struct MeasuredText {
     source_length: usize,
     width: Pixels,
     line_height: Pixels,
-    height: Pixels,
+    pub(super) height: Pixels,
 }
 
 /// "Show Full Message" and "Show Less", at the left edge of the text it opens the rest of.
@@ -73,7 +73,13 @@ impl AgentView {
             .column_width(window)
             .filter(|_| self.may_be_long(index, cx))
             .and_then(|column| {
-                self.markdown_height((index, 0), style, column * share - sides, window, cx)
+                let text_size = if self.is_phone() {
+                    self.message_text_size()
+                } else {
+                    TextSize::default().rems(cx)
+                };
+                let width = column * share - sides;
+                self.markdown_height((index, 0), style, text_size, width, window, cx)
             });
         if height.is_none_or(|height| height <= line_height * MOST_LINES) {
             return text.into_any_element();
@@ -141,12 +147,14 @@ impl AgentView {
         Some(row - rems(1.25).to_pixels(window.rem_size()) * 2.)
     }
 
-    /// How tall a markdown is at a width, laid out by itself. None while it isn't parsed yet:
+    /// How tall a markdown is at a width and the size its container gives its text, laid out by
+    /// itself. None while it isn't parsed yet:
     /// its row is measured again once it is.
     pub(super) fn markdown_height(
         &self,
         key: MarkdownKey,
         style: MarkdownStyle,
+        text_size: Rems,
         width: Pixels,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -170,6 +178,7 @@ impl AgentView {
         let mut element = div()
             .id(("measured-text", key.0))
             .w(width)
+            .text_size(text_size)
             .child(text)
             .into_any_element();
         let height = element

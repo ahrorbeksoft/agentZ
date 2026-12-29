@@ -122,3 +122,34 @@ fn closing_a_long_message_from_its_end_keeps_it_in_view(cx: &mut TestAppContext)
     let conversation = cx.debug_bounds("agent-conversation").expect("it");
     assert!(conversation.contains(&button.center()));
 }
+
+/// On a phone the text is larger, and so is what decides whether it's cut: what's measured is as
+/// tall as what's drawn.
+#[gpui::test]
+fn a_phones_long_message_is_measured_as_its_drawn(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let text = "Checkout is slow on phones, and I think it's the order summary. ".repeat(14);
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![
+                Entry::UserMessage(text),
+                Entry::AgentMessage("Done.".into()),
+            ],
+            cx,
+        )
+    });
+    cx.simulate_resize(gpui::size(px(390.), px(1600.)));
+    cx.run_until_parked();
+    click_on("show-full-message-0", cx);
+    cx.executor()
+        .advance_clock(crate::animated_height::HEIGHT_DURATION * 2);
+    cx.run_until_parked();
+    let measured = view.read_with(cx, |view, _| {
+        view.measured_texts
+            .borrow()
+            .get(&(0, 0))
+            .map(|measured| measured.height)
+    });
+    assert_eq!(measured, Some(height("long-message-0", cx)));
+}

@@ -114,11 +114,12 @@ impl AgentView {
         let text_width = self
             .column_width(window)
             .map(|width| width - (CARD_PADDING_X + CARD_BORDER) * 2.);
+        let text_size = rems_from_px(13_f32);
         let mut height = (CARD_PADDING_Y + CARD_BORDER) * 2.;
         for (key, style) in parts.iter().flatten() {
             if let Some(width) = text_width {
                 height += self
-                    .markdown_height(*key, style.clone(), width, window, cx)
+                    .markdown_height(*key, style.clone(), text_size, width, window, cx)
                     .unwrap_or_default();
             }
         }
@@ -132,6 +133,7 @@ impl AgentView {
                     .px(CARD_PADDING_X)
                     .py(CARD_PADDING_Y)
                     .gap_2()
+                    .text_size(text_size)
                     .border_1()
                     .border_color(cx.theme().colors().border)
                     .rounded(px(8.))
