@@ -536,7 +536,7 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
           now
         )
         .run();
-    } catch {
+    } catch (error) {
       if (consumedDbInvite) {
         await env.DB.prepare(
           "UPDATE invite_codes SET uses = MAX(uses - 1, 0) WHERE code = ?"
@@ -544,7 +544,11 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
           .bind(inviteCode)
           .run();
       }
-      return errorResponse(409, "That username is already taken.");
+      // Someone else took it since the check above; anything else is the database's failure.
+      if (String(error).includes("UNIQUE constraint failed")) {
+        return errorResponse(409, "That username is already taken.");
+      }
+      throw error;
     }
 
     const session = await createSession(
@@ -800,6 +804,11 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
     if (!vault) {
       return jsonResponse({ revision: 0, nonce: null, ciphertext: null, updated_at: null });
     }
+    // The app asks every minute with the revision it holds, and nearly always holds the latest:
+    // it needs no contents then. Only when they're equal: a vault made anew counts from 1 again.
+    if (url.searchParams.get("known") === String(vault.revision)) {
+      return jsonResponse({ ...vault, nonce: null, ciphertext: null });
+    }
     return jsonResponse(vault);
   }
 
@@ -887,7 +896,13 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname.startsWith("/api/")) {
-      return handleApi(request, env);
+      // D1 drops a query now and then. Uncaught, Cloudflare answers with a page of HTML.
+      try {
+        return await handleApi(request, env);
+      } catch (error) {
+        console.error(`${request.method} ${url.pathname}:`, error);
+        return errorResponse(500, "agentZ's servers have a problem. Try again in a few minutes.");
+      }
     }
     if (url.pathname.startsWith("/wasm/")) {
       return serveWasm(request, env.ASSETS);
