@@ -400,6 +400,9 @@ pub struct AgentView {
     described_calls: described_calls::DescribedCalls,
     /// The conversation's rows ([`timeline::lay_out`]), which the list draws.
     rows: Vec<Row>,
+    /// Raised as they're laid out again.
+    rows_revision: usize,
+    parts: layout::ViewParts,
     /// The row each entry is drawn in, or folded under.
     entry_rows: Vec<usize>,
     /// The finished turns the user opened, by their first entry ([`TurnHead::start`]).
@@ -737,7 +740,8 @@ impl AgentView {
                     this.command_menu_scroll.reset();
                     this.save_unsent_text(cx);
                     this.dictation_draft_changed(cx);
-                    cx.notify();
+                    // The message box draws itself again, and what's around it with it. A
+                    // notify would draw the whole conversation again for each letter.
                 }
                 TextInputEvent::Paste { item, plain } => this.paste_into_composer(item, *plain, cx),
                 TextInputEvent::ChipClicked(chip) => {
@@ -826,6 +830,8 @@ impl AgentView {
             closing_turns: HashSet::default(),
             fold_motions: Vec::new(),
             moving_contents: HashMap::default(),
+            rows_revision: 0,
+            parts: layout::ViewParts::new(cx),
             opened_groups: HashSet::default(),
             group_scrolls: RefCell::default(),
             reading_aloud: None,

@@ -1333,7 +1333,7 @@ impl Markdown {
             self.active_root_block = None;
             self.images_by_source_offset.clear();
             self.mermaid_state.clear(cx);
-            Self::notify_parsed(cx);
+            cx.notify();
             return;
         }
 
@@ -1387,7 +1387,7 @@ impl Markdown {
                 } else {
                     this.scroll_to_pending();
                 }
-                Self::notify_parsed(cx);
+                cx.notify();
             })
             .ok();
         })
@@ -1571,15 +1571,6 @@ impl Markdown {
             self.autoscroll_request = Some(source_index);
         } else if let Some(source_index) = self.pending_autoscroll.take() {
             self.autoscroll_request = Some(source_index);
-        }
-    }
-
-    fn notify_parsed(cx: &mut Context<Self>) {
-        cx.notify();
-        // Notifying doesn't reach consumers that hide the element while parsing, or that only
-        // measure it without painting it.
-        if cx.is_read_without_view(cx.entity_id()) {
-            cx.refresh_windows();
         }
     }
 }

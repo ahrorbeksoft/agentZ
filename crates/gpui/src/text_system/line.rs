@@ -141,6 +141,12 @@ impl ShapedLine {
             &mut Window,
         ),
     ) -> Result<()> {
+        #[cfg(any(test, feature = "test-support"))]
+        window.record_painted_line(
+            &self.text,
+            origin,
+            self.decoration_runs.first().map(|run| run.color),
+        );
         paint_line(
             origin,
             &self.layout,
@@ -470,6 +476,12 @@ impl WrappedLine {
             Some(bounds) => Some(bounds.size.width),
             None => self.layout.wrap_width,
         };
+        #[cfg(any(test, feature = "test-support"))]
+        window.record_painted_line(
+            &self.text,
+            origin,
+            self.decoration_runs.first().map(|run| run.color),
+        );
 
         paint_line(
             origin,

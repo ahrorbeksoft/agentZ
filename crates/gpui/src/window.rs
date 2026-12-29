@@ -1077,6 +1077,8 @@ pub(crate) struct Frame {
     pub(crate) debug_bounds: FxHashMap<String, Bounds<Pixels>>,
     #[cfg(any(test, feature = "test-support"))]
     debug_bounds_records: Vec<(String, Bounds<Pixels>)>,
+    #[cfg(any(test, feature = "test-support"))]
+    painted_lines: Vec<(SharedString, Point<Pixels>, Option<Hsla>)>,
     #[cfg(any(feature = "inspector", debug_assertions))]
     pub(crate) next_inspector_instance_ids: FxHashMap<Rc<crate::InspectorElementPath>, usize>,
     #[cfg(any(feature = "inspector", debug_assertions))]
@@ -1100,6 +1102,8 @@ pub(crate) struct PaintIndex {
     scene_index: usize,
     #[cfg(any(test, feature = "test-support"))]
     debug_bounds_index: usize,
+    #[cfg(any(test, feature = "test-support"))]
+    painted_lines_index: usize,
     mouse_listeners_index: usize,
     input_handlers_index: usize,
     window_control_hitboxes_index: usize,
@@ -1142,6 +1146,8 @@ impl Frame {
             debug_bounds: FxHashMap::default(),
             #[cfg(any(test, feature = "test-support"))]
             debug_bounds_records: Vec::new(),
+            #[cfg(any(test, feature = "test-support"))]
+            painted_lines: Vec::new(),
 
             #[cfg(any(feature = "inspector", debug_assertions))]
             next_inspector_instance_ids: FxHashMap::default(),
@@ -1175,6 +1181,7 @@ impl Frame {
         {
             self.debug_bounds.clear();
             self.debug_bounds_records.clear();
+            self.painted_lines.clear();
         }
 
         #[cfg(any(feature = "inspector", debug_assertions))]
@@ -1419,6 +1426,11 @@ pub struct Window {
     pub(crate) tooltip_bounds: Option<TooltipBounds>,
     pub(crate) next_frame_callbacks: Rc<RefCell<Vec<FrameCallback>>>,
     pub(crate) dirty_views: FxHashSet<EntityId>,
+    /// The entities notified since the last draw, without the views marked dirty for being
+    /// around them: a cached view that read one of them is drawn again.
+    notified_entities: FxHashSet<EntityId>,
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) view_renders: FxHashMap<EntityId, usize>,
     focus_listeners: SingleSubscriberSet<AnyWindowFocusListener>,
     pub(crate) focus_lost_listeners: SingleSubscriberSet<AnyObserver>,
     focus_lost_path: SmallVec<[FocusId; 8]>,
@@ -2635,6 +2647,9 @@ impl Window {
             next_tooltip_id: TooltipId::default(),
             tooltip_bounds: None,
             dirty_views: FxHashSet::default(),
+            notified_entities: FxHashSet::default(),
+            #[cfg(any(test, feature = "test-support"))]
+            view_renders: FxHashMap::default(),
             focus_listeners: SingleSubscriberSet::new(),
             focus_lost_listeners: SingleSubscriberSet::new(),
             focus_lost_path: SmallVec::new(),
@@ -3453,6 +3468,45 @@ impl Window {
         self.rendered_frame.scene.underlines.clone()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn record_painted_line(
+        &mut self,
+        text: &SharedString,
+        origin: Point<Pixels>,
+        color: Option<Hsla>,
+    ) {
+        self.next_frame
+            .painted_lines
+            .push((text.clone(), origin, color));
+    }
+
+    /// What the most recently rendered frame shows, in no order: its quads, its lines of text
+    /// and its named elements, each with how it looks. Two frames that look the same give the
+    /// same, however much of them was drawn from a cache.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn painted_frame(&self) -> Vec<(String, String)> {
+        let frame = &self.rendered_frame;
+        let quads = frame.scene.quads.iter().map(|quad| {
+            (
+                format!("quad {:?} in {:?}", quad.bounds, quad.content_mask.bounds),
+                format!(
+                    "{:?}, border {:?} {:?}, corners {:?}",
+                    quad.background, quad.border_widths, quad.border_color, quad.corner_radii,
+                ),
+            )
+        });
+        let lines = frame.painted_lines.iter().map(|(text, origin, color)| {
+            (format!("text {text:?} at {origin:?}"), format!("{color:?}"))
+        });
+        let named = frame
+            .debug_bounds_records
+            .iter()
+            .map(|(name, bounds)| (name.clone(), format!("{bounds:?}")));
+        let mut shown: Vec<_> = quads.chain(lines).chain(named).collect();
+        shown.sort();
+        shown
+    }
+
     /// Set the content size of the window.
     pub fn resize(&mut self, size: Size<Pixels>) {
         self.platform_window.resize(size);
@@ -4177,6 +4231,7 @@ impl Window {
             }
         }
         self.dirty_views.clear();
+        self.notified_entities.clear();
         self.next_frame.window_active = self.active.get();
 
         // Register requested input handler with the platform window.
@@ -4329,6 +4384,7 @@ impl Window {
         let mut views = self.invalidator.take_views();
         for entity in views.drain() {
             self.mark_view_dirty(entity);
+            self.notified_entities.insert(entity);
         }
         self.invalidator.replace_views(views);
     }
@@ -4759,6 +4815,51 @@ impl Window {
         }
     }
 
+    /// Whether an entity read while a cached view was last drawn was notified since, so its
+    /// drawing shows something old. Its menus and popovers are drawn after it, each with what
+    /// it read of its own.
+    pub(crate) fn read_notified_entity(
+        &self,
+        accessed_entities: &FxHashSet<EntityId>,
+        prepaint_range: &Range<PrepaintStateIndex>,
+    ) -> bool {
+        if self.notified_entities.is_empty() {
+            return false;
+        }
+        !accessed_entities.is_disjoint(&self.notified_entities)
+            || self
+                .rendered_frame
+                .deferred_draws
+                .get(
+                    prepaint_range.start.deferred_draws_index
+                        ..prepaint_range.end.deferred_draws_index,
+                )
+                .into_iter()
+                .flatten()
+                .any(|deferred_draw| {
+                    self.read_notified_entity(
+                        &deferred_draw.accessed_entities,
+                        &deferred_draw.prepaint_range,
+                    )
+                })
+    }
+
+    /// How many times a view was rendered in this window, rather than drawn from its cache.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn view_render_count(&self, view: EntityId) -> usize {
+        self.view_renders.get(&view).copied().unwrap_or_default()
+    }
+
+    /// What each view took to draw by itself since this was last asked, by its type's name.
+    #[cfg(all(any(test, feature = "test-support"), feature = "profiler"))]
+    pub fn take_view_costs(&mut self) -> Vec<(&'static str, Duration)> {
+        let mut costs: Vec<_> = mem::take(&mut self.window_profiler.view_costs)
+            .into_iter()
+            .collect();
+        costs.sort_by_key(|(_, cost)| std::cmp::Reverse(*cost));
+        costs
+    }
+
     pub(crate) fn reuse_prepaint(&mut self, range: Range<PrepaintStateIndex>) {
         let hitboxes_start = self.next_frame.hitboxes.len();
         self.next_frame.hitboxes.extend(
@@ -4823,6 +4924,8 @@ impl Window {
             scene_index: self.next_frame.scene.len(),
             #[cfg(any(test, feature = "test-support"))]
             debug_bounds_index: self.next_frame.debug_bounds_records.len(),
+            #[cfg(any(test, feature = "test-support"))]
+            painted_lines_index: self.next_frame.painted_lines.len(),
             mouse_listeners_index: self.next_frame.mouse_listeners.len(),
             input_handlers_index: self.next_frame.input_handlers.len(),
             window_control_hitboxes_index: self.next_frame.window_control_hitboxes.len(),
@@ -4843,6 +4946,11 @@ impl Window {
             self.next_frame
                 .record_debug_bounds(selector.clone(), *bounds);
         }
+        #[cfg(any(test, feature = "test-support"))]
+        self.next_frame.painted_lines.extend_from_slice(
+            &self.rendered_frame.painted_lines
+                [range.start.painted_lines_index..range.end.painted_lines_index],
+        );
         self.next_frame.cursor_styles.extend(
             self.rendered_frame.cursor_styles
                 [range.start.cursor_styles_index..range.end.cursor_styles_index]

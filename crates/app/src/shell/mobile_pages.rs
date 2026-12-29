@@ -6,6 +6,7 @@ use ui::prelude::*;
 
 use super::Shell;
 use crate::edge_swipe::{EdgeSwipeStep, SETTLE_DURATION, edge_swipe_layer, render_edge_swipe};
+use crate::view_part::still;
 
 impl Shell {
     /// One phone page at a time: the home list, or the pushed thread (or its Changes filling
@@ -40,7 +41,7 @@ impl Shell {
             div()
                 .debug_selector(|| "diff-panel".into())
                 .size_full()
-                .child(panel)
+                .child(still(&panel))
                 .into_any_element()
         } else {
             div()

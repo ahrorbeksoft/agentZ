@@ -1,5 +1,6 @@
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use crate::machines::{MachineId, Machines, MachinesEvent, ProjectKey, Scope, ThreadKey};
 use crate::mcp_sign_in::McpSignInDialog;
@@ -28,6 +29,7 @@ use crate::settings_page::{AccountDialog, ImportSkillsDialog, SettingsPage};
 use crate::sidebar::{Sidebar, SidebarEvent, UndoThreadAction};
 use crate::terminal_thread_view::TerminalThreadView;
 use crate::text_size;
+use crate::view_part::{ViewPart, still};
 use crate::welcome::{Section, SectionButton, render_welcome};
 use crate::window_decorations::{self, RoundedTopCorners as _};
 use crate::{NewThread, OpenFolder, OpenSettings};
@@ -45,6 +47,8 @@ pub(crate) mod draft_tests;
 mod drafts;
 #[cfg(test)]
 mod file_tabs_tests;
+#[cfg(test)]
+mod frame_cost_tests;
 mod full_place;
 #[cfg(test)]
 mod go_to_tests;
@@ -91,6 +95,8 @@ mod side_panel;
 #[cfg(test)]
 mod side_panel_tests;
 #[cfg(test)]
+mod still_parts_tests;
+#[cfg(test)]
 mod switching_tests;
 mod tabbed_panel;
 #[cfg(test)]
@@ -111,6 +117,8 @@ use sheets::UsageSheet;
 use tabbed_panel::{DraggedPanelTab, MIN_THREAD_WIDTH, PanelTabDrag};
 
 pub const KEY_CONTEXT: &str = "Shell";
+/// How old a time the window shows, as "5m ago", can get.
+const CLOCK_INTERVAL: Duration = Duration::from_secs(30);
 pub use full_place::KEY_CONTEXT as FULL_PLACE_KEY_CONTEXT;
 
 /// The project a draft opens in when there's no thread to show.
@@ -197,8 +205,9 @@ impl ThreadView {
 
     fn into_any_element(self) -> AnyElement {
         match self {
+            // Its still parts are kept each on its own, as its composer is typed in.
             Self::Agent(view) => view.into_any_element(),
-            Self::Terminal(view) => view.into_any_element(),
+            Self::Terminal(view) => still(&view),
         }
     }
 }
@@ -319,6 +328,9 @@ pub struct Shell {
     /// The tabbed panel's, which holds focus while anything in it has it.
     panel_focus: FocusHandle,
     should_move_window: bool,
+    /// The title bar, which stays as it was drawn; `should_move_window` is what it's drawn
+    /// with that changes with no word to it.
+    title_bar: Entity<ViewPart<Self, bool>>,
     /// Phone layout (`< 640px`): whether the active thread is pushed over the home list.
     mobile_showing_thread: bool,
     /// Phone left-edge swipe back from a pushed thread (`design/mobile-view`, topic 14 A).
@@ -327,6 +339,7 @@ pub struct Shell {
     /// or a narrow desktop window.
     tablet_drawer_open: bool,
     _subscriptions: Vec<Subscription>,
+    _clock: Task<()>,
 }
 
 impl Shell {
@@ -607,10 +620,24 @@ impl Shell {
             refocus_after_panel_close: false,
             panel_focus: cx.focus_handle(),
             should_move_window: false,
+            title_bar: ViewPart::new(
+                |shell, _, window, cx| shell.render_title_bar(window, cx),
+                cx,
+            ),
             mobile_showing_thread: false,
             edge_swipe: EdgeSwipe::default(),
             tablet_drawer_open: false,
             _subscriptions: subscriptions,
+            // "5m ago", and when a limit resets, are true again wherever they show, which
+            // nothing else may draw again meanwhile.
+            _clock: cx.spawn_in(window, async move |_, cx| {
+                loop {
+                    cx.background_executor().timer(CLOCK_INTERVAL).await;
+                    if cx.update(|window, _| window.refresh()).is_err() {
+                        break;
+                    }
+                }
+            }),
         }
     }
 
@@ -898,7 +925,13 @@ impl Render for Shell {
             .font_ui(cx)
             .text_ui(cx)
             .when(!is_phone_shell, |shell| {
-                shell.child(self.render_title_bar(window, cx))
+                shell.child(
+                    div()
+                        .flex_none()
+                        .w_full()
+                        .h(title_bar::TITLE_BAR_HEIGHT)
+                        .child(ViewPart::draw(&self.title_bar, self.should_move_window, cx)),
+                )
             })
             .map(|shell| {
                 let is_touch = crate::responsive::is_touch_layout(window);

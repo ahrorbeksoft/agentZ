@@ -119,6 +119,7 @@ mod usage_timeline;
 mod usage_view;
 mod user_account;
 mod user_account_modal;
+mod view_part;
 #[cfg(target_family = "wasm")]
 mod web_fonts;
 #[cfg(target_family = "wasm")]

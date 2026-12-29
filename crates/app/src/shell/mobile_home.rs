@@ -65,6 +65,6 @@ impl Shell {
         {
             return self.render_welcome(cx).into_any_element();
         }
-        self.sidebar.clone().into_any_element()
+        self.draw_sidebar(cx)
     }
 }

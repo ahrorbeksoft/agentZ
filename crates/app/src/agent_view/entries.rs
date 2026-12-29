@@ -103,6 +103,7 @@ impl AgentView {
             && self.list_state.logical_scroll_top().item_ix <= self.entry_row(was_first))
         .then_some(was_first);
         self.laid_out_first_loaded = first_loaded;
+        self.rows_revision += 1;
         let old = std::mem::replace(&mut self.rows, timeline.rows);
         self.entry_rows = timeline.entry_rows;
         let new = &self.rows;

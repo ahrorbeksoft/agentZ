@@ -3,11 +3,12 @@
 
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::thread::ConnectionStatus;
-use gpui::{AnyElement, App, Context, Pixels, Window, container_query, list};
+use gpui::{AnyElement, App, Context, Entity, Pixels, Window, container_query, list};
 use ui::{WithScrollbar as _, prelude::*};
 
 use crate::quick_loading::{loading_line, shown_once_slow};
 use crate::thread_inspector::INSPECTOR_GAP;
+use crate::view_part::ViewPart;
 
 use super::thread_panel::PanelPlacement;
 use super::{
@@ -29,6 +30,17 @@ const COMPACT_NEW_THREAD_WIDTH: Pixels = px(480.);
 const COMPACT_NEW_THREAD_HEIGHT: Pixels = px(420.);
 
 impl AgentView {
+    fn surroundings(&self) -> Surroundings {
+        Surroundings {
+            size: gpui::size(self.view_width, self.view_height),
+            in_mobile_shell: self.in_mobile_shell,
+            touch_layout: self.touch_layout,
+            is_panel_undocked: self.is_panel_undocked,
+            is_panel_card: self.is_panel_card,
+            terminal: self.terminal_in_place().map(|place| place.number),
+        }
+    }
+
     /// The header, the conversation or new thread screen, the composer and the drawer, laid
     /// out for the view's size.
     fn render_contents(
@@ -39,11 +51,10 @@ impl AgentView {
     ) -> AnyElement {
         let ContentsLayout {
             has_rows,
-            is_connecting,
-            needs_login,
             is_read_only,
             is_drawer_full_screen,
             shows_new_thread_screen,
+            ..
         } = layout;
         // The panel docks at the right of the conversation (or the new thread screen, or the
         // terminal in their place), or where that leaves the conversation too narrow, floats
@@ -60,7 +71,17 @@ impl AgentView {
                 } else {
                     PanelPlacement::Docked
                 };
-                self.render_thread_panel(is_new_thread, placement, window, cx)
+                if placement != PanelPlacement::Docked {
+                    return self.render_thread_panel(is_new_thread, placement, window, cx);
+                }
+                let input = (self.surroundings(), is_new_thread);
+                let width = self.docked_width(cx);
+                let panel = div().flex_none().h_full().w(width).child(ViewPart::draw(
+                    &self.parts.docked_panel,
+                    input,
+                    cx,
+                ));
+                Some(panel.into_any_element())
             })
             .flatten();
         let panel_shows = panel.is_some();
@@ -85,6 +106,13 @@ impl AgentView {
         let terminal = self.render_terminal_place(terminal_clearance, window, cx);
         let shows_thread = !is_drawer_full_screen && !self.is_covered_by_terminal();
         self.conversation_height = self.list_state.viewport_bounds().size.height;
+        let surroundings = self.surroundings();
+        let conversation = ConversationInput {
+            layout,
+            surroundings: surroundings.clone(),
+            height: self.conversation_height,
+            rows_revision: self.rows_revision,
+        };
         let thread = v_flex()
             .relative()
             .flex_1()
@@ -121,108 +149,13 @@ impl AgentView {
                                 .child(self.render_rename_input(cx))
                         }))
                         .child(
-                            // Only the rows in view are drawn, so long threads stay quick (Zed's list).
-                            v_flex()
-                                .id("agent-conversation")
-                                .debug_selector(|| "agent-conversation".into())
-                                .flex_1()
-                                .min_h_0()
-                                .on_mouse_down(
-                                    gpui::MouseButton::Left,
-                                    cx.listener(|this, _, window, cx| {
-                                        if !this.in_mobile_shell || !this.phone_composer_open {
-                                            return;
-                                        }
-                                        this.phone_composer_open = false;
-                                        window.focus(&this.focus_handle, cx);
-                                        window.dismiss_virtual_keyboard();
-                                        cx.notify();
-                                    }),
-                                )
-                                // A link scrolled from under the mouse no longer shows its image
-                                // or folder.
-                                .on_scroll(cx.listener(|this, _, _, cx| {
-                                    let had_file = this.hovered_file.take().is_some();
-                                    if this.hovered_image.take().is_some() || had_file {
-                                        cx.notify();
-                                    }
-                                }))
-                                .when(!has_rows, |this| this.pt_2().pb_4())
-                                .relative()
-                                .items_center()
-                                .when(has_rows, |this| {
-                                    this.child(
-                                        list(
-                                            self.list_state.clone(),
-                                            cx.processor(|this, index: usize, window, cx| {
-                                                this.render_conversation_row(index, window, cx)
-                                            }),
-                                        )
-                                        .with_sizing_behavior(gpui::ListSizingBehavior::Auto)
-                                        .flex_1()
-                                        .w_full(),
-                                    )
-                                    .child(self.render_conversation_measure(cx))
-                                    .children(self.render_turn_rail(window, cx))
-                                    .map(|this| match self.render_waiting_pill(cx) {
-                                        // The request's pill scrolls down too.
-                                        Some(pill) => this.child(pill),
-                                        None => this.children(self.render_scroll_to_end_pill(cx)),
-                                    })
-                                    .vertical_scrollbar_for(&self.list_state, window, cx)
-                                })
-                                .when(!has_rows && is_connecting, |this| {
-                                    // Zed's loading state: while the agent starts and the session (and its
-                                    // history) loads, not the empty-thread prompt.
-                                    this.child(
-                                        v_flex()
-                                            .debug_selector(|| "thread-loading".into())
-                                            .flex_1()
-                                            .w_full()
-                                            .items_center()
-                                            .justify_center()
-                                            .child(
-                                                // A thread that opens at once shows its
-                                                // conversation without this blinking first.
-                                                shown_once_slow(
-                                                    "thread-loading-line",
-                                                    "thread-loading-line",
-                                                    loading_line("Loading…")
-                                                        .label_size(LabelSize::Default),
-                                                ),
-                                            ),
-                                    )
-                                })
-                                .when(!has_rows && !is_connecting && !needs_login, |this| {
-                                    let prompt = format!(
-                                        "Start a conversation with {}.",
-                                        self.agent_name(cx)
-                                    );
-                                    this.child(
-                                        div()
-                                            .w_full()
-                                            .max_w(MAX_CONTENT_WIDTH)
-                                            .px_5()
-                                            .py_8()
-                                            .child(Label::new(prompt).color(Color::Muted)),
-                                    )
-                                })
-                                // The login's card takes the empty thread's middle. After a message,
-                                // a line over the composer opens it in a dialog.
-                                .when(needs_login && !has_rows, |this| {
-                                    this.child(
-                                        v_flex()
-                                            .debug_selector(|| "thread-login".into())
-                                            .w_full()
-                                            .max_w(MAX_CONTENT_WIDTH)
-                                            .px_5()
-                                            .py_8()
-                                            .items_center()
-                                            .flex_1()
-                                            .justify_center()
-                                            .child(self.login.clone()),
-                                    )
-                                }),
+                            // The conversation stays as it was drawn while the composer under
+                            // it is typed in and its cursor blinks.
+                            div().flex_1().min_h_0().w_full().child(ViewPart::draw(
+                                &self.parts.conversation,
+                                conversation,
+                                cx,
+                            )),
                         )
                         .children(self.render_request_elicitations(cx))
                         .children(self.render_activity_bar(window, cx))
@@ -280,7 +213,19 @@ impl AgentView {
             .relative()
             .when(
                 !self.is_panel_tab && !self.is_own_tab && !self.in_mobile_shell,
-                |this| this.child(self.render_toolbar(cx)),
+                |this| {
+                    this.child(
+                        div()
+                            .flex_none()
+                            .w_full()
+                            .h(TOOLBAR_HEIGHT)
+                            .child(ViewPart::draw(
+                                &self.parts.toolbar,
+                                surroundings.clone(),
+                                cx,
+                            )),
+                    )
+                },
             )
             // Its title is on its tab, which has no room to rename in.
             .when(self.is_own_tab && self.renaming, |this| {
@@ -308,6 +253,121 @@ impl AgentView {
             .children(self.render_image_viewer())
             .children(self.render_phone_sheet(window, cx))
             .children(self.render_login_dialog())
+            .into_any_element()
+    }
+
+    /// The thread's messages, or what an empty thread shows in their place.
+    fn render_conversation(
+        &mut self,
+        input: &ConversationInput,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let ContentsLayout {
+            has_rows,
+            is_connecting,
+            needs_login,
+            ..
+        } = input.layout;
+        self.hold_scroll_while_moving();
+        self.remeasure_loaded_images(window, cx);
+        // Only the rows in view are drawn, so long threads stay quick (Zed's list).
+        v_flex()
+            .id("agent-conversation")
+            .debug_selector(|| "agent-conversation".into())
+            .size_full()
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    if !this.in_mobile_shell || !this.phone_composer_open {
+                        return;
+                    }
+                    this.phone_composer_open = false;
+                    window.focus(&this.focus_handle, cx);
+                    window.dismiss_virtual_keyboard();
+                    cx.notify();
+                }),
+            )
+            // A link scrolled from under the mouse no longer shows its image
+            // or folder.
+            .on_scroll(cx.listener(|this, _, _, cx| {
+                let had_file = this.hovered_file.take().is_some();
+                if this.hovered_image.take().is_some() || had_file {
+                    cx.notify();
+                }
+            }))
+            .when(!has_rows, |this| this.pt_2().pb_4())
+            .relative()
+            .items_center()
+            .when(has_rows, |this| {
+                this.child(
+                    list(
+                        self.list_state.clone(),
+                        cx.processor(|this, index: usize, window, cx| {
+                            this.render_conversation_row(index, window, cx)
+                        }),
+                    )
+                    .with_sizing_behavior(gpui::ListSizingBehavior::Auto)
+                    .flex_1()
+                    .w_full(),
+                )
+                .child(self.render_conversation_measure(cx))
+                .children(self.render_turn_rail(window, cx))
+                .map(|this| match self.render_waiting_pill(cx) {
+                    // The request's pill scrolls down too.
+                    Some(pill) => this.child(pill),
+                    None => this.children(self.render_scroll_to_end_pill(cx)),
+                })
+                .vertical_scrollbar_for(&self.list_state, window, cx)
+            })
+            .when(!has_rows && is_connecting, |this| {
+                // Zed's loading state: while the agent starts and the session (and its
+                // history) loads, not the empty-thread prompt.
+                this.child(
+                    v_flex()
+                        .debug_selector(|| "thread-loading".into())
+                        .flex_1()
+                        .w_full()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            // A thread that opens at once shows its
+                            // conversation without this blinking first.
+                            shown_once_slow(
+                                "thread-loading-line",
+                                "thread-loading-line",
+                                loading_line("Loading…").label_size(LabelSize::Default),
+                            ),
+                        ),
+                )
+            })
+            .when(!has_rows && !is_connecting && !needs_login, |this| {
+                let prompt = format!("Start a conversation with {}.", self.agent_name(cx));
+                this.child(
+                    div()
+                        .w_full()
+                        .max_w(MAX_CONTENT_WIDTH)
+                        .px_5()
+                        .py_8()
+                        .child(Label::new(prompt).color(Color::Muted)),
+                )
+            })
+            // The login's card takes the empty thread's middle. After a message,
+            // a line over the composer opens it in a dialog.
+            .when(needs_login && !has_rows, |this| {
+                this.child(
+                    v_flex()
+                        .debug_selector(|| "thread-login".into())
+                        .w_full()
+                        .max_w(MAX_CONTENT_WIDTH)
+                        .px_5()
+                        .py_8()
+                        .items_center()
+                        .flex_1()
+                        .justify_center()
+                        .child(self.login.clone()),
+                )
+            })
             .into_any_element()
     }
 
@@ -364,8 +424,69 @@ impl AgentView {
     }
 }
 
+/// What the view's parts draw from that is set before each time it's drawn, with no word to
+/// them: where it is and how much room it has.
+#[derive(Clone, PartialEq)]
+pub(super) struct Surroundings {
+    size: gpui::Size<Pixels>,
+    in_mobile_shell: bool,
+    touch_layout: bool,
+    is_panel_undocked: bool,
+    is_panel_card: bool,
+    /// The terminal in the thread's place.
+    terminal: Option<u32>,
+}
+
+#[derive(Clone, PartialEq)]
+pub(super) struct ConversationInput {
+    layout: ContentsLayout,
+    surroundings: Surroundings,
+    height: Pixels,
+    rows_revision: usize,
+}
+
+/// The view's parts that stay as they were drawn while what they show does (`view_part.rs`).
+/// The rest of it, the composer first, is drawn on every frame of the window.
+pub(super) struct ViewParts {
+    toolbar: Entity<ViewPart<AgentView, Surroundings>>,
+    conversation: Entity<ViewPart<AgentView, ConversationInput>>,
+    /// The thread's panel at its side; over the conversation it's as tall as what's in it,
+    /// which only drawing it tells.
+    docked_panel: Entity<ViewPart<AgentView, (Surroundings, bool)>>,
+}
+
+impl ViewParts {
+    pub(super) fn new(cx: &mut Context<AgentView>) -> Self {
+        Self {
+            toolbar: ViewPart::new(
+                |view, _, _, cx| view.render_toolbar(cx).into_any_element(),
+                cx,
+            ),
+            conversation: ViewPart::new(AgentView::render_conversation, cx),
+            docked_panel: ViewPart::new(
+                |view, (_, is_new_thread), window, cx| {
+                    let placement = PanelPlacement::Docked;
+                    view.render_thread_panel(*is_new_thread, placement, window, cx)
+                        .unwrap_or_else(|| gpui::Empty.into_any_element())
+                },
+                cx,
+            ),
+        }
+    }
+
+    /// Each part, by its name.
+    #[cfg(test)]
+    pub(super) fn ids_for_test(&self) -> [(&'static str, gpui::EntityId); 3] {
+        [
+            ("toolbar", self.toolbar.entity_id()),
+            ("conversation", self.conversation.entity_id()),
+            ("thread panel", self.docked_panel.entity_id()),
+        ]
+    }
+}
+
 /// What the view's render works out before its size is known, for its contents.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct ContentsLayout {
     has_rows: bool,
     is_connecting: bool,
@@ -387,7 +508,6 @@ impl Render for AgentView {
             .settings()
             .thread_panel
             == crate::app_settings::ThreadPanelStyle::Card;
-        self.hold_scroll_while_moving();
         let placeholder: SharedString = if self.is_subthread(cx) {
             super::SUBTHREAD_PLACEHOLDER.into()
         } else if self.in_mobile_shell {
@@ -401,7 +521,6 @@ impl Render for AgentView {
         }
         // Until it's drawn again below, if it is.
         self.composer_bounds.set(None);
-        self.remeasure_loaded_images(window, cx);
         if !self.in_mobile_shell && self.drawer.is_some() {
             self.drop_drawer(cx);
         }

@@ -16,6 +16,7 @@ use super::title_bar::TITLE_BAR_HEIGHT;
 use crate::settings_page::SETTINGS_CORNER_RADIUS;
 use crate::stats_view::{StatsView, StatsViewEvent};
 use crate::usage_view::{UsageView, UsageViewEvent};
+use crate::view_part::still;
 use crate::window_decorations::{self, RoundedTopCorners as _};
 use crate::{OpenStats, OpenUsage};
 
@@ -67,8 +68,8 @@ impl UsageSheet {
 
     fn into_any_element(self) -> AnyElement {
         match self {
-            Self::Usage(view) => view.into_any_element(),
-            Self::Stats(view) => view.into_any_element(),
+            Self::Usage(view) => still(&view),
+            Self::Stats(view) => still(&view),
         }
     }
 }
@@ -196,7 +197,7 @@ impl Shell {
     /// The open sheet, to draw over the window.
     pub(super) fn shown_sheet(&self) -> Option<(&'static str, AnyElement)> {
         if let Some((page, _)) = &self.settings_page {
-            return Some(("settings", page.clone().into_any_element()));
+            return Some(("settings", still(page)));
         }
         let (sheet, _) = self.usage_sheet.as_ref()?;
         Some((sheet.name(), sheet.clone().into_any_element()))

@@ -94,7 +94,6 @@ pub(crate) use thread_menu::delete_thread_detail;
 use undo::UndoNotice;
 
 /// How often relative activity times ("5m") are re-rendered.
-const ACTIVITY_REFRESH_INTERVAL: Duration = Duration::from_secs(30);
 /// A card's height, and a slim row's below, in rems so they grow with Settings › Appearance ›
 /// Text size as the text in them does: 78 px and 36 px at the default size. In pixels, a
 /// larger text ran each card into the next.
@@ -262,7 +261,6 @@ pub struct Sidebar {
     jump_hint_cards: Vec<ThreadKey>,
     _jump_hint_timer: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
-    _activity_refresh: Task<()>,
 }
 
 impl EventEmitter<SidebarEvent> for Sidebar {}
@@ -298,16 +296,6 @@ impl Sidebar {
                 cx.notify();
             }),
         ];
-        let activity_refresh = cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(ACTIVITY_REFRESH_INTERVAL)
-                    .await;
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
-                    break;
-                }
-            }
-        });
         Self {
             machines,
             active_thread: None,
@@ -356,7 +344,6 @@ impl Sidebar {
             jump_hint_cards: Vec::new(),
             _jump_hint_timer: None,
             _subscriptions: subscriptions,
-            _activity_refresh: activity_refresh,
         }
     }
 

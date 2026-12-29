@@ -45,6 +45,21 @@ impl AgentView {
         self.composer.read(cx).text().to_string()
     }
 
+    #[cfg(test)]
+    pub(crate) fn thread_for_test(&self) -> gpui::Entity<crate::thread_entity::AgentThread> {
+        self.thread.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn composer_for_test(&self) -> gpui::Entity<text_input::TextInput> {
+        self.composer.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn parts_for_test(&self) -> [(&'static str, gpui::EntityId); 3] {
+        self.parts.ids_for_test()
+    }
+
     /// Gives the thread `count` messages, one under the other.
     #[cfg(test)]
     pub(crate) fn fill_for_test(&self, count: usize, cx: &mut Context<Self>) {

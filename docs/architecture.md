@@ -277,13 +277,20 @@ The copies match Zed (synced from Zed's `278361180c` of December 7, 2026, with `
 `gpui_d3d11` copied only because `gpui_platform` and `gpui_windows` name them) except here.
 `ui`'s looping animations that render again on every redraw (the pulses of `ThreadItem` and
 `AiSettingItem`) and the app's own (the shimmer) redraw at
-`LOOPING_ANIMATION_FPS` (15) rather than on every frame: no view is cached, so each redraw renders
-every view again, and at 60 a second a running turn kept the main thread at 35-45% of a core.
-Caching the sidebar wouldn't help while a turn runs: a view that animates marks its ancestors
-dirty. Any new looping animation needs `with_max_fps(LOOPING_ANIMATION_FPS)`. Spinners need none
+`LOOPING_ANIMATION_FPS` (15) rather than on every frame: each redraw renders what they're in
+again (see Drawing only what changed, under Window), and at 60 a second a running turn kept the main thread at 35-45% of a core.
+Any new looping animation needs `with_max_fps(LOOPING_ANIMATION_FPS)`. Spinners need none
 of it: Zed's `with_rotate_animation` turns an icon with a timed transformation the window applies
 as it presents the last frame again, with no render (`quick_loading::tests`), and `SpinnerLabel` and
 `LoadingLabel` render only when their glyph or dots change.
+`gpui`'s cached views (`Entity::cached`) are drawn again once any entity they read as they were
+drawn is notified, in their rows and menus too, and at another rem size; in Zed only the view's
+own notify counts, so what one showed of another entity it didn't observe stayed old. So a parsed
+`Markdown` only notifies, where Zed's also draws every window again for the views that read it
+without showing it (`App::is_read_without_view`, left out here). While a screen reader is on,
+nothing is drawn from a cache, as in GPUI's own repository now. For tests,
+`Window::view_render_count` counts a view's renders, `painted_frame` gives what a frame shows and
+`take_view_costs` what each view took.
 `gpui_apple`'s `MetalRenderer` fetches drawables on a helper thread (`drawable_provider.rs`) on
 macOS, and the macOS window draws again on the next frame when no drawable was ready
 (`present_skipped`): waiting for one on the main thread stalled scrolling whenever a full-screen
@@ -684,6 +691,20 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   shortcuts are `secondary-…` (Cmd on macOS, Ctrl on Linux). In a terminal, Zed's Linux keys:
   Ctrl-Shift-C/V/A/F, Ctrl-Shift-L to clear, and the Ctrl keys the shortcuts take elsewhere
   (Ctrl-B, -D, -E, -J, -N, -O, -P, -Q, -W) go to the shell.
+- **Drawing only what changed** (`view_part.rs`, `ViewPart`, `still`): every change in the window
+  renders the shell and the open thread's view again, the cursor's blink too, but their big
+  still parts are drawn from what they last drew, as Zed draws its docks and panes: the title
+  bar, the sidebar, the thread's toolbar, its conversation and its docked panel, the side
+  panel's tabs, what has the thread's place, and the sheets. A part is drawn again once anything
+  it read is notified, at another place, size or text size, and on every refresh of the window
+  (a theme, a setting, focus, the window's size or activity, a drag, a menu). So what one shows
+  has to come from an entity that's notified as it changes; what its owner sets as the window is
+  drawn, with no notify, is its input (`Surroundings`), and the whole window is drawn every 30
+  seconds for the times it shows (`CLOCK_INTERVAL`). `shell/still_parts_tests.rs` makes each
+  kind of change and compares the frame with one that draws everything: add yours there. An
+  unoptimized build's frame, layout and paint alone, for 80 threads beside a long one: 21 ms with
+  everything drawn; 5 ms for a blink or a letter, 13 ms for a step of scrolling and 17 ms for a
+  streamed chunk (`shell/frame_cost_tests.rs`, `what_a_frame_costs`).
 - **Window frame** (`window_decorations.rs`, `Shell::render_title_bar`; Zed's
   `client_side_decorations` and `platform_title_bar`): the window asks for client-side
   decorations and the desktop entry's app id (`dev.agentz.agentZ`). Where the desktop leaves the

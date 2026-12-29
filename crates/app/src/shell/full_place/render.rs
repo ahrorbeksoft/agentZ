@@ -20,6 +20,7 @@ use crate::machines::{ProjectKey, ThreadKey};
 use crate::panel_layouts::{MIN_AGENT_PANEL_WIDTH, PanelLayouts, ThreadPanel};
 use crate::tabbed_panel::PanelTab;
 use crate::thread_inspector::{INSPECTOR_GAP, inspector_width};
+use crate::view_part::still;
 
 /// The column's left edge, being dragged to resize it.
 pub(in crate::shell) struct DraggedColumnEdge;
@@ -105,7 +106,7 @@ impl Shell {
                     .get(thread)
                     .map(|open_thread| match &open_thread.view {
                         ThreadView::Agent(view) => view.clone().into_any_element(),
-                        ThreadView::Terminal(view) => view.clone().into_any_element(),
+                        ThreadView::Terminal(view) => still(view),
                     })
             }
         }
@@ -124,12 +125,8 @@ impl Shell {
         let has_column = width >= MIN_CONVERSATION_BESIDE_PANEL + MIN_AGENT_PANEL_WIDTH;
         let is_floating = !has_column && self.full_place.is_column_floating && is_open;
         let content = match tab {
-            PanelTab::Changes => self
-                .changes_panel_of(host, cx)
-                .map(|panel| panel.into_any_element()),
-            PanelTab::File { .. } => self
-                .file_viewer_of(host, tab)
-                .map(|viewer| viewer.clone().into_any_element()),
+            PanelTab::Changes => self.changes_panel_of(host, cx).map(|panel| still(&panel)),
+            PanelTab::File { .. } => self.file_viewer_of(host, tab).map(still),
             // A thread takes the place as itself, and a terminal in its thread's view.
             PanelTab::Own | PanelTab::Terminal { .. } | PanelTab::Thread { .. } => None,
         };
@@ -224,7 +221,7 @@ impl Shell {
         let list = match tab {
             PanelTab::File { .. } => self
                 .place_explorer(host, cx)
-                .map(|explorer| explorer.into_any_element()),
+                .map(|explorer| still(&explorer)),
             PanelTab::Changes => self
                 .changes_panel_of(host, cx)
                 .and_then(|panel| panel.update(cx, |panel, cx| panel.render_file_list(window, cx))),

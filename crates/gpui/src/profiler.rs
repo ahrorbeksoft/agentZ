@@ -1217,6 +1217,9 @@ pub struct WindowProfiler {
     /// For each view phase in progress, the time spent in views nested
     /// inside it so far.
     nested_view_time: SmallVec<[Duration; 16]>,
+    /// What each view took to draw by itself, in all, by its type's name.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) view_costs: gpui_util::collections::FxHashMap<&'static str, Duration>,
 }
 
 #[cfg(feature = "profiler")]
@@ -1256,6 +1259,8 @@ impl WindowProfiler {
                 .map_err(|error| anyhow::anyhow!("Failed to create frame histogram: {error}"))?,
             draw_phases: DrawPhases::default(),
             nested_view_time: SmallVec::new(),
+            #[cfg(any(test, feature = "test-support"))]
+            view_costs: Default::default(),
         };
         journal::record_frame_pending(window_id, Instant::now());
         Ok(profiler)
@@ -1389,6 +1394,10 @@ impl WindowProfiler {
             *parent_nested += duration;
         }
         let self_duration = duration.saturating_sub(nested);
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            *self.view_costs.entry(name).or_default() += self_duration;
+        }
         if self_duration >= VIEW_TIMING_FLOOR {
             journal::record_view(ViewTiming {
                 name,

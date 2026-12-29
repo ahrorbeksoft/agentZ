@@ -635,16 +635,14 @@ fn an_opened_edit_makes_only_the_lines_in_view(cx: &mut TestAppContext) {
             .size
             .height
     };
-    let drawn = |cx: &mut VisualTestContext| {
-        cx.update(|window, cx| {
-            let added = cx.theme().colors().editor_diff_hunk_added_background;
-            let added = gpui::solid_background(added);
-            let quads = window.painted_quads();
-            quads.iter().filter(|quad| quad.background == added).count()
-        })
+    // Every line made, wherever it is, with the longest, which is made unseen for its width.
+    let made = |cx: &mut VisualTestContext| {
+        let frame = cx.update(|window, _| window.painted_frame());
+        let is_line = |(shown, _): &&(String, String)| shown.starts_with("text \"const line");
+        frame.iter().filter(is_line).count()
     };
     assert_eq!(lines(cx), px(3_000. * 18.));
-    assert!((15..40).contains(&drawn(cx)), "{} lines", drawn(cx));
+    assert!((15..40).contains(&made(cx)), "{} lines", made(cx));
     // The card shows the edit as it is now.
     edit.diffs[0].new_text = "const line = 2;\n".repeat(4);
     thread.update(cx, |thread, cx| {
@@ -652,7 +650,7 @@ fn an_opened_edit_makes_only_the_lines_in_view(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert_eq!(lines(cx), px(4. * 18.));
-    assert_eq!(drawn(cx), 4);
+    assert_eq!(made(cx), 4 + 1);
 }
 
 /// A long diff line is wider than its card and scrolls sideways inside it, while a vertical
