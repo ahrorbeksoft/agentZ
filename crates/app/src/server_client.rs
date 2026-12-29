@@ -13,7 +13,7 @@ use agentz_client::ssh::{Ssh, UploadProgress};
 use agentz_protocol::accounts::AgentAccount;
 use agentz_protocol::agents::{AgentId, AgentSettings};
 use agentz_protocol::artifacts::{
-    Artifact, ArtifactRequest, Artifacts, DesignDefaults, DesignSettings, PageTheme,
+    Artifact, ArtifactId, ArtifactRequest, Artifacts, DesignDefaults, DesignSettings, PageTheme,
 };
 use agentz_protocol::instructions::Instructions;
 use agentz_protocol::mcp_servers::McpServer;
@@ -23,8 +23,8 @@ use agentz_protocol::storage::{CleanupRules, Storage};
 use agentz_protocol::terminal::TerminalKey;
 use agentz_protocol::title_generation::{TitleGeneration, TitleGenerationState};
 use agentz_protocol::{
-    CAPABILITY_HAND_OFF, CAPABILITY_RELAY, ConnectionId, DirectoryListing, Event, MachineIcon,
-    Peers, RelayToolCall, Request, Response,
+    CAPABILITY_HAND_OFF, ConnectionId, DirectoryListing, Event, MachineIcon, Peers, RelayToolCall,
+    Request, Response,
 };
 use anyhow::{Result, anyhow};
 use collections::HashMap;
@@ -185,6 +185,11 @@ pub enum ServerClientEvent {
     },
     /// An agent published an artifact or a new version of one while the app was connected.
     ArtifactPublished(Artifact),
+    /// Artifacts were published again or picked in, or deleted, while the app was connected.
+    ArtifactsChanged {
+        changed: Vec<ArtifactId>,
+        deleted: Vec<ArtifactId>,
+    },
     /// A catalog tool needs what only the app can do (`design/agent-control-everything`).
     AppCall {
         call_id: u64,
@@ -853,7 +858,7 @@ impl ServerClient {
         self.stop_waiting(Retry::Woke);
     }
 
-    /// Whether the connected server has the feature. An older server lacks newer ones.
+    /// Whether the connected server has the feature. One can lack what its platform does.
     pub fn has_capability(&self, capability: &str) -> bool {
         #[cfg(test)]
         if self
@@ -959,7 +964,7 @@ impl ServerClient {
 
     /// Tells the server about the other machines, when that's changed.
     pub(crate) fn set_peers(&mut self, peers: Peers, cx: &App) {
-        if !self.has_capability(CAPABILITY_RELAY) || self.peers_sent.as_ref() == Some(&peers) {
+        if !self.is_online() || self.peers_sent.as_ref() == Some(&peers) {
             return;
         }
         self.send(Request::SetPeers(peers.clone()), cx);
@@ -1010,6 +1015,13 @@ impl ServerClient {
         self.restore_local_copy(copy, cx);
     }
 
+    /// Whether the thread is open here, shown or kept.
+    pub(crate) fn has_open_thread(&self, connection: ConnectionId) -> bool {
+        self.threads
+            .get(&connection)
+            .is_some_and(|thread| thread.upgrade().is_some())
+    }
+
     pub(crate) fn unsent_messages_folder(&self) -> Option<&std::path::Path> {
         self.unsent_messages_folder.as_deref()
     }
@@ -1052,7 +1064,7 @@ impl ServerClient {
         self.holds_unanswered_for_test = true;
     }
 
-    /// Fails them again, as a connection that dropped does.
+    /// Fails them again, as unconnected.
     #[cfg(test)]
     pub fn fail_unanswered_for_test(&mut self) {
         self.holds_unanswered_for_test = false;
@@ -1062,6 +1074,13 @@ impl ServerClient {
     #[cfg(test)]
     pub fn answer_after_for_test(&mut self, time: std::time::Duration, cx: &App) {
         self.answers_after_for_test = Some((cx.background_executor().clone(), time));
+    }
+
+    /// Fails every request from now on, as unconnected.
+    #[cfg(test)]
+    pub fn fail_requests_for_test(&mut self) {
+        self.answer_for_test = None;
+        self.holds_unanswered_for_test = false;
     }
 
     /// Gives a test client's server a feature, as its welcome would.
@@ -1117,6 +1136,13 @@ impl ServerClient {
     #[cfg(test)]
     pub fn set_online_for_test(&mut self, cx: &mut Context<Self>) {
         self.status = MachineStatus::Online;
+        cx.notify();
+    }
+
+    /// Reads as disconnected, for the reason given.
+    #[cfg(test)]
+    pub fn set_offline_for_test(&mut self, reason: &str, cx: &mut Context<Self>) {
+        self.status = MachineStatus::Reconnecting(reason.to_string().into());
         cx.notify();
     }
 

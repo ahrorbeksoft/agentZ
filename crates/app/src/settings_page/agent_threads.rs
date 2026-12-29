@@ -4,13 +4,13 @@
 use std::collections::HashMap;
 use std::time::SystemTime;
 
-use agentz_protocol::CAPABILITY_IMPORT_SESSIONS;
 use agentz_protocol::agents::{AgentSession, AgentSessions};
 use gpui::{AnyElement, Context, Window};
-use projects::{Project, ProjectId, ThreadId};
+use projects::{Project, ProjectId, ProjectStore, ThreadId};
 use ui::{ContextMenu, DropdownMenu, IconPosition, prelude::*};
 use util::ResultExt as _;
 
+use super::agent_panel::AgentPanel;
 use super::agent_panel::SessionList;
 use super::rows::{
     render_empty_row, render_loading_row, render_rows, render_section_title, render_status_row,
@@ -32,20 +32,6 @@ impl SettingsPage {
         let agent_id = panel.agent_id.clone();
         let client = panel.client(cx);
         let account = panel.settings_account(&client.read(cx).accounts(&agent_id));
-        // While disconnected, the request fails and says so.
-        let is_outdated = client.read(cx).connection().is_some()
-            && !client.read(cx).has_capability(CAPABILITY_IMPORT_SESSIONS);
-        if is_outdated {
-            if let Some(panel) = self.agent_panel_mut() {
-                panel.sessions_account = account;
-                panel.sessions = Some(SessionList::Failed(
-                    "This machine's agentz-server can't list threads. Update it to import them."
-                        .into(),
-                ));
-            }
-            cx.notify();
-            return;
-        }
         let listing =
             client
                 .read(cx)
@@ -119,6 +105,30 @@ impl SettingsPage {
         cx.notify();
     }
 
+    /// Import All: the project's sessions agentZ hasn't, newest first.
+    fn import_project(&mut self, project: ProjectId, cx: &mut Context<Self>) {
+        let Some(panel) = self.agent_panel() else {
+            return;
+        };
+        let Some(SessionList::Listed(AgentSessions::Listed(sessions))) = &panel.sessions else {
+            return;
+        };
+        let client = panel.client(cx);
+        let store = client.read(cx).projects().read(cx);
+        let imported = imported_sessions(store, panel);
+        let mut to_import: Vec<AgentSession> = sessions
+            .iter()
+            .filter(|session| {
+                session.project_id == Some(project)
+                    && !imported.contains_key(session.session_id.as_str())
+                    && !panel.importing.contains(&session.session_id)
+            })
+            .cloned()
+            .collect();
+        to_import.sort_by_key(|session| std::cmp::Reverse(session.updated_at));
+        self.import_agent_sessions(to_import, cx);
+    }
+
     /// The agent's sessions on the Threads tab: those in the chosen project, newest first,
     /// each with Import, or Open once agentZ has it.
     pub(super) fn render_agent_threads(
@@ -153,27 +163,12 @@ impl SettingsPage {
             Some(SessionList::Listed(AgentSessions::LoggedOut)) => rows.push(render_empty_row(
                 format!("Log in to {agent_name} to see its threads here."),
             )),
-            Some(SessionList::Listed(AgentSessions::Unsupported | AgentSessions::Unknown(_))) => {
-                rows.push(render_empty_row(format!(
-                    "{agent_name} doesn't list its threads, so they can't be imported."
-                )))
-            }
+            Some(SessionList::Listed(AgentSessions::Unsupported)) => rows.push(render_empty_row(
+                format!("{agent_name} doesn't list its threads, so they can't be imported."),
+            )),
             Some(SessionList::Listed(AgentSessions::Listed(sessions))) => {
                 let store = client.read(cx).projects().read(cx);
                 let projects = store.projects().to_vec();
-                let threads: HashMap<&str, ThreadId> = sessions
-                    .iter()
-                    .filter_map(|session| {
-                        let thread = store.thread_for_session(
-                            &panel.agent_id.0,
-                            panel.sessions_account,
-                            &session.session_id,
-                        )?;
-                        Some((session.session_id.as_str(), thread))
-                    })
-                    .collect();
-                let thread_of =
-                    |session: &AgentSession| threads.get(session.session_id.as_str()).copied();
                 let project = panel
                     .sessions_project
                     .and_then(|id| projects.iter().find(|project| project.id == id))
@@ -203,17 +198,18 @@ impl SettingsPage {
                             .filter(|session| session.project_id == Some(project.id))
                             .collect();
                         in_project.sort_by_key(|session| std::cmp::Reverse(session.updated_at));
-                        let to_import: Vec<AgentSession> = in_project
+                        let imported = imported_sessions(store, panel);
+                        let threads: Vec<Option<ThreadId>> = in_project
                             .iter()
-                            .filter(|session| {
-                                thread_of(session).is_none()
-                                    && !panel.importing.contains(&session.session_id)
-                            })
-                            .map(|session| (*session).clone())
+                            .map(|session| imported.get(session.session_id.as_str()).copied())
                             .collect();
-                        let in_agentz = in_project
+                        let in_agentz = threads.iter().flatten().count();
+                        let to_import = in_project
                             .iter()
-                            .filter(|session| thread_of(session).is_some())
+                            .zip(&threads)
+                            .filter(|(session, thread)| {
+                                thread.is_none() && !panel.importing.contains(&session.session_id)
+                            })
                             .count();
                         toolbar = Some(self.render_sessions_toolbar(
                             project,
@@ -230,11 +226,12 @@ impl SettingsPage {
                             )));
                         }
                         let now = crate::clock::now();
-                        for session in in_project.iter().take(panel.sessions_shown) {
+                        let shown = in_project.iter().zip(threads).take(panel.sessions_shown);
+                        for (session, thread) in shown {
                             rows.push(self.render_session_row(
                                 session,
                                 project,
-                                thread_of(session),
+                                thread,
                                 panel.importing.contains(&session.session_id),
                                 now,
                                 cx,
@@ -300,7 +297,7 @@ impl SettingsPage {
         project: &Project,
         count: usize,
         in_agentz: usize,
-        to_import: Vec<AgentSession>,
+        to_import: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -346,7 +343,6 @@ impl SettingsPage {
             (count, 0) => format!("{count} threads"),
             (count, in_agentz) => format!("{count} threads, {in_agentz} in agentZ"),
         };
-        let import_count = to_import.len();
         let is_importing = self
             .agent_panel()
             .is_some_and(|panel| !panel.importing.is_empty());
@@ -372,13 +368,13 @@ impl SettingsPage {
                     cx.listener(|this, _, _, cx| this.list_agent_sessions(cx)),
                 ),
             )
-            .when(import_count > 1, |toolbar| {
+            .when(to_import > 1, |toolbar| {
                 toolbar.child(
-                    row_button("sessions-import-all", format!("Import All {import_count}"))
+                    row_button("sessions-import-all", format!("Import All {to_import}"))
                         .disabled(is_importing)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.import_agent_sessions(to_import.clone(), cx)
-                        })),
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.import_project(current, cx)),
+                        ),
                 )
             })
             .into_any_element()
@@ -517,6 +513,24 @@ impl SettingsPage {
             )
             .into_any_element()
     }
+}
+
+/// The threads that are sessions of the panel's agent and account, by session: read once for the
+/// whole list, as asking the store for each went through every thread for every session.
+fn imported_sessions<'a>(
+    store: &'a ProjectStore,
+    panel: &AgentPanel,
+) -> HashMap<&'a str, ThreadId> {
+    let mut threads = HashMap::new();
+    for thread in store.threads() {
+        if thread.agent_id.as_deref() == Some(&*panel.agent_id.0)
+            && thread.account == panel.sessions_account
+            && let Some(session) = thread.session_id.as_deref()
+        {
+            threads.entry(session).or_insert(thread.id);
+        }
+    }
+    threads
 }
 
 /// The Threads tab's last row while sessions are hidden, as the sidebar's archived threads

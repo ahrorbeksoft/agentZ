@@ -5,6 +5,7 @@ use agentz_protocol::Request;
 use agentz_protocol::mcp_servers::{
     McpServer, McpTransport, OAuthClient, ServerPart, ServerProblem,
 };
+use agentz_protocol::withheld::ValuesOf;
 use gpui::{AnyElement, App, Context, Entity, Focusable, Window};
 use text_input::TextInput;
 use ui::{Tooltip, prelude::*};
@@ -62,6 +63,24 @@ impl McpServerForm {
         self.saving.is_none() && field_texts(self.fields(), cx) != self.opened_with
     }
 
+    /// What it says now is what it was opened with.
+    pub(in super::super) fn note_as_opened(&mut self, cx: &App) {
+        self.opened_with = field_texts(self.fields(), cx);
+    }
+
+    /// Its variables' or headers' rows, for the machine's server `name`, not one of Shared's,
+    /// whose values are the app's own.
+    pub(in super::super) fn machine_rows(&mut self, name: &str) -> Option<&mut Vec<EnvRow>> {
+        if self.scope == MachineScope::Shared || self.replacing.as_deref() != Some(name) {
+            return None;
+        }
+        Some(if self.remote {
+            &mut self.headers
+        } else {
+            &mut self.env
+        })
+    }
+
     /// What the form says, as the server keeps it. Rows without a name are left out, as Zed's
     /// form leaves them out.
     /// Fails when its arguments don't read as such.
@@ -69,7 +88,7 @@ impl McpServerForm {
         let text = |input: &Entity<TextInput>| input.read(cx).text().trim().to_string();
         let pairs = |rows: &[EnvRow]| {
             rows.iter()
-                .map(|row| (text(&row.key), row.value.read(cx).text().to_string()))
+                .map(|row| (text(&row.key), row.value(cx)))
                 .filter(|(key, _)| !key.is_empty())
                 .collect()
         };
@@ -143,6 +162,7 @@ impl SettingsPage {
         }) {
             window.focus(&form.name.focus_handle(cx), cx);
             self.mcp_servers_page = McpServersPage::Form(form);
+            self.read_mcp_server_values(replacing, cx);
             cx.notify();
             return;
         }
@@ -198,7 +218,7 @@ impl SettingsPage {
         let mut form = McpServerForm {
             scope,
             remote,
-            replacing,
+            replacing: replacing.clone(),
             enabled: server.is_none_or(|server| server.enabled),
             kept_off: server
                 .map(|server| server.kept_off.clone())
@@ -217,9 +237,17 @@ impl SettingsPage {
             saving: None,
             opened_with: Vec::new(),
         };
-        form.opened_with = field_texts(form.fields(), cx);
+        form.note_as_opened(cx);
         self.mcp_servers_page = McpServersPage::Form(form);
+        self.read_mcp_server_values(replacing, cx);
         cx.notify();
+    }
+
+    fn read_mcp_server_values(&mut self, server: Option<String>, cx: &mut Context<Self>) {
+        if let Some(server) = server {
+            let client = self.agents_client(cx);
+            self.read_values(&client, ValuesOf::McpServer(server), cx);
+        }
     }
 
     /// Cancel, which throws what was changed away.

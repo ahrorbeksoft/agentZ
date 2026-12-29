@@ -12,7 +12,8 @@ use agentz_protocol::thread::{
 };
 
 use crate::message_parts::{mention_link, path_name};
-use crate::{AgentThread, error_message};
+use crate::secret_requests::{hide_secret_values, is_request_secret};
+use crate::{AgentThread, MessageKind};
 
 mod sent;
 
@@ -96,10 +97,22 @@ impl AgentThread {
         ) {
             return;
         }
-        let message = sent::sent_json("tool_call", &tool_call);
+        let is_request_secret = || {
+            is_request_secret(
+                self.find_tool_call(&tool_call.tool_call_id),
+                Some(&tool_call.title),
+                tool_call.meta.as_ref(),
+                tool_call.raw_input.as_ref(),
+            )
+        };
+        let message = sent::sent_json("tool_call", &tool_call, &is_request_secret);
+        let raw_input = tool_call
+            .raw_input
+            .as_ref()
+            .and_then(|input| raw_input_text(input, &is_request_secret));
         let title = normalized_title(tool_call.title, tool_call.meta.as_ref());
         let mut entry = ToolCall {
-            raw_input: tool_call.raw_input.as_ref().and_then(raw_input_text),
+            raw_input,
             ..ToolCall::new(
                 tool_call.tool_call_id,
                 title,
@@ -140,6 +153,7 @@ impl AgentThread {
             entry.tool_name = entry.tool_name.or(existing.tool_name.take());
             entry.folder = entry.folder.or(existing.folder.take());
             entry.exit_code = entry.exit_code.or(existing.exit_code);
+            entry.task_id = existing.task_id.take().or(entry.task_id);
             entry.sent = std::mem::take(&mut existing.sent);
             sent::keep_sent(&mut entry, message);
             note_end(&mut entry);
@@ -163,7 +177,20 @@ impl AgentThread {
         }
         let can_cancel = cancelable(update.meta.as_ref());
         let meta_title = inference_tool_name(update.meta.as_ref()).map(str::to_string);
-        let message = sent::sent_json("tool_call_update", &update);
+        let is_request_secret = || {
+            is_request_secret(
+                self.find_tool_call(&update.tool_call_id),
+                update.fields.title.as_deref(),
+                update.meta.as_ref(),
+                update.fields.raw_input.as_ref(),
+            )
+        };
+        let message = sent::sent_json("tool_call_update", &update, &is_request_secret);
+        let raw_input = update
+            .fields
+            .raw_input
+            .as_ref()
+            .and_then(|input| raw_input_text(input, &is_request_secret));
         let meta = update.meta;
         let fields = update.fields;
         // Read before the tool call is borrowed to change, as it keeps the images.
@@ -173,7 +200,7 @@ impl AgentThread {
         let Some(existing) = self.tool_call_mut(&update.tool_call_id) else {
             let title = normalized_title(fields.title.unwrap_or_default(), meta.as_ref());
             let mut entry = ToolCall {
-                raw_input: raw_input_value.as_ref().and_then(raw_input_text),
+                raw_input,
                 ..ToolCall::new(
                     update.tool_call_id,
                     title,
@@ -225,10 +252,10 @@ impl AgentThread {
         }
         // Keep earlier non-empty raw_input when a follow-up update sends `{}` (t3code's
         // `mergeToolActivityData`).
-        if let Some(raw_input) = raw_input_value.as_ref()
-            && !(is_empty_object(raw_input) && existing.raw_input.is_some())
+        if let Some(value) = raw_input_value.as_ref()
+            && !(is_empty_object(value) && existing.raw_input.is_some())
         {
-            existing.raw_input = raw_input_text(raw_input);
+            existing.raw_input = raw_input;
         }
         apply_raw_output(existing, raw_output.as_ref());
         sent::read_meta(existing, meta.as_ref(), raw_output.as_ref());
@@ -284,12 +311,11 @@ impl AgentThread {
             }
         };
         self.background_stopping(tool_call_id);
-        self.spawn_task(async move {
-            if let Err(error) = response.await {
-                log::warn!(
-                    "the agent didn't cancel the tool call: {}",
-                    error_message(&error)
-                );
+        let tool_call = tool_call_id.clone();
+        self.spawn(async move {
+            MessageKind::ToolCallCancelled {
+                tool_call,
+                result: response.await.map(|_| ()),
             }
         });
     }
@@ -533,9 +559,12 @@ pub(crate) fn note_end(tool_call: &mut ToolCall) {
 
 /// Formats a tool's raw input the way Zed does: plain values as text, anything else as a
 /// pretty-printed JSON code block.
-fn raw_input_text(value: &serde_json::Value) -> Option<String> {
+fn raw_input_text(
+    value: &serde_json::Value,
+    is_request_secret: &dyn Fn() -> bool,
+) -> Option<String> {
     // A secret passed to `request_secret` is never kept (design/secrets topic 8 A).
-    let hidden = crate::secret_requests::hide_secret_values(value);
+    let hidden = hide_secret_values(value, is_request_secret);
     let value = hidden.as_ref().unwrap_or(value);
     match value {
         serde_json::Value::Null => None,
@@ -595,13 +624,16 @@ fn apply_raw_output(tool_call: &mut ToolCall, raw_output: Option<&serde_json::Va
     if !replaceable_text {
         return;
     }
-    let Some(text) = raw_output_text(raw_output) else {
+    let Some(mut text) = raw_output_text(raw_output) else {
         return;
     };
     if tool_call.text.len() == 1 && tool_call.text[0].trim() == text.trim() {
         return;
     }
-    tool_call.text = vec![bound_tail_text(text, RAW_OUTPUT_TEXT_LIMIT)];
+    keep_end(&mut text, RAW_OUTPUT_TEXT_LIMIT);
+    // Kept as long as the thread, so without the room of what was cut.
+    text.shrink_to_fit();
+    tool_call.text = vec![text];
 }
 
 /// Extracts readable text from an ACP `rawOutput` payload (t3code's `textFromUnknown`),
@@ -658,15 +690,16 @@ fn raw_output_text(value: &serde_json::Value) -> Option<String> {
     }
 }
 
-fn bound_tail_text(text: String, limit: usize) -> String {
+/// Cuts the start off a text longer than `limit` bytes, at a character's boundary.
+pub(crate) fn keep_end(text: &mut String, limit: usize) {
     if text.len() <= limit {
-        return text;
+        return;
     }
     let mut start = text.len() - limit;
     while !text.is_char_boundary(start) {
         start += 1;
     }
-    text[start..].to_string()
+    text.drain(..start);
 }
 
 /// Whether `text` is a bare line-count stub like Devin's `"140 lines"` or `"261 lines (truncated)"`.

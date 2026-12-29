@@ -25,6 +25,7 @@ use crate::tool_calls::reads::{self, FileLines};
 use crate::tool_calls::{self, commands};
 
 use super::AgentView;
+use super::diff_lines::widest_line;
 use super::tool_call_details::{GUTTER_PADDING, gutter_width};
 
 const LINE_HEIGHT: Pixels = px(17.);
@@ -44,20 +45,15 @@ pub(super) struct ShownLines {
     file: Rc<FileLines>,
     /// They're from the file as it is now, since the agent didn't send what it read.
     from_file: bool,
-    /// The longest line, which sets how far they scroll sideways.
-    longest: Option<usize>,
+    /// The widest line, which sets how far they scroll sideways.
+    widest: Option<usize>,
     scroll: UniformListScrollHandle,
 }
 
 impl ShownLines {
     fn new(file: FileLines, from_file: bool) -> Self {
         Self {
-            longest: file
-                .lines
-                .iter()
-                .enumerate()
-                .max_by_key(|(_, line)| line.len())
-                .map(|(index, _)| index),
+            widest: widest_line(file.lines.iter().map(|line| line.as_str())),
             file: Rc::new(file),
             from_file,
             scroll: UniformListScrollHandle::new(),
@@ -130,9 +126,10 @@ impl AgentView {
         let read =
             self.client
                 .read(cx)
-                .request(Request::BrowserFiles(BrowserFilesRequest::ReadFile(
-                    path.clone(),
-                )));
+                .request(Request::BrowserFiles(BrowserFilesRequest::ReadFile {
+                    path: path.clone(),
+                    known: None,
+                }));
         cx.spawn(async move |this, cx| {
             let text = match read.await {
                 Ok(Response::BrowserFiles(BrowserFilesResponse::File { data, .. })) => {
@@ -268,7 +265,7 @@ impl AgentView {
                             .with_horizontal_sizing_behavior(
                                 ListHorizontalSizingBehavior::Unconstrained,
                             )
-                            .with_width_from_item(shown.longest)
+                            .with_width_from_item(shown.widest)
                             .track_scroll(&shown.scroll),
                     )
                     .vertical_scrollbar_for(&shown.scroll, window, cx),

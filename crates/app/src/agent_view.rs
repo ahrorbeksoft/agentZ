@@ -35,6 +35,7 @@ mod delegation;
 mod delivery;
 mod described_calls;
 mod dictation;
+mod diff_lines;
 mod divider_line;
 mod drafts;
 mod entries;
@@ -189,6 +190,8 @@ gpui::actions!(
         CycleFavoriteModels,
         /// Moves the thread to the agent's next mode, wrapping around.
         CycleModeSelector,
+        /// Puts the cursor back in the message editor, from a card that asks for something.
+        FocusMessageEditor,
         /// Pastes the clipboard's text into the message editor as it is, however long.
         PasteRaw,
         /// Sends the next queued message now, stopping the turn.
@@ -259,6 +262,8 @@ pub enum AgentViewEvent {
     OpenThread(ThreadId),
     /// Show a thread on another machine: the parent of a task delegated from there.
     OpenThreadOn(ThreadKey),
+    /// Ask until when to snooze the thread.
+    CustomSnooze(ThreadKey),
     /// The details card's changes: show the diff panel against the base branch.
     OpenChangesAgainstBase,
     /// Ask before a destructive action, in the shell's modal layer.
@@ -348,11 +353,19 @@ pub struct AgentView {
     /// The phone composer's expanded card: the pill grows once tapped and only collapses
     /// back on a tap on the conversation while it's empty (`design/mobile-view`, topic 8 A).
     phone_composer_open: bool,
+    /// Whether something waited on a phone's dock when last drawn.
+    had_phone_dock: bool,
     /// The bottom sheet open over the window (topic 9): the phone's replacement for the
     /// desktop's popover menus.
     phone_sheet: Option<phone_sheet::PhoneSheet>,
+    /// The message shown for part of it to be selected, over its sheet.
+    #[cfg(target_family = "wasm")]
+    selectable_text: Option<crate::selectable_text::SelectableText>,
     /// Where the open sheet's content is scrolled.
     phone_sheet_scroll: ScrollHandle,
+    phone_sheet_drag: crate::sheet_drag::SheetDrag,
+    /// Counts the sheets opened, so each rises.
+    phone_sheets_opened: u64,
     /// Kept hidden by the shell, to show again at once (`keeping.rs`).
     is_kept: bool,
     /// Whether the shell shows this thread's changes beside it.
@@ -423,6 +436,9 @@ pub struct AgentView {
     described_calls: described_calls::DescribedCalls,
     /// The conversation's rows ([`timeline::lay_out`]), which the list draws.
     rows: Vec<Row>,
+    /// Raised as they're laid out again.
+    rows_revision: usize,
+    parts: layout::ViewParts,
     /// The row each entry is drawn in, or folded under.
     entry_rows: Vec<usize>,
     /// The finished turns the user opened, by their first entry ([`TurnHead::start`]).
@@ -565,7 +581,6 @@ pub struct AgentView {
     /// The agent's login methods, shown in an empty thread while it needs a login.
     login: Entity<AgentLogin>,
     /// The login's card, where Tab goes from the message box.
-    login_focus: FocusHandle,
     /// What the agent is asking the user, by ACP's `elicitation/create`.
     elicitation_cards: Vec<Entity<ElicitationCard>>,
     /// The server's open setup cards on this thread.
@@ -574,6 +589,8 @@ pub struct AgentView {
     folded_setup_cards: Vec<u64>,
     /// The secrets the agent waits for (`request_secret`, design/secrets).
     secret_cards: Vec<Entity<crate::secret_card::SecretCard>>,
+    /// The question's, form's or secret's card that had the keys when last drawn.
+    card_with_keys: Option<gpui::EntityId>,
     /// The subthreads at any depth that wait for the user, answered here as t3code answers
     /// their permissions, in their order.
     asking_subthreads: BTreeMap<ThreadId, subthread_requests::AskingSubthread>,
@@ -819,7 +836,8 @@ impl AgentView {
                     this.save_unsent_text(cx);
                     this.note_arrivals(cx);
                     this.dictation_draft_changed(cx);
-                    cx.notify();
+                    // The message box draws itself again, and what's around it with it. A
+                    // notify would draw the whole conversation again for each letter.
                 }
                 TextInputEvent::Paste { item, plain } => this.paste_into_composer(item, *plain, cx),
                 TextInputEvent::ChipClicked(chip) => {
@@ -866,8 +884,13 @@ impl AgentView {
             thread_place: None,
             touch_layout: false,
             phone_composer_open: false,
+            had_phone_dock: false,
             phone_sheet: None,
+            #[cfg(target_family = "wasm")]
+            selectable_text: None,
             phone_sheet_scroll: ScrollHandle::new(),
+            phone_sheet_drag: Default::default(),
+            phone_sheets_opened: 0,
             is_kept: false,
             is_diff_open: false,
             is_diff_against_base: false,
@@ -909,6 +932,8 @@ impl AgentView {
             closing_turns: HashSet::default(),
             fold_motions: Vec::new(),
             moving_contents: HashMap::default(),
+            rows_revision: 0,
+            parts: layout::ViewParts::new(cx),
             opened_groups: HashSet::default(),
             group_scrolls: RefCell::default(),
             reading_aloud: None,
@@ -979,11 +1004,11 @@ impl AgentView {
             shown_terminals: Vec::new(),
             tool_terminals: HashMap::default(),
             login,
-            login_focus: cx.focus_handle(),
             elicitation_cards: Vec::new(),
             setup_cards: Vec::new(),
             folded_setup_cards: Vec::new(),
             secret_cards: Vec::new(),
+            card_with_keys: None,
             asking_subthreads: BTreeMap::new(),
             title_menu: PopoverMenuHandle::default(),
             model_menu: PopoverMenuHandle::default(),

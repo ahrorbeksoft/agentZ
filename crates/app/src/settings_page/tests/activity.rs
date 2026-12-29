@@ -11,6 +11,7 @@ use projects::ThreadId;
 use super::*;
 use crate::server_client::ServerClientEvent;
 use crate::settings_page::activity::activity_details;
+use crate::settings_page::sharing::MachineScope;
 
 fn activity(id: u64, at_secs: u64, summary: &str, place: Option<SettingsPlace>) -> Activity {
     Activity {
@@ -44,7 +45,7 @@ fn the_activity_page_lists_changes_and_links_to_their_setting(cx: &mut TestAppCo
                         "Created the skill \"review\"",
                         Some(SettingsPlace::Skills),
                     ),
-                    activity(2, 200, "Renamed the thread", None),
+                    activity(2, 200, "Log Mock's account sam@example.com out", None),
                 ])),
                 _ => None,
             });
@@ -71,7 +72,7 @@ fn the_activity_page_lists_changes_and_links_to_their_setting(cx: &mut TestAppCo
     let older = cx
         .debug_bounds("activity-local-1")
         .expect("the skill's change");
-    let newer = cx.debug_bounds("activity-local-2").expect("the rename");
+    let newer = cx.debug_bounds("activity-local-2").expect("the logout");
     assert!(newer.top() < older.top(), "newest first");
     assert!(
         cx.debug_bounds("activity-open-local-2").is_none(),
@@ -92,6 +93,16 @@ fn the_activity_page_lists_changes_and_links_to_their_setting(cx: &mut TestAppCo
     });
     assert_eq!(details, "Set up the agents · Mock · This Mac · just now");
 
+    // An account goes by its email, which privacy mode blurs.
+    cx.update(|_, cx| {
+        crate::app_settings::AppSettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(|settings| settings.privacy_mode = true, cx)
+        })
+    });
+    cx.run_until_parked();
+    let email = "privacy-email-activity-local-2-0";
+    assert!(cx.debug_bounds(email).is_some());
+
     let open = cx
         .debug_bounds("activity-open-local-1")
         .expect("a link to Settings › Skills");
@@ -102,6 +113,62 @@ fn the_activity_page_lists_changes_and_links_to_their_setting(cx: &mut TestAppCo
         !page.read_with(cx, |page, _| page.shows_shared),
         "the machine's own skills, where the change was made"
     );
+}
+
+/// A change sent to another machine is in the log of the one it was asked on; its link opens
+/// the setting of the machine it changed, not Shared's.
+#[gpui::test]
+fn a_relayed_changes_link_opens_the_changed_machines_setting(cx: &mut TestAppContext) {
+    let devbox = MachineId::Remote(1);
+    cx.update(|cx| {
+        crate::init_for_test(cx);
+        let local = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
+        let remote = ServerClient::new_for_test(devbox, "devbox".into(), cx);
+        for client in [&local, &remote] {
+            let is_log = client == &local;
+            client.update(cx, |client, cx| {
+                client.set_online_for_test(cx);
+                client.set_hostname_for_test(if is_log { "test-host" } else { "ubuntu" });
+                client.answer_for_test(move |request| match request {
+                    Request::Activity { .. } if is_log => Some(Response::Activity(vec![
+                        Activity {
+                            machine: "devbox".into(),
+                            ..activity(1, 100, "Changed titles", Some(SettingsPlace::ThreadTitles))
+                        },
+                        activity(2, 200, "Changed the limit", Some(SettingsPlace::Subthreads)),
+                    ])),
+                    Request::Activity { .. } => Some(Response::Activity(Vec::new())),
+                    _ => None,
+                });
+            });
+        }
+        crate::machines::init_for_test(vec![local, remote], cx);
+    });
+    let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
+    for (link, section, machine) in [
+        ("activity-open-local-1", Section::ThreadTitles, devbox),
+        (
+            "activity-open-local-2",
+            Section::Subthreads,
+            MachineId::Local,
+        ),
+    ] {
+        page.update_in(cx, |page, window, cx| {
+            page.select(Section::Activity, window, cx)
+        });
+        cx.run_until_parked();
+        let open = cx.debug_bounds(link).expect("a link to the setting");
+        cx.simulate_click(open.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(shown_section(&page, cx), section);
+        page.read_with(cx, |page, cx| {
+            assert_eq!(
+                page.behavior_view(cx),
+                MachineScope::Machine(machine),
+                "{link}"
+            );
+        });
+    }
 }
 
 /// A machine whose log is `log`, answered as its server does: only what's after `since`.

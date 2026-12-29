@@ -177,13 +177,13 @@ impl AgentView {
         let motion_key = group_motion_key(start);
         let shows_steps = group.is_open || self.is_closing(&motion_key);
         let steps = shows_steps.then(|| {
-            let steps: Vec<(usize, Entry)> = self.thread.read(cx).entries()[group.entries.clone()]
+            let steps: Vec<usize> = self.thread.read(cx).entries()[group.entries.clone()]
                 .iter()
                 .enumerate()
                 .filter(|(_, entry)| self.draws_step(entry))
-                .map(|(offset, entry)| (start + offset, entry.clone()))
+                .map(|(offset, _)| start + offset)
                 .collect();
-            self.render_group_steps(start, &steps, window, cx)
+            self.render_group_steps(start, steps, window, cx)
         });
         let steps = animated_height(
             ("work-group-steps-motion", start),

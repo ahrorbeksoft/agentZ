@@ -4,12 +4,10 @@
 //! through. GPUI can't play a video, so one shows as its file's icon with a button that opens
 //! it in the default app.
 
-use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{Context as _, Result, ensure};
-use base64::Engine as _;
+use anyhow::{Result, ensure};
 use gpui::{
     AnyElement, App, Bounds, Context, CursorStyle, ImageFormat, ImageSource, KeyBinding,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, PinchEvent, Pixels,
@@ -23,17 +21,19 @@ use util::ResultExt as _;
 use super::colors::Colors;
 use super::render::{file_icon, file_name};
 use super::text::FileText;
-use super::{Content, FileViewer, FileViewerEvent, Loaded};
+use super::{Content, FileViewer, FileViewerEvent, Loaded, content_hash, file_bytes};
 use crate::agent_view::{AgentView, MediaPlace, ThreadMedia};
 use crate::attachment_image::{
     AttachmentImage, CLICK_ZOOM, DRAG_DISTANCE, FileImage, MAX_ZOOM, NextImage, Press,
-    PreviousImage, ViewerLayout, decode_image, load_image, web_image, wheel_growth,
+    PreviousImage, ViewerLayout, load_image, web_image, wheel_growth,
 };
 use crate::quick_loading::{loading_ring, shown_once_slow};
 use crate::status_marks::render_failed_icon;
 
 pub(crate) const MEDIA_KEY_CONTEXT: &str = "FileViewerMedia";
 const STRIP_HEIGHT: Pixels = px(84.);
+/// Between two thumbnails.
+const STRIP_GAP: Rems = rems(0.5);
 const THUMBNAIL_SIZE: Size<Pixels> = Size {
     width: px(88.),
     height: px(56.),
@@ -88,8 +88,8 @@ pub(super) struct Media {
     items: Vec<Item>,
     shown: usize,
     picture: Picture,
-    /// Of the picture's bytes, to leave it be when it's read again as it was.
-    hash: Option<u64>,
+    /// The file's [`content_hash`], to be sent it again only once it's another.
+    hash: Option<String>,
     zoom: f32,
     /// How far a zoomed picture is scrolled in its frame.
     scroll: Point<Pixels>,
@@ -126,7 +126,7 @@ enum Source {
 enum ReadPicture {
     Unchanged,
     Changed {
-        hash: u64,
+        hash: String,
         image: Arc<RenderImage>,
         text: Option<FileText>,
     },
@@ -357,14 +357,16 @@ impl FileViewer {
             return;
         };
         self.is_loading = true;
-        let read = self.read_file(cx);
-        let hash = self.media.as_ref().and_then(|media| media.hash);
+        let known = self.media.as_ref().and_then(|media| media.hash.clone());
+        let read = self.read_file(known, cx);
         let svg_renderer = cx.svg_renderer();
         let path = self.path.clone();
         self._load = cx.spawn(async move |this, cx| {
             let read = async {
-                let data = read.await?;
-                cx.background_spawn(async move { decode(&data, format, hash, svg_renderer) })
+                let Some(data) = read.await? else {
+                    return Ok(ReadPicture::Unchanged);
+                };
+                cx.background_spawn(async move { decode(&data, format, svg_renderer) })
                     .await
             }
             .await;
@@ -393,6 +395,7 @@ impl FileViewer {
                         self.set_loaded(
                             Loaded {
                                 content: Content::Text(text),
+                                hash: None,
                                 is_unchanged: false,
                             },
                             cx,
@@ -705,7 +708,7 @@ impl FileViewer {
         let mut thumbnails = Vec::with_capacity(media.items.len());
         for (index, item) in media.items.iter().enumerate() {
             let is_shown = index == media.shown;
-            let image = (!item.is_video)
+            let image = (!item.is_video && media.is_thumbnail_near(index, window))
                 .then(|| media.image(&item.source, true))
                 .flatten()
                 .and_then(|source| load_image(&source, window, cx));
@@ -777,7 +780,7 @@ impl FileViewer {
                 h_flex()
                     .id("file-viewer-strip")
                     .size_full()
-                    .gap_2()
+                    .gap(STRIP_GAP)
                     .overflow_x_scroll()
                     .track_scroll(&media.strip)
                     .children(thumbnails),
@@ -790,6 +793,28 @@ fn item_icon(item: &Item, cx: &App) -> Icon {
     item.path
         .as_deref()
         .map_or_else(|| Icon::new(IconName::Image), |path| file_icon(path, cx))
+}
+
+impl Media {
+    /// Whether a thumbnail is in view in the strip, or near it: only those are read, as a
+    /// thread can have hundreds of pictures. What's shown is scrolled to as the strip is
+    /// drawn, so those that then fit beside it count too.
+    fn is_thumbnail_near(&self, index: usize, window: &Window) -> bool {
+        let step = THUMBNAIL_SIZE.width + STRIP_GAP.to_pixels(window.rem_size());
+        let strip = self.strip.bounds();
+        let width = if strip.size.width > px(0.) {
+            strip.size.width
+        } else {
+            window.viewport_size().width
+        };
+        if index.abs_diff(self.shown) <= (width / step).ceil() as usize {
+            return true;
+        }
+        self.strip.bounds_for_item(index).is_some_and(|thumbnail| {
+            let left = thumbnail.left() + self.strip.offset().x;
+            left > strip.left() - step * 4. && left < strip.right() + step * 3.
+        })
+    }
 }
 
 /// Most pictures are there within a frame or two.
@@ -806,21 +831,9 @@ fn loading() -> AnyElement {
         .into_any_element()
 }
 
-fn decode(
-    data: &str,
-    format: ImageFormat,
-    known: Option<u64>,
-    svg_renderer: SvgRenderer,
-) -> Result<ReadPicture> {
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(data)
-        .context("decoding the file")?;
-    let mut hasher = DefaultHasher::new();
-    bytes.hash(&mut hasher);
-    let hash = hasher.finish();
-    if known == Some(hash) {
-        return Ok(ReadPicture::Unchanged);
-    }
+fn decode(data: &str, format: ImageFormat, svg_renderer: SvgRenderer) -> Result<ReadPicture> {
+    let bytes = file_bytes(data)?;
+    let hash = content_hash(&bytes);
     ensure!(!bytes.is_empty(), "the file is empty");
     let text = (format == ImageFormat::Svg)
         .then(|| String::from_utf8(bytes.clone()).ok().map(FileText::new))
@@ -833,6 +846,6 @@ fn decode(
         Ok(image::ImageFormat::Gif) => ImageFormat::Gif,
         _ => format,
     };
-    let image = decode_image(format, bytes, false, svg_renderer)?;
+    let image = gpui::Image::from_bytes(format, bytes).to_image_data(svg_renderer)?;
     Ok(ReadPicture::Changed { hash, image, text })
 }

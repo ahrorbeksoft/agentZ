@@ -106,15 +106,31 @@ pub(crate) struct Setting {
     pub kind: SettingKind,
 }
 
+/// A setting's choice: its value, its name and what the agent says of it.
+pub(crate) type SettingLevel = (
+    acp::SessionConfigValueId,
+    SharedString,
+    Option<SharedString>,
+);
+
+/// A select setting's choices, in the agent's order.
+pub(crate) fn setting_levels(options: &acp::SessionConfigSelectOptions) -> Vec<SettingLevel> {
+    choices(options)
+        .map(|(_, choice)| {
+            (
+                choice.value.clone(),
+                choice.name.clone().into(),
+                choice.description.clone().map(SharedString::from),
+            )
+        })
+        .collect()
+}
+
 #[derive(Clone)]
 pub(crate) enum SettingKind {
-    /// Its choices (value, display name, optional description), and the current one.
+    /// Its choices and the current one.
     Levels {
-        levels: Vec<(
-            acp::SessionConfigValueId,
-            SharedString,
-            Option<SharedString>,
-        )>,
+        levels: Vec<SettingLevel>,
         current: acp::SessionConfigValueId,
     },
     /// On or off (Fast mode renders as a `Speed / Standard ›` flyout row; others as inline
@@ -129,10 +145,7 @@ impl Setting {
             acp::SessionConfigKind::Select(select) => (
                 option.name.clone().into(),
                 SettingKind::Levels {
-                    levels: select_choices_with_descriptions(&select.options)
-                        .into_iter()
-                        .map(|(_, value, name, description)| (value, name, description))
-                        .collect(),
+                    levels: setting_levels(&select.options),
                     current: select.current_value.clone(),
                 },
             ),
@@ -283,8 +296,7 @@ impl TargetData {
             acp::SessionConfigKind::Select(select) => Some(select),
             _ => None,
         });
-        let preferences =
-            followed_preferences(client.read(cx), &target.agent_id, target.account, cx);
+        let preferences = followed_preferences(client.read(cx), &target.agent_id, target.account);
         let mut favorite_models = Vec::new();
         let mut sidekick = None;
         let mut devin_name = None;
@@ -332,6 +344,15 @@ impl TargetData {
                     .and_then(|settings| settings.known_modes.as_ref())
             },
             account_settings.as_ref(),
+            target
+                .pending_choices
+                .iter()
+                .find_map(|(_, value)| match value {
+                    projects::ConfigValue::SessionMode { mode } if !live => {
+                        Some(acp::SessionModeId::new(mode.clone()))
+                    }
+                    _ => None,
+                }),
         );
         let mut extra_settings: Vec<Setting> = options
             .iter()
@@ -362,15 +383,16 @@ fn read_mode_setting(
     options: &[acp::SessionConfigOption],
     legacy_modes: Option<&acp::SessionModeState>,
     account_settings: Option<&AgentSettings>,
+    picked: Option<acp::SessionModeId>,
 ) -> Option<ModeSetting> {
     if let Some(option) = options.iter().find(|option| {
         option.category == Some(acp::SessionConfigOptionCategory::Mode)
             && matches!(option.kind, acp::SessionConfigKind::Select(_))
     }) && let acp::SessionConfigKind::Select(select) = &option.kind
     {
-        let choices: Vec<ModeChoice> = select_choices_with_descriptions(&select.options)
+        let choices: Vec<ModeChoice> = setting_levels(&select.options)
             .into_iter()
-            .map(|(_, value, name, description)| ModeChoice {
+            .map(|(value, name, description)| ModeChoice {
                 value: ModeChoiceValue::ConfigValue {
                     config_id: option.id.clone(),
                     value,
@@ -398,18 +420,21 @@ fn read_mode_setting(
     }
 
     let modes = legacy_modes.filter(|modes| modes.available_modes.len() > 1)?;
-    let preferred = account_settings.and_then(|settings| {
-        settings
-            .default_mode
-            .as_ref()
-            .or(settings.last_mode.as_ref())
-            .filter(|mode| {
-                modes
-                    .available_modes
-                    .iter()
-                    .any(|available| available.id == **mode)
-            })
-    });
+    let preferred = picked
+        .as_ref()
+        .or_else(|| {
+            let settings = account_settings?;
+            settings
+                .default_mode
+                .as_ref()
+                .or(settings.last_mode.as_ref())
+        })
+        .filter(|mode| {
+            modes
+                .available_modes
+                .iter()
+                .any(|available| available.id == **mode)
+        });
     let current_id = preferred.unwrap_or(&modes.current_mode_id).clone();
     let choices: Vec<ModeChoice> = modes
         .available_modes
@@ -485,7 +510,10 @@ impl ModelPicker {
         self.data = self
             .targets
             .iter()
-            .map(|target| TargetData::read(target, &self.thread, &self.client, cx))
+            .map(|target| {
+                let target = self.picks.over(target);
+                TargetData::read(&target, &self.thread, &self.client, cx)
+            })
             .collect();
         // The open tab's model changed (a pick landed): the highlight moves to it with the ✓,
         // unless search is active (whose `selected_index` indexes `search_matches`).
@@ -671,21 +699,11 @@ fn model_match(
 mod tests {
     use super::*;
 
-    fn matched(
-        query: &str,
-        target_label: &str,
-        group: Option<&str>,
-        name: &str,
-        full_name: &str,
-    ) -> Option<ModelMatch> {
-        model_match(query, target_label, group, name, full_name)
-    }
-
     #[test]
     fn agent_and_group_words_are_prefixes_not_fuzzy_letters() {
         let full_name = "Claude Opus 5.5 + SWE-2 Medium";
         assert_eq!(
-            matched(
+            model_match(
                 "son",
                 "Fusion Mock",
                 Some("Fusion"),
@@ -695,7 +713,7 @@ mod tests {
             None
         );
         assert!(matches!(
-            matched(
+            model_match(
                 "son",
                 "Fusion Mock",
                 Some("Fusion"),
@@ -705,7 +723,7 @@ mod tests {
             Some(ModelMatch::Name(_))
         ));
         assert_eq!(
-            matched(
+            model_match(
                 "usion",
                 "Fusion Mock",
                 Some("Fusion"),
@@ -721,7 +739,7 @@ mod tests {
         let full_name = "Claude Opus 5.5 + SWE-2 Medium";
         for query in ["fus", "fusion swe", "mock opus"] {
             assert_eq!(
-                matched(
+                model_match(
                     query,
                     "Fusion Mock",
                     Some("Fusion"),
@@ -733,7 +751,7 @@ mod tests {
             );
         }
         assert_eq!(
-            matched(
+            model_match(
                 "older",
                 "Fusion Mock",
                 Some("Older"),

@@ -4,7 +4,7 @@
 //! limit, which names the pool, the meter and when it resets. Claude Agent and Codex ACP
 //! offer it. The owner maps the pools onto its account's windows.
 
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use agent_client_protocol::v1::schema as acp;
 use anyhow::{Result, anyhow};
@@ -15,6 +15,9 @@ use crate::{AgentThread, AgentThreadEvent, error_message};
 
 /// ACP's quota-exceeded error.
 pub const QUOTA_EXCEEDED: i32 = -32003;
+
+/// How long an agent may take to answer `quota/status`: the account isn't read again before.
+const QUOTA_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// What a turn that ended at a limit (-32003) said of it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -72,9 +75,10 @@ impl AgentThread {
             .block_task();
         Some(
             async move {
-                match response.await {
-                    Ok(response) => Ok(response.pools),
-                    Err(error) => Err(anyhow!("quota/status: {}", error_message(&error))),
+                match tokio::time::timeout(QUOTA_TIMEOUT, response).await {
+                    Ok(Ok(response)) => Ok(response.pools),
+                    Ok(Err(error)) => Err(anyhow!("quota/status: {}", error_message(&error))),
+                    Err(_) => Err(anyhow!("quota/status: the agent didn't answer in time")),
                 }
             }
             .boxed(),

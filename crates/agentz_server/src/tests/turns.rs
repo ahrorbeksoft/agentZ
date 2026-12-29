@@ -539,6 +539,24 @@ async fn images_are_kept_for_the_thread() {
         })
         .await;
     assert_eq!(copied, Response::Attachment(id.clone()));
+    // A message whose image isn't there says so, rather than going as if it was whole.
+    let without = client.create_thread_in(project_id).await;
+    client.wait_until_ready(without).await;
+    client
+        .ok(Request::Prompt {
+            connection: ConnectionId::Thread(without),
+            prompt: vec![
+                PromptPart::Text("see ".into()),
+                PromptPart::Image(id.clone()),
+            ],
+            message_id: None,
+        })
+        .await;
+    client
+        .wait_until(|client| {
+            client.user_messages(without) == ["see (An image here couldn't be read.)"]
+        })
+        .await;
     let original = Request::Attachment {
         thread_id: other,
         id: id.clone(),
@@ -598,6 +616,7 @@ async fn images_are_kept_for_the_thread() {
         .ok(Request::ImageFile {
             thread_id,
             path: "cart.png".into(),
+            thumbnail: false,
         })
         .await
     else {

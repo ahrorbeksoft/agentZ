@@ -76,16 +76,22 @@ impl SettingsPage {
         }
 
         let username = account.username().unwrap_or_default().to_string();
-        let host = account.base_url().to_string();
+        let host = account
+            .base_url()
+            .trim_start_matches("https://")
+            .to_string();
         let status = account.status().clone();
         let categories = account.categories();
         let sessions: Vec<DeviceSession> = account.sessions().to_vec();
         let loading_sessions = account.is_loading_sessions();
+        let ending_session = account.is_ending_session();
+        let devices_error = account.devices_error().cloned();
         let last_synced = account.last_synced_at();
 
         let mut sections = Vec::new();
 
-        // First-sign-in Merge / Replace prompt if still undecided.
+        // The first sign-in's question if still undecided: its dialog says what each answer
+        // replaces, which can't be undone.
         if let SyncStatus::NeedsFirstSyncChoice(pending) = &status {
             let description = format!(
                 "This device has {} and your account has {}. Nothing syncs until you choose how \
@@ -101,9 +107,14 @@ impl SettingsPage {
                     // The dialog says what each way does to both sides.
                     row_button("account-first-sync", "Choose…")
                         .on_click(cx.listener(|_, _, _, cx| {
-                            cx.emit(SettingsPageEvent::OpenUserAccount(
-                                UserAccountModalMode::SignIn,
-                            ));
+                            // Unless it was answered on another device meanwhile.
+                            if UserAccountStore::try_global(cx)
+                                .is_some_and(|store| store.read(cx).pending_first_sync().is_some())
+                            {
+                                cx.emit(SettingsPageEvent::OpenUserAccount(
+                                    UserAccountModalMode::SignIn,
+                                ));
+                            }
                         }))
                         .into_any_element(),
                     cx,
@@ -227,8 +238,8 @@ impl SettingsPage {
             ),
             switch_row(
                 "sync-cat-agent-defaults",
-                "Default agent behavior",
-                "What new machines start with: models, ACP v2, prompt suggestions, subthreads and auto-archive.",
+                "Model preferences",
+                "The models you hid and their order, for machines you add.",
                 categories.agent_defaults,
                 Box::new(move |val, cx| {
                     s_defaults.update(cx, |s, cx| s.set_category(|c| c.agent_defaults = val, cx));
@@ -267,15 +278,9 @@ impl SettingsPage {
             })
             .into_any_element();
 
-        let device_rows: Vec<AnyElement> = if sessions.is_empty() && loading_sessions {
+        // This device is always one of them, so none means that they haven't been read.
+        let mut device_rows: Vec<AnyElement> = if sessions.is_empty() && devices_error.is_none() {
             vec![render_loading_row("Loading devices…")]
-        } else if sessions.is_empty() {
-            vec![render_row(
-                "No active sessions loaded",
-                "Devices signed in to your agentZ account appear here.",
-                div().into_any_element(),
-                cx,
-            )]
         } else {
             sessions
                 .into_iter()
@@ -283,10 +288,8 @@ impl SettingsPage {
                 .map(|(index, session)| {
                     let detail = session_detail(&session);
                     let control: AnyElement = if session.current {
-                        Label::new("Current")
-                            .size(LabelSize::Small)
-                            .color(Color::Accent)
-                            .into_any_element()
+                        // Its line says that it's this device; Sign Out is above.
+                        div().into_any_element()
                     } else {
                         let revoke_store = store.clone();
                         let session_id = session.id.clone();
@@ -294,19 +297,37 @@ impl SettingsPage {
                         // what it kept of the account.
                         div()
                             .debug_selector(move || format!("end-session-{index}"))
-                            .child(row_button(("end-session", index), "End").on_click(
-                                move |_, _, cx| {
-                                    revoke_store.update(cx, |s, cx| {
-                                        s.revoke_session(session_id.clone(), cx)
-                                    });
-                                },
-                            ))
+                            .child(
+                                row_button(("end-session", index), "Sign Out")
+                                    // The next device moves up once it's gone: a double click
+                                    // would sign that one out too.
+                                    .disabled(ending_session)
+                                    .on_click(move |event, _, cx| {
+                                        if event.click_count() > 1 {
+                                            return;
+                                        }
+                                        revoke_store.update(cx, |s, cx| {
+                                            s.revoke_session(session_id.clone(), cx)
+                                        });
+                                    }),
+                            )
                             .into_any_element()
                     };
                     render_row(session.device_name, detail, control, cx)
                 })
                 .collect()
         };
+        device_rows.extend(devices_error.map(|(failed, error)| {
+            div()
+                .debug_selector(|| "account-devices-error".into())
+                .child(render_status_row(
+                    render_failed_icon().into_any_element(),
+                    failed.into(),
+                    Some((error.into(), Color::Error)),
+                    Vec::new(),
+                ))
+                .into_any_element()
+        }));
         sections.push(render_section_with_actions(
             "Signed-in devices",
             device_rows,

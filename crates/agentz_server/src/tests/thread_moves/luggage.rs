@@ -135,6 +135,7 @@ async fn artifacts_go_along_under_their_ids() {
             id: document.clone(),
             version: 1,
             name: "runs.csv".into(),
+            thumbnail: false,
         })
         .await;
     assert!(file.is_ok(), "{file:?}");

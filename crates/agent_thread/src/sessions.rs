@@ -10,7 +10,7 @@ use agent_client_protocol::Agent;
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::thread::{
-    AuthStatus, ConnectionStatus, Entry, FailedMessage, HandoffSource, LoginIdentity, LostHistory,
+    AuthStatus, ConnectionStatus, FailedMessage, HandoffSource, LoginIdentity, LostHistory,
     PendingHandoff, SessionDefaults, SessionRestore, ThreadAgent,
 };
 use gpui_shared_string::SharedString;
@@ -160,6 +160,7 @@ impl AgentThread {
                         .is_none_or(AuthStatus::is_logged_in)
                 {
                     self.view.state.logged_in = Some(true);
+                    self.emit(AgentThreadEvent::SessionProvedLogin);
                 }
                 self.view.state.auth_description = None;
                 self.model_reported();
@@ -180,7 +181,7 @@ impl AgentThread {
                     if self.view.state.failed_message.is_some() {
                         self.view.state.failed_message = Some(FailedMessage::LostHistory);
                     }
-                    self.fail_queued_prompts(FailedMessage::LostHistory);
+                    self.fail_waiting_prompt(FailedMessage::LostHistory);
                     self.set_working(false);
                     return;
                 }
@@ -205,9 +206,7 @@ impl AgentThread {
                     None => {}
                 }
                 self.show_waiting_requests();
-                for prompt in std::mem::take(&mut self.queued_prompts) {
-                    self.send_to_agent(prompt);
-                }
+                self.send_waiting_prompt();
                 self.send_message_that_needed_login();
             }
             Err(error) if is_auth_required(&error) => {
@@ -233,11 +232,11 @@ impl AgentThread {
     /// The session didn't open for want of a login, so the message that waited for it fails, and
     /// its turn ends. A turn the agent still runs, in an active session it couldn't resume, goes
     /// on.
-    fn fail_waiting_message(&mut self) {
+    pub(crate) fn fail_waiting_message(&mut self) {
         if self.interrupted_session.is_some() && !self.turn_waits_for_session {
             return;
         }
-        self.fail_queued_prompts(FailedMessage::NeedsLogin);
+        self.fail_waiting_prompt(FailedMessage::NeedsLogin);
         self.set_working(false);
     }
 
@@ -327,14 +326,6 @@ impl AgentThread {
             })
             .collect();
         pending.splice(0..0, returning);
-    }
-
-    /// Whether the user has sent a message, or queued one.
-    pub fn has_user_message(&self) -> bool {
-        self.view
-            .entries
-            .iter()
-            .any(|entry| matches!(entry, Entry::UserMessage(_)))
     }
 
     /// Tries to open the session again, e.g. after logging in through a terminal.

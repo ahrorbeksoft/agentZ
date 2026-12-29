@@ -41,8 +41,8 @@ impl AnyView {
     /// Embed this view as a cached [`ViewElement`] laid out at `style`.
     ///
     /// The rendered subtree is recycled from the previous frame unless
-    /// [Context::notify] was called on the backing entity since it was rendered
-    /// (or [Window::refresh] is called, which ignores caching).
+    /// [Context::notify] was called on the backing entity, or any other it read,
+    /// since it was rendered (or [Window::refresh] is called, which ignores caching).
     pub fn cached(self, style: StyleRefinement) -> ViewElement<AnyView> {
         self.into_element().cached(style)
     }
@@ -249,8 +249,8 @@ impl<T: Render> View for Entity<T> {
 impl<T: Render> Entity<T> {
     /// Embed this entity as a cached [`ViewElement`] laid out at `style`.
     ///
-    /// The rendered subtree is reused until the entity is notified (or the
-    /// cached bounds / text style change). Caching requires a definite size:
+    /// The rendered subtree is reused until the entity, or any other it read, is
+    /// notified (or the cached bounds / text style / rem size change). Caching requires a definite size:
     /// a cached view is laid out from `style` and is *not* measured from its
     /// contents. Use [`ViewElement::new`] (or `.child(entity)`) for the
     /// uncached case.
@@ -334,6 +334,7 @@ enum ViewPaint {
 
 struct ViewElementCacheKey {
     bounds: Bounds<Pixels>,
+    rem_size: Pixels,
     content_mask: ContentMask<Pixels>,
     text_style: TextStyle,
     opacity: f32,
@@ -390,7 +391,13 @@ impl<V: View> Element for ViewElement<V> {
                 self.cached_style.as_ref(),
                 window,
                 cx,
-                &mut |window, cx| render_view(view.take().unwrap(), window, cx),
+                &mut |window, cx| {
+                    #[cfg(any(test, feature = "test-support"))]
+                    {
+                        *window.view_renders.entry(entity_id).or_default() += 1;
+                    }
+                    render_view(view.take().unwrap(), window, cx)
+                },
             );
             #[cfg(feature = "profiler")]
             window.window_profiler.end_view(
@@ -427,7 +434,13 @@ impl<V: View> Element for ViewElement<V> {
                 element,
                 window,
                 cx,
-                &mut |window, cx| render_view(self.view.take().unwrap(), window, cx),
+                &mut |window, cx| {
+                    #[cfg(any(test, feature = "test-support"))]
+                    {
+                        *window.view_renders.entry(entity_id).or_default() += 1;
+                    }
+                    render_view(self.view.take().unwrap(), window, cx)
+                },
             );
             #[cfg(feature = "profiler")]
             window.window_profiler.end_view(
@@ -547,6 +560,7 @@ fn prepaint_view(
             global_id.unwrap(),
             |element_state, window| {
                 let content_mask = window.content_mask();
+                let rem_size = window.rem_size();
                 let text_style = window.text_style();
                 let opacity = window.element_opacity();
 
@@ -556,11 +570,19 @@ fn prepaint_view(
                     && let ViewPaint::Recorded { frame, range } = element_state.paint
                     && frame == window.rendered_frame.generation
                     && element_state.cache_key.bounds == bounds
+                    && element_state.cache_key.rem_size == rem_size
                     && element_state.cache_key.content_mask == content_mask
                     && element_state.cache_key.text_style == text_style
                     && element_state.cache_key.opacity.to_bits() == opacity.to_bits()
                     && !window.dirty_views.contains(&entity_id)
                     && !window.refreshing
+                    && !window.moved_focus_while_drawing()
+                    // What a screen reader is told is built as elements are prepainted.
+                    && !window.is_a11y_active()
+                    && !window.read_notified_entity(
+                        &element_state.accessed_entities,
+                        &element_state.prepaint_range,
+                    )
                 {
                     let prepaint_start = window.prepaint_index();
                     window.reuse_prepaint(element_state.prepaint_range.clone());
@@ -593,6 +615,7 @@ fn prepaint_view(
                         paint: ViewPaint::Pending,
                         cache_key: ViewElementCacheKey {
                             bounds,
+                            rem_size,
                             content_mask,
                             text_style,
                             opacity,

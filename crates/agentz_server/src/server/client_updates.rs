@@ -45,6 +45,7 @@ impl Server {
         // And the app calls' deadlines — a late answer fails its caller here.
         self.check_app_calls();
         self.send_waiting_prompts();
+        self.settle_sent_messages();
         self.announce_finished_tasks();
         self.tell_parents_of_questions();
         // Before the queue, whose next message goes to the agent picked while the turn ran.
@@ -157,15 +158,24 @@ impl Server {
         }
         if self.mcp_servers != self.mcp_servers_sent {
             self.mcp_servers_sent = self.mcp_servers.clone();
-            self.broadcast(Event::McpServers(self.mcp_servers.clone()));
+            let mut mcp_servers = self.mcp_servers.clone();
+            for server in &mut mcp_servers {
+                server.withhold(&self.stand_ins);
+            }
+            self.broadcast(Event::McpServers(mcp_servers));
         }
         if self.agent_settings.revision() != self.agent_settings_revision_sent {
             self.agent_settings_revision_sent = self.agent_settings.revision();
-            self.broadcast(Event::AgentSettings(self.agent_settings.all().clone()));
+            let mut agent_settings = self.agent_settings.all().clone();
+            for settings in agent_settings.values_mut() {
+                settings.withhold(&self.stand_ins);
+            }
+            self.broadcast(Event::AgentSettings(agent_settings));
         }
         if self.accounts.revision() != self.accounts_revision_sent {
             self.accounts_revision_sent = self.accounts.revision();
-            let update = AccountsUpdate::between(&self.accounts_sent, self.accounts.all());
+            let mut update = AccountsUpdate::between(&self.accounts_sent, self.accounts.all());
+            update.withhold(&self.stand_ins);
             self.accounts_sent = self.accounts.all().clone();
             self.broadcast(Event::Accounts(update));
             // Accounts removed or renamed.

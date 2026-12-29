@@ -251,6 +251,7 @@ state_changes! {
     list SentTimes sent_times: (usize, SystemTime),
     list QueuedMessages queued_messages: QueuedMessage,
     value SteeringQueued steering_queued: bool,
+    value QueueRefusal queue_refusal: Option<super::QueueRefusal>,
     list MessageMarks message_marks: MessageMark,
     list SteeringMessages steering_messages: QueuedMessage,
     list BackgroundTasks background_tasks: BackgroundTask,

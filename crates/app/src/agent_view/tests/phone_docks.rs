@@ -78,14 +78,26 @@ fn a_phone_docks_the_approval_once(cx: &mut TestAppContext) {
     pending_approval(&view, plain_options(), cx);
     phone_size(cx);
 
-    // The approval is in the dock, once: no inline buttons, and no composer under it.
+    // The approval is in the dock, once: no inline buttons. The composer rests under it, so the
+    // turn can still be stopped or told something else.
     let approval = cx
         .debug_bounds("phone-approval")
         .expect("the approval is docked");
     let dock = cx.debug_bounds("phone-dock").expect("the dock is shown");
     assert!(approval.top() >= dock.top() && approval.bottom() <= dock.bottom());
     assert!(cx.debug_bounds("permission-buttons-1").is_none());
-    assert!(cx.debug_bounds("phone-composer-pill").is_none());
+    let pill = cx
+        .debug_bounds("phone-composer-pill")
+        .expect("the composer rests");
+    assert!(pill.top() >= dock.bottom());
+    assert!(cx.debug_bounds("phone-composer-card").is_none());
+
+    // Writing a message instead leaves one line of it, which brings it back.
+    click("phone-composer-pill", cx);
+    assert!(cx.debug_bounds("phone-composer-card").is_some());
+    assert!(cx.debug_bounds("phone-dock").is_none());
+    click("phone-dock-line", cx);
+    assert!(cx.debug_bounds("phone-dock").is_some());
     assert!(cx.debug_bounds("phone-composer-card").is_none());
 
     // Three buttons, 44 px high, equally wide, Deny — Always — Allow from the left.
@@ -196,6 +208,26 @@ fn descriptive_options_stack_full_width(cx: &mut TestAppContext) {
     }
 }
 
+/// With its machine offline the request stays, and the page says why no answer goes.
+#[gpui::test]
+fn an_offline_request_says_so(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    phone_size(cx);
+    pending_approval(&view, plain_options(), cx);
+    assert!(cx.debug_bounds("offline-bar").is_none());
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    client.update(cx, |client, cx| {
+        client.set_status_for_test(
+            crate::server_client::MachineStatus::Reconnecting("connection refused".into()),
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    let dock = cx.debug_bounds("phone-dock").expect("the request");
+    let bar = cx.debug_bounds("offline-bar").expect("why it can't go");
+    assert!(dock.bottom() <= bar.top());
+}
+
 /// Claude Agent's two questions, one single-select and one multi-select, as
 /// `tests/elicitations.rs` writes them.
 fn questions_elicitation(tool_call_id: &str) -> agentz_protocol::thread::Elicitation {
@@ -233,6 +265,41 @@ fn questions_elicitation(tool_call_id: &str) -> agentz_protocol::thread::Elicita
         request,
         opened: false,
     }
+}
+
+/// A message box opened and left empty gives way to what the agent then asks; one being
+/// written in stays, with a line over it that brings the request back.
+#[gpui::test]
+fn a_request_shows_unless_a_message_is_being_written(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    pending_approval(&view, Vec::new(), cx);
+    phone_size(cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let ask = |asks: bool, cx: &mut VisualTestContext| {
+        if asks {
+            pending_approval(&view, plain_options(), cx);
+        } else {
+            thread.update(cx, |thread, cx| {
+                thread.set_permission_requests_for_test(Vec::new(), cx)
+            });
+            cx.run_until_parked();
+        }
+    };
+
+    ask(false, cx);
+    click("phone-composer-pill", cx);
+    assert!(cx.debug_bounds("phone-composer-card").is_some());
+    ask(true, cx);
+    assert!(cx.debug_bounds("phone-dock").is_some());
+
+    ask(false, cx);
+    click("phone-composer-pill", cx);
+    cx.simulate_input("wait");
+    cx.run_until_parked();
+    ask(true, cx);
+    assert!(cx.debug_bounds("phone-dock").is_none());
+    click("phone-dock-line", cx);
+    assert!(cx.debug_bounds("phone-dock").is_some());
 }
 
 #[gpui::test]
@@ -285,11 +352,17 @@ fn a_phone_docks_the_question(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("elicitation-hint-1").is_none());
 
     // Picking the first question's option goes on to the last step, whose footer has the
-    // hint at 1024 — and not at 390.
+    // hint at 1024 while the card has the keys — and not at 390.
     click("elicitation-select-1-question_0-Jest", cx);
     cx.simulate_window_resize(cx.window_handle(), gpui::size(px(1024.), px(768.)));
     cx.run_until_parked();
     assert!(cx.debug_bounds("phone-dock").is_none());
+    assert!(cx.debug_bounds("elicitation-hint-1").is_none());
+    view.update_in(cx, |view, window, cx| {
+        let card = view.elicitation_cards[0].focus_handle(cx);
+        window.focus(&card, cx);
+    });
+    cx.run_until_parked();
     assert!(cx.debug_bounds("elicitation-hint-1").is_some());
     cx.simulate_window_resize(cx.window_handle(), gpui::size(px(390.), px(660.)));
     cx.run_until_parked();

@@ -14,7 +14,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use agentz_protocol::network::{DeviceId, DeviceRoute, NetworkHello, NetworkWelcome};
-use agentz_protocol::{read_message, write_message};
+use agentz_protocol::{read_message_within, write_message};
 use anyhow::{Context as _, Result, bail};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
@@ -23,10 +23,16 @@ use super::{Network, app_calls, pages_proxy, websocket};
 
 /// How long a connection has to say who it is.
 pub(super) const HELLO_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long a connection may be silent before the other side is asked whether it's still
+/// there, and how long between the asks it doesn't answer.
+const KEEPALIVE_TIME: Duration = Duration::from_secs(60);
+const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(15);
 /// The first byte of a TLS handshake record.
 const TLS_HANDSHAKE: u8 = 0x16;
 /// The longest HTTP request line taken: a page's path and query are far shorter.
 const MAX_REQUEST_LINE: usize = 8 * 1024;
+/// The largest hello taken, a token or a name: the frames' limit is for devices let in.
+const MAX_HELLO: usize = 64 * 1024;
 
 pub(super) async fn accept(
     network: Network,
@@ -69,6 +75,13 @@ async fn connection(
         bail!("refused: it came in at {}", local.ip());
     };
     stream.set_nodelay(true).ok();
+    // A device that went away without a word is found out while nothing is sent to it, too.
+    let keepalive = socket2::TcpKeepalive::new()
+        .with_time(KEEPALIVE_TIME)
+        .with_interval(KEEPALIVE_INTERVAL);
+    if let Err(error) = socket2::SockRef::from(&stream).set_tcp_keepalive(&keepalive) {
+        log::debug!("no keepalive for the connection from {peer}: {error}");
+    }
     let mut first = [0; 1];
     let peeked = tokio::time::timeout(HELLO_TIMEOUT, stream.peek(&mut first))
         .await
@@ -179,7 +192,8 @@ async fn framed(
     peer: SocketAddr,
 ) -> Result<()> {
     let hello = loop {
-        let hello: NetworkHello = tokio::time::timeout(HELLO_TIMEOUT, read_message(&mut stream))
+        let hello = read_message_within::<NetworkHello>(&mut stream, MAX_HELLO);
+        let hello = tokio::time::timeout(HELLO_TIMEOUT, hello)
             .await
             .context("it didn't say who it is")??
             .context("it closed the connection")?;

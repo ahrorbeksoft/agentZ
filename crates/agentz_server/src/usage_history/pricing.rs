@@ -404,7 +404,6 @@ impl ModelRate {
                 })
             }
             ModelPrice::SameAs(model) => table.lookup(model).cloned(),
-            ModelPrice::Unknown(_) => None,
         }
     }
 

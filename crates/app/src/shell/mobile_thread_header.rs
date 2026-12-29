@@ -6,46 +6,56 @@ use gpui::{AnyElement, App, Context, px};
 use projects::Thread;
 use ui::prelude::*;
 
+use super::Shell;
 use super::mobile_header::chrome_icon_size;
-use super::{Shell, ThreadView};
+use super::mobile_layers::MobileLayer;
 use crate::machines::{MachineId, ThreadKey};
 use crate::project_store::ThreadStatus;
-use crate::responsive::SafeAreaInsets;
+use crate::responsive::{SafeAreaInsets, TOUCH_TARGET_MIN};
 use crate::status_marks::render_status_icon;
 
 impl Shell {
-    /// The header over a pushed thread, or over its changes with `shows_changes`: a 52 px bar,
-    /// panel-coloured as every phone mock's header, higher where larger text needs it.
+    /// The header over a pushed thread, or over the `layer` in its place: a 52 px bar in the
+    /// panel's color, higher where larger text needs it. A layer names itself, with the thread
+    /// it's of under its name.
     pub(super) fn render_mobile_thread_header(
         &self,
-        shows_changes: bool,
+        layer: Option<&MobileLayer>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let colors = cx.theme().colors();
+        let colors = cx.theme().colors().clone();
         let border = colors.border;
         let hover = colors.element_hover;
         let insets = SafeAreaInsets::current();
         let key = self.active_thread;
         let thread = key.and_then(|key| self.thread(key, cx));
 
-        // The title column: the thread's title over its status, agent, project and machine;
-        // with the changes open, "Changes" over the title.
-        let title = thread
+        let title: SharedString = thread
             .as_ref()
             .map(|thread| thread.title.clone())
-            .unwrap_or_else(|| "Thread".into());
-        let (heading, subline): (SharedString, SharedString) = if shows_changes {
-            ("Changes".into(), title.into())
-        } else {
-            let subline = key.zip(thread.as_ref());
-            (
-                title.into(),
-                subline
-                    .map(|(key, thread)| self.thread_subline(key.machine, thread, cx))
-                    .unwrap_or_default(),
-            )
+            .unwrap_or_else(|| "Thread".into())
+            .into();
+        let (heading, subline): (SharedString, SharedString) = match layer {
+            Some(MobileLayer::File(viewer)) => {
+                let viewer = viewer.read(cx);
+                let folder = viewer.shown_folder(cx).filter(|folder| !folder.is_empty());
+                (viewer.shown_name(), folder.unwrap_or(title))
+            }
+            Some(MobileLayer::Changes(_)) => ("Changes".into(), title),
+            Some(MobileLayer::Terminals(_)) => ("Terminal".into(), title),
+            None => {
+                let parent = self.mobile_parent(cx).and_then(|key| self.thread(key, cx));
+                let subline = match (parent, key.zip(thread.as_ref())) {
+                    (Some(parent), _) => format!("Subthread of {}", parent.title).into(),
+                    (None, Some((key, thread))) => self.thread_subline(key.machine, thread, cx),
+                    (None, None) => SharedString::default(),
+                };
+                (title, subline)
+            }
         };
-        let status = key.and_then(|key| self.thread_status(key, cx));
+        let status = key
+            .filter(|_| layer.is_none())
+            .and_then(|key| self.thread_status(key, cx));
 
         let back = div()
             .id("mobile-back-button")
@@ -67,43 +77,59 @@ impl Shell {
                     .color(Color::Accent),
             );
 
-        // The ⋯ opens the thread's sheet. A terminal thread has none, and the changes have
-        // their own chrome.
-        let menu = key
-            .and_then(|key| self.open_threads.get(&key))
-            .and_then(|open| match &open.view {
-                ThreadView::Agent(view) => Some(view.clone()),
-                ThreadView::Terminal(_) => None,
-            })
-            .filter(|_| !shows_changes)
-            .map(|view| {
-                div()
-                    .id("mobile-thread-menu")
-                    .debug_selector(|| "mobile-thread-menu".into())
-                    .w(px(44.))
-                    .h(px(44.))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(hover))
-                    .on_click(cx.listener(move |_, _, window, cx| {
-                        view.update(cx, |view, cx| {
-                            view.open_phone_sheet(
-                                crate::agent_view::PhoneSheet::ThreadMenu,
-                                window,
-                                cx,
-                            );
-                        });
-                    }))
-                    .child(
-                        Icon::new(IconName::Ellipsis)
-                            .size(chrome_icon_size())
-                            .color(Color::Muted),
-                    )
-            });
+        let icon_button = |id: &'static str, label: &'static str, icon: IconName| {
+            div()
+                .id(id)
+                .debug_selector(move || id.into())
+                .role(gpui::Role::Button)
+                .aria_label(label)
+                .size(TOUCH_TARGET_MIN)
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .cursor_pointer()
+                .active(move |style| style.bg(hover))
+                .child(Icon::new(icon).size(chrome_icon_size()).color(Color::Muted))
+        };
+        // The thread's changes and its sheet. A terminal thread has no sheet, and what covers a
+        // thread has its own buttons.
+        let mut buttons: Vec<AnyElement> = Vec::new();
+        match (layer, self.active_agent_view()) {
+            (Some(MobileLayer::File(viewer)), _) => {
+                let tools = viewer.update(cx, |viewer, cx| viewer.render_tools(true, cx));
+                buttons.push(tools);
+            }
+            (Some(_), _) => {}
+            (None, view) => {
+                let is_draft = thread.as_ref().is_some_and(|thread| thread.is_draft);
+                if !is_draft && key.is_some_and(|key| self.has_changes(key, cx)) {
+                    buttons.push(
+                        icon_button("mobile-changes", "Review Changes", IconName::Diff)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.toggle_diff(&crate::ToggleDiff, window, cx)
+                            }))
+                            .into_any_element(),
+                    );
+                }
+                if let Some(view) = view {
+                    buttons.push(
+                        icon_button("mobile-thread-menu", "Thread Menu", IconName::Ellipsis)
+                            .on_click(cx.listener(move |_, _, window, cx| {
+                                view.update(cx, |view, cx| {
+                                    view.open_phone_sheet(
+                                        crate::agent_view::PhoneSheet::ThreadMenu,
+                                        window,
+                                        cx,
+                                    );
+                                });
+                            }))
+                            .into_any_element(),
+                    );
+                }
+            }
+        }
 
         v_flex()
             .id("mobile-thread-header")
@@ -145,13 +171,40 @@ impl Shell {
                                     .child(div().flex_1().min_w_0().truncate().child(subline)),
                             ),
                     )
-                    .children(menu),
+                    .children(buttons),
+            )
+            .into_any_element()
+    }
+
+    /// The bar of the thread under the one the edge swipe moves: its title alone.
+    pub(super) fn render_mobile_bar_under(&self, title: SharedString, cx: &App) -> AnyElement {
+        let colors = cx.theme().colors();
+        div()
+            .w_full()
+            .flex_none()
+            .bg(colors.panel_background)
+            .pt(SafeAreaInsets::current().top)
+            .child(
+                h_flex()
+                    .min_h(px(52.))
+                    .pl(px(60.))
+                    .pr(px(16.))
+                    .border_b_1()
+                    .border_color(colors.border)
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(rems_from_px(16_f32))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(title),
+                    ),
             )
             .into_any_element()
     }
 
     /// "{agent name} · {project name} · {machine label}": the agent only once it's known, and
-    /// the project only for a thread in one.
+    /// the project only for a thread in one, and the machine only among several.
     pub(super) fn thread_subline(
         &self,
         machine: MachineId,
@@ -169,7 +222,7 @@ impl Shell {
         let parts: Vec<SharedString> = [self.who_runs_in(machine, thread, cx), project]
             .into_iter()
             .flatten()
-            .chain([machines.label(machine, cx)])
+            .chain((machines.clients().len() > 1).then(|| machines.label(machine, cx)))
             .collect();
         parts.join(" · ").into()
     }
@@ -203,7 +256,11 @@ impl Shell {
         &self,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let (key, status, text) = self.other_waiting_thread(cx)?;
+        let waiting = self.other_waiting_thread(cx)?;
+        let needs = waiting.needs();
+        let WaitingThread {
+            key, status, title, ..
+        } = waiting;
         let colors = cx.theme().colors();
         let color = status.color().color(cx);
         Some(
@@ -211,7 +268,7 @@ impl Shell {
                 .id("mobile-attention-banner")
                 .debug_selector(|| "mobile-attention-banner".into())
                 .w_full()
-                .min_h(px(40.))
+                .min_h(TOUCH_TARGET_MIN)
                 .px(px(14.))
                 .gap(px(8.))
                 .items_center()
@@ -224,13 +281,14 @@ impl Shell {
                 }))
                 .child(render_status_icon(status))
                 .child(
-                    div()
+                    h_flex()
                         .flex_1()
                         .min_w_0()
-                        .truncate()
-                        .text_size(rems_from_px(13_f32))
+                        .gap(px(5.))
+                        .text_size(rems_from_px(14_f32))
                         .text_color(colors.text)
-                        .child(text),
+                        .child(div().min_w_0().truncate().child(title))
+                        .child(div().flex_none().text_color(colors.text_muted).child(needs)),
                 )
                 .child(
                     Icon::new(IconName::ChevronRight)
@@ -241,41 +299,64 @@ impl Shell {
         )
     }
 
-    /// Another thread than the open one that needs approval or input, for the
-    /// slim banner under the mobile header (`design/mobile-view`, topic 11 A): "{agent name}
-    /// on {machine label} needs approval" / "… needs input".
-    fn other_waiting_thread(&self, cx: &App) -> Option<(ThreadKey, ThreadStatus, SharedString)> {
+    /// The other threads that wait for the user, for the slim banner under the phone's header:
+    /// the one to open, an approval before a question, and how many wait beside it. From one that
+    /// waits too it's the next, so pressing it again and again goes through them all.
+    fn other_waiting_thread(&self, cx: &App) -> Option<WaitingThread> {
         let machines = self.machines.read(cx);
         let shown = self.active_thread.filter(|_| self.mobile_showing_thread);
-        let (machine, status, thread) = machines
-            .waiting_threads(cx)
-            .filter(|(machine, _, thread)| {
-                shown
-                    != Some(ThreadKey {
-                        machine: *machine,
-                        thread: thread.id,
-                    })
-            })
-            // An approval before a question, then as the list has them.
-            .min_by(|a, b| {
-                let is_question = |status| status != ThreadStatus::PendingApproval;
-                is_question(a.1)
-                    .cmp(&is_question(b.1))
-                    .then_with(|| machines.compare_in_list((a.0, a.2), (b.0, b.2), cx))
-            })?;
-        let verb = match status {
+        let mut waiting: Vec<_> = machines.waiting_threads(cx).collect();
+        // An approval before a question, then as the list has them.
+        waiting.sort_by(|a, b| {
+            let is_question = |status| status != ThreadStatus::PendingApproval;
+            is_question(a.1)
+                .cmp(&is_question(b.1))
+                .then_with(|| machines.compare_in_list((a.0, a.2), (b.0, b.2), cx))
+        });
+        let shown = waiting.iter().position(|(machine, _, thread)| {
+            shown
+                == Some(ThreadKey {
+                    machine: *machine,
+                    thread: thread.id,
+                })
+        });
+        if let Some(shown) = shown {
+            waiting.rotate_left(shown);
+            waiting.remove(0);
+        }
+        let others = waiting.len().saturating_sub(1);
+        let (machine, status, thread) = waiting.into_iter().next()?;
+        Some(WaitingThread {
+            key: ThreadKey {
+                machine,
+                thread: thread.id,
+            },
+            status,
+            title: thread.title.clone().into(),
+            others,
+        })
+    }
+}
+
+/// The thread the banner of a phone's header opens.
+struct WaitingThread {
+    key: ThreadKey,
+    status: ThreadStatus,
+    title: SharedString,
+    /// How many more threads wait for the user.
+    others: usize,
+}
+
+impl WaitingThread {
+    /// What it waits for, and how many others wait too: "needs approval, 2 more waiting".
+    fn needs(&self) -> String {
+        let needs = match self.status {
             ThreadStatus::PendingApproval => "needs approval",
             _ => "needs input",
         };
-        let agent = self
-            .who_runs_in(machine, thread, cx)
-            .unwrap_or_else(|| "Agent".into());
-        let machine_label = machines.label(machine, cx);
-        let key = ThreadKey {
-            machine,
-            thread: thread.id,
-        };
-        let text = format!("{agent} on {machine_label} {verb}").into();
-        Some((key, status, text))
+        match self.others {
+            0 => needs.into(),
+            others => format!("{needs}, {others} more"),
+        }
     }
 }

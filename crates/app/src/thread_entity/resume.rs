@@ -92,6 +92,7 @@ impl AgentThread {
         }
         // Pages and bodies asked for while the connection was down failed with it.
         self.held.older_failed = false;
+        self.held.outline_asked_for = false;
         self.held.loading_bodies.clear();
         let queued = self.queued_updates.take().unwrap_or_default();
         for update in queued {

@@ -1,12 +1,13 @@
 //! Opening a shelf far down the list, and what a machine that's offline leaves of its rows.
 
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use gpui::{Modifiers, MouseButton, TestAppContext, VisualContext as _, px, size};
-use projects::{ProjectsSnapshot, ThreadId};
+use projects::{ProjectsSnapshot, Thread, ThreadId};
 
+use super::Sidebar;
 use super::view_tests::{
-    bounds, hover_on, new_sidebar, pinned, settle, show, show_snapshot, thread,
+    bounds, hover_on, new_sidebar, pinned, settle, show, show_snapshot, snoozed, thread,
 };
 use crate::machines::{MachineId, Machines};
 use crate::server_client::MachineStatus;
@@ -48,6 +49,40 @@ fn a_shelf_opened_at_the_end_of_the_list_shows_its_rows(cx: &mut TestAppContext)
         })
         .count();
     assert!(shown >= 3, "{shown} rows are in view");
+}
+
+/// The shelves stay at the bottom in the first frame after one opens: its new rows were taken
+/// for cards, too tall to fit, so all the shelves were drawn right under the cards once.
+#[gpui::test]
+fn a_shelf_opens_at_the_bottom_at_once(cx: &mut TestAppContext) {
+    let (sidebar, store, cx) = new_sidebar(cx);
+    let later = crate::clock::now() + Duration::from_secs(60 * 60);
+    let mut threads: Vec<Thread> = (1..=5)
+        .map(|id| snoozed(thread(id, false, None), later))
+        .collect();
+    threads.push(thread(6, false, None));
+    show(&store, threads, cx);
+    let row_tops = |sidebar: &Sidebar| {
+        (0..sidebar.thread_list.item_count())
+            .map(|row| {
+                let bounds = sidebar.thread_list.bounds_for_item(row);
+                bounds.map(|bounds| f32::from(bounds.top()).round())
+            })
+            .collect::<Vec<_>>()
+    };
+    for _ in 0..2 {
+        // Drawn once, before what that frame asks for can correct it.
+        let first = cx.update(|window, cx| {
+            sidebar.update(cx, |sidebar, cx| {
+                sidebar.snoozed_expanded = !sidebar.snoozed_expanded;
+                cx.notify();
+            });
+            window.draw(cx).clear(cx);
+            row_tops(sidebar.read(cx))
+        });
+        cx.run_until_parked();
+        assert_eq!(first, sidebar.read_with(cx, |sidebar, _| row_tops(sidebar)));
+    }
 }
 
 /// An offline machine's cards and rows have no buttons, their menu's changes are off, and on

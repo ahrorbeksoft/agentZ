@@ -45,7 +45,7 @@ pub(super) fn render_cli_rows(
         None if providers.is_empty() => "Looking for the CLIs installed…".into(),
         Some(info) if !info.installed => format!(
             "{} isn't installed on {missing}.",
-            settings.provider.program().unwrap_or("Its CLI"),
+            settings.provider.label(),
         )
         .into(),
         _ => descriptions[0].into(),

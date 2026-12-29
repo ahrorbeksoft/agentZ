@@ -522,7 +522,7 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
         tool(
             "agentz_mcp_server_save",
             Tier::Runs,
-            "Add or change an MCP server: a local one runs a command, a remote one a URL (no credentials in it). A secret in env or headers is asked for with {\"ask\": true} as its value; the server is saved once the user has typed it. An edit keeps the args, env and headers it doesn't give; one it gives replaces what was there, secrets included.",
+            "Add or change an MCP server: a local one runs a command, a remote one a URL (no credentials in it). A secret in env or headers is asked for with {\"ask\": true} as its value; the server is saved once the user has typed it. An edit changes only the env and header entries it names and keeps the rest; remove takes entries out by name. With another command or url, say what becomes of every entry it had.",
             json!({
                 "name": text(),
                 "replacing": text(),
@@ -532,6 +532,7 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
                 "env": string_map(),
                 "url": text(),
                 "headers": string_map(),
+                "remove": string_array(),
                 "scope": scope(),
             }),
             &["name"],
@@ -1125,7 +1126,7 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             "Set how thread titles are made: which provider and model, or off.",
             json!({
                 "enabled": boolean(),
-                "provider": text(),
+                "provider": str_enum(&["codex", "claude"]),
                 "model": text(),
                 "effort": text(),
                 "scope": scope(),
@@ -1164,52 +1165,4 @@ impl Tool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The app lists the tools that ask, for Settings › Activity's Always Allow, from
-    /// `ASKING_TOOLS`, which must be exactly the catalog's `Asks` tier.
-    #[test]
-    fn the_asking_tools_are_the_catalogs() {
-        let asking: Vec<&str> = TOOLS
-            .iter()
-            .filter(|tool| tool.tier == Tier::Asks)
-            .map(|tool| tool.name)
-            .collect();
-        assert_eq!(asking, agentz_protocol::setup::ASKING_TOOLS.to_vec());
-    }
-
-    /// The machine a call may name: another to change on every tool a server runs, the one a
-    /// target tool acts on, and none where only the app or a card does it.
-    #[test]
-    fn tools_take_a_machine_only_where_it_is_used() {
-        for tool in TOOLS.iter() {
-            let machine = &tool.schema["properties"]["machine"];
-            let is_targets = super::super::MACHINE_TARGET_TOOLS.contains(&tool.name);
-            let runs_here = super::super::APP_TOOLS.contains(&tool.name) || tool.tier == Tier::Card;
-            if runs_here && !is_targets {
-                assert!(machine.is_null(), "{}", tool.name);
-            } else {
-                assert_eq!(*machine != super::machine(), is_targets, "{}", tool.name);
-            }
-        }
-        for name in super::super::MACHINE_TARGET_TOOLS
-            .iter()
-            .chain(&super::super::APP_TOOLS)
-        {
-            assert!(tool_named(name).is_some(), "{name}");
-        }
-    }
-
-    /// The declared definitions together fit a `tools/list` bound the agents' own tools
-    /// already keep ([`crate::server::tools::catalog::DECLARED_LIMIT`]).
-    #[test]
-    fn the_declared_definitions_fit_the_budget() {
-        let definitions: Vec<Value> = TOOLS.iter().map(|tool| tool.definition()).collect();
-        let bytes = serde_json::to_string(&definitions).expect("JSON").len();
-        assert!(
-            bytes <= crate::server::tools::catalog::DECLARED_LIMIT,
-            "the catalog declares {bytes} bytes"
-        );
-    }
-}
+mod tests;

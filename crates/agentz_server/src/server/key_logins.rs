@@ -9,9 +9,11 @@ use agentz_protocol::accounts::AccountId;
 use agentz_protocol::agents::{AgentCommand, AgentId};
 use agentz_protocol::{ConnectionId, Response};
 use anyhow::{Context as _, Result, anyhow};
+use collections::HashMap;
+use projects::ThreadId;
 use util::ResultExt as _;
 
-use super::{ClientId, Server};
+use super::{ClientId, LoginSession, Server};
 use crate::accounts::{self, KeyLogin};
 
 impl Server {
@@ -60,7 +62,7 @@ impl Server {
             let reader = key_login.reader.clone()?;
             let (agent_id, account) = on_account.as_ref()?;
             let folder = accounts::reader_folder(&self.data_dir, agent_id);
-            let command = self.connection_thread(connection)?.command().cloned()?;
+            let command = self.connection_thread(connection)?.command()?.clone();
             let command = with_key(command, &key_login.variable, Some(key.clone()));
             let http = self.account_http_client(agent_id, *account);
             Some(async move { reader.read(command, http?, &folder?).await })
@@ -88,13 +90,13 @@ impl Server {
         key: Option<String>,
     ) -> Result<()> {
         self.update_thread(connection, |thread| {
-            let started_with = started_key(thread, key_login);
-            match thread.command().cloned() {
-                Some(command) if started_with != key => thread
-                    .restart_with(with_key(command, &key_login.variable, key), Some(method_id)),
+            if thread.command().is_some() && started_key(thread, key_login) != key {
+                let variable = &key_login.variable;
+                thread.restart_with(|command| with_key(command, variable, key), Some(method_id));
+            } else {
                 // The key reaches the agent through its environment, not `authenticate`.
-                _ if key.is_some() => thread.authenticate(method_id, None),
-                _ => thread.authenticate(method_id, meta),
+                let meta = if key.is_some() { None } else { meta };
+                thread.authenticate(method_id, meta);
             }
         })
     }
@@ -124,11 +126,13 @@ impl Server {
                 account.logs_in_with_key = false;
             }
         });
-        self.update_thread(connection, |thread| {
-            if let Some(command) = thread.command().cloned() {
-                thread.restart_with(with_key(command, &key_login.variable, None), None);
-            }
+        let restarted = self.update_thread(connection, |thread| {
+            thread.restart_with(|command| with_key(command, &key_login.variable, None), None)
         })?;
+        // One still starting would come up with the key: it starts again from the account.
+        if !restarted {
+            self.reload(connection)?;
+        }
         self.end_logged_out_threads(&agent_id, account, connection);
         Ok(())
     }
@@ -185,13 +189,34 @@ impl Server {
     }
 
     pub(super) fn connection_thread(&self, connection: ConnectionId) -> Option<&AgentThread> {
+        connection_thread(&self.threads, &self.login_sessions, connection)
+    }
+
+    pub(super) fn connection_thread_mut(
+        &mut self,
+        connection: ConnectionId,
+    ) -> Option<&mut AgentThread> {
         match connection {
-            ConnectionId::Thread(thread_id) => self.threads.get(&thread_id),
+            ConnectionId::Thread(thread_id) => self.threads.get_mut(&thread_id),
             ConnectionId::LoginSession(login_session_id) => self
                 .login_sessions
-                .get(&login_session_id)
-                .map(|login_session| &login_session.thread),
+                .get_mut(&login_session_id)
+                .map(|login_session| &mut login_session.thread),
         }
+    }
+}
+
+/// [`Server::connection_thread`], where the rest of the server is borrowed.
+pub(super) fn connection_thread<'a>(
+    threads: &'a HashMap<ThreadId, AgentThread>,
+    login_sessions: &'a HashMap<u64, LoginSession>,
+    connection: ConnectionId,
+) -> Option<&'a AgentThread> {
+    match connection {
+        ConnectionId::Thread(thread_id) => threads.get(&thread_id),
+        ConnectionId::LoginSession(login_session_id) => login_sessions
+            .get(&login_session_id)
+            .map(|login_session| &login_session.thread),
     }
 }
 

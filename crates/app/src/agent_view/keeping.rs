@@ -49,6 +49,21 @@ impl AgentView {
         self.composer.read(cx).text().to_string()
     }
 
+    #[cfg(test)]
+    pub(crate) fn thread_for_test(&self) -> gpui::Entity<crate::thread_entity::AgentThread> {
+        self.thread.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn composer_for_test(&self) -> gpui::Entity<text_input::TextInput> {
+        self.composer.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn parts_for_test(&self) -> [(&'static str, gpui::EntityId); 3] {
+        self.parts.ids_for_test()
+    }
+
     /// Gives the thread `count` messages, one under the other.
     #[cfg(test)]
     pub(crate) fn fill_for_test(&self, count: usize, cx: &mut Context<Self>) {
@@ -57,6 +72,29 @@ impl AgentView {
             .collect();
         self.thread
             .update(cx, |thread, cx| thread.set_entries_for_test(messages, cx));
+    }
+
+    /// Opens every folded turn and run, for tests of the rows folded in them.
+    #[cfg(test)]
+    pub(crate) fn open_work_for_test(&mut self, cx: &mut Context<Self>) {
+        use super::Row;
+        loop {
+            let mut has_closed = false;
+            for row in self.rows.clone() {
+                has_closed |= match row {
+                    Row::TurnHead(head) => !head.is_open && self.opened_turns.insert(head.start),
+                    Row::Group(group) => {
+                        !group.is_open && self.opened_groups.insert(group.entries.start)
+                    }
+                    _ => false,
+                };
+            }
+            if !has_closed {
+                break;
+            }
+            self.lay_out_rows(&[], cx);
+        }
+        cx.notify();
     }
 
     #[cfg(test)]

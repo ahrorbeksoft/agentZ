@@ -6,10 +6,10 @@ use std::collections::HashSet;
 use std::ops::Range;
 use std::time::SystemTime;
 
+use agentz_protocol::Request;
 use agentz_protocol::accounts::AccountId;
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::thread::{ConnectionStatus, Entry};
-use agentz_protocol::{CAPABILITY_THREAD_DIFF, Request};
 use gpui::{AnyElement, App, Context, Entity};
 use projects::ThreadId;
 use ui::prelude::*;
@@ -209,7 +209,7 @@ impl AgentView {
             // A task delegated to another machine changes files there.
             let (machine_client, working_thread) = self.working_thread(subthread, cx);
             let client = machine_client.read(cx);
-            if !client.has_capability(CAPABILITY_THREAD_DIFF) {
+            if !client.is_online() {
                 continue;
             }
             self.subthread_changes_asked_for
@@ -220,7 +220,7 @@ impl AgentView {
                 this.update(cx, |this, cx| {
                     let Some(changes) = changes else {
                         // Lost with the connection, they're asked for again once it's back.
-                        if machine_client.read(cx).connection().is_none() {
+                        if !machine_client.read(cx).is_online() {
                             this.subthread_changes_asked_for.remove(&thread_id);
                         }
                         return;

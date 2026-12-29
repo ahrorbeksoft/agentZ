@@ -160,6 +160,22 @@ async fn run(
     Ok(output.stdout)
 }
 
+/// [`run`] for a `command` that asks `spec`'s repository. Git's own words may name a login, and
+/// its exit code says nothing, so what failed is said in others.
+async fn ask_repository(command: &mut tokio::process::Command, spec: &RepoSpec) -> Result<Vec<u8>> {
+    let output = spawn_limited(command, MAX_REPLY, FETCH_TIMEOUT)
+        .await
+        .with_context(|| format!("Couldn't fetch {}", spec.name))?;
+    if !output.status.is_some_and(|status| status.success()) {
+        log::warn!("fetching {}: git ended with {:?}", spec.name, output.status);
+        bail!(
+            "Couldn't fetch {}. Check its name, and that this machine can read it.",
+            spec.name
+        );
+    }
+    Ok(output.stdout)
+}
+
 /// A commit's full hash, the only way one is named to the repository.
 fn is_hash(name: &str) -> bool {
     name.len() == 40 && name.bytes().all(|byte| byte.is_ascii_hexdigit())
@@ -181,9 +197,7 @@ pub(crate) async fn resolve(data_dir: &Path, spec: &RepoSpec) -> Result<(String,
             format!("refs/tags/{ref_name}^{{}}"),
         ]);
     }
-    let out = run(&mut command, MAX_REPLY, FETCH_TIMEOUT)
-        .await
-        .with_context(|| format!("Couldn't fetch {}", spec.name))?;
+    let out = ask_repository(&mut command, spec).await?;
     let out = String::from_utf8_lossy(&out);
     let mut default_branch = None;
     // By their whole names: git answers with every ref whose name ends in what was asked.
@@ -248,14 +262,12 @@ pub(crate) async fn fetch(data_dir: &Path, spec: &RepoSpec, commit: &str) -> Res
     fetch
         .run(&["remote", "add", REMOTE, &remote], MAX_REPLY)
         .await?;
-    fetch
-        .fetch_objects(
-            &[],
-            &["--depth=1", "--filter=blob:none"],
-            &BTreeSet::from([commit]),
-        )
-        .await
-        .with_context(|| format!("Couldn't fetch {}", spec.name))?;
+    let mut command = fetch.fetch_command(
+        &[],
+        &["--depth=1", "--filter=blob:none"],
+        &BTreeSet::from([commit]),
+    )?;
+    ask_repository(&mut command, spec).await?;
     let kind = fetch.run(&["cat-file", "-t", commit], MAX_REPLY).await?;
     anyhow::ensure!(
         String::from_utf8_lossy(&kind).trim() == "commit",
@@ -270,12 +282,12 @@ impl Fetch {
     }
 
     /// `git fetch` of the objects `wanted` names, by their full hashes only.
-    async fn fetch_objects(
+    fn fetch_command(
         &self,
         config: &[&str],
         options: &[&str],
         wanted: &BTreeSet<&str>,
-    ) -> Result<()> {
+    ) -> Result<tokio::process::Command> {
         anyhow::ensure!(
             wanted.iter().all(|sha| is_hash(sha)),
             "That isn't a commit the repository offered."
@@ -287,6 +299,17 @@ impl Fetch {
             .args(options)
             .arg(REMOTE)
             .args(wanted);
+        Ok(command)
+    }
+
+    /// Runs [`Self::fetch_command`].
+    async fn fetch_objects(
+        &self,
+        config: &[&str],
+        options: &[&str],
+        wanted: &BTreeSet<&str>,
+    ) -> Result<()> {
+        let mut command = self.fetch_command(config, options, wanted)?;
         run(&mut command, MAX_REPLY, FETCH_TIMEOUT).await?;
         Ok(())
     }

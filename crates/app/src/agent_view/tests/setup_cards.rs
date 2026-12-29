@@ -3,7 +3,6 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::SystemTime;
 
 use agentz_protocol::network::{NetworkResponse, PairingOffer};
 use agentz_protocol::thread::{SetupAnswer, SetupCard, SetupKind};
@@ -16,7 +15,6 @@ fn card(id: u64, machine: &str, kind: SetupKind) -> SetupCard {
         after_entry: 1,
         machine: machine.into(),
         because: "Install Codex".into(),
-        raised_at: SystemTime::UNIX_EPOCH,
         kind,
         outcome: None,
     }
@@ -166,6 +164,29 @@ fn a_change_can_be_always_allowed(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(answers.borrow().len(), 2);
     assert_eq!(answers.borrow()[1].1, SetupAnswer::AlwaysAllow);
+}
+
+/// The server names an account by its email: a card, which stays until it's answered, blurs it
+/// in privacy mode as the rest of the app does.
+#[gpui::test]
+fn privacy_mode_blurs_a_cards_emails(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    cx.update(|_, cx| {
+        crate::app_settings::AppSettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(|settings| settings.privacy_mode = true, cx)
+        })
+    });
+    let kind = SetupKind::Confirm {
+        title: "Log Codex's account sam@example.com out".into(),
+        lines: Vec::new(),
+        can_always_allow: true,
+    };
+    raise(&view, vec![card(4, "", kind)], cx);
+    let email = cx
+        .debug_bounds("privacy-email-setup-card-title-4-0")
+        .expect("the email, blurred");
+    let card = cx.debug_bounds("setup-card-4").expect("the card");
+    assert!(email.left() > card.left() && email.right() < card.right());
 }
 
 /// The yes is the last answer, with the no at its left and Always Allow between them, each

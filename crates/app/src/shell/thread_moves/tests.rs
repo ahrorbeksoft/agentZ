@@ -576,6 +576,17 @@ fn it_fits_a_phone(cx: &mut TestAppContext) {
         .expect("a row");
     assert!(row.size.height >= px(44.));
     window.click("move-machine-vps");
+    // The sheet rises into place, by the wall clock.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let sheet_bottom = |window: &mut OpenShell| {
+        window.cx.update(|window, _| window.refresh());
+        window.cx.run_until_parked();
+        let sheet = window.cx.debug_bounds("modal-sheet").expect("the sheet");
+        sheet.bottom()
+    };
+    while sheet_bottom(&mut window) > px(844.) && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
     for selector in [
         "move-machines",
         "move-clone-folder",

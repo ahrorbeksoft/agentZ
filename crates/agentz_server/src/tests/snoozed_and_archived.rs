@@ -30,7 +30,7 @@ async fn prompt(client: &mut TestClient, thread_id: ThreadId, text: &str) {
 
 /// The user's message to an archived thread brings it back and is answered. One sent while its
 /// agent still works brings it back too, and goes once that turn ends, after what was queued
-/// before it was archived.
+/// before it was archived, and so does Send Now on what's queued.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_message_brings_an_archived_thread_back() {
     let Some(server) = TestServer::start() else {
@@ -97,6 +97,28 @@ async fn a_message_brings_an_archived_thread_back() {
             client
                 .user_messages(thread_id)
                 .ends_with(&["first".to_string(), "second".to_string()])
+                && !client.thread(connection).is_working()
+        })
+        .await;
+
+    client.start_waiting_turn(thread_id).await;
+    client.queue(thread_id, "third").await;
+    client.ok(Request::ArchiveThread(thread_id)).await;
+    client
+        .wait_until(|client| {
+            is_archived(client, thread_id) && client.queued_texts(thread_id) == ["third"]
+        })
+        .await;
+    let id = client.thread(connection).state.queued_messages[0].id;
+    client
+        .ok(Request::SendQueuedMessageNow { connection, id })
+        .await;
+    client
+        .wait_until(|client| {
+            !is_archived(client, thread_id)
+                && client
+                    .user_messages(thread_id)
+                    .ends_with(&["third".to_string()])
         })
         .await;
 }

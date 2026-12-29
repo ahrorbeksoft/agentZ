@@ -18,7 +18,7 @@ pub(crate) struct FileText {
     lines: Arc<[Line]>,
 }
 
-/// Without its line break. Files are read up to 64 MB, so its place fits.
+/// Without its line break. Files are read up to 47 MB, so its place fits.
 #[derive(Clone, Copy, Debug)]
 struct Line {
     start: u32,

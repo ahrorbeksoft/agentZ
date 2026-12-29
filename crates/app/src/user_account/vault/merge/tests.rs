@@ -9,7 +9,9 @@ use crate::app_settings::{AppSettings, SavedRoute, ThemeMode};
 use crate::machines::{GroupKey, MachineId, ProjectGroupingMode};
 use crate::shared_settings::{SharedSection, SharedSkill};
 use agentz_client::routes::RouteKind;
+use agentz_protocol::agents::AgentId;
 use agentz_protocol::instructions::Instructions;
+use agentz_protocol::models::ModelPreferences;
 
 const THEIRS_AT: i64 = 200;
 
@@ -519,5 +521,81 @@ fn the_newest_token_for_a_machine_wins() {
     assert_eq!(
         newest(tokens("kept", 200), tokens("same-time", 200)),
         "kept"
+    );
+}
+
+fn models(agents: &[(&str, &str)]) -> SyncedAgentDefaults {
+    SyncedAgentDefaults {
+        updated_at: 0,
+        model_preferences: agents
+            .iter()
+            .map(|(agent, hidden)| {
+                let preferences = ModelPreferences {
+                    hidden: BTreeSet::from([hidden.to_string()]),
+                    ..Default::default()
+                };
+                (AgentId((*agent).into()), preferences)
+            })
+            .collect(),
+    }
+}
+
+fn merge_models(
+    base: Option<&SyncedAgentDefaults>,
+    local: &SyncedAgentDefaults,
+    remote: &SyncedAgentDefaults,
+) -> SyncedAgentDefaults {
+    let vault = |models: &SyncedAgentDefaults| VaultPayload {
+        agent_defaults: Some(models.clone()),
+        ..VaultPayload::default()
+    };
+    let base = VaultPayload {
+        agent_defaults: base.cloned(),
+        ..VaultPayload::default()
+    };
+    merge(Some(&base), &vault(local), Some(1), &vault(remote))
+        .agent_defaults
+        .expect("the models")
+        .stamped(0)
+}
+
+/// A computer that signs in with nothing hidden, or with its own for another agent, leaves
+/// what the account has; what changes on it after that goes up, an agent whose models are
+/// all shown again included.
+#[test]
+fn only_the_models_changed_here_change_the_accounts() {
+    let account = models(&[("claude", "haiku"), ("codex", "mini")]);
+    assert_eq!(merge_models(None, &models(&[]), &account), account);
+    assert_eq!(
+        merge_models(
+            None,
+            &models(&[("claude", "opus"), ("devin", "swe")]),
+            &account
+        ),
+        models(&[("claude", "haiku"), ("codex", "mini"), ("devin", "swe")])
+    );
+
+    let had = models(&[("claude", "opus"), ("devin", "swe")]);
+    assert_eq!(merge_models(Some(&had), &had, &account), account);
+    assert_eq!(
+        merge_models(
+            Some(&had),
+            &models(&[("claude", "sonnet")]),
+            &models(&[("claude", "opus"), ("devin", "swe")])
+        ),
+        models(&[("claude", "sonnet")])
+    );
+}
+
+/// Another device's change to one agent's models and this one's to another's both stay.
+#[test]
+fn two_devices_changes_to_two_agents_models_both_stay() {
+    assert_eq!(
+        merge_models(
+            Some(&models(&[("claude", "haiku"), ("codex", "mini")])),
+            &models(&[("claude", "opus"), ("codex", "mini")]),
+            &models(&[("claude", "haiku"), ("codex", "nano")]),
+        ),
+        models(&[("claude", "opus"), ("codex", "nano")])
     );
 }

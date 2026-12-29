@@ -7,6 +7,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 
 use agent_client_protocol::v1::schema as acp;
+use agentz_protocol::agents::AgentId;
 use agentz_protocol::thread::{ToolAnswer, ToolCall};
 use gpui::{AnyElement, App, canvas};
 use projects::ThreadId;
@@ -42,11 +43,18 @@ impl AgentView {
                 let title_of = |thread_id: ThreadId| {
                     store.thread(thread_id).map(|thread| thread.title.clone())
                 };
+                let registry = self.registry.read(cx);
+                let agent_name = |agent_id: &AgentId| {
+                    registry
+                        .agent(agent_id)
+                        .map(|agent| agent.name().to_string())
+                };
                 Some(tool.sentence(
                     arguments,
                     output.as_ref(),
-                    CallState::of(&tool_call.status),
+                    CallState::of_call(tool_call),
                     &title_of,
+                    &agent_name,
                 ))
             }
             _ => None,
@@ -298,11 +306,12 @@ impl AgentView {
                 }
             }
         };
-        // A search whose results the agent didn't send says so (design/tool-calls-4, topic 7).
+        // A search whose results the agent didn't send says so (design/tool-calls-4, topic 7),
+        // not one that was denied, failed or cut off.
         let mut line = line;
         if matches!(tool_call.kind, acp::ToolKind::Search)
-            && !tool_call.is_running()
-            && tool_call.text.is_empty()
+            && CallState::of_call(tool_call) == CallState::Done
+            && tool_call.text.iter().all(|text| text.trim().is_empty())
             && tool_call.locations.len() <= 1
         {
             line.outcome = Some("results not sent".to_string());

@@ -57,6 +57,12 @@ pub(crate) fn dialog_width(preferred: impl Into<AbsoluteLength>, window: &Window
     )
 }
 
+/// The tallest a dialog is, in the middle of the window: past it, its body scrolls over its
+/// foot.
+pub(crate) fn dialog_max_height(window: &Window) -> Pixels {
+    (window.viewport_size().height - DIALOG_MARGIN * 2.).max(px(0.))
+}
+
 /// How far below the window's top the shell shows a picker, near it as Zed's.
 pub(crate) const PICKER_TOP: Pixels = px(96.);
 
@@ -116,7 +122,7 @@ pub(crate) fn dialog_surface(
             DialogFrame::Picker => surface
                 .max_h(picker_max_height(PICKER_HEIGHT, window))
                 .elevation_3(cx),
-            DialogFrame::Card => card_frame_style(surface, cx),
+            DialogFrame::Card => card_frame_style(surface, cx).max_h(dialog_max_height(window)),
         }
     }
 }
@@ -146,7 +152,7 @@ pub(crate) fn sheet_frame(full_height: bool, cx: &App) -> gpui::Div {
         .pb(SafeAreaInsets::current().bottom)
 }
 
-/// The grabber a sheet shows at its top (decorative; sheets don't drag).
+/// The grabber at a sheet's top, by which it's dragged down to close (`sheet_drag.rs`).
 pub(crate) fn sheet_grabber(cx: &App) -> gpui::Div {
     div()
         .debug_selector(|| "sheet-grabber".into())

@@ -32,7 +32,7 @@ use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use agentz_protocol::browser_files::{BrowserFilesRequest, BrowserFilesResponse};
+use agentz_protocol::browser_files::{BrowserFilesRequest, BrowserFilesResponse, content_hash};
 use agentz_protocol::diff::FileChanges;
 use agentz_protocol::{Request, Response};
 use anyhow::{Context as _, Result, anyhow};
@@ -128,6 +128,8 @@ enum Content {
 /// What a read of the file gave, and what goes with it.
 struct Loaded {
     content: Content,
+    /// The content's [`content_hash`], for text.
+    hash: Option<String>,
     /// The text is as it was, so its rows and colors stay.
     is_unchanged: bool,
 }
@@ -152,6 +154,9 @@ pub struct FileViewer {
     path: PathBuf,
     focus_handle: FocusHandle,
     content: Content,
+    /// What `content` was read from, by its [`content_hash`]: the server sends the file again
+    /// only when it's another.
+    hash: Option<String>,
     colors: Option<Colors>,
     /// What the thread added and changed in it.
     changes: Option<FileChanges>,
@@ -250,6 +255,7 @@ impl FileViewer {
             path,
             focus_handle: cx.focus_handle(),
             content: Content::Loading,
+            hash: None,
             colors: None,
             changes: None,
             layout: None,
@@ -304,12 +310,13 @@ impl FileViewer {
             return;
         }
         self.is_loading = true;
-        let read = self.read_file(cx);
+        let known = self.hash.clone();
+        let read = self.read_file(known.clone(), cx);
         let mut changes = self.read_changes(cx);
         let path = self.path.clone();
-        let before = self.text().cloned();
+        let before = self.content.clone();
         let has_colors = self.colors.is_some();
-        let wait = if before.is_some() {
+        let wait = if matches!(before, Content::Text(_)) {
             COLORS_WAIT_AGAIN
         } else {
             COLORS_WAIT
@@ -317,25 +324,30 @@ impl FileViewer {
         self._load = cx.spawn(async move |this, cx| {
             let executor = cx.background_executor().clone();
             let decoded = match read.await {
-                Ok(data) => {
+                Ok(Some(data)) => {
                     executor
                         .spawn(async move {
-                            let content = decode(&data)?;
-                            let is_unchanged = matches!(&content, Content::Text(text)
-                                if before.as_ref() == Some(text));
+                            let (content, hash) = decode(&data)?;
                             Ok(Loaded {
                                 content,
-                                is_unchanged,
+                                hash: Some(hash),
+                                is_unchanged: false,
                             })
                         })
                         .await
                 }
+                Ok(None) => Ok(Loaded {
+                    content: before,
+                    hash: known,
+                    is_unchanged: true,
+                }),
                 Err(error) => Err(error),
             };
             let loaded = decoded.unwrap_or_else(|error: anyhow::Error| {
                 log::error!("couldn't read {}: {error:#}", path.display());
                 Loaded {
                     content: Content::Error(format!("Couldn't read the file: {error:#}").into()),
+                    hash: None,
                     is_unchanged: false,
                 }
             });
@@ -385,17 +397,20 @@ impl FileViewer {
         });
     }
 
-    /// The file as its machine's server sends it.
-    fn read_file(&self, cx: &App) -> Task<Result<String>> {
+    /// The file as its machine's server sends it; `None` when it's still the one of the hash
+    /// `known`.
+    fn read_file(&self, known: Option<String>, cx: &App) -> Task<Result<Option<String>>> {
         let read =
             self.client
                 .read(cx)
-                .request(Request::BrowserFiles(BrowserFilesRequest::ReadFile(
-                    self.path.clone(),
-                )));
+                .request(Request::BrowserFiles(BrowserFilesRequest::ReadFile {
+                    path: self.path.clone(),
+                    known,
+                }));
         cx.background_spawn(async move {
             match read.await? {
-                Response::BrowserFiles(BrowserFilesResponse::File { data, .. }) => Ok(data),
+                Response::BrowserFiles(BrowserFilesResponse::File { data, .. }) => Ok(Some(data)),
+                Response::BrowserFiles(BrowserFilesResponse::Unchanged) => Ok(None),
                 response => Err(anyhow!("unexpected answer to reading a file: {response:?}")),
             }
         })
@@ -431,6 +446,7 @@ impl FileViewer {
         self.set_loaded(
             Loaded {
                 content,
+                hash: None,
                 is_unchanged: false,
             },
             cx,
@@ -439,6 +455,7 @@ impl FileViewer {
 
     fn set_loaded(&mut self, loaded: Loaded, cx: &mut Context<Self>) {
         self.is_loading = false;
+        self.hash = loaded.hash;
         if !loaded.is_unchanged {
             if let Content::Text(text) = &loaded.content {
                 if is_markdown(&self.path) {
@@ -632,21 +649,32 @@ async fn within<T: Unpin + 'static>(
     }
 }
 
-/// The file's text, or that it isn't text: a NUL early on, or bytes that aren't UTF-8.
-fn decode(data: &str) -> Result<Content> {
-    Ok(match file_text(data)? {
+/// The file's text, or that it isn't text, with its [`content_hash`].
+fn decode(data: &str) -> Result<(Content, String)> {
+    let bytes = file_bytes(data)?;
+    let hash = content_hash(&bytes);
+    let content = match text_of(bytes) {
         Some(text) => Content::Text(FileText::new(text)),
         None => Content::Binary,
-    })
+    };
+    Ok((content, hash))
 }
 
 /// A file's text as the server sent it, or `None` when it isn't text.
 pub(crate) fn file_text(data: &str) -> Result<Option<String>> {
-    let bytes = base64::engine::general_purpose::STANDARD
+    Ok(text_of(file_bytes(data)?))
+}
+
+fn file_bytes(data: &str) -> Result<Vec<u8>> {
+    base64::engine::general_purpose::STANDARD
         .decode(data)
-        .context("decoding the file")?;
+        .context("decoding the file")
+}
+
+/// `None` for what isn't text: a NUL early on, or bytes that aren't UTF-8.
+fn text_of(bytes: Vec<u8>) -> Option<String> {
     if bytes[..bytes.len().min(8000)].contains(&0) {
-        return Ok(None);
+        return None;
     }
-    Ok(String::from_utf8(bytes).ok())
+    String::from_utf8(bytes).ok()
 }

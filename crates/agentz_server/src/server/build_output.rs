@@ -1,6 +1,7 @@
 //! Deleting pastures' build output and keeping the pastures, as cow's `clean` does: Settings ›
 //! Storage's Clean build output for every pasture or for one, and the cleanup rule that cleans
-//! pastures whose threads have been idle a while. A pasture whose thread is working is skipped.
+//! pastures whose threads have been idle a while. A pasture whose thread is working is skipped,
+//! as is one where a command runs in a terminal: a build or a dev server uses the output.
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -25,6 +26,8 @@ impl Server {
                     Some("it's not a pasture agentZ keeps")
                 } else if self.thread_works_in(path) {
                     Some("its thread is working")
+                } else if self.has_command_in(path) {
+                    Some("a command runs in a terminal there")
                 } else if self.cleanups.removing.contains(path) {
                     Some("it's being removed")
                 } else {
@@ -39,7 +42,9 @@ impl Server {
                 .pastures()
                 .into_iter()
                 .filter(|path| {
-                    !self.thread_works_in(path) && !self.cleanups.removing.contains(path)
+                    !self.thread_works_in(path)
+                        && !self.has_command_in(path)
+                        && !self.cleanups.removing.contains(path)
                 })
                 .collect(),
         };
@@ -76,6 +81,7 @@ impl Server {
                 path.exists()
                     && !self.cleanups.removing.contains(path)
                     && !self.thread_works_in(path)
+                    && !self.has_command_in(path)
                     && self
                         .last_activity_in(path)
                         .is_some_and(|at| now.duration_since(at).unwrap_or_default() >= after)

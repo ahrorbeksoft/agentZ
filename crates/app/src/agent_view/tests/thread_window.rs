@@ -104,6 +104,50 @@ fn scrolling_up_fetches_older_entries(cx: &mut TestAppContext) {
     });
 }
 
+/// A window says only where the turns above it are: what they say, for the rail's preview,
+/// is asked for once, as the rail is drawn.
+#[gpui::test]
+fn the_rail_asks_once_what_older_turns_say(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let (thread, client) = view.read_with(cx, |view, _| (view.thread.clone(), view.client.clone()));
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    client.update(cx, |client, _| {
+        let asked = asked.clone();
+        client.answer_for_test(move |request| match request {
+            Request::ThreadOutline { before, .. } => {
+                asked.borrow_mut().push(*before);
+                Some(Response::ThreadOutline(vec![TurnOutline {
+                    entry: 2,
+                    message: "Message 1".into(),
+                    reply: Some("Reply 1".into()),
+                }]))
+            }
+            _ => None,
+        })
+    });
+    let without_texts = |entry: usize| TurnOutline {
+        entry,
+        message: String::new(),
+        reply: None,
+    };
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(conversation(20), cx);
+        thread.hold_from_for_test(4, vec![without_texts(0), without_texts(2)], Vec::new());
+        cx.notify();
+    });
+    cx.run_until_parked();
+    view.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert_eq!(*asked.borrow(), [4]);
+    view.read_with(cx, |view, cx| {
+        let thread = view.thread.read(cx);
+        let turns = view.user_turns(cx);
+        let preview = |turn| turn_preview(thread.entries(), thread.outline(), &turns, turn);
+        assert_eq!(preview(1), ("Message 1".into(), Some("Reply 1".into())));
+        assert_eq!(preview(0), ("User message".into(), None));
+    });
+}
+
 /// Going to a turn above what's held fetches back to it, then shows it.
 #[gpui::test]
 fn going_to_an_older_turn_fetches_it(cx: &mut TestAppContext) {

@@ -13,6 +13,7 @@ use super::search::{is_kept, searchable, searched_section, section_rows, wrap_se
 use super::{CONTENT_WIDTH, SECTION_SPACING, SettingsPage};
 use crate::controls::{ActionButton, FIELD_HEIGHT};
 use crate::quick_loading::loading_line;
+use crate::server_client::{MachineStatus, ServerClient};
 
 /// The narrowest a row's words get beside its control.
 const TEXT_MIN_WIDTH: Rems = rems(11.);
@@ -48,6 +49,18 @@ pub(super) fn render_empty_row(words: impl Into<SharedString>) -> AnyElement {
         .py_3()
         .child(Label::new(words).size(LabelSize::Small).color(Color::Muted))
         .into_any_element()
+}
+
+/// In place of what a machine would tell, while it can't be asked.
+pub(super) fn not_connected_line(client: &ServerClient, label: &str) -> AnyElement {
+    match client.status() {
+        MachineStatus::Connecting => loading_line(format!("Connecting to {label}…"))
+            .label_size(LabelSize::Default)
+            .into_any_element(),
+        _ => Label::new(format!("{label} isn't connected."))
+            .color(Color::Muted)
+            .into_any_element(),
+    }
 }
 
 /// The account card's first row: a status dot or what failed's icon, what it means and why, and
@@ -438,6 +451,11 @@ fn render_row_layout(
                 let id = id.clone();
                 move || id.to_string()
             })
+            // No taller than the title, so the row's control stays under the finger that
+            // changed it.
+            .h_5()
+            .flex()
+            .items_center()
             .child(
                 IconButton::new(id, IconName::Undo)
                     .icon_size(IconSize::Small)
@@ -487,6 +505,16 @@ pub(super) struct ContentRow {
     element: AnyElement,
     /// The space between it and the row above it.
     space_above: Rems,
+    height: Option<RowHeight>,
+}
+
+/// What a row's height comes from, for one whose content can't change it: rows of the same are
+/// as tall as each other, so one stays as measured while it's out of view.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct RowHeight {
+    kind: &'static str,
+    is_first: bool,
+    is_last: bool,
 }
 
 impl ContentRow {
@@ -494,6 +522,7 @@ impl ContentRow {
         Self {
             element,
             space_above,
+            height: None,
         }
     }
 
@@ -506,12 +535,147 @@ impl ContentRow {
     pub(super) fn is_kept(&mut self, cx: &App) -> bool {
         is_kept(&mut self.element, cx)
     }
+
+    /// One of a section the search went through itself.
+    pub(super) fn searched(self, cx: &App) -> Self {
+        Self {
+            element: searched_section(Some(self.element), cx),
+            ..self
+        }
+    }
+
+    pub(super) fn height(&self) -> Option<RowHeight> {
+        self.height
+    }
+}
+
+/// A row of a card whose rows are each one of the page's list.
+pub(super) struct CardRow {
+    element: AnyElement,
+    /// Rows of one kind are all as tall.
+    kind: Option<&'static str>,
+}
+
+impl From<AnyElement> for CardRow {
+    fn from(element: AnyElement) -> Self {
+        Self {
+            element,
+            kind: None,
+        }
+    }
+}
+
+impl CardRow {
+    /// A row made only as the page's list lays it out, for a card that can have hundreds, all
+    /// those of its `kind` as tall as each other; one of no kind has a height of its own.
+    pub(super) fn lazy(
+        kind: Option<&'static str>,
+        cx: &Context<SettingsPage>,
+        render: impl FnOnce(&SettingsPage, &mut Context<SettingsPage>) -> AnyElement + 'static,
+    ) -> Self {
+        let page = cx.weak_entity();
+        let element = LazyElement {
+            render: Box::new(move |cx| {
+                page.update(cx, |page, cx| render(page, cx))
+                    .unwrap_or_else(|_| gpui::Empty.into_any_element())
+            }),
+        };
+        Self {
+            element: element.into_any_element(),
+            kind,
+        }
+    }
+
+    /// With a line under it.
+    fn divided(self, line: gpui::Hsla) -> Self {
+        Self {
+            element: div()
+                .border_b_1()
+                .border_color(line)
+                .child(self.element)
+                .into_any_element(),
+            ..self
+        }
+    }
+}
+
+#[derive(IntoElement)]
+struct LazyElement {
+    render: Box<dyn FnOnce(&mut App) -> AnyElement>,
+}
+
+impl RenderOnce for LazyElement {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        #[cfg(test)]
+        LAZY_ROWS_MADE.set(LAZY_ROWS_MADE.get() + 1);
+        (self.render)(cx)
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static LAZY_ROWS_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// A card's rows, each a row of the page's list, so a long card lays out only those in view:
+/// its border and corners are drawn around them all.
+pub(super) fn framed_rows<Row: Into<CardRow>>(
+    rows: Vec<Row>,
+    space_above: Rems,
+    cx: &App,
+) -> impl Iterator<Item = ContentRow> + use<Row> {
+    let colors = cx.theme().colors().clone();
+    let count = rows.len();
+    rows.into_iter().enumerate().map(move |(index, row)| {
+        let row: CardRow = row.into();
+        let (is_first, is_last) = (index == 0, index + 1 == count);
+        let element = div()
+            .border_x_1()
+            .border_color(colors.border)
+            .bg(colors.panel_background)
+            .when(is_first, |card| card.border_t_1().rounded_t_lg())
+            .when(is_last, |card| card.border_b_1().rounded_b_lg())
+            .child(row.element)
+            .into_any_element();
+        ContentRow {
+            element,
+            space_above: if is_first { space_above } else { rems(0.) },
+            height: row.kind.map(|kind| RowHeight {
+                kind,
+                is_first,
+                is_last,
+            }),
+        }
+    })
+}
+
+/// [`framed_rows`] with a line between each two.
+pub(super) fn divided_rows(
+    rows: Vec<CardRow>,
+    space_above: Rems,
+    cx: &App,
+) -> impl Iterator<Item = ContentRow> + use<> {
+    let line = cx.theme().colors().border;
+    let last = rows.len().saturating_sub(1);
+    let rows: Vec<CardRow> = rows
+        .into_iter()
+        .enumerate()
+        .map(
+            |(index, row)| {
+                if index < last { row.divided(line) } else { row }
+            },
+        )
+        .collect();
+    framed_rows(rows, space_above, cx)
 }
 
 /// The page's rows as its list draws them: each in the page's centered column, with the page's
 /// margin under the last one.
-pub(super) fn content_list_items(rows: Vec<ContentRow>) -> Vec<Option<AnyElement>> {
+pub(super) fn content_list_items(rows: Vec<ContentRow>, cx: &App) -> Vec<Option<AnyElement>> {
     let count = rows.len();
+    let is_touch = ui::utils::has_touch_sizes(cx);
+    // The page runs under a phone's home bar, its last row over it.
+    let bottom = crate::responsive::SafeAreaInsets::current().bottom;
     rows.into_iter()
         .enumerate()
         .map(|(index, row)| {
@@ -523,9 +687,16 @@ pub(super) fn content_list_items(rows: Vec<ContentRow>) -> Vec<Option<AnyElement
                     div()
                         .max_w(CONTENT_WIDTH)
                         .mx_auto()
-                        .px_8()
+                        // A phone's rows need the width more than the page needs margins.
+                        .map(|column| {
+                            if is_touch {
+                                column.px_4()
+                            } else {
+                                column.px_8()
+                            }
+                        })
                         .pt(row.space_above)
-                        .when(index + 1 == count, |column| column.pb_6())
+                        .when(index + 1 == count, |column| column.pb(px(24.) + bottom))
                         .child(row.element),
                 )
                 .into_any_element()

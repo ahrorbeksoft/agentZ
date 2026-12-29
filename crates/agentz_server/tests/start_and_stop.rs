@@ -10,6 +10,9 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+use agentz_protocol::bare::{
+    BareClientMessage, BareResponse, BareResult, BareServerMessage, UpdateFailure, UpdateStage,
+};
 use agentz_protocol::{
     ClientHello, ClientMessage, PROTOCOL_VERSION, Response, ServerMessage, ServerWelcome,
     read_message, write_message,
@@ -109,6 +112,22 @@ fn a_server_gives_up_on_one_that_never_gets_to_listen() {
     assert!(ended.is_some_and(|status| !status.success()), "{ended:?}");
 }
 
+/// The next client on `listener`, told that the server is the process `pid`.
+async fn welcome_client(listener: &tokio::net::UnixListener, pid: u32) -> tokio::net::UnixStream {
+    let (mut stream, _) = listener.accept().await.expect("a client");
+    let hello = read_message::<ClientHello>(&mut stream).await;
+    assert!(hello.expect("a hello").is_some());
+    let welcome: ServerWelcome = serde_json::from_value(serde_json::json!({
+        "protocol_version": PROTOCOL_VERSION,
+        "server_version": "0.0.0-test",
+        "machine": {"id": "m", "hostname": "h", "os": "linux", "arch": "x86_64"},
+        "pid": pid,
+    }))
+    .expect("a welcome");
+    write_message(&mut stream, &welcome).await.expect("written");
+    stream
+}
+
 /// Stands in for servers that follow each other on one socket, as after a handoff or a crash:
 /// each says it's its process, which ends once it's asked to stop, having answered or not.
 /// Returns how many were asked.
@@ -129,17 +148,7 @@ fn serve_stops(
         let listener = tokio::net::UnixListener::from_std(listener).expect("a listener");
         for (mut process, answers) in servers {
             loop {
-                let (mut stream, _) = listener.accept().await.expect("a client");
-                let hello = read_message::<ClientHello>(&mut stream).await;
-                assert!(hello.expect("a hello").is_some());
-                let welcome: ServerWelcome = serde_json::from_value(serde_json::json!({
-                    "protocol_version": PROTOCOL_VERSION,
-                    "server_version": "0.0.0-test",
-                    "machine": {"id": "m", "hostname": "h", "os": "linux", "arch": "x86_64"},
-                    "pid": process.id(),
-                }))
-                .expect("a welcome");
-                write_message(&mut stream, &welcome).await.expect("written");
+                let mut stream = welcome_client(&listener, process.id()).await;
                 // `stop` looks who's there first, and hangs up.
                 let Ok(Some(ClientMessage::Request { id, .. })) = read_message(&mut stream).await
                 else {
@@ -194,4 +203,70 @@ fn a_stop_goes_after_the_server_handed_to() {
     let (_runtime, asked) = serve_stops(data_dir.path(), servers);
     stops_in_time(data_dir.path());
     assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+
+/// What `update` says, asking servers that follow each other on one socket: each answers so,
+/// and ends.
+fn update_asks(servers: Vec<(Child, BareResult)>) -> std::process::Output {
+    let data_dir = tempfile::tempdir().expect("temp dir");
+    let socket = data_dir.path().join("server.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&socket).expect("binds");
+    listener.set_nonblocking(true).expect("nonblocking");
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    runtime.spawn(async move {
+        let listener = tokio::net::UnixListener::from_std(listener).expect("a listener");
+        for (mut process, result) in servers {
+            let mut stream = welcome_client(&listener, process.id()).await;
+            let asked = read_message::<BareClientMessage>(&mut stream).await;
+            let id = asked.expect("reads").expect("a request").id;
+            write_message(&mut stream, &BareServerMessage::Response { id, result })
+                .await
+                .expect("answered");
+            process.kill().expect("kills");
+            process.wait().expect("ends");
+        }
+    });
+    let update = server(data_dir.path(), "update")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("update");
+    update.wait_with_output().expect("update ends")
+}
+
+fn stopping() -> BareResult {
+    Err(UpdateFailure {
+        stage: UpdateStage::HandOff,
+        message: "the server is stopping".into(),
+        stopping: true,
+    })
+}
+
+/// `update` said that handing off failed and the server "keeps running", of one that was
+/// stopping.
+#[test]
+fn an_update_says_that_the_server_was_stopping() {
+    let process = a_process();
+    let pid = process.id();
+    let output = update_asks(vec![(process, stopping())]);
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{output:?}");
+    assert!(
+        text.contains(&format!("The server (pid {pid}) was stopping")) && text.contains("start"),
+        "{output:?}"
+    );
+}
+
+/// The one that followed it is updated, as the user asked.
+#[test]
+fn an_update_goes_after_the_next_server() {
+    let next = a_process();
+    let pid = next.id();
+    let answer = Ok(BareResponse::AlreadyCurrent("9.9.9".into()));
+    let output = update_asks(vec![(a_process(), stopping()), (next, answer)]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        format!("The server (pid {pid}) already runs agentZ 9.9.9.\n")
+    );
 }

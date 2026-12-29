@@ -386,7 +386,7 @@ impl SettingsPage {
                 is_selected
                     && self.nav_focus.is_focused(window)
                     && window.last_input_was_keyboard(),
-                |item| item.shadow(crate::theme_colors::focus_ring(cx)),
+                |item| item.shadow(ui::utils::focus_ring(cx)),
             )
             .children(icon.map(|icon| {
                 Icon::new(icon)

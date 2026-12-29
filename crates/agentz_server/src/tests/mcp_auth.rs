@@ -495,6 +495,31 @@ async fn an_authorization_header_skips_sign_ins() {
     assert!(error.message.contains("doesn't take a sign-in"));
 }
 
+/// A public server that answers without asking for a sign-in is said to need none, so its row
+/// doesn't offer one that can only fail.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_asks_for_no_sign_in_says_so() {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    let server = start_server();
+    let public = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .expect("listens");
+    let address = public.local_addr().expect("an address");
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = public.accept().await {
+            let mut request = [0; 4096];
+            stream.read(&mut request).await.expect("reads");
+            let answer = b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}";
+            stream.write_all(answer).await.expect("answers");
+        }
+    });
+    let mut client = connect(&server).await;
+    let public = remote("public", &format!("http://{address}/mcp"), None);
+    save(&mut client, None, public).await;
+    wait_for_sign_in(&mut client, "public", McpSignInState::NotAsked).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn log_out_revokes_and_forgets() {
     let server = start_server();

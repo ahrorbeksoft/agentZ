@@ -307,7 +307,7 @@ impl Server {
                         .thread_workspace(thread.id)
                         .filter(|_| !is_used)
                         .cloned(),
-                    queue: self.queues.state(thread.id).0,
+                    queue: self.queues.messages(thread.id),
                     thread: thread.clone(),
                 }
             })

@@ -179,7 +179,7 @@ impl Sides {
                 let local_is_newer = self.edited_at.unwrap_or_default() >= remote.updated_at();
                 S::merge(base, local, remote, local_is_newer)?
             }
-            None => S::merge(&local.unknown_base(), local, remote, !self.in_browser)?,
+            None => S::merge(&local.unknown_base(remote), local, remote, !self.in_browser)?,
         };
         let merged = merged.stamped(remote.updated_at());
         Ok(Some(if merged == *remote {
@@ -196,7 +196,7 @@ trait Section: Clone + Default + PartialEq {
     fn stamped(self, updated_at: i64) -> Self;
 
     /// What to merge against when what this device last had isn't known.
-    fn unknown_base(&self) -> Self {
+    fn unknown_base(&self, _remote: &Self) -> Self {
         Self::default()
     }
 
@@ -356,7 +356,7 @@ impl Section for SyncedSharedSetup {
 
     /// The first machine's own settings start Shared by themselves, so those at their
     /// defaults weren't set by anyone.
-    fn unknown_base(&self) -> Self {
+    fn unknown_base(&self, _remote: &Self) -> Self {
         fn unset<T: Clone + Default + PartialEq>(value: &Option<T>) -> Option<T> {
             value.clone().filter(|value| *value == T::default())
         }
@@ -474,13 +474,28 @@ impl Section for SyncedAgentDefaults {
         Self { updated_at, ..self }
     }
 
-    /// A machine's settings as it was first seen aren't a change to the account's defaults.
-    fn unknown_base(&self) -> Self {
-        self.clone()
+    /// A machine's own as it was first seen aren't a change to the account's: only the agents
+    /// that has nothing for are added.
+    fn unknown_base(&self, remote: &Self) -> Self {
+        let mut model_preferences = self.model_preferences.clone();
+        model_preferences.retain(|agent, _| remote.model_preferences.contains_key(agent));
+        Self {
+            model_preferences,
+            ..Self::default()
+        }
     }
 
+    /// An agent at a time: two devices that change two agents' models at once keep both.
     fn merge(base: &Self, local: &Self, remote: &Self, local_is_newer: bool) -> Result<Self> {
-        merge_fields(base, local, remote, local_is_newer)
+        Ok(Self {
+            updated_at: 0,
+            model_preferences: merge_map(
+                &base.model_preferences,
+                &local.model_preferences,
+                &remote.model_preferences,
+                local_is_newer,
+            ),
+        })
     }
 }
 

@@ -2,10 +2,12 @@
 //! load through `window.use_asset`, whose cache otherwise keeps every uncompressed image until
 //! the app quits.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
-use gpui::{App, Global, ImgResourceLoader, RenderImage, Resource};
+use gpui::{App, Global, ImageId, ImgResourceLoader, RenderImage, Resource};
 use lru::LruCache;
+use util::ResultExt as _;
 
 use crate::attachment_image::{AttachmentLoader, AttachmentRequest};
 use crate::project_info::{RemoteFavicon, RemoteFaviconLoader};
@@ -23,6 +25,7 @@ pub(crate) enum ImageAssetKey {
 }
 
 struct TrackedEntry {
+    image: ImageId,
     bytes: usize,
     last_used_generation: u64,
 }
@@ -64,6 +67,7 @@ impl TrackedImages {
         self.entries.put(
             key,
             TrackedEntry {
+                image: image.id,
                 bytes,
                 last_used_generation: self.generation,
             },
@@ -74,8 +78,9 @@ impl TrackedImages {
 
     /// Evicts the least recently used inactive entries above `capacity` and starts the next
     /// generation. Entries touched during `current` stay cached so a single frame whose visible
-    /// images exceed `capacity` never thrashes by evicting itself.
-    fn finish_frame(&mut self) -> Vec<ImageAssetKey> {
+    /// images exceed `capacity` never thrashes by evicting itself. So do those `shown` in a part
+    /// of the window that stays as it was drawn (`view_part.rs`), which doesn't use them again.
+    fn finish_frame(&mut self, shown: &HashSet<ImageId>) -> Vec<ImageAssetKey> {
         let current = self.generation;
         self.generation = self.generation.wrapping_add(1);
         self.prune_scheduled = false;
@@ -89,9 +94,14 @@ impl TrackedImages {
             if entry.last_used_generation == current {
                 break;
             }
-            let Some((evicted, entry)) = self.entries.pop_lru() else {
+            let Some((evicted, mut entry)) = self.entries.pop_lru() else {
                 break;
             };
+            if shown.contains(&entry.image) {
+                entry.last_used_generation = current;
+                self.entries.put(evicted, entry);
+                continue;
+            }
             self.bytes = self.bytes.saturating_sub(entry.bytes);
             evictions.push(evicted);
         }
@@ -122,7 +132,16 @@ pub(crate) fn prune_image_assets(cx: &mut App) {
 }
 
 fn finish_image_frame(cx: &mut App) {
-    let evictions = cx.default_global::<TrackedImages>().finish_frame();
+    let tracked = cx.default_global::<TrackedImages>();
+    let mut shown = HashSet::new();
+    if tracked.bytes > tracked.capacity {
+        for window in cx.windows() {
+            window
+                .update(cx, |_, window, _| shown.extend(window.painted_images()))
+                .log_err();
+        }
+    }
+    let evictions = cx.default_global::<TrackedImages>().finish_frame(&shown);
     for evicted in evictions {
         match evicted {
             ImageAssetKey::Attachment(request) => cx.remove_asset::<AttachmentLoader>(&request),
@@ -148,9 +167,13 @@ fn image_bytes(image: &RenderImage) -> usize {
 mod tests {
     use std::path::Path;
 
-    use gpui::{ImgResourceLoader, SharedUri, TestAppContext};
+    use gpui::{
+        AppContext as _, Context, Entity, ImgResourceLoader, IntoElement, ParentElement as _,
+        Render, SharedUri, Styled as _, TestAppContext, Window, div, img, px,
+    };
 
     use super::*;
+    use crate::view_part::still;
 
     fn key(index: usize) -> ImageAssetKey {
         ImageAssetKey::Web(Resource::Uri(SharedUri::from(format!(
@@ -172,21 +195,22 @@ mod tests {
             capacity: 8,
             ..Default::default()
         };
+        let none = HashSet::new();
         let tiny = image(1, 1);
         assert_eq!(image_bytes(&tiny), 4);
 
         assert!(images.record(key(0), &tiny));
-        assert!(images.finish_frame().is_empty());
+        assert!(images.finish_frame(&none).is_empty());
         assert!(images.record(key(1), &tiny));
-        assert!(images.finish_frame().is_empty());
+        assert!(images.finish_frame(&none).is_empty());
         assert!(images.record(key(2), &tiny));
-        assert_eq!(images.finish_frame(), [key(0)]);
+        assert_eq!(images.finish_frame(&none), [key(0)]);
         assert_eq!(images.bytes, 8);
 
         // Using key 1 again in this frame makes key 2 the inactive entry to go.
         assert!(!images.record(key(1), &tiny));
         assert!(images.record(key(0), &tiny));
-        assert_eq!(images.finish_frame(), [key(2)]);
+        assert_eq!(images.finish_frame(&none), [key(2)]);
 
         // Multiple images used in the same frame stay cached even when together they exceed
         // the cap, so a single frame never thrashes by evicting its own visible images.
@@ -194,13 +218,13 @@ mod tests {
         assert!(!images.record(key(1), &tiny));
         assert!(images.record(key(3), &tiny));
         assert!(images.record(key(4), &tiny));
-        assert!(images.finish_frame().is_empty());
+        assert!(images.finish_frame(&none).is_empty());
         assert_eq!(images.bytes, 16);
 
         // Once the older ones stop being drawn, the next frame evicts them down to the cap.
         assert!(!images.record(key(4), &tiny));
         assert!(images.record(key(5), &tiny));
-        assert_eq!(images.finish_frame(), [key(0), key(1), key(3)]);
+        assert_eq!(images.finish_frame(&none), [key(0), key(1), key(3)]);
         assert_eq!(images.bytes, 8);
 
         let mut one = TrackedImages {
@@ -208,10 +232,10 @@ mod tests {
             ..Default::default()
         };
         assert!(one.record(key(3), &tiny));
-        assert!(one.finish_frame().is_empty());
+        assert!(one.finish_frame(&none).is_empty());
         assert_eq!(one.bytes, 4);
         assert!(one.record(key(4), &tiny));
-        assert_eq!(one.finish_frame(), [key(3)]);
+        assert_eq!(one.finish_frame(&none), [key(3)]);
         assert_eq!(one.bytes, 4);
     }
 
@@ -276,5 +300,59 @@ mod tests {
         assert!(!cx.update(|cx| cx.has_asset::<ImgResourceLoader>(&resources[1])));
         assert!(cx.update(|cx| cx.has_asset::<ImgResourceLoader>(&resources[2])));
         assert!(cx.update(|cx| cx.has_asset::<ImgResourceLoader>(&resources[3])));
+    }
+
+    struct Picture(Arc<RenderImage>);
+
+    impl Render for Picture {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(img(self.0.clone()).size(px(10.)))
+        }
+    }
+
+    struct Beside(Entity<Picture>);
+
+    impl Render for Beside {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(still(&self.0))
+        }
+    }
+
+    /// A picture in a part that stays as it was drawn isn't used on each frame, but it shows:
+    /// dropped for the pictures opened beside it, it would be blank, and asked for again, as
+    /// its part is next drawn.
+    #[gpui::test]
+    fn a_picture_that_shows_is_not_evicted(cx: &mut TestAppContext) {
+        let temporary = tempfile::tempdir().expect("a temporary folder");
+        let resources: Vec<Resource> = (0..4)
+            .map(|index| png(&temporary.path().join(format!("{index}.png")), index as u8))
+            .collect();
+        cx.update(|cx| {
+            crate::init_for_test(cx);
+            set_image_asset_cap_for_test(8, cx);
+        });
+        let load = |index: usize, cx: &mut TestAppContext| {
+            let resource = resources[index].clone();
+            cx.update(|cx| cx.fetch_asset::<ImgResourceLoader>(&resource));
+            cx.run_until_parked();
+            let image = cx.update(|cx| cx.fetch_asset::<ImgResourceLoader>(&resource));
+            let Some(Ok(image)) = image else {
+                panic!("the test image loaded");
+            };
+            cx.update(|cx| note_image_asset(ImageAssetKey::Web(resource), &image, cx));
+            cx.run_until_parked();
+            image
+        };
+        let shown = load(0, cx);
+        let (_, cx) = cx.add_window_view(|_, cx| Beside(cx.new(|_| Picture(shown))));
+        for index in 1..4 {
+            load(index, cx);
+        }
+        let is_kept = |index: usize, cx: &mut gpui::VisualTestContext| {
+            cx.update(|_, cx| cx.has_asset::<ImgResourceLoader>(&resources[index]))
+        };
+        assert!(is_kept(0, cx), "it shows");
+        assert!(!is_kept(1, cx), "opened first, and gone since");
+        assert!(is_kept(3, cx));
     }
 }

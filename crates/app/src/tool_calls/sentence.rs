@@ -1,5 +1,6 @@
 //! What one of agentZ's tools did, as its row says it ([`OwnTool::sentence`]).
 
+use agentz_protocol::agents::AgentId;
 use agentz_protocol::setup::{catalog_wording, settings_place};
 use projects::ThreadId;
 use serde_json::Value;
@@ -16,6 +17,7 @@ impl OwnTool {
         output: Option<&Value>,
         state: CallState,
         title_of: &dyn Fn(ThreadId) -> Option<String>,
+        agent_name: &dyn Fn(&AgentId) -> Option<String>,
     ) -> Sentence {
         // Thread ids are per machine, so another machine's aren't looked up here. A task
         // delegated there has a thread here, whose id the call gives.
@@ -430,17 +432,18 @@ impl OwnTool {
                 None,
             ),
             Self::ArtifactList => (
-                verbs("List artifacts", "Listing artifacts…", "Listed artifacts"),
+                verbs("List artifacts", "Listing artifacts", "Listed artifacts"),
                 None,
                 None,
             ),
             Self::ArtifactRead => (
-                verbs(
-                    "Read an artifact",
-                    "Reading an artifact…",
-                    "Read an artifact",
+                verbs("Read", "Reading", "Read"),
+                Some(
+                    match output.and_then(|output| text_in(output.get("title"))) {
+                        Some(title) => Subject::title(title),
+                        None => Subject::plain("an artifact"),
+                    },
                 ),
-                None,
                 None,
             ),
             Self::Usage => (
@@ -471,17 +474,18 @@ impl OwnTool {
                         if let (Some(name), Value::Object(inner)) = (&name, &inner) {
                             setting = settings_place(name, inner);
                         }
-                        let subject = if wording.subject.is_empty() {
-                            None
-                        } else {
-                            Some(
-                                wording
-                                    .subject
-                                    .iter()
-                                    .find_map(|key| text_in(inner.get(*key)))
-                                    .map(Subject::title)
-                                    .unwrap_or_else(|| Subject::plain(wording.stand_in)),
-                            )
+                        let named = wording.subject.iter().find_map(|key| {
+                            let text = text_in(inner.get(*key))?;
+                            Some(match *key {
+                                "agentId" => {
+                                    agent_name(&AgentId::new(text.clone())).unwrap_or(text)
+                                }
+                                _ => text,
+                            })
+                        });
+                        let subject = match named {
+                            Some(named) => Some(Subject::title(named)),
+                            None => wording.stand_in.map(Subject::plain),
                         };
                         (
                             verbs(wording.base, wording.present, wording.past),
@@ -515,8 +519,12 @@ impl OwnTool {
             CallState::Failed => verbs.base,
         };
         if subject.is_none() {
-            if verb.ends_with(':') {
-                verb.pop();
+            // What led up to the subject goes with it ("Renamed the project to").
+            for joint in [":", " to", " of", " in"] {
+                if let Some(rest) = verb.strip_suffix(joint) {
+                    verb = rest.to_string();
+                    break;
+                }
             }
             if state == CallState::Running {
                 verb.push('…');

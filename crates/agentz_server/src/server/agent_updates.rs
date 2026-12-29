@@ -72,9 +72,6 @@ impl Server {
                 thread_id.0
             );
             self.stop_agent(thread_id);
-            self.tool_sessions
-                .retain(|_, session_thread| *session_thread != thread_id);
-            self.mcp_proxy.remove_thread(thread_id);
             self.update_thread(ConnectionId::Thread(thread_id), |thread| {
                 thread.mark_agent_updated(&agent_id.0, &name, &version)
             })

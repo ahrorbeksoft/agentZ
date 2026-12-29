@@ -7,7 +7,7 @@
 
 use serde_json::Value;
 
-use super::{ElidedBody, ceil_char_boundary, floor_char_boundary};
+use super::ElidedBody;
 use crate::thread::{Entry, FileDiff, ToolCall};
 
 /// A call whose output, diffs and input come to at most this many bytes is sent with them
@@ -193,6 +193,7 @@ fn header(tool_call: &ToolCall) -> ToolCall {
         tool_name,
         folder,
         exit_code,
+        task_id,
         links,
         sent: _,
     } = tool_call;
@@ -219,6 +220,7 @@ fn header(tool_call: &ToolCall) -> ToolCall {
         tool_name: tool_name.clone(),
         folder: folder.clone(),
         exit_code: *exit_code,
+        task_id: task_id.clone(),
         links: links.clone(),
         sent: Vec::new(),
     }
@@ -246,8 +248,8 @@ fn cut_output(text: &str) -> String {
     if let Some(json) = cut_json(text, false) {
         return json;
     }
-    let head = floor_char_boundary(text, TEXT_HEAD_BYTES);
-    let tail = ceil_char_boundary(text, text.len() - TEXT_TAIL_BYTES);
+    let head = text.floor_char_boundary(TEXT_HEAD_BYTES);
+    let tail = text.ceil_char_boundary(text.len() - TEXT_TAIL_BYTES);
     format!("{}\n…\n{}", &text[..head], &text[tail..])
 }
 
@@ -257,8 +259,7 @@ fn cut_input(text: &str) -> String {
     if text.len() <= TEXT_PART_BYTES {
         return text.to_string();
     }
-    cut_json(text, true)
-        .unwrap_or_else(|| text[..floor_char_boundary(text, TEXT_PART_BYTES)].into())
+    cut_json(text, true).unwrap_or_else(|| text[..text.floor_char_boundary(TEXT_PART_BYTES)].into())
 }
 
 /// JSON in `text`, fenced as code or not, with its long strings cut; `None` when it isn't
@@ -289,7 +290,7 @@ fn cut_json(text: &str, keep_lines: bool) -> Option<String> {
 fn cut_strings(value: &mut Value, keep_lines: bool, is_command: bool) {
     match value {
         Value::String(text) if text.len() > JSON_STRING_BYTES => {
-            let head = floor_char_boundary(text, JSON_STRING_BYTES);
+            let head = text.floor_char_boundary(JSON_STRING_BYTES);
             let mut cut = text[..head].to_string();
             cut.push('…');
             if keep_lines && is_command {

@@ -12,16 +12,16 @@ use crate::machines::MachineId;
 
 #[test]
 fn a_file_splits_into_its_lines_and_binary_isnt_text() {
-    let encode = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
+    let content = |bytes: &[u8]| {
+        let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+        decode(&encoded).ok().map(|(content, _)| content)
+    };
     assert_eq!(
-        decode(&encode(b"one\r\n\ttwo\n")).ok(),
+        content(b"one\r\n\ttwo\n"),
         Some(Content::Text(FileText::new("one\r\n\ttwo\n".into())))
     );
-    assert_eq!(decode(&encode(b"PNG\0\x01")).ok(), Some(Content::Binary));
-    assert_eq!(
-        decode(&encode(&[0xff, 0xfe, b'a'])).ok(),
-        Some(Content::Binary)
-    );
+    assert_eq!(content(b"PNG\0\x01"), Some(Content::Binary));
+    assert_eq!(content(&[0xff, 0xfe, b'a']), Some(Content::Binary));
 }
 
 #[test]
@@ -55,12 +55,19 @@ fn open_changing_viewer<'a>(
         client.update(cx, |client, cx| {
             client.set_online_for_test(cx);
             client.answer_for_test(move |request| match request {
-                Request::BrowserFiles(BrowserFilesRequest::ReadFile(path)) => {
-                    Some(Response::BrowserFiles(BrowserFilesResponse::File {
-                        name: path.display().to_string(),
-                        data: base64::engine::general_purpose::STANDARD
-                            .encode(text.borrow().as_bytes()),
-                    }))
+                Request::BrowserFiles(BrowserFilesRequest::ReadFile { path, known }) => {
+                    let text = text.borrow();
+                    Some(Response::BrowserFiles(
+                        if known.as_deref() == Some(&content_hash(text.as_bytes())) {
+                            BrowserFilesResponse::Unchanged
+                        } else {
+                            BrowserFilesResponse::File {
+                                name: path.display().to_string(),
+                                data: base64::engine::general_purpose::STANDARD
+                                    .encode(text.as_bytes()),
+                            }
+                        },
+                    ))
                 }
                 _ => None,
             })
@@ -326,6 +333,14 @@ fn find_stays_at_its_match_as_the_file_is_read_again(cx: &mut TestAppContext) {
     text.borrow_mut().push_str("more\n");
     viewer.update(cx, |viewer, cx| viewer.reload(cx));
     cx.run_until_parked();
+    assert_eq!(current(cx), Some(2));
+    // As it was, it isn't sent again, and stays.
+    viewer.update(cx, |viewer, cx| viewer.reload(cx));
+    cx.run_until_parked();
+    viewer.read_with(cx, |viewer, _| {
+        assert_eq!(viewer.text().map(FileText::line_count), Some(4));
+        assert!(viewer.colors.is_some() && !viewer.is_loading);
+    });
     assert_eq!(current(cx), Some(2));
 }
 

@@ -21,7 +21,6 @@ fn card(machine: Option<MovedMachine>, prompt: Option<&str>) -> SetupCard {
         after_entry: 3,
         machine: "mac.local".into(),
         because: "move this to my server".into(),
-        raised_at: std::time::SystemTime::UNIX_EPOCH,
         kind: SetupKind::Move {
             machine,
             prompt: prompt.map(str::to_string),

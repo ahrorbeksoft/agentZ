@@ -1,3 +1,4 @@
+use agentz_protocol::agents::AgentId;
 use serde_json::json;
 
 use super::*;
@@ -429,7 +430,7 @@ fn agentzs_tools_say_what_they_did() {
         _ => None,
     };
     let say = |tool: OwnTool, arguments: Value, output: Option<Value>, state| {
-        tool.sentence(&arguments, output.as_ref(), state, &titles)
+        tool.sentence(&arguments, output.as_ref(), state, &titles, &|_| None)
     };
     let started = say(
         OwnTool::DelegateTask,
@@ -805,6 +806,28 @@ fn agentzs_tools_say_what_came_of_them() {
 }
 
 #[test]
+fn a_running_tool_says_what_its_doing() {
+    let sentence = |tool: OwnTool, output: Option<&Value>, state| {
+        let sentence = tool.sentence(&json!({}), output, state, &|_| None, &|_| None);
+        let subject = sentence.subject.map(|subject| subject.text.to_string());
+        (sentence.verb, subject)
+    };
+    for tool in OwnTool::ALL {
+        let (verb, _) = sentence(tool, None, CallState::Running);
+        assert!(!verb.contains("……"), "{tool:?}: {verb}");
+    }
+    assert_eq!(
+        sentence(OwnTool::ArtifactRead, None, CallState::Running),
+        ("Reading".into(), Some("an artifact".into()))
+    );
+    let read = json!({"artifactId": "a1", "title": "Plan", "version": 3});
+    assert_eq!(
+        sentence(OwnTool::ArtifactRead, Some(&read), CallState::Done),
+        ("Read".into(), Some("Plan".into()))
+    );
+}
+
+#[test]
 fn a_finished_publish_names_its_artifact_and_version() {
     let published = tool_call(
         "mcp__agentz__agentz_design_publish",
@@ -991,16 +1014,7 @@ fn subagents_read_as_what_they_do() {
 }
 
 #[test]
-fn commands_say_how_they_ended() {
-    let mut claude = tool_call("npm test", None, Some("FAIL src/cart\nExit code 1"));
-    claude.kind = acp::ToolKind::Execute;
-    assert_eq!(exit_code(&claude), Some(1));
-    let mut agentz = tool_call("npm test", None, Some("ok\n[Process exited with code 0]"));
-    agentz.kind = acp::ToolKind::Execute;
-    assert_eq!(exit_code(&agentz), Some(0));
-    let mut devin = tool_call("Ran git", None, Some("Exited with code 1"));
-    devin.kind = acp::ToolKind::Execute;
-    assert_eq!(exit_code(&devin), Some(1));
+fn commands_say_where_they_ran() {
     let mut cwd = tool_call("ls", Some(json!({"command": "ls", "cwd": "/work"})), None);
     cwd.kind = acp::ToolKind::Execute;
     assert_eq!(command_folder(&cwd).as_deref(), Some("/work"));
@@ -1100,29 +1114,55 @@ fn generic_acp_tool_calls_enrich_labels_from_locations_and_input() {
 #[test]
 fn catalog_calls_say_what_they_changed() {
     let titles = |_: ThreadId| None;
+    let names = |agent_id: &AgentId| (&*agent_id.0 == "codex-acp").then(|| "Codex".to_string());
     let install = json!({"name": "agentz_agent_install", "arguments": {"agentId": "codex-acp"}});
-    let done = OwnTool::ToolCall.sentence(&install, None, CallState::Done, &titles);
-    assert_eq!(sentence_text(&done), "Installed codex-acp");
+    let done = OwnTool::ToolCall.sentence(&install, None, CallState::Done, &titles, &names);
+    assert_eq!(sentence_text(&done), "Installed Codex");
     assert_eq!(
         done.setting,
-        Some(agentz_protocol::setup::SettingsPlace::Agent(
-            agentz_protocol::agents::AgentId::new("codex-acp")
-        ))
+        Some(agentz_protocol::setup::SettingsPlace::Agent(AgentId::new(
+            "codex-acp"
+        )))
     );
-    let running = OwnTool::ToolCall.sentence(&install, None, CallState::Running, &titles);
-    assert_eq!(sentence_text(&running), "Installing codex-acp");
+    let running = OwnTool::ToolCall.sentence(&install, None, CallState::Running, &titles, &names);
+    assert_eq!(sentence_text(&running), "Installing Codex");
     assert_eq!(running.setting, None, "nothing changed yet");
 
     // A read changes nothing, so it links nowhere.
     let list = json!({"name": "agentz_agent_list", "arguments": {}});
-    let listed = OwnTool::ToolCall.sentence(&list, None, CallState::Done, &titles);
+    let listed = OwnTool::ToolCall.sentence(&list, None, CallState::Done, &titles, &names);
     assert_eq!(sentence_text(&listed), "Listed agents");
     assert_eq!(listed.setting, None);
+
+    // A call that names nothing leaves it to the verb, whose joint goes too.
+    let say = |name: &str, arguments: Value| {
+        let call = json!({"name": name, "arguments": arguments});
+        sentence_text(&OwnTool::ToolCall.sentence(&call, None, CallState::Done, &titles, &names))
+    };
+    assert_eq!(
+        say("agentz_artifact_delete", json!({"id": "a1"})),
+        "Deleted the artifact"
+    );
+    assert_eq!(
+        say("agentz_project_rename", json!({"name": null})),
+        "Renamed the project"
+    );
+    assert_eq!(
+        say("agentz_model_price", json!({"model": "gpt-5"})),
+        "Set the price of gpt-5"
+    );
+    assert_eq!(say("agentz_agent_install", json!({})), "Installed an agent");
 
     // A tool it doesn't know keeps the call's own words.
     let unknown = json!({"name": "agentz_nothing", "arguments": {}});
     assert_eq!(
-        sentence_text(&OwnTool::ToolCall.sentence(&unknown, None, CallState::Done, &titles)),
+        sentence_text(&OwnTool::ToolCall.sentence(
+            &unknown,
+            None,
+            CallState::Done,
+            &titles,
+            &names
+        )),
         "Called an agentZ tool: agentz_nothing"
     );
 }
@@ -1153,7 +1193,13 @@ fn catalog_tools_called_by_name_say_what_they_did() {
         assert_eq!(tool, OwnTool::ToolCall, "{title}");
         assert_eq!(arguments["name"], "agentz_workspace_remove");
         assert_eq!(arguments["arguments"]["path"], "/tmp/demo-agentz-1");
-        let done = tool.sentence(&arguments, output.as_ref(), CallState::Done, &titles);
+        let done = tool.sentence(
+            &arguments,
+            output.as_ref(),
+            CallState::Done,
+            &titles,
+            &|_| None,
+        );
         assert!(
             !sentence_text(&done).starts_with("Called an agentZ tool"),
             "{title}: {}",

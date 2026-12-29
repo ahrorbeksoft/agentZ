@@ -60,10 +60,14 @@ impl Server {
             self.queue_message(connection, thread_id, prompt, message_id)?;
             Response::Ok
         } else {
-            self.prompt(connection, prompt, None, message_id)?
+            self.send_message(thread_id, prompt, message_id, None)?
         };
         // Only once it's taken: a message refused leaves the thread archived.
         self.projects.unarchive_thread(thread_id);
+        // While what it mentions is still read too, the conversation showing nothing of it: a
+        // draft goes as the user leaves it, and this message with it.
+        self.projects.set_draft(thread_id, false);
+        self.draft_due.remove(&thread_id);
         if let Some(id) = message_id {
             self.message_ids.remember(thread_id, id);
         }
@@ -71,8 +75,7 @@ impl Server {
     }
 
     /// Whether a message sent to the thread now would wait: its agent works or others wait
-    /// before it. A new workspace being made holds its first message and refuses others, as
-    /// clients queue while it's made.
+    /// before it, one whose mentions are still read or whose workspace is made among them.
     fn message_waits(&self, thread_id: ThreadId) -> bool {
         // One in the moment between the turn's end and the move would start another turn.
         let is_accepted = self
@@ -81,6 +84,7 @@ impl Server {
             .is_some_and(|thread| thread.accepted_move().is_some());
         is_accepted
             || self.queues.has_messages(thread_id)
+            || self.has_waiting_prompt(thread_id)
             || self.threads.get(&thread_id).is_some_and(|thread| {
                 thread.is_working() || !thread.state.steering_messages.is_empty()
             })

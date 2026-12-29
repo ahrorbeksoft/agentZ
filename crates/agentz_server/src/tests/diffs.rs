@@ -135,13 +135,6 @@ async fn turns_are_checkpointed_for_diffs() {
     make_repository(repository, &[("README.md", "one\n")]).await;
 
     let mut client = server.connect().await;
-    assert!(
-        client
-            .welcome
-            .capabilities
-            .iter()
-            .any(|capability| capability == agentz_protocol::CAPABILITY_THREAD_DIFF)
-    );
     let Response::Session(session) = client.ok(Request::SubscribeSession).await else {
         panic!("expected a session snapshot");
     };

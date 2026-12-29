@@ -31,6 +31,7 @@ use serde::{Deserialize, Serialize};
 
 mod input;
 mod links;
+mod locale;
 #[cfg(unix)]
 mod pty;
 // A handed-off terminal's screen, drawn again by the server taking over.
@@ -185,6 +186,8 @@ pub(crate) struct Terminal {
     exit: Option<TerminalExit>,
     /// The client's theme colors, to answer programs that ask for a color.
     palette: Option<Vec<[u8; 3]>>,
+    /// How the process ended, while what it printed last is still read.
+    child_exit: Option<TerminalExit>,
     exit_waiters: Vec<oneshot::Sender<TerminalExit>>,
     /// The process the terminal started: the shell, or on macOS `login` running it.
     child_pid: Option<u32>,
@@ -226,10 +229,13 @@ impl Terminal {
         env.insert("TERM_PROGRAM".into(), "agentZ".into());
         // So the shell counts itself as the first level, as in a terminal app (Zed).
         env.insert("SHLVL".into(), "0".into());
-        // Started from a `.app`, there may be no locale.
-        if std::env::var("LANG").is_err() {
-            env.entry("LANG".into())
-                .or_insert_with(|| "en_US.UTF-8".into());
+        let is_set = |name: &str| {
+            let own = env.get(name).cloned();
+            own.or_else(|| std::env::var(name).ok())
+                .is_some_and(|value| !value.is_empty())
+        };
+        if let Some((variable, locale)) = locale::missing(is_set, |locale| locale.is_dir()) {
+            env.insert(variable.into(), locale.into());
         }
         let options = tty::Options {
             shell: spawn
@@ -366,6 +372,7 @@ impl Terminal {
             title,
             exit: None,
             palette,
+            child_exit: None,
             exit_waiters: Vec::new(),
             child_pid,
             #[cfg(windows)]
@@ -509,18 +516,23 @@ impl Terminal {
                 false
             }
             AlacEvent::ChildExit(status) => {
-                self.exited(exit_from_status(status));
-                true
+                // Sent before the loop reads what the process printed last: it's over once
+                // that's read, or an agent that waited for the end would miss it.
+                self.child_exit = Some(exit_from_status(status));
+                self.child_pid = None;
+                false
             }
             AlacEvent::Exit => {
                 // The loop has ended; its thread lets the PTY go as it finishes.
                 self.event_loop.take();
                 self.sender.take();
+                free_spare_rows(&self.term);
                 if self.exit.is_none() {
-                    self.exited(TerminalExit {
+                    let exit = self.child_exit.take().unwrap_or(TerminalExit {
                         code: None,
                         signal: None,
                     });
+                    self.exited(exit);
                 }
                 true
             }
@@ -532,6 +544,9 @@ impl Terminal {
             waiter.send(exit.clone()).ok();
         }
         self.exit = Some(exit);
+        // The system may give its id to another program from now on, and an ended terminal can
+        // stay for days: closed then, it would end that program and its whole session.
+        self.child_pid = None;
     }
 
     pub(crate) fn write(&self, bytes: impl Into<Cow<'static, [u8]>>) {
@@ -554,10 +569,11 @@ impl Terminal {
         self.end();
         if self.exit.is_none() {
             // The status is the PTY's to collect, and the PTY is gone.
-            self.exited(TerminalExit {
+            let exit = self.child_exit.take().unwrap_or(TerminalExit {
                 code: None,
                 signal: None,
             });
+            self.exited(exit);
         }
     }
 
@@ -576,6 +592,7 @@ impl Terminal {
         let event_loop = self.event_loop.take();
         let paused = self.paused.take();
         if event_loop.is_some() || paused.is_some() {
+            let term = self.term.clone();
             std::thread::Builder::new()
                 .name("terminal-end".into())
                 .spawn(move || {
@@ -584,6 +601,7 @@ impl Terminal {
                     {
                         log::error!("a terminal's event loop panicked");
                     }
+                    free_spare_rows(&term);
                     drop(paused);
                 })
                 .log_err();
@@ -632,24 +650,34 @@ impl Terminal {
         }
     }
 
+    /// The terminal's own process, its shell.
+    #[cfg(windows)]
+    pub(crate) fn child_pid(&self) -> Option<u32> {
+        self.child_pid
+    }
+
     /// The process group in front, which gets the keyboard. Asked of the terminal itself, as
     /// Zed does: on macOS the child is `login`, which runs as root, so its own process
     /// information can't be read.
+    #[cfg(unix)]
     pub(crate) fn foreground_process_group_id(&self) -> Option<u32> {
         // Its process's number may be another one's by now.
         if self.exit.is_some() {
             return None;
         }
-        #[cfg(unix)]
-        {
-            // SAFETY: the descriptor is the PTY's, open while the terminal runs.
-            let group = unsafe { libc::tcgetpgrp(self.pty_fd) };
-            if group > 0 {
-                return Some(group as u32);
-            }
+        // SAFETY: the descriptor is the PTY's, open while the terminal runs.
+        let group = unsafe { libc::tcgetpgrp(self.pty_fd) };
+        if group > 0 {
+            return Some(group as u32);
         }
         crate::detect::process::foreground_process_group_id(self.child_pid?)
     }
+}
+
+/// Frees the rows the screen keeps ready for more output, once there's no more to come: a
+/// thousand at a time, some 2 MB, for a terminal an agent's thread can keep for days.
+fn free_spare_rows<T>(term: &FairMutex<Term<T>>) {
+    term.lock().grid_mut().truncate();
 }
 
 /// The fallback when the shell couldn't join a job object. It runs on a terminal-shutdown
@@ -693,18 +721,14 @@ fn exit_from_status(status: std::process::ExitStatus) -> TerminalExit {
                 .map(|signal| signal.as_str().to_string())
                 .unwrap_or_else(|_| format!("Signal {signal}"));
             return TerminalExit {
-                code: Some(status.code().map(|code| code as u32).unwrap_or(1)),
+                // A signal leaves no code; `portable_pty` reports it as 1.
+                code: Some(1),
                 signal: Some(name),
             };
         }
     }
     TerminalExit {
-        code: Some(
-            status
-                .code()
-                .map(|code| code as u32)
-                .unwrap_or(if status.success() { 0 } else { 1 }),
-        ),
+        code: status.code().map(|code| code as u32),
         signal: None,
     }
 }

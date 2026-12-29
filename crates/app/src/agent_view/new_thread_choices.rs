@@ -8,8 +8,10 @@ use gpui::{App, Context};
 use projects::{PlannedWorkspace, ProjectId, TerminalCommand, Thread, WorkspaceKind};
 
 use crate::machines::{Machines, ProjectKey};
+use crate::project_store::workspace_choice;
 
 use super::AgentView;
+use super::drafts::ComposerDraft;
 use super::remaking::MadeAs;
 
 impl AgentView {
@@ -82,18 +84,32 @@ impl AgentView {
         self.draft_record = None;
     }
 
-    /// Whether the view has a draft's text its server doesn't, so it outlives the thread.
+    /// Whether the view has a draft's text its server doesn't, typed or sent, so it outlives the
+    /// thread.
     pub(crate) fn outlives_thread(&self, cx: &App) -> bool {
-        self.draft_record.is_some() && self.has_unkept_text(cx)
+        self.draft_record.is_some()
+            && (self.has_unkept_text(cx) || self.thread.read(cx).has_unsent())
     }
 
     /// The thread is gone from its server. A draft with text only this view has, as one typed in
     /// while the machine was away for longer than it keeps empty drafts, is made again there
-    /// with it. Whether the view stays, for that.
+    /// with it. A message a dropped connection took goes from there by itself, as it would have
+    /// from here, unless more was typed since. Whether the view stays, for that.
     pub(crate) fn rescue_draft(&mut self, cx: &mut Context<Self>) -> bool {
         // Offline, only the user can have deleted it.
         if !self.client.read(cx).is_online() || !self.outlives_thread(cx) {
             return false;
+        }
+        let (unsent, goes_again) = self
+            .thread
+            .update(cx, |thread, cx| thread.take_back_all_unsent(cx));
+        let sends = goes_again && !self.has_typed(cx);
+        for prompt in unsent.into_iter().rev() {
+            let message = ComposerDraft {
+                prompt,
+                ..ComposerDraft::default()
+            };
+            self.put_back_before(message, cx);
         }
         // Once: if it can't be made, the text stays here, with why.
         if self.replacing.is_none()
@@ -104,30 +120,17 @@ impl AgentView {
             let workspace = self.current_workspace_choice(cx);
             let account = self.current_account_choice(cx);
             self.replace_new_thread(project, agent_id, workspace, account, cx);
+            if sends && self.replacing.is_some() {
+                self.send_once_remade(cx);
+            }
         }
         true
     }
 
-    /// Where the thread works now, as a choice for a thread made in its place. A Workspaces
-    /// thread's checkout is the folder it was started in.
+    /// [`workspace_choice`], for a thread made in this one's place.
     pub(super) fn current_workspace_choice(&self, cx: &App) -> WorkspaceChoice {
-        let Some(thread) = self.thread_record(cx) else {
-            return WorkspaceChoice::Checkout;
-        };
-        if let Some(plan) = &thread.planned_workspace {
-            return WorkspaceChoice::New {
-                kind: plan.kind,
-                base: plan.base.clone(),
-                branch: plan.branch.clone(),
-            };
-        }
-        match &thread.workspace {
-            Some(_) if thread.in_workspaces() && thread.started_in.is_none() => {
-                WorkspaceChoice::Checkout
-            }
-            Some(path) => WorkspaceChoice::Existing(path.clone()),
-            None => WorkspaceChoice::Checkout,
-        }
+        self.thread_record(cx)
+            .map_or(WorkspaceChoice::Checkout, workspace_choice)
     }
 
     pub(super) fn in_workspaces(&self, cx: &App) -> bool {

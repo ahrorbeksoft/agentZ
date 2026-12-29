@@ -81,6 +81,13 @@ pub enum Request {
         before: usize,
         from: Option<usize>,
     },
+    /// What the user's messages before `before` say, and the replies to them, the start of
+    /// each: [`Response::ThreadOutline`]. For the turn rail, once it's drawn: a phone's
+    /// conversation has no room for one.
+    ThreadOutline {
+        connection: ConnectionId,
+        before: usize,
+    },
     /// The tool calls at these entries whole, whose bodies a window or a page left out
     /// ([`thread::ElidedBody`]): [`Response::ToolCallBodies`].
     ToolCallBodies {
@@ -296,13 +303,16 @@ pub enum Request {
         text: Option<String>,
         mentions: Vec<UnsentMention>,
     },
-    /// The thread's changes from its checkpoints: [`Response::ThreadDiff`].
+    /// The thread's changes from its checkpoints: [`Response::ThreadDiff`], or
+    /// [`Response::ThreadDiffUnchanged`] when they're still those of the version `known`
+    /// ([`crate::diff::ThreadDiff::version`]), which the client has.
     ThreadDiff {
         thread_id: ThreadId,
         scope: DiffScope,
+        known: Option<u64>,
     },
-    /// How many files and lines [`Request::ThreadDiff`] would show, without them:
-    /// [`Response::ThreadChanges`].
+    /// How many files and lines [`Request::ThreadDiff`] would show, without the patch, which
+    /// may take megabytes: [`Response::ThreadChanges`].
     ThreadChanges {
         thread_id: ThreadId,
         scope: DiffScope,
@@ -430,11 +440,12 @@ pub enum Request {
         thumbnail: bool,
     },
     /// An image file on the thread's machine that its agent's markdown names or a tool read,
-    /// as t3code serves a message's media files: absolute, from `~`, or in the folder the
-    /// thread works in: [`Response::AttachmentData`].
+    /// as t3code serves a message's media files, or a thumbnail of it as for an attachment:
+    /// absolute, from `~`, or in the folder the thread works in: [`Response::AttachmentData`].
     ImageFile {
         thread_id: ThreadId,
         path: String,
+        thumbnail: bool,
     },
     /// Keeps a file from the client's machine on the server's, for a thread whose agent can't
     /// reach the client's files (one on another machine): [`Response::UploadedFile`] with
@@ -841,6 +852,9 @@ pub enum Request {
         thread_id: ThreadId,
         path: PathBuf,
     },
+    /// The variables or headers a form of Settings shows, with their values, which come with
+    /// nothing else ([`crate::withheld`]): [`crate::Response::SettingValues`].
+    SettingValues(crate::withheld::ValuesOf),
     /// Adds one of agentZ's MCP servers, or with `replacing`, changes the one of that name.
     /// Sessions opened from then on get it.
     SaveMcpServer {
@@ -988,6 +1002,14 @@ pub enum Request {
     /// so agents here can work there: their tool calls naming a machine are relayed through
     /// this client ([`Event::RelayToolCall`]). Replaces what the client sent before.
     SetPeers(Peers),
+    /// What changed in the artifacts of one of the app's other machines, by its name in
+    /// [`Request::SetPeers`], for the pages this server serves of them: published again or
+    /// picked in, and deleted.
+    PeerArtifacts {
+        machine: String,
+        changed: Vec<crate::artifacts::ArtifactId>,
+        deleted: Vec<crate::artifacts::ArtifactId>,
+    },
     /// The machine's icon, or `None` for the detected one. Reaches session subscribers as
     /// [`Event::MachineIcon`].
     SetMachineIcon(Option<MachineKind>),
@@ -1087,6 +1109,8 @@ pub enum AgentSettingsChange {
         value: Option<acp::SessionConfigOptionValue>,
     },
     SetDefaultMode(Option<acp::SessionModeId>),
+    /// The mode last picked, for the next session where Settings sets none.
+    SetLastMode(Option<acp::SessionModeId>),
     /// The account's own model preferences, `None` to follow Shared's again.
     SetModels(Option<models::ModelPreferences>),
     /// The default Devin fusion pairing, a `fusion-<lead>-sidekick-<sidekick>` value: the
@@ -1121,6 +1145,7 @@ impl AgentSettingsChange {
                 }
             },
             Self::SetDefaultMode(mode) => settings.default_mode = mode,
+            Self::SetLastMode(mode) => settings.last_mode = mode,
             Self::SetModels(models) => settings.models = models,
             Self::SetDefaultFusion(fusion) => settings.default_fusion = fusion,
             Self::ForgetFusionSidekick(lead) => {

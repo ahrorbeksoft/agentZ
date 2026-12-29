@@ -5,14 +5,14 @@ use std::path::PathBuf;
 use std::time::SystemTime;
 
 use agent_client_protocol::v1::schema as acp;
-use agent_thread::AgentThreadEvent;
+use agent_thread::{AgentThreadEvent, ReturnedMessage};
 use agentz_protocol::ConnectionId;
 use agentz_protocol::accounts::AccountId;
 use agentz_protocol::agents::{AgentId, AgentSettings, RememberedSidekick};
 use agentz_protocol::models::ModelGrammar;
 use agentz_protocol::models::devin::{self, DevinModel};
 use agentz_protocol::skills::{FoundKind, FoundSkill};
-use projects::ThreadId;
+use projects::{ThreadId, TurnFailure};
 use util::ResultExt as _;
 
 use crate::accounts::{self, AccountStore};
@@ -20,7 +20,7 @@ use crate::agent_settings::AgentSettingsStore;
 use crate::continuations;
 use crate::skills;
 
-use super::{Server, thread_title_from_prompt};
+use super::{FollowUp, Server, thread_title_from_prompt};
 
 /// The skills an account's folders held when a thread's turn began, so its end can tell the
 /// skills the turn made (design/skills-sharing topic 2 B).
@@ -193,6 +193,8 @@ impl Server {
         let stopped_at_block = thread.stopped_at_blocked_action();
         let mut logged_in_or_out = false;
         let mut logged_in_here = false;
+        // Told now, unlike `logged_in`, which another thread's logout can have outdated.
+        let mut found_logged_in = false;
         let mut logout_done = false;
         let mut reported_login = None;
         let mut turn_ended = false;
@@ -202,12 +204,15 @@ impl Server {
         // sidekicks are learned from confirmed reports only.
         let mut model_report = None;
         let mut quota = None;
+        let mut returned = Vec::new();
+        let mut message_sent = false;
 
         for event in events {
             match (connection, event) {
                 (_, AgentThreadEvent::QuotaUpdated(pools)) => quota = Some(pools),
                 (ConnectionId::Thread(thread_id), AgentThreadEvent::WorkingChanged(working)) => {
                     self.projects.set_thread_working(thread_id, working);
+                    message_sent |= working;
                     if working {
                         self.turn_started(thread_id);
                         self.skill_baseline(thread_id, agent_id.as_ref(), account);
@@ -228,6 +233,10 @@ impl Server {
                 }
                 (ConnectionId::Thread(thread_id), AgentThreadEvent::MessageFailed) => {
                     self.projects.set_thread_failure(thread_id, failure);
+                    message_sent = true;
+                }
+                (ConnectionId::Thread(_), AgentThreadEvent::MessagesReturned(messages)) => {
+                    returned.extend(messages)
                 }
                 (ConnectionId::Thread(thread_id), AgentThreadEvent::SessionStarted(session)) => {
                     self.projects
@@ -243,12 +252,9 @@ impl Server {
                         self.name_branch_after_title(thread_id);
                     }
                 }
-                // Its first message, sent or queued, makes a draft a thread.
                 (ConnectionId::Thread(thread_id), AgentThreadEvent::FirstPrompt(title)) => {
                     self.projects
                         .rename_thread(thread_id, thread_title_from_prompt(&title));
-                    self.projects.set_draft(thread_id, false);
-                    self.draft_due.remove(&thread_id);
                 }
                 // As in Zed, the user's last choice becomes the default, here the account's,
                 // but only where Settings doesn't set one ([`AgentSettings::last_mode`]).
@@ -296,6 +302,7 @@ impl Server {
                 (_, AgentThreadEvent::LoggedIn(method)) => {
                     logged_in_or_out = true;
                     logged_in_here = true;
+                    found_logged_in = true;
                     if let Some(agent_id) = &agent_id {
                         self.update_account_settings(agent_id, account, |settings| {
                             settings.logged_in(method.to_string())
@@ -309,9 +316,11 @@ impl Server {
                         self.reader_logged_out(agent_id, account);
                     }
                 }
+                (_, AgentThreadEvent::SessionProvedLogin) => found_logged_in = true,
                 (_, AgentThreadEvent::LogoutDone) => logout_done = true,
                 (_, AgentThreadEvent::AccountReported(status)) => {
                     reported_login = Some(status.is_logged_in());
+                    found_logged_in |= status.is_logged_in();
                     if let Some(agent_id) = &agent_id {
                         self.update_account_settings(agent_id, account, |settings| {
                             settings.account_reported(&status)
@@ -390,6 +399,16 @@ impl Server {
             }
         }
         if let ConnectionId::Thread(thread_id) = connection {
+            if message_sent {
+                // A message, whether it got through or not, makes a draft a thread.
+                self.projects.set_draft(thread_id, false);
+                self.draft_due.remove(&thread_id);
+                // Kept at once: the app that sent it keeps no copy once the thread shows it.
+                self.save_transcript(thread_id);
+            }
+            if !returned.is_empty() {
+                self.queue_returned_messages(thread_id, returned);
+            }
             for event in subagent_events {
                 self.subagent_event(thread_id, event);
             }
@@ -428,6 +447,11 @@ impl Server {
         }
         if let Some(agent_id) = &agent_id {
             if logged_in_here {
+                if let ConnectionId::Thread(thread_id) = connection
+                    && failure == Some(TurnFailure::LoginNeeded)
+                {
+                    self.projects.set_thread_failure(thread_id, None);
+                }
                 self.keep_key_of_login(connection, agent_id, account);
                 // The new login has its own identity and limits, and with a key, maybe its
                 // own reader.
@@ -440,6 +464,9 @@ impl Server {
                 logged_in_or_out,
                 reported_login,
             );
+            if found_logged_in {
+                self.account_logged_in(agent_id, account, Some(connection));
+            }
             if logout_done && let Some(account) = account {
                 self.end_logged_out_threads(agent_id, account, connection);
             }
@@ -455,6 +482,29 @@ impl Server {
                 self.read_usage(agent_id, account);
             }
         }
+    }
+
+    /// Queues again the messages sent into the thread's turn whose agent went away before it
+    /// took them in, before those that came since.
+    fn queue_returned_messages(&mut self, thread_id: ThreadId, returned: Vec<ReturnedMessage>) {
+        let mut queued = Vec::new();
+        for message in returned.into_iter().rev() {
+            match message {
+                ReturnedMessage::Queued(id) => queued.push(id),
+                ReturnedMessage::FromAgent { text, from, notice } => self
+                    .follow_ups
+                    .entry(thread_id)
+                    .or_default()
+                    .push_front(FollowUp {
+                        text,
+                        from,
+                        task: None,
+                        question: None,
+                        mcp_notice: notice,
+                    }),
+            }
+        }
+        self.return_to_queue(thread_id, |sending| queued.contains(&sending.id));
     }
 
     /// The skills folders of the account's home, none of the agent's outside ones: where a

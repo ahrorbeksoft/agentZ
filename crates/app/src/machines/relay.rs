@@ -1,13 +1,13 @@
 //! Agents' calls and artifacts relayed from one machine's server to another.
 
-use agentz_protocol::artifacts::ArtifactRequest;
+use agentz_protocol::artifacts::{ArtifactId, ArtifactRequest};
 use agentz_protocol::{RELAYED_COMMAND, RelayToolCall, Request, Response, ToolCaller, ToolResult};
 use futures::FutureExt as _;
-use gpui::{Context, Entity};
+use gpui::{App, Context, Entity};
 
 use crate::server_client::ServerClient;
 
-use super::Machines;
+use super::{MachineId, Machines};
 
 /// A command an agent on one machine runs on another.
 pub(super) struct RelayedCommand {
@@ -83,6 +83,29 @@ impl Machines {
             });
         })
         .detach();
+    }
+
+    /// The server whose pages show every machine's artifacts ([`Self::artifact_link`]) hears
+    /// what changed in another machine's, for those that are open.
+    pub(super) fn tell_pages(
+        &self,
+        machine: MachineId,
+        changed: Vec<ArtifactId>,
+        deleted: Vec<ArtifactId>,
+        cx: &App,
+    ) {
+        let Some(pages) = self.clients.first().map(|client| client.read(cx)) else {
+            return;
+        };
+        if pages.machine() == machine || !pages.is_online() {
+            return;
+        }
+        let request = Request::PeerArtifacts {
+            machine: self.label(machine, cx).to_string(),
+            changed,
+            deleted,
+        };
+        pages.send(request, cx);
     }
 
     /// A machine whose connection dropped can't say that its calls are gone, so the commands

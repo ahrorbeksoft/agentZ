@@ -10,7 +10,7 @@ use agentz_protocol::thread::{
     TurnOutline, hold_bodies, hold_calls, hold_page, hold_page_turns,
 };
 use agentz_protocol::{Request, Response};
-use collections::HashSet;
+use collections::{HashMap, HashSet};
 use gpui::{Context, Task};
 
 use super::AgentThread;
@@ -22,8 +22,12 @@ pub(super) struct Held {
     pub(super) first_loaded: usize,
     /// The tool calls whose bodies were left out, by entry.
     pub(super) elided: HeldBodies,
-    /// The user's messages before `first_loaded`.
+    /// The user's messages before `first_loaded`, without their texts until they're in
+    /// ([`AgentThread::load_outline`]).
     pub(super) outline: Vec<TurnOutline>,
+    /// The outline's texts were asked for since the thread was subscribed to: it's drawn each
+    /// frame, and doesn't ask each frame.
+    pub(super) outline_asked_for: bool,
     /// A page of older entries on its way.
     loading_older: Option<Task<()>>,
     /// Fetching older entries failed: it isn't tried again until the thread is subscribed
@@ -87,7 +91,15 @@ impl AgentThread {
         );
         let start = page.start;
         self.held.first_loaded = start;
-        self.held.outline = outline;
+        self.held.outline = outline
+            .into_iter()
+            .map(|entry| TurnOutline {
+                entry,
+                message: String::new(),
+                reply: None,
+            })
+            .collect();
+        self.held.outline_asked_for = false;
         self.held.loading_older = None;
         self.held.older_failed = false;
         self.held.loading_bodies.clear();
@@ -106,6 +118,42 @@ impl AgentThread {
         }
         self.fetch_bodies(opened, cx);
         previous
+    }
+
+    /// Fetches what the outline's messages say, once, for the turn rail's preview.
+    pub fn load_outline(&mut self, cx: &mut Context<Self>) {
+        let is_missing = |turn: &TurnOutline| turn.message.is_empty() && turn.reply.is_none();
+        let Some(connection) = self.connection else {
+            return;
+        };
+        if self.held.outline_asked_for || !self.held.outline.iter().any(is_missing) {
+            return;
+        }
+        self.held.outline_asked_for = true;
+        let response = self.client.read(cx).request(Request::ThreadOutline {
+            connection,
+            before: self.held.first_loaded,
+        });
+        cx.spawn(async move |this, cx| {
+            let response = response.await;
+            this.update(cx, |this, cx| match response {
+                Ok(Response::ThreadOutline(turns)) => {
+                    let mut turns: HashMap<usize, TurnOutline> =
+                        turns.into_iter().map(|turn| (turn.entry, turn)).collect();
+                    for held in &mut this.held.outline {
+                        if let Some(turn) = turns.remove(&held.entry) {
+                            *held = turn;
+                        }
+                    }
+                    this.copy_changed(cx);
+                    cx.notify();
+                }
+                Ok(response) => log::error!("expected the turns' outlines, got {response:?}"),
+                Err(error) => log::error!("fetching the turns' outlines: {error:#}"),
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Fetches a page of the entries before the first fetched, unless one is on its way.

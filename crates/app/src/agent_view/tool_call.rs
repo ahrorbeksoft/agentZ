@@ -110,7 +110,7 @@ impl AgentView {
                 .iter()
                 .find_map(|terminal| terminal.read(cx).frame()?.exited.as_ref()?.code)
                 .and_then(|code| i32::try_from(code).ok())
-                .or_else(|| commands::exit_code(tool_call))
+                .or_else(|| tool_call.command_exit_code())
         });
         let shows_lines = read_lines::opens_to_lines(tool_call, folder.as_deref());
         let has_output = tool_call
@@ -394,28 +394,29 @@ impl AgentView {
                 )
             })
             .when_some(setting, |this, place| {
+                let registry = self.registry.read(cx);
+                let label = place.label(|agent_id| {
+                    registry
+                        .agent(agent_id)
+                        .map_or_else(|| agent_id.to_string(), |agent| agent.name().to_string())
+                });
                 this.child(
                     div()
                         .flex_none()
                         .debug_selector(move || format!("tool-call-setting-{index}"))
                         .child(
-                            Button::new(
-                                ("tool-call-setting", index),
-                                format!("Open {}", place.label()),
-                            )
-                            .label_size(LabelSize::Small)
-                            .color(Color::Accent)
-                            .end_icon(
-                                Icon::new(IconName::ArrowUpRight)
-                                    .size(IconSize::XSmall)
-                                    .color(Color::Accent),
-                            )
-                            .on_click(cx.listener(
-                                move |_, _, _, cx| {
+                            Button::new(("tool-call-setting", index), format!("Open {label}"))
+                                .label_size(LabelSize::Small)
+                                .color(Color::Accent)
+                                .end_icon(
+                                    Icon::new(IconName::ArrowUpRight)
+                                        .size(IconSize::XSmall)
+                                        .color(Color::Accent),
+                                )
+                                .on_click(cx.listener(move |_, _, _, cx| {
                                     cx.stop_propagation();
                                     cx.emit(AgentViewEvent::OpenSettingsPlace(place.clone()));
-                                },
-                            )),
+                                })),
                         ),
                 )
             })

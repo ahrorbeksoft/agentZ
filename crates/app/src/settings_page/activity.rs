@@ -17,7 +17,8 @@ use gpui::{AnyElement, App, Context, Entity, EntityId, Subscription, Task, WeakE
 use ui::{Switch, Tooltip, prelude::*};
 
 use super::rows::{
-    ContentRow, on_page, render_row, render_section_title, render_section_with_note, row_button,
+    CardRow, ContentRow, divided_rows, on_page, render_row, render_section_title,
+    render_section_with_note, row_button,
 };
 use super::search::{searched_section, section_rows};
 use super::sharing::MachineScope;
@@ -73,13 +74,8 @@ impl MachineLog {
     }
 }
 
-/// The agent's name as the log machine's registry knows it, or the id the log has.
-fn activity_agent_name(
-    machines: &Machines,
-    machine: MachineId,
-    activity: &Activity,
-    cx: &App,
-) -> String {
+/// The agent's name as the machine's registry knows it, or its id.
+fn agent_name(machines: &Machines, machine: MachineId, agent_id: &AgentId, cx: &App) -> String {
     machines
         .client(machine, cx)
         .and_then(|client| {
@@ -87,33 +83,37 @@ fn activity_agent_name(
                 .read(cx)
                 .registry()
                 .read(cx)
-                .agent(&AgentId::new(activity.agent.clone()))
+                .agent(agent_id)
                 .map(|agent| agent.name().to_string())
         })
-        .unwrap_or_else(|| activity.agent.clone())
+        .unwrap_or_else(|| agent_id.to_string())
 }
 
-/// The changed machine's label. The log names it by its own hostname for a local change and
-/// by a peer's name for a remote one; an empty name is the log machine itself.
-fn activity_machine_label(
+/// The machine the change was made on. The log names its own by its hostname, and another,
+/// which a change was sent to, by the name it has in the app; an empty name is the log's too.
+/// `None` when that machine isn't connected any more.
+fn changed_client(
     machines: &Machines,
+    log_machine: MachineId,
     activity: &Activity,
-    log_label: &str,
     cx: &App,
-) -> String {
-    if activity.machine.is_empty() {
-        return log_label.to_string();
+) -> Option<Entity<ServerClient>> {
+    let name = activity.machine.as_str();
+    let goes_by = |client: &Entity<ServerClient>| client.read(cx).hostname() == Some(name);
+    let log_client = machines.client(log_machine, cx);
+    if name.is_empty() || log_client.as_ref().is_some_and(goes_by) {
+        return log_client;
     }
-    machines
-        .clients()
+    let clients = machines.clients();
+    clients
         .iter()
-        .find_map(|client| {
-            let client = client.read(cx);
-            (client.hostname() == Some(activity.machine.as_str())
-                || client.label().as_ref() == activity.machine)
-                .then(|| client.label().to_string())
+        .find(|client| goes_by(client))
+        .or_else(|| {
+            clients
+                .iter()
+                .find(|client| client.read(cx).label().as_ref() == name)
         })
-        .unwrap_or_else(|| activity.machine.clone())
+        .cloned()
 }
 
 /// The row's details line: thread, agent, machine, when and how it was allowed.
@@ -125,13 +125,19 @@ pub(super) fn activity_details(
     now: SystemTime,
     cx: &App,
 ) -> String {
+    let changed = match changed_client(machines, machine, activity, cx) {
+        Some(client) => client.read(cx).label().to_string(),
+        None if activity.machine.is_empty() => log_label.to_string(),
+        None => activity.machine.clone(),
+    };
+    let agent = AgentId::new(activity.agent.clone());
     [
         Some(activity.thread_title.clone()),
         Some(match &activity.app {
             Some(app) => app.clone(),
-            None => activity_agent_name(machines, machine, activity, cx),
+            None => agent_name(machines, machine, &agent, cx),
         }),
-        Some(activity_machine_label(machines, activity, log_label, cx)),
+        Some(changed),
         Some(format_ago(activity.at, now)),
         activity.allowed.then(|| "you allowed it".to_string()),
     ]
@@ -291,7 +297,6 @@ impl SettingsPage {
             );
         }
         rows.extend(self.render_unread_logs(cx));
-        let count = rows.len();
         let mut content = Vec::new();
         if let Some(rows) = section_rows(CHANGES_TITLE, rows, cx) {
             let title = h_flex()
@@ -301,11 +306,8 @@ impl SettingsPage {
             content.push(ContentRow::section(searched_section(Some(title), cx)));
             // The log can have thousands of changes, so each is a row of the page's list,
             // drawn as part of one card.
-            content.extend(rows.into_iter().enumerate().map(|(index, row)| {
-                let row = render_card_row(row, index == 0, index + 1 == count, cx);
-                let space_above = if index == 0 { TITLE_SPACING } else { rems(0.) };
-                ContentRow::new(searched_section(Some(row), cx), space_above)
-            }));
+            let rows = rows.into_iter().map(CardRow::from).collect();
+            content.extend(divided_rows(rows, TITLE_SPACING, cx).map(|row| row.searched(cx)));
         }
         content.push(ContentRow::section(self.render_always_allowed(cx)));
         content
@@ -484,21 +486,6 @@ impl ActivityPage {
     }
 }
 
-/// A row of a card whose rows are each laid out on their own, framed as `render_rows` frames
-/// them together.
-fn render_card_row(row: AnyElement, is_first: bool, is_last: bool, cx: &App) -> AnyElement {
-    let colors = cx.theme().colors();
-    div()
-        .border_x_1()
-        .border_b_1()
-        .border_color(colors.border)
-        .bg(colors.panel_background)
-        .when(is_first, |row| row.border_t_1().rounded_t_lg())
-        .when(is_last, |row| row.rounded_b_lg())
-        .child(row)
-        .into_any_element()
-}
-
 /// A change's row. It's built as it's laid out, so the many out of view cost next to nothing.
 #[derive(IntoElement)]
 struct ActivityRow {
@@ -545,11 +532,14 @@ impl RenderOnce for ActivityRow {
                         .on_click(move |_, window, cx| open(window, cx)),
                 )
         });
+        // The setting is the changed machine's, which may not be the one that logged it.
+        let changed = changed_client(machines, machine, activity, cx)
+            .map_or(machine, |client| client.read(cx).machine());
         let open = activity.place.clone().map(|place| {
             let selector = format!("activity-open-{key}");
-            let label = place.label();
+            let label = place.label(|agent_id| agent_name(machines, changed, agent_id, cx));
             let show = on_page(&self.page, move |page, window, cx| {
-                page.show_place(machine, &place, window, cx)
+                page.show_place(changed, &place, window, cx)
             });
             div()
                 .flex_none()
@@ -569,8 +559,9 @@ impl RenderOnce for ActivityRow {
                         .on_click(move |_, window, cx| show(window, cx)),
                 )
         });
+        let row = format!("activity-{key}");
         h_flex()
-            .debug_selector(move || format!("activity-{key}"))
+            .debug_selector(|| row.clone())
             .px_4()
             .py_2p5()
             .gap_3()
@@ -586,7 +577,12 @@ impl RenderOnce for ActivityRow {
                     .flex_1()
                     .min_w_0()
                     .gap_0p5()
-                    .child(Label::new(summary).truncate())
+                    .child(crate::privacy::blur_emails_in_text(
+                        &row,
+                        summary,
+                        |part| Label::new(part).truncate(),
+                        cx,
+                    ))
                     .child(
                         Label::new(details)
                             .size(LabelSize::Small)

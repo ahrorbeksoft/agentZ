@@ -11,6 +11,63 @@ pub(super) fn runs(pid: u32) -> bool {
     })
 }
 
+/// A server whose socket its agents' environment names, so that it looks for their servers.
+fn server_with_socket(command: AgentCommand) -> Option<TestServer> {
+    let data_dir = tempfile::tempdir().expect("temp dir");
+    let control = crate::AgentControl {
+        executable: "/usr/bin/true".into(),
+        socket: data_dir.path().join("server.sock"),
+    };
+    TestServer::start_with_control(
+        data_dir,
+        tempfile::tempdir().expect("temp dir"),
+        command,
+        mock_accounts(),
+        Some(control),
+    )
+}
+
+/// With nothing running that could start a server, an app left open has them looked for a few
+/// times more and then no longer, until something runs again.
+#[tokio::test(flavor = "multi_thread")]
+async fn servers_are_looked_for_while_something_can_start_one() {
+    let Some(server) = mock_agent().and_then(server_with_socket) else {
+        return;
+    };
+    let mut client = server.connect().await;
+    client.ok(Request::SubscribeSession).await;
+    let looks = async || {
+        server
+            .handle
+            .on_server(|server| server.looks_for_local_servers())
+            .await
+    };
+    assert!(
+        looks().await,
+        "once after it started, for those left from before"
+    );
+    let mut scans = 1;
+    while looks().await {
+        scans += 1;
+        assert!(scans < 100, "it never stops looking");
+    }
+    let thread_id = client.create_thread(&server).await;
+    client.wait_until_ready(thread_id).await;
+    assert!(looks().await);
+}
+
+/// Ends a process a test left running, when a failure stops the test before it's ended there.
+struct Ended(u32);
+
+impl Drop for Ended {
+    fn drop(&mut self) {
+        if runs(self.0) {
+            // SAFETY: only sends a signal.
+            unsafe { libc::kill(self.0 as libc::pid_t, libc::SIGKILL) };
+        }
+    }
+}
+
 /// An idle agent whose dev server listens isn't stopped by its timeout, which would end the
 /// server, though nobody has the app open to have read which listen. Archived, the thread is
 /// done with it, and both end.
@@ -20,18 +77,7 @@ async fn a_dev_server_keeps_its_idle_agent_until_the_thread_is_archived() {
         return;
     };
     let python = command.path.to_string_lossy().into_owned();
-    let data_dir = tempfile::tempdir().expect("temp dir");
-    let control = crate::AgentControl {
-        executable: "/usr/bin/true".into(),
-        socket: data_dir.path().join("server.sock"),
-    };
-    let Some(server) = TestServer::start_with_control(
-        data_dir,
-        tempfile::tempdir().expect("temp dir"),
-        command,
-        mock_accounts(),
-        Some(control),
-    ) else {
+    let Some(server) = server_with_socket(command) else {
         return;
     };
     let mut client = server.connect().await;
@@ -49,6 +95,7 @@ async fn a_dev_server_keeps_its_idle_agent_until_the_thread_is_archived() {
         .trim_end_matches('.')
         .parse()
         .expect("its id");
+    let _ended_with_the_test = Ended(dev_server);
     // It listens once its socket is in the kernel's table, under one of its descriptors.
     eventually("the server listens", || {
         let listening = std::fs::read_to_string("/proc/net/tcp").unwrap_or_default();

@@ -400,7 +400,7 @@ async fn activity_names_the_app_and_never_what_it_typed() {
             app_did("Ran a command in /"),
             app_did("Opened a terminal in /"),
             app_did("Typed in a terminal"),
-            app_did("Order threads by Created"),
+            app_did("Order threads newest first"),
         ]
     );
     for did in &activity[..4] {

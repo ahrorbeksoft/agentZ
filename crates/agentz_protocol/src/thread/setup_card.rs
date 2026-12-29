@@ -2,8 +2,6 @@
 //! catalog tool asked to make, or a sign-in step (`design/agent-control-everything`). Cards
 //! reach the clients with the thread's state, as elicitations do.
 
-use std::time::SystemTime;
-
 use projects::MovedMachine;
 use serde::{Deserialize, Serialize};
 
@@ -22,7 +20,6 @@ pub struct SetupCard {
     pub machine: String,
     /// The message of the user's that led to it, its first line.
     pub because: String,
-    pub raised_at: SystemTime,
     pub kind: SetupKind,
     /// What the user chose, folded to a line ("You allowed it", "Not answered", …), `None`
     /// while the card is open.
@@ -52,14 +49,6 @@ pub enum SetupKind {
         session: Option<u64>,
         error: Option<String>,
     },
-    /// An MCP server that needs the user to sign in in a browser (`design/mcp-auth`), with the
-    /// page's URL and why a failed step failed.
-    McpSignIn {
-        server: String,
-        url: String,
-        started: bool,
-        error: Option<String>,
-    },
     /// Pairing a device or a browser (`browsers`). The code and QR go only to the answering
     /// app — they never sit in the card itself, the transcript or the activity log.
     Pairing {
@@ -84,11 +73,11 @@ impl SetupKind {
     }
 
     /// Whether the card asks for a yes, as an agent's permission request does: a change to
-    /// allow, a pairing, or a move. The sign-ins ask for something the user does.
+    /// allow, a pairing, or a move. A sign-in asks for something the user does.
     pub fn asks_approval(&self) -> bool {
         match self {
             Self::Confirm { .. } | Self::Pairing { .. } | Self::Move { .. } => true,
-            Self::Login { .. } | Self::McpSignIn { .. } => false,
+            Self::Login { .. } => false,
         }
     }
 }

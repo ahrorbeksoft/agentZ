@@ -25,6 +25,8 @@ pub struct LoginDialog {
     login: Entity<AgentLogin>,
     agent_id: Option<AgentId>,
     focus_handle: FocusHandle,
+    /// From the first render on: what had the keys can go with its step.
+    _focus_lost: Option<Subscription>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -51,6 +53,7 @@ impl LoginDialog {
             login,
             agent_id,
             focus_handle: cx.focus_handle(),
+            _focus_lost: None,
             _subscriptions: subscriptions,
         }
     }
@@ -67,6 +70,15 @@ impl LoginDialog {
     pub(crate) fn is_logging_in(&self, cx: &App) -> bool {
         self.thread.read(cx).status() == &ConnectionStatus::AuthRequired
             && self.login.read(cx).step(cx) == LoginStep::InProgress
+    }
+
+    /// Enter presses the main button: Done, or Log In.
+    fn confirm(&mut self, cx: &mut Context<Self>) {
+        match self.thread.read(cx).status() {
+            ConnectionStatus::Ready => cx.emit(DismissEvent),
+            ConnectionStatus::AuthRequired => self.login.update(cx, |login, cx| login.submit(cx)),
+            ConnectionStatus::Connecting | ConnectionStatus::Failed(_) => {}
+        }
     }
 
     /// The body, Back and the other buttons by where the agent stands: logging in, starting again with the
@@ -193,6 +205,11 @@ impl Focusable for LoginDialog {
 
 impl Render for LoginDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self._focus_lost.is_none() {
+            self._focus_lost = Some(cx.on_focus_lost(window, |this, window, cx| {
+                window.focus(&this.focus_handle, cx)
+            }));
+        }
         let agent_name = self.thread.read(cx).agent_name().clone();
         let (body, back, buttons) = self.render_content(window, cx);
         let line = (self.thread.read(cx).status() != &ConnectionStatus::Ready)
@@ -209,6 +226,7 @@ impl Render for LoginDialog {
             .debug_selector(|| "login-dialog".into())
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|_, _: &menu::Cancel, _, cx| cx.emit(DismissEvent)))
+            .on_action(cx.listener(|this, _: &menu::Confirm, _, cx| this.confirm(cx)))
             .text_ui(cx)
             .child(dialog_body(window).gap(PARTS_GAP).child(head).child(body))
             .child(login_foot(back, buttons, window, cx))

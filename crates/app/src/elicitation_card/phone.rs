@@ -4,15 +4,15 @@
 //! here, so a pick is the same pick as on the desktop.
 
 use agent_client_protocol::v1::schema as acp;
-use gpui::{AnyElement, Context, Focusable as _, SharedString, Window, div, px};
-use ui::prelude::*;
+use gpui::{AnyElement, Context, SharedString, Window, div, px};
+use ui::{
+    prelude::*,
+    utils::{WithRemSize, touch_rem_size},
+};
 
 use super::ElicitationCard;
 use super::fields::render_recommended;
-use super::form::{
-    Field, FormState, multi_select_options, property_description, property_title,
-    single_select_options,
-};
+use super::form::{Field, FormState, property_description, property_options, property_title};
 use crate::controls::text_field;
 use crate::project_store::ThreadStatus;
 use crate::status_marks::render_status_icon;
@@ -56,7 +56,6 @@ impl ElicitationCard {
             self.elicitation.request.message.clone().into()
         };
         let title = property_title(name, property);
-        let is_opened = self.elicitation.opened;
         let header = h_flex()
             .items_start()
             .px(px(14.))
@@ -90,13 +89,7 @@ impl ElicitationCard {
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if is_opened {
-                            this.dismiss(cx)
-                        } else {
-                            this.respond(acp::ElicitationAction::Cancel, cx)
-                        }
-                    }))
+                    .on_click(cx.listener(|this, _, _, cx| this.cancel(cx)))
                     .child(
                         Icon::new(IconName::Close)
                             .size(IconSize::Small)
@@ -123,10 +116,7 @@ impl ElicitationCard {
                             .debug_selector(move || format!("elicitation-back-{id}"))
                             .gap_1()
                             .cursor_pointer()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.step = this.step.saturating_sub(1);
-                                cx.notify();
-                            }))
+                            .on_click(cx.listener(|this, _, _, cx| this.previous_question(cx)))
                             .child(
                                 Label::new("‹ Back")
                                     .size(LabelSize::Small)
@@ -157,23 +147,40 @@ impl ElicitationCard {
         });
 
         let error = form.errors.get(name).cloned();
-        let choices = self.render_phone_choices(name, property, field, window, cx);
+        // Over the keyboard the answer being typed has the room.
+        let choices = (!self.is_typing_on_phone(window, cx))
+            .then(|| self.render_phone_choices(name, property, field, window, cx))
+            .map(|choices| {
+                div()
+                    .id(("elicitation-choices", id))
+                    .flex_shrink(1.)
+                    .min_h(px(96.))
+                    .overflow_y_scroll()
+                    .child(choices)
+            });
         let other_field = self.render_phone_other(schema, form, other, window, cx);
-        let footer = self.render_phone_footer(schema, form, other, cx);
+        let footer = self.render_phone_footer(schema, form, name, other, cx);
 
         v_flex()
             .debug_selector(move || format!("elicitation-card-{id}"))
+            .key_context(super::KEY_CONTEXT)
+            .on_action(
+                cx.listener(|this, _: &menu::Confirm, window, cx| {
+                    this.go_on_from_phone(window, cx)
+                }),
+            )
+            .when_some(self.phone_room, |card, room| card.max_h(room))
             .w_full()
             .rounded(px(14.))
             .border_1()
             .border_color(purple.opacity(0.5))
             .bg(panel_background)
             .overflow_hidden()
-            .child(header)
+            .child(header.flex_none())
             .children(asker)
             .children(stepper)
             .children(field_header)
-            .child(choices)
+            .children(choices)
             .children(error.map(|error| {
                 div()
                     .px(px(14.))
@@ -185,6 +192,17 @@ impl ElicitationCard {
             .children(other_field)
             .child(footer)
             .into_any_element()
+    }
+
+    /// The next question, or the answers sent. The next one's choices need the room of the
+    /// keyboard an answer was typed on.
+    fn go_on_from_phone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let was_typing = self.is_typing(window, cx);
+        self.confirm(cx);
+        if was_typing {
+            window.dismiss_virtual_keyboard();
+            window.blur(cx);
+        }
     }
 
     /// The question's choices as rows: the same ids, selectors and answers as the desktop's
@@ -201,12 +219,8 @@ impl ElicitationCard {
         let border = colors.border;
         match field {
             Field::SingleSelect(selected) => {
-                let options = match property {
-                    acp::ElicitationPropertySchema::String(schema) => single_select_options(schema),
-                    _ => Vec::new(),
-                };
                 let mut column = v_flex().w_full();
-                for option in &options {
+                for option in &property_options(property) {
                     let is_selected = selected.as_ref() == Some(&option.value);
                     let field_name = name.to_string();
                     let value = option.value.clone();
@@ -218,20 +232,7 @@ impl ElicitationCard {
                         true,
                         option,
                         is_selected,
-                        cx.listener(move |this, _, _, cx| {
-                            if let Some(form) = &mut this.form {
-                                form.set(&field_name, Field::SingleSelect(Some(value.clone())));
-                            }
-                            // A pick of the agent's questions goes on to the next, as on the
-                            // desktop.
-                            let is_question = this.questions.as_ref().is_some_and(|questions| {
-                                questions.iter().any(|(field, _)| field == &field_name)
-                            });
-                            if is_question && !this.is_last_step() {
-                                this.step += 1;
-                            }
-                            cx.notify();
-                        }),
+                        cx.listener(move |this, _, _, cx| this.choose(&field_name, &value, cx)),
                         border,
                         cx,
                     ));
@@ -239,12 +240,8 @@ impl ElicitationCard {
                 column.into_any_element()
             }
             Field::MultiSelect(selected) => {
-                let options = match property {
-                    acp::ElicitationPropertySchema::Array(schema) => multi_select_options(schema),
-                    _ => Vec::new(),
-                };
                 let mut column = v_flex().w_full();
-                for option in &options {
+                for option in &property_options(property) {
                     let is_selected = selected.contains(&option.value);
                     let field_name = name.to_string();
                     let value = option.value.clone();
@@ -256,12 +253,7 @@ impl ElicitationCard {
                         false,
                         option,
                         is_selected,
-                        cx.listener(move |this, _, _, cx| {
-                            if let Some(form) = &mut this.form {
-                                form.toggle(&field_name, &value);
-                                cx.notify();
-                            }
-                        }),
+                        cx.listener(move |this, _, _, cx| this.toggle(&field_name, &value, cx)),
                         border,
                         cx,
                     ));
@@ -375,16 +367,10 @@ impl ElicitationCard {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         schema.properties.get(name)?;
-        let Some(Field::Text(input)) = form.fields.get(name) else {
-            return None;
-        };
+        let (input, _) = self
+            .other_field(form, name, cx)
+            .filter(|(_, is_open)| *is_open)?;
         let error = form.errors.get(name);
-        let is_open = self.opened_others.contains(name)
-            || !input.read(cx).text().is_empty()
-            || error.is_some();
-        if !is_open {
-            return None;
-        }
         let colors = cx.theme().colors();
         Some(
             div()
@@ -392,7 +378,11 @@ impl ElicitationCard {
                 .py(px(8.))
                 .border_t_1()
                 .border_color(colors.border)
-                .child(text_field(input, error.is_some(), window, cx))
+                .child(
+                    WithRemSize::new(touch_rem_size(window.rem_size(), cx))
+                        .w_full()
+                        .child(text_field(input, error.is_some(), window, cx).w_full()),
+                )
                 .children(error.map(|error| {
                     div()
                         .pt(px(4.))
@@ -409,6 +399,7 @@ impl ElicitationCard {
         &self,
         schema: &acp::ElicitationSchema,
         form: &FormState,
+        question: &str,
         other: &str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -416,17 +407,17 @@ impl ElicitationCard {
         let is_last_step = self.is_last_step();
         let lacks_required = form.lacks_required(schema, cx);
         // "Other…" only while the question has its Other field closed.
-        let other_input = form.fields.get(other).and_then(|field| match field {
-            Field::Text(input) => Some(input.clone()),
-            _ => None,
-        });
-        let other_is_open = other_input.as_ref().is_some_and(|input| {
-            self.opened_others.contains(other)
-                || !input.read(cx).text().is_empty()
-                || form.errors.contains_key(other)
-        });
+        let other_field = self.other_field(form, other, cx);
+        let is_closed = other_field.as_ref().is_some_and(|(_, is_open)| !is_open);
+        let is_answered = match form.fields.get(question) {
+            Some(Field::SingleSelect(picked)) => picked.is_some(),
+            Some(Field::MultiSelect(picked)) => !picked.is_empty(),
+            _ => true,
+        } || other_field
+            .as_ref()
+            .is_some_and(|(input, _)| !input.read(cx).text().trim().is_empty());
         let name = other.to_string();
-        let other_button = if let (Some(input), false) = (other_input, other_is_open) {
+        let other_button = if is_closed {
             Some(
                 div().flex_1().child(
                     touch_button(
@@ -440,10 +431,8 @@ impl ElicitationCard {
                         move || format!("elicitation-other-{id}-{name}")
                     })
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.opened_others.insert(name.clone());
-                        window.focus(&input.focus_handle(cx), cx);
+                        this.open_other(&name, window, cx);
                         window.request_virtual_keyboard();
-                        cx.notify();
                     })),
                 ),
             )
@@ -468,12 +457,13 @@ impl ElicitationCard {
         } else {
             touch_button(
                 SharedString::from(format!("elicitation-submit-{id}")),
-                "Next",
-                true,
+                // Nothing picked yet, it goes on without an answer.
+                if is_answered { "Next" } else { "Skip" },
+                is_answered,
                 cx,
             )
             .debug_selector(move || format!("elicitation-submit-{id}"))
-            .on_click(cx.listener(|this, _, _, cx| this.confirm(cx)))
+            .on_click(cx.listener(|this, _, window, cx| this.go_on_from_phone(window, cx)))
             .into_any_element()
         };
         h_flex()

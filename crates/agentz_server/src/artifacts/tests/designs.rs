@@ -14,15 +14,18 @@ fn a_design_is_checked_before_it_is_published() {
         None,
         &[("Three tiers", "", b"a"), ("Three tiers", "", b"b")],
     );
-    assert!(store.publish(publish).is_err(), "two variants of one name");
+    assert!(
+        store.publish_now(publish).is_err(),
+        "two variants of one name"
+    );
     publish = design(None, &[("today", "", b"a")]);
-    assert!(store.publish(publish).is_err(), "today is today's");
+    assert!(store.publish_now(publish).is_err(), "today is today's");
     publish = design(None, &[("Three tiers", "", b"a")]);
     if let Content::Design { files, .. } = &mut publish.content {
         files.clear();
     }
     assert!(
-        store.publish(publish).is_err(),
+        store.publish_now(publish).is_err(),
         "a picture that isn't there"
     );
     assert!(store.artifacts().is_empty());
@@ -33,7 +36,7 @@ fn picks_carry_over_to_the_next_version_by_name() {
     let temp = tempfile::tempdir().expect("tempdir");
     let mut store = ArtifactStore::load_for_test(temp.path());
     let (id, _) = store
-        .publish(design(
+        .publish_now(design(
             None,
             &[
                 ("Three tiers", "Cards", b"a"),
@@ -67,6 +70,18 @@ fn picks_carry_over_to_the_next_version_by_name() {
     let picks = store.read_picks(&id, 1);
     assert_eq!(picks.topic(0).also, vec!["Compare table".to_string()]);
     assert_eq!(picks.comments(), 1);
+    // Typing goes on in the comment: it's kept, and no client is sent the list again.
+    let revision = store.revision();
+    let mut typed = picks.topic(0);
+    typed.comments.insert(
+        "Compare table".to_string(),
+        "Yearly first, please.".to_string(),
+    );
+    store
+        .set_picks(&id, 1, 0, typed.clone())
+        .expect("a comment");
+    assert_eq!(store.read_picks(&id, 1).topic(0), typed);
+    assert_eq!(store.revision(), revision);
     store.submit(&id, 1, false).expect("submit");
     assert_eq!(
         store
@@ -78,7 +93,7 @@ fn picks_carry_over_to_the_next_version_by_name() {
 
     // v2: the table changed, One plan is gone, and Slider is new.
     store
-        .publish(design(
+        .publish_now(design(
             Some(id.clone()),
             &[
                 ("Three tiers", "Cards", b"a"),
@@ -107,7 +122,7 @@ fn picks_carry_over_to_the_next_version_by_name() {
             .comments
             .get("Compare table")
             .map(String::as_str),
-        Some("Yearly first.")
+        Some("Yearly first, please.")
     );
     assert_eq!(picks.dropped, vec!["C. One plan".to_string()]);
     assert_eq!(picks.carried_from, Some(1));
@@ -115,6 +130,56 @@ fn picks_carry_over_to_the_next_version_by_name() {
     // v1 keeps its own.
     assert!(store.read_picks(&id, 1).submitted_at.is_some());
     assert!(store.set_picks(&id, 1, 0, TopicPicks::default()).is_err());
+}
+
+/// A topic put in front of others leaves them their picks, and one renamed in its place keeps
+/// its own.
+#[test]
+fn a_topic_keeps_its_picks_wherever_it_moves() {
+    let design = |titles: &[&str]| Design {
+        topics: titles
+            .iter()
+            .map(|title| DesignTopic {
+                title: title.to_string(),
+                variants: vec![variant("A", ""), variant("B", "")],
+                ..DesignTopic::default()
+            })
+            .collect(),
+        ..Design::default()
+    };
+    let pick = |key: &str| TopicPicks {
+        pick: Some(key.to_string()),
+        comments: [("B".to_string(), "Rounder.".to_string())].into(),
+        ..TopicPicks::default()
+    };
+    let old = design(&["Plans", "Discount"]);
+    let old_picks = DesignPicks {
+        topics: vec![pick("B"), pick("A")],
+        ..DesignPicks::default()
+    };
+    let carried = |titles: &[&str]| {
+        let mut new = design(titles);
+        let picks = carry_over(&old, &old_picks, 1, &mut new, &[], |_, _| false);
+        assert_eq!(picks.dropped, Vec::<String>::new());
+        assert_eq!(new.gone, Vec::<String>::new());
+        let new_variants: Vec<bool> = new
+            .topics
+            .iter()
+            .map(|topic| topic.variants[0].change == Some(VariantChange::New))
+            .collect();
+        (picks.topics, new_variants)
+    };
+    assert_eq!(
+        carried(&["Header", "Plans", "Discount"]),
+        (
+            vec![TopicPicks::default(), pick("B"), pick("A")],
+            vec![true, false, false]
+        )
+    );
+    assert_eq!(
+        carried(&["The plans page", "Discount"]),
+        (vec![pick("B"), pick("A")], vec![false, false])
+    );
 }
 
 #[test]
@@ -255,7 +320,7 @@ fn a_pick_any_topic_is_told_in_words_and_wanted_variant_by_variant() {
     let temp = tempfile::tempdir().expect("tempdir");
     let mut store = ArtifactStore::load_for_test(temp.path());
     let (id, _) = store
-        .publish(features(None, &["Export", "Search", "Sharing"]))
+        .publish_now(features(None, &["Export", "Search", "Sharing"]))
         .expect("features without pictures");
     let state = |store: &ArtifactStore| {
         store
@@ -347,7 +412,7 @@ fn a_pick_one_topic_takes_no_wanted_and_a_pick_any_topic_no_today() {
     let temp = tempfile::tempdir().expect("tempdir");
     let mut store = ArtifactStore::load_for_test(temp.path());
     let (id, _) = store
-        .publish(design(None, &[("Three tiers", "", b"a")]))
+        .publish_now(design(None, &[("Three tiers", "", b"a")]))
         .expect("publish");
     assert!(
         store
@@ -367,13 +432,13 @@ fn a_pick_one_topic_takes_no_wanted_and_a_pick_any_topic_no_today() {
             ..DesignVariant::default()
         });
     }
-    assert!(store.publish(with_today).is_err());
+    assert!(store.publish_now(with_today).is_err());
     // Words alone is for a pick-any topic only.
     let mut plain = features(None, &["Export"]);
     if let Content::Design { design, .. } = &mut plain.content {
         design.topics[0].multi = false;
     }
-    assert!(store.publish(plain).is_err());
+    assert!(store.publish_now(plain).is_err());
 }
 
 #[test]
@@ -381,7 +446,7 @@ fn what_is_wanted_carries_over_to_the_next_version_by_name() {
     let temp = tempfile::tempdir().expect("tempdir");
     let mut store = ArtifactStore::load_for_test(temp.path());
     let (id, _) = store
-        .publish(features(None, &["Export", "Search", "Sharing"]))
+        .publish_now(features(None, &["Export", "Search", "Sharing"]))
         .expect("publish");
     store
         .set_picks(
@@ -398,7 +463,7 @@ fn what_is_wanted_carries_over_to_the_next_version_by_name() {
 
     // v2: Search is gone and Comments is new.
     store
-        .publish(features(
+        .publish_now(features(
             Some(id.clone()),
             &["Export", "Sharing", "Comments"],
         ))
@@ -427,7 +492,7 @@ fn what_is_wanted_carries_over_to_the_next_version_by_name() {
             ("Sharing.png".to_string(), b"b".to_vec()),
         ];
     }
-    store.publish(single).expect("v3");
+    store.publish_now(single).expect("v3");
     let picks = store.read_picks(&id, 3);
     assert!(picks.topic(0).wanted.is_empty());
     assert_eq!(picks.topic(0).pick, None);

@@ -76,11 +76,11 @@ use agentz_protocol::diff::DiffScope;
 use agentz_protocol::models::ModelPreferences;
 use agentz_protocol::thread::{
     ConnectionStatus, Entry, FailedMessage, FileDiff, HandoffSource, LostHistory, ModeSwitch,
-    PlanItem, QueuedMessage, SessionRestore, ThreadAgent, ToolAnswer, ToolCall, TurnOutcome,
-    TurnTime,
+    PlanItem, QueueRefusal, QueuedMessage, SessionRestore, ThreadAgent, ToolAnswer, ToolCall,
+    TurnOutcome, TurnTime,
 };
 use agentz_protocol::workspace::{SetupStepState, WorkspaceChoice, WorkspaceSetup};
-use agentz_protocol::{CAPABILITY_THREAD_DIFF, PromptPart, Request, Response};
+use agentz_protocol::{PromptPart, Request, Response};
 use gpui::{DismissEvent, TestAppContext, VisualTestContext, point};
 use markdown::{MarkdownElement, MarkdownStyle};
 use projects::{
@@ -102,7 +102,6 @@ use super::handoffs::{model_switch_label, turn_model_tooltip};
 use super::header::MIN_HEADER_TITLE_WIDTH;
 use super::images::{MESSAGE_IMAGE_SIZE, TOOL_IMAGE_SIZE, WorkImageSource, viewed_work_images};
 use super::limit_notice::limit_notice_text;
-use super::model_settings::select_choice_name;
 use super::permissions::chosen_words;
 use super::rendered_markdown::{as_code_block, as_streaming_code_block};
 use super::subthreads::{working_threads, working_tooltip};
@@ -206,34 +205,8 @@ fn open_in(
     (view, cx)
 }
 
-/// Opens every folded turn and run, for tests of the rows folded in them.
 fn open_work(view: &Entity<AgentView>, cx: &mut VisualTestContext) {
-    view.update(cx, |view, cx| {
-        loop {
-            let closed: Vec<Row> = view
-                .rows
-                .iter()
-                .filter(|row| match row {
-                    Row::TurnHead(head) => !head.is_open,
-                    Row::Group(group) => !group.is_open,
-                    _ => false,
-                })
-                .cloned()
-                .collect();
-            if closed.is_empty() {
-                break;
-            }
-            for row in closed {
-                match row {
-                    Row::TurnHead(head) => view.opened_turns.insert(head.start),
-                    Row::Group(group) => view.opened_groups.insert(group.entries.start),
-                    _ => false,
-                };
-            }
-            view.lay_out_rows(&[], cx);
-        }
-        cx.notify();
-    });
+    view.update(cx, |view, cx| view.open_work_for_test(cx));
     cx.run_until_parked();
 }
 

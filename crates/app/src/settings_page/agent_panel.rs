@@ -90,6 +90,9 @@ pub(super) struct AgentPanel {
     /// once it sets its own.
     pub(super) env_follows: bool,
     pub(super) env_rows: Vec<EnvRow>,
+    /// What the rows said when they were last saved or given their values: only another is
+    /// something to save.
+    pub(super) env_known: BTreeMap<String, String>,
     /// Whose sessions `sessions` are.
     pub(super) sessions_account: Option<AccountId>,
     /// Listed when the Threads tab first opens; `None` before.
@@ -243,9 +246,14 @@ impl AgentPanel {
 /// An account's connection to the agent, without a session, in the account's home: whether
 /// it's logged in, and its login rows. Alive only while the agent's page is open.
 pub(super) struct AccountSession {
+    /// The machine's connection it was opened on, and ends with
+    /// ([`ServerClient::connection_number`]).
+    pub(super) connection_number: u64,
     pub(super) connection: Entity<AgentThread>,
     pub(super) login: Entity<AgentLogin>,
     pub(super) elicitation_cards: Vec<Entity<ElicitationCard>>,
+    /// Whether the connection was logging in when last seen, to notice when it's done.
+    pub(super) was_authenticating: bool,
     pub(super) _subscription: Subscription,
 }
 

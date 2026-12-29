@@ -1,21 +1,17 @@
-//! The phone's headers (`design/mobile-view`, topic 3 B): the one over the list of threads
-//! (project switcher, New, avatar), padded by the top safe-area inset so its background runs
+//! The phone's headers (`design/phone`): the one over the list of threads
+//! (project switcher, Usage and Settings), padded by the top safe-area inset so its background runs
 //! under the status bar (topic 15 A). The pushed thread's header and the attention banner are in
 //! `mobile_thread_header.rs`.
 
-use gpui::{App, Context, Entity, FontWeight, MouseButton, WeakEntity, Window};
+use gpui::{App, Context, Div, FontWeight, Stateful, Window};
 use ui::rems_from_px;
-use ui::{ButtonLike, ContextMenu, PopoverMenu, prelude::*};
+use ui::{ButtonLike, PopoverMenu, prelude::*};
 
 use super::Shell;
-use super::account_menu::{
-    build_account_menu, is_session_expired, render_account_picture, render_signed_out_picture,
-    signed_in_account,
-};
+use super::account_menu::{render_account_picture, render_signed_out_picture, signed_in_account};
+use crate::controls::ActionStyle;
 use crate::project_info::render_project_icon;
 use crate::project_switcher::ProjectSwitcher;
-use crate::user_account::UserAccountStore;
-use crate::user_account_modal::UserAccountModalMode;
 use crate::{NewThread, responsive};
 
 /// The icon size the mocks draw the phone chrome's icons at (`top-nav-B`, `home-screen-A`).
@@ -24,9 +20,7 @@ pub(super) fn chrome_icon_size() -> ui::IconSize {
 }
 
 impl Shell {
-    /// Over the list of threads (`top-nav-B`): the project switcher, New and the avatar.
-    /// Settings is in the avatar's menu: at phone width every chrome button costs the list's
-    /// width.
+    /// Over the list of threads: the project switcher, Usage and Settings, one tap each.
     pub(super) fn render_mobile_home_header(&self, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors();
         let border = colors.border;
@@ -109,26 +103,6 @@ impl Shell {
             .anchor(gpui::Anchor::TopLeft)
             .offset(gpui::point(px(0.), px(4.)));
 
-        // The hit area is the Apple HIG's 44 px though the mock's touch target reads smaller
-        // (topic 16 D).
-        let new_button = div()
-            .id("mobile-new-button")
-            .debug_selector(|| "mobile-new-button".into())
-            .size(responsive::TOUCH_TARGET_MIN)
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded_full()
-            .cursor_pointer()
-            .hover(|style| style.bg(colors.element_hover))
-            .on_click(|_, window, cx| window.dispatch_action(Box::new(NewThread), cx))
-            .child(
-                Icon::new(IconName::Plus)
-                    .size(chrome_icon_size())
-                    .color(Color::Muted),
-            );
-
         v_flex()
             .id("mobile-home-header")
             .debug_selector(|| "mobile-home-header".into())
@@ -153,122 +127,91 @@ impl Shell {
                             .child(switcher),
                     )
                     .child(div().flex_1())
-                    .child(new_button)
-                    .child(self.render_mobile_avatar(cx)),
+                    .child(
+                        header_button("mobile-usage", "Usage", cx)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_usage(&crate::OpenUsage, window, cx)
+                            }))
+                            .child(
+                                Icon::new(IconName::Gauge)
+                                    .size(chrome_icon_size())
+                                    .color(Color::Muted),
+                            ),
+                    )
+                    .child(self.render_mobile_settings_button(cx)),
             )
             .into_any_element()
     }
 
-    /// The phone avatar (`top-nav-B`): the desktop avatar's initial circle and sync dot at
-    /// phone size. Its menu carries what the phone's header has no room for — Settings and
-    /// Usage — beside the account's own entries.
-    fn render_mobile_avatar(&self, cx: &mut Context<Self>) -> AnyElement {
-        let colors = cx.theme().colors();
-        let behind = colors.panel_background;
-        let shell = cx.entity().downgrade();
-        let account = signed_in_account(cx);
-        let picture = match &account {
+    /// New Thread, over the end of the list where the thumb that scrolls it is.
+    pub(super) fn render_mobile_new_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let look = ActionStyle::Primary.look(cx);
+        let insets = responsive::SafeAreaInsets::current();
+        div()
+            .id("mobile-new-button")
+            .debug_selector(|| "mobile-new-button".into())
+            .role(gpui::Role::Button)
+            .aria_label("New Thread")
+            // A tap on it isn't one on the row under it.
+            .occlude()
+            .absolute()
+            .right(px(16.))
+            .bottom(px(16.) + insets.bottom)
+            .size(px(56.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .bg(look.background)
+            .shadow_lg()
+            .cursor_pointer()
+            .active(move |style| style.bg(look.pressed))
+            .on_click(|_, window, cx| window.dispatch_action(Box::new(NewThread), cx))
+            .child(
+                Icon::new(IconName::Plus)
+                    .size(ui::IconSize::Custom(rems_from_px(24_f32)))
+                    .color(Color::Custom(look.text)),
+            )
+            .into_any_element()
+    }
+
+    /// Settings, whose first card is the account: its picture and how its sync goes while
+    /// signed in, as the desktop's title bar has them, else the gear.
+    fn render_mobile_settings_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let behind = cx.theme().colors().panel_background;
+        let picture = match signed_in_account(cx) {
             Some(account) => render_account_picture(account.read(cx), px(30.), behind, cx),
             None => {
-                let person = div()
-                    .size(px(30.))
-                    .rounded_full()
-                    .border_1()
-                    .border_color(colors.border)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        Icon::new(IconName::Person)
-                            .size(IconSize::Small)
-                            .color(Color::Muted),
-                    )
+                let gear = Icon::new(IconName::Settings)
+                    .size(chrome_icon_size())
+                    .color(Color::Muted)
                     .into_any_element();
-                render_signed_out_picture(person, behind, cx)
+                render_signed_out_picture(gear, behind, cx)
             }
         };
-        div()
-            .debug_selector(|| "mobile-avatar".into())
-            .flex_none()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(
-                PopoverMenu::new("mobile-avatar-popover")
-                    .menu(move |window, cx| {
-                        let own_entries = {
-                            let shell = shell.clone();
-                            move |menu| settings_and_usage(menu, &shell)
-                        };
-                        Some(match &account {
-                            Some(account) => build_account_menu(
-                                account,
-                                &shell,
-                                move |menu| own_entries(menu).separator(),
-                                window,
-                                cx,
-                            ),
-                            None => build_signed_out_menu(&shell, own_entries, window, cx),
-                        })
-                    })
-                    .trigger(avatar_button().child(picture))
-                    .anchor(gpui::Anchor::TopRight)
-                    .offset(gpui::point(px(0.), px(4.))),
-            )
+        header_button("mobile-avatar", "Settings", cx)
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.open_settings(&crate::OpenSettings, window, cx)
+            }))
+            .child(picture)
             .into_any_element()
     }
 }
 
-/// The avatar's trigger, a finger's size round its smaller circle.
-fn avatar_button() -> ButtonLike {
-    ButtonLike::new("mobile-avatar-trigger")
-        .style(ButtonStyle::Transparent)
-        .width(responsive::TOUCH_TARGET_MIN)
-        .height(responsive::TOUCH_TARGET_MIN.into())
-}
-
-/// Sign In and the phone's own entries. A phone shows no tooltips, so an expired session is
-/// said here.
-fn build_signed_out_menu(
-    shell: &WeakEntity<Shell>,
-    own_entries: impl FnOnce(ContextMenu) -> ContextMenu + 'static,
-    window: &mut Window,
-    cx: &mut App,
-) -> Entity<ContextMenu> {
-    let has_account = UserAccountStore::try_global(cx).is_some();
-    let expired = is_session_expired(cx);
-    let shell = shell.clone();
-    ContextMenu::build(window, cx, move |menu, _, _| {
-        let menu = menu
-            .when(expired, |menu| menu.header("Session expired"))
-            .when(has_account, |menu| {
-                menu.entry("Sign In…", None, move |window, cx| {
-                    shell
-                        .update(cx, |shell, cx| {
-                            shell.open_user_account_modal(UserAccountModalMode::SignIn, window, cx)
-                        })
-                        .ok();
-                })
-                .separator()
-            });
-        own_entries(menu)
-    })
-}
-
-/// Settings and Usage, the entries the phone's header has no room for, in the avatar's menu.
-fn settings_and_usage(menu: ContextMenu, shell: &WeakEntity<Shell>) -> ContextMenu {
-    let settings_shell = shell.clone();
-    let usage_shell = shell.clone();
-    menu.entry("Settings", None, move |window, cx| {
-        settings_shell
-            .update(cx, |shell, cx| {
-                shell.open_settings(&crate::OpenSettings, window, cx)
-            })
-            .ok();
-    })
-    .entry("Usage", None, move |window, cx| {
-        usage_shell
-            .update(cx, |shell, cx| {
-                shell.open_usage(&crate::OpenUsage, window, cx)
-            })
-            .ok();
-    })
+/// A button of the list's header, a finger's size round its icon.
+fn header_button(id: &'static str, label: &'static str, cx: &App) -> Stateful<Div> {
+    let pressed = cx.theme().colors().element_hover;
+    div()
+        .id(id)
+        .debug_selector(move || id.into())
+        .role(gpui::Role::Button)
+        .aria_label(label)
+        .size(responsive::TOUCH_TARGET_MIN)
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .cursor_pointer()
+        .active(move |style| style.bg(pressed))
 }

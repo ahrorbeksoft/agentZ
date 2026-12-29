@@ -18,6 +18,7 @@ use crate::panel_layouts::MIN_TABBED_PANEL_WIDTH as MIN_DIFF_PANEL_WIDTH;
 use crate::panel_layouts::{
     DEFAULT_SIDEBAR_WIDTH, MIN_AGENT_PANEL_WIDTH, MIN_SIDEBAR_WIDTH, PanelLayouts,
 };
+use crate::view_part::still;
 use crate::window_decorations;
 
 /// The narrowest a conversation gets beside the docked thread panel, as the thread's view
@@ -161,12 +162,14 @@ impl Shell {
         }
         let notice = self.sidebar.read(cx).render_refusal_notice(cx)?;
         let insets = crate::responsive::SafeAreaInsets::current();
+        // Over a phone's message box rather than on it.
+        let gap = if self.is_phone { px(72.) } else { px(8.) };
         Some(
             h_flex()
                 .absolute()
                 .left_0()
                 .right_0()
-                .bottom(insets.bottom + px(8.))
+                .bottom(insets.bottom + gap)
                 .justify_center()
                 .child(notice)
                 .into_any_element(),
@@ -242,18 +245,29 @@ impl Shell {
             .flex_none()
             .h_full()
             .w(width)
-            .child(self.sidebar.clone())
+            .child(self.draw_sidebar(cx))
             .when(!is_touch, |sidebar| {
                 sidebar.child(self.render_sidebar_edge(cx))
             })
             .into_any_element()
     }
 
+    /// The sidebar, which stays as it was drawn while its list does. It's told what a thread
+    /// held from it would do where it is as the window is drawn, which is too late to tell it
+    /// that way, so while one is held it's drawn on each frame.
+    pub(super) fn draw_sidebar(&self, cx: &App) -> AnyElement {
+        if self.sidebar.read(cx).carried_thread(cx).is_some() || cx.has_active_drag() {
+            self.sidebar.clone().into_any_element()
+        } else {
+            still(&self.sidebar)
+        }
+    }
+
     /// The sidebar over the content, where the window has no room for it beside.
     pub(super) fn render_sidebar_drawer(&self, cx: &mut Context<Self>) -> AnyElement {
         crate::sidebar_drawer::render_sidebar_drawer(
             "sidebar-drawer",
-            self.sidebar.clone().into_any_element(),
+            self.draw_sidebar(cx),
             cx.listener(|this, _, _, cx| {
                 this.tablet_drawer_open = false;
                 cx.notify();

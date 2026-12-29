@@ -110,7 +110,9 @@ async fn an_idle_agent_starts_again_on_another_network() {
 /// change again: their next connection is a new one.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_agent_that_would_lose_something_is_kept() {
-    for (loads, first_message) in [(true, "leave-running exec sleep 600"), (false, "hello")] {
+    // Long enough to outlast this test's slowest step, and short, as nothing ends it when the
+    // test's process does first.
+    for (loads, first_message) in [(true, "leave-running exec sleep 60"), (false, "hello")] {
         let Some((server, mut client, network)) = on_network(loads).await else {
             return;
         };

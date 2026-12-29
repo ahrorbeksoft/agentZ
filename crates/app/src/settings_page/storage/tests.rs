@@ -14,6 +14,7 @@ use agentz_protocol::{Request, Response};
 use gpui::{TestAppContext, VisualTestContext};
 use projects::{ProjectsSnapshot, Thread, ThreadId, WorkspaceKind};
 
+use super::super::rows::LAZY_ROWS_MADE;
 use super::super::{Section, SettingsPageEvent};
 use super::groups::version_major;
 use super::*;
@@ -256,6 +257,85 @@ fn storage_lists_the_biggest_first_and_deletes_after_asking(cx: &mut TestAppCont
         .collect();
     assert_eq!(cleared, [StorageCache::Node, StorageCache::RegistryCache]);
     assert!(page.read_with(cx, |page, _| page.storage_page.error.is_none()));
+}
+
+/// With a thousand chats, a hover makes only the rows in view, and so does a scroll: each was
+/// made and laid out again as the pointer crossed a row. All of them can be scrolled to, and
+/// they're measured again at another text size.
+#[gpui::test]
+fn only_the_rows_in_view_are_made(cx: &mut TestAppContext) {
+    let client = cx.update(|cx| {
+        crate::init_for_test(cx);
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
+        client.read(cx).projects().clone().update(cx, |store, cx| {
+            let threads = (1..=1_000)
+                .map(|id| thread(id, ProjectId::CHATS, &format!("Chat {id}"), None))
+                .collect();
+            store.set_snapshot(
+                ProjectsSnapshot {
+                    threads,
+                    ..Default::default()
+                },
+                cx,
+            )
+        });
+        crate::machines::init_for_test(vec![client.clone()], cx);
+        client
+    });
+    let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
+    cx.simulate_resize(gpui::size(px(1100.), px(1500.)));
+    page.update_in(cx, |page, window, cx| {
+        page.select(Section::Storage, window, cx)
+    });
+    let threads = (1..=1_000)
+        .map(|id| ThreadStorage {
+            thread_id: ThreadId(id),
+            bytes: 2_000_000 - id,
+        })
+        .collect();
+    client.update(cx, |client, cx| {
+        client.set_storage_for_test(
+            Storage {
+                threads,
+                ..storage()
+            },
+            cx,
+        )
+    });
+    cx.run_until_parked();
+
+    let made = |cx: &mut VisualTestContext, act: &dyn Fn(&mut VisualTestContext)| {
+        let before = LAZY_ROWS_MADE.get();
+        act(cx);
+        cx.run_until_parked();
+        LAZY_ROWS_MADE.get() - before
+    };
+    let first = cx
+        .debug_bounds("storage-thread-1")
+        .expect("the biggest is in view");
+    let hovered = made(cx, &|cx| {
+        cx.simulate_mouse_move(first.center(), None, gpui::Modifiers::none())
+    });
+    assert!((1..300).contains(&hovered), "{hovered} rows for a hover");
+    let to_the_end = |cx: &mut VisualTestContext| {
+        cx.simulate_event(gpui::ScrollEvent {
+            position: first.center(),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-100_000.))),
+            ..Default::default()
+        })
+    };
+    let scrolled = made(cx, &to_the_end);
+    assert!(scrolled < 300, "{scrolled} rows for a scroll");
+    assert!(cx.debug_bounds("storage-server-log").is_some());
+
+    let height = |cx: &mut VisualTestContext| {
+        page.read_with(cx, |page, _| page.content_list.max_offset_for_scrollbar().y)
+    };
+    let before = height(cx);
+    cx.update(|window, _| window.set_rem_size(px(24.)));
+    page.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert!(height(cx) > before * 1.2);
 }
 
 /// The cleanup rules change at once and go to the server; Clean Up Now runs them once one

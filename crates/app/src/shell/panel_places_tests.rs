@@ -10,12 +10,15 @@ use agentz_protocol::{Request, Response};
 use base64::Engine as _;
 use gpui::{Modifiers, TestAppContext, VisualTestContext, point, size};
 
+use super::full_place::tests::open_five;
 use super::panel_tests::support::{key, open_tab, thread_has_focus};
 use super::panel_tests::{open, open_beside, open_shell, set_panel};
 use super::terminal_tests::{list, terminal};
 use super::*;
 use crate::tabbed_panel::{PanelState, PanelTab};
 use crate::{ToggleDiff, ToggleSidePanel};
+
+const PAY: &str = "/tmp/demo/src/pay.ts";
 
 fn file(path: &str) -> PanelTab {
     PanelTab::file(MachineId::Local, std::path::Path::new(path))
@@ -34,7 +37,7 @@ fn answer_files(shell: &Entity<Shell>, cx: &mut VisualTestContext) {
         client.update(cx, |client, cx| {
             client.set_online_for_test(cx);
             client.answer_for_test(move |request| match request {
-                Request::BrowserFiles(BrowserFilesRequest::ReadFile(path)) => {
+                Request::BrowserFiles(BrowserFilesRequest::ReadFile { path, .. }) => {
                     Some(Response::BrowserFiles(BrowserFilesResponse::File {
                         name: path.display().to_string(),
                         data: data.clone(),
@@ -136,6 +139,90 @@ fn changes_are_as_they_were_left(cx: &mut TestAppContext) {
         shell.sync_panel(cx);
     });
     assert!(!is_kept(cx));
+}
+
+/// Behind another tab or under Settings, Changes asks for nothing, though the folder is read
+/// every few seconds in front and a turn ends meanwhile. In front again it loads what changed,
+/// and a finished turn's changes, which can't have, not at all.
+#[gpui::test]
+fn changes_load_only_while_they_show(cx: &mut TestAppContext) {
+    let (shell, cx) = open_five(cx);
+    set_panel(&shell, PanelState::Open, cx);
+    open_tab(&shell, PanelTab::Changes, cx);
+    let client = cx.update(|_, cx| Machines::local(cx));
+    let loads = |cx: &mut VisualTestContext| {
+        client.read_with(cx, |client, _| {
+            let sent = client.sent_for_test();
+            sent.iter()
+                .filter(|request| matches!(request, Request::ThreadDiff { .. }))
+                .count()
+        })
+    };
+    let end_a_turn = |cx: &mut VisualTestContext| {
+        let store = client.read_with(cx, |client, _| client.projects().clone());
+        store.update(cx, |store, cx| {
+            let mut snapshot = store.snapshot();
+            for thread in &mut snapshot.threads {
+                thread.completed_at = Some(
+                    thread.completed_at.unwrap_or(std::time::UNIX_EPOCH) + Duration::from_secs(60),
+                );
+            }
+            store.set_snapshot(snapshot, cx);
+        });
+        cx.run_until_parked();
+    };
+    let wait = |cx: &mut VisualTestContext| {
+        cx.executor().advance_clock(Duration::from_secs(11));
+        cx.run_until_parked();
+    };
+
+    // The latest turn's changes stay as they are while no turn ends.
+    let mut expected = loads(cx);
+    open_tab(&shell, file(PAY), cx);
+    open_tab(&shell, PanelTab::Changes, cx);
+    assert_eq!(loads(cx), expected);
+    open_tab(&shell, file(PAY), cx);
+    end_a_turn(cx);
+    assert_eq!(loads(cx), expected, "out of sight");
+    open_tab(&shell, PanelTab::Changes, cx);
+    expected += 1;
+    assert_eq!(loads(cx), expected);
+
+    let changes = shell
+        .read_with(cx, |shell, _| shell.diff_panel.clone())
+        .expect("Changes");
+    changes.update(cx, |changes, cx| {
+        changes.set_scope(DiffScope::WorkingTree, cx)
+    });
+    wait(cx);
+    assert!(loads(cx) > expected + 1, "in front, every few seconds");
+    let cover_with_settings = |cx: &mut VisualTestContext| {
+        shell.update_in(cx, |shell, window, cx| {
+            shell.open_settings(&OpenSettings, window, cx)
+        })
+    };
+    let close_settings = |cx: &mut VisualTestContext| {
+        shell.update_in(cx, |shell, window, cx| shell.close_settings(window, cx))
+    };
+    type Step<'a> = &'a dyn Fn(&mut VisualTestContext);
+    let covers: [(Step, Step); 2] = [
+        (&|cx| open_tab(&shell, file(PAY), cx), &|cx| {
+            open_tab(&shell, PanelTab::Changes, cx)
+        }),
+        (&cover_with_settings, &close_settings),
+    ];
+    for (cover, uncover) in covers {
+        cover(cx);
+        cx.run_until_parked();
+        expected = loads(cx);
+        wait(cx);
+        assert_eq!(loads(cx), expected, "out of sight");
+        uncover(cx);
+        cx.run_until_parked();
+        assert_eq!(loads(cx), expected + 1, "at once as it shows");
+        wait(cx);
+        assert!(loads(cx) > expected + 1);
+    }
 }
 
 /// The bar scrolls to a tab opened, or selected, past its end.

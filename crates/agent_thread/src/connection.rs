@@ -189,7 +189,6 @@ async fn connect_with(
         crate::wire::InputPipe::from_stdio(stderr),
     );
     let mut wire = Wire::new(
-        &runtime,
         stdin,
         stdout,
         stderr,
@@ -199,7 +198,7 @@ async fn connect_with(
         stderr_reporter(sender.clone()),
         None,
         translator,
-    )?;
+    );
     wire.resume(&runtime);
 
     let supports_terminals = terminal_host.is_some();

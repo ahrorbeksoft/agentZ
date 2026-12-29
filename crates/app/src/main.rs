@@ -63,6 +63,7 @@ mod move_thread_form;
 mod names;
 mod new_thread_modal;
 mod open_in_editor;
+mod page_callback;
 mod pair_modal;
 mod pairing;
 mod panel_layouts;
@@ -76,12 +77,15 @@ mod quick_loading;
 mod registry_store;
 mod responsive;
 mod secret_card;
+#[cfg(target_family = "wasm")]
+mod selectable_text;
 mod server_client;
 mod settings_page;
 mod setup_card;
 mod shared_settings;
 #[cfg(not(target_family = "wasm"))]
 mod shared_ssh;
+mod sheet_drag;
 mod sheet_header;
 mod shell;
 mod shortcut_sheet;
@@ -127,6 +131,7 @@ mod usage_timeline;
 mod usage_view;
 mod user_account;
 mod user_account_modal;
+mod view_part;
 #[cfg(target_family = "wasm")]
 mod web_fonts;
 #[cfg(target_family = "wasm")]

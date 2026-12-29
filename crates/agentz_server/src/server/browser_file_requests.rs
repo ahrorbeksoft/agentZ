@@ -1,14 +1,13 @@
 //! [`Request::BrowserFiles`]: what the web app keeps on its first machine in place of files of
-//! its own (`agentz_protocol::browser_files`): the picture behind its window, copied into
-//! `backgrounds` beside the desktop app's, where the pages show it too, and Shared's skills in
-//! `shared-skills`, the folder the desktop app on this machine keeps them in; projects' icons
+//! its own (`agentz_protocol::browser_files`): Shared's skills in `shared-skills`, the folder
+//! the desktop app on this machine keeps them in; projects' icons
 //! picked from a browser's files in `project-icons`; and this machine's files, read for a
 //! browser or opened by the system for one on this machine (`system_open`).
 
 use std::path::Path;
 
 use agentz_protocol::Response;
-use agentz_protocol::browser_files::{BrowserFilesRequest, BrowserFilesResponse};
+use agentz_protocol::browser_files::{BrowserFilesRequest, BrowserFilesResponse, content_hash};
 use anyhow::{Context as _, Result};
 use base64::Engine as _;
 
@@ -31,7 +30,7 @@ impl Server {
         request: BrowserFilesRequest,
     ) {
         let data_dir = self.data_dir.clone();
-        // Copying a picture decodes and scales it, which takes a moment.
+        // Reading and writing files takes a moment.
         self.spawn_then(
             async move {
                 tokio::task::spawn_blocking(move || answer(&data_dir, request))
@@ -44,35 +43,9 @@ impl Server {
 }
 
 fn answer(data_dir: &Path, request: BrowserFilesRequest) -> Result<Response> {
-    let pictures = window_pictures::folder(data_dir);
     let skills = data_dir.join(SHARED_SKILLS_FOLDER);
     let base64 = base64::engine::general_purpose::STANDARD;
     let response = match request {
-        BrowserFilesRequest::ImportBackground { data } => {
-            let bytes = base64.decode(data).context("decoding the picture")?;
-            let name =
-                window_pictures::import_bytes(&bytes, &pictures, window_pictures::BROWSER_PREFIX)?;
-            BrowserFilesResponse::Picture(name)
-        }
-        BrowserFilesRequest::BackgroundPicture { name, soften } => {
-            anyhow::ensure!(
-                window_pictures::is_plain_name(&name),
-                "{name:?} isn't a picture's name"
-            );
-            let path = window_pictures::picture_path(&pictures, &name, soften);
-            let bytes =
-                std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
-            BrowserFilesResponse::Data(base64.encode(bytes))
-        }
-        BrowserFilesRequest::ForgetBackground { name } => {
-            // Only a browser's own: the desktop app's are its to delete.
-            anyhow::ensure!(
-                name.starts_with(window_pictures::BROWSER_PREFIX),
-                "{name:?} isn't a browser's picture"
-            );
-            window_pictures::remove(&pictures, &name)?;
-            return Ok(Response::Ok);
-        }
         BrowserFilesRequest::AddSharedSkill(files) => {
             std::fs::create_dir_all(&skills)
                 .with_context(|| format!("creating {}", skills.display()))?;
@@ -95,11 +68,15 @@ fn answer(data_dir: &Path, request: BrowserFilesRequest) -> Result<Response> {
                 &bytes,
             )?)
         }
-        BrowserFilesRequest::ReadFile(path) => {
+        BrowserFilesRequest::ReadFile { path, known } => {
             let (name, bytes) = crate::system_open::read(&path)?;
-            BrowserFilesResponse::File {
-                name,
-                data: base64.encode(bytes),
+            if known.is_some_and(|known| known == content_hash(&bytes)) {
+                BrowserFilesResponse::Unchanged
+            } else {
+                BrowserFilesResponse::File {
+                    name,
+                    data: base64.encode(bytes),
+                }
             }
         }
         BrowserFilesRequest::OpenWithSystem(path) => {

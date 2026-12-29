@@ -157,6 +157,10 @@ pub struct ToolCall {
     /// `terminal_exit`, Claude Agent's on its terminal output, Antigravity's `rawOutput`.
     #[serde(default)]
     pub exit_code: Option<i32>,
+    /// The agent's own id for what the call left running in the background, by which it speaks
+    /// of it later. Kept from the call's first answer, which its output can take the place of.
+    #[serde(default)]
+    pub task_id: Option<String>,
     /// Files and pages the tool gave back as links (ACP's `resource_link`).
     #[serde(default)]
     pub links: Vec<ToolLink>,
@@ -164,6 +168,25 @@ pub struct ToolCall {
     /// ([`ToolCall::SENT_LIMIT`]): for "What the Agent Sent".
     #[serde(default)]
     pub sent: Vec<String>,
+}
+
+/// The exit code a line says, when it says nothing else.
+fn exit_code_in(line: &str) -> Option<i32> {
+    let line = line.trim().trim_start_matches('[').trim_end_matches(']');
+    let line = line.to_ascii_lowercase();
+    let code = [
+        "exit code",
+        "exited with code",
+        "exited with exit code",
+        "process exited with code",
+        "command exited with code",
+    ]
+    .iter()
+    .find_map(|words| line.strip_prefix(words))?;
+    code.trim_start_matches([':', '=', ' '])
+        .trim_end_matches('.')
+        .parse()
+        .ok()
 }
 
 /// A file or page a tool gave back as a link.
@@ -223,6 +246,22 @@ impl ToolAnswer {
 }
 
 impl ToolCall {
+    /// How the command it ran ended: as the agent said apart from the output, or in a line of
+    /// the output that says only that. Before it, as Claude Agent's "Exit code 1" and
+    /// Antigravity's "Command exited with code 1.", or after it, as Devin's "Exited with code 1"
+    /// and agentZ's own "[Process exited with code 1]".
+    pub fn command_exit_code(&self) -> Option<i32> {
+        let first = |text: &String| {
+            text.lines()
+                .find(|line| !line.starts_with("```"))
+                .and_then(exit_code_in)
+        };
+        let last = |text: &String| text.lines().rev().find_map(exit_code_in);
+        self.exit_code
+            .or_else(|| self.text.iter().find_map(first))
+            .or_else(|| self.text.iter().rev().find_map(last))
+    }
+
     /// A tool call with nothing in it yet.
     pub fn new(
         id: acp::ToolCallId,
@@ -253,6 +292,7 @@ impl ToolCall {
             tool_name: None,
             folder: None,
             exit_code: None,
+            task_id: None,
             links: Vec::new(),
             sent: Vec::new(),
         }
@@ -281,6 +321,17 @@ pub struct QueuedMessage {
     /// The id the client that sent it gave it ([`crate::Request::QueueMessage`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message_id: Option<u64>,
+}
+
+/// Why a message stays in the queue though it was to be sent ([`super::ThreadState::queue_refusal`]).
+/// The server tries it again by itself after a while, and at once on Send Now or anything else
+/// the user does with the queue.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QueueRefusal {
+    /// The [`QueuedMessage::id`].
+    pub message: u64,
+    /// A few words, to show under it.
+    pub reason: SharedString,
 }
 
 /// Where one of the user's messages a client gave an id ([`crate::Request::Prompt`]) is, for

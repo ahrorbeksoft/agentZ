@@ -1,4 +1,5 @@
 use super::*;
+use crate::form_fields::{ScopeForTest, press_focused};
 
 fn forwards(page: &str) -> Vec<(String, u16)> {
     loopback_forwards(page)
@@ -117,16 +118,16 @@ fn only_machines_nothing_forwards_to_take_the_address(cx: &mut gpui::TestAppCont
             })
         };
         login.update(cx, |login, cx| {
-            login.address.update(cx, |input, cx| {
+            let address = login.page_callback.read(cx).address().clone();
+            address.update(cx, |input, cx| {
                 input.set_text("http://localhost:54321/", cx)
             })
         });
         cx.run_until_parked();
         assert_eq!(sent(cx), []);
         login.update(cx, |login, cx| {
-            login
-                .address
-                .update(cx, |input, cx| input.set_text(address, cx))
+            let field = login.page_callback.read(cx).address().clone();
+            field.update(cx, |input, cx| input.set_text(address, cx))
         });
         cx.run_until_parked();
         assert_eq!(
@@ -138,7 +139,9 @@ fn only_machines_nothing_forwards_to_take_the_address(cx: &mut gpui::TestAppCont
         );
         // The test client isn't connected: its error shows as the server's would.
         assert!(
-            login.read_with(cx, |login, _| login.address_error.is_some()),
+            login.read_with(cx, |login, cx| {
+                login.page_callback.read(cx).address_error().is_some()
+            }),
             "the failed request's error shows"
         );
     }
@@ -152,7 +155,8 @@ fn open<'a>(
     cx: &'a mut gpui::TestAppContext,
 ) -> (Entity<AgentLogin>, &'a mut gpui::VisualTestContext) {
     let client = client.clone();
-    cx.add_window_view(move |_, cx| {
+    let mut opened = None;
+    let (_, cx) = cx.add_window_view(|_, cx| {
         let thread = AgentThread::shared(&client, projects::ThreadId(thread_id), cx);
         thread.update(cx, |thread, cx| {
             thread.update_state_for_test(
@@ -167,8 +171,11 @@ fn open<'a>(
                 cx,
             )
         });
-        AgentLogin::new(thread, LoginLayout::Card, None, cx)
-    })
+        let login = cx.new(|cx| AgentLogin::new(thread, LoginLayout::Card, None, cx));
+        opened = Some(login.clone());
+        ScopeForTest(login.into())
+    });
+    (opened.expect("the login"), cx)
 }
 
 /// A machine reached over the network: the app listens on the port the login's page comes
@@ -227,7 +234,11 @@ fn a_network_machines_login_completes_when_the_browser_comes_back(cx: &mut gpui:
     let (login, cx) = open(&client, 1, page(port), cx);
     cx.run_until_parked();
     assert!(cx.debug_bounds("login-paste-address").is_some());
-    login.update(cx, |login, cx| login.listen_for_callback(&page(port), cx));
+    login.update(cx, |login, cx| {
+        login
+            .page_callback
+            .update(cx, |callback, cx| callback.listen(&page(port), cx))
+    });
     cx.run_until_parked();
     assert!(cx.debug_bounds("login-paste-address").is_none());
 
@@ -276,15 +287,200 @@ fn a_network_machines_login_completes_when_the_browser_comes_back(cx: &mut gpui:
         )
     });
     cx.run_until_parked();
-    assert!(login.read_with(cx, |login, _| login.callback.is_none()));
+    assert!(!login.read_with(cx, |login, cx| login.page_callback.read(cx).is_listening()));
 
     // A port taken here leaves the paste field.
     let taken = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
     let port = taken.local_addr().expect("its address").port();
     let (login, cx) = open(&client, 2, page(port), cx);
-    login.update(cx, |login, cx| login.listen_for_callback(&page(port), cx));
+    login.update(cx, |login, cx| {
+        login
+            .page_callback
+            .update(cx, |callback, cx| callback.listen(&page(port), cx))
+    });
     cx.run_until_parked();
-    assert!(login.read_with(cx, |login, _| login.callback.is_none()));
+    assert!(!login.read_with(cx, |login, cx| login.page_callback.read(cx).is_listening()));
     assert!(cx.debug_bounds("login-paste-address").is_some());
     drop(taken);
+}
+
+/// An SSH machine whose port can't be forwarded, as when only the relay reaches it: the app
+/// listens for the browser here, and the page opens as it would have. With that port taken
+/// here too, it says so and takes the address. A page the machine itself serves isn't opened:
+/// its address would reach whatever has the port here.
+#[gpui::test]
+fn a_login_goes_on_when_its_port_cant_be_forwarded(cx: &mut gpui::TestAppContext) {
+    use crate::machines::MachineId;
+    use crate::server_client::{ServerClient, Transport};
+
+    let client = cx.update(|cx| {
+        crate::init_for_test(cx);
+        let client = ServerClient::new_for_test(MachineId::Local, "Studio".into(), cx);
+        client.update(cx, |client, cx| {
+            client.set_online_for_test(cx);
+            client.set_transport_for_test(Transport::Ssh("devbox".into()));
+        });
+        crate::machines::init_for_test(vec![client.clone()], cx);
+        client
+    });
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+    let port = |listener: &std::net::TcpListener| {
+        listener
+            .local_addr()
+            .expect("the listener's address")
+            .port()
+    };
+    let free = {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        port(&listener)
+    };
+    let returning = |port: u16| -> SharedString {
+        format!(
+            "https://claude.ai/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A{port}\
+             %2Fcallback&state=s"
+        )
+        .into()
+    };
+    let served: SharedString = format!("http://localhost:{}/start", port(&taken)).into();
+    for (thread_id, page, opens, pastes, says_why) in [
+        (1, returning(free), true, false, false),
+        (2, returning(port(&taken)), true, true, true),
+        (3, served, false, false, true),
+    ] {
+        cx.update(|cx| cx.open_url("https://example.com/before"));
+        let (login, cx) = open(&client, thread_id, page.clone(), cx);
+        login.update(cx, |login, cx| {
+            login.page_callback.update(cx, |callback, cx| {
+                callback.forwarded(page.clone(), Err(anyhow::anyhow!("no route to host")), cx)
+            })
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            cx.opened_url().as_deref() == Some(page.as_ref()),
+            opens,
+            "{page}"
+        );
+        assert_eq!(
+            cx.debug_bounds("login-paste-address").is_some(),
+            pastes,
+            "{page}"
+        );
+        login.read_with(cx, |login, cx| {
+            assert_eq!(
+                login.page_callback.read(cx).error().is_some(),
+                says_why,
+                "{page}"
+            );
+        });
+    }
+}
+
+/// Check Again answers, though the login is as it was: that it checks, then what it found,
+/// for a moment. Pressed with Enter, it leaves the keys in the card.
+#[gpui::test]
+fn check_again_says_what_it_found(cx: &mut gpui::TestAppContext) {
+    use crate::machines::MachineId;
+    use crate::server_client::ServerClient;
+
+    let client = cx.update(|cx| {
+        crate::init_for_test(cx);
+        let client = ServerClient::new_for_test(MachineId::Local, "Studio".into(), cx);
+        crate::machines::init_for_test(vec![client.clone()], cx);
+        client
+    });
+    let (login, cx) = open(&client, 1, PAGE.into(), cx);
+    login.update(cx, |login, cx| {
+        login.thread.update(cx, |thread, cx| {
+            thread.update_state_for_test(
+                |state| {
+                    state.authenticating = None;
+                    state.login_page = None;
+                    state.status = ConnectionStatus::AuthRequired;
+                    state.auth_methods = vec![acp::AuthMethod::Terminal(
+                        acp::AuthMethodTerminal::new("terminal", "Log in in a terminal"),
+                    )];
+                },
+                cx,
+            )
+        });
+    });
+    cx.run_until_parked();
+    login.update_in(cx, |login, window, cx| {
+        window.focus(&login.focus_handle, cx);
+    });
+    cx.run_until_parked();
+    // Past the one way to log in.
+    cx.simulate_keystrokes("tab tab");
+    press_focused(cx);
+    let check = |cx: &mut gpui::VisualTestContext| login.read_with(cx, |login, _| login.check);
+    assert!(check(cx) == Some(LoginCheck::Checking));
+    cx.executor().advance_clock(CHECK_SHOWS_FOR);
+    cx.run_until_parked();
+    assert!(check(cx) == Some(LoginCheck::StillLoggedOut));
+    let has_keys = login.update_in(cx, |login, window, cx| {
+        login.focus_handle.contains_focused(window, cx)
+    });
+    assert!(has_keys);
+    cx.executor().advance_clock(CHECK_RESULT_SHOWS_FOR);
+    cx.run_until_parked();
+    assert!(check(cx).is_none());
+}
+
+/// A login the machine didn't take never starts: the step says why, with Retry, in place of
+/// saying for good that it's logging in. A key it didn't take is there again to be put right.
+#[gpui::test]
+fn a_login_that_never_starts_says_why(cx: &mut gpui::TestAppContext) {
+    use crate::machines::MachineId;
+    use crate::server_client::ServerClient;
+
+    let client = cx.update(|cx| {
+        crate::init_for_test(cx);
+        let client = ServerClient::new_for_test(MachineId::Local, "Studio".into(), cx);
+        crate::machines::init_for_test(vec![client.clone()], cx);
+        client
+    });
+    let browser = acp::AuthMethod::Agent(acp::AuthMethodAgent::new("browser", "Log in"));
+    let key = acp::AuthMethod::Agent(
+        serde_json::from_value(serde_json::json!({
+            "id": "key", "name": "API key", "_meta": {"api-key": {"provider": "mock"}}
+        }))
+        .expect("a method that takes a key"),
+    );
+    assert_eq!(login_input(&key), LoginInput::ApiKey);
+    let (login, cx) = cx.add_window_view(|_, cx| {
+        let thread = AgentThread::shared(&client, projects::ThreadId(1), cx);
+        thread.update(cx, |thread, cx| {
+            let methods = vec![browser.clone(), key.clone()];
+            thread.update_state_for_test(
+                move |state| {
+                    state.auth_methods = methods;
+                    state.status = ConnectionStatus::AuthRequired;
+                },
+                cx,
+            )
+        });
+        AgentLogin::new(thread, LoginLayout::Card, None, cx)
+    });
+    // The test's client isn't connected, so its requests fail.
+    login.update_in(cx, |login, window, cx| login.choose(browser, window, cx));
+    cx.run_until_parked();
+    assert!(login.read_with(cx, |login, cx| login.step(cx)) == LoginStep::Failed);
+    assert!(cx.debug_bounds("login-try-again").is_some());
+    login.update(cx, |login, cx| login.back(cx));
+    assert!(login.read_with(cx, |login, cx| login.step(cx)) == LoginStep::Choosing);
+
+    login.update_in(cx, |login, window, cx| {
+        login.choose(key, window, cx);
+        login
+            .api_key
+            .update(cx, |input, cx| input.set_text("sk-mistyped", cx));
+        login.submit(cx);
+        assert!(login.step(cx) == LoginStep::InProgress);
+    });
+    cx.run_until_parked();
+    login.read_with(cx, |login, cx| {
+        assert!(login.step(cx) == LoginStep::Entering { can_submit: true });
+        assert_eq!(login.api_key.read(cx).text(), "sk-mistyped");
+        assert!(login.input_error.is_some());
+    });
 }

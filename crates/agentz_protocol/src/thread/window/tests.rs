@@ -102,11 +102,15 @@ fn a_window_holds_the_newest_whole_turns() {
         .filter(|entry| matches!(entry, Entry::UserMessage(_)))
         .count();
     assert_eq!(window.outline.len(), turns_before);
-    assert_eq!(window.outline[0].entry, 0);
-    assert_eq!(window.outline[0].message, "Turn 0: fix the tests");
+    let outlines = view.turn_outlines(start);
     assert_eq!(
-        window.outline[0].reply.as_deref(),
-        Some("Turn 0 is done: the tests pass.")
+        outlines.iter().map(|turn| turn.entry).collect::<Vec<_>>(),
+        window.outline
+    );
+    assert_eq!(outlines[1].message, "Turn 1: fix the tests");
+    assert_eq!(
+        outlines[1].reply.as_deref(),
+        Some("Turn 1 is done: the tests pass.")
     );
 
     let held = window.into_view();
@@ -142,9 +146,6 @@ fn pages_go_back_from_where_the_client_is() {
     let page = view.page_before(window.page.start, Some(10));
     assert_eq!(page.start, 10);
     assert_eq!(page.entries.len(), window.page.start - 10);
-
-    // A client subscribing again keeps what it had.
-    assert_eq!(view.window_from(Some(12)).page.start, 12);
 }
 
 #[test]

@@ -10,7 +10,7 @@ use agentz_protocol::terminal::TerminalKey;
 use agentz_protocol::thread::{
     ConnectionStatus, Entry, SecretRequest, SecretStatus, ThreadState, ThreadView as Conversation,
 };
-use agentz_protocol::{ConnectionId, Request, Response};
+use agentz_protocol::{ConnectionId, PromptPart, Request, Response};
 use gpui::{TestAppContext, VisualTestContext};
 use projects::{ProjectsSnapshot, ThreadId};
 
@@ -413,10 +413,12 @@ fn a_deleted_draft_is_not_made_again(cx: &mut TestAppContext) {
     )));
 }
 
-/// A draft its server removed while the machine was away, typed in meanwhile, is made again
-/// there with the text, in its place.
-#[gpui::test]
-fn a_draft_removed_while_typed_in_offline_is_made_again(cx: &mut TestAppContext) {
+/// Draft 8, whose machine goes away with `leave` and comes back without it, having made 10 in
+/// its place.
+fn lose_draft(
+    leave: impl FnOnce(&Entity<AgentView>, &Entity<ServerClient>, &mut VisualTestContext),
+    cx: &mut TestAppContext,
+) -> (Entity<Shell>, &mut VisualTestContext) {
     use crate::server_client::MachineStatus;
 
     let (store, _) = init_for_drafts(cx);
@@ -442,25 +444,77 @@ fn a_draft_removed_while_typed_in_offline_is_made_again(cx: &mut TestAppContext)
         shell.open_thread(local_thread(8), window, cx)
     });
     cx.run_until_parked();
-    let set_status = |status: MachineStatus, cx: &mut VisualTestContext| {
-        client.update(cx, |client, cx| client.set_status_for_test(status, cx));
-        cx.run_until_parked();
-    };
-    set_status(MachineStatus::Reconnecting("timed out".into()), cx);
     let draft = shell
         .read_with(cx, |shell, _| shell.agent_view(local_thread(8)))
         .expect("the draft's view");
-    draft.update(cx, |view, cx| view.type_for_test("fix the header", cx));
+    leave(&draft, &client, cx);
     cx.run_until_parked();
     drop(draft);
 
-    set_status(MachineStatus::Online, cx);
+    client.update(cx, |client, cx| {
+        client.set_status_for_test(MachineStatus::Online, cx)
+    });
+    cx.run_until_parked();
     // 8 is gone; 10 is what the server makes, which its snapshot says before it answers.
     show(vec![thread_record(10, true, None)], cx);
+    (shell, cx)
+}
+
+/// A draft its server removed while the machine was away, typed in meanwhile, is made again
+/// there with the text, in its place.
+#[gpui::test]
+fn a_draft_removed_while_typed_in_offline_is_made_again(cx: &mut TestAppContext) {
+    use crate::server_client::MachineStatus;
+
+    let (shell, cx) = lose_draft(
+        |draft, client, cx| {
+            client.update(cx, |client, cx| {
+                client.set_status_for_test(MachineStatus::Reconnecting("timed out".into()), cx)
+            });
+            cx.run_until_parked();
+            draft.update(cx, |view, cx| view.type_for_test("fix the header", cx));
+        },
+        cx,
+    );
     shell.read_with(cx, |shell, cx| {
         assert_eq!(shell.active_thread, Some(local_thread(10)));
         let view = shell.agent_view(local_thread(10)).expect("the new draft");
         assert_eq!(view.read(cx).composer_text_for_test(cx), "fix the header");
+        assert!(shell.agent_view(local_thread(8)).is_none());
+    });
+}
+
+/// A draft's first message went with the connection, and its server removed the draft, which
+/// it had as empty: the message goes from the one made again in its place, once.
+#[gpui::test]
+fn a_message_goes_from_the_draft_made_again(cx: &mut TestAppContext) {
+    let (shell, cx) = lose_draft(
+        |draft, client, cx| {
+            // Not known to be gone yet: what's sent fails.
+            client.update(cx, |client, _| client.fail_unanswered_for_test());
+            draft.update(cx, |view, cx| {
+                view.type_for_test("fix the header", cx);
+                view.send_message(cx);
+            });
+        },
+        cx,
+    );
+    let sent_in: Vec<ThreadId> = sent(cx)
+        .into_iter()
+        .filter_map(|request| match request {
+            Request::Prompt {
+                connection: ConnectionId::Thread(thread),
+                prompt,
+                ..
+            } if prompt == PromptPart::text("fix the header") => Some(thread),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sent_in, [ThreadId(8), ThreadId(10)]);
+    shell.read_with(cx, |shell, cx| {
+        assert_eq!(shell.active_thread, Some(local_thread(10)));
+        let view = shell.agent_view(local_thread(10)).expect("the new draft");
+        assert_eq!(view.read(cx).composer_text_for_test(cx), "");
         assert!(shell.agent_view(local_thread(8)).is_none());
     });
 }

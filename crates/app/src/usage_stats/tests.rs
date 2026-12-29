@@ -12,7 +12,7 @@ use agentz_protocol::usage_stats::{
     CostByType, PriceSource, ScanProgress, SourceStatus, UsageAccount, UsageBucket, UsagePeriod,
     UsagePlace, UsagePrices, UsageRange, UsageSession, UsageSource, UsageStats, UsageTokens,
 };
-use agentz_protocol::{CAPABILITY_USAGE_STATS, Request, Response};
+use agentz_protocol::{Request, Response};
 use projects::{AccountId, ProjectId};
 use ui::SharedString;
 
@@ -399,8 +399,8 @@ fn ranges_end_today() {
     );
 }
 
-/// Every machine is asked; one that can't be reached or is too old says so, and one still
-/// scanning is asked again until it's done.
+/// Every machine is asked; one that can't be reached says so, and one still scanning is asked
+/// again until it's done.
 #[gpui::test]
 fn every_machine_is_asked_and_says_where_it_is(cx: &mut gpui::TestAppContext) {
     let asked = Rc::new(Cell::new(0));
@@ -408,10 +408,8 @@ fn every_machine_is_asked_and_says_where_it_is(cx: &mut gpui::TestAppContext) {
         crate::init_for_test(cx);
         let local = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         let devbox = ServerClient::new_for_test(DEVBOX, "devbox1".into(), cx);
-        let old = ServerClient::new_for_test(MachineId::Remote(2), "old".into(), cx);
         local.update(cx, |client, cx| {
             client.set_online_for_test(cx);
-            client.add_capability_for_test(CAPABILITY_USAGE_STATS);
             let asked = asked.clone();
             client.answer_for_test(move |request| {
                 let Request::UsageStats(query) = request else {
@@ -434,8 +432,7 @@ fn every_machine_is_asked_and_says_where_it_is(cx: &mut gpui::TestAppContext) {
                 Some(Response::UsageStats(answer))
             });
         });
-        old.update(cx, |client, cx| client.set_online_for_test(cx));
-        crate::machines::init_for_test(vec![local, devbox, old], cx);
+        crate::machines::init_for_test(vec![local, devbox], cx);
         let store = UsageStatsStore::new(cx);
         store.update(cx, |store, cx| {
             store.ask(StatsRange::Week, BTreeSet::new(), false, cx)
@@ -463,7 +460,6 @@ fn every_machine_is_asked_and_says_where_it_is(cx: &mut gpui::TestAppContext) {
                 })
             ),
             (DEVBOX, MachineState::CantBeReached),
-            (MachineId::Remote(2), MachineState::UpdateRequired),
         ]
     );
     cx.executor().advance_clock(SCANNING_ASK_AGAIN);
@@ -472,7 +468,7 @@ fn every_machine_is_asked_and_says_where_it_is(cx: &mut gpui::TestAppContext) {
     assert_eq!(states(cx)[0], (MachineId::Local, MachineState::Answered));
     let merged = cx.update(|cx| store.read(cx).merged(&StatsFilter::default(), cx));
     assert_eq!(merged.total.agentz.tokens.input, 100);
-    assert_eq!(store.read_with(cx, |store, _| store.partial().count()), 2);
+    assert_eq!(store.read_with(cx, |store, _| store.partial().count()), 1);
 }
 
 /// A machine that connects after Stats asked is asked then, once.
@@ -488,7 +484,6 @@ fn a_machine_that_connects_later_is_asked(cx: &mut gpui::TestAppContext) {
             store.ask(StatsRange::Week, BTreeSet::new(), false, cx)
         });
         devbox.update(cx, |client, _| {
-            client.add_capability_for_test(CAPABILITY_USAGE_STATS);
             let asked = asked.clone();
             client.answer_for_test(move |request| {
                 matches!(request, Request::UsageStats(_)).then(|| {

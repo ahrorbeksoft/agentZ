@@ -23,8 +23,8 @@ pub use elicitation::{
 };
 pub use entries::{
     BackgroundTask, BackgroundTaskKind, Compaction, Entry, ImageSize, KeyedPlan, MessageMark,
-    ModeSwitch, PlanContent, PlanItem, QueuedMessage, SessionNotice, ToolAnswer, ToolCall,
-    ToolLink,
+    ModeSwitch, PlanContent, PlanItem, QueueRefusal, QueuedMessage, SessionNotice, ToolAnswer,
+    ToolCall, ToolLink,
 };
 pub use file_diff::{DiffLineKind, FileDiff, HunkLine};
 pub use handoff::{
@@ -117,6 +117,8 @@ pub struct SessionDefaults {
 }
 
 /// Everything about a thread except its entries, which are sent separately because they grow.
+/// A field that's missing is at its default, for what an older version wrote: the app's local
+/// copies and the agents a server hands over.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ThreadState {
@@ -133,7 +135,6 @@ pub struct ThreadState {
     /// choices, or its account's defaults. Meanwhile `config_options` is still the agent's own
     /// (its default model, and that model's efforts), which isn't what the thread runs on, so
     /// clients show these over it.
-    #[serde(default)]
     pub opening_choices: Option<SessionDefaults>,
     /// Session modes from agents that predate config options.
     pub modes: Option<acp::SessionModeState>,
@@ -165,21 +166,16 @@ pub struct ThreadState {
     /// one: what the thread's new agent or account hasn't seen ([`HandoffSource::Agent`]), the
     /// conversation a fork starts with or a new session couldn't load, and forks merged back.
     /// Each stays until the agent takes a message with it.
-    #[serde(default)]
     pub pending_handoffs: Vec<PendingHandoff>,
     /// Where handoffs went with messages, in order: the conversation shows each one there.
-    #[serde(default)]
     pub handoffs: Vec<HandoffMark>,
     /// Where the agent was updated, in order: the conversation shows a divider at each.
-    #[serde(default)]
     pub agent_updates: Vec<AgentUpdate>,
     /// The MCP sign-in cards the conversation shows, each anchored after the tool call
     /// whose request needs it (design/mcp-auth topics 3+4).
-    #[serde(default)]
     pub mcp_sign_in_cards: Vec<crate::mcp_sign_in::McpSignInCard>,
     /// Where the user edited an earlier message and the conversation from it on was replaced,
     /// in order. What each replaced stays on the server ([`ReplacedPart`]).
-    #[serde(default)]
     pub edits: Vec<EditMark>,
     /// The page the agent tried to open in a browser while logging in, on a machine agentZ
     /// reaches over SSH. A browser there isn't one the user sees, so agentZ gives agents its own
@@ -191,19 +187,15 @@ pub struct ThreadState {
     pub elicitations: Vec<Elicitation>,
     /// Secrets the agent asked for with `request_secret`, oldest first: the pending ones show
     /// as cards, the rest as their tool calls' outcomes. None holds a value.
-    #[serde(default)]
     pub secret_requests: Vec<SecretRequest>,
     /// The agent's notices that haven't been dismissed, oldest first.
-    #[serde(default)]
     pub notices: Vec<SessionNotice>,
     /// Cards the server raised for the user to answer, open until `outcome` folds them
     /// ([`SetupCard`], answered by [`crate::Request::AnswerSetupCard`]).
-    #[serde(default)]
     pub setup_cards: Vec<SetupCard>,
     /// The message the agent predicts the user sends next, offered in the empty composer
     /// (ACP's `prompt_suggestions_update`, t3code's prompt suggestion). Not saved, as an
     /// agent doesn't replay it: the next turn withdraws it.
-    #[serde(default)]
     pub prompt_suggestion: Option<SharedString>,
     pub cwd: PathBuf,
     pub usage: Option<ContextUsage>,
@@ -212,26 +204,22 @@ pub struct ThreadState {
     pub turn_started_at: Option<SystemTime>,
     /// How many entries there were when the turn in progress started: the user messages after
     /// them were sent into it ([`ThreadView::steered_messages`]).
-    #[serde(default)]
     pub turn_started_entries: usize,
     /// The model and effort the turn in progress started on, which it's named by while it
     /// runs and once it ends (`design/composer-subthreads`, topic 5 A).
-    #[serde(default)]
     pub turn_started_on: Option<ModelChoice>,
     /// The user's changes of the model or effort while the turn in progress runs, in order:
     /// a divider where each was made. They go with its record once it ends
     /// ([`TurnTime::model_changes`]).
-    #[serde(default)]
     pub turn_model_changes: Vec<TurnModelChange>,
     /// How long each turn that ended here took, by where its entries ended (t3code's turn
     /// time under the answer). Turns replayed from history have none.
-    #[serde(default)]
     pub finished_turns: Vec<TurnTime>,
     pub last_stop_reason: Option<acp::StopReason>,
     pub turn_error: Option<SharedString>,
     /// A validated Google account verification link when Antigravity stopped a turn asking for
     /// one (`VALIDATION_REQUIRED`), so the app can offer a "Verify Google Account" button.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub verification_url: Option<SharedString>,
     /// The user's last message didn't get through, and Retry sends it again
     /// ([`crate::Request::RetryMessage`]).
@@ -250,44 +238,37 @@ pub struct ThreadState {
     /// User messages that tell the agent its delegated tasks ended, by entry index, in order.
     /// They go in the user's place, as nothing else starts a turn while an agent is idle, but
     /// they aren't the user's, so they aren't shown.
-    #[serde(default)]
     pub task_notices: Vec<usize>,
     /// The delegated tasks each task notice announces, by its entry index, in order, so the
     /// app can show their results with it. A list for the same reason as
     /// `prompts_from_agents`.
-    #[serde(default)]
     pub announced_tasks: Vec<(usize, Vec<projects::ThreadId>)>,
     /// When each user message sent here went, by entry index, in order (t3code's time under
     /// the message). Messages replayed from history have none.
-    #[serde(default)]
     pub sent_times: Vec<(usize, SystemTime)>,
     /// Messages waiting for the agent to be free, first to go first. The server keeps them
     /// across restarts of the app and of itself.
-    #[serde(default)]
     pub queued_messages: Vec<QueuedMessage>,
     /// The first queued message steers: the turn ends once the agent's current step is done,
     /// and it goes then.
-    #[serde(default)]
     pub steering_queued: bool,
+    /// Why one of the queued messages couldn't be sent when it was last tried.
+    #[serde(default)]
+    pub queue_refusal: Option<QueueRefusal>,
     /// The user's latest messages that clients gave ids, and those the agent hasn't taken in
     /// yet, oldest first ([`MessageMark`]): a few read ones, so a client sees its own land,
     /// and every unread one.
-    #[serde(default)]
     pub message_marks: Vec<MessageMark>,
     /// Queued messages sent into the agent's turn that it hasn't taken in yet, oldest first.
     /// The queue shows them as steering until they show in the thread.
-    #[serde(default)]
     pub steering_messages: Vec<QueuedMessage>,
     /// What the agent left running past its turn, oldest first (ACP v2's `background`).
-    #[serde(default)]
     pub background_tasks: Vec<BackgroundTask>,
     /// The thread's worktree or pasture being made, holding its first message until the agent
     /// starts there.
-    #[serde(default)]
     pub workspace_setup: Option<crate::workspace::WorkspaceSetup>,
     /// Skills the agent left in its account's folder during turns, each with its "made the
     /// skill" notice until it's adopted or dismissed (design/skills-sharing topic 2 B).
-    #[serde(default)]
     pub made_skills: Vec<MadeSkill>,
 }
 
@@ -408,6 +389,28 @@ impl ThreadView {
             .filter(|turn| turn.entries_start <= index)
     }
 
+    /// The conversation before the entry at `end`, as one of its own: those entries and what's
+    /// said of them, with nothing of the session or of a turn still running.
+    pub fn before(&self, end: usize) -> ThreadView {
+        fn kept<T: Clone>(items: &[T], keeps: impl Fn(&T) -> bool) -> Vec<T> {
+            items.iter().filter(|item| keeps(item)).cloned().collect()
+        }
+        let state = &self.state;
+        ThreadView {
+            entries: self.entries[..end].to_vec(),
+            state: ThreadState {
+                finished_turns: kept(&state.finished_turns, |turn| turn.entries_end <= end),
+                prompts_from_agents: kept(&state.prompts_from_agents, |(entry, _)| *entry < end),
+                task_notices: kept(&state.task_notices, |entry| *entry < end),
+                announced_tasks: kept(&state.announced_tasks, |(entry, _)| *entry < end),
+                sent_times: kept(&state.sent_times, |(entry, _)| *entry < end),
+                handoffs: kept(&state.handoffs, |mark| mark.entry < end),
+                agent_updates: kept(&state.agent_updates, |mark| mark.entry < end),
+                ..ThreadState::default()
+            },
+        }
+    }
+
     /// The user messages sent into a turn while it ran (steered), by entry index, in order:
     /// those after a turn's first entry, ended or running. Turns from before their first
     /// entry was recorded have none.
@@ -425,11 +428,6 @@ impl ThreadView {
                 || self
                     .turn_record(index)
                     .is_some_and(|turn| turn.entries_start > 0))
-    }
-
-    /// How long the turn that `index` belongs to took, if it ended here.
-    pub fn turn_time(&self, index: usize) -> Option<std::time::Duration> {
-        self.turn_record(index).map(|turn| turn.duration)
     }
 
     /// The handoff that went with the user message at `index`, if one did.
@@ -796,19 +794,8 @@ impl ThreadView {
                 return None;
             };
             let current = &select.current_value;
-            let name = match &select.options {
-                acp::SessionConfigSelectOptions::Ungrouped(options) => options
-                    .iter()
-                    .find(|choice| choice.value == *current)
-                    .map(|choice| choice.name.clone()),
-                acp::SessionConfigSelectOptions::Grouped(groups) => groups
-                    .iter()
-                    .flat_map(|group| &group.options)
-                    .find(|choice| choice.value == *current)
-                    .map(|choice| choice.name.clone()),
-                _ => None,
-            };
-            Some(name.unwrap_or_else(|| current.0.to_string()))
+            let name = crate::agents::choice_name(&select.options, current);
+            Some(name.unwrap_or(&current.0).to_string())
         })
     }
 }

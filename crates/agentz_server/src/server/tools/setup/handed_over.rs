@@ -7,7 +7,7 @@ use agent_thread::AgentThread;
 use agentz_protocol::thread::SetupKind;
 use projects::ThreadId;
 
-use super::Server;
+use super::{Server, is_put_away};
 
 impl Server {
     /// Folds the cards of a thread the server before handed over that are still open: what
@@ -48,11 +48,7 @@ impl Server {
                 .threads
                 .get(&thread_id)
                 .is_some_and(|thread| !thread.is_working());
-            let is_archived = self
-                .projects
-                .thread(thread_id)
-                .is_none_or(|thread| thread.archived_at.is_some());
-            if is_idle && !is_archived {
+            if is_idle && !is_put_away(&self.projects, thread_id) {
                 let cards = match titles.as_slice() {
                     [title] => format!("The card you were waiting on — {title} —"),
                     titles => format!("The cards you were waiting on — {} —", titles.join("; ")),
@@ -74,7 +70,6 @@ fn card_title(kind: &SetupKind) -> String {
     match kind {
         SetupKind::Confirm { title, .. } => title.clone(),
         SetupKind::Login { name, .. } => format!("Sign in to {name} here?"),
-        SetupKind::McpSignIn { server, .. } => format!("{server} needs you to sign in"),
         SetupKind::Pairing { browsers: true, .. } => "Pair a browser?".to_string(),
         SetupKind::Pairing {
             browsers: false, ..

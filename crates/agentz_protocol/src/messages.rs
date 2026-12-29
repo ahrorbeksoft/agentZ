@@ -20,7 +20,7 @@ use crate::models::ModelPreferences;
 use crate::skills::{FoundSkill, ProjectSkills, Skill};
 use crate::storage::Storage;
 use crate::terminal::{TerminalFrame, TerminalKey, TerminalMatches};
-use crate::thread::{EntryPage, ThreadUpdate, ThreadWindow, ToolCall};
+use crate::thread::{EntryPage, ThreadUpdate, ThreadWindow, ToolCall, TurnOutline};
 use crate::usage_stats::UsageStats;
 use crate::workspace::{ProjectGit, WorkspaceRemoval};
 use crate::{
@@ -142,6 +142,8 @@ pub enum Response {
     },
     /// [`crate::Request::ThreadEntries`]'s answer.
     ThreadEntries(EntryPage),
+    /// [`crate::Request::ThreadOutline`]'s answer.
+    ThreadOutline(Vec<TurnOutline>),
     /// [`crate::Request::ToolCallBodies`]'s answer: each call by its entry, and the client's
     /// copy's revision once it holds them ([`crate::thread::ThreadUpdate::revision`]).
     ToolCallBodies {
@@ -154,6 +156,8 @@ pub enum Response {
     Tools(serde_json::Value),
     ToolResult(ToolResult),
     ThreadDiff(ThreadDiff),
+    /// The client has the thread's changes as they are.
+    ThreadDiffUnchanged,
     ThreadChanges {
         changes: TaskChanges,
         /// As [`ThreadDiff::base_ref`].
@@ -257,6 +261,8 @@ pub enum Response {
     ProjectSkills(ProjectSkills),
     /// The skills [`RepoRequest::List`] found in the repository.
     RepoSkills(crate::skills::RepoSkills),
+    /// [`Request::SettingValues`]' answer.
+    SettingValues(crate::withheld::Values),
     /// The files of the skill [`Request::ReadSkill`] named.
     SkillFiles(Vec<crate::skills::SkillFile>),
     /// [`Request::McpSignIn`]'s answer to `Start`: the page to open in the browser.

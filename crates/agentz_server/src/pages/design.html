@@ -22,7 +22,7 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 .nav a.on { background: var(--selected); color: var(--text); }
 .nav .n { width: 14px; text-align: right; color: var(--placeholder); font-size: 11px; flex: none; }
 .nav .t { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.nav .s { font-size: 10px; font-weight: 600; color: var(--solid-background); background: var(--success); border-radius: 4px; padding: 0 5px; flex: none; }
+.nav .s { font-size: 10px; font-weight: 600; color: var(--background); background: var(--success); border-radius: 4px; padding: 0 5px; flex: none; }
 .nav .s.nothing { background: var(--selected); color: var(--muted); }
 .nav .c { width: 6px; height: 6px; border-radius: 50%; background: var(--warning); flex: none; }
 .nav .sep { border-top: 1px solid var(--border); margin: 10px 4px 6px; }
@@ -44,7 +44,7 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 .opt.also { border-color: var(--success); border-style: dashed; }
 .oh { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
 .letter { width: 20px; height: 20px; border-radius: 5px; background: var(--border); display: grid; place-items: center; font-weight: 600; font-size: 11px; flex: none; }
-.opt.picked .letter { background: var(--success); color: var(--solid-background); }
+.opt.picked .letter { background: var(--success); color: var(--background); }
 .oname { font-weight: 600; font-size: 13px; overflow-wrap: anywhere; }
 .otag { font-size: 10px; border: 1px solid var(--border); color: var(--muted); border-radius: 9px; padding: 0 7px; white-space: nowrap; }
 .otag.rec { border-color: color-mix(in srgb, var(--accent) 55%, transparent); color: var(--accent); }
@@ -52,7 +52,7 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 .desc { color: var(--muted); margin: 0; font-size: 12px; line-height: 1.45; white-space: pre-wrap; }
 .pc { display: grid; grid-template-columns: auto 1fr; gap: 1px 8px; font-size: 11.5px; color: var(--muted); line-height: 1.4; }
 .pc b { color: var(--placeholder); font-weight: 500; }
-.fit { border-radius: 8px; overflow: hidden; background: #111214; border: 1px solid var(--border); position: relative; cursor: zoom-in; }
+.fit { border-radius: 8px; overflow: hidden; background: var(--background); border: 1px solid var(--border); position: relative; cursor: zoom-in; }
 .fit img { width: 100%; display: block; }
 .live { position: relative; overflow: hidden; background: #fff; }
 .live iframe { position: absolute; left: 0; top: 0; border: none; transform-origin: 0 0; pointer-events: none; background: #fff; }
@@ -65,7 +65,7 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 .grid.phone .comment { flex-basis: 100%; }
 .pick { flex: none; border: 1px solid var(--border); background: var(--background); border-radius: 7px; padding: 4px 11px; font-weight: 500; font-size: 12px; white-space: nowrap; cursor: pointer; color: var(--text); }
 .pick:hover { background: var(--hover); }
-.opt.picked .pick { background: var(--success); border-color: var(--success); color: var(--solid-background); }
+.opt.picked .pick { background: var(--success); border-color: var(--success); color: var(--background); }
 .alsob { flex: none; border: 1px dashed var(--border); border-radius: 7px; padding: 4px 8px; font-size: 11.5px; color: var(--muted); white-space: nowrap; background: none; cursor: pointer; }
 .alsob:hover { color: var(--text); }
 .opt.also .alsob { border-color: var(--success); color: var(--success); }
@@ -84,7 +84,7 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 .summary tr.topic:hover td { background: var(--hover); }
 .summary .ph { color: var(--placeholder); }
 
-.subpop { position: fixed; z-index: 25; right: 12px; top: 48px; width: 380px; max-width: calc(100vw - 24px); background: var(--elevated); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 16px 40px rgba(0, 0, 0, .55); padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.subpop { position: fixed; z-index: 25; right: 12px; top: 48px; width: 380px; max-width: calc(100vw - 24px); background: var(--panel); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 16px 40px rgba(0, 0, 0, .55); padding: 14px; display: flex; flex-direction: column; gap: 10px; }
 .subpop h4 { margin: 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 .subpop .picks { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--muted); }
 .subpop .picks b { color: var(--text); font-weight: 500; }
@@ -99,12 +99,12 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 .sw i { position: absolute; inset: 0; border-radius: 8px; background: var(--selected); pointer-events: none; }
 .sw i::after { content: ''; position: absolute; left: 2px; top: 2px; width: 11px; height: 11px; border-radius: 50%; background: var(--muted); transition: left .1s; }
 .sw input:checked + i { background: var(--accent); }
-.sw input:checked + i::after { left: 13px; background: var(--solid-background); }
+.sw input:checked + i::after { left: 13px; background: var(--background); }
 
 .over { position: fixed; inset: 0; z-index: 20; background: rgba(8, 9, 12, .86); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 20px 64px 14px; }
 .over .stage { position: relative; max-width: 100%; max-height: calc(100vh - 64px); overflow: auto; border-radius: 6px; flex: none; }
 .over .stage img { display: block; max-width: 100%; }
-.over .stage .none { width: 320px; background: var(--solid-background); }
+.over .stage .none { width: 320px; background: var(--background); }
 .sizes { display: flex; gap: 6px; flex: none; }
 .chip { height: 24px; padding: 0 9px; border-radius: 6px; border: 1px solid rgba(255, 255, 255, .18); display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: #c9ccd1; background: rgba(0, 0, 0, .35); cursor: pointer; }
 .chip:hover { background: rgba(255, 255, 255, .1); }
@@ -118,7 +118,7 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 .grip::before, .grip::after { content: ''; width: 1.5px; height: 24px; background: #6b6f78; }
 .grip.left { left: -16px; }
 .grip.right { right: -16px; }
-.readout { display: none; position: absolute; top: 50%; transform: translateY(-50%); z-index: 4; background: rgba(0, 0, 0, .78); color: #fff; font: 11px ui-monospace, 'IBM Plex Mono', monospace; border-radius: 6px; padding: 3px 8px; white-space: nowrap; pointer-events: none; }
+.readout { display: none; position: absolute; top: 50%; transform: translateY(-50%); z-index: 4; background: rgba(0, 0, 0, .78); color: #fff; font: 11px var(--font-mono); border-radius: 6px; padding: 3px 8px; white-space: nowrap; pointer-events: none; }
 .pageframe.dragging .readout { display: block; }
 .pageframe.dragging.left .readout { left: 16px; }
 .pageframe.dragging.right .readout { right: 16px; }
@@ -159,7 +159,11 @@ let saving = 0;
 let saveError = '';
 let saveQueue = Promise.resolve();
 let reloadWanted = false;
+// How often something was typed or picked, to tell an answer asked for before.
+let edits = 0;
 const commentTimers = new Map();
+// The topics whose last save failed: what's picked and typed there is nowhere but on the page.
+const unsaved = new Set();
 
 const urlFor = (v) => artifactUrl(DATA.machine, DATA.id, v);
 const readOnly = () => version !== latest;
@@ -571,6 +575,7 @@ function setComment(index, key, text) {
   if (text.trim()) entry.comments[key] = text;
   else delete entry.comments[key];
   renderNav();
+  edits++;
   clearTimeout(commentTimers.get(index));
   commentTimers.set(index, setTimeout(() => save(index), 500));
   renderSaved();
@@ -584,6 +589,7 @@ function flushComment(index) {
 function save(index) {
   clearTimeout(commentTimers.get(index));
   commentTimers.delete(index);
+  edits++;
   saving++;
   renderSaved();
   const entry = topicPicks(index);
@@ -591,7 +597,9 @@ function save(index) {
   saveQueue = saveQueue.then(async () => {
     const result = await postJson('/api/picks', body);
     saving--;
-    saveError = result.error || '';
+    if (result.error) unsaved.add(index);
+    else unsaved.delete(index);
+    saveError = result.error || (unsaved.size ? saveError : '');
     renderSaved();
     if (!busy() && reloadWanted) {
       reloadWanted = false;
@@ -795,17 +803,25 @@ window.addEventListener('keydown', (event) => {
   event.preventDefault();
 });
 
-function gone(text) {
-  document.body.replaceChildren(h('div', { class: 'message', text }));
-}
-
 async function reload() {
+  const asked = edits;
   let reply;
   try {
     reply = await getJson('/api/design/' + encodeURIComponent(DATA.id), { machine: DATA.machine, v: version });
   } catch (error) {
-    return gone(error.message || 'This design couldn’t be loaded.');
+    if (error.gone) gone(error.message);
+    else showFailure((design ? 'Couldn’t refresh: ' : 'Couldn’t load: ') + error.message, refreshDesign);
+    return;
   }
+  showFailure(null);
+  // Typed or picked meanwhile: the answer is from before, and what's saved next would go back
+  // to it.
+  if (edits !== asked) return refreshDesign();
+  // What couldn't be saved is kept and goes again, now that the server answers: its own picks
+  // are from before. A new version takes no more picks for this one.
+  const canSave = reply.version === version && reply.listing.artifact.versions.length === version;
+  const again = canSave ? [...unsaved].map((index) => [index, topicPicks(index)]) : [];
+  unsaved.clear();
   const before = { version, latest, design: JSON.stringify(design) };
   listing = reply.listing;
   latest = listing.artifact.versions.length;
@@ -814,6 +830,10 @@ async function reload() {
   picks = reply.picks || { topics: [] };
   picks.topics = picks.topics || [];
   design.topics.forEach((_, index) => topicPicks(index));
+  for (const [index, entry] of again) {
+    picks.topics[index] = entry;
+    save(index);
+  }
   document.title = listing.artifact.title + ' · agentZ';
   if (!mode) mode = hasPhone() && !hasDesktop() ? 'phone' : 'desktop';
   if (topic > design.topics.length) topic = 0;
@@ -828,13 +848,22 @@ async function reload() {
   if (before.latest && latest > before.latest && before.version === before.latest) showUpdate(latest, urlFor);
 }
 
-listenEvents((event) => {
-  if (event.type === 'theme') return;
-  if ((event.machine || null) !== (DATA.machine || null) || event.id !== DATA.id) return;
-  if (event.type === 'deleted') return gone('This design was deleted.');
+// Reads the design again, once what's typed and picked is saved.
+function refreshDesign() {
   if (busy()) reloadWanted = true;
   else reload();
-});
+}
+
+listenEvents((event) => {
+  if (event.type === 'theme') return;
+  if (event.type === 'machines') {
+    if (DATA.machine) refreshDesign();
+    return;
+  }
+  if ((event.machine || null) !== (DATA.machine || null) || event.id !== DATA.id) return;
+  if (event.type === 'deleted') return gone('This design was deleted.');
+  refreshDesign();
+}, refreshDesign);
 reload();
 </script>
 </body>

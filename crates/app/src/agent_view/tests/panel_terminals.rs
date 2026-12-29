@@ -191,10 +191,10 @@ fn a_subthread_has_terminals(cx: &mut TestAppContext) {
     assert_eq!(*asked.borrow(), [None]);
 }
 
-/// A phone has them in a drawer under the conversation, which `/terminal` and its sheet's Open
-/// Terminal open, and which leaves the conversation room over a keyboard.
+/// A phone has them in the conversation's place, which `/terminal` and its sheet's Open
+/// Terminal open, over a keyboard too: half a page of each left neither any room.
 #[gpui::test]
-fn a_phones_terminals_are_under_its_conversation(cx: &mut TestAppContext) {
+fn a_phones_terminals_fill_its_page(cx: &mut TestAppContext) {
     let (view, cx) = open_wide(snapshot(None), 2, cx);
     let thread = view.read_with(cx, |view, _| view.thread.clone());
     thread.update(cx, |thread, cx| {
@@ -209,17 +209,37 @@ fn a_phones_terminals_are_under_its_conversation(cx: &mut TestAppContext) {
     };
     view.update(cx, |view, cx| view.run_command_for_test("terminal", cx));
     cx.run_until_parked();
-    assert_eq!(height(cx), Some(px(280.)));
-    assert!(cx.debug_bounds("agent-conversation").is_some());
+    assert_eq!(height(cx), Some(px(844.)));
+    assert!(cx.debug_bounds("agent-conversation").is_none());
     assert!(asked.borrow().is_empty());
+    // Over a keyboard too.
     cx.simulate_resize(gpui::size(px(390.), px(400.)));
     cx.run_until_parked();
-    assert_eq!(height(cx), Some(px(240.)));
+    assert_eq!(height(cx), Some(px(400.)));
 
     list(&view, &[(1, None)], cx);
     view.update(cx, |view, cx| view.run_command_for_test("terminal", cx));
     cx.run_until_parked();
     assert!(cx.debug_bounds("drawer-tab-4").is_some(), "another one");
+
+    // Only the shell in front streams its screen over the phone's connection, and none while
+    // the drawer is closed.
+    let streaming = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, cx| {
+            let (drawer, _) = view.drawer.as_ref().expect("the drawer");
+            drawer.read(cx).streaming_for_test(cx)
+        })
+    };
+    assert_eq!(streaming(cx), [4]);
+    click("drawer-tab-1", cx);
+    assert_eq!(streaming(cx), [1]);
+    for expected in [&[][..], &[1]] {
+        view.update_in(cx, |view, window, cx| {
+            view.toggle_terminal_drawer(window, cx)
+        });
+        cx.run_until_parked();
+        assert_eq!(streaming(cx), expected);
+    }
     // Its last shells end.
     list(&view, &[(1, None), (4, None)], cx);
     list(&view, &[], cx);

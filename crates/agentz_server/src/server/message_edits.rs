@@ -7,9 +7,7 @@
 
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::diff::RestoreAvailability;
-use agentz_protocol::thread::{
-    HandoffSource, PendingHandoff, ThreadState, ThreadView, edit_handoff, handoff_budget,
-};
+use agentz_protocol::thread::{Entry, HandoffSource, PendingHandoff, edit_handoff, handoff_budget};
 use agentz_protocol::{ConnectionId, PromptPart, Response};
 use anyhow::{Context as _, Result, anyhow};
 use projects::{ThreadCreator, ThreadId};
@@ -284,8 +282,7 @@ impl Server {
         from: Option<ThreadCreator>,
     ) -> Result<Response> {
         let is_users = from.is_none();
-        let response =
-            self.prompt_from(ConnectionId::Thread(thread_id), prompt, None, None, from)?;
+        let response = self.send_message(thread_id, prompt, None, from)?;
         if is_users {
             self.projects.unarchive_thread(thread_id);
         }
@@ -350,25 +347,11 @@ impl Server {
             .map(|agent_id| self.agent_name(&AgentId::new(agent_id)).to_string())
             .unwrap_or_else(|| running.agent_name().to_string());
         let state = &running.state;
-        let before = ThreadView {
-            entries: running.entries[..entry].to_vec(),
-            state: ThreadState {
-                plan: state.plan.clone(),
-                finished_turns: state
-                    .finished_turns
-                    .iter()
-                    .filter(|turn| turn.entries_end <= entry)
-                    .cloned()
-                    .collect(),
-                handoffs: state
-                    .handoffs
-                    .iter()
-                    .filter(|mark| mark.entry < entry)
-                    .cloned()
-                    .collect(),
-                ..ThreadState::default()
-            },
-        };
+        let mut before = running.before(entry);
+        // One made since the edited message goes with it.
+        if before.entries.contains(&Entry::Plan) {
+            before.state.plan = state.plan.clone();
+        }
         // The same agent's session, with nothing in it yet.
         let budget = handoff_budget(new_session_window(state.usage), 0);
         // Forks merged back still go; whatever else waited told the conversation that's
@@ -390,9 +373,6 @@ impl Server {
         self.note_agents_edit(thread_id, entry, from)?;
         // Saves the cut conversation, which the new agent starts with.
         self.stop_agent(thread_id);
-        self.tool_sessions
-            .retain(|_, session_thread| *session_thread != thread_id);
-        self.mcp_proxy.remove_thread(thread_id);
         // Every session the thread had knows what's replaced.
         self.projects.forget_thread_session(thread_id);
         continuations::save(&self.data_dir, thread_id, &handoffs).log_err();

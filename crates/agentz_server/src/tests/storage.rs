@@ -393,4 +393,40 @@ async fn workspaces_are_cleaned_up_by_their_rules() {
     client
         .wait_until(|client| client.project_workspace(&changed_path).is_none())
         .await;
+
+    // Deleted, a thread takes its checkpoints along though its worktree went before it: they're
+    // in the project's repository. So does each of a removed project's, with its conversation.
+    let checkpoints = async |thread_id: ThreadId| {
+        let name = format!("/{}/", thread_id.0);
+        git(
+            &repository,
+            &["for-each-ref", "--format=%(refname)", "refs/agentz"],
+        )
+        .await
+        .lines()
+        .filter(|reference| reference.contains(&name))
+        .count()
+    };
+    let transcript = |thread_id: ThreadId| {
+        server
+            .data_dir
+            .path()
+            .join(format!("transcripts/{}.json", thread_id.0))
+    };
+    for thread_id in [archived, changed] {
+        assert_ne!(checkpoints(thread_id).await, 0);
+        assert!(transcript(thread_id).exists());
+        client
+            .ok(if thread_id == archived {
+                Request::DeleteThread(thread_id)
+            } else {
+                Request::RemoveProject(project_id)
+            })
+            .await;
+        let deadline = Instant::now() + TIMEOUT;
+        while checkpoints(thread_id).await != 0 || transcript(thread_id).exists() {
+            assert!(Instant::now() < deadline, "the thread left something");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
 }

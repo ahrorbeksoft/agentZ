@@ -157,7 +157,7 @@ async fn talks_to_a_real_agent_process() {
     // The message's time and the turn's length show in the thread.
     assert!(thread.thread.sent_time(0).is_some());
     assert_eq!(thread.thread.sent_time(1), None);
-    assert!(thread.thread.turn_time(1).is_some());
+    assert!(thread.thread.turn_record(1).is_some());
     assert_eq!(
         thread.thread.last_stop_reason(),
         Some(&acp::StopReason::EndTurn)
@@ -769,6 +769,24 @@ async fn lists_an_agents_sessions() {
     );
     let logged_out = list_sessions(ready(command), true).await.expect("listing");
     assert!(matches!(logged_out, SessionListing::LoggedOut));
+}
+
+/// An agent that can't start says why as it exits, rather than once listing takes too long.
+#[tokio::test(flavor = "multi_thread")]
+async fn listing_says_why_the_agent_exited() {
+    let Some(mut command) = mock_agent(&[]) else {
+        return;
+    };
+    command.args = vec![
+        "-c".into(),
+        "import sys; sys.exit('no such module: agent')".into(),
+    ];
+    let listing =
+        tokio::time::timeout(Duration::from_secs(10), list_sessions(ready(command), true))
+            .await
+            .expect("an answer as the agent exits");
+    let error = format!("{:#}", listing.expect_err("the agent exited"));
+    assert!(error.contains("no such module: agent"), "{error}");
 }
 
 /// An agent that deletes sessions is asked to, on ACP v1 and v2, and a session it no longer

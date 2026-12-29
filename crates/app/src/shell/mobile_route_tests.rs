@@ -217,12 +217,7 @@ fn phone_back_goes_through_what_is_open(cx: &mut TestAppContext) {
     });
 
     tap(cx, "mobile-avatar");
-    // A menu takes the focus once it has been drawn.
-    for _ in 0..2 {
-        cx.update(|window, cx| window.simulate_next_frame(cx));
-        cx.run_until_parked();
-    }
-    assert_eq!(top(cx), BackEntry::Layer(Layer::Menu));
+    assert_eq!(top(cx), BackEntry::Page(Route::Settings));
     assert!(back(cx));
     assert_eq!(top(cx), BackEntry::Page(Route::Home));
 
@@ -239,6 +234,13 @@ fn phone_back_goes_through_what_is_open(cx: &mut TestAppContext) {
     assert_eq!(top(cx), BackEntry::Layer(Layer::ThreadSheet));
     assert!(back(cx));
     assert!(cx.debug_bounds("phone-sheet").is_none());
+    assert_eq!(top(cx), BackEntry::Page(Route::Thread(key)));
+
+    // A name being typed over the thread goes, not the thread.
+    tap(cx, "mobile-thread-menu");
+    tap(cx, "thread-menu-rename");
+    assert_eq!(top(cx), BackEntry::Layer(Layer::Rename));
+    assert!(back(cx));
     assert_eq!(top(cx), BackEntry::Page(Route::Thread(key)));
 
     shell.update_in(cx, |shell, window, cx| {
@@ -260,4 +262,99 @@ fn phone_back_goes_through_what_is_open(cx: &mut TestAppContext) {
     assert!(back(cx));
     assert_eq!(top(cx), BackEntry::Page(Route::Home));
     assert!(!back(cx));
+}
+
+/// Gives thread 11 to thread 10 as a subthread.
+fn add_subthread(cx: &mut gpui::VisualTestContext) -> ThreadKey {
+    cx.update(|_, cx| {
+        let store = Machines::local(cx).read(cx).projects().clone();
+        store.update(cx, |store, cx| {
+            let mut snapshot = store.snapshot();
+            let mut thread: projects::Thread = serde_json::from_value(serde_json::json!({
+                "id": 11,
+                "project_id": 1,
+                "title": "Review the header"
+            }))
+            .expect("a thread");
+            thread.task = Some(
+                serde_json::from_value(serde_json::json!({
+                    "parent": 10,
+                    "prompt": "Review it",
+                }))
+                .expect("a task"),
+            );
+            snapshot.threads.push(thread);
+            store.set_snapshot(snapshot, cx);
+        });
+    });
+    cx.run_until_parked();
+    ThreadKey {
+        machine: MachineId::Local,
+        thread: ThreadId(11),
+    }
+}
+
+fn tap_back(cx: &mut gpui::VisualTestContext) {
+    let back = cx.debug_bounds("mobile-back-button").expect("Back");
+    cx.simulate_click(back.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+}
+
+/// Back from a subthread goes to the thread it belongs to, then to the list, however the
+/// subthread was opened: here straight, as from a notification.
+#[gpui::test]
+fn back_from_a_subthread_goes_to_its_thread(cx: &mut TestAppContext) {
+    let parent = init_shell_with_thread(cx);
+    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
+    phone_size(cx);
+    let subthread = add_subthread(cx);
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open_thread(subthread, window, cx);
+    });
+    cx.run_until_parked();
+    let pages = shell.update_in(cx, |shell, window, cx| shell.back_stack(window, cx));
+    assert_eq!(
+        pages,
+        [Route::Home, Route::Thread(parent), Route::Thread(subthread)]
+            .map(super::back_stack::BackEntry::Page)
+    );
+
+    tap_back(cx);
+    shell.update(cx, |shell, _| assert_eq!(shell.active_thread, Some(parent)));
+    tap_back(cx);
+    shell.update(cx, |shell, _| assert_eq!(shell.active_thread, None));
+    assert!(cx.debug_bounds("mobile-home").is_some());
+}
+
+/// A file opens over the thread, not outside the app, and Back closes it onto what it was
+/// opened from.
+#[gpui::test]
+fn a_file_opens_over_its_thread_and_its_changes(cx: &mut TestAppContext) {
+    let key = init_shell_with_thread(cx);
+    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
+    phone_size(cx);
+    shell.update_in(cx, |shell, window, cx| shell.open_thread(key, window, cx));
+    cx.run_until_parked();
+    let open_file = |cx: &mut gpui::VisualTestContext| {
+        shell.update_in(cx, |shell, window, cx| {
+            let path = std::path::Path::new("/tmp/demo/pay.ts");
+            shell.open_file_in_panel(MachineId::Local, path, None, window, cx)
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("mobile-file").is_some());
+    };
+    open_file(cx);
+    tap_back(cx);
+    assert!(cx.debug_bounds("mobile-file").is_none());
+    let changes = cx.debug_bounds("mobile-changes").expect("Review Changes");
+    cx.simulate_click(changes.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("diff-panel").is_some());
+    open_file(cx);
+    assert!(cx.debug_bounds("diff-panel").is_none());
+    tap_back(cx);
+    assert!(cx.debug_bounds("diff-panel").is_some());
+    tap_back(cx);
+    assert!(cx.debug_bounds("diff-panel").is_none());
+    shell.update(cx, |shell, _| assert_eq!(shell.active_thread, Some(key)));
 }

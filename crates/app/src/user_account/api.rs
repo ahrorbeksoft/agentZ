@@ -6,11 +6,14 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use agentz_protocol::network::RelayTunnel;
 use anyhow::{Context as _, Result, anyhow};
 use futures::AsyncReadExt as _;
 use http_client::{AsyncBody, HttpClient, HttpRequestExt as _, Method, Request, StatusCode};
 use serde::de::{DeserializeOwned, IgnoredAny};
 use serde::{Deserialize, Serialize};
+
+use super::crypto::KDF_ITERATIONS;
 
 pub(crate) const DEFAULT_ACCOUNT_BASE_URL: &str = "https://agent.1lc.uz";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
@@ -61,14 +64,24 @@ impl AccountApi {
         &self.base_url
     }
 
+    /// How to derive the password's keys. The server isn't trusted with it: with a handful of
+    /// rounds, what's sent next would let it try passwords, and one opens the vault. Too many
+    /// would keep the app busy for good.
     pub(crate) async fn prelogin(&self, username: &str) -> Result<PreloginResponse> {
-        self.json_request(
-            Method::POST,
-            "/api/auth/prelogin",
-            None,
-            Some(&PreloginRequest { username }),
-        )
-        .await
+        let response: PreloginResponse = self
+            .json_request(
+                Method::POST,
+                "/api/auth/prelogin",
+                None,
+                Some(&PreloginRequest { username }),
+            )
+            .await?;
+        anyhow::ensure!(
+            KDF_ITERATIONS.contains(&response.kdf_iterations),
+            "The account server asked for the password to be protected in a way agentZ doesn't \
+             accept."
+        );
+        Ok(response)
     }
 
     pub(crate) async fn register(&self, body: &RegisterRequest<'_>) -> Result<AuthResponse> {
@@ -184,6 +197,30 @@ impl AccountApi {
         .await
     }
 
+    /// The Cloud Relay tunnel of the machine `machine_id`, made if it has none, leading to
+    /// `port` there, with a new relay credential of the machine's own.
+    pub(crate) async fn ensure_relay_tunnel(
+        &self,
+        token: &str,
+        machine_id: &str,
+        name: &str,
+        port: u16,
+        apps: u32,
+    ) -> Result<RelayTunnel> {
+        self.json_request(
+            Method::POST,
+            "/api/relay/tunnels/ensure",
+            Some(token),
+            Some(&EnsureRelayTunnelRequest {
+                machine_id,
+                name,
+                port,
+                apps,
+            }),
+        )
+        .await
+    }
+
     async fn json_request<B: Serialize, R: DeserializeOwned>(
         &self,
         method: Method,
@@ -279,26 +316,24 @@ pub(crate) fn is_unauthorized(error: &anyhow::Error) -> bool {
 fn api_error(status: StatusCode, body: &[u8]) -> anyhow::Error {
     let message = match serde_json::from_slice::<ApiErrorBody>(body) {
         Ok(body) if !body.error.is_empty() => body.error,
-        // Its check for bots, which only a page itself could pass.
-        _ if matches!(
-            status,
-            StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS
-        ) && body.trim_ascii_start().starts_with(b"<") =>
-        {
-            "Cloudflare turned this connection away, as it does what it takes for a bot. Try \
-             again in a moment, or from another network."
-                .into()
-        }
-        // Cloudflare's own page, when the service itself didn't answer.
+        // Cloudflare's own page, when the service itself didn't answer: a check for bots, which
+        // only a page itself could pass, or an error of its own.
         _ => {
             log::warn!(
                 "the account service answered HTTP {status}: {}",
                 String::from_utf8_lossy(&body[..body.len().min(200)])
             );
-            format!(
-                "agentZ's servers have a problem (HTTP {}). Try again in a few minutes.",
-                status.as_u16()
-            )
+            match status {
+                StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS => {
+                    "Cloudflare turned this connection away, as it does what it takes for a bot. \
+                     Try again in a moment, or from another network."
+                        .into()
+                }
+                _ => format!(
+                    "agentZ's servers have a problem (HTTP {}). Try again in a few minutes.",
+                    status.as_u16()
+                ),
+            }
         }
     };
     anyhow::Error::new(ApiError { status, message })
@@ -424,6 +459,15 @@ pub(crate) struct RemoteVault {
     pub revision: u64,
     pub nonce: Option<String>,
     pub ciphertext: Option<String>,
+}
+
+#[derive(Serialize)]
+struct EnsureRelayTunnelRequest<'a> {
+    machine_id: &'a str,
+    name: &'a str,
+    port: u16,
+    /// What the machine takes of connected apps.
+    apps: u32,
 }
 
 #[derive(Serialize)]

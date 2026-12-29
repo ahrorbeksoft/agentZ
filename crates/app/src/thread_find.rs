@@ -201,7 +201,7 @@ pub(crate) fn find_query(query: &str, options: FindOptions) -> Result<Option<Reg
     let mut pattern = if options.regex {
         query.to_string()
     } else {
-        regex::escape(query)
+        search_folding::phrase_pattern(query)
     };
     if options.whole_word {
         let is_word = |character: char| character.is_alphanumeric() || character == '_';
@@ -310,6 +310,18 @@ mod tests {
         assert!(ranges(text, "check\\w+s", options).is_empty());
         // Empty matches find nothing.
         assert!(ranges(text, "x*", regex).is_empty());
+    }
+
+    /// A phrase as it reads, with the marks and the line break that don't show between its
+    /// words, as Go To finds it.
+    #[test]
+    fn a_phrase_is_found_as_it_reads() {
+        let options = FindOptions::default();
+        let text = "Run **`vp`** _test_, then the\n  pay button";
+        assert_eq!(ranges(text, "run vp test", options), [0..18]);
+        assert_eq!(ranges(text, "the pay", options), [26..35]);
+        assert!(ranges(text, "the ", options).is_empty());
+        assert_eq!(ranges(text, " button", options), [35..42]);
     }
 
     #[test]

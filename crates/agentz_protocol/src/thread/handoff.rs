@@ -555,14 +555,14 @@ fn escape_tags(text: &str) -> String {
 }
 
 /// What a tool call did, as t3code hands over its items: its title; for a command, the command,
-/// its exit code when it printed one and the last 2,000 characters of its output; the files it
+/// its exit code when it's known and the last 2,000 characters of its output; the files it
 /// changed; what the user answered it; and a failed tool's error.
 fn tool_detail(tool_call: &ToolCall) -> String {
     let mut lines = vec![tool_call.title.trim().to_string()];
     let output = tool_call.text.join("\n");
     let output = output.trim();
     let is_command = tool_call.kind == acp::ToolKind::Execute;
-    if let Some(code) = is_command.then(|| exit_code(output)).flatten() {
+    if is_command && let Some(code) = tool_call.command_exit_code() {
         lines.push(format!("Exit code: {code}"));
     }
     let mut changed: Vec<String> = tool_call
@@ -615,21 +615,6 @@ fn text_tail(text: &str, max_chars: usize) -> (&str, bool) {
         .nth(count - max_chars)
         .map_or(0, |(index, _)| index);
     (&text[start..], true)
-}
-
-/// The exit code a command's output reports ("Exit code: 1", "exited with exit code 2").
-pub(super) fn exit_code(output: &str) -> Option<i64> {
-    let lower = output.to_lowercase();
-    let at = lower.rfind("exit code")?;
-    let rest = lower[at + "exit code".len()..].trim_start_matches([':', ' ', '=']);
-    let digits: String = rest
-        .char_indices()
-        .take_while(|(index, character)| {
-            character.is_ascii_digit() || (*index == 0 && *character == '-')
-        })
-        .map(|(_, character)| character)
-        .collect();
-    digits.parse().ok()
 }
 
 /// The conversation's items from entry `since` on: the user's messages, the agents' text and

@@ -85,38 +85,46 @@ function render() {
   if ($('frame').getAttribute('src') !== src) $('frame').src = src;
 }
 
-function gone(text) {
-  document.body.replaceChildren(h('div', { class: 'message', text }));
-}
-
+// Whether it could be read.
 async function load() {
   try {
     listing = await getJson('/api/artifact/' + encodeURIComponent(DATA.id), { machine: DATA.machine });
   } catch (error) {
-    return gone(error.message || 'This document couldn’t be loaded.');
+    if (error.gone) gone(error.message);
+    else showFailure((listing ? 'Couldn’t refresh: ' : 'Couldn’t load: ') + error.message, refresh);
+    return false;
   }
-  render();
+  showFailure(null);
+  return true;
 }
 
-listenEvents(async (event) => {
+// Reads it again, staying at the version shown when a new one came.
+async function refresh() {
+  const before = listing ? listing.artifact.versions.length : 0;
+  const wasLatest = version === before;
+  if (!(await load())) return;
+  const now = listing.artifact.versions.length;
+  const isNew = before > 0 && now > before && wasLatest;
+  if (isNew) version = before;
+  render();
+  if (isNew) showUpdate(now, urlFor);
+}
+
+listenEvents((event) => {
   if (event.type === 'theme') {
     const frame = $('frame');
     if (frame && frame.contentWindow) frame.contentWindow.postMessage({ agentzTheme: { dark: event.dark, variables: event.variables } }, '*');
     return;
   }
+  if (event.type === 'machines') {
+    if (DATA.machine) refresh();
+    return;
+  }
   if ((event.machine || null) !== (DATA.machine || null) || event.id !== DATA.id) return;
   if (event.type === 'deleted') return gone('This document was deleted.');
-  const before = listing ? listing.artifact.versions.length : 0;
-  const wasLatest = version === before;
-  await load();
-  const now = listing ? listing.artifact.versions.length : 0;
-  if (now > before && wasLatest) {
-    version = before;
-    render();
-    showUpdate(now, urlFor);
-  }
-});
-load();
+  refresh();
+}, refresh);
+refresh();
 </script>
 </body>
 </html>

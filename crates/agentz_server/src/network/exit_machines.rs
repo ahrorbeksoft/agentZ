@@ -40,6 +40,8 @@ pub(crate) struct ExitMachines {
     stored: Stored,
     /// When it was last saved, so uses aren't saved every time.
     saved_at: u64,
+    /// Another server owns the file now.
+    handed_off: bool,
 }
 
 impl ExitMachines {
@@ -49,10 +51,14 @@ impl ExitMachines {
             stored: projects::load_state(&path).state,
             path,
             saved_at: 0,
+            handed_off: false,
         }
     }
 
     fn save(&mut self, now: u64) -> Result<()> {
+        if self.handed_off {
+            return Ok(());
+        }
         let bytes =
             serde_json::to_vec_pretty(&self.stored).context("encoding the exit's machines")?;
         super::write_private(&self.path, &bytes)?;
@@ -163,11 +169,18 @@ impl ExitMachines {
         false
     }
 
-    /// Saves what uses noted since the last save, as the server stops.
+    /// Saves what uses noted since the last save, as the server stops or hands off.
     pub(crate) fn flush(&mut self, now: u64) {
         if let Err(error) = self.save(now) {
             log::error!("{error:#}");
         }
+    }
+
+    /// Stops writing: the server handed to has the file, and a machine it revokes would come
+    /// back with this one's list.
+    #[cfg(unix)]
+    pub(crate) fn stop_saving(&mut self) {
+        self.handed_off = true;
     }
 
     /// For Sharing, the most recently used first.
@@ -228,5 +241,18 @@ mod tests {
         assert!(machines.revoke("proton-id", NOW + 3).expect("revoked"));
         assert_eq!(machines.authenticate(&new_user, &new_password), None);
         assert!(machines.list().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_revoked_machine_stays_so_as_the_server_before_stops() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let mut before = ExitMachines::load(folder.path());
+        before.grant("proton-id", "proton", NOW).expect("granted");
+        before.stop_saving();
+        let mut after = ExitMachines::load(folder.path());
+        assert!(after.revoke("proton-id", NOW + 1).expect("revoked"));
+        before.flush(NOW + 2);
+        assert!(ExitMachines::load(folder.path()).list().is_empty());
     }
 }

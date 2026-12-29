@@ -577,7 +577,8 @@ async fn subthread_permission_requests_block_the_parent() {
                 .permission_requests
                 .is_empty()
                 && client.projects.as_ref().is_some_and(|projects| {
-                    ProjectStoreSnapshot(projects).is_thread_or_subthread_blocked(parent)
+                    projects::ProjectStore::from_snapshot(projects.clone())
+                        .is_thread_or_subthread_blocked(parent)
                 })
         })
         .await;
@@ -678,14 +679,4 @@ async fn a_tasks_question_shows_in_its_status() {
         .await;
     assert_eq!(status["status"], json!("completed"));
     assert_eq!(status["hasPendingQuestion"], json!(false));
-}
-
-/// The app's view of a snapshot, for the questions it asks of one.
-struct ProjectStoreSnapshot<'a>(&'a ProjectsSnapshot);
-
-impl ProjectStoreSnapshot<'_> {
-    fn is_thread_or_subthread_blocked(&self, thread_id: ThreadId) -> bool {
-        projects::ProjectStore::from_snapshot(self.0.clone())
-            .is_thread_or_subthread_blocked(thread_id)
-    }
 }

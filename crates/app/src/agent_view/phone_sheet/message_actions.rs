@@ -82,6 +82,7 @@ impl AgentView {
                 }))
                 .into_any_element(),
             );
+            rows.push(self.render_select_text_row(entry, cx));
             if let Some(label) = self.edit_label(entry, cx) {
                 rows.push(
                     sheet_action("message-action-edit", IconName::Pencil, label, false, cx)
@@ -101,6 +102,7 @@ impl AgentView {
                     }))
                     .into_any_element(),
             );
+            rows.push(self.render_select_text_row(entry, cx));
             if self.can_fork(cx) {
                 rows.push(
                     sheet_action(

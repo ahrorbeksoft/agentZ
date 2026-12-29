@@ -1,14 +1,12 @@
 //! The sign-in cards a thread shows while an agent's call waits on the user's answer
-//! (design/mcp-auth topics 3+4). [`Server::wait_for_mcp_sign_in`] is the seam a future
-//! add call uses once its save and probe have shown the server needs a sign-in — it is
-//! not a request or a tool yet, and no caller exists for it but tests.
-//! `mcp_sign_in.rs` asks the rest of it: waits resolve when a sign-in finishes, end on
-//! the card's "Not Now" or on their time out, and go with the server or the thread that
-//! held them. A wait the user declined marks its card `notify_on_sign_in` — persisted
-//! with it, so the promise survives a restart — and the sign-in landing later sends
-//! the call's agent one message, as a delegated task's result goes.
-
-use std::time::Duration;
+//! (design/mcp-auth topics 3+4): `agentz_mcp_server_sign_in` holds its call on one
+//! ([`Server::wait_for_mcp_sign_in`]). `mcp_sign_in.rs` asks the rest of it: waits resolve
+//! when a sign-in finishes, end on the card's "Not Now" or once a call has waited as long as
+//! on any of agentZ's cards ([`Server::card_wait`]), and go with the server or the thread
+//! that held them. A wait that ended without the sign-in marks its card
+//! `notify_on_sign_in` — persisted with it, so the promise survives a restart — and the
+//! sign-in landing later sends the call's agent one message, as a delegated task's result
+//! goes.
 
 use agentz_protocol::ConnectionId;
 use agentz_protocol::mcp_sign_in::{McpSignInState, display_url};
@@ -18,12 +16,9 @@ use projects::{ThreadCreator, ThreadId};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
+use super::tools::MCP_SIGN_IN_TOOL;
 use super::{FollowUp, Server};
 use crate::mcp_auth;
-
-/// How long a call waits on the card before it ends as Not Now does (the design's ten
-/// minutes, well under agents' tool timeouts).
-const SIGN_IN_WAIT: Duration = Duration::from_secs(600);
 
 /// A tool call holding on a sign-in's card.
 pub(super) struct McpSignInWait {
@@ -42,10 +37,18 @@ pub(super) struct McpSignInWait {
 /// The signed-in answer every wait on `server` gets.
 fn signed_in(server: &str) -> serde_json::Value {
     json!({
-        "added": server,
+        "server": server,
         "signedIn": true,
-        "note": format!("{server} is added and signed in"),
+        "note": format!("{server} is signed in"),
     })
+}
+
+/// How a wait ended without the sign-in.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ended {
+    NotNow,
+    /// The call can't wait longer; the user still may sign in.
+    TimedOut,
 }
 
 /// What a card holds of the server's address: sha256 hex of it exactly — a query-only
@@ -81,13 +84,8 @@ fn sign_in_check(
 impl Server {
     /// Holds a tool call on `server`'s sign-in: the card shows under the call — the
     /// thread waits on it as on a pending question — and `reply` gets the call's
-    /// answer once the sign-in lands, the user says Not Now, or [`SIGN_IN_WAIT`]
+    /// answer once the sign-in lands, the user says Not Now, or [`Server::card_wait`]
     /// passes. A server already signed in answers at once, with no card.
-    ///
-    /// The future `mcp_server_add` tool is its only caller, after its save and probe
-    /// showed the sign-in needed; nothing calls it yet (tests drive it through
-    /// `Input::Run`).
-    #[allow(dead_code)]
     pub(crate) fn wait_for_mcp_sign_in(
         &mut self,
         thread_id: ThreadId,
@@ -139,9 +137,10 @@ impl Server {
             generation,
             reply,
         });
+        let longest = self.card_wait();
         self.spawn_then(
             async move {
-                tokio::time::sleep(SIGN_IN_WAIT).await;
+                tokio::time::sleep(longest).await;
                 generation
             },
             move |server, generation| {
@@ -167,11 +166,11 @@ impl Server {
             return;
         };
         let wait = self.mcp_sign_in_waits.remove(position);
-        self.mcp_sign_in_wait_dropped(wait);
+        self.mcp_sign_in_wait_dropped(wait, Ended::TimedOut);
     }
 
     /// A test expires the wait on `(thread, call)` — through the timer's own path,
-    /// generation check included, without sleeping [`SIGN_IN_WAIT`] out.
+    /// generation check included, without sleeping its wait out.
     #[cfg(test)]
     pub(crate) fn mcp_sign_in_wait_gone(&mut self, thread_id: ThreadId, tool_call_id: &str) {
         if let Some(generation) = self
@@ -198,7 +197,9 @@ impl Server {
                 && wait.tool_call_id == tool_call_id
         }) {
             let wait = self.mcp_sign_in_waits.remove(position);
-            self.mcp_sign_in_wait_dropped(wait);
+            // Not asked again until the user's next message, as on agentZ's other cards.
+            self.refuse_target(thread_id, MCP_SIGN_IN_TOOL, wait.server.clone());
+            self.mcp_sign_in_wait_dropped(wait, Ended::NotNow);
         } else if let Some(thread) = self.threads.get_mut(&thread_id)
             && thread.mcp_sign_in_wait_ended(tool_call_id, true)
         {
@@ -209,16 +210,16 @@ impl Server {
     /// A wait ended without the sign-in: the call answers unsigned-in, the card stays
     /// (its Sign in still works) without its attention, marked to get the agent the
     /// message the answer promised.
-    fn mcp_sign_in_wait_dropped(&mut self, wait: McpSignInWait) {
-        if wait
-            .reply
-            .send(json!({
-                "added": wait.server,
-                "signedIn": false,
-                "note": "The user hasn't signed in yet; agentZ will tell you when they do.",
-            }))
-            .is_err()
-        {
+    fn mcp_sign_in_wait_dropped(&mut self, wait: McpSignInWait, ended: Ended) {
+        let mut answer = json!({
+            "server": wait.server,
+            "signedIn": false,
+            "note": "The user hasn't signed in yet; agentZ will tell you when they do.",
+        });
+        if ended == Ended::TimedOut {
+            answer["status"] = json!("waiting_for_user");
+        }
+        if wait.reply.send(answer).is_err() {
             log::debug!("a sign-in wait's call went away before its answer");
         }
         if let Some(thread) = self.threads.get_mut(&wait.thread_id)
@@ -325,7 +326,7 @@ impl Server {
             if wait
                 .reply
                 .send(json!({
-                    "added": wait.server,
+                    "server": wait.server,
                     "signedIn": false,
                     "note": format!("\"{}\" changed or was removed before the sign-in finished.", wait.server),
                 }))
@@ -340,6 +341,13 @@ impl Server {
                 self.thread_changed(ConnectionId::Thread(wait.thread_id));
             }
         }
+    }
+
+    /// Whether one of the thread's calls waits on `name`'s sign-in.
+    pub(super) fn waits_for_mcp_sign_in(&self, thread_id: ThreadId, name: &str) -> bool {
+        self.mcp_sign_in_waits
+            .iter()
+            .any(|wait| wait.thread_id == thread_id && wait.server == name)
     }
 
     /// Whether the thread still holds a sign-in's message to send (tests).

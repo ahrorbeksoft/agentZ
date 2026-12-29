@@ -345,6 +345,12 @@ impl Window {
         Some((ImageTileKey::Svg(key), params, tile))
     }
 
+    /// The images the last frame drawn shows, those of views drawn from their cache too.
+    pub fn painted_images(&self) -> impl Iterator<Item = ImageId> + '_ {
+        let painted = self.rendered_frame.painted_images.iter();
+        painted.map(|key| key.image_id())
+    }
+
     /// Removes an image from the sprite atlas.
     pub fn drop_image(&mut self, data: Arc<RenderImage>) -> Result<()> {
         self.image_atlas_cache.request_drop(

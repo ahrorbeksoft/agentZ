@@ -11,6 +11,9 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use sha2::{Digest as _, Sha256};
 
 pub(crate) const DEFAULT_KDF_ITERATIONS: u32 = 200_000;
+/// The rounds an account's password may be protected with, as the Worker's
+/// `MIN_CLIENT_KDF_ITERATIONS` and `MAX_CLIENT_KDF_ITERATIONS` (`site/web/worker/index.ts`).
+pub(crate) const KDF_ITERATIONS: std::ops::RangeInclusive<u32> = 100_000..=1_000_000;
 const SALT_LEN: usize = 16;
 const NONCE_LEN: usize = 12;
 const KEY_LEN: usize = 32;
@@ -21,6 +24,26 @@ pub(crate) struct DerivedKeys {
     pub auth_key_b64: String,
     /// Kept on the client only; encrypts/decrypts the cloud sync vault.
     pub vault_key: [u8; KEY_LEN],
+}
+
+/// Derives the password's keys on a thread of its own: its 200,000 rounds take the UI's long
+/// enough to see. A browser derives them outside the page's thread itself.
+pub(crate) async fn derive_keys_aside(
+    password: String,
+    client_salt: String,
+    iterations: u32,
+    #[cfg_attr(target_family = "wasm", allow(unused_variables))] cx: &gpui::AsyncApp,
+) -> Result<DerivedKeys> {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        use gpui::AppContext as _;
+        cx.background_spawn(derive_keys(password, client_salt, iterations))
+            .await
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        derive_keys(password, client_salt, iterations).await
+    }
 }
 
 fn split_master_key(master_key: &[u8; KEY_LEN]) -> DerivedKeys {
@@ -52,6 +75,19 @@ pub(crate) fn decode_vault_key(encoded: &str) -> Result<[u8; KEY_LEN]> {
         .try_into()
         .map_err(|_| anyhow!("stored vault key has unexpected length"))
 }
+
+/// The key doesn't open the vault: a mistyped password, or one changed on another device since.
+/// A damaged vault looks the same.
+#[derive(Debug)]
+pub(crate) struct WrongVaultKey;
+
+impl std::fmt::Display for WrongVaultKey {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+        formatter.write_str("couldn't decrypt vault (wrong password or corrupted data)")
+    }
+}
+
+impl std::error::Error for WrongVaultKey {}
 
 #[cfg(not(target_family = "wasm"))]
 mod platform {
@@ -136,7 +172,7 @@ mod platform {
                 Aad::empty(),
                 &mut buf,
             )
-            .map_err(|_| super::WrongPassword)?;
+            .map_err(|_| super::WrongVaultKey)?;
         Ok(plaintext.to_vec())
     }
 }
@@ -283,21 +319,9 @@ mod platform {
                 .map_err(js_error)?,
         )
         .await
-        .map_err(|_| super::WrongPassword)?;
+        .map_err(|_| super::WrongVaultKey)?;
         Ok(Uint8Array::new(&decrypted).to_vec())
     }
 }
-
-/// The vault doesn't open with the key: made from another password, or the vault is damaged.
-#[derive(Debug)]
-pub(crate) struct WrongPassword;
-
-impl std::fmt::Display for WrongPassword {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("couldn't decrypt vault (wrong password or corrupted data)")
-    }
-}
-
-impl std::error::Error for WrongPassword {}
 
 pub(crate) use platform::{decrypt_vault, derive_keys, encrypt_vault, random_salt_b64};

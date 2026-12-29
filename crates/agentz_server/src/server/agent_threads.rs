@@ -5,16 +5,16 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use agent_client_protocol::v1::schema as acp;
-use agent_thread::{AgentThread, Attachments};
+use agent_thread::{AgentThread, Attachments, CommandFuture};
 use agentz_protocol::ConnectionId;
-use agentz_protocol::accounts::AgentAccount;
+use agentz_protocol::accounts::{AccountId, AgentAccount};
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::diff::RestoreAvailability;
 use agentz_protocol::mcp_servers::AGENTZ_SERVER_NAME;
 use agentz_protocol::thread::ThreadAgent;
 use anyhow::{Context as _, Result, anyhow};
 use futures::FutureExt as _;
-use projects::ThreadId;
+use projects::{ProjectId, ThreadId};
 use util::ResultExt as _;
 
 use crate::checkpoints::Checkpoints;
@@ -161,21 +161,44 @@ impl Server {
         Ok(result)
     }
 
+    /// Whether the thread's agent predicts the next message. Each prediction is a request on
+    /// the user's plan, and a delegated task's next message comes from its parent (t3code's
+    /// `canSuggestPrompt`).
+    pub(super) fn suggests_prompts(&self, thread: &projects::Thread) -> bool {
+        self.prompt_suggestions && thread.task.is_none()
+    }
+
+    /// Gives a thread what the server keeps for it, whether its agent was just started or
+    /// taken over from the server before.
+    pub(super) fn set_up_thread(
+        &self,
+        agent_thread: &mut AgentThread,
+        thread_id: ThreadId,
+        agent_id: &AgentId,
+        account: Option<AccountId>,
+    ) {
+        agent_thread.set_approves_in_bypass(self.approve_in_bypass);
+        agent_thread.set_session_login(
+            self.projects
+                .thread(thread_id)
+                .and_then(|thread| thread.session_login.clone()),
+        );
+        if let Some(cwd) = self.projects.thread_folder(thread_id) {
+            agent_thread.set_turn_hook(self.turn_hook(cwd, thread_id));
+        }
+        agent_thread.set_attachments(self.attachments_for_thread(thread_id));
+        self.queues.show_in(thread_id, agent_thread);
+        agent_thread.set_workspace_setup(self.workspace_setup(thread_id));
+        self.set_login_methods(agent_thread, agent_id, account);
+    }
+
     pub(super) fn start_thread(&mut self, thread_id: ThreadId) -> Result<AgentThread> {
         let thread = self.projects.thread(thread_id).context("no such thread")?;
         let cwd = self
             .projects
             .thread_folder(thread_id)
             .context("no such project")?;
-        // Older builds saved a session for every new thread, even before its first prompt. An
-        // untitled thread never got one, so the agent has nothing to load.
-        let never_prompted = !thread.has_custom_title && thread.title == projects::NEW_THREAD_TITLE;
-        let previous_session = thread
-            .session_id
-            .clone()
-            .filter(|_| !never_prompted)
-            .map(acp::SessionId::new);
-        let session_login = thread.session_login.clone();
+        let previous_session = thread.session_id.clone().map(acp::SessionId::new);
         if let Some(task) = thread.task.as_ref().filter(|task| task.is_agents_own()) {
             let running = task.outcome.is_none();
             let agent_name = thread
@@ -213,9 +236,7 @@ impl Server {
         };
         let mut account = thread.account;
         let is_draft = thread.is_draft;
-        // Each prediction is a request on the user's plan, and a delegated task's next message
-        // comes from its parent (t3code's `canSuggestPrompt`).
-        let prompt_suggestions = self.prompt_suggestions && thread.task.is_none();
+        let prompt_suggestions = self.suggests_prompts(thread);
         // A draft has nothing of a login's yet, so one made while the agent had no account
         // takes the account for new threads once there is one.
         if account.is_none() && is_draft {
@@ -236,17 +257,6 @@ impl Server {
             let agent_thread = AgentThread::without_agent(self.agent_name(&agent_id), cwd);
             return Ok(self.restored_thread(thread_id, &agent_id, account, agent_thread));
         }
-        // The folder's shared skills are linked and its excludes rewritten before the
-        // agent starts in it.
-        let skills_ready = self.sync_thread_skills(thread_id);
-        let command = self.agent_command(&agent_id, account, true);
-        let mut command = async move {
-            if let Some(ready) = skills_ready {
-                ready.await;
-            }
-            command.await
-        }
-        .boxed();
         let session_account = AgentAccount {
             agent_id: agent_id.clone(),
             account,
@@ -255,14 +265,7 @@ impl Server {
         let mut gives_agentz = false;
         // The session's tool credential, which only an agent given agentZ's tools may hold.
         let mut tool_token = None;
-        // The session's relay credential — independent of agentZ's tool credential — trades
-        // for the machine's own on each `/mcp/up` hop (design/mcp-auth §§8-9). It's issued
-        // for every session when the pages server is up, so a remote a session signs in to
-        // mid-thread relays right away.
-        let mut relay_token: Option<String> = None;
-        let mut relay_routed = std::collections::HashSet::new();
-        let mut relay_port: Option<u16> = None;
-        let mut relay_executable: Option<PathBuf> = None;
+        let mut relay = None;
         if let Some(control) = self.agent_control.clone() {
             if mcp_servers::gives_agentz(&self.mcp_servers, &session_account) {
                 gives_agentz = true;
@@ -291,30 +294,107 @@ impl Server {
                 ));
                 tool_token = Some(token);
             }
-            if let (Some(pages), None) = (&self.pages, &relay_token) {
-                let token = uuid::Uuid::new_v4().to_string();
-                let routes = crate::mcp_proxy::plan_routes(&self.mcp_servers, &session_account);
-                relay_routed = routes.keys().cloned().collect();
-                self.mcp_proxy.register(
-                    token.clone(),
-                    crate::mcp_proxy::Session {
-                        thread_id,
-                        account: session_account.clone(),
-                        routes,
-                    },
-                );
-                relay_token = Some(token);
-                relay_port = pages
-                    .address
-                    .rsplit(':')
-                    .next()
-                    .and_then(|port| port.parse().ok());
-                relay_executable = Some(control.executable.clone());
+            relay = self.register_relay(thread_id, &session_account, control.executable);
+        }
+        let command = self.thread_command(thread_id, &agent_id, account, tool_token);
+        let (mut agent_thread, inbox) = AgentThread::start(
+            self.runtime.clone(),
+            self.agent_name(&agent_id),
+            command,
+            cwd,
+            previous_session,
+            Some(self.agent_terminal_host(thread_id)),
+            Some(self.agent_mcp_host()),
+            self.acp_v2,
+            prompt_suggestions,
+        );
+        agent_thread.set_agent_version(self.agent_version(&agent_id));
+        agent_thread.set_agent(ThreadAgent {
+            agent_id: agent_id.0.to_string(),
+            name: self.agent_name(&agent_id).to_string(),
+            account,
+        });
+        if let Some(handoffs) = continuations::load(&self.data_dir, thread_id).log_err() {
+            agent_thread.set_handoffs(handoffs);
+        }
+        agent_thread.expect_transcript();
+        self.saved_transcripts.remove(&thread_id);
+        mcp_servers.extend(mcp_servers::for_session(
+            &self.mcp_servers,
+            &session_account,
+            relay.as_ref(),
+        ));
+        // A session starting is when the design probes remote servers whose sign-in
+        // state isn't known yet.
+        self.probe_sign_ins();
+        agent_thread.set_mcp_servers(mcp_servers);
+        // The project's directives are told even where agentZ's tools aren't given.
+        give_thread_instructions(self, &mut agent_thread, thread_id, gives_agentz);
+        self.set_up_thread(&mut agent_thread, thread_id, &agent_id, account);
+        let settings = self.account_settings(&agent_id, account);
+        agent_thread.set_defaults(settings.session_defaults());
+        agent_thread.set_listed_options(settings.known_config_options);
+        if let Some(config_options) = self.pending_session_choices.remove(&thread_id) {
+            agent_thread.choose_for_next_session(config_options);
+        }
+        self.load_transcript(thread_id);
+        let connection = ConnectionId::Thread(thread_id);
+        self.forward(inbox, move |message| Input::Thread(connection, message));
+        Ok(agent_thread)
+    }
+
+    /// Gives a session its relay credential, which trades for the machine's own on each
+    /// `/mcp/up` hop (design/mcp-auth §§8-9), independent of agentZ's tool credential. Every
+    /// session has one while the pages server runs, so a remote it signs in to mid-thread
+    /// relays right away.
+    fn register_relay(
+        &mut self,
+        thread_id: ThreadId,
+        account: &AgentAccount,
+        executable: PathBuf,
+    ) -> Option<mcp_servers::Relay> {
+        let port = self.pages.as_ref()?.port;
+        let token = uuid::Uuid::new_v4().to_string();
+        let routes = crate::mcp_proxy::plan_routes(&self.mcp_servers, account);
+        let routed = routes.keys().cloned().collect();
+        self.mcp_proxy.register(
+            token.clone(),
+            crate::mcp_proxy::Session {
+                thread_id,
+                account: account.clone(),
+                routes,
+            },
+        );
+        Some(mcp_servers::Relay {
+            port,
+            token,
+            routed,
+            executable,
+        })
+    }
+
+    /// The command the thread's agent starts with: its account's, with what its shell finds
+    /// agentZ by, the tool credential `tool_token` among it when it's given agentZ's tools.
+    fn thread_command(
+        &mut self,
+        thread_id: ThreadId,
+        agent_id: &AgentId,
+        account: Option<AccountId>,
+        tool_token: Option<String>,
+    ) -> CommandFuture {
+        // The folder's shared skills are linked and its excludes rewritten before the
+        // agent starts in it.
+        let skills_ready = self.sync_thread_skills(thread_id);
+        let command = self.agent_command(agent_id, account, true);
+        let control = self.agent_control.clone();
+        let command = async move {
+            if let Some(ready) = skills_ready {
+                ready.await;
             }
-            // For agents without MCP, which can still run the CLI from their shell tool, as
-            // herdr's `HERDR_*` variables allow.
-            command = async move {
-                let mut command = command.await?;
+            let mut command = command.await?;
+            if let Some(control) = control {
+                // For agents without MCP, which can still run the CLI from their shell tool, as
+                // herdr's `HERDR_*` variables allow.
                 command.env.extend([
                     (
                         "AGENTZ_BIN_PATH".to_string(),
@@ -332,75 +412,82 @@ impl Server {
                         .env
                         .insert(agentz_protocol::TOOL_TOKEN_VARIABLE.to_string(), token);
                 }
-                Ok(command)
             }
-            .boxed();
+            Ok(command)
         }
-        let command = self.with_browser_programs(command, ConnectionId::Thread(thread_id));
-        let (mut agent_thread, inbox) = AgentThread::start(
-            self.runtime.clone(),
-            self.agent_name(&agent_id),
-            command,
-            cwd.clone(),
-            previous_session,
-            Some(self.agent_terminal_host(thread_id)),
-            Some(self.agent_mcp_host()),
-            self.acp_v2,
-            prompt_suggestions,
-        );
-        agent_thread.set_approves_in_bypass(self.approve_in_bypass);
-        agent_thread.set_session_login(session_login);
-        agent_thread.set_agent_version(self.agent_version(&agent_id));
-        agent_thread.set_agent(ThreadAgent {
-            agent_id: agent_id.0.to_string(),
-            name: self.agent_name(&agent_id).to_string(),
-            account,
-        });
-        if let Some(handoffs) = continuations::load(&self.data_dir, thread_id).log_err() {
-            agent_thread.set_handoffs(handoffs);
-        }
-        agent_thread.expect_transcript();
-        self.saved_transcripts.remove(&thread_id);
-        let relay = match (
-            relay_token.as_deref(),
-            relay_port,
-            relay_executable.as_ref(),
-        ) {
-            (Some(token), Some(port), Some(executable)) => Some(mcp_servers::Relay {
-                port,
-                token,
-                routed: &relay_routed,
-                executable,
-            }),
-            _ => None,
-        };
-        mcp_servers.extend(mcp_servers::for_session(
-            &self.mcp_servers,
-            &session_account,
-            relay.as_ref(),
-        ));
-        // A session starting is when the design probes remote servers whose sign-in
-        // state isn't known yet.
-        self.probe_sign_ins();
-        agent_thread.set_mcp_servers(mcp_servers);
-        // The project's directives are told even where agentZ's tools aren't given.
-        give_thread_instructions(self, &mut agent_thread, thread_id, gives_agentz);
-        agent_thread.set_turn_hook(self.turn_hook(cwd, thread_id));
-        agent_thread.set_attachments(self.attachments_for_thread(thread_id));
-        let (queued_messages, steering) = self.queues.state(thread_id);
-        agent_thread.set_queued_messages(queued_messages, steering);
-        agent_thread.set_workspace_setup(self.workspace_setup(thread_id));
-        let settings = self.account_settings(&agent_id, account);
-        agent_thread.set_defaults(settings.session_defaults());
-        agent_thread.set_listed_options(settings.known_config_options);
-        if let Some(config_options) = self.pending_session_choices.remove(&thread_id) {
-            agent_thread.choose_for_next_session(config_options);
-        }
-        self.set_login_methods(&mut agent_thread, &agent_id, account);
-        self.load_transcript(thread_id);
+        .boxed();
+        self.with_browser_programs(command, ConnectionId::Thread(thread_id))
+    }
+
+    /// Reload Agent: starts the thread's agent again, as its account has it now when it has no
+    /// command to start again with (it couldn't start, or is still starting). The thread keeps
+    /// its conversation and what waits in it.
+    pub(super) fn reload_agent(&mut self, thread_id: ThreadId) -> Result<()> {
         let connection = ConnectionId::Thread(thread_id);
-        self.forward(inbox, move |message| Input::Thread(connection, message));
-        Ok(agent_thread)
+        match self.threads.get(&thread_id) {
+            // It runs in its parent's agent.
+            Some(thread) if thread.runs_in_parent() => Ok(()),
+            Some(thread) if thread.can_reload() => {
+                self.update_thread(connection, AgentThread::reload)
+            }
+            // It was made to show its conversation only, for a reason that may be gone: its
+            // account or folder is back.
+            Some(thread) if thread.has_no_agent() => {
+                self.stop_agent(thread_id);
+                self.update_thread(connection, |_| ())
+            }
+            Some(_) => self.restart_agent_from_account(thread_id),
+            None => self.update_thread(connection, |_| ()),
+        }
+    }
+
+    /// Starts the thread's agent again as its account has it now, where the command it was
+    /// started with isn't known or no longer holds.
+    fn restart_agent_from_account(&mut self, thread_id: ThreadId) -> Result<()> {
+        let thread = self.projects.thread(thread_id).context("no such thread")?;
+        let account = thread.account;
+        let agent_id = thread
+            .agent_id
+            .clone()
+            .map(AgentId::new)
+            .context("the thread has no agent")?;
+        let tool_token = self
+            .tool_sessions
+            .iter()
+            .find(|(_, session_thread)| **session_thread == thread_id)
+            .map(|(token, _)| token.clone());
+        let command = self.thread_command(thread_id, &agent_id, account, tool_token);
+        let version = self.agent_version(&agent_id);
+        self.update_thread(ConnectionId::Thread(thread_id), |thread| {
+            thread.set_agent_version(version);
+            thread.restart_on(command);
+        })
+    }
+
+    /// Starts the agent again of a thread whose agent stopped or couldn't start, as a message
+    /// waits for it.
+    pub(super) fn start_failed_agent(&mut self, thread_id: ThreadId) -> Result<()> {
+        let has_failed = self
+            .threads
+            .get(&thread_id)
+            .is_some_and(AgentThread::has_failed);
+        if has_failed {
+            self.reload_agent(thread_id)?;
+        }
+        Ok(())
+    }
+
+    /// [`Self::start_failed_agent`], for a message about to go to the thread, which one made
+    /// without an agent, while its folder was gone, can't take either.
+    pub(super) fn start_agent_for_message(&mut self, thread_id: ThreadId) -> Result<()> {
+        let has_no_agent = self
+            .threads
+            .get(&thread_id)
+            .is_some_and(|thread| thread.has_no_agent() && !thread.runs_in_parent());
+        if has_no_agent {
+            return self.reload_agent(thread_id);
+        }
+        self.start_failed_agent(thread_id)
     }
 
     /// Reads the transcript the server kept for a thread off the event loop, after any write of
@@ -420,7 +507,7 @@ impl Server {
                 .log_err()
             },
             move |server, kept| {
-                let (transcript, unreadable) =
+                let (mut transcript, unreadable) =
                     kept.map_or((None, None), |kept| (kept.transcript, kept.unreadable));
                 let connection = ConnectionId::Thread(thread_id);
                 // Ended subagents' cards go over what was kept: added before it, the restore
@@ -430,10 +517,14 @@ impl Server {
                     let Some(thread) = server.threads.get_mut(&thread_id) else {
                         return;
                     };
+                    let settled = transcript.as_mut().is_some_and(|transcript| {
+                        server.restarts.settle_transcript(thread_id, transcript)
+                    });
                     let file_is_current = transcript.is_some()
                         && unreadable.is_none()
                         && thread.entries.is_empty()
-                        && cards.is_empty();
+                        && cards.is_empty()
+                        && !settled;
                     thread.transcript_loaded(transcript);
                     if let Some(unreadable) = unreadable {
                         let (title, description) = unreadable_notice(&unreadable);
@@ -444,6 +535,7 @@ impl Server {
                     }
                     (thread.conversation_revision(), file_is_current)
                 };
+                server.send_unsent_instead(thread_id);
                 // The file's cards meet the grants the machine has: a sign-in that
                 // finished while the thread was away settles its card (and delivers a
                 // promised message); a server's end takes its cards with it.
@@ -453,6 +545,8 @@ impl Server {
                     server.saved_transcripts.insert(thread_id, revision);
                 }
                 server.thread_changed(connection);
+                // With a message sent while it was read, which the app keeps no copy of.
+                server.save_transcript(thread_id);
             },
         );
     }
@@ -490,7 +584,39 @@ impl Server {
             .filter(|thread| thread.is_chat() && thread.task.is_none())
             .and_then(|thread| thread.workspace.clone());
         let threads = self.projects.thread_and_subthreads(thread_id);
-        for thread_id in &threads {
+        self.delete_agent_sessions(&threads);
+        let deleting_checkpoints = self.forget_threads(&threads);
+        let workspaces = self.note_deleted_workspaces(thread_id);
+        self.projects.delete_thread(thread_id);
+        self.threads_gone();
+        self.spawn_then(deleting_checkpoints, move |server, ()| {
+            server.thread_deleted(workspaces)
+        });
+        if let Some(folder) = chat_folder {
+            self.remove_chat_folder(folder);
+        }
+    }
+
+    /// Removes a project's threads with it, and what agentZ kept of them. Their sessions stay in
+    /// their agents' history, and their worktrees and pastures where they are.
+    pub(super) fn remove_project(&mut self, project_id: ProjectId) {
+        let threads: Vec<ThreadId> = self
+            .projects
+            .threads()
+            .iter()
+            .filter(|thread| thread.project_id == project_id)
+            .map(|thread| thread.id)
+            .collect();
+        let deleting_checkpoints = self.forget_threads(&threads);
+        self.projects.remove_project(project_id);
+        self.threads_gone();
+        self.runtime.spawn(deleting_checkpoints);
+    }
+
+    /// Forgets what agentZ keeps of threads about to go from the store, but for what
+    /// [`Self::threads_gone`] does after. The returned work deletes their checkpoints.
+    fn forget_threads(&mut self, threads: &[ThreadId]) -> impl Future<Output = ()> + Send + use<> {
+        for thread_id in threads {
             self.draft_due.remove(thread_id);
             self.branches_to_name.remove(thread_id);
             self.pending_session_choices.remove(thread_id);
@@ -501,19 +627,16 @@ impl Server {
             self.queues.remove(*thread_id);
             self.message_ids.forget_thread(*thread_id);
         }
-        self.delete_agent_sessions(&threads);
-        self.delete_attachments(threads.clone());
-        self.delete_checkpoints(threads);
-        let workspaces = self.note_deleted_workspaces(thread_id);
-        self.projects.delete_thread(thread_id);
+        self.delete_attachments(threads.to_vec());
+        self.delete_checkpoints(threads)
+    }
+
+    /// Forgets what's found to be of no thread, once threads went from the store.
+    fn threads_gone(&mut self) {
         // A copy that stayed of one that moved kept its artifacts out of the lists.
         self.artifacts.lists_changed();
         self.delete_secrets_of_gone_threads();
-        self.thread_deleted(workspaces);
         self.forget_thread_storage();
-        if let Some(folder) = chat_folder {
-            self.remove_chat_folder(folder);
-        }
     }
 }
 

@@ -243,6 +243,82 @@ fn adding_an_account_is_a_dialog_from_login_to_result(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(cx.debug_bounds("add-account-dialog").is_none());
     assert!(sent(&removed(6)));
+
+    // The keys do it too: ↓ or Tab to a way to log in, and Enter picks it.
+    let authenticated = |id: u64| {
+        requests.borrow().iter().any(|request| {
+            matches!(
+                request,
+                Request::Authenticate {
+                    connection: ConnectionId::LoginSession(session),
+                    ..
+                } if *session == id
+            )
+        })
+    };
+    let opened = |id: u64| {
+        requests
+            .borrow()
+            .iter()
+            .filter(|request| {
+                matches!(request, Request::OpenLoginSession { account, .. }
+                    if *account == Some(AccountId(id)))
+            })
+            .count()
+    };
+    click("account-add", cx);
+    list(&mut accounts, account(7, None, None), cx);
+    cx.simulate_keystrokes("down");
+    crate::form_fields::press_focused(cx);
+    assert!(authenticated(7));
+
+    // The machine's connection ends the login session, and it opens again on the next one:
+    // the agent didn't fail to start.
+    assert_eq!(opened(7), 1);
+    let session = connection(7, cx);
+    client.update(cx, |client, cx| client.reconnect_for_test(cx));
+    session.update(cx, |session, cx| session.closed(cx));
+    cx.run_until_parked();
+    assert_eq!(opened(7), 2);
+    assert!(cx.debug_bounds("add-account-retry").is_none());
+    assert!(cx.debug_bounds("login-method-login").is_some());
+
+    // A failed change says so in the dialog, over the page it would be hidden on.
+    click("copy-settings-7", cx);
+    click("copy-settings-from-3", cx);
+    assert!(cx.debug_bounds("add-account-error").is_some());
+
+    // A login that went through keeps the account, though nothing has checked it yet and
+    // the connection drops: closing the dialog doesn't take the login with it.
+    click("login-method-login", cx);
+    let session = connection(7, cx);
+    session.update(cx, |session, cx| {
+        session.update_state_for_test(
+            |state| {
+                state.authenticating = Some(acp::AuthMethodId::new("login"));
+                state.logged_in = Some(false);
+            },
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    session.update(cx, |session, cx| {
+        session.update_state_for_test(
+            |state| {
+                state.authenticating = None;
+                state.logged_in = None;
+                state.status = ConnectionStatus::Connecting;
+            },
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    session.update(cx, |session, cx| session.closed(cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("add-account-dialog").is_none());
+    assert!(!sent(&removed(7)));
 }
 
 #[gpui::test]
@@ -385,6 +461,21 @@ fn several_accounts_are_lines_whose_cards_open_in_a_dialog(cx: &mut TestAppConte
     assert!(cx.debug_bounds("limit-line-3-bar-1").is_none());
     assert!(cx.debug_bounds("limit-line-2-bar-0").is_none());
     assert!(cx.debug_bounds("account-dialog").is_none());
+
+    // In a narrow window the limits give way before the name does, and nothing leaves the line.
+    for (window_width, name_width) in [(760., 198.), (680., 140.)] {
+        cx.simulate_resize(gpui::size(px(window_width), px(900.)));
+        cx.run_until_parked();
+        let line = cx.debug_bounds("account-line-1").expect("the line");
+        let bars = ["limit-line-1-bar-0", "limit-line-1-bar-1"]
+            .map(|bar| cx.debug_bounds(bar).expect("the limit's bar"));
+        // Between the line's 16 px at its left and the 16 px before the first limit.
+        let name = bars[0].left() - line.left() - px(32.);
+        assert!(name >= px(name_width), "{bars:?} in {line:?}");
+        assert!(bars[1].right() < line.right(), "{bars:?} in {line:?}");
+    }
+    cx.simulate_resize(gpui::size(px(1920.), px(1080.)));
+    cx.run_until_parked();
 
     click("account-line-3", cx);
     assert!(cx.debug_bounds("account-dialog").is_some());
@@ -548,11 +639,17 @@ fn several_accounts_are_lines_whose_cards_open_in_a_dialog(cx: &mut TestAppConte
     cx.run_until_parked();
     assert!(cx.debug_bounds("account-dialog").is_none());
 
-    // An account that hasn't logged in yet is the New account card, which Cancel removes
-    // without asking.
+    // An account that hasn't logged in yet is the New account card, which Remove takes away
+    // without asking, and which says why when it can't.
     click("account-line-2", cx);
     assert!(cx.debug_bounds("account-menu-2").is_none());
     assert!(cx.debug_bounds("limit-2-window-0").is_none());
+    assert!(cx.debug_bounds("account-dialog-error").is_none());
+    page.update(cx, |page, cx| {
+        page.show_account_error("Couldn't remove it", &anyhow::anyhow!("offline"), cx)
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("account-dialog-error").is_some());
     click("account-cancel-2", cx);
     assert!(sent(&Request::RemoveAccount {
         agent_id: mock.clone(),

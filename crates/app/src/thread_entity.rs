@@ -688,13 +688,14 @@ impl AgentThread {
         self.request(Request::Logout, cx)
     }
 
+    /// The answer says whether the login started, not how it went: that's the thread's state.
     pub fn authenticate(
-        &mut self,
+        &self,
         method_id: acp::AuthMethodId,
         meta: Option<acp::Meta>,
-        cx: &mut Context<Self>,
-    ) {
-        self.request(
+        cx: &App,
+    ) -> futures::future::BoxFuture<'static, anyhow::Result<()>> {
+        self.request_with_answer(
             |connection| Request::Authenticate {
                 connection,
                 method_id,
@@ -812,8 +813,12 @@ impl AgentThread {
     /// Runs a terminal login method on the agent's machine, in [`TerminalKey::Login`].
     ///
     /// [`TerminalKey::Login`]: agentz_protocol::terminal::TerminalKey::Login
-    pub fn terminal_login(&mut self, method_id: acp::AuthMethodId, cx: &mut Context<Self>) {
-        self.request(
+    pub fn terminal_login(
+        &self,
+        method_id: acp::AuthMethodId,
+        cx: &App,
+    ) -> futures::future::BoxFuture<'static, anyhow::Result<()>> {
+        self.request_with_answer(
             |connection| Request::TerminalLogin {
                 connection,
                 method_id,
@@ -920,13 +925,14 @@ impl AgentThread {
     }
 
     /// Replaces a queued message's prompt, keeping its place in the queue.
+    /// Changes the queued message, unless it was sent meanwhile.
     pub fn update_queued_message(
-        &mut self,
+        &self,
         id: u64,
         prompt: Vec<agentz_protocol::PromptPart>,
-        cx: &mut Context<Self>,
-    ) {
-        self.request(
+        cx: &App,
+    ) -> futures::future::BoxFuture<'static, anyhow::Result<()>> {
+        self.request_with_answer(
             |connection| Request::UpdateQueuedMessage {
                 connection,
                 id,

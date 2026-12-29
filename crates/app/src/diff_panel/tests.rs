@@ -37,6 +37,7 @@ diff --git a/b.txt b/b.txt
         added: 0,
         removed: 0,
         undo_revert: false,
+        version: None,
     };
     let collapsed = HashSet::from_iter(["b.txt".to_string()]);
     let numbers: Vec<(Option<u32>, Option<u32>)> = build_rows(&diff, &collapsed)
@@ -91,6 +92,7 @@ deleted file mode 100644
         added: 0,
         removed: 0,
         undo_revert: false,
+        version: None,
     };
     let snapshot = projects::ProjectsSnapshot {
         projects: vec![projects::Project {
@@ -184,6 +186,7 @@ fn ready_diff(patch: &str, undo_revert: bool) -> ThreadDiff {
         added: 0,
         removed: 0,
         undo_revert,
+        version: None,
     }
 }
 
@@ -196,6 +199,23 @@ fn test_client(cx: &mut gpui::TestAppContext) -> Entity<ServerClient> {
         crate::machines::init_for_test(vec![client.clone()], cx);
         client
     })
+}
+
+/// The panel of a thread whose every scope has `diff`.
+fn open_diff(
+    diff: ThreadDiff,
+    cx: &mut TestAppContext,
+) -> (Entity<DiffPanel>, &mut gpui::VisualTestContext) {
+    let client = test_client(cx);
+    client.update(cx, |client, _| {
+        client.answer_for_test(move |request| match request {
+            Request::ThreadDiff { .. } => Some(Response::ThreadDiff(diff.clone())),
+            _ => None,
+        });
+    });
+    let (panel, cx) = cx.add_window_view(|_, cx| DiffPanel::new(client, ThreadId(2), cx));
+    cx.run_until_parked();
+    (panel, cx)
 }
 
 fn patch_for(paths: &[&str]) -> String {
@@ -449,15 +469,7 @@ fn the_scope_without_a_base_a_turn_or_with_a_revert(cx: &mut TestAppContext) {
 fn long_line_numbers_do_not_wrap(cx: &mut gpui::TestAppContext) {
     let patch = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n\
         @@ -7 +7 @@\n-old\n+new\n@@ -10997 +10997 @@\n line\n";
-    let diff = ready_diff(patch, false);
-    let client = test_client(cx);
-    client.update(cx, |client, _| {
-        client.answer_for_test(move |request| match request {
-            Request::ThreadDiff { .. } => Some(Response::ThreadDiff(diff.clone())),
-            _ => None,
-        });
-    });
-    let (panel, cx) = cx.add_window_view(|_, cx| DiffPanel::new(client.clone(), ThreadId(2), cx));
+    let (panel, cx) = open_diff(ready_diff(patch, false), cx);
     for rem_size in [16., 25.] {
         cx.update(|window, _| window.set_rem_size(px(rem_size)));
         panel.update(cx, |_, cx| cx.notify());
@@ -470,19 +482,28 @@ fn long_line_numbers_do_not_wrap(cx: &mut gpui::TestAppContext) {
     }
 }
 
+/// A line of a million characters, as a minified script is, is drawn cut: whole, each frame
+/// with its row in it would lay every one of them out.
+#[gpui::test]
+fn a_very_long_line_is_drawn_cut(cx: &mut gpui::TestAppContext) {
+    let patch = format!(
+        "diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -1 +1,2 @@\n+{}\n+last\n",
+        "let a=1;".repeat(125_000)
+    );
+    let (panel, cx) = open_diff(ready_diff(&patch, false), cx);
+    cx.simulate_resize(gpui::size(px(900.), px(800.)));
+    cx.run_until_parked();
+    // The file's header, its hunk's and the two lines.
+    let last = panel.read_with(cx, |panel, _| panel.list_state.bounds_for_item(3));
+    let last = last.expect("the line after it is in view");
+    assert!(last.top() < px(800.), "{last:?}");
+}
+
 /// A later file's header keeps off the file above it, and its own lines off its foot.
 #[gpui::test]
 fn every_files_lines_start_as_far_under_its_header(cx: &mut gpui::TestAppContext) {
     let diff = ready_diff(&patch_for(&["a.txt", "b.txt"]), false);
-    let client = test_client(cx);
-    client.update(cx, |client, _| {
-        client.answer_for_test(move |request| match request {
-            Request::ThreadDiff { .. } => Some(Response::ThreadDiff(diff.clone())),
-            _ => None,
-        });
-    });
-    let (_, cx) = cx.add_window_view(|_, cx| DiffPanel::new(client.clone(), ThreadId(2), cx));
-    cx.run_until_parked();
+    let (_, cx) = open_diff(diff, cx);
     let mut under = |header, line| {
         let header = cx.debug_bounds(header).expect("the header's button");
         cx.debug_bounds(line).expect("a line").top() - header.bottom()
@@ -514,6 +535,51 @@ fn changes_load_again_once_the_machine_is_back(cx: &mut gpui::TestAppContext) {
     client.update(cx, |client, cx| client.set_online_for_test(cx));
     cx.run_until_parked();
     assert_eq!(loads(cx), before + 1);
+}
+
+/// The working tree is asked for every few seconds, with the version shown: while it's the
+/// same, what's shown stays, and an error from a load between goes.
+#[gpui::test]
+fn the_same_changes_stay_shown(cx: &mut gpui::TestAppContext) {
+    let client = test_client(cx);
+    let known = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let fails = Rc::new(std::cell::Cell::new(false));
+    client.update(cx, |client, _| {
+        let (known, fails) = (known.clone(), fails.clone());
+        let diff = ThreadDiff {
+            version: Some(7),
+            ..ready_diff(&patch_for(&["src/lib.rs"]), false)
+        };
+        client.answer_for_test(move |request| match request {
+            Request::ThreadDiff { known: held, .. } => {
+                known.borrow_mut().push(*held);
+                match held {
+                    _ if fails.get() => None,
+                    Some(7) => Some(Response::ThreadDiffUnchanged),
+                    _ => Some(Response::ThreadDiff(diff.clone())),
+                }
+            }
+            _ => None,
+        });
+    });
+    let (panel, cx) = cx.add_window_view(|_, cx| DiffPanel::new(client.clone(), ThreadId(2), cx));
+    panel.update(cx, |panel, cx| panel.set_scope(DiffScope::WorkingTree, cx));
+    cx.run_until_parked();
+    assert_eq!(known.borrow().last(), Some(&None), "another scope's");
+    let rows = panel.read_with(cx, |panel, _| panel.rows.clone());
+    assert!(!rows.is_empty());
+    let refresh = |fail: bool| {
+        fails.set(fail);
+        cx.executor().advance_clock(LIVE_REFRESH_INTERVAL);
+        cx.run_until_parked();
+        panel.read_with(cx, |panel, _| {
+            assert!(Rc::ptr_eq(&panel.rows, &rows), "drawn again");
+            panel.error.is_some()
+        })
+    };
+    assert!(refresh(true));
+    assert!(!refresh(false));
+    assert_eq!(known.borrow().last(), Some(&Some(7)));
 }
 
 /// Until the first answer, the panel is shaped as files: four pulsing header placeholders

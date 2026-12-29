@@ -159,7 +159,7 @@ impl Server {
                 })
             })
             .collect();
-        let (queue, _) = self.queues.state(thread_id);
+        let queue = self.queues.messages(thread_id);
         let queue = queue
             .into_iter()
             .map(|mut message| {

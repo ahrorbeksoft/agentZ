@@ -1,16 +1,24 @@
 //! The phone's pages and the edge swipe that carries a page back to the one under it: a pushed
-//! thread to the home list, its changes to the thread.
+//! thread to the home list or the thread it belongs to, what covers a thread to the thread.
 
-use gpui::{AnyElement, Context, Entity, Hsla, Window};
+use gpui::{AnyElement, Context, Hsla, Window};
 use ui::prelude::*;
 
 use super::Shell;
-use crate::diff_panel::DiffPanel;
+use super::mobile_layers::MobileLayer;
 use crate::edge_swipe::{self, edge_swipe_layer, render_edge_swipe};
+use crate::machines::ThreadKey;
+use crate::responsive::SafeAreaInsets;
+use crate::view_part::still;
+
+/// A page lower than this keeps its height for the conversation.
+const LOW_PAGE_HEIGHT: Pixels = px(540.);
+/// One lower than this has no room for its header over a message being typed.
+const TYPING_PAGE_HEIGHT: Pixels = px(240.);
 
 impl Shell {
-    /// One phone page at a time: the home list, or the pushed thread (or its Changes filling
-    /// the page). While the edge swipe moves, the page slides over the one Back goes to.
+    /// One phone page at a time: the home list, or the pushed thread (or what covers it
+    /// filling the page). While the edge swipe moves, the page slides over the one Back goes to.
     pub(super) fn render_mobile_agents_page(
         &mut self,
         main_background: Hsla,
@@ -18,26 +26,37 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let showing_thread = self.mobile_showing_thread && self.active_thread.is_some();
+        // Held sideways, the page stays clear of the notch and the rounded corners.
+        let insets = SafeAreaInsets::current();
         if !showing_thread {
             return div()
                 .flex_1()
                 .min_h_0()
                 .w_full()
-                .child(self.render_mobile_home_page(cx))
+                .bg(cx.theme().colors().panel_background)
+                .pl(insets.left)
+                .pr(insets.right)
+                .child(self.render_mobile_home_page(window, cx))
                 .into_any_element();
         }
 
-        let changes = self.mobile_changes(cx);
-        let shows_changes = changes.is_some();
-        let page = self.render_mobile_thread_page(changes, main_background, cx);
+        let layer = self.mobile_layer(cx);
+        let covers_thread = layer.is_some();
+        let has_file = matches!(layer, Some(MobileLayer::File(_)));
+        let page = self.render_mobile_thread_page(layer, main_background, window, cx);
         let width = window.viewport_size().width;
         let border = cx.theme().colors().border;
         let swiping = !self.edge_swipe.is_idle();
         let content = if swiping {
-            let under_page = if shows_changes {
-                self.render_mobile_thread_page(None, main_background, cx)
+            let under_page = if has_file {
+                let under = self.mobile_layer_under_file(cx);
+                self.render_mobile_thread_page(under, main_background, window, cx)
+            } else if covers_thread {
+                self.render_mobile_thread_page(None, main_background, window, cx)
+            } else if let Some(parent) = self.mobile_parent(cx) {
+                self.render_mobile_parent_page(parent, main_background, cx)
             } else {
-                self.render_mobile_home_page(cx)
+                self.render_mobile_home_page(window, cx)
             };
             render_edge_swipe(
                 // Both pages have a header with the same buttons, told apart by their page's id.
@@ -61,6 +80,9 @@ impl Shell {
             .min_h_0()
             .w_full()
             .relative()
+            .bg(cx.theme().colors().panel_background)
+            .pl(insets.left)
+            .pr(insets.right)
             .child(content)
             .child(edge_swipe_layer(move |event, window, cx| {
                 shell
@@ -79,45 +101,49 @@ impl Shell {
             .into_any_element()
     }
 
-    /// The changes the phone shows over the thread: the only tab it has, as threads open full
-    /// screen.
-    fn mobile_changes(&self, cx: &App) -> Option<Entity<DiffPanel>> {
-        self.diff_panel.clone().filter(|_| {
-            self.shown_panel(cx)
-                .is_some_and(|(_, tabs)| tabs.shows(&crate::tabbed_panel::PanelTab::Changes))
-        })
-    }
-
-    /// Back, by the header's button or the edge swipe: from the changes to their thread, and
-    /// from a thread to the list.
-    pub(super) fn mobile_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.mobile_changes(cx).is_some() {
-            self.toggle_diff(&crate::ToggleDiff, window, cx);
-        } else {
-            self.mobile_go_back(window, cx);
-        }
-    }
-
-    fn render_mobile_home_page(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_mobile_home_page(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        // Searching or renaming, the list has the room over the keyboard.
+        let sidebar = self.sidebar.read(cx);
+        let is_list = self.shows_mobile_list(cx)
+            && !sidebar.is_searching_on_phone(window, cx)
+            && !sidebar.is_renaming();
         let body = self.render_mobile_home_body(cx);
-        self.render_mobile_page(self.render_mobile_home_header(cx), None, body)
+        let page = self.render_mobile_page(self.render_mobile_home_header(cx), None, body);
+        div()
+            .relative()
+            .size_full()
+            .child(page)
+            .when(is_list, |home| {
+                home.child(self.render_mobile_new_button(cx))
+            })
+            .into_any_element()
     }
 
-    /// The pushed thread, or `changes` in its place.
+    /// The pushed thread, or `layer` in its place.
     fn render_mobile_thread_page(
         &self,
-        changes: Option<Entity<DiffPanel>>,
+        layer: Option<MobileLayer>,
         main_background: Hsla,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let header = self.render_mobile_thread_header(changes.is_some(), cx);
-        let content = match changes {
-            Some(panel) => div()
+        let covers_thread = layer.is_some();
+        // Sideways or over a keyboard there's no height for it.
+        let is_low = window.viewport_size().height < LOW_PAGE_HEIGHT;
+        let header = self.render_mobile_thread_header(layer.as_ref(), cx);
+        let content = match layer {
+            Some(MobileLayer::File(viewer)) => div()
+                .debug_selector(|| "mobile-file".into())
+                .size_full()
+                .child(viewer)
+                .into_any_element(),
+            Some(MobileLayer::Changes(panel)) => div()
                 .debug_selector(|| "diff-panel".into())
                 .size_full()
-                .child(panel)
+                .child(still(&panel))
                 .into_any_element(),
-            None => {
+            // The thread's view draws its terminals in the conversation's place.
+            Some(MobileLayer::Terminals(_)) | None => {
                 let active_view = self
                     .active_thread
                     .and_then(|thread_id| self.open_threads.get(&thread_id))
@@ -133,7 +159,43 @@ impl Shell {
                     .into_any_element()
             }
         };
-        let banner = self.render_mobile_attention_banner(cx);
+        // What covers a thread, or a message being written, has the page to itself.
+        let banner = if covers_thread || is_low || self.is_mobile_typing(cx) {
+            None
+        } else {
+            self.render_mobile_attention_banner(cx)
+        };
+        // Sideways over a keyboard the message is all there's room for.
+        if window.viewport_size().height < TYPING_PAGE_HEIGHT && self.is_mobile_typing(cx) {
+            return div().size_full().child(content).into_any_element();
+        }
         self.render_mobile_page(header, banner, content)
+    }
+
+    /// The thread Back leads to from a subthread, under the page the edge swipe moves.
+    fn render_mobile_parent_page(
+        &self,
+        parent: ThreadKey,
+        main_background: Hsla,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let title = self
+            .thread(parent, cx)
+            .map(|thread| thread.title)
+            .unwrap_or_default();
+        let header = self.render_mobile_bar_under(title.into(), cx);
+        let view = self
+            .open_threads
+            .get(&parent)
+            .map(|open| open.view.clone().into_any_element());
+        self.render_mobile_page(
+            header,
+            None,
+            div()
+                .size_full()
+                .bg(main_background)
+                .children(view)
+                .into_any_element(),
+        )
     }
 }

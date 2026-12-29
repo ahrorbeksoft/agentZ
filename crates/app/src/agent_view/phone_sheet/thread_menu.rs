@@ -10,7 +10,7 @@ use ui::prelude::*;
 use crate::agent_view::header::{
     archive_or_unarchive_thread, confirm_delete_thread, pin_or_unpin_thread,
 };
-use crate::agent_view::phone_sheet::{sheet_action, sheet_divider};
+use crate::agent_view::phone_sheet::{PhoneSheet, sheet_action, sheet_divider};
 use crate::machines::Machines;
 use crate::thread_markdown::copy_as_markdown;
 
@@ -90,8 +90,52 @@ impl AgentView {
                 }))
                 .into_any_element(),
             );
-            rows.push(sheet_divider(cx).into_any_element());
         }
+        if self.has_files(cx) {
+            rows.push(
+                sheet_action("thread-menu-files", IconName::Folder, "Files", false, cx)
+                    .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+                        this.open_phone_files(window, cx);
+                    }))
+                    .into_any_element(),
+            );
+        }
+        if self.has_own_panel() {
+            rows.push(
+                sheet_action(
+                    "thread-menu-details",
+                    IconName::SquareMenu,
+                    "Thread Details",
+                    false,
+                    cx,
+                )
+                .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+                    if let Some(inspector) = &this.inspector {
+                        inspector.update(cx, |inspector, cx| inspector.reload_base_changes(cx));
+                    }
+                    this.open_phone_sheet(PhoneSheet::Details, window, cx);
+                }))
+                .into_any_element(),
+            );
+        }
+        if !is_draft {
+            rows.push(
+                sheet_action(
+                    "thread-menu-find",
+                    IconName::MagnifyingGlass,
+                    "Find in Thread",
+                    false,
+                    cx,
+                )
+                .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+                    this.close_phone_sheet(cx);
+                    this.find_in_thread(&crate::agent_view::FindInThread, window, cx);
+                    window.request_virtual_keyboard();
+                }))
+                .into_any_element(),
+            );
+        }
+        rows.push(sheet_divider(cx).into_any_element());
         if let Some(is_pinned) = is_pinned {
             rows.push(
                 sheet_action(
@@ -229,6 +273,41 @@ impl AgentView {
                     row.on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
                         this.close_phone_sheet(cx);
                         cx.emit(AgentViewEvent::MoveToMachine { to: None });
+                    }))
+                })
+                .into_any_element(),
+            );
+        }
+        let snoozed = store
+            .read(cx)
+            .is_thread_snoozed(thread_id, crate::clock::now());
+        if snoozed || store.read(cx).can_snooze_thread(thread_id) {
+            rows.push(
+                sheet_action(
+                    "thread-menu-snooze",
+                    if snoozed {
+                        IconName::AlarmClockOff
+                    } else {
+                        IconName::AlarmClock
+                    },
+                    if snoozed { "Wake Now" } else { "Snooze…" },
+                    false,
+                    cx,
+                )
+                .map(|row| {
+                    if is_offline {
+                        return row.opacity(0.5);
+                    }
+                    row.on_click(cx.listener({
+                        let store = store.clone();
+                        move |this, _: &gpui::ClickEvent, window, cx| {
+                            if snoozed {
+                                this.close_phone_sheet(cx);
+                                store.update(cx, |store, cx| store.wake_thread(thread_id, cx));
+                            } else {
+                                this.open_phone_sheet(PhoneSheet::Snooze, window, cx);
+                            }
+                        }
                     }))
                 })
                 .into_any_element(),

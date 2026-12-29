@@ -292,7 +292,11 @@ impl Server {
                         .await
                         .ok()
                         .flatten();
-                    checkouts.push((kind_name(workspace.kind), workspace.path.clone(), branch.clone()));
+                    checkouts.push((
+                        kind_name(workspace.kind),
+                        workspace.path.clone(),
+                        branch.clone(),
+                    ));
                     listed.push(json!({
                         "kind": kind_name(workspace.kind),
                         "path": workspace.path,
@@ -335,7 +339,7 @@ impl Server {
                     "pastures": match git.pastures {
                         PastureSupport::CopyOnWrite => "copy_on_write",
                         PastureSupport::FullCopy => "full_copy",
-                        PastureSupport::Unsupported(_) | PastureSupport::Unknown(_) => "unsupported",
+                        PastureSupport::Unsupported(_) => "unsupported",
                     },
                 }))
             }
@@ -501,9 +505,6 @@ impl Server {
                 continue;
             }
             self.stop_agent(thread_id);
-            self.tool_sessions
-                .retain(|_, session_thread| *session_thread != thread_id);
-            self.mcp_proxy.remove_thread(thread_id);
             self.update_thread(ConnectionId::Thread(thread_id), |thread| {
                 if let Some(prompt) = continuation {
                     thread.send_from(prompt, ThreadCreator::Thread(thread_id));

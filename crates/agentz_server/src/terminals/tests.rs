@@ -6,6 +6,7 @@ use agentz_protocol::terminal::{
 };
 use alacritty_terminal::index::{Column, Line, Point as AlacPoint};
 use alacritty_terminal::term::cell::Cell;
+use alacritty_terminal::vte::ansi::CursorShape;
 
 use super::pty::process_exists;
 use super::screen::{recent_text, rows_text};
@@ -94,7 +95,9 @@ fn screen_replays_draw_the_same_screen() {
     processor.advance(
         &mut term,
         "one\r\n\x1b[1;31mred\x1b[0m \x1b[48;5;22mbg\x1b[0m\r\n\x1b[38;2;1;2;3mwide 漢字\x1b[0m\r\n\
-         a line long enough to wrap twice\r\n\x1b[4mtail\x1b[0m \x1b[?2004h\x1b[?1h"
+         a line long enough to wrap twice\r\n\
+         \x1b]8;;https://agentz.example/1;2\x1b\\a link that wraps \x1b]8;id=own;file:///b\x1b\\b\x1b]8;;\x1b\\\r\n\
+         \x1b[4mtail\x1b[0m \x1b[?2004h\x1b[?1h\x1b[5 q"
             .as_bytes(),
     );
     let normal = grid_contents(&term);
@@ -103,6 +106,8 @@ fn screen_replays_draw_the_same_screen() {
     replay.advance(&mut copy, screen_replay(&mut term).as_bytes());
     assert_eq!(grid_contents(&copy), normal);
     assert_eq!(copy.mode(), term.mode());
+    assert_eq!(copy.cursor_style(), term.cursor_style());
+    assert_eq!(copy.cursor_style().shape, CursorShape::Beam);
 
     // A program on the alternate screen, waiting to wrap at the end of a line.
     processor.advance(&mut term, b"\x1b[?1049h\x1b[2;3Hmenu\x1b[4;9Hlast");
@@ -309,6 +314,7 @@ async fn a_killed_terminal_keeps_its_screen_and_lets_go_of_its_pty() {
     })
     .await;
     let exit = terminal.wait_for_exit();
+    let child = terminal.child_pid.expect("the terminal's process");
     terminal.kill();
     tokio::time::timeout(Duration::from_secs(10), exit)
         .await
@@ -317,8 +323,10 @@ async fn a_killed_terminal_keeps_its_screen_and_lets_go_of_its_pty() {
     assert!(terminal.frame().exited.is_some());
     assert!(terminal.screen_text().contains("\nstarted"));
 
+    // Its process id is another program's to have from here: closing the terminal names none.
+    assert_eq!(terminal.child_pid, None);
+
     // Dropping the PTY removes its handler before it collects the process.
-    let child = terminal.child_pid.expect("the terminal's process");
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while process_exists(child) {
         assert!(
@@ -327,6 +335,28 @@ async fn a_killed_terminal_keeps_its_screen_and_lets_go_of_its_pty() {
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+}
+
+/// An agent is told when a command printed more than the history holds: what it reads then
+/// starts somewhere in the middle.
+#[tokio::test]
+async fn a_full_history_lacks_what_was_printed_first() {
+    let (mut terminal, mut inbox) = start_sh(TerminalSize::default());
+    terminal.input(TerminalInput::Bytes(b"seq 100; echo so''me\n".to_vec()));
+    wait_for(&mut terminal, &mut inbox, |terminal| {
+        terminal.screen_text().contains("\nsome")
+    })
+    .await;
+    assert!(!terminal.is_history_full());
+    terminal.input(TerminalInput::Bytes(
+        format!("seq {}; echo a''ll\n", SCROLLBACK_LINES + 100).into_bytes(),
+    ));
+    wait_for(&mut terminal, &mut inbox, |terminal| {
+        terminal.screen_text().contains("\nall")
+    })
+    .await;
+    assert!(terminal.is_history_full());
+    assert!(!terminal.text().contains("some"));
 }
 
 #[tokio::test]

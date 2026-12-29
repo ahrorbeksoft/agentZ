@@ -68,8 +68,9 @@ async fn a_change_logs_where_it_shows() {
         )
         .await;
     assert!(!renamed.is_error, "{}", renamed.value);
-    assert_eq!(renamed.value["setting"], json!("Settings › Agents › mock"));
+    assert_eq!(renamed.value["setting"], json!("Settings › Agents › Mock"));
     let entries = activities(&mut app).await;
+    assert_eq!(entries[1].summary, "Rename Mock's account 1 to \"Work\"");
     assert_eq!(
         entries[1].place,
         Some(SettingsPlace::Agent(AgentId::new("mock")))

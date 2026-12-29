@@ -25,18 +25,23 @@ pub(crate) fn browse(partial_path: &str) -> Result<DirectoryListing> {
             "{partial_path} isn't a full path; start it with / or ~"
         ));
     }
-    let ends_with_separator = partial_path.ends_with('/') || partial_path == "~";
+    let ends_with_separator =
+        partial_path.ends_with(std::path::is_separator) || partial_path == "~";
     let (parent, prefix) = if ends_with_separator {
         (resolved, String::new())
     } else {
         // Split the text, not the `Path`: `Path` drops a trailing `.`, which is
         // exactly how someone starts typing a hidden folder's name.
         let resolved = resolved.to_string_lossy();
-        let (parent, prefix) = resolved.rsplit_once('/').unwrap_or(("", &resolved));
-        let parent = match parent {
-            "" => PathBuf::from("/"),
-            parent => PathBuf::from(parent),
-        };
+        let split = resolved
+            .rfind(std::path::is_separator)
+            .map_or(0, |at| at + 1);
+        let (parent, prefix) = resolved.split_at(split);
+        let folder = parent.trim_end_matches(std::path::is_separator);
+        // A root keeps its separator: `/`, and Windows' `C:\`, as `C:` alone is the folder
+        // the drive is in now.
+        let is_root = folder.is_empty() || folder.ends_with(':');
+        let parent = PathBuf::from(if is_root { parent } else { folder });
         (parent, prefix.to_string())
     };
     let read = match std::fs::read_dir(&parent) {
@@ -101,6 +106,14 @@ mod tests {
         let listing = browse(&format!("{root_path}/be")).expect("browses");
         assert_eq!(listing.parent, root.path());
         assert_eq!(listing.entries[0].path, root.path().join("beta"));
+        // With the system's own separators, as a Windows path is typed: the letters after the
+        // last one are looked for in the folder before it.
+        let typed = root.path().join("be").display().to_string();
+        assert_eq!(names(&typed), ["beta"]);
+        assert_eq!(
+            names(&format!("{root_path}{}", std::path::MAIN_SEPARATOR)),
+            ["alpha", "Apple", "beta", ".hidden"]
+        );
         assert!(browse("relative/path").is_err());
         assert!(browse(&format!("{root_path}/missing/")).is_err());
     }

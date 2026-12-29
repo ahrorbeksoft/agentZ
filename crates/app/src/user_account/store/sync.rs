@@ -3,21 +3,26 @@
 //! settings under any change made meanwhile. The poll, a change here, Sync Now and signing in
 //! all go through it, one at a time.
 
+use std::sync::Arc;
+
 use anyhow::{Context as _, Result, anyhow};
 use gpui::{App, Context};
 
 use super::super::api::{AccountApi, PutVaultResult, RemoteVault, is_unauthorized};
-use super::super::crypto::{decode_vault_key, decrypt_vault, encrypt_vault};
+use super::super::crypto::{WrongVaultKey, decode_vault_key, decrypt_vault, encrypt_vault};
 use super::super::vault::{
-    AccountSync, SyncCategories, SyncedAgentDefaults, VaultPayload, apply_vault_to_settings,
-    capture_vault, is_self_machine, keep_vault_tokens, load_local_tokens, merge_vaults,
-    needs_first_sync_choice,
+    AccountSync, SyncCategories, VaultPayload, apply_vault_to_settings, capture_vault,
+    is_self_machine, keep_vault_tokens, load_local_tokens, merge_vaults, needs_first_sync_choice,
 };
+use super::model_defaults::{capture_agent_defaults, models_machine};
 use super::{
     DEBOUNCE_PUSH, FirstSyncChoice, PendingFirstSync, SyncStatus, UserAccountStore, unix_now,
 };
 use crate::app_settings::{AppSettings, AppSettingsStore};
 use crate::machines::Machines;
+
+const PASSWORD_CHANGED: &str =
+    "This account's password was changed. Sign out and in again to sync.";
 
 /// What asked for a sync, the most pressing last.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -54,6 +59,15 @@ pub(super) struct Synced {
     pub(super) merged: VaultPayload,
 }
 
+/// This device's side of a sync, as it starts.
+pub(super) struct Local {
+    /// What this device last had from the account.
+    pub(super) base: Option<Arc<VaultPayload>>,
+    pub(super) side: VaultPayload,
+    /// The machine `side`'s models are.
+    pub(super) models_machine: Option<String>,
+}
+
 impl UserAccountStore {
     /// Sync Now.
     pub(crate) fn sync_now(&mut self, cx: &mut Context<Self>) {
@@ -69,10 +83,8 @@ impl UserAccountStore {
             return;
         };
         let settings = settings.read(cx).settings();
-        if self
-            .capture(settings, cx)
-            .differs_from(settings.account.base.as_deref())
-        {
+        let base = settings.account.base_for(models_machine(cx).as_deref());
+        if self.capture(settings, cx).differs_from(base.as_deref()) {
             self.sync(SyncReason::Push, cx);
         }
     }
@@ -98,7 +110,8 @@ impl UserAccountStore {
         let Some(session) = &self.session else {
             return;
         };
-        if self.has_pending_first_sync() {
+        // A new password's request carries the vault, under a key this session doesn't have yet.
+        if self.has_pending_first_sync() || self.committing {
             return;
         }
         let Ok(vault_key) = decode_vault_key(&session.vault_key_b64) else {
@@ -145,13 +158,11 @@ impl UserAccountStore {
             return;
         }
 
-        let (base, local) = match AppSettingsStore::try_global(cx) {
-            Some(store) => {
-                let settings = store.read(cx).settings();
-                (settings.account.base.clone(), self.capture(settings, cx))
-            }
-            None => (None, VaultPayload::default()),
-        };
+        let Local {
+            base,
+            side: local,
+            models_machine,
+        } = self.local_side(cx);
         let edited_at = self.edited_at;
         // Replaces one still running: whatever became of it, the next merge finds out.
         self.running_sync = Some(cx.spawn(async move |this, cx| {
@@ -210,7 +221,7 @@ impl UserAccountStore {
                     Ok(synced) if this.is_session(&token) => {
                         let known = this.held.as_ref().map(|held| held.revision);
                         let is_new = known != Some(synced.held.revision);
-                        match this.take_in(&local, synced, cx) {
+                        match this.take_in(&local, models_machine, synced, cx) {
                             Ok(()) => this.synced(is_new, cx),
                             Err(error) => this.sync_failed(&token, error, cx),
                         }
@@ -239,6 +250,9 @@ impl UserAccountStore {
         let message = format!("{error:#}");
         if is_unauthorized(&error) {
             self.handle_session_expired(token, message, cx);
+        } else if error.is::<WrongVaultKey>() {
+            // Changed there by a request whose answer never came back here, say.
+            self.set_status(SyncStatus::Error(PASSWORD_CHANGED.into()), cx);
         } else {
             self.set_status(SyncStatus::Error(message), cx);
         }
@@ -271,12 +285,13 @@ impl UserAccountStore {
     }
 
     /// Brings a finished sync into the settings. `sent` is this device's side as the sync read
-    /// it: what changed here since is newer than what it brought, so it stays, and goes up
-    /// next (a route switched on or off in the browser took a second click when the first
-    /// one's sync ended after it).
+    /// it, `models_machine`'s models in it: what changed here since is newer than what it
+    /// brought, so it stays, and goes up next (a route switched on or off in the browser took a
+    /// second click when the first one's sync ended after it).
     pub(super) fn take_in(
         &mut self,
         sent: &VaultPayload,
+        models_machine: Option<String>,
         synced: Synced,
         cx: &mut Context<Self>,
     ) -> Result<()> {
@@ -323,6 +338,9 @@ impl UserAccountStore {
         if before.account.base.as_deref() != Some(&base) {
             next.account.base = Some(base.into());
         }
+        if sent.agent_defaults.is_some() {
+            next.account.models_machine = models_machine;
+        }
         if live_machine_id.is_some() {
             next.account.this_machine_id = live_machine_id;
         }
@@ -339,6 +357,7 @@ impl UserAccountStore {
         if is_edited_since {
             self.schedule_push(cx);
         }
+        self.give_model_preferences(cx);
         Ok(())
     }
 
@@ -356,7 +375,8 @@ impl UserAccountStore {
         if self.last_captured.as_ref() == Some(&captured) {
             return;
         }
-        if captured.differs_from(settings.account.base.as_deref()) {
+        let base = settings.account.base_for(models_machine(cx).as_deref());
+        if captured.differs_from(base.as_deref()) {
             // What fills in for settings that couldn't be read, as this machine's own do for
             // the shared ones, never counts as newer than the account's before those are in.
             let fills_in = self.held.is_none() && !store.were_read_whole();
@@ -368,6 +388,46 @@ impl UserAccountStore {
             self.pending_push = None;
         }
         self.last_captured = Some(captured);
+    }
+
+    /// The models changed on the machine they're read from, or with `was_read` false, its
+    /// session says only now which it has: what of them the account lacks goes up, but isn't a
+    /// change made just now.
+    pub(super) fn on_models_changed(&mut self, was_read: bool, cx: &mut Context<Self>) {
+        if was_read {
+            self.on_settings_changed(cx);
+            return;
+        }
+        if self.session.is_none() {
+            return;
+        }
+        let Some(store) = AppSettingsStore::try_global(cx) else {
+            return;
+        };
+        let settings = store.read(cx).settings();
+        let captured = self.capture(settings, cx);
+        let base = settings.account.base_for(models_machine(cx).as_deref());
+        if captured.differs_from(base.as_deref()) {
+            self.schedule_push(cx);
+        }
+        self.last_captured = Some(captured);
+    }
+
+    pub(super) fn local_side(&self, cx: &App) -> Local {
+        let models_machine = models_machine(cx);
+        let Some(store) = AppSettingsStore::try_global(cx) else {
+            return Local {
+                base: None,
+                side: VaultPayload::default(),
+                models_machine,
+            };
+        };
+        let settings = store.read(cx).settings();
+        Local {
+            base: settings.account.base_for(models_machine.as_deref()),
+            side: self.capture(settings, cx),
+            models_machine,
+        }
     }
 
     pub(super) fn capture(&self, settings: &AppSettings, cx: &App) -> VaultPayload {
@@ -457,8 +517,10 @@ impl UserAccountStore {
                 .find(|profile| is_self_machine(profile, Some(&id)))
                 .cloned()
         });
+        let models_machine = models_machine(cx);
         self.update_account(cx, |account| {
             account.base = base.map(Into::into);
+            account.models_machine = models_machine;
             if account.this_machine.is_none() {
                 account.this_machine = this_machine;
             }
@@ -476,13 +538,17 @@ impl UserAccountStore {
     }
 
     /// The settings as they are, as a base: the account's setup then comes in over them.
-    /// This computer's own profile isn't part of a setup, and still goes up.
+    /// This computer's own profile isn't part of a setup, and still goes up, as do the models
+    /// of agents the account has none for.
     pub(super) fn nothing_changed_here(&self, cx: &App) -> Option<VaultPayload> {
         let store = AppSettingsStore::try_global(cx)?;
         let settings = store.read(cx).settings();
         let mut settings = settings.clone();
         settings.account.this_machine = None;
-        Some(self.capture(&settings, cx))
+        Some(VaultPayload {
+            agent_defaults: None,
+            ..self.capture(&settings, cx)
+        })
     }
 
     /// As the app starts: settings that couldn't be read whole hold defaults, which mustn't
@@ -555,20 +621,6 @@ fn forget_removed_skills(_: &AppSettings, _: &AppSettings, _: &App) {}
 
 pub(super) fn local_machine_id(cx: &App) -> Option<String> {
     Machines::try_global(cx).and_then(|machines| machines.read(cx).local_machine_id(cx))
-}
-
-/// `None` until the machine's own settings are in: before, they read as the defaults.
-fn capture_agent_defaults(cx: &App) -> Option<SyncedAgentDefaults> {
-    let machines = Machines::try_global(cx)?;
-    let client = machines.read(cx).clients().first()?.read(cx);
-    client.is_session_loaded().then(|| SyncedAgentDefaults {
-        updated_at: 0,
-        model_preferences: client.model_preferences().clone(),
-        general: client.general_settings(),
-        subthreads: client.shared_subthreads(),
-        auto_archive: client.shared_auto_archive(),
-        design_defaults: client.design_settings().general,
-    })
 }
 
 /// The account's vault. With one `held` the account answers whether it's still that, and

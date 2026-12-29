@@ -19,6 +19,9 @@ impl Machines {
     pub(super) fn forget_removed_before(&mut self, cx: &mut Context<Self>) {
         let store = AppSettingsStore::global(cx).read(cx);
         self.saved = store.settings().machines.clone();
+        let switched_off = self.saved.iter().filter(|profile| !profile.enabled);
+        let switched_off = switched_off.map(|profile| MachineId::Remote(profile.id));
+        local_copy::clean_unread(switched_off.collect(), cx);
         // One the settings lost to a value that couldn't be read wasn't removed.
         if !store.were_read_whole() {
             return;

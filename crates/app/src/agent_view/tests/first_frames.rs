@@ -169,7 +169,6 @@ fn only_a_changes_row_thats_seen_asks_for_them(cx: &mut TestAppContext) {
     cx.simulate_resize(gpui::size(px(1000.), px(700.)));
     let client = view.read_with(cx, |view, _| view.client.clone());
     client.update(cx, |client, _| {
-        client.add_capability_for_test(CAPABILITY_THREAD_DIFF);
         client.hold_unanswered_for_test();
     });
     let asked = |cx: &mut VisualTestContext| {

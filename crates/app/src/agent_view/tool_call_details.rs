@@ -2,13 +2,15 @@
 
 use std::path::Path;
 
-use agentz_protocol::thread::{DiffLineKind, HunkLine, ToolCall};
+use agentz_protocol::thread::ToolCall;
 use gpui::{AnyElement, Context, Pixels, Window};
 use markdown::MarkdownElement;
 use ui::{ScrollAxes, prelude::*};
 
 use crate::tool_calls;
 
+use super::diff_lines::render_diff_lines;
+use super::entries::remeasure_after_layout;
 use super::format::diff_stat;
 use super::rendered_markdown::prose_style;
 use super::work_groups::work_row_color;
@@ -31,19 +33,8 @@ impl AgentView {
         let diff = tool_call.diffs.get(part)?;
         let shown = self.shown_diff(&tool_call.id, part, diff);
         let scroll_key = format!("tool-diff-{entry}-{part}");
-        // Its block, drawn a moment ago, says whether the lines fit.
         let scroll_handle = kept_scroll_handle(&scroll_key, window, cx);
-        if scroll_handle.bounds().size.width > px(0.) {
-            shown.scrolls.set(scroll_handle.max_offset().x > px(0.));
-        }
-        let colors = cx.theme().colors();
         let border = Self::tool_card_border_color(cx);
-        let lines = || shown.hunks.iter().flatten();
-        let (added, removed) = lines().fold((0, 0), |(added, removed), line| match line.kind {
-            DiffLineKind::Added => (added + 1, removed),
-            DiffLineKind::Removed => (added, removed + 1),
-            DiffLineKind::Context => (added, removed),
-        });
         let icon = match tool_calls::file_icon(&diff.path, cx) {
             Some(icon_path) => Icon::from_path(icon_path),
             None => Icon::new(IconName::File),
@@ -68,91 +59,19 @@ impl AgentView {
                     .truncate()
                     .font_buffer(cx)
                     .text_size(rems_from_px(12_f32))
-                    .text_color(colors.text)
+                    .text_color(cx.theme().colors().text)
                     .child(tool_calls::display_path(
                         &diff.path.to_string_lossy(),
                         folder,
                     )),
             )
-            .child(div().flex_none().child(diff_stat(added, removed)));
-        let widest = lines()
-            .filter_map(|line| line.number)
-            .max()
-            .map(|number| number.to_string().len());
-        let render_line = |line: &HunkLine, is_first: bool| {
-            let (marker, background) = match line.kind {
-                DiffLineKind::Context => ("", None),
-                DiffLineKind::Removed => ("−", Some(colors.editor_diff_hunk_deleted_background)),
-                DiffLineKind::Added => ("+", Some(colors.editor_diff_hunk_added_background)),
-            };
-            h_flex()
-                .min_w_full()
-                .pl_1()
-                .whitespace_nowrap()
-                .when_some(background, |this, background| this.bg(background))
-                .when(line.kind == DiffLineKind::Context, |this| {
-                    this.text_color(colors.text_muted)
-                })
-                .when_some(widest, |this, widest| {
-                    this.child(
-                        div()
-                            .w(gutter_width(widest))
-                            .flex_none()
-                            .pr(GUTTER_PADDING)
-                            .text_right()
-                            .text_color(colors.editor_line_number)
-                            .child(
-                                line.number
-                                    .map(|number| number.to_string())
-                                    .unwrap_or_default(),
-                            ),
-                    )
-                })
-                .child(
-                    div()
-                        .w(px(14.))
-                        .flex_none()
-                        .text_center()
-                        .text_color(colors.text_muted)
-                        .child(marker),
-                )
-                .child(
-                    div()
-                        .when(is_first, |this| {
-                            this.debug_selector(move || format!("tool-diff-line-{entry}-{part}"))
-                        })
-                        .pr(px(10.))
-                        .child(line.text.clone()),
-                )
-                .into_any_element()
-        };
-        // On the Changes panel's hunk headers' background.
-        let render_gap = |gap: usize| {
-            div()
-                .debug_selector(move || format!("tool-diff-gap-{entry}-{part}-{gap}"))
-                .min_w_full()
-                .pl(px(6.))
-                .bg(colors.element_background)
-                .text_color(colors.text_muted)
-                .child("…")
-                .into_any_element()
-        };
-        let mut rows = Vec::new();
-        for (hunk_index, hunk) in shown.hunks.iter().enumerate() {
-            if hunk_index > 0 {
-                rows.push(render_gap(hunk_index - 1));
-            }
-            rows.extend(
-                hunk.iter()
-                    .enumerate()
-                    .map(|(index, line)| render_line(line, hunk_index == 0 && index == 0)),
+            .child(
+                div()
+                    .flex_none()
+                    .child(diff_stat(shown.lines.added, shown.lines.removed)),
             );
-        }
-        let lines = v_flex()
-            .debug_selector(move || format!("tool-diff-lines-{entry}-{part}"))
-            .flex_none()
-            .min_w_full()
-            .children(rows);
+        let line_height = rems_from_px(if self.is_phone() { 19_f32 } else { 18_f32 });
+        let row_height = line_height.to_pixels(window.rem_size());
         let scroller = div()
             .id(ElementId::Name(format!("tool-diff-{entry}-{part}").into()))
             .debug_selector(move || format!("tool-diff-{entry}-{part}"))
@@ -165,10 +84,19 @@ impl AgentView {
             .pb(if shown.scrolls.get() { px(10.) } else { px(4.) })
             .font_buffer(cx)
             .text_size(rems_from_px(12_f32))
-            .line_height(rems_from_px(if self.is_phone() { 19_f32 } else { 18_f32 }))
-            .child(lines);
+            .line_height(line_height)
+            .child(render_diff_lines(&shown, (entry, part), row_height, cx));
+        let view = cx.entity().downgrade();
         Some(
             v_flex()
+                // Whether the lines fit is known once their block has its width, which is after
+                // its room under them was given, so its row is drawn again right then.
+                .on_children_prepainted(move |_, _, cx| {
+                    let scrolls = scroll_handle.max_offset().x > px(0.);
+                    if shown.scrolls.replace(scrolls) != scrolls {
+                        remeasure_after_layout(view.clone(), entry, cx);
+                    }
+                })
                 .when(with_header, |this| this.child(header))
                 .child(with_scrollbar(
                     scroller,

@@ -37,8 +37,6 @@ pub(crate) struct AgentDetection {
     pub skip_state_update: bool,
     /// The agent's idle prompt is on screen, which is stronger than nothing matching.
     pub visible_idle: bool,
-    pub visible_blocker: bool,
-    pub visible_working: bool,
 }
 
 impl AgentDetection {
@@ -49,8 +47,6 @@ impl AgentDetection {
             state: AgentState::Idle,
             skip_state_update: false,
             visible_idle: false,
-            visible_blocker: false,
-            visible_working: false,
         }
     }
 }
@@ -83,6 +79,7 @@ pub(crate) enum Agent {
 }
 
 impl Agent {
+    #[cfg(test)]
     pub(crate) const SCREEN_MANIFEST_AGENTS: [Self; 22] = [
         Self::Pi,
         Self::Claude,
@@ -717,7 +714,6 @@ impl AgentTracker {
         if self.state == Some(AgentState::Working)
             && state == AgentState::Idle
             && !detection.visible_idle
-            && !detection.visible_blocker
         {
             match &mut self.pending_idle {
                 None => {
@@ -953,8 +949,6 @@ mod tests {
             state,
             skip_state_update: false,
             visible_idle: visible && state == AgentState::Idle,
-            visible_blocker: visible && state == AgentState::Blocked,
-            visible_working: visible && state == AgentState::Working,
         }
     }
 

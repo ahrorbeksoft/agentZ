@@ -12,9 +12,9 @@
 //! agent that doesn't start may print its variables (nor is such text told for a later change
 //! of the same agent, `agents.rs`'s `save_error`).
 //!
-//! What isn't kept from them: Settings, whose fields show them to the user's apps as any
-//! value there, and what runs with the setting, a session's agent or MCP server, which is
-//! given them and can print them itself.
+//! What isn't kept from them: Settings, whose fields show them to the user as any value there
+//! (`server/setting_values.rs`), and what runs with the setting, a session's agent or MCP
+//! server, which is given them and can print them itself.
 
 use std::collections::BTreeMap;
 
@@ -50,6 +50,7 @@ struct Answered {
 /// The refusal of a secret that would have to be sent to another machine: it's typed on the
 /// one that keeps it.
 pub(super) fn asked_elsewhere(
+    server: &Server,
     tool: &Tool,
     arguments: &Map<String, Value>,
     secret: &AskedSecret,
@@ -62,13 +63,14 @@ pub(super) fn asked_elsewhere(
              only typed for the machine that keeps it. Ask the user to enter it in {} on \
              {machine}, or do this from a thread there.",
             secret.name,
-            kept_in(tool, arguments)
+            kept_in(server, tool, arguments)
         ),
     )
 }
 
 /// The refusal of a secret a connected app asks for: it has no thread to show the card on.
 pub(super) fn asked_by_an_app(
+    server: &Server,
     tool: &Tool,
     arguments: &Map<String, Value>,
     secret: &AskedSecret,
@@ -79,25 +81,29 @@ pub(super) fn asked_by_an_app(
             "{} can't be asked for from here: the card for it shows in a thread, which this call \
              has none of. Leave it out and ask the user to enter it in {}.",
             secret.name,
-            kept_in(tool, arguments)
+            kept_in(server, tool, arguments)
         ),
     )
 }
 
 /// Where in Settings the tool's values are kept.
-fn kept_in(tool: &Tool, arguments: &Map<String, Value>) -> String {
+fn kept_in(server: &Server, tool: &Tool, arguments: &Map<String, Value>) -> String {
     if arg::text(arguments, "scope") == "shared" {
         return "Settings › Shared".to_string();
     }
-    settings_place(tool.name, arguments).map_or("Settings".to_string(), |place| place.label())
+    settings_place(tool.name, arguments)
+        .map_or("Settings".to_string(), |place| server.place_label(&place))
 }
 
 /// What the card says the secrets are for.
-fn subject(tool: &Tool, arguments: &Map<String, Value>) -> String {
+fn subject(server: &Server, tool: &Tool, arguments: &Map<String, Value>) -> String {
     match tool.name {
         "agentz_mcp_server_save" => format!("the MCP server {}", arg::text(arguments, "name")),
         "agentz_custom_agent_save" => format!("the custom agent {}", arg::text(arguments, "name")),
-        _ => format!("{}'s environment", arg::text(arguments, "agentId")),
+        _ => {
+            let agent_id = AgentId::new(arg::text(arguments, "agentId"));
+            format!("{}'s environment", server.agent_name(&agent_id))
+        }
     }
 }
 
@@ -148,7 +154,7 @@ impl Server {
             return Err(invalid(format!(
                 "One card asks for {MAX_FIELDS} secrets at most. Ask the user to enter them in \
                  {}.",
-                kept_in(tool, arguments)
+                kept_in(self, tool, arguments)
             )));
         }
         if action.via_app
@@ -160,7 +166,7 @@ impl Server {
                     "{} can't be asked for here: the app keeps Shared's MCP servers, and it \
                      would have to be sent there. Ask the user to enter it in {}.",
                     secret.name,
-                    kept_in(tool, arguments)
+                    kept_in(self, tool, arguments)
                 ),
             ));
         }
@@ -198,7 +204,7 @@ impl Server {
                 secret: true,
             })
             .collect();
-        let subject = subject(tool, arguments);
+        let subject = subject(self, tool, arguments);
         let label = match fields.as_slice() {
             [field] => field.label.clone(),
             _ => format!("Secrets for {subject}"),
@@ -221,7 +227,7 @@ impl Server {
             files: Vec::new(),
             setting: Some(SecretSetting {
                 tool: tool.name.to_string(),
-                kept_in: kept_in(tool, &arguments),
+                kept_in: kept_in(self, tool, &arguments),
                 arguments: Value::Object(arguments),
                 changes_existing,
                 failed: false,
@@ -376,7 +382,7 @@ impl Server {
                 return self.respond(client, call, Err(anyhow!(SECRET_SETTING_NOT_SAVED)));
             }
         };
-        let place = change.place.as_ref().map(|place| place.label());
+        let place = change.place.as_ref().map(|place| self.place_label(place));
         let activity_id = self.log_activity(change);
         if let Some(object) = value.as_object_mut() {
             object.insert("activityId".to_string(), json!(activity_id));

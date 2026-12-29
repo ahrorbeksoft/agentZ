@@ -620,6 +620,9 @@ fn agent_settings_changes(
             settings.default_mode.clone(),
         ));
     }
+    if settings.last_mode != previous.last_mode {
+        changes.push(AgentSettingsChange::SetLastMode(settings.last_mode.clone()));
+    }
     if settings.models != previous.models {
         changes.push(AgentSettingsChange::SetModels(settings.models.clone()));
     }

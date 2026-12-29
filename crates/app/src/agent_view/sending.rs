@@ -194,7 +194,7 @@ impl AgentView {
     }
 
     /// Whether the login's card is in the thread's middle, where Tab goes.
-    fn shows_login_card(&self, cx: &App) -> bool {
+    pub(super) fn shows_login_card(&self, cx: &App) -> bool {
         self.needs_login(cx) && self.thread.read(cx).entries().is_empty()
     }
 
@@ -219,8 +219,12 @@ impl AgentView {
             }
             None if self.accept_prompt_suggestion(cx) => {}
             None if self.shows_login_card(cx) => {
-                window.focus(&self.login_focus, cx);
+                window.focus(&self.login.focus_handle(cx), cx);
                 window.focus_next_in_scope(true, cx);
+                // An agent that offers no way to log in has nothing there to take the keys.
+                if self.login.focus_handle(cx).is_focused(window) {
+                    window.focus(&self.composer.focus_handle(cx), cx);
+                }
             }
             None => cx.propagate(),
         }
@@ -384,13 +388,12 @@ impl AgentView {
             return;
         }
         if let Some(id) = self.editing_queued_message(cx) {
+            let edit = self.held_draft(cx);
             self.composer
                 .update(cx, |composer, cx| composer.set_text("", cx));
             self.attachment_error = None;
             self.editing_queued = None;
-            self.thread.update(cx, |thread, cx| {
-                thread.update_queued_message(id, prompt, cx)
-            });
+            self.send_queued_edit(id, prompt, edit, cx);
             cx.notify();
             return;
         }

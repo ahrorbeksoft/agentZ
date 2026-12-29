@@ -9,7 +9,7 @@ use anyhow::{Context as _, Result};
 use projects::ThreadId;
 use util::ResultExt as _;
 
-use crate::checkpoints::{Checkpoints, Undo};
+use crate::checkpoints::{Checkpoints, RawDiff, Undo};
 
 use super::{ClientId, Input, Server};
 
@@ -144,16 +144,44 @@ impl Server {
         );
     }
 
-    pub(super) fn delete_checkpoints(&self, threads: Vec<ThreadId>) {
-        let checkpoints: Vec<Checkpoints> = threads
-            .into_iter()
-            .filter_map(|thread_id| self.checkpoints(thread_id))
+    /// Deletes the checkpoints of threads about to go, once the returned work runs. Before
+    /// their workspaces are removed: git reads them there.
+    pub(super) fn delete_checkpoints(
+        &self,
+        threads: &[ThreadId],
+    ) -> impl Future<Output = ()> + Send + use<> {
+        let checkpoints: Vec<(Checkpoints, Option<PathBuf>)> = threads
+            .iter()
+            .filter_map(|thread_id| {
+                Some((
+                    self.checkpoints(*thread_id)?,
+                    self.thread_repository(*thread_id),
+                ))
+            })
             .collect();
-        self.runtime.spawn(async move {
-            for checkpoints in checkpoints {
-                checkpoints.delete().await.log_err();
+        async move {
+            for (checkpoints, repository) in checkpoints {
+                checkpoints.delete_from(repository).await.log_err();
             }
-        });
+        }
+    }
+
+    /// The checkout the thread's worktree or pasture was made from, or its project's folder,
+    /// whose repository has its checkpoints when its own folder is gone.
+    fn thread_repository(&self, thread_id: ThreadId) -> Option<PathBuf> {
+        let thread = self.projects.thread(thread_id)?;
+        let folder = thread.workspace.as_ref();
+        self.projects
+            .projects()
+            .iter()
+            .find(|project| {
+                project
+                    .workspaces
+                    .iter()
+                    .any(|workspace| Some(&workspace.path) == folder)
+            })
+            .or_else(|| self.projects.project(thread.project_id))
+            .map(|project| project.path.clone())
     }
 
     pub(super) fn thread_diff(
@@ -162,37 +190,18 @@ impl Server {
         id: u64,
         thread_id: ThreadId,
         scope: DiffScope,
+        known: Option<u64>,
     ) {
-        let Some(checkpoints) = self.checkpoints(thread_id) else {
-            let error = ErrorResponse {
-                message: "no such thread".into(),
-            };
-            self.send(
-                client,
-                ServerMessage::Response {
-                    id,
-                    result: Err(error),
-                },
-            );
-            return;
-        };
         let restore = self.restore_availability(thread_id);
-        let inputs = self.inputs.clone();
-        self.runtime.spawn(async move {
-            let result = thread_diff(&checkpoints, scope, restore)
-                .await
-                .map(Response::ThreadDiff)
-                .map_err(|error| ErrorResponse {
-                    message: format!("{error:#}"),
-                });
-            inputs
-                .unbounded_send(Input::Respond { client, id, result })
-                .ok();
+        self.answer_with_checkpoints(client, id, thread_id, |checkpoints| async move {
+            let diff = checkpoints.diff_unless(scope, known).await?;
+            Ok(match diff {
+                Some(diff) => Response::ThreadDiff(parsed_diff(diff, scope, restore)),
+                None => Response::ThreadDiffUnchanged,
+            })
         });
     }
-}
 
-impl Server {
     pub(super) fn thread_changes(
         &mut self,
         client: ClientId,
@@ -200,19 +209,42 @@ impl Server {
         thread_id: ThreadId,
         scope: DiffScope,
     ) {
+        self.answer_with_checkpoints(client, id, thread_id, |checkpoints| async move {
+            let counted = checkpoints.count_changes(scope).await?;
+            Ok(Response::ThreadChanges {
+                changes: counted.changes,
+                base_ref: counted.base_ref,
+            })
+        });
+    }
+
+    /// Answers with what `read` finds in the thread's checkpoints, off the server's task. The
+    /// answer goes alone: reading them changed nothing to send.
+    fn answer_with_checkpoints<F>(
+        &mut self,
+        client: ClientId,
+        id: u64,
+        thread_id: ThreadId,
+        read: impl FnOnce(Checkpoints) -> F,
+    ) where
+        F: Future<Output = Result<Response>> + Send + 'static,
+    {
         let Some(checkpoints) = self.checkpoints(thread_id) else {
-            return self.respond(client, id, Err(anyhow::anyhow!("no such thread")));
+            let result = Err(ErrorResponse {
+                message: "no such thread".into(),
+            });
+            return self.send(client, ServerMessage::Response { id, result });
         };
-        self.spawn_then(
-            async move { checkpoints.count_changes(scope).await },
-            move |server, counted| {
-                let answer = counted.map(|counted| Response::ThreadChanges {
-                    changes: counted.changes,
-                    base_ref: counted.base_ref,
-                });
-                server.respond(client, id, answer)
-            },
-        );
+        let answer = read(checkpoints);
+        let inputs = self.inputs.clone();
+        self.runtime.spawn(async move {
+            let result = answer.await.map_err(|error| ErrorResponse {
+                message: format!("{error:#}"),
+            });
+            inputs
+                .unbounded_send(Input::Respond { client, id, result })
+                .ok();
+        });
     }
 }
 
@@ -223,13 +255,17 @@ async fn thread_diff(
     restore: RestoreAvailability,
 ) -> Result<ThreadDiff> {
     let diff = checkpoints.diff(scope).await?;
+    Ok(parsed_diff(diff, scope, restore))
+}
+
+fn parsed_diff(diff: RawDiff, scope: DiffScope, restore: RestoreAvailability) -> ThreadDiff {
     let files = agentz_protocol::diff::parse_patch(&diff.patch);
     let (added, removed) = diff.totals.unwrap_or_else(|| {
         files.iter().fold((0, 0), |(added, removed), file| {
             (added + file.additions, removed + file.deletions)
         })
     });
-    Ok(ThreadDiff {
+    ThreadDiff {
         status: diff.status,
         turns: diff.turns,
         files,
@@ -245,5 +281,6 @@ async fn thread_diff(
         added,
         removed,
         undo_revert: diff.undo_revert,
-    })
+        version: diff.version,
+    }
 }

@@ -705,6 +705,8 @@ fn an_empty_threads_login_is_a_card(cx: &mut TestAppContext) {
         narrow.left() > px(0.) && narrow.right() < px(400.),
         "{narrow:?}"
     );
+    cx.simulate_resize(gpui::size(px(1000.), px(800.)));
+    cx.run_until_parked();
     assert!(cx.debug_bounds("login-notice").is_none());
     assert!(cx.debug_bounds("login-back").is_none());
     assert!(cx.debug_bounds("login-method-login").is_some());

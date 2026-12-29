@@ -57,6 +57,13 @@ impl ServerClient {
         self.network.connections
     }
 
+    /// The machine's connection came back, as a new one.
+    #[cfg(test)]
+    pub(crate) fn reconnect_for_test(&mut self, cx: &mut Context<Self>) {
+        self.network.reconnected();
+        self.set_online_for_test(cx);
+    }
+
     /// Whether Settings › Sharing shows this machine: its server sends the status as it
     /// changes only while it does.
     pub fn watch_network(&mut self, watches: bool, cx: &App) {
@@ -144,6 +151,30 @@ impl ServerClient {
             .is_some_and(|route| route.kind == RouteKind::Ssh);
         if over_ssh {
             self.issue_device_token(cx).detach_and_log_err(cx);
+        }
+    }
+
+    /// Which of the machine's devices this one is, by the token it was given there; `None`
+    /// where it has none, as on the machine itself.
+    pub(crate) fn own_device(&self, cx: &App) -> gpui::Task<Option<DeviceId>> {
+        #[cfg(target_family = "wasm")]
+        return gpui::Task::ready({
+            _ = cx;
+            self.routes()
+                .iter()
+                .find_map(|route| crate::web_storage::token_for(&route.route.address))
+                .map(|token| DeviceId(token.device))
+        });
+        #[cfg(not(target_family = "wasm"))]
+        {
+            use util::ResultExt as _;
+
+            let Some(machine_id) = self.machine_id() else {
+                return gpui::Task::ready(None);
+            };
+            cx.background_spawn(async move {
+                Some(load_tokens().log_err()?.remove(&machine_id)?.device)
+            })
         }
     }
 

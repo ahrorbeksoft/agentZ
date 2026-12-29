@@ -1,6 +1,7 @@
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::rc::Rc;
+use std::time::Duration;
 
 use crate::machines::{MachineId, Machines, MachinesEvent, ProjectKey, Scope, ThreadKey};
 use crate::mcp_sign_in::McpSignInDialog;
@@ -29,6 +30,7 @@ use crate::sidebar::{Sidebar, SidebarEvent, UndoThreadAction};
 use crate::terminal_thread_view::TerminalThreadView;
 use crate::text_size;
 use crate::user_account::UserAccountStore;
+use crate::view_part::{ViewPart, still};
 use crate::welcome::{Section, SectionButton, render_welcome};
 use crate::window_decorations::{self, RoundedTopCorners as _};
 use crate::{AddProject, NewThread, OpenSettings};
@@ -50,6 +52,8 @@ pub(crate) mod draft_tests;
 mod drafts;
 #[cfg(test)]
 mod file_tabs_tests;
+#[cfg(test)]
+mod frame_cost_tests;
 mod full_place;
 #[cfg(test)]
 mod go_to_tests;
@@ -62,9 +66,12 @@ mod keyboard_tests;
 mod mobile_gesture_tests;
 mod mobile_header;
 mod mobile_home;
+mod mobile_layers;
 mod mobile_pages;
 #[cfg(test)]
 mod mobile_route_tests;
+#[cfg(test)]
+mod mobile_sheet_tests;
 #[cfg(test)]
 mod mobile_tests;
 mod mobile_thread_header;
@@ -100,6 +107,8 @@ mod side_panel;
 #[cfg(test)]
 mod side_panel_tests;
 #[cfg(test)]
+mod still_parts_tests;
+#[cfg(test)]
 mod switching_tests;
 mod tabbed_panel;
 #[cfg(test)]
@@ -122,6 +131,8 @@ use sheets::UsageSheet;
 use tabbed_panel::{DraggedPanelTab, MIN_THREAD_WIDTH, PanelTabDrag};
 
 pub const KEY_CONTEXT: &str = "Shell";
+/// How old a time the window shows, as "5m ago", can get.
+const CLOCK_INTERVAL: Duration = Duration::from_secs(30);
 pub use full_place::KEY_CONTEXT as FULL_PLACE_KEY_CONTEXT;
 pub use tabbed_panel::{KEY_CONTEXT as SIDE_PANEL_KEY_CONTEXT, init_keys as init_side_panel_keys};
 
@@ -209,8 +220,9 @@ impl ThreadView {
 
     fn into_any_element(self) -> AnyElement {
         match self {
+            // Its still parts are kept each on its own, as its composer is typed in.
             Self::Agent(view) => view.into_any_element(),
-            Self::Terminal(view) => view.into_any_element(),
+            Self::Terminal(view) => still(&view),
         }
     }
 }
@@ -350,16 +362,24 @@ pub struct Shell {
     /// The tabbed panel's, which holds focus while anything in it has it.
     panel_focus: FocusHandle,
     should_move_window: bool,
+    /// The title bar, which stays as it was drawn; `should_move_window` is what it's drawn
+    /// with that changes with no word to it.
+    title_bar: Entity<ViewPart<Self, bool>>,
     /// Phone layout (`< 640px`): whether the active thread is pushed over the home list.
     mobile_showing_thread: bool,
+    /// A file over a phone's thread.
+    phone_file: Option<mobile_layers::PhoneFile>,
     /// Phone left-edge swipe back from a pushed thread (`design/mobile-view`, topic 14 A).
     edge_swipe: EdgeSwipe,
+    /// A phone's dialog dragged down.
+    modal_drag: crate::sheet_drag::SheetDrag,
     /// Files that couldn't be read, still to tell the user of (`unreadable_files.rs`).
     unreadable_files: unreadable_files::UnreadableFiles,
     /// Whether the overlay sidebar drawer is open where it can't sit inline: a touch tablet
     /// held upright, or a narrow desktop window.
     tablet_drawer_open: bool,
     _subscriptions: Vec<Subscription>,
+    _clock: Task<()>,
 }
 
 impl Shell {
@@ -594,8 +614,14 @@ impl Shell {
             }),
             // Pages an artifact publishes take the app's theme, live (`design/artifacts`).
             cx.observe_global::<theme::GlobalTheme>(|this, cx| this.push_page_theme(cx)),
-            // A new picture with the same theme and opacity keeps the theme as it was, and
-            // turning chats off or on changes what the pages list.
+            cx.observe_global::<crate::thread_markdown::CopiedThread>(|this, cx| {
+                if this.is_phone {
+                    this.sidebar
+                        .update(cx, |sidebar, cx| sidebar.show_note("Copied the thread", cx));
+                    cx.notify();
+                }
+            }),
+            // Turning chats off or on changes what the pages list.
             cx.observe(&AppSettingsStore::global(cx), |this, _, cx| {
                 this.push_page_theme(cx);
                 // The panels' widths may follow another setting now.
@@ -685,11 +711,27 @@ impl Shell {
             checks_focus: false,
             panel_focus: cx.focus_handle(),
             should_move_window: false,
+            title_bar: ViewPart::new(
+                |shell, _, window, cx| shell.render_title_bar(window, cx),
+                cx,
+            ),
             mobile_showing_thread: false,
+            phone_file: None,
             edge_swipe: EdgeSwipe::default(),
+            modal_drag: Default::default(),
             unreadable_files: Default::default(),
             tablet_drawer_open: false,
             _subscriptions: subscriptions,
+            // "5m ago", and when a limit resets, are true again wherever they show, which
+            // nothing else may draw again meanwhile.
+            _clock: cx.spawn_in(window, async move |_, cx| {
+                loop {
+                    cx.background_executor().timer(CLOCK_INTERVAL).await;
+                    if cx.update(|window, _| window.refresh()).is_err() {
+                        break;
+                    }
+                }
+            }),
         }
     }
 
@@ -770,7 +812,10 @@ impl Shell {
                 section.button(SectionButton::new(
                     "Install an Agent…",
                     IconName::Sparkle,
-                    cx.listener(|this, _, window, cx| this.open_agent_registry(window, cx)),
+                    cx.listener(|this, _, window, cx| {
+                        let machine = Machines::local(cx).read(cx).machine();
+                        this.open_machine_registry(machine, window, cx)
+                    }),
                 ))
             })
             // After what gets a thread going; with no machine it's still the first.
@@ -826,6 +871,7 @@ impl Render for Shell {
             self.sync_badge(cx);
         }
         self.sync_window(window, cx);
+        ui::utils::set_touch_sizes(crate::responsive::has_phone_chrome(window), cx);
         let background = cx.theme().colors().background;
         let text_color = cx.theme().colors().text;
         let main_background = cx.theme().colors().editor_background;
@@ -987,7 +1033,13 @@ impl Render for Shell {
             .font_ui(cx)
             .text_ui(cx)
             .when(!is_phone_shell, |shell| {
-                shell.child(self.render_title_bar(window, cx))
+                shell.child(
+                    div()
+                        .flex_none()
+                        .w_full()
+                        .h(title_bar::TITLE_BAR_HEIGHT)
+                        .child(ViewPart::draw(&self.title_bar, self.should_move_window, cx)),
+                )
             })
             .map(|shell| {
                 let is_touch = crate::responsive::is_touch_layout(window);

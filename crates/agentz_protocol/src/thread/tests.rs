@@ -23,7 +23,6 @@ fn streamed_text_goes_as_what_was_appended() {
     assert_eq!(applied, current);
 }
 
-use super::handoff::exit_code;
 use super::*;
 use crate::agents::AgentCommand;
 
@@ -397,8 +396,41 @@ fn handoffs_bring_what_tools_did() {
     assert!(handoff.text.contains("test result: FAILED"));
     // Only the end of the output goes.
     assert!(!handoff.text.contains(&"x".repeat(2_000)));
+}
+
+#[test]
+fn a_command_says_how_it_ended() {
+    let call = ToolCall::new(
+        acp::ToolCallId::new("1"),
+        "cargo test".into(),
+        acp::ToolKind::Execute,
+        acp::ToolCallStatus::Completed,
+    );
+    let exit_code = |text: &str| {
+        let mut call = call.clone();
+        call.text = vec![text.into()];
+        call.command_exit_code()
+    };
+    assert_eq!(exit_code("FAIL src/cart\nExit code 1"), Some(1));
+    assert_eq!(exit_code("ok\n[Process exited with code 0]"), Some(0));
+    assert_eq!(exit_code("Exited with code 1"), Some(1));
     assert_eq!(exit_code("exited with exit code -2"), Some(-2));
-    assert_eq!(exit_code("all good"), None);
+    assert_eq!(
+        exit_code("Command exited with code 0.\n\nCommand output:\nExit code: 3"),
+        Some(0),
+        "what goes before the output, not what it printed"
+    );
+    assert_eq!(
+        exit_code("```\nExit code 101\nerror: build failed\n```"),
+        Some(101)
+    );
+    // A line about another command's isn't this one's.
+    assert_eq!(exit_code("the test left exit code: 101\nall good"), None);
+
+    let mut said_apart = call.clone();
+    said_apart.text = vec!["Exit code: 1".into()];
+    said_apart.exit_code = Some(0);
+    assert_eq!(said_apart.command_exit_code(), Some(0));
 }
 
 #[test]

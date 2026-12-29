@@ -26,7 +26,7 @@ use search_folding::{MatchRank, SearchQuery};
 
 mod machine_filter;
 
-const KEY_CONTEXT: &str = "ProjectSwitcher";
+pub(crate) const KEY_CONTEXT: &str = "ProjectSwitcher";
 const ALL_PROJECTS_LABEL: &str = "All projects";
 const CHATS_LABEL: &str = "Chats";
 

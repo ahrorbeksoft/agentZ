@@ -307,8 +307,9 @@ pub enum SettingsPlace {
 }
 
 impl SettingsPlace {
-    /// Its name as Settings' navigation shows it, for the link and the agent's result.
-    pub fn label(&self) -> String {
+    /// Its name as Settings' navigation shows it, for the link and the agent's result. One
+    /// agent's page goes by the agent's name, which `agent_name` looks up.
+    pub fn label(&self, agent_name: impl FnOnce(&AgentId) -> String) -> String {
         let section = match self {
             Self::General => "General",
             Self::Appearance => "Appearance",
@@ -318,7 +319,9 @@ impl SettingsPlace {
             Self::ThreadTitles => "Thread titles",
             Self::Artifacts => "Artifacts",
             Self::Agents => "Agents",
-            Self::Agent(agent_id) => return format!("Settings › Agents › {agent_id}"),
+            Self::Agent(agent_id) => {
+                return format!("Settings › Agents › {}", agent_name(agent_id));
+            }
             Self::Skills => "Skills",
             Self::McpServers => "MCP Servers",
             Self::Machines => "Machines",
@@ -348,9 +351,9 @@ pub fn settings_place(
         "agentz_shared_use" => match text("section") {
             Some("skills") => SettingsPlace::Skills,
             Some("mcp_servers") => SettingsPlace::McpServers,
-            Some("title_generation") => SettingsPlace::ThreadTitles,
+            Some("thread_titles") => SettingsPlace::ThreadTitles,
             Some("cleanup_rules") => SettingsPlace::Storage,
-            _ => SettingsPlace::General,
+            _ => return None,
         },
         tool if tool.starts_with("agentz_account_") && !tool.ends_with("_list") => agent()?,
         tool if tool.starts_with("agentz_skill_") && tool != "agentz_skill_list" => {
@@ -373,14 +376,14 @@ pub fn settings_place(
         "agentz_thread_order" => SettingsPlace::Threads,
         "agentz_title_generation_set" => SettingsPlace::ThreadTitles,
         "agentz_terminal_shell" => SettingsPlace::General,
-        "agentz_settings_set" => setting_key_place(text("key")?),
+        "agentz_settings_set" => setting_key_place(text("key")?)?,
         _ => return None,
     })
 }
 
-/// The page an app setting is on.
-fn setting_key_place(key: &str) -> SettingsPlace {
-    match key {
+/// The page a setting is on; `None` for one that no page has, as the sidebar being hidden.
+fn setting_key_place(key: &str) -> Option<SettingsPlace> {
+    Some(match key {
         "theme_mode" | "light_theme" | "dark_theme" | "accent_color" | "text_size"
         | "reduce_motion" => SettingsPlace::Appearance,
         "sound_volume"
@@ -390,7 +393,7 @@ fn setting_key_place(key: &str) -> SettingsPlace {
         | "notify_only_when_needed" => SettingsPlace::Notifications,
         "native_subagents" | "subthread_limit" => SettingsPlace::Subthreads,
         "artifact_auto_open" | "design_settings" => SettingsPlace::Artifacts,
-        "model_preferences" => SettingsPlace::Agents,
+        "model_preferences" | "favorite_models" => SettingsPlace::Agents,
         "thread_order"
         | "show_thinking"
         | "working_group"
@@ -398,10 +401,19 @@ fn setting_key_place(key: &str) -> SettingsPlace {
         | "keep_snoozed"
         | "chats"
         | "auto_archive"
+        | "usage_window"
         | "use_modifier_to_send" => SettingsPlace::Threads,
-        "acp_v2" | "prompt_suggestions" | "continue_after_restarts" => SettingsPlace::General,
+        "download_updates"
+        | "project_grouping"
+        | "last_combined_grouping"
+        | "project_grouping_overrides"
+        | "show_repository_owner"
+        | "terminal_shell"
+        | "acp_v2"
+        | "prompt_suggestions"
+        | "continue_after_restarts" => SettingsPlace::General,
         "title_generation" => SettingsPlace::ThreadTitles,
         "cleanup_rules" => SettingsPlace::Storage,
-        _ => SettingsPlace::General,
-    }
+        _ => return None,
+    })
 }

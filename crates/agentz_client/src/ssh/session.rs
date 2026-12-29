@@ -281,7 +281,7 @@ impl Ssh {
     }
 
     /// Runs `remote_command` and returns how it ended, whether or not it succeeded.
-    async fn run_output(&self, remote_command: &str) -> Result<std::process::Output> {
+    pub(super) async fn run_output(&self, remote_command: &str) -> Result<std::process::Output> {
         let child = self
             .command(remote_command)
             .stdin(Stdio::null())

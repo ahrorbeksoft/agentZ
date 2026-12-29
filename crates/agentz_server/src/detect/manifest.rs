@@ -6,9 +6,8 @@
 //! Version 2.0 (see `LICENSE-APACHE`). Changed: manifests are only bundled, and the explain
 //! output is gone.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 
-use collections::HashMap;
 use regex::Regex;
 use serde::Deserialize;
 
@@ -29,7 +28,8 @@ pub(crate) struct AgentManifest {
     id: String,
     #[serde(rename = "version")]
     _version: Option<String>,
-    min_engine_version: Option<u32>,
+    #[serde(rename = "min_engine_version")]
+    _min_engine_version: Option<u32>,
     #[serde(rename = "updated_at")]
     _updated_at: Option<String>,
     #[serde(default)]
@@ -124,7 +124,7 @@ fn default_region() -> String {
 /// stay warm across polls (herdr).
 struct LoadedManifest {
     manifest: AgentManifest,
-    compiled_rules: Arc<[CompiledGate]>,
+    compiled_rules: Vec<CompiledGate>,
 }
 
 const BUNDLED_MANIFESTS: &[(&str, &str)] = &[
@@ -152,65 +152,41 @@ const BUNDLED_MANIFESTS: &[(&str, &str)] = &[
     ("copilot", include_str!("manifests/github-copilot.toml")),
 ];
 
-const MAX_RULES_PER_MANIFEST: usize = 128;
-const MAX_GATE_DEPTH: usize = 8;
-const MAX_TOTAL_GATES: usize = 512;
-const MAX_MATCHERS_PER_GATE: usize = 32;
-const MAX_TOTAL_MATCHERS: usize = 1024;
-const MAX_MATCHER_CHARS: usize = 512;
-const TOP_NON_EMPTY_LINES_ENGINE_VERSION: u32 = 3;
 const MAX_TOP_REGION_LINE_COUNT: usize = u16::MAX as usize;
 
-fn manifests() -> &'static HashMap<Agent, LoadedManifest> {
-    static MANIFESTS: OnceLock<HashMap<Agent, LoadedManifest>> = OnceLock::new();
-    MANIFESTS.get_or_init(|| {
-        Agent::SCREEN_MANIFEST_AGENTS
-            .into_iter()
-            .filter_map(|agent| {
-                let manifest = bundled_manifest(agent)?;
-                if !manifest_matches_agent(&manifest, agent) {
-                    log::error!(
-                        "the bundled {} manifest is for {}",
-                        agent.label(),
-                        manifest.id
-                    );
-                    return None;
-                }
-                match compile_manifest(&manifest) {
-                    Ok(compiled_rules) => Some((
-                        agent,
-                        LoadedManifest {
-                            manifest,
-                            compiled_rules: compiled_rules.into(),
-                        },
-                    )),
-                    Err(error) => {
-                        log::error!(
-                            "the bundled {} manifest doesn't compile: {error}",
-                            agent.label()
-                        );
-                        None
-                    }
-                }
-            })
-            .collect()
-    })
+/// The agent's manifest, compiled when it's first asked for: a server sees one or two agents.
+fn loaded(agent: Agent) -> Option<&'static LoadedManifest> {
+    static LOADED: [OnceLock<Option<LoadedManifest>>; BUNDLED_MANIFESTS.len()] =
+        [const { OnceLock::new() }; BUNDLED_MANIFESTS.len()];
+    let id = agent.label();
+    let index = BUNDLED_MANIFESTS
+        .iter()
+        .position(|(manifest_id, _)| *manifest_id == id)?;
+    LOADED[index]
+        .get_or_init(|| {
+            load(agent, BUNDLED_MANIFESTS[index].1)
+                .map_err(|error| log::error!("the bundled {id} manifest is invalid: {error}"))
+                .ok()
+        })
+        .as_ref()
 }
 
-fn bundled_manifest(agent: Agent) -> Option<AgentManifest> {
-    let id = agent.label();
-    let (_, content) = BUNDLED_MANIFESTS
-        .iter()
-        .find(|(manifest_id, _)| *manifest_id == id)?;
-    parse_manifest(content)
-        .map_err(|error| log::error!("the bundled {id} manifest is invalid: {error}"))
-        .ok()
+fn load(agent: Agent, content: &str) -> Result<LoadedManifest, String> {
+    let manifest = parse_manifest(content)?;
+    if !manifest_matches_agent(&manifest, agent) {
+        return Err(format!("it's for {}", manifest.id));
+    }
+    let compiled_rules = compile_manifest(&manifest)?;
+    Ok(LoadedManifest {
+        manifest,
+        compiled_rules,
+    })
 }
 
 /// The agent's state on this screen. The highest-priority matching rule wins; a known agent
 /// that matches nothing is idle (herdr's `default_known_agent_idle_fallback`).
 pub(crate) fn detect(agent: Agent, input: DetectionInput<'_>) -> AgentDetection {
-    let Some(loaded) = manifests().get(&agent) else {
+    let Some(loaded) = loaded(agent) else {
         return AgentDetection::idle();
     };
     evaluate(&loaded.manifest, &loaded.compiled_rules, input)
@@ -242,8 +218,6 @@ fn evaluate(
         state,
         skip_state_update: rule.skip_state_update,
         visible_idle: rule.visible_idle && state == AgentState::Idle,
-        visible_blocker: rule.visible_blocker && state == AgentState::Blocked,
-        visible_working: rule.visible_working && state == AgentState::Working,
     }
 }
 
@@ -253,22 +227,13 @@ pub(crate) fn parse_manifest(content: &str) -> Result<AgentManifest, String> {
     Ok(manifest)
 }
 
+/// What would let a rule quietly never match, or say something else than it means, as herdr's
+/// files are taken again. herdr checks the rest before it publishes them.
 fn validate_manifest(manifest: &AgentManifest) -> Result<(), String> {
     if manifest.rules.is_empty() {
         return Err("manifest must contain at least one rule".to_string());
     }
-    if manifest.rules.len() > MAX_RULES_PER_MANIFEST {
-        return Err(format!(
-            "manifest contains {} rules, max is {MAX_RULES_PER_MANIFEST}",
-            manifest.rules.len()
-        ));
-    }
-
-    let mut complexity = ManifestComplexity::default();
     for rule in &manifest.rules {
-        if rule.id.trim().is_empty() {
-            return Err("manifest rule id must not be empty".to_string());
-        }
         if rule.skip_state_update {
             if rule.state != Some(ManifestState::Unknown) {
                 return Err(format!(
@@ -285,144 +250,8 @@ fn validate_manifest(manifest: &AgentManifest) -> Result<(), String> {
         }
         validate_region_name(&rule.region)
             .map_err(|err| format!("rule {} uses invalid region: {err}", rule.id))?;
-        if rule.region.trim().starts_with("top_non_empty_lines(")
-            && manifest
-                .min_engine_version
-                .is_some_and(|version| version < TOP_NON_EMPTY_LINES_ENGINE_VERSION)
-        {
-            return Err(format!(
-                "rule {} uses top_non_empty_lines but min_engine_version is below {}",
-                rule.id, TOP_NON_EMPTY_LINES_ENGINE_VERSION
-            ));
-        }
-        validate_gate(&manifest_gate_from_rule(rule), "rule", 0, &mut complexity)
-            .map_err(|err| format!("rule {} has invalid matcher gates: {err}", rule.id))?;
-    }
-
-    Ok(())
-}
-
-#[derive(Default)]
-struct ManifestComplexity {
-    total_gates: usize,
-    total_matchers: usize,
-}
-
-fn validate_gate(
-    gate: &ManifestGate,
-    context: &str,
-    depth: usize,
-    complexity: &mut ManifestComplexity,
-) -> Result<(), String> {
-    if depth > MAX_GATE_DEPTH {
-        return Err(format!("{context} exceeds max gate depth {MAX_GATE_DEPTH}"));
-    }
-    complexity.total_gates += 1;
-    if complexity.total_gates > MAX_TOTAL_GATES {
-        return Err(format!("manifest exceeds max gate count {MAX_TOTAL_GATES}"));
-    }
-    validate_matcher_limits(gate, context, complexity)?;
-    if !gate_has_positive_matcher(gate) {
-        return Err(format!("{context} must contain a positive matcher"));
-    }
-    validate_regex_patterns(&gate.regex, context, "regex")?;
-    validate_regex_patterns(&gate.line_regex, context, "line_regex")?;
-    for nested in &gate.all {
-        validate_gate(nested, "all gate", depth + 1, complexity)?;
-    }
-    for nested in &gate.any {
-        validate_gate(nested, "any gate", depth + 1, complexity)?;
-    }
-    for nested in &gate.not_gate {
-        if !gate_has_any_matcher(nested) {
-            return Err(format!("{context} contains an empty not gate"));
-        }
-        validate_not_gate(nested, depth + 1, complexity)?;
     }
     Ok(())
-}
-
-fn validate_not_gate(
-    gate: &ManifestGate,
-    depth: usize,
-    complexity: &mut ManifestComplexity,
-) -> Result<(), String> {
-    if depth > MAX_GATE_DEPTH {
-        return Err(format!("not gate exceeds max gate depth {MAX_GATE_DEPTH}"));
-    }
-    complexity.total_gates += 1;
-    if complexity.total_gates > MAX_TOTAL_GATES {
-        return Err(format!("manifest exceeds max gate count {MAX_TOTAL_GATES}"));
-    }
-    validate_matcher_limits(gate, "not gate", complexity)?;
-    if !gate_has_any_matcher(gate) {
-        return Err("not gate must contain a matcher".to_string());
-    }
-    validate_regex_patterns(&gate.regex, "not gate", "regex")?;
-    validate_regex_patterns(&gate.line_regex, "not gate", "line_regex")?;
-    for nested in &gate.all {
-        validate_gate(nested, "not all gate", depth + 1, complexity)?;
-    }
-    for nested in &gate.any {
-        validate_gate(nested, "not any gate", depth + 1, complexity)?;
-    }
-    for nested in &gate.not_gate {
-        validate_not_gate(nested, depth + 1, complexity)?;
-    }
-    Ok(())
-}
-
-fn validate_matcher_limits(
-    gate: &ManifestGate,
-    context: &str,
-    complexity: &mut ManifestComplexity,
-) -> Result<(), String> {
-    let matcher_count = gate.contains.len() + gate.regex.len() + gate.line_regex.len();
-    if matcher_count > MAX_MATCHERS_PER_GATE {
-        return Err(format!(
-            "{context} has {matcher_count} direct matchers, max is {MAX_MATCHERS_PER_GATE}"
-        ));
-    }
-    complexity.total_matchers += matcher_count;
-    if complexity.total_matchers > MAX_TOTAL_MATCHERS {
-        return Err(format!(
-            "manifest exceeds max matcher count {MAX_TOTAL_MATCHERS}"
-        ));
-    }
-    for value in gate
-        .contains
-        .iter()
-        .chain(gate.regex.iter())
-        .chain(gate.line_regex.iter())
-    {
-        if value.chars().count() > MAX_MATCHER_CHARS {
-            return Err(format!(
-                "{context} matcher exceeds max length {MAX_MATCHER_CHARS}"
-            ));
-        }
-    }
-    Ok(())
-}
-
-fn validate_regex_patterns(patterns: &[String], context: &str, field: &str) -> Result<(), String> {
-    for pattern in patterns {
-        Regex::new(pattern).map_err(|err| {
-            format!("{context} contains invalid {field} pattern {pattern:?}: {err}")
-        })?;
-    }
-    Ok(())
-}
-
-fn gate_has_positive_matcher(gate: &ManifestGate) -> bool {
-    !gate.contains.is_empty()
-        || !gate.regex.is_empty()
-        || !gate.line_regex.is_empty()
-        || !gate.all.is_empty()
-        || !gate.any.is_empty()
-}
-
-fn gate_has_any_matcher(gate: &ManifestGate) -> bool {
-    gate_has_positive_matcher(gate) || !gate.not_gate.is_empty()
 }
 
 fn validate_region_name(spec: &str) -> Result<(), String> {
@@ -853,14 +682,7 @@ mod tests {
     #[test]
     fn all_bundled_manifests_parse_and_match_their_agent() {
         for agent in Agent::SCREEN_MANIFEST_AGENTS {
-            let manifest = bundled_manifest(agent)
-                .unwrap_or_else(|| panic!("missing bundled manifest for {}", agent.label()));
-            assert!(
-                manifest_matches_agent(&manifest, agent),
-                "{}",
-                agent.label()
-            );
-            assert!(manifests().contains_key(&agent), "{}", agent.label());
+            assert!(loaded(agent).is_some(), "{}", agent.label());
         }
     }
 
@@ -977,7 +799,6 @@ contains = ["overlay-marker"]
         let detection = detect_with(&manifest, input("activity-marker overlay-marker"));
         assert_eq!(detection.state, AgentState::Unknown);
         assert!(detection.skip_state_update);
-        assert!(!detection.visible_working);
     }
 
     #[test]
@@ -1054,27 +875,18 @@ contains = ["overlay-marker"]
     fn validation_rejects_bad_manifests() {
         for manifest in [
             "id = \"codex\"\n[[rules]]\nid = \"typo\"\nstate = \"working\"\ncontain = [\"Working\"]",
-            "id = \"codex\"\n[[rules]]\nid = \"empty\"\nstate = \"working\"",
             "id = \"codex\"\n[[rules]]\nid = \"bad_region\"\nstate = \"working\"\nregion = \"after_last_promt_marker\"\ncontains = [\"Working\"]",
             "id = \"codex\"\n[[rules]]\nid = \"bad_regex\"\nstate = \"working\"\nregex = [\"[\"]",
             "id = \"codex\"\n[[rules]]\nid = \"bad_nested\"\nstate = \"working\"\nany = [{ line_regex = [\"[\"] }]",
             "id = \"codex\"\n[[rules]]\nid = \"bad_skip\"\nstate = \"idle\"\nskip_state_update = true\ncontains = [\"menu\"]",
             "id = \"codex\"\n[[rules]]\nid = \"bad_skip_visible\"\nstate = \"unknown\"\nskip_state_update = true\nvisible_blocker = true\ncontains = [\"menu\"]",
-            "id = \"codex\"\nversion = \"1\"\nmin_engine_version = 2\n[[rules]]\nid = \"top\"\nstate = \"working\"\nregion = \" top_non_empty_lines(1) \"\ncontains = [\"active\"]",
         ] {
-            assert!(parse_manifest(manifest).is_err(), "accepted:\n{manifest}");
+            assert!(
+                load(Agent::Codex, manifest).is_err(),
+                "accepted:\n{manifest}"
+            );
         }
 
-        let matchers = (0..33)
-            .map(|index| format!("\"m{index}\""))
-            .collect::<Vec<_>>()
-            .join(", ");
-        assert!(
-            parse_manifest(&format!(
-                "id = \"codex\"\n[[rules]]\nid = \"many\"\nstate = \"idle\"\ncontains = [{matchers}]"
-            ))
-            .is_err()
-        );
         for count in ["0", "01", "+1", "65536"] {
             assert!(validate_region_name(&format!("top_non_empty_lines({count})")).is_err());
         }
@@ -1094,7 +906,6 @@ contains = ["overlay-marker"]
 ";
         let detection = detect(Agent::Claude, input(claude_permission));
         assert_eq!(detection.state, AgentState::Blocked);
-        assert!(detection.visible_blocker);
 
         let claude_working = "\
 ✻ Thinking… (12s · ↑ 1.2k tokens · esc to interrupt)
@@ -1143,7 +954,6 @@ contains = ["overlay-marker"]
 ";
         let detection = detect(Agent::Claude, input(claude_named_question));
         assert_eq!(detection.state, AgentState::Blocked);
-        assert!(detection.visible_blocker);
         let answered = format!("{claude_named_question}● Done.\n❯ \n");
         assert_ne!(
             detect(Agent::Claude, input(&answered)).state,
@@ -1158,7 +968,6 @@ contains = ["overlay-marker"]
 ";
         let detection = detect(Agent::Codex, input(codex_update));
         assert_eq!(detection.state, AgentState::Blocked);
-        assert!(detection.visible_blocker);
         let later = format!("{codex_update}newer output\n");
         assert_ne!(
             detect(Agent::Codex, input(&later)).state,
@@ -1168,7 +977,6 @@ contains = ["overlay-marker"]
         let antigravity_question = "↑/↓ Navigate · enter Select · esc Skip\nesc to cancel\n";
         let detection = detect(Agent::Antigravity, input(antigravity_question));
         assert_eq!(detection.state, AgentState::Blocked);
-        assert!(detection.visible_blocker);
         let antigravity_permission =
             "↑/↓ Navigate · tab Amend · ctrl+g edit/expand command\nesc to cancel\n";
         assert_eq!(

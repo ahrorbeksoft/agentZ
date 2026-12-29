@@ -12,17 +12,23 @@ use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::thread::{Elicitation, form_questions};
 use collections::{HashMap, HashSet};
 use gpui::{
-    AnyElement, App, Context, Entity, Focusable as _, KeyBinding, SharedString, Subscription,
-    Window, div,
+    AnyElement, App, Context, Entity, FocusHandle, Focusable, KeyBinding, MouseButton,
+    SharedString, Subscription, Window, div,
 };
 use text_input::TextInput;
-use ui::{CopyButton, Tooltip, prelude::*};
+use ui::{
+    CopyButton, Tooltip,
+    prelude::*,
+    utils::{WithRemSize, has_touch_sizes, touch_rem_size},
+};
 
 use crate::agent_login::login_elicitation;
+use crate::agent_view::FocusMessageEditor;
 use crate::controls::{
-    ActionButton, ActionStyle, CONTROL_TEXT_SIZE, fold_arrow, key_hint, link_host,
+    ActionButton, ActionSize, ActionStyle, CONTROL_TEXT_SIZE, fold_arrow, key_hint, link_host,
+    pressable,
 };
-use crate::form_fields::{FocusNextField, FocusPreviousField};
+use crate::form_fields::tabs_within;
 use crate::project_store::ThreadStatus;
 use crate::quick_loading::loading_line;
 use crate::status_marks::render_status_icon;
@@ -37,7 +43,10 @@ const MAX_URL_DISPLAY_SEGMENT_CHARS: usize = 64;
 const TEXT_FIELD_MAX_LINES: usize = 2;
 
 pub fn init(cx: &mut App) {
-    cx.bind_keys([KeyBinding::new("enter", menu::Confirm, Some(KEY_CONTEXT))]);
+    cx.bind_keys([
+        KeyBinding::new("enter", menu::Confirm, Some(KEY_CONTEXT)),
+        KeyBinding::new("escape", FocusMessageEditor, Some(KEY_CONTEXT)),
+    ]);
     crate::form_fields::bind_keys(KEY_CONTEXT, cx);
 }
 
@@ -107,12 +116,17 @@ pub struct ElicitationCard {
     /// The agent's own questions (Claude Agent's), each a field with choices and the field
     /// for an answer of the user's own: `(field, other)`.
     questions: Option<Vec<(String, String)>>,
-    /// The question shown, of several.
+    /// The question shown, of several, and the one last drawn.
     step: usize,
+    drawn_step: usize,
     /// The "Other" fields opened from their folded line.
     opened_others: HashSet<String>,
+    /// How high the card may be on a phone's dock: its choices scroll over their buttons then.
+    phone_room: Option<gpui::Pixels>,
     /// The URL's whole address, folded behind its host.
     shows_address: bool,
+    /// The card's own, which tells whether something in it has the keys.
+    focus_handle: FocusHandle,
     /// Text fields check what's in them as they lose focus, from the first render on.
     _blur_subscriptions: Option<Vec<Subscription>>,
 }
@@ -146,8 +160,11 @@ impl ElicitationCard {
             form,
             questions,
             step: 0,
+            drawn_step: 0,
             opened_others: HashSet::default(),
+            phone_room: None,
             shows_address: false,
+            focus_handle: cx.focus_handle(),
             _blur_subscriptions: None,
         }
     }
@@ -228,6 +245,64 @@ impl ElicitationCard {
         }
     }
 
+    /// The pick of one of a field's choices. A pick of one of the agent's own questions goes on
+    /// to the next.
+    fn choose(&mut self, name: &str, value: &str, cx: &mut Context<Self>) {
+        if let Some(form) = &mut self.form {
+            form.set(name, Field::SingleSelect(Some(value.to_string())));
+        }
+        let is_question = self
+            .questions
+            .as_ref()
+            .is_some_and(|questions| questions.iter().any(|(field, _)| field == name));
+        if is_question && !self.is_last_step() {
+            self.step += 1;
+        }
+        cx.notify();
+    }
+
+    /// One of the choices of a field that takes several, on or off.
+    fn toggle(&mut self, name: &str, value: &str, cx: &mut Context<Self>) {
+        if let Some(form) = &mut self.form {
+            form.toggle(name, value);
+            cx.notify();
+        }
+    }
+
+    /// Back, to the question before.
+    fn previous_question(&mut self, cx: &mut Context<Self>) {
+        self.step = self.step.saturating_sub(1);
+        cx.notify();
+    }
+
+    /// The field for an answer of the user's own, and whether it shows: once it's opened from
+    /// "Other…", or has something in it, or something wrong with it.
+    fn other_field<'a>(
+        &self,
+        form: &'a FormState,
+        name: &str,
+        cx: &App,
+    ) -> Option<(&'a Entity<TextInput>, bool)> {
+        let Some(Field::Text(input)) = form.fields.get(name) else {
+            return None;
+        };
+        let is_open = self.opened_others.contains(name)
+            || !input.read(cx).text().is_empty()
+            || form.errors.contains_key(name);
+        Some((input, is_open))
+    }
+
+    /// "Other…": its field shows, with the keys.
+    fn open_other(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.opened_others.insert(name.to_string());
+        if let Some(form) = &self.form
+            && let Some((input, _)) = self.other_field(form, name, cx)
+        {
+            window.focus(&input.focus_handle(cx), cx);
+        }
+        cx.notify();
+    }
+
     /// Whether the question shown is the last, or the form isn't asked a question at a time.
     fn is_last_step(&self) -> bool {
         self.questions
@@ -293,6 +368,26 @@ impl ElicitationCard {
             .collect()
     }
 
+    pub(crate) fn set_phone_room(&mut self, room: gpui::Pixels) {
+        self.phone_room = Some(room);
+    }
+
+    /// Whether an answer of the user's own is typed over a phone's keyboard, which leaves the
+    /// card little room.
+    fn is_typing_on_phone(&self, window: &Window, cx: &App) -> bool {
+        self.phone_room.is_some_and(|room| room < px(400.)) && self.is_typing(window, cx)
+    }
+
+    /// Whether one of its text fields has the keyboard.
+    pub(crate) fn is_typing(&self, window: &Window, cx: &App) -> bool {
+        self.form.as_ref().is_some_and(|form| {
+            form.fields.values().any(|field| match field {
+                Field::Text(input) => input.focus_handle(cx).is_focused(window),
+                _ => false,
+            })
+        })
+    }
+
     fn watch_blurs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self._blur_subscriptions.is_some() {
             return;
@@ -352,11 +447,7 @@ impl ElicitationCard {
                     h_flex()
                         .debug_selector(move || format!("elicitation-host-{id}"))
                         .gap_2()
-                        .child(
-                            Icon::new(IconName::Lock)
-                                .size(IconSize::Small)
-                                .color(Color::Success),
-                        )
+                        .child(render_page_security(PageSecurity::of(url), id))
                         .child(Label::new(host).size(LabelSize::Large)),
                 )
                 .when_some(decoded_host, |this, decoded_host| {
@@ -382,25 +473,35 @@ impl ElicitationCard {
             })
             .child(
                 h_flex().child(
-                    h_flex()
-                        .id(("elicitation-show-address", id))
-                        .debug_selector(move || format!("elicitation-show-address-{id}"))
-                        .gap_1()
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.shows_address = !this.shows_address;
-                            cx.notify();
-                        }))
-                        .child(
-                            Label::new(if shows_address {
-                                "Hide Address"
-                            } else {
-                                "Show Address"
-                            })
-                            .size(LabelSize::Small)
-                            .color(Color::Muted),
-                        )
-                        .child(fold_arrow(shows_address)),
+                    pressable(
+                        h_flex()
+                            .id(("elicitation-show-address", id))
+                            .debug_selector(move || format!("elicitation-show-address-{id}"))
+                            .gap_1()
+                            .px_1()
+                            .mx(px(-4.))
+                            .rounded_sm(),
+                        {
+                            let card = cx.entity();
+                            move |_, cx| {
+                                card.update(cx, |this, cx| {
+                                    this.shows_address = !this.shows_address;
+                                    cx.notify();
+                                })
+                            }
+                        },
+                        cx,
+                    )
+                    .child(
+                        Label::new(if shows_address {
+                            "Hide Address"
+                        } else {
+                            "Show Address"
+                        })
+                        .size(LabelSize::Small)
+                        .color(Color::Muted),
+                    )
+                    .child(fold_arrow(shows_address)),
                 ),
             )
             .when(shows_address, |this| {
@@ -424,6 +525,16 @@ impl ElicitationCard {
             .into_any_element()
     }
 
+    /// × in the card's corner, ACP's third answer: Cancel, or once its page is open, the card
+    /// alone goes.
+    fn cancel(&mut self, cx: &mut Context<Self>) {
+        if self.elicitation.opened {
+            self.dismiss(cx)
+        } else {
+            self.respond(acp::ElicitationAction::Cancel, cx)
+        }
+    }
+
     /// Submit or Open, with Decline beside it. Once the page is open, the card waits for the
     /// agent to say the user finished there.
     fn render_footer(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -441,6 +552,21 @@ impl ElicitationCard {
             .on_click(
                 cx.listener(|this, _, _, cx| this.respond(acp::ElicitationAction::Decline, cx)),
             );
+        // On a phone the answers share the card's width, as an approval's do.
+        let touch = crate::responsive::is_touch_layout(window);
+        let fills = has_touch_sizes(cx);
+        let size = if fills {
+            ActionSize::Sheet
+        } else {
+            ActionSize::Default
+        };
+        let decline = if fills {
+            div()
+                .flex_1()
+                .child(decline.style(ActionStyle::Outline).size(size))
+        } else {
+            div().child(decline)
+        };
         let Some(url) = url else {
             let is_last_step = self.is_last_step();
             // Submit stays dim until every required field has something in it.
@@ -450,14 +576,14 @@ impl ElicitationCard {
                 }
                 _ => false,
             };
-            // No keyboard to press ⏎ on (audit 7): touch hides the hint.
-            let touch = crate::responsive::is_touch_layout(window);
+            // No keyboard to press ⏎ on (audit 7): touch hides the hint. So does the message
+            // editor having the keys, which ⏎ then goes to.
+            let takes_keys = !touch && self.focus_handle.contains_focused(window, cx);
             return footer
-                .child(
-                    h_flex()
-                        .flex_1()
-                        .gap_1()
-                        .when(is_last_step && !touch, |this| {
+                .when(!fills, |footer| {
+                    footer.child(h_flex().flex_1().gap_1().when(
+                        is_last_step && takes_keys,
+                        |this| {
                             this.child(
                                 div()
                                     .debug_selector(move || format!("elicitation-hint-{id}"))
@@ -468,20 +594,24 @@ impl ElicitationCard {
                                     .size(LabelSize::Small)
                                     .color(Color::Muted),
                             )
-                        }),
-                )
+                        },
+                    ))
+                })
                 .child(decline)
                 .child(
                     div()
                         .debug_selector(move || format!("elicitation-submit-{id}"))
+                        .when(fills, |this| this.flex_1())
                         .child(if is_last_step {
                             ActionButton::new(("elicitation-submit", id), "Submit")
                                 .style(ActionStyle::Primary)
+                                .size(size)
                                 .disabled(lacks_required)
                                 .on_click(cx.listener(|this, _, _, cx| this.submit(cx)))
                         } else {
                             ActionButton::new(("elicitation-submit", id), "Next")
                                 .style(ActionStyle::Primary)
+                                .size(size)
                                 .on_click(cx.listener(|this, _, _, cx| this.confirm(cx)))
                         }),
                 )
@@ -504,7 +634,7 @@ impl ElicitationCard {
         }
         let open_label = link_host(&url).map_or("Open".to_string(), |host| format!("Open {host}"));
         footer
-            .child(div().flex_1())
+            .when(!fills, |this| this.child(div().flex_1()))
             .child(
                 div()
                     .debug_selector(move || format!("elicitation-copy-link-{id}"))
@@ -516,12 +646,21 @@ impl ElicitationCard {
             )
             .child(decline)
             .child(
-                ActionButton::new(("elicitation-open", id), open_label)
-                    .style(ActionStyle::Primary)
-                    .end_icon(Icon::new(IconName::ArrowUpRight).size(IconSize::XSmall))
-                    .on_click(cx.listener(|this, _, _, cx| this.open(cx))),
+                div().when(fills, |this| this.flex_1().min_w_0()).child(
+                    ActionButton::new(("elicitation-open", id), open_label)
+                        .style(ActionStyle::Primary)
+                        .size(size)
+                        .end_icon(Icon::new(IconName::ArrowUpRight).size(IconSize::XSmall))
+                        .on_click(cx.listener(|this, _, _, cx| this.open(cx))),
+                ),
             )
             .into_any_element()
+    }
+}
+
+impl Focusable for ElicitationCard {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
     }
 }
 
@@ -530,6 +669,12 @@ impl Render for ElicitationCard {
     #[allow(refining_impl_trait_reachable)]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         self.watch_blurs(window, cx);
+        // The choice with the keys goes with its question: they stay in the card.
+        if std::mem::replace(&mut self.drawn_step, self.step) != self.step
+            && self.focus_handle.contains_focused(window, cx)
+        {
+            window.focus(&self.focus_handle, cx);
+        }
         // On a phone the agent's own questions are the dock's card (topic 11); forms and
         // URLs keep this one.
         if crate::responsive::has_phone_chrome(window) && self.questions.is_some() {
@@ -539,7 +684,6 @@ impl Render for ElicitationCard {
         let background = cx.theme().colors().panel_background;
         let id = self.elicitation.id;
         let is_url = self.elicitation.url().is_some();
-        let is_opened = self.elicitation.opened;
         // A page's card says in its title who sends you there and why, in the agent's words.
         let title = match &self.asker {
             Some(asker) => format!("{asker} asks"),
@@ -566,14 +710,14 @@ impl Render for ElicitationCard {
             acp::ElicitationMode::Url(mode) => body.child(self.render_url(&mode.url, cx)),
             _ => body,
         };
-        v_flex()
+        // Zed's elicitation card: Tab and Shift-Tab go through what's in it.
+        tabs_within(v_flex(), &self.focus_handle)
             .debug_selector(move || format!("elicitation-card-{id}"))
             .key_context(KEY_CONTEXT)
+            .track_focus(&self.focus_handle)
+            // A click beside its fields leaves the keys where they were.
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .on_action(cx.listener(|this, _: &menu::Confirm, _, cx| this.confirm(cx)))
-            // Zed's elicitation card: Tab and Shift-Tab go through its fields in the window's
-            // Tab order.
-            .on_action(|_: &FocusNextField, window, cx| window.focus_next(cx))
-            .on_action(|_: &FocusPreviousField, window, cx| window.focus_prev(cx))
             .w_full()
             .rounded(px(8.))
             .border_1()
@@ -581,36 +725,94 @@ impl Render for ElicitationCard {
             .bg(background)
             .overflow_hidden()
             .child(
-                h_flex()
-                    .px(px(14.))
-                    .py(px(10.))
-                    .gap_2()
-                    .child(render_status_icon(ThreadStatus::AwaitingInput))
+                WithRemSize::new(touch_rem_size(window.rem_size(), cx))
+                    .flex()
+                    .flex_col()
+                    .w_full()
                     .child(
-                        div().flex_1().min_w_0().child(
-                            Label::new(title)
-                                .size(LabelSize::Custom(rems_from_px(CONTROL_TEXT_SIZE)))
-                                .truncate(),
-                        ),
+                        h_flex()
+                            .px(px(14.))
+                            .py(px(10.))
+                            .gap_2()
+                            .child(render_status_icon(ThreadStatus::AwaitingInput))
+                            .child(
+                                div().flex_1().min_w_0().child(
+                                    Label::new(title)
+                                        .size(LabelSize::Custom(rems_from_px(CONTROL_TEXT_SIZE)))
+                                        .truncate(),
+                                ),
+                            )
+                            // ACP's third answer, Cancel: the request goes away unanswered.
+                            .child(
+                                div()
+                                    .on_action(
+                                        cx.listener(|this, _: &menu::Confirm, _, cx| {
+                                            this.cancel(cx)
+                                        }),
+                                    )
+                                    .child(
+                                        IconButton::new(
+                                            ("elicitation-cancel", id),
+                                            IconName::Close,
+                                        )
+                                        .icon_size(IconSize::Small)
+                                        .tab_index(0isize)
+                                        .tooltip(Tooltip::text("Cancel"))
+                                        .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
+                                    ),
+                            ),
                     )
-                    // ACP's third answer, Cancel: the request goes away unanswered.
-                    .child(
-                        IconButton::new(("elicitation-cancel", id), IconName::Close)
-                            .icon_size(IconSize::Small)
-                            .tooltip(Tooltip::text("Cancel"))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if is_opened {
-                                    this.dismiss(cx)
-                                } else {
-                                    this.respond(acp::ElicitationAction::Cancel, cx)
-                                }
-                            })),
-                    ),
+                    .child(body),
             )
-            .child(body)
             .child(self.render_footer(window, cx))
             .into_any_element()
     }
+}
+
+/// How the page of a URL to open is reached.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PageSecurity {
+    /// Over https.
+    Encrypted,
+    /// On the machine itself, where nothing is between.
+    Local,
+    /// Over plain http.
+    Open,
+}
+
+impl PageSecurity {
+    fn of(url: &str) -> Self {
+        let Ok(url) = url::Url::parse(url) else {
+            return Self::Open;
+        };
+        let is_local = match url.host() {
+            Some(url::Host::Domain(domain)) => domain == "localhost",
+            Some(url::Host::Ipv4(address)) => address.is_loopback(),
+            Some(url::Host::Ipv6(address)) => address.is_loopback(),
+            None => false,
+        };
+        match url.scheme() {
+            "https" => Self::Encrypted,
+            _ if is_local => Self::Local,
+            _ => Self::Open,
+        }
+    }
+}
+
+/// Before the host of the page an elicitation asks to open: a lock only when it's encrypted.
+fn render_page_security(security: PageSecurity, id: u64) -> AnyElement {
+    let (icon, color) = match security {
+        PageSecurity::Encrypted => (IconName::Lock, Color::Success),
+        PageSecurity::Local => (IconName::ToolWeb, Color::Muted),
+        PageSecurity::Open => (IconName::Warning, Color::Warning),
+    };
+    div()
+        .id(("elicitation-page-security", id))
+        .child(Icon::new(icon).size(IconSize::Small).color(color))
+        .when(security == PageSecurity::Open, |mark| {
+            mark.tooltip(Tooltip::text("Not encrypted"))
+        })
+        .into_any_element()
 }
 
 /// The URL's host, and how it reads decoded when it's an internationalized address, which can

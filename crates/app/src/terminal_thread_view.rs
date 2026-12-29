@@ -3,7 +3,6 @@
 
 use std::time::SystemTime;
 
-use agentz_protocol::CAPABILITY_THREAD_DIFF;
 use agentz_protocol::terminal::{TerminalCommand, TerminalKey};
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding,
@@ -157,7 +156,7 @@ impl TerminalThreadView {
             return;
         }
         let client = self.client.read(cx);
-        if client.connection().is_none() || !client.has_capability(CAPABILITY_THREAD_DIFF) {
+        if !client.is_online() {
             return;
         }
         self.changes_asked_for = Some(completed_at);
@@ -167,7 +166,7 @@ impl TerminalThreadView {
             this.update(cx, |this, cx| {
                 let Some(changes) = changes else {
                     // Lost with the connection, they're asked for again once it's back.
-                    if this.client.read(cx).connection().is_none() {
+                    if !this.client.read(cx).is_online() {
                         this.changes_asked_for = None;
                     }
                     return;

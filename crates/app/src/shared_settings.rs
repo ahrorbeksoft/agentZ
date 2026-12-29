@@ -357,7 +357,8 @@ pub fn list_steps(
         for server in &shared.mcp_servers {
             match listed(&server.name) {
                 Some(listed)
-                    if listed.transport == server.transport && listed.enabled == server.enabled =>
+                    if server.transport.is_listed_as(&listed.transport)
+                        && listed.enabled == server.enabled =>
                 {
                     if !sharing.mcp_servers_given.contains(&server.name) {
                         steps.push(ListStep::KeepMcpServer(server.name.clone()));
@@ -429,7 +430,8 @@ pub fn mcp_conflicts(
                 && !sharing.mcp_conflicts.contains_key(&server.name)
                 && mcp_servers.iter().any(|own| {
                     own.name == server.name
-                        && (own.transport != server.transport || own.enabled != server.enabled)
+                        && (!server.transport.is_listed_as(&own.transport)
+                            || own.enabled != server.enabled)
                 })
         })
         .map(|server| server.name.clone())

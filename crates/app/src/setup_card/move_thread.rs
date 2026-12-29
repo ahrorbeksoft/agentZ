@@ -56,15 +56,15 @@ impl SetupCardView {
     }
 
     pub(super) fn render_move_body(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let key = format!("setup-card-move-line-{}", self.card.id);
         let Some(form) = self.form_with_machines(cx) else {
-            return vec![
-                line("This app isn't connected to your other machines. Answer it in one that is.")
-                    .into_any_element(),
-            ];
+            let words =
+                "This app isn't connected to your other machines. Answer it in one that is.";
+            return vec![line(key, words, cx)];
         };
         let is_chat = form.read(cx).is_chat(cx);
         vec![
-            line(what_goes(is_chat)).into_any_element(),
+            line(key, what_goes(is_chat), cx),
             // The keys are the form's only once the user clicked or tabbed into it.
             div()
                 .key_context(CARD_KEY_CONTEXT)

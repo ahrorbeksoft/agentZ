@@ -72,11 +72,6 @@ pub(crate) fn render_step_icon(step: StepState) -> Icon {
     }
 }
 
-/// The dot of something at work.
-pub(crate) fn render_working_dot(cx: &App) -> Div {
-    render_dot(ThreadStatus::Working.color(), cx)
-}
-
 fn render_dot(color: Color, cx: &App) -> Div {
     div()
         .flex_none()

@@ -9,7 +9,7 @@ use agentz_protocol::terminal::TerminalKey;
 use projects::ThreadId;
 
 use super::agent_resume::WatchAction;
-use crate::detect::process::ForegroundProcess;
+use crate::detect::process::{ForegroundProcess, Foregrounds};
 use crate::detect::{self, Agent, AgentState, AgentTracker, DetectionInput, ProcessObservation};
 use crate::server::{Input, Server};
 use crate::terminal_programs;
@@ -44,6 +44,12 @@ impl Server {
         let mut session_lookups = Vec::new();
         let mut agents_exited = Vec::new();
         let mut next_tick: Option<Duration> = None;
+        let in_front = Foregrounds::read(
+            self.terminals
+                .running
+                .values()
+                .map(|running| &running.terminal),
+        );
         for (key, running) in &mut self.terminals.running {
             // A drawer's terminals aren't watched for agents, only for what runs in them.
             if matches!(
@@ -53,7 +59,7 @@ impl Server {
                 let group = if running.terminal.exit().is_some() {
                     None
                 } else {
-                    running.terminal.foreground_process_group_id()
+                    in_front.group(&running.terminal)
                 };
                 if group != running.foreground_group {
                     running.foreground_group = group;
@@ -80,7 +86,7 @@ impl Server {
                 continue;
             }
             let mut update = None;
-            let process_group_id = running.terminal.foreground_process_group_id();
+            let process_group_id = in_front.group(&running.terminal);
             if let TerminalKey::Thread(_) = key
                 && process_group_id != running.foreground_group
             {
@@ -90,7 +96,8 @@ impl Server {
             // The group's leader is the shell, or a program it started, which works where
             // the shell is.
             if let TerminalKey::Thread(thread_id) = key
-                && let Some(folder) = process_group_id.and_then(detect::process::process_cwd)
+                && let Some(folder) =
+                    process_group_id.and_then(|group| in_front.folder(&running.terminal, group))
                 && running.folder.as_ref() != Some(&folder)
             {
                 running.folder = Some(folder.clone());
@@ -294,7 +301,7 @@ pub(in crate::server) fn folder_title(folder: &Path) -> String {
 }
 
 /// The program leading a terminal's foreground, unless that's the shell itself.
-fn foreground_program(group: Option<u32>) -> Option<ForegroundProcess> {
+pub(super) fn foreground_program(group: Option<u32>) -> Option<ForegroundProcess> {
     group
         .and_then(detect::process::group_leader)
         .filter(|leader| !detect::is_shell(leader))

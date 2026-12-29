@@ -108,6 +108,27 @@ fn editing_a_queued_message_updates_it_in_place(cx: &mut TestAppContext) {
             .iter()
             .any(|request| matches!(request, Request::QueueMessage { .. }))
     );
+
+    // The connection dropped with it: only the composer has the edit, to send again.
+    let composer = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, cx| {
+            let text = view.composer.read(cx).plain_text();
+            (text, view.editing_queued_message(cx))
+        })
+    };
+    assert_eq!(
+        composer(cx),
+        ("Then the docs and the changelog".to_string(), Some(7))
+    );
+    assert!(cx.debug_bounds("composer-error").is_some(), "it says so");
+    client.update(cx, |client, _| {
+        client.answer_for_test(|request| {
+            matches!(request, Request::UpdateQueuedMessage { .. }).then_some(Response::Ok)
+        })
+    });
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(composer(cx), (String::new(), None));
 }
 
 /// Escape leaves a queued message's edit and clears the composer without stopping the turn.

@@ -32,7 +32,11 @@ impl Server {
                 self.copy_account_settings(&agent_id, account, from)?;
                 Ok(Response::Ok)
             }
-            Request::UpdateSharedAccountSettings { agent_id, change } => {
+            Request::UpdateSharedAccountSettings {
+                agent_id,
+                mut change,
+            } => {
+                self.complete_settings_change(&agent_id, None, true, &mut change)?;
                 self.update_shared_account_settings(&agent_id, change)?;
                 Ok(Response::Ok)
             }
@@ -93,7 +97,7 @@ impl Server {
                 self.read_account(&agent_id, account, reader);
                 Ok(Response::Ok)
             }
-            request => Err(anyhow!("not an account request: {request:?}")),
+            _ => Err(anyhow!("not an account request")),
         }
     }
 

@@ -68,6 +68,44 @@ pub(crate) fn read_meta(
     {
         tool_call.exit_code = Some(code);
     }
+    if tool_call.task_id.is_none() {
+        tool_call.task_id = meta
+            .and_then(task_id_in_meta)
+            .or_else(|| {
+                (tool_call.kind == acp::ToolKind::Execute)
+                    .then(|| task_id_in_text(tool_call.text.first()?))?
+            })
+            .map(str::to_string);
+    }
+}
+
+/// Claude Code's id for the task a call left running, from its structured result, which Claude
+/// Agent passes on over v1 only.
+fn task_id_in_meta(meta: &acp::Meta) -> Option<&str> {
+    let response = meta.get("claudeCode")?.get("toolResponse")?;
+    ["backgroundTaskId", "taskId"]
+        .iter()
+        .find_map(|key| response.get(key)?.as_str())
+}
+
+/// That id in the words a command's result has in place of its output, in a code block. A
+/// command can print the same words, so only where the text starts with them.
+fn task_id_in_text(text: &str) -> Option<&str> {
+    let text = match text.strip_prefix("```") {
+        Some(block) => block.split_once('\n')?.1,
+        None => text,
+    };
+    let rest = [
+        "Command running in background with ID: ",
+        "Command was manually backgrounded by user with ID: ",
+        "Command was moved to the background (ID: ",
+    ]
+    .iter()
+    .find_map(|words| text.strip_prefix(words))?;
+    let end = rest
+        .find(|character: char| !(character.is_ascii_alphanumeric() || "-_".contains(character)))
+        .unwrap_or(rest.len());
+    (end > 0).then_some(&rest[..end])
 }
 
 /// The agent's own name for the tool: Claude Agent's `claudeCode.toolName`, Devin's
@@ -95,13 +133,7 @@ fn append_live_output(tool_call: &mut ToolCall, data: &str) {
         _ => return,
     };
     let mut output = streamed + &data;
-    if output.len() > LIVE_OUTPUT_LIMIT {
-        let mut start = output.len() - LIVE_OUTPUT_LIMIT;
-        while !output.is_char_boundary(start) {
-            start += 1;
-        }
-        output = output[start..].to_string();
-    }
+    super::keep_end(&mut output, LIVE_OUTPUT_LIMIT);
     tool_call.text = vec![format!("{LIVE_FENCE}{output}\n```")];
 }
 
@@ -116,9 +148,14 @@ fn live_output(text: &str) -> Option<&str> {
 /// A message the agent sent of a call, as JSON with ACP's `sessionUpdate` named, long strings
 /// cut short and `request_secret`'s values hidden, as its input is: it's kept with the
 /// thread and sent to every app.
-pub(crate) fn sent_json(update: &str, message: &impl Serialize) -> Option<String> {
+pub(crate) fn sent_json(
+    update: &str,
+    message: &impl Serialize,
+    is_request_secret: &dyn Fn() -> bool,
+) -> Option<String> {
     let value = serde_json::to_value(message).ok()?;
-    let mut value = crate::secret_requests::hide_secret_values(&value).unwrap_or(value);
+    let mut value =
+        crate::secret_requests::hide_secret_values(&value, is_request_secret).unwrap_or(value);
     if let Value::Object(map) = &mut value {
         map.insert("sessionUpdate".into(), update.into());
     }
@@ -232,11 +269,41 @@ mod tests {
     }
 
     #[test]
+    fn keeps_the_id_of_what_a_command_left_running() {
+        for text in [
+            "```console\nCommand running in background with ID: b3k9x2. Output is being written \
+             to: /tmp/b3k9x2.output\n```",
+            "Command was manually backgrounded by user with ID: b3k9x2",
+            "```\nCommand was moved to the background (ID: b3k9x2). Its output so far:\n```",
+        ] {
+            let mut tool_call = call();
+            tool_call.text = vec![text.into()];
+            read_meta(&mut tool_call, None, None);
+            assert_eq!(tool_call.task_id.as_deref(), Some("b3k9x2"), "{text}");
+            // Its output takes the text's place.
+            tool_call.text = vec!["```console\n   Compiling app\n```".into()];
+            read_meta(&mut tool_call, None, None);
+            assert_eq!(tool_call.task_id.as_deref(), Some("b3k9x2"));
+        }
+        let mut printed = call();
+        printed.text = vec!["$ log\nCommand running in background with ID: b3k9x2".into()];
+        read_meta(&mut printed, None, None);
+        assert_eq!(printed.task_id, None);
+
+        let mut structured = call();
+        let response = serde_json::json!({
+            "claudeCode": {"toolResponse": {"backgroundTaskId": "b7", "stdout": ""}},
+        });
+        read_meta(&mut structured, Some(&meta(response)), None);
+        assert_eq!(structured.task_id.as_deref(), Some("b7"));
+    }
+
+    #[test]
     fn hides_a_secret_the_agent_sent() {
         let message = serde_json::json!({
             "rawInput": {"label": "API key", "value": "sk-very-secret"},
         });
-        let sent = sent_json("tool_call", &message).expect("sent");
+        let sent = sent_json("tool_call", &message, &|| true).expect("sent");
         assert!(!sent.contains("sk-very-secret"), "{sent}");
         assert!(sent.contains("API key"), "{sent}");
     }
@@ -247,7 +314,8 @@ mod tests {
         let long = "x".repeat(10_000);
         for index in 0..40 {
             let message = serde_json::json!({"index": index, "output": long});
-            keep_sent(&mut tool_call, sent_json("tool_call_update", &message));
+            let message = sent_json("tool_call_update", &message, &|| false);
+            keep_sent(&mut tool_call, message);
         }
         assert!(tool_call.sent.iter().map(String::len).sum::<usize>() <= ToolCall::SENT_LIMIT);
         assert!(tool_call.sent[0].contains("\"index\":0"));

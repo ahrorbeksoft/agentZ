@@ -9,7 +9,7 @@ use std::time::SystemTime;
 
 use agentz_protocol::agents::AgentId;
 use gpui::{AnyElement, App, Context};
-use ui::prelude::*;
+use ui::{prelude::*, utils::has_touch_sizes};
 
 use super::UsageView;
 use super::accounts::{UsageAccount, UsageAgent};
@@ -37,7 +37,9 @@ const AVATAR_SIZE: Pixels = px(24.);
 pub(super) const CARD_INSET: Pixels = px(16.);
 /// The narrowest a window's meter is, before the next goes under it, and the meters under the
 /// account.
-const LEAST_METER_WIDTH: Pixels = px(132.);
+pub(super) const LEAST_METER_WIDTH: Pixels = px(132.);
+/// The same on a phone, in its text's size: its label and what's left fit side by side.
+pub(super) const LEAST_METER_REMS: f32 = 7.75;
 
 /// The agent's icon as the other sheets draw it.
 pub(super) fn agent_logo(agent: &AgentId, cx: &App) -> Icon {
@@ -113,11 +115,25 @@ impl UsageView {
             ),
             None => format!("Refresh {}'s usage", agent.name),
         };
+        // Beside the name there's no room for them on a phone.
+        let pools_are_below = has_touch_sizes(cx);
+        let pools = h_flex()
+            .gap(px(16.))
+            .flex_wrap()
+            .when(!pools_are_below, |pools| pools.justify_end())
+            .children(
+                pools
+                    .iter()
+                    .enumerate()
+                    .map(|(index, pool)| render_pooled_badge(&agent.id.0, index, pool, cx)),
+            );
+        let (pools_beside, pools_below) = if pools_are_below {
+            (None, Some(pools.pt_2()))
+        } else {
+            (Some(pools), None)
+        };
         let header = h_flex()
-            .px(CARD_INSET)
-            .py(px(10.))
             .gap_2p5()
-            .bg(colors.text.opacity(0.018))
             .child(
                 div()
                     .size(px(22.))
@@ -143,14 +159,7 @@ impl UsageView {
                     })),
             )
             .child(div().flex_1())
-            .child(
-                h_flex().gap(px(16.)).flex_wrap().justify_end().children(
-                    pools
-                        .iter()
-                        .enumerate()
-                        .map(|(index, pool)| render_pooled_badge(&agent.id.0, index, pool, cx)),
-                ),
-            )
+            .children(pools_beside)
             .child(ask_again_button(
                 format!("usage-refresh-{}", agent.id.0),
                 refresh_tooltip,
@@ -160,6 +169,12 @@ impl UsageView {
                     move |this, _, _, cx| this.refresh(&agent_id, cx)
                 }),
             ));
+        let header = v_flex()
+            .px(CARD_INSET)
+            .py(px(10.))
+            .bg(colors.text.opacity(0.018))
+            .child(header)
+            .children(pools_below);
         v_flex()
             .debug_selector(move || selector)
             .rounded(SETTINGS_CORNER_RADIUS)
@@ -283,17 +298,17 @@ impl UsageView {
                     .flex_1()
                     // Under the account once only one would fit beside it.
                     .flex_basis(if windows.len() > 1 {
-                        LEAST_METER_WIDTH * 2. + METER_GAP
+                        self.least_meter_width * 2. + METER_GAP
                     } else {
-                        LEAST_METER_WIDTH
+                        self.least_meter_width
                     })
-                    .min_w(LEAST_METER_WIDTH)
+                    .min_w(self.least_meter_width)
                     .when(is_dimmed, |windows| windows.opacity(DIMMED_OPACITY))
                     .child(render_full_meters(
                         &key,
                         &key,
                         &windows,
-                        LEAST_METER_WIDTH,
+                        self.least_meter_width,
                         true,
                         now,
                         cx,
@@ -309,7 +324,7 @@ fn render_pooled_badge(agent: &str, index: usize, pool: &PooledWindow, cx: &App)
     let selector = format!("usage-tile-{agent}-{index}");
     v_flex()
         .debug_selector(move || selector)
-        .items_end()
+        .when(!has_touch_sizes(cx), |badge| badge.items_end())
         .child(render_figure_text(
             format!("{}%", pool.left_percent),
             HeadlineSize::Small,

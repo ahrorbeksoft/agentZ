@@ -302,14 +302,12 @@ impl SettingsPage {
         error: &anyhow::Error,
         cx: &mut Context<Self>,
     ) {
-        let is_open = self.agents_client(cx) == whose.target;
-        if let Some(panel) = self
-            .agent_panel_mut()
-            .filter(|panel| is_open && panel.agent_id == whose.agent_id)
-        {
-            panel.account_error =
-                Some(format!("Couldn't change the Network exit: {error:#}").into());
-            cx.notify();
+        let is_open = self.agents_client(cx) == whose.target
+            && self
+                .agent_panel_mut()
+                .is_some_and(|panel| panel.agent_id == whose.agent_id);
+        if is_open {
+            self.show_account_error("Couldn't change the Network exit", error, cx);
         } else {
             log::error!(
                 "couldn't change {}'s Network exit: {error:#}",
@@ -363,10 +361,8 @@ fn render_exit_entry(
     hint: Option<&'static str>,
 ) -> AnyElement {
     h_flex()
+        .w_full()
         .gap_1p5()
-        .child(div().w(px(14.)).flex_none().when(checked, |slot| {
-            slot.child(Icon::new(IconName::Check).size(IconSize::XSmall))
-        }))
         .child(Icon::new(icon).size(IconSize::Small).color(Color::Muted))
         .child(
             div()
@@ -383,5 +379,13 @@ fn render_exit_entry(
                 .size(LabelSize::XSmall)
                 .color(Color::Placeholder)
         }))
+        // As every other menu of the card marks its choice ([`super::account_card`]).
+        .when(checked, |row| {
+            row.child(
+                Icon::new(IconName::Check)
+                    .size(IconSize::Small)
+                    .color(Color::Accent),
+            )
+        })
         .into_any_element()
 }

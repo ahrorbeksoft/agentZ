@@ -30,7 +30,6 @@ pub(super) struct TerminalPty {
 
 pub(super) enum PtyKind {
     Started(tty::Pty),
-    #[cfg(unix)]
     Adopted(AdoptedPty),
 }
 
@@ -40,7 +39,6 @@ impl Drop for TerminalPty {
         // reads the PTY by then. What the process writes as it ends fills it, and on macOS
         // `login` and the shell then can't finish exiting, so the wait never ends. Reading it
         // meanwhile lets them end.
-        #[cfg(unix)]
         if let PtyKind::Started(pty) = &self.kind {
             let pid = pty.child().id();
             match self.file.file.try_clone() {
@@ -57,7 +55,6 @@ impl Drop for TerminalPty {
 }
 
 /// Reads and drops what's written to a PTY until `pid`, the process it started, is gone.
-#[cfg(unix)]
 fn drain_pty(file: &File, pid: u32) {
     let mut buffer = [0u8; 8192];
     let mut poll_fd = libc::pollfd {
@@ -106,10 +103,7 @@ impl io::Read for PtyFile {
         let hung_up = match &result {
             Ok(0) => !buffer.is_empty(),
             Ok(_) => false,
-            #[cfg(unix)]
             Err(error) => error.raw_os_error() == Some(libc::EIO),
-            #[cfg(not(unix))]
-            Err(_) => false,
         };
         if !hung_up {
             return result;
@@ -145,7 +139,6 @@ impl EventedReadWrite for TerminalPty {
         match &mut self.kind {
             // SAFETY: the caller's.
             PtyKind::Started(pty) => unsafe { pty.register(poll, interest, mode) },
-            #[cfg(unix)]
             PtyKind::Adopted(adopted) => {
                 interest.key = PTY_READ_WRITE_TOKEN;
                 // SAFETY: both sources live as long as the event loop, which deregisters them.
@@ -169,7 +162,6 @@ impl EventedReadWrite for TerminalPty {
     ) -> io::Result<()> {
         match &mut self.kind {
             PtyKind::Started(pty) => pty.reregister(poll, interest, mode),
-            #[cfg(unix)]
             PtyKind::Adopted(adopted) => {
                 interest.key = PTY_READ_WRITE_TOKEN;
                 poll.modify_with_mode(&self.file.file, interest, mode)?;
@@ -185,7 +177,6 @@ impl EventedReadWrite for TerminalPty {
     fn deregister(&mut self, poll: &Arc<Poller>) -> io::Result<()> {
         match &mut self.kind {
             PtyKind::Started(pty) => pty.deregister(poll),
-            #[cfg(unix)]
             PtyKind::Adopted(adopted) => {
                 poll.delete(&self.file.file)?;
                 poll.delete(&adopted.ended)
@@ -206,7 +197,6 @@ impl EventedPty for TerminalPty {
     fn next_child_event(&mut self) -> Option<ChildEvent> {
         match &mut self.kind {
             PtyKind::Started(pty) => pty.next_child_event(),
-            #[cfg(unix)]
             PtyKind::Adopted(adopted) => {
                 let mut byte = [0u8; 1];
                 match (&adopted.ended).read(&mut byte) {
@@ -229,7 +219,6 @@ impl alacritty_terminal::event::OnResize for TerminalPty {
     fn on_resize(&mut self, window_size: WindowSize) {
         match &mut self.kind {
             PtyKind::Started(pty) => pty.on_resize(window_size),
-            #[cfg(unix)]
             PtyKind::Adopted(_) => {
                 let size = libc::winsize {
                     ws_row: window_size.num_lines,
@@ -254,7 +243,6 @@ impl alacritty_terminal::event::OnResize for TerminalPty {
 
 /// A PTY handed over by another server. Its process was that server's child, so its end is
 /// noticed by the PTY hanging up or the process disappearing.
-#[cfg(unix)]
 pub(super) struct AdoptedPty {
     child_pid: Option<u32>,
     /// Readable once the process may have ended.
@@ -262,7 +250,6 @@ pub(super) struct AdoptedPty {
     watching: Arc<AtomicBool>,
 }
 
-#[cfg(unix)]
 impl AdoptedPty {
     /// Also the side that tells `ended`, for the PTY's reader.
     pub(super) fn new(child_pid: Option<u32>) -> Result<(Self, std::os::unix::net::UnixStream)> {
@@ -299,7 +286,6 @@ impl AdoptedPty {
     }
 }
 
-#[cfg(unix)]
 impl Drop for AdoptedPty {
     fn drop(&mut self) {
         self.watching.store(false, Ordering::Release);
@@ -315,7 +301,6 @@ impl Drop for AdoptedPty {
 
 /// Whether the process is there, even if it isn't this user's to signal (on macOS a terminal
 /// runs `login`, as root).
-#[cfg(unix)]
 pub(super) fn process_exists(pid: u32) -> bool {
     // SAFETY: signal 0 only checks.
     let result = unsafe { libc::kill(pid as libc::pid_t, 0) };
@@ -334,12 +319,11 @@ fn is_zombie(pid: u32) -> bool {
     })
 }
 
-#[cfg(all(unix, not(target_os = "linux")))]
+#[cfg(not(target_os = "linux"))]
 fn is_zombie(_pid: u32) -> bool {
     false
 }
 
-#[cfg(unix)]
 pub(super) fn set_nonblocking(file: &File) -> Result<()> {
     let fd = std::os::fd::AsRawFd::as_raw_fd(file);
     // SAFETY: only reads and sets the descriptor's flags.

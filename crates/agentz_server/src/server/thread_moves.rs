@@ -743,7 +743,7 @@ impl Server {
     /// The messages the copy that stayed still had queued go back into its composer: the agent
     /// on the other machine may have had them already.
     fn take_queue_back(&mut self, thread_id: ThreadId) {
-        let (messages, _) = self.queues.state(thread_id);
+        let messages = self.queues.messages(thread_id);
         if messages.is_empty() {
             return;
         }

@@ -4,8 +4,8 @@
 //! Space press the button they're on; Enter in a field is the dialog's own, which submits.
 //! Tab goes round within the dialog, so the keys never leave it for what's behind it.
 //!
-//! And the same two keys between the fields of a form in a thread's card
-//! ([`FocusNextField`]), as Zed's forms take them.
+//! And the same two keys through a card in a thread's conversation, a question's or a secret's
+//! ([`tabs_within`]), whose fields and buttons are tab stops themselves.
 
 use gpui::{
     App, FocusHandle, InteractiveElement, IntoElement, KeyBinding, NoAction, StyleRefinement,
@@ -48,11 +48,19 @@ pub fn bind_keys(context: &'static str, cx: &mut App) {
     ]);
 }
 
+/// The arrows too, in a dialog with a list to pick from.
+pub fn bind_arrows(context: &'static str, cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("down", FocusNextField, Some(context)),
+        KeyBinding::new("up", FocusPreviousField, Some(context)),
+    ]);
+}
+
 /// `container` with everything in it reached by the keyboard. Its key context is the scope's
 /// own, so what it holds sets its own on an element inside it.
 pub fn keyboard_scope<E: InteractiveElement + IntoElement>(container: E, cx: &App) -> TabScope {
     tab_scope(
-        StyleRefinement::default().shadow(crate::theme_colors::focus_ring(cx)),
+        StyleRefinement::default().shadow(ui::utils::focus_ring(cx)),
         container
             .key_context(KEY_CONTEXT)
             .on_action(|_: &FocusNextField, window, cx| window.focus_next_in_scope(true, cx))
@@ -67,6 +75,43 @@ pub fn focus_next_answer(root: &FocusHandle, forward: bool, window: &mut Window,
         window.focus_next_in_scope(false, cx);
     }
     window.focus_next_in_scope(forward, cx);
+}
+
+/// Tab and Shift-Tab, bound with [`bind_keys`], go through the tab stops in `element`, a card in
+/// the conversation, whose focus `within` tracks.
+pub fn tabs_within<E: InteractiveElement>(element: E, within: &FocusHandle) -> E {
+    let (next, previous) = (within.clone(), within.clone());
+    element
+        .on_action(move |_: &FocusNextField, window, cx| focus_next_within(&next, true, window, cx))
+        .on_action(move |_: &FocusPreviousField, window, cx| {
+            focus_next_within(&previous, false, window, cx)
+        })
+}
+
+/// Focuses the tab stop after the one with the keys, or before it, passing over those outside
+/// `within`: the window's order has what's behind a dialog too.
+pub fn focus_next_within(within: &FocusHandle, forward: bool, window: &mut Window, cx: &mut App) {
+    let started_at = window.focused(cx);
+    let mut first = None;
+    loop {
+        if forward {
+            window.focus_next(cx);
+        } else {
+            window.focus_prev(cx);
+        }
+        let focused = window.focused(cx);
+        if focused != started_at && within.contains_focused(window, cx) {
+            return;
+        }
+        if focused.is_none() || focused == first {
+            // Nothing in it takes the keys.
+            if let Some(started_at) = started_at {
+                window.focus(&started_at, cx);
+            }
+            return;
+        }
+        first = first.or(focused);
+    }
 }
 
 /// A dialog alone in a test's window, as the shell's modal layer holds it.

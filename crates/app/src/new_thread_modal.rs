@@ -8,7 +8,10 @@ use gpui::{
     KeyBinding, ScrollHandle, Subscription, Window,
 };
 use text_input::{TextInput, TextInputEvent};
-use ui::{HighlightedLabel, ListItem, ListItemSpacing, WithScrollbar as _, prelude::*};
+use ui::{
+    HighlightedLabel, ListItem, ListItemSpacing, WithScrollbar as _, prelude::*,
+    utils::has_touch_sizes,
+};
 
 use crate::controls::{nothing_listed, picker_note};
 use crate::dialog_layout::{
@@ -17,6 +20,7 @@ use crate::dialog_layout::{
 };
 use crate::project_info::render_project_icon;
 use crate::project_switcher::{compact_path, match_group};
+use crate::responsive;
 use search_folding::{MatchRank, SearchQuery};
 
 const KEY_CONTEXT: &str = "NewThreadModal";
@@ -46,6 +50,10 @@ enum Row {
 pub struct NewThreadModal {
     machines: Entity<Machines>,
     search: Entity<TextInput>,
+    /// The focus where the search doesn't take it at once: on a phone it would bring the
+    /// keyboard up over the projects, opened to press one.
+    focus_handle: FocusHandle,
+    opens_on_search: bool,
     rows: Vec<Row>,
     selected_index: usize,
     scroll_handle: ScrollHandle,
@@ -57,7 +65,11 @@ impl EventEmitter<NewThreadModalEvent> for NewThreadModal {}
 
 impl Focusable for NewThreadModal {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
-        self.search.focus_handle(cx)
+        if self.opens_on_search {
+            self.search.focus_handle(cx)
+        } else {
+            self.focus_handle.clone()
+        }
     }
 }
 
@@ -78,16 +90,19 @@ impl NewThreadModal {
                 });
             }),
         ];
-        window.focus(&search.focus_handle(cx), cx);
         let mut this = Self {
             machines,
             search,
+            focus_handle: cx.focus_handle(),
+            opens_on_search: !(responsive::has_phone_chrome(window)
+                && responsive::is_touch_device()),
             rows: Vec::new(),
             selected_index: 0,
             scroll_handle: ScrollHandle::new(),
             _subscriptions: subscriptions,
         };
         this.update_rows(cx);
+        window.focus(&this.focus_handle(cx), cx);
         this
     }
 
@@ -166,7 +181,8 @@ impl NewThreadModal {
         let item = ListItem::new(("new-thread-project", index))
             .inset(true)
             .spacing(ListItemSpacing::Sparse)
-            .toggle_state(index == self.selected_index)
+            // The keyboard's place in the list, which fingers have none of.
+            .toggle_state(index == self.selected_index && !has_touch_sizes(cx))
             .when(sheet, |item| item.height(px(44.)))
             // As wide as the projects' icons, so the names start at one place.
             .start_slot(
@@ -234,7 +250,8 @@ impl NewThreadModal {
         ListItem::new(("new-thread-project", index))
             .inset(true)
             .spacing(ListItemSpacing::Sparse)
-            .toggle_state(index == self.selected_index)
+            // The keyboard's place in the list, which fingers have none of.
+            .toggle_state(index == self.selected_index && !has_touch_sizes(cx))
             .when(sheet, |item| item.height(px(44.)))
             .disabled(is_offline)
             .start_slot(render_project_icon(machine, project, px(14.), cx))
@@ -318,6 +335,7 @@ impl Render for NewThreadModal {
 
         dialog_surface(DialogFrame::Picker, PICKER_WIDTH, window, cx)
             .key_context(KEY_CONTEXT)
+            .track_focus(&self.focus_handle)
             .debug_selector(|| "new-thread-modal".into())
             .when(sheet, |root| root.flex_1().min_h_0())
             .on_action(cx.listener(Self::select_next))

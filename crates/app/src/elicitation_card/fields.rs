@@ -3,15 +3,18 @@
 
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::thread::recommended_choice;
-use gpui::{AnyElement, App, ClickEvent, Context, Focusable as _, Role, SharedString, Window, div};
-use ui::{Checkbox, ChoiceCard, ToggleState, prelude::*};
+use gpui::{AnyElement, App, ClickEvent, Context, Role, SharedString, Window, div};
+use ui::{
+    Checkbox, ChoiceCard, ToggleState,
+    prelude::*,
+    utils::{TOUCH_HEIGHT, has_touch_sizes},
+};
 
 use super::ElicitationCard;
 use super::form::{
-    ChoiceOption, Field, FormState, multi_select_options, property_description, property_title,
-    single_select_options,
+    ChoiceOption, Field, FormState, property_description, property_options, property_title,
 };
-use crate::controls::{CONTROL_TEXT_SIZE, error_line, field_label, text_field};
+use crate::controls::{CONTROL_TEXT_SIZE, error_line, field_label, pressable, text_field};
 use crate::theme_colors::words_on_tint;
 
 impl ElicitationCard {
@@ -93,26 +96,29 @@ impl ElicitationCard {
             h_flex()
                 .gap_2()
                 .when(self.step > 0, |this| {
+                    let card = cx.entity();
                     this.child(
-                        h_flex()
-                            .id(("elicitation-back", id))
-                            .debug_selector(move || format!("elicitation-back-{id}"))
-                            .gap_1()
-                            .cursor_pointer()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.step = this.step.saturating_sub(1);
-                                cx.notify();
-                            }))
-                            .child(
-                                Icon::new(IconName::ChevronLeft)
-                                    .size(IconSize::XSmall)
-                                    .color(Color::Muted),
-                            )
-                            .child(
-                                Label::new("Back")
-                                    .size(LabelSize::Small)
-                                    .color(Color::Muted),
-                            ),
+                        pressable(
+                            h_flex()
+                                .id(("elicitation-back", id))
+                                .debug_selector(move || format!("elicitation-back-{id}"))
+                                .gap_1()
+                                .px_1()
+                                .mx(px(-4.))
+                                .rounded_sm(),
+                            move |_, cx| card.update(cx, |this, cx| this.previous_question(cx)),
+                            cx,
+                        )
+                        .child(
+                            Icon::new(IconName::ChevronLeft)
+                                .size(IconSize::XSmall)
+                                .color(Color::Muted),
+                        )
+                        .child(
+                            Label::new("Back")
+                                .size(LabelSize::Small)
+                                .color(Color::Muted),
+                        ),
                     )
                 })
                 .child(div().flex_1())
@@ -160,40 +166,39 @@ impl ElicitationCard {
     ) -> Option<AnyElement> {
         let id = self.elicitation.id;
         let property = schema.properties.get(name)?;
-        let Some(Field::Text(input)) = form.fields.get(name) else {
-            return None;
-        };
+        let (input, is_open) = self.other_field(form, name, cx)?;
         let error = form.errors.get(name);
-        let is_open = self.opened_others.contains(name)
-            || !input.read(cx).text().is_empty()
-            || error.is_some();
         let title = property_title(name, property);
         if !is_open {
             let name = name.to_string();
-            let input = input.clone();
+            let card = cx.entity();
+            let selector = format!("elicitation-other-{id}-{name}");
             return Some(
                 h_flex()
-                    .id(SharedString::from(format!("elicitation-other-{id}-{name}")))
-                    .debug_selector({
-                        let name = name.clone();
-                        move || format!("elicitation-other-{id}-{name}")
-                    })
-                    .gap_1()
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.opened_others.insert(name.clone());
-                        window.focus(&input.focus_handle(cx), cx);
-                        cx.notify();
-                    }))
                     .child(
-                        Icon::new(IconName::Plus)
-                            .size(IconSize::XSmall)
-                            .color(Color::Muted),
-                    )
-                    .child(
-                        Label::new(format!("{title}…"))
-                            .size(LabelSize::Small)
-                            .color(Color::Muted),
+                        pressable(
+                            h_flex()
+                                .id(SharedString::from(selector.clone()))
+                                .debug_selector(move || selector)
+                                .gap_1()
+                                .px_1()
+                                .mx(px(-4.))
+                                .rounded_sm(),
+                            move |window, cx| {
+                                card.update(cx, |this, cx| this.open_other(&name, window, cx))
+                            },
+                            cx,
+                        )
+                        .child(
+                            Icon::new(IconName::Plus)
+                                .size(IconSize::XSmall)
+                                .color(Color::Muted),
+                        )
+                        .child(
+                            Label::new(format!("{title}…"))
+                                .size(LabelSize::Small)
+                                .color(Color::Muted),
+                        ),
                     )
                     .into_any_element(),
             );
@@ -281,7 +286,7 @@ impl ElicitationCard {
                         .any(|required| required == name),
                     _ => false,
                 };
-                let focus_ring = crate::theme_colors::focus_ring(cx);
+                let focus_ring = ui::utils::focus_ring(cx);
                 let state = if *value {
                     ToggleState::Selected
                 } else {
@@ -295,6 +300,7 @@ impl ElicitationCard {
                     .mx(px(-4.))
                     .px(px(4.))
                     .gap_2()
+                    .when(has_touch_sizes(cx), |this| this.min_h(TOUCH_HEIGHT))
                     .cursor_pointer()
                     .rounded_sm()
                     .focus_visible(move |this| this.shadow(focus_ring))
@@ -317,10 +323,7 @@ impl ElicitationCard {
             }
             Field::Text(input) => text_field(input, error.is_some(), window, cx).into_any_element(),
             Field::SingleSelect(selected) => {
-                let options = match property {
-                    acp::ElicitationPropertySchema::String(schema) => single_select_options(schema),
-                    _ => Vec::new(),
-                };
+                let options = property_options(property);
                 v_flex()
                     .id(SharedString::from(format!(
                         "elicitation-select-{id}-{name}"
@@ -338,29 +341,14 @@ impl ElicitationCard {
                             option,
                             is_selected,
                             error.is_some(),
-                            cx.listener(move |this, _, _, cx| {
-                                if let Some(form) = &mut this.form {
-                                    form.set(&field_name, Field::SingleSelect(Some(value.clone())));
-                                }
-                                let is_question =
-                                    this.questions.as_ref().is_some_and(|questions| {
-                                        questions.iter().any(|(field, _)| field == &field_name)
-                                    });
-                                if is_question && !this.is_last_step() {
-                                    this.step += 1;
-                                }
-                                cx.notify();
-                            }),
+                            cx.listener(move |this, _, _, cx| this.choose(&field_name, &value, cx)),
                             cx,
                         )
                     }))
                     .into_any_element()
             }
             Field::MultiSelect(selected) => {
-                let options = match property {
-                    acp::ElicitationPropertySchema::Array(schema) => multi_select_options(schema),
-                    _ => Vec::new(),
-                };
+                let options = property_options(property);
                 v_flex()
                     .id(SharedString::from(format!("elicitation-multi-{id}-{name}")))
                     .role(Role::Group)
@@ -376,12 +364,7 @@ impl ElicitationCard {
                             option,
                             is_selected,
                             error.is_some(),
-                            cx.listener(move |this, _, _, cx| {
-                                if let Some(form) = &mut this.form {
-                                    form.toggle(&field_name, &value);
-                                    cx.notify();
-                                }
-                            }),
+                            cx.listener(move |this, _, _, cx| this.toggle(&field_name, &value, cx)),
                             cx,
                         )
                     }))

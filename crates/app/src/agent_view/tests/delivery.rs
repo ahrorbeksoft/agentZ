@@ -530,10 +530,26 @@ fn a_kept_message_the_server_has_is_dropped(cx: &mut TestAppContext) {
 
     let now = crate::clock::now();
     let earlier = now - std::time::Duration::from_secs(3600);
-    for (sent_at, is_sent) in [(earlier, false), (now, true)] {
+    // The same words sent just before, which the server knows as another message.
+    let another = MessageMark {
+        id: 1,
+        entry: Some(0),
+        read: true,
+    };
+    for (sent_at, marks, is_sent) in [
+        (earlier, Vec::new(), false),
+        (now, vec![another], false),
+        (now, Vec::new(), true),
+    ] {
         let (_client, thread) = open_again(folder.path(), cx);
         let entries = thread.update(cx, |thread, cx| {
-            thread.update_state_for_test(|state| state.sent_times = vec![(0, sent_at)], cx);
+            thread.update_state_for_test(
+                |state| {
+                    state.sent_times = vec![(0, sent_at)];
+                    state.message_marks = marks;
+                },
+                cx,
+            );
             thread.set_entries_for_test(vec![Entry::UserMessage("Deploy it".into())], cx);
             thread.entries().len()
         });
@@ -541,11 +557,90 @@ fn a_kept_message_the_server_has_is_dropped(cx: &mut TestAppContext) {
     }
 }
 
+/// A new thread's first message didn't get through, and the app was closed before the server
+/// removed the thread, as it does an empty one left alone: it comes back as a draft. Once the
+/// server took a message in the thread, only the user can have deleted it.
+#[gpui::test]
+fn a_removed_drafts_message_comes_back_as_a_draft(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("temp dir");
+    let taken = snapshot(None);
+    let mut before = taken.clone();
+    for thread in &mut before.threads {
+        thread.is_draft = thread.id == ThreadId(2);
+    }
+    let mut after = before.clone();
+    after.threads.retain(|thread| thread.id != ThreadId(2));
+    let (view, cx) = open_in(before, 2, false, cx);
+    let (thread, client) = view.read_with(cx, |view, _| (view.thread.clone(), view.client.clone()));
+    client.update(cx, |client, _| {
+        client.keep_unsent_messages_for_test(folder.path().to_path_buf())
+    });
+    thread.update(cx, |thread, cx| {
+        thread.send(PromptPart::text("Deploy it"), cx)
+    });
+    cx.run_until_parked();
+
+    let client = cx.update(|_, cx| {
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
+        let projects = client.read(cx).projects().clone();
+        projects.update(cx, |store, cx| store.set_snapshot(after.clone(), cx));
+        client.update(cx, |client, _| {
+            client.keep_unsent_messages_for_test(folder.path().to_path_buf());
+            client.answer_for_test(|request| match request {
+                Request::CreateThread { .. } => Some(Response::ThreadCreated(ThreadId(10))),
+                Request::SetUnsentText { .. } => Some(Response::Ok),
+                _ => None,
+            });
+        });
+        client
+    });
+    // Once: the second time the machine has it.
+    for _ in 0..2 {
+        client.update(cx, |client, cx| client.make_removed_drafts_again(cx));
+        cx.run_until_parked();
+    }
+    let requests = sent(&client, cx);
+    let [
+        Request::CreateThread { agent_id, .. },
+        Request::SetUnsentText {
+            thread_id,
+            text: Some(text),
+            ..
+        },
+    ] = requests.as_slice()
+    else {
+        panic!("expected a draft with the text: {requests:?}");
+    };
+    assert_eq!(
+        (agent_id, *thread_id, text.as_str()),
+        (&AgentId::new("mock"), ThreadId(10), "Deploy it")
+    );
+
+    thread.update(cx, |thread, cx| {
+        thread.send(PromptPart::text("Then tag it"), cx)
+    });
+    cx.run_until_parked();
+    for threads in [taken, after] {
+        let projects = client.read_with(cx, |client, _| client.projects().clone());
+        projects.update(cx, |store, cx| store.set_snapshot(threads, cx));
+        client.update(cx, |client, cx| client.make_removed_drafts_again(cx));
+        cx.run_until_parked();
+    }
+    assert_eq!(sent(&client, cx).len(), 2, "it stays deleted");
+}
+
 /// Edit gives the composer back a message that didn't get through, before what was typed
-/// since, and it leaves the conversation: it doesn't wait there for good.
+/// since, and it leaves the conversation: it doesn't wait there for good. An archived thread
+/// has the message box to take it, as any other.
 #[gpui::test]
 fn a_message_not_sent_goes_back_in_the_composer(cx: &mut TestAppContext) {
-    let (view, cx) = open(2, false, cx);
+    for is_archived in [false, true] {
+        takes_back_a_message_not_sent(is_archived, cx);
+    }
+}
+
+fn takes_back_a_message_not_sent(is_archived: bool, cx: &mut TestAppContext) {
+    let (view, cx) = open(2, is_archived, cx);
     let thread = view.read_with(cx, |view, _| view.thread.clone());
     thread.update(cx, |thread, cx| {
         thread.set_entries_for_test(before(), cx);

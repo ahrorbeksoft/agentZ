@@ -10,7 +10,7 @@ use util::ResultExt as _;
 
 use super::{ServiceDefinition, linger_problem, remove_file, run, write_file};
 
-pub(super) const UNIT: &str = "agentz-server";
+pub(crate) const UNIT: &str = "agentz-server";
 
 pub(super) fn file(definition: &ServiceDefinition) -> Result<PathBuf> {
     let config = std::env::var_os("XDG_CONFIG_HOME")
@@ -28,7 +28,8 @@ fn unit_file(definition: &ServiceDefinition) -> String {
 }
 
 /// The unit. `KillMode=mixed` sends the stop's SIGTERM to the launcher alone, which stops the
-/// server itself; the rest of the unit (agents, terminals) is killed only if that times out.
+/// server itself; what's left of the unit once it has ended (agents, terminals) is killed. A
+/// program the user opened isn't in it ([`crate::detached`]).
 /// A server that hands off starts the next one in the same unit, so systemd keeps them all.
 pub(super) fn render(definition: &ServiceDefinition) -> String {
     let environment = definition
@@ -56,8 +57,8 @@ Type=simple
 ExecStart={program} service run
 {environment}Restart=always
 RestartSec=5
-# The launcher marks an asked-for stop before it signals the server; the rest
-# (agents, terminals) is killed only at the stop timeout.
+# The launcher marks an asked-for stop before it signals the server; what's left
+# of the rest (agents, terminals) once it has ended is killed.
 KillMode=mixed
 
 [Install]
@@ -218,8 +219,8 @@ Type=simple
 ExecStart=\"/home/me/.agentz/server/agentz-server\" service run
 Restart=always
 RestartSec=5
-# The launcher marks an asked-for stop before it signals the server; the rest
-# (agents, terminals) is killed only at the stop timeout.
+# The launcher marks an asked-for stop before it signals the server; what's left
+# of the rest (agents, terminals) once it has ended is killed.
 KillMode=mixed
 
 [Install]

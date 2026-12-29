@@ -15,7 +15,7 @@ use crate::app_settings::{AppSettings, AppSettingsStore, MachineProfile, ThemeMo
 use crate::machines::MachineId;
 use crate::server_client::ServerClient;
 use crate::user_account::fake::FakeAccount;
-use crate::user_account::{FirstSyncChoice, SyncStatus, UserAccountStore, WrongPassword};
+use crate::user_account::{FirstSyncChoice, SyncStatus, UserAccountStore};
 use crate::user_account_modal::{UserAccountModal, UserAccountModalMode};
 
 const PASSWORD: &str = "supersecret123";
@@ -607,17 +607,26 @@ async fn a_new_password_takes_along_what_hasnt_gone_up(
     sign_up(&mac_store, mac).await;
     a_minute_later(mac);
 
-    let change_password = async |current: &str, mac: &mut TestAppContext| {
-        mac_store
-            .update(mac, |store, cx| {
-                store.change_password(current.into(), "another secret".into(), cx)
-            })
-            .await
+    let change_password = |current: &str, mac: &mut TestAppContext| {
+        mac_store.update(mac, |store, cx| {
+            store.change_password(current.into(), "another secret".into(), cx)
+        })
     };
     change(mac, |settings| settings.text_size = 18.);
     let refused = change_password("wrong", mac).await.expect_err("refused");
-    assert!(refused.is::<WrongPassword>(), "{refused:#}");
-    change_password(PASSWORD, mac).await.expect("changed");
+    assert_eq!(refused.to_string(), "Current password is incorrect.");
+    // A sync that starts meanwhile, still on its way with the old key once the new one is the
+    // account's.
+    let (arrives, held) = futures::channel::oneshot::channel();
+    account.lock().holds_write = Some(held);
+    let changed = change_password(PASSWORD, mac);
+    mac_store.update(mac, |store, cx| store.sync_now(cx));
+    changed.await.expect("changed");
+    drop(arrives);
+    mac.run_until_parked();
+    mac_store.read_with(mac, |store, _| {
+        assert!(matches!(store.status(), SyncStatus::Synced { .. }))
+    });
 
     let laptop_store = account.device(laptop);
     laptop_store

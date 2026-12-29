@@ -88,13 +88,6 @@ async fn stats_count_an_accounts_turns_under_their_project() {
         return;
     };
     let mut client = server.connect().await;
-    assert!(
-        client
-            .welcome
-            .capabilities
-            .iter()
-            .any(|capability| capability == agentz_protocol::CAPABILITY_USAGE_STATS)
-    );
     client.ok(Request::SubscribeSession).await;
     let thread_id = client.create_thread(&server).await;
     prompt_and_wait(&mut client, thread_id, "hello").await;

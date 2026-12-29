@@ -8,9 +8,9 @@ use ui::{CopyButton, Tooltip, prelude::*};
 
 use crate::agent_view::{AllowAlways, AllowOnce, RejectOnce};
 use crate::controls::{
-    ActionButton, ActionStyle, CONTROL_TEXT_SIZE, code_boxes, error_line, fold_arrow, link_host,
-    text_field,
+    ActionButton, ActionStyle, CONTROL_TEXT_SIZE, code_boxes, error_line, text_field,
 };
+use crate::privacy::blur_emails_in_text;
 use crate::quick_loading::loading_line;
 
 use super::SetupCardView;
@@ -25,7 +25,6 @@ pub(super) fn heading(card: &SetupCard) -> String {
             ..
         } => format!("Sign in to {name} here?"),
         SetupKind::Login { name, .. } => format!("Sign in to {name}"),
-        SetupKind::McpSignIn { server, .. } => format!("{server} needs you to sign in"),
         SetupKind::Pairing { browsers, .. } => format!(
             "Pair {} with {}?",
             if *browsers { "a browser" } else { "a device" },
@@ -35,8 +34,10 @@ pub(super) fn heading(card: &SetupCard) -> String {
     }
 }
 
-pub(super) fn line(text: impl Into<SharedString>) -> Label {
-    Label::new(text).size(LabelSize::Custom(rems_from_px(CONTROL_TEXT_SIZE)))
+/// The server names an account by its email, which privacy mode blurs.
+pub(super) fn line(key: String, text: impl Into<SharedString>, cx: &App) -> AnyElement {
+    let label = |part| Label::new(part).size(LabelSize::Custom(rems_from_px(CONTROL_TEXT_SIZE)));
+    blur_emails_in_text(&key, text, label, cx)
 }
 
 fn card_error(id: u64, error: SharedString) -> AnyElement {
@@ -55,22 +56,30 @@ impl SetupCardView {
         let body = v_flex().px(px(14.)).pb(px(14.)).gap_2();
         let body = match self.card.kind.clone() {
             SetupKind::Confirm { lines, .. } => {
-                body.children(lines.into_iter().map(|text| line(text).into_any_element()))
+                let lines = lines.into_iter().enumerate();
+                body.children(
+                    lines.map(|(index, text)| {
+                        line(format!("setup-card-line-{id}-{index}"), text, cx)
+                    }),
+                )
             }
             SetupKind::Login {
                 account_name,
                 session: None,
                 ..
-            } => body.child(line(format!(
-                "The account {account_name} logs in on {}; agents never see the login.",
-                self.card.machine
-            ))),
+            } => {
+                let text = format!(
+                    "The account {account_name} logs in on {}; agents never see the login.",
+                    self.card.machine
+                );
+                body.child(line(format!("setup-card-line-{id}"), text, cx))
+            }
             SetupKind::Login { error, .. } => body
                 .children(
                     self.login
                         .as_ref()
                         .and_then(|login| login.login.read(cx).step_line(cx))
-                        .map(|step| line(step.to_string())),
+                        .map(|step| line(format!("setup-card-step-{id}"), step.to_string(), cx)),
                 )
                 .children(
                     self.login
@@ -79,13 +88,12 @@ impl SetupCardView {
                 )
                 .children(self.render_paste_back(window, cx))
                 .children(error.map(|error| card_error(id, error.into()))),
-            SetupKind::McpSignIn { url, error, .. } => body
-                .child(self.render_page(&url, cx))
-                .children(error.map(|error| card_error(id, error.into()))),
             SetupKind::Pairing { error, .. } => body
                 .child(line(
+                    format!("setup-card-line-{id}"),
                     "A device with its code can use this machine's agents, threads and \
                      terminals until you revoke it in Settings › Sharing.",
+                    cx,
                 ))
                 .children(self.offer.as_ref().map(|offer| {
                     v_flex()
@@ -95,12 +103,13 @@ impl SetupCardView {
                         .child(code_boxes(&offer.spaced_code(), cx))
                         .children(offer.only_here.as_ref().map(|why| {
                             // The computer by its name: the card may show on another.
+                            let text = format!(
+                                "Only a browser on {} can use this code: {why}",
+                                self.card.machine
+                            );
                             div()
                                 .debug_selector(move || format!("setup-card-only-here-{id}"))
-                                .child(line(format!(
-                                    "Only a browser on {} can use this code: {why}",
-                                    self.card.machine
-                                )))
+                                .child(line(format!("setup-card-only-here-{id}"), text, cx))
                         }))
                         .child(
                             h_flex()
@@ -186,55 +195,6 @@ impl SetupCardView {
         )
     }
 
-    /// The sign-in page: its host big with its lock, its whole address folded.
-    fn render_page(&self, url: &str, cx: &mut Context<Self>) -> AnyElement {
-        let id = self.card.id;
-        let shows_address = self.shows_address;
-        v_flex()
-            .gap_2()
-            .children(link_host(url).map(|host| {
-                h_flex()
-                    .gap_2()
-                    .child(
-                        Icon::new(IconName::Lock)
-                            .size(IconSize::Small)
-                            .color(Color::Success),
-                    )
-                    .child(Label::new(host).size(LabelSize::Large))
-            }))
-            .child(
-                h_flex().child(
-                    h_flex()
-                        .id(("setup-card-show-address", id))
-                        .debug_selector(move || format!("setup-card-show-address-{id}"))
-                        .gap_1()
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.shows_address = !this.shows_address;
-                            cx.notify();
-                        }))
-                        .child(
-                            Label::new(if shows_address {
-                                "Hide Address"
-                            } else {
-                                "Show Address"
-                            })
-                            .size(LabelSize::Small)
-                            .color(Color::Muted),
-                        )
-                        .child(fold_arrow(shows_address)),
-                ),
-            )
-            .when(shows_address, |this| {
-                this.child(
-                    Label::new(url.to_string())
-                        .size(LabelSize::Small)
-                        .color(Color::Muted),
-                )
-            })
-            .into_any_element()
-    }
-
     /// The card's answers, as a question's (`design/consistency`, topic 8): the yes last and
     /// tinted, the no plain at its left.
     pub(super) fn render_footer(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -306,42 +266,6 @@ impl SetupCardView {
                 .when(error.is_some(), |footer| {
                     footer.child(yes("setup-card-try-again", "Retry", SetupAnswer::TryAgain))
                 }),
-            SetupKind::McpSignIn {
-                url,
-                started,
-                error,
-                ..
-            } => {
-                let host = link_host(url).unwrap_or_else(|| url.clone());
-                if *started && error.is_none() {
-                    let url = url.clone();
-                    footer
-                        .child(waiting(format!(
-                            "Waiting for you in the browser at {host}…"
-                        )))
-                        .child(
-                            CopyButton::new(("setup-card-copy-page", id), url.clone())
-                                .icon_size(IconSize::XSmall)
-                                .tooltip_label("Copy Link"),
-                        )
-                        .child(no("setup-card-cancel", "Cancel", SetupAnswer::Cancel))
-                        .child(
-                            ActionButton::new(("setup-card-open-again", id), "Open Again")
-                                .disabled(answering)
-                                .end_icon(Icon::new(IconName::ArrowUpRight).size(IconSize::XSmall))
-                                .on_click(move |_, _, cx| cx.open_url(&url)),
-                        )
-                } else {
-                    let (label, answer) = if error.is_some() {
-                        ("Retry", SetupAnswer::TryAgain)
-                    } else {
-                        ("Sign In", SetupAnswer::SignIn)
-                    };
-                    footer
-                        .child(no("setup-card-cancel", "Cancel", SetupAnswer::Cancel))
-                        .child(yes("setup-card-sign-in", label, answer))
-                }
-            }
             SetupKind::Move { .. } => footer
                 .child(named(
                     "setup-card-not-now",

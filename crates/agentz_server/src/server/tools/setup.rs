@@ -5,12 +5,12 @@
 //! as a task notice, which starts the thread's next turn. A declined action's tool and target
 //! are refused until the thread's next real user message.
 
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use agentz_protocol::thread::{Entry, SetupAnswer, SetupCard, SetupKind, ThreadView};
 use agentz_protocol::{ConnectionId, Response, ToolResult};
 use collections::HashMap;
-use projects::{ThreadCreator, ThreadId};
+use projects::{ProjectStore, ThreadCreator, ThreadId};
 use serde_json::{Value, json};
 
 use super::{ClientId, Failure, Server, failure, tool_result};
@@ -131,14 +131,7 @@ impl Server {
             }
             return Ok(());
         }
-        if let Some(refusal) = self.setup.refusals.get(&(thread_id, tool, target.clone()))
-            && self.refusal_still_stands(thread_id, refusal)
-        {
-            return Err(failure(
-                "user_declined",
-                "The user declined this; ask them first.",
-            ));
-        }
+        self.check_not_refused(thread_id, tool, &target)?;
         let id = self.setup.next_id;
         self.setup.next_id += 1;
         let thread = self.threads.get(&thread_id);
@@ -150,7 +143,6 @@ impl Server {
                 .and_then(|thread| latest_user_message(thread))
                 .map(|(_, text)| first_line(&text))
                 .unwrap_or_default(),
-            raised_at: SystemTime::now(),
             kind,
             outcome: None,
         };
@@ -223,10 +215,6 @@ impl Server {
                     | SetupAnswer::Deny
                     | SetupAnswer::TryAgain
             ),
-            SetupKind::McpSignIn { .. } => matches!(
-                answer,
-                SetupAnswer::SignIn | SetupAnswer::Cancel | SetupAnswer::TryAgain
-            ),
             SetupKind::Pairing { .. } => matches!(
                 answer,
                 SetupAnswer::Allow | SetupAnswer::Deny | SetupAnswer::Cancel
@@ -280,6 +268,7 @@ impl Server {
     /// fold to "Not answered" and their threads hear of it. `Login` cards' sessions are
     /// checked meanwhile: one that logged in folds the card to who it logged in as.
     pub(in crate::server) fn check_setup_cards(&mut self) {
+        self.drop_hidden_setup_cards();
         let now = Instant::now();
         let mut timed_out = Vec::new();
         let mut expired = Vec::new();
@@ -312,6 +301,52 @@ impl Server {
                 pending.title,
                 Err(failure("orchestration_error", "The card wasn't answered.")),
             );
+        }
+    }
+
+    /// Drops the cards nobody can answer any more: their thread's agent started over without
+    /// them (an edited message, another agent, a move to a worktree), or the thread was archived
+    /// or deleted. What they ask doesn't run, and the thread isn't told: that would start a turn
+    /// in one put away, and asked again, the agent gets a card the user sees.
+    fn drop_hidden_setup_cards(&mut self) {
+        let hidden: Vec<(ThreadId, u64)> = self
+            .setup
+            .pending
+            .keys()
+            .copied()
+            .filter(|(thread_id, card_id)| {
+                is_put_away(&self.projects, *thread_id)
+                    || self.threads.get(thread_id).is_none_or(|thread| {
+                        !thread
+                            .state
+                            .setup_cards
+                            .iter()
+                            .any(|card| card.id == *card_id && card.outcome.is_none())
+                    })
+            })
+            .collect();
+        for key in hidden {
+            let Some(pending) = self.setup.pending.remove(&key) else {
+                continue;
+            };
+            interactive::drop_session(self, &pending);
+            let (thread_id, card_id) = key;
+            if let Some(thread) = self.threads.get_mut(&thread_id)
+                && thread.answer_setup_card(card_id, "Not answered")
+            {
+                self.changed_connections
+                    .insert(ConnectionId::Thread(thread_id));
+            }
+            if let Some((client, call)) = pending.waiting {
+                self.send_tool_result(
+                    client,
+                    call,
+                    tool_result(Err(failure(
+                        "orchestration_error",
+                        "The card was closed before it was answered.",
+                    ))),
+                );
+            }
         }
     }
 
@@ -381,6 +416,26 @@ impl Server {
         }
     }
 
+    /// An ask the user said no to since their last real message is refused.
+    pub(super) fn check_not_refused(
+        &self,
+        thread_id: ThreadId,
+        tool: &'static str,
+        target: &str,
+    ) -> Result<(), Failure> {
+        let refusal = self
+            .setup
+            .refusals
+            .get(&(thread_id, tool, target.to_string()));
+        if refusal.is_some_and(|refusal| self.refusal_still_stands(thread_id, refusal)) {
+            return Err(failure(
+                "user_declined",
+                "The user declined this; ask them first.",
+            ));
+        }
+        Ok(())
+    }
+
     /// Whether the decline still stands: no real user message arrived since (a new entry, or
     /// one queued).
     fn refusal_still_stands(&self, thread_id: ThreadId, refusal: &Refusal) -> bool {
@@ -391,11 +446,19 @@ impl Server {
     /// Marks `tool` on `target` declined until the user's next real message — the interactive
     /// flows' declines refuse the same way a Confirm's do.
     pub(in crate::server) fn refuse_again(&mut self, pending: &PendingSetup, thread_id: ThreadId) {
+        self.refuse_target(thread_id, pending.tool, pending.target.clone());
+    }
+
+    pub(in crate::server) fn refuse_target(
+        &mut self,
+        thread_id: ThreadId,
+        tool: &'static str,
+        target: String,
+    ) {
         let (at_entry, queued) = self.user_watermark(thread_id);
-        self.setup.refusals.insert(
-            (thread_id, pending.tool, pending.target.clone()),
-            Refusal { at_entry, queued },
-        );
+        self.setup
+            .refusals
+            .insert((thread_id, tool, target), Refusal { at_entry, queued });
     }
 
     /// The newest real user message's index and the queue's length.
@@ -410,7 +473,7 @@ impl Server {
 
     /// How long a call waits on a card before it answers `waiting_for_user`, a secret's
     /// (`secret_requests.rs`) as well.
-    pub(super) fn card_wait(&self) -> Duration {
+    pub(in crate::server) fn card_wait(&self) -> Duration {
         self.setup.wait
     }
 
@@ -430,10 +493,31 @@ impl Server {
     /// The credential a thread's agent holds, for tests calling as it.
     #[cfg(test)]
     pub(crate) fn tool_token(&self, thread_id: ThreadId) -> Option<String> {
-        self.tool_sessions
+        let mut tokens = self
+            .tool_sessions
             .iter()
-            .find(|(_, thread)| **thread == thread_id)
-            .map(|(token, _)| token.clone())
+            .filter(|(_, thread)| **thread == thread_id)
+            .map(|(token, _)| token.clone());
+        let token = tokens.next();
+        assert_eq!(tokens.next(), None, "an agent stopped kept its credential");
+        token
+    }
+}
+
+/// Whether the thread was archived or deleted, or is under one that was: the user doesn't see
+/// it, and nothing of it waits for them.
+pub(super) fn is_put_away(projects: &ProjectStore, mut thread_id: ThreadId) -> bool {
+    loop {
+        let Some(thread) = projects.thread(thread_id) else {
+            return true;
+        };
+        if thread.archived_at.is_some() {
+            return true;
+        }
+        match thread.parent() {
+            Some(parent) => thread_id = parent,
+            None => return false,
+        }
     }
 }
 

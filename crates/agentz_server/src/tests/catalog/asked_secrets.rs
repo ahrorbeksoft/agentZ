@@ -201,7 +201,7 @@ async fn environments_take_typed_secrets() {
     )
     .await;
     let card = wait_for_secret_card(&mut user, connection).await;
-    assert_eq!(card.label, "Secrets for mock's environment");
+    assert_eq!(card.label, "Secrets for Mock's environment");
     let labels: Vec<&str> = card
         .fields
         .iter()
@@ -225,9 +225,9 @@ async fn environments_take_typed_secrets() {
         accounts.with_shared(Some(AccountId(1)), own).env
     };
     user.wait_until(|user| environment(user).len() == 3).await;
-    let entries: Vec<(String, String)> = environment(&user).into_iter().collect();
+    let kept = ValuesOf::Account(AgentId::new("mock"), Some(AccountId(1)));
     assert_eq!(
-        entries,
+        user.setting_values(kept).await,
         pairs(&[
             ("FIRST_TOKEN", VALUE),
             ("MODE", "fast"),

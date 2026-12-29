@@ -26,6 +26,7 @@ use crate::tab_line::{LineTab, TabLine};
 use crate::tabbed_panel::layout::{Direction, NavDirection, Node};
 use crate::tabbed_panel::{PanelTab, PanelTabs, TabDrop};
 use crate::thread_terminals::{render_pane, thread_terminal};
+use crate::view_part::still;
 
 /// The space between two groups, which drags to share it out.
 const DIVIDER_SIZE: Pixels = px(5.);
@@ -270,10 +271,7 @@ impl Shell {
                 .active_thread
                 .and_then(|key| self.open_threads.get(&key))
                 .map(|open_thread| open_thread.view.clone().into_any_element()),
-            Some(PanelTab::Changes) => self
-                .diff_panel
-                .clone()
-                .map(|panel| panel.into_any_element()),
+            Some(PanelTab::Changes) => self.diff_panel.as_ref().map(still),
             Some(tab @ PanelTab::Terminal { .. }) => {
                 let client = tab
                     .terminal_place()
@@ -281,9 +279,7 @@ impl Shell {
                 let view = self.terminal_view_of(tab);
                 Some(render_pane(view, client.as_ref(), window, cx))
             }
-            Some(tab @ PanelTab::File { .. }) => self
-                .panel_file(tab)
-                .map(|viewer| viewer.clone().into_any_element()),
+            Some(tab @ PanelTab::File { .. }) => self.panel_file(tab).map(still),
             Some(tab) => tab
                 .thread_key()
                 .and_then(|key| self.panel_views.get(&key))

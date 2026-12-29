@@ -7,8 +7,9 @@ use std::rc::Rc;
 
 use agentz_protocol::network::RelayStatus;
 use agentz_protocol::{Request, Response};
+use futures::AsyncReadExt as _;
 use gpui::TestAppContext;
-use http_client::FakeHttpClient;
+use http_client::{AsyncBody, FakeHttpClient, Response as HttpResponse};
 
 use super::*;
 use crate::user_account::{AccountApi, init_with_client};
@@ -30,8 +31,8 @@ fn grant() -> RelayLinkGrant {
     }
 }
 
-/// A connected machine whose relay is as `relay` says, answering enables with a grant
-/// unless `fails_first` of them fail first.
+/// A connected machine whose relay is as `relay` says, ready to be linked unless
+/// `fails_first` attempts fail first.
 fn machine(
     id: MachineId,
     relay: RelayStatus,
@@ -44,6 +45,7 @@ fn machine(
     let failures = Cell::new(fails_first);
     client.update(cx, |client, cx| {
         client.set_online_for_test(cx);
+        client.set_machine_id(Some("machine".into()));
         client.answer_for_test(move |request| {
             let Request::Network(request) = request else {
                 return None;
@@ -53,12 +55,20 @@ fn machine(
                 NetworkRequest::Status => Some(Response::Network(NetworkResponse::Status(
                     relay_status(relay.clone()),
                 ))),
-                NetworkRequest::EnableRelay { .. } if failures.get() > 0 => {
+                NetworkRequest::PrepareRelay { .. } if failures.get() > 0 => {
                     failures.set(failures.get() - 1);
                     // Unanswered, it fails as unconnected.
                     None
                 }
-                NetworkRequest::EnableRelay { .. } => {
+                NetworkRequest::PrepareRelay { .. } => Some(Response::Network(
+                    NetworkResponse::RelayPrepared(RelayPreparation::NeedsTunnel {
+                        link: 1,
+                        name: "devbox1".into(),
+                        port: 7400,
+                        apps: 3,
+                    }),
+                )),
+                NetworkRequest::LinkRelay { tunnel: Ok(_), .. } => {
                     Some(Response::Network(NetworkResponse::RelayLinked(grant())))
                 }
                 _ => Some(Response::Ok),
@@ -72,15 +82,46 @@ fn enables(requests: &Requests) -> Vec<NetworkRequest> {
     requests
         .borrow()
         .iter()
-        .filter(|request| matches!(request, NetworkRequest::EnableRelay { .. }))
+        .filter(|request| matches!(request, NetworkRequest::PrepareRelay { .. }))
         .cloned()
         .collect()
+}
+
+/// The account's Worker, giving a machine's tunnel to who asks with a session and says what the
+/// machine takes of connected apps.
+fn account_answering_tunnels() -> std::sync::Arc<dyn http_client::HttpClient> {
+    FakeHttpClient::create(|request| async move {
+        let has_session = request
+            .headers()
+            .get("Authorization")
+            .is_some_and(|credential| credential == "Bearer session-of-alex");
+        let is_ensure = request.uri().path().ends_with("/tunnels/ensure");
+        let mut asked = Vec::new();
+        request.into_body().read_to_end(&mut asked).await?;
+        let says_apps = serde_json::from_slice::<serde_json::Value>(&asked)
+            .is_ok_and(|asked| asked["apps"] == 3);
+        let (status, body) = if has_session && is_ensure && says_apps {
+            let tunnel = serde_json::json!({
+                "hostname": grant().hostname,
+                "tunnel_token": "tunnel",
+                "relay_token": "azrelay_1",
+                "account_id": "user-alex",
+                "access_key": "key",
+            });
+            (200, tunnel.to_string())
+        } else {
+            (404, String::new())
+        };
+        Ok(HttpResponse::builder()
+            .status(status)
+            .body(AsyncBody::from(body))?)
+    })
 }
 
 fn start(clients: Vec<Entity<ServerClient>>, cx: &mut TestAppContext) -> Entity<UserAccountStore> {
     cx.update(|cx| {
         crate::machines::init_for_test(clients, cx);
-        init_with_client(AccountApi::new(FakeHttpClient::with_404_response()), cx);
+        init_with_client(AccountApi::new(account_answering_tunnels()), cx);
         init(cx);
         UserAccountStore::try_global(cx).expect("the account store")
     })
@@ -127,18 +168,19 @@ fn signed_in_machines_with_the_relay_off_get_it_turned_on(cx: &mut TestAppContex
     cx.run_until_parked();
     match enables(&off).as_slice() {
         [
-            NetworkRequest::EnableRelay {
+            NetworkRequest::PrepareRelay {
                 account_username,
-                session_token,
                 automatic: true,
                 ..
             },
-        ] => {
-            assert_eq!(account_username, "alex");
-            assert_eq!(session_token, "session-of-alex");
-        }
+        ] => assert_eq!(account_username, "alex"),
         sent => panic!("one automatic enable, not {sent:?}"),
     }
+    // The app asked the account for the tunnel: the machine gets that, never the session,
+    // which opens every machine of the account.
+    let sent = serde_json::to_string(&*off.borrow()).expect("encodes");
+    assert!(sent.contains("azrelay_1"), "{sent}");
+    assert!(!sent.contains("session-of-alex"), "{sent}");
     assert!(enables(&turned_off).is_empty(), "turned off stays off");
     assert!(enables(&on).is_empty(), "one that's on keeps its link");
     assert_eq!(turned_off.borrow().as_slice(), [NetworkRequest::Status]);

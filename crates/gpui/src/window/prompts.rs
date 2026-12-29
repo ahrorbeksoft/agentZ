@@ -46,6 +46,8 @@ impl PromptHandle {
                 window_handle
                     .update(cx, |_, window, cx| {
                         window.prompt.take();
+                        // With nothing to give the focus back to, it would stay on the screen.
+                        window.refresh();
                         if let Some(previous_focus) = &previous_focus {
                             window.focus(previous_focus, cx);
                         }

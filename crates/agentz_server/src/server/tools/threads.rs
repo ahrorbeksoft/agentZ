@@ -801,7 +801,7 @@ impl Server {
                 let status = match diff.status {
                     DiffStatus::Ready => "ready",
                     DiffStatus::NotRepository => "not_repository",
-                    DiffStatus::NoTurns | DiffStatus::Unknown(_) => "no_turns",
+                    DiffStatus::NoTurns => "no_turns",
                 };
                 let mut result = json!({
                     "threadId": thread_id.0,

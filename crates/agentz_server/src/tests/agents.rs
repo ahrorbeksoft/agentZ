@@ -43,7 +43,11 @@ async fn custom_agents_are_saved_after_they_start() {
     assert_eq!(listing.version().as_ref(), "1.2.3");
     let command = listing.custom_command.clone().expect("a custom agent");
     assert_eq!(command.path, mock.path);
-    assert_eq!(command.env, mock.env);
+    let variables = ValuesOf::CustomAgent(agent_id.clone());
+    assert_eq!(
+        client.setting_values(variables).await,
+        [("TOKEN".to_string(), "secret".to_string())]
+    );
     let stored = crate::load_custom_agents(server.data_dir.path());
     assert_eq!(stored[&agent_id].name.as_ref(), "Mock Agent");
 
@@ -136,7 +140,7 @@ async fn a_custom_agents_form_variables_reach_its_sessions() {
             Response::Session(session) => session
                 .agent_settings
                 .get(&agent_id)
-                .map(|settings| settings.env.clone())
+                .map(|settings| settings.env.keys().cloned().collect::<Vec<_>>())
                 .unwrap_or_default(),
             response => panic!("unexpected response: {response:?}"),
         };
@@ -148,7 +152,7 @@ async fn a_custom_agents_form_variables_reach_its_sessions() {
             change: AgentSettingsChange::SetEnv(left.clone()),
         })
         .await;
-    assert_eq!(settings_env(&mut client).await, left);
+    assert_eq!(settings_env(&mut client).await, ["HTTP_PROXY"]);
 
     // The form sends the variables of both places, on every save.
     let mut with_both = command.clone();
@@ -172,11 +176,6 @@ async fn a_custom_agents_form_variables_reach_its_sessions() {
     }
 }
 
-/// agentZ's skills are linked into every account's skills folder, the External one's included,
-/// except where the agent has a skill of its own by that name, and the links follow as skills
-/// and accounts come and go.
-/// agentZ's MCP servers go to every session that's opened, but those turned off, and remote
-/// ones only to agents that take them. Each agent's settings keep what it takes.
 /// A custom agent given an ACP Registry agent's id stands in for it: listed once, installed,
 /// so a launch doesn't find the registry's copy and call it not installed.
 #[tokio::test(flavor = "multi_thread")]
@@ -243,6 +242,8 @@ async fn a_custom_agent_replaces_the_registry_agent_with_its_id() {
     ));
 }
 
+/// agentZ's MCP servers go to every session that's opened, but those turned off, and remote
+/// ones only to agents that take them. Each agent's settings keep what it takes.
 #[tokio::test(flavor = "multi_thread")]
 async fn mcp_servers_go_to_every_session() {
     use agentz_protocol::mcp_servers::{McpServer, McpTransport};

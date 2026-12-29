@@ -223,6 +223,67 @@ async fn waits_for_a_command_once_the_agent_says_so_on_v2() {
     assert!(!thread.thread.is_working());
 }
 
+/// A Monitor the agent started is work it waits for: it's told of each line, but not of an id
+/// to mark it with. A mark it takes off stays off.
+#[tokio::test(flavor = "multi_thread")]
+async fn waits_for_a_monitor_the_agent_started_on_v2() {
+    let Some(command) = v2_mock_agent(&[]) else {
+        return;
+    };
+    let mut thread = start(command, None);
+    thread
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    thread.update(|thread| thread.send("background-task 60 monitor".into()));
+    thread
+        .wait_until(|thread| !thread.is_working() && !thread.state.background_tasks.is_empty())
+        .await;
+    assert!(thread.thread.is_waiting());
+
+    let mut wait = BackgroundWait::default();
+    thread.update(|thread| wait = thread.await_background(&["b7fwrq3in".into()], true));
+    assert_eq!(wait.unmatched, ["b7fwrq3in"]);
+    assert_eq!(wait.running, ["tail -f build.log"]);
+
+    thread.update(|thread| wait = thread.await_background(&[], false));
+    assert!(!thread.thread.is_waiting());
+    // The next turn's end lists it again.
+    thread.update(|thread| thread.send("hello".into()));
+    thread
+        .wait_until(|thread| thread.state.finished_turns.len() == 2)
+        .await;
+    assert_eq!(thread.thread.state.background_tasks.len(), 1);
+    assert!(!thread.thread.is_waiting());
+}
+
+/// Work the agent refuses to stop runs on, and can be asked to stop again.
+#[tokio::test(flavor = "multi_thread")]
+async fn says_when_the_agent_doesnt_stop_its_background_work_on_v2() {
+    let Some(command) = v2_mock_agent(&[]) else {
+        return;
+    };
+    let mut thread = start(command, None);
+    thread
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    thread.update(|thread| thread.send("background-task 60 server unstoppable".into()));
+    thread
+        .wait_until(|thread| !thread.is_working() && !thread.state.background_tasks.is_empty())
+        .await;
+    let tool_call_id = thread.thread.state.background_tasks[0]
+        .tool_call_id
+        .clone()
+        .expect("its tool call");
+    thread.update(|thread| thread.cancel_tool_call(&tool_call_id));
+    assert!(thread.thread.state.background_tasks[0].stopping);
+    thread
+        .wait_until(|thread| !thread.state.background_tasks[0].stopping)
+        .await;
+    let notice = thread.thread.state.notices.last().expect("a notice");
+    assert_eq!(notice.title, "Couldn't stop npm run dev");
+    assert_eq!(notice.description.as_deref(), Some("The task didn't stop"));
+}
+
 /// On v2 a session loads by resuming it with its replay, which shows as v1's does.
 #[tokio::test(flavor = "multi_thread")]
 async fn loads_a_v2_session_with_its_replay() {

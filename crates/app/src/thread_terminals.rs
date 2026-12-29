@@ -19,6 +19,7 @@ use crate::subthread_rows::render_agent_avatar;
 use crate::terminal_element::TerminalMetrics;
 use crate::terminal_view::TerminalView;
 use crate::thread_inspector::rows;
+use crate::view_part::still;
 
 /// Around a terminal in the side panel and in the thread's place, as in the design's mock.
 const PANE_MARGIN_X: Pixels = px(16.);
@@ -243,7 +244,7 @@ pub(crate) fn render_pane(
                 .flex_1()
                 .min_h_0()
                 .w_full()
-                .child(view.clone()),
+                .child(still(view)),
         )
         .into_any_element()
 }

@@ -8,12 +8,17 @@ use agentz_protocol::editors::Editor;
 use agentz_protocol::thread::DiffLineKind;
 use collections::{HashMap, HashSet};
 use gpui::{AnyElement, App, WeakEntity};
+use ui::utils::{TOUCH_HEIGHT, has_touch_sizes};
 use ui::{Checkbox, Disclosure, ToggleState, Tooltip, prelude::*};
 
 use super::DiffPanel;
 use crate::{open_in_editor, theme_colors};
 
 const TAB: &str = "    ";
+/// A longer line is cut: a rebuilt minified script or a drawing is one line of a million
+/// characters, all of them laid out on each frame its row is in. The file's View File has the
+/// rest.
+const MAX_LINE_LENGTH: usize = 2_000;
 
 /// One line of the panel's list.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -45,6 +50,7 @@ pub(super) fn render_row(
     cx: &App,
 ) -> AnyElement {
     let colors = cx.theme().colors();
+    let is_touch = has_touch_sizes(cx);
     match row {
         Row::File(index) => {
             let file = &diff.files[index];
@@ -56,6 +62,11 @@ pub(super) fn render_row(
                 None => (String::new(), file.path.clone()),
             };
             let toggle_panel = panel.clone();
+            let path_size = if is_touch {
+                LabelSize::Default
+            } else {
+                LabelSize::Small
+            };
             let toggle_path = file.path.clone();
             let viewed_panel = panel.clone();
             // t3code's change colors (#25251): a rename is a modification, in its muted blue.
@@ -71,6 +82,7 @@ pub(super) fn render_row(
                 .w_full()
                 .px_2()
                 .py_1()
+                .when(is_touch, |header| header.min_h(TOUCH_HEIGHT))
                 .gap_1p5()
                 .border_y_1()
                 .border_color(if is_current {
@@ -116,14 +128,14 @@ pub(super) fn render_row(
                         .when(!directory.is_empty(), |this| {
                             this.child(
                                 Label::new(directory)
-                                    .size(LabelSize::Small)
+                                    .size(path_size)
                                     .color(Color::Muted)
                                     .truncate(),
                             )
                         })
                         .child(
                             Label::new(name)
-                                .size(LabelSize::Small)
+                                .size(path_size)
                                 .when(is_viewed, |name| name.color(Color::Muted))
                                 .truncate(),
                         ),
@@ -265,9 +277,11 @@ pub(super) fn render_row(
                 .text_size(rems_from_px(12_f32))
                 .line_height(rems_from_px(18_f32))
                 .when_some(background, |this, background| this.bg(background))
-                .child(number(old))
+                // One column leaves a phone's narrow page to the code: a removed line's number is
+                // the old file's.
+                .when(!is_touch, |row| row.child(number(old)))
                 .child(
-                    number(new)
+                    number(if is_touch { new.or(old) } else { new })
                         .mr_1()
                         .debug_selector(move || format!("diff-number-{file}-{hunk}")),
                 )
@@ -286,7 +300,7 @@ pub(super) fn render_row(
                         .when(line.kind == DiffLineKind::Context, |this| {
                             this.text_color(colors.text_muted)
                         })
-                        .child(line.text.replace('\t', TAB)),
+                        .child(shown_line(&line.text)),
                 )
                 .into_any_element()
         }
@@ -308,6 +322,14 @@ pub(super) fn render_row(
                     .color(Color::Warning),
             )
             .into_any_element(),
+    }
+}
+
+/// A line as it's drawn: its tabs as spaces, and cut where it's too long.
+fn shown_line(text: &str) -> String {
+    match text.char_indices().nth(MAX_LINE_LENGTH) {
+        Some((end, _)) => format!("{}…", text[..end].replace('\t', TAB)),
+        None => text.replace('\t', TAB),
     }
 }
 

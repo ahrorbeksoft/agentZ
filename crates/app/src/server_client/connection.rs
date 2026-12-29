@@ -12,7 +12,7 @@ use std::time::Duration;
 use agentz_client::Connection;
 use agentz_client::routes::{Route, RouteKind};
 use agentz_protocol::agents::RegistrySnapshot;
-use agentz_protocol::artifacts::Artifact;
+use agentz_protocol::artifacts::{Artifact, ArtifactId};
 use agentz_protocol::{Event, ProjectsRevision, Request, Response, SessionSnapshot};
 use anyhow::{Context as _, Result};
 use futures::channel::{mpsc, oneshot};
@@ -25,6 +25,7 @@ use web_time::Instant;
 use util::ResultExt as _;
 
 use crate::agent_icons::AgentIconStore;
+use crate::thread_entity::unsent;
 
 use super::first_flight::{FirstAnswers, FirstRequests};
 use super::liveness::{CHECK_INTERVAL, Liveness, Verdict};
@@ -155,7 +156,28 @@ impl ServerClient {
             self.handle_event(event, cx);
         }
         self.session_loaded = true;
+        self.make_removed_drafts_again(cx);
         cx.notify();
+    }
+
+    /// Makes the new threads again that the server removed before their first message got there,
+    /// each a draft with it.
+    pub(crate) fn make_removed_drafts_again(&self, cx: &mut Context<Self>) {
+        let drafts = unsent::removed_drafts(self, cx);
+        if drafts.is_empty() {
+            return;
+        }
+        let store = self.projects.clone();
+        cx.spawn(async move |_, cx| {
+            for draft in drafts {
+                draft
+                    .make_again(&store, cx)
+                    .await
+                    .context("making a draft again for its message")
+                    .log_err();
+            }
+        })
+        .detach();
     }
 
     /// Draws the session kept in the machine's local copy until the server's comes.
@@ -302,7 +324,23 @@ impl ServerClient {
                     })
                     .cloned()
                     .collect();
+                // A design's picks count too, which only its page shows.
+                let before = &self.artifacts.artifacts;
+                let changed: Vec<ArtifactId> = artifacts
+                    .artifacts
+                    .iter()
+                    .filter(|artifact| !before.contains(artifact))
+                    .map(|artifact| artifact.id.clone())
+                    .collect();
+                let deleted: Vec<ArtifactId> = before
+                    .iter()
+                    .filter(|known| artifacts.artifacts.iter().all(|now| now.id != known.id))
+                    .map(|artifact| artifact.id.clone())
+                    .collect();
                 self.set_artifacts(artifacts, cx);
+                if !changed.is_empty() || !deleted.is_empty() {
+                    cx.emit(ServerClientEvent::ArtifactsChanged { changed, deleted });
+                }
                 for artifact in published {
                     cx.emit(ServerClientEvent::ArtifactPublished(artifact));
                 }

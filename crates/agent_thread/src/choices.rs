@@ -121,9 +121,7 @@ impl AgentThread {
             return;
         }
         self.finish_choices();
-        for prompt in std::mem::take(&mut self.queued_prompts) {
-            self.send_to_agent(prompt);
-        }
+        self.send_waiting_prompt();
     }
 
     /// The effort a launch asked for, as the user named it: it must be the session's once its
@@ -233,9 +231,7 @@ impl AgentThread {
         self.required_effort = None;
         self.view.state.opening_choices = None;
         if self.choices_run.take().is_some() {
-            for prompt in std::mem::take(&mut self.queued_prompts) {
-                self.send_to_agent(prompt);
-            }
+            self.send_waiting_prompt();
         }
     }
 
@@ -356,13 +352,23 @@ impl AgentThread {
             .clone()
             .unwrap_or_else(|| self.defaults.clone());
         for (config_id, value) in options {
+            let value = match value {
+                projects::ConfigValue::Switch(is_on) => {
+                    acp::SessionConfigOptionValue::boolean(is_on)
+                }
+                projects::ConfigValue::Value(value) => {
+                    acp::SessionConfigOptionValue::value_id(value)
+                }
+                projects::ConfigValue::SessionMode { mode } => {
+                    choices.mode = Some(acp::SessionModeId::new(mode));
+                    continue;
+                }
+            };
             let config_id = acp::SessionConfigId::new(config_id);
             choices
                 .config_options
                 .retain(|(existing, _)| *existing != config_id);
-            choices
-                .config_options
-                .push((config_id, acp::SessionConfigOptionValue::value_id(value)));
+            choices.config_options.push((config_id, value));
         }
         self.choices = Some(choices);
         self.show_opening_choices();

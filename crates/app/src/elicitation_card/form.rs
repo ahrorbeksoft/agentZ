@@ -334,10 +334,11 @@ fn validate_string(
         return Err(format!("{title} is too long").into());
     }
     let matches_pattern = match &schema.pattern {
-        Some(pattern) => match regex::Regex::new(pattern) {
-            Ok(regex) => regex.is_match(value),
-            Err(_) => return Err(format!("{title} has an invalid validation pattern").into()),
-        },
+        // JSON Schema's patterns are JavaScript's, and some of theirs (a lookahead) can't be
+        // read here: the agent checks those itself.
+        Some(pattern) => regex::Regex::new(pattern)
+            .inspect_err(|error| log::warn!("not checking {title}'s pattern: {error}"))
+            .map_or(true, |regex| regex.is_match(value)),
         None => true,
     };
     let format = schema.format.and_then(|format| {
@@ -383,7 +384,16 @@ pub(super) struct ChoiceOption {
     pub(super) description: Option<SharedString>,
 }
 
-pub(super) fn single_select_options(schema: &acp::StringPropertySchema) -> Vec<ChoiceOption> {
+/// What a choice picks from.
+pub(super) fn property_options(property: &acp::ElicitationPropertySchema) -> Vec<ChoiceOption> {
+    match property {
+        acp::ElicitationPropertySchema::String(schema) => single_select_options(schema),
+        acp::ElicitationPropertySchema::Array(schema) => multi_select_options(schema),
+        _ => Vec::new(),
+    }
+}
+
+fn single_select_options(schema: &acp::StringPropertySchema) -> Vec<ChoiceOption> {
     if let Some(options) = &schema.one_of {
         return options.iter().map(enum_option).collect();
     }
@@ -400,7 +410,7 @@ pub(super) fn single_select_options(schema: &acp::StringPropertySchema) -> Vec<C
         .collect()
 }
 
-pub(super) fn multi_select_options(schema: &acp::MultiSelectPropertySchema) -> Vec<ChoiceOption> {
+fn multi_select_options(schema: &acp::MultiSelectPropertySchema) -> Vec<ChoiceOption> {
     match &schema.items {
         acp::MultiSelectItems::String(items) => items
             .values
