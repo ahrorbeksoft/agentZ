@@ -335,7 +335,6 @@ fn a_threads_cards_are_drawn(cx: &mut TestAppContext) {
         after_entry: last,
         machine: "This Mac".into(),
         because: "Install Codex".into(),
-        raised_at: crate::clock::now(),
         kind: SetupKind::Confirm {
             title: "Install Codex?".into(),
             lines: vec!["Installs Codex 0.40 from the ACP Registry".into()],
