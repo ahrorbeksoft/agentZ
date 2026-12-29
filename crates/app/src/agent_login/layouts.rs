@@ -10,7 +10,7 @@ use util::ResultExt as _;
 
 use super::{AgentLogin, CARD_KEY_CONTEXT, CARD_WIDTH, LoginCheck, LoginLayout};
 use crate::agent_icons::agent_logo_or;
-use crate::controls::{icon_tile, pressable};
+use crate::controls::{error_line, icon_tile, pressable};
 use crate::form_fields::tabs_within;
 use crate::quick_loading::loading_line;
 
@@ -212,9 +212,7 @@ impl AgentLogin {
         let step = self.render_step(window, cx);
         let is_choosing = step.is_none();
         let head_line = self.render_head_line(window, cx);
-        let auth_error = auth_error
-            .filter(|_| is_choosing)
-            .map(|error| Label::new(error).size(LabelSize::Small).color(Color::Error));
+        let auth_error = auth_error.filter(|_| is_choosing).map(error_line);
         let body = match step {
             Some(step) => step,
             None => {

@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use agentz_protocol::accounts::{AccountId, AgentAccount, AgentAccounts, SharedAccountSection};
 use agentz_protocol::agents::{AgentId, AgentSettings};
@@ -28,6 +29,9 @@ use crate::thread_entity::AgentThread;
 
 use super::ServerClient;
 
+/// Each agent's accounts on a machine ([`ServerClient::accounts`]).
+pub type SharedAccounts = BTreeMap<AgentId, Arc<AgentAccounts>>;
+
 impl ServerClient {
     pub fn agent_settings(&self, agent_id: &str) -> AgentSettings {
         self.agent_settings
@@ -36,8 +40,7 @@ impl ServerClient {
             .unwrap_or_default()
     }
 
-    /// What the account runs with: its settings, `None` being the External account, whose
-    /// are the agent's, with Shared's Environment and defaults where it uses them.
+    /// What the account runs with: its settings (the agent's own for `None`), with Shared's Environment and defaults where it uses them.
     pub fn account_settings(
         &self,
         agent_id: &AgentId,
@@ -76,13 +79,7 @@ impl ServerClient {
         let mut settings = previous.clone();
         change(&mut settings);
         for change in agent_settings_changes(&previous, &settings) {
-            self.send(
-                Request::UpdateSharedAccountSettings {
-                    agent_id: agent_id.clone(),
-                    change,
-                },
-                cx,
-            );
+            self.change_settings(agent_id, None, change, cx);
         }
     }
 
@@ -106,9 +103,9 @@ impl ServerClient {
         );
     }
 
-    /// Asks the server to change the account's settings (`None` being the External account's),
-    /// Shared's Environment or defaults while it uses them. The copy here follows when the
-    /// server says so. The options and modes an agent offers are the server's to remember, so
+    /// Asks the server to change the account's settings (the agent's own for `None`), Shared's
+    /// Environment or defaults while it uses them, and shows the change at once
+    /// (`settings_changes.rs`). The options and modes an agent offers are the server's to remember, so
     /// changes to them are ignored.
     pub fn update_account_settings(
         &mut self,
@@ -121,14 +118,17 @@ impl ServerClient {
         let mut settings = previous.clone();
         change(&mut settings);
         for change in agent_settings_changes(&previous, &settings) {
-            self.send(
-                Request::UpdateAgentSettings {
-                    agent_id: agent_id.clone(),
-                    account,
-                    change,
-                },
-                cx,
-            );
+            match account {
+                Some(_) => self.change_settings(agent_id, account, change, cx),
+                None => self.send(
+                    Request::UpdateAgentSettings {
+                        agent_id: agent_id.clone(),
+                        account,
+                        change,
+                    },
+                    cx,
+                ),
+            }
         }
     }
 
@@ -144,15 +144,15 @@ impl ServerClient {
         }
     }
 
-    /// The agent's accounts. An agent with none of agentZ's has only the External one.
-    pub fn accounts(&self, agent_id: &AgentId) -> AgentAccounts {
+    /// The agent's accounts. Shared, as views ask for them on every frame: each account has its
+    /// agent's whole model list.
+    pub fn accounts(&self, agent_id: &AgentId) -> Arc<AgentAccounts> {
         self.accounts.get(agent_id).cloned().unwrap_or_default()
     }
 
-    /// The agent's accounts, borrowed: [`Self::accounts`] without cloning every account's
-    /// settings. `None` while it has none.
+    /// [`Self::accounts`], or `None` while the agent has none.
     pub fn agent_accounts(&self, agent_id: &AgentId) -> Option<&AgentAccounts> {
-        self.accounts.get(agent_id)
+        self.accounts.get(agent_id).map(|accounts| &**accounts)
     }
 
     /// The account's own model preferences, if it keeps its own
@@ -179,25 +179,21 @@ impl ServerClient {
     }
 
     /// Every agent's accounts on the machine.
-    pub fn all_accounts(&self) -> &BTreeMap<AgentId, AgentAccounts> {
+    pub fn all_accounts(&self) -> &SharedAccounts {
         &self.accounts
+    }
+
+    /// Every agent's accounts as the server sends and the local copy keeps them.
+    pub(super) fn accounts_snapshot(&self) -> BTreeMap<AgentId, AgentAccounts> {
+        self.accounts
+            .iter()
+            .map(|(agent_id, accounts)| (agent_id.clone(), (**accounts).clone()))
+            .collect()
     }
 
     /// [`AgentAccounts::thread_color`], as `#rrggbb`.
     pub fn thread_color(&self, agent_id: &AgentId, account: Option<AccountId>) -> Option<&str> {
         self.accounts.get(agent_id)?.thread_color(account)
-    }
-
-    pub(super) fn set_accounts(
-        &mut self,
-        accounts: BTreeMap<AgentId, AgentAccounts>,
-        cx: &mut Context<Self>,
-    ) {
-        if accounts != self.accounts {
-            self.accounts = accounts;
-            self.settings_revision += 1;
-            cx.notify();
-        }
     }
 
     pub fn skills(&self) -> &[Skill] {

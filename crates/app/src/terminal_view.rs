@@ -17,6 +17,7 @@ use crate::terminal_mouse::SelectionSide;
 
 mod find;
 mod input;
+mod menu;
 mod mouse;
 
 pub(crate) const KEY_CONTEXT: &str = "Terminal";
@@ -123,11 +124,13 @@ pub fn init(cx: &mut App) {
     } else {
         // Zed's Linux terminal keys: the app's own hold Shift as well as Ctrl, and the Ctrl
         // keys its shortcuts take elsewhere (Toggle Diff's Ctrl-D…) go to the shell here.
+        // Ctrl-Q is bound after Quit, in `main.rs`.
         cx.bind_keys([
-            KeyBinding::new("ctrl-shift-c", Copy, context),
+            // Menus and the shortcut sheet name the key bound last.
             KeyBinding::new("ctrl-insert", Copy, context),
-            KeyBinding::new("ctrl-shift-v", Paste, context),
+            KeyBinding::new("ctrl-shift-c", Copy, context),
             KeyBinding::new("shift-insert", Paste, context),
+            KeyBinding::new("ctrl-shift-v", Paste, context),
             KeyBinding::new("ctrl-shift-a", SelectAll, context),
             KeyBinding::new("ctrl-shift-l", Clear, context),
             KeyBinding::new("ctrl-b", send_keystroke("ctrl-b"), context),
@@ -137,7 +140,6 @@ pub fn init(cx: &mut App) {
             KeyBinding::new("ctrl-n", send_keystroke("ctrl-n"), context),
             KeyBinding::new("ctrl-o", send_keystroke("ctrl-o"), context),
             KeyBinding::new("ctrl-p", send_keystroke("ctrl-p"), context),
-            KeyBinding::new("ctrl-q", send_keystroke("ctrl-q"), context),
             KeyBinding::new("ctrl-w", send_keystroke("ctrl-w"), context),
             KeyBinding::new("ctrl-shift-f", Find, context),
             KeyBinding::new("ctrl-shift-f", Find, Some(FIND_KEY_CONTEXT)),
@@ -163,8 +165,12 @@ struct FindBar {
 }
 
 impl FindBar {
-    /// Zed's count: the match shown and how many there are, or 0/0.
-    fn count(&self) -> String {
+    /// Zed's count: the match shown and how many there are, or 0/0. Nothing before there's
+    /// something to look for, as a thread's find.
+    fn count(&self, cx: &App) -> String {
+        if self.input.read(cx).text().is_empty() {
+            return String::new();
+        }
         match self.active {
             Some(index) => format!(
                 "{}/{}",
@@ -199,6 +205,8 @@ pub struct TerminalView {
     link_position: Option<Point<Pixels>>,
     /// The link a Cmd-press (Ctrl-press) was on: released on it, it opens.
     mouse_down_link: Option<HoveredLink>,
+    /// The menu a right click or a long press opened.
+    menu: Option<menu::OpenMenu>,
     /// Its owner hid it ([`Self::set_hidden`]).
     is_hidden: bool,
     /// Drawn on the tabbed panel's own background instead of the theme's for terminals.
@@ -247,6 +255,7 @@ impl TerminalView {
             hovered_link: None,
             link_position: None,
             mouse_down_link: None,
+            menu: None,
             is_hidden: false,
             is_on_panel: false,
             _subscriptions: subscriptions,
@@ -370,13 +379,15 @@ impl Render for TerminalView {
             ))
             .when_some(status, |this, status| {
                 this.child(div().absolute().top_2().right_3().child(status))
-            });
+            })
+            .children(self.render_long_press(window, cx));
         // The find bar sits beside the terminal rather than in it, outside its key context.
         v_flex()
             .w_full()
             .when(scrollable, |this| this.h_full())
             .children(find_bar)
             .child(screen)
+            .children(self.render_menu())
     }
 }
 

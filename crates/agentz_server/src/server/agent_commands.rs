@@ -19,10 +19,6 @@ use crate::browser;
 
 use super::{ClientId, Input, LoginSession, Server, approve_in_bypass, custom_agents};
 
-/// How long an agent waits for its synced account's source to answer before it starts on
-/// the login it has.
-const PULL_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
-
 impl Server {
     /// The registry's agents, then the custom ones, which count as installed. A custom agent
     /// with a registry agent's id replaces it, as it does when the agent is started
@@ -48,10 +44,7 @@ impl Server {
                         icon: self.custom_agent_icon(agent),
                     },
                     supports_current_platform: true,
-                    install_state: InstallState::Installed {
-                        version,
-                        update_available: false,
-                    },
+                    install_state: InstallState::installed(version),
                     custom_command: Some(agent.command.clone()),
                     accounts: None,
                 }
@@ -126,7 +119,7 @@ impl Server {
         async move {
             // A synced account starts on the source's latest login, if it answers in time.
             if let Some(pulled) = pulled {
-                tokio::time::timeout(PULL_WAIT, pulled).await.ok();
+                pulled.await;
             }
             let mut command = command.await?;
             environment.apply(&mut command)?;

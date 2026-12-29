@@ -18,20 +18,18 @@ use gpui::{
 use ui::prelude::*;
 use util::ResultExt as _;
 
-use crate::controls::ActionButton;
+use crate::controls::{ActionButton, error_line};
 use crate::dialog_layout::{
     DialogFrame, FooterRole, dialog_body, dialog_footer, dialog_input, dialog_surface,
     dialog_title, footer_button,
 };
 use crate::form_fields::tabs_within;
-use crate::page_callback::PageCallback;
+use crate::page_callback::{AnswerWords, PageCallback};
 use crate::quick_loading::loading_line;
 use crate::server_client::ServerClient;
-use crate::status_marks::render_failed_icon;
+use crate::settings_page::ADD_ACCOUNT_DIALOG_WIDTH;
 
 const KEY_CONTEXT: &str = "McpSignInDialog";
-/// The mock's (`web-app-B`).
-const DIALOG_WIDTH: Pixels = px(470.);
 const DIDNT_FINISH: &str = "The sign-in didn't finish.";
 /// No attempt outlives the server's own expiry, so the dialog doesn't watch longer.
 const WATCH: Duration = Duration::from_secs(11 * 60);
@@ -94,7 +92,11 @@ impl McpSignInDialog {
             PageCallback::new(
                 client.clone(),
                 "http://127.0.0.1:…/callback?code=…",
-                "Signed in. You can close this tab and go back to agentZ.",
+                AnswerWords {
+                    worked: format!("Signed in to {server}"),
+                    failed: "The sign-in didn't work",
+                    shows_reason: false,
+                },
                 move |callback_url, cx| {
                     sender
                         .read(cx)
@@ -270,8 +272,6 @@ impl McpSignInDialog {
     }
 
     fn body(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let error_line =
-            |error: SharedString| Label::new(error).size(LabelSize::Small).color(Color::Error);
         let page = match &self.attempt {
             Attempt::Starting => {
                 return div()
@@ -292,13 +292,9 @@ impl McpSignInDialog {
                 .into_any_element();
             }
             Attempt::Failed(error) => {
-                return h_flex()
+                return error_line(error.clone())
                     .debug_selector(|| "mcp-sign-in-failed".into())
                     .py_1()
-                    .gap_2()
-                    .items_start()
-                    .child(render_failed_icon())
-                    .child(div().min_w_0().child(error_line(error.clone())))
                     .into_any_element();
             }
             Attempt::Waiting(page) => page.clone(),
@@ -397,7 +393,7 @@ impl Render for McpSignInDialog {
                 window,
             ));
         }
-        let surface = dialog_surface(DialogFrame::Card, DIALOG_WIDTH, window, cx);
+        let surface = dialog_surface(DialogFrame::Card, ADD_ACCOUNT_DIALOG_WIDTH, window, cx);
         tabs_within(surface, &self.focus_handle)
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus_handle)

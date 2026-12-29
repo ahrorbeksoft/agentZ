@@ -23,6 +23,7 @@ use super::{
     sharing, with_offers,
 };
 use crate::app_settings::AppSettingsStore;
+use crate::controls::search_field;
 use crate::model_picker::{model_and_effort, select_choices};
 use crate::server_client::ServerClient;
 use search_folding::{SearchText as _, fold_search_text};
@@ -336,7 +337,7 @@ pub(super) fn models_own_note(
     let names: Vec<String> = accounts
         .listed()
         .into_iter()
-        .filter(|&account| client.account_settings(agent_id, account).models.is_some())
+        .filter(|&account| client.own_model_preferences(agent_id, account).is_some())
         .map(|account| account_entry(accounts, account).name.to_string())
         .collect();
     sharing::sets_own_sentence(names)
@@ -357,7 +358,11 @@ impl AgentPanel {
 impl SettingsPage {
     /// The Models tab: on an account, "Use shared settings" first, and its own list once it
     /// sets its own; on Shared, Shared's list.
-    pub(super) fn render_agent_models(&self, cx: &mut Context<Self>) -> Vec<ContentRow> {
+    pub(super) fn render_agent_models(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<ContentRow> {
         let Some(panel) = self.agent_panel() else {
             return Vec::new();
         };
@@ -405,7 +410,7 @@ impl SettingsPage {
             view,
         };
         let AccountView::Account(account) = view else {
-            return self.render_models_list(&models, &shared, &target, cx);
+            return self.render_models_list(&models, &shared, &target, window, cx);
         };
         let own = client
             .read(cx)
@@ -430,7 +435,7 @@ impl SettingsPage {
             cx,
         ))];
         if let Some(own) = own {
-            rows.extend(self.render_models_list(&models, &own, &target, cx));
+            rows.extend(self.render_models_list(&models, &own, &target, window, cx));
         }
         rows
     }
@@ -442,6 +447,7 @@ impl SettingsPage {
         models: &[OfferedModel],
         preferences: &ModelPreferences,
         target: &ModelsTarget,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<ContentRow> {
         let Some(panel) = self.agent_panel() else {
@@ -519,21 +525,7 @@ impl SettingsPage {
             )
             .children(hide_deprecated);
         let filter = has_filter.then(|| {
-            h_flex()
-                .debug_selector(|| "models-filter".into())
-                .h(px(30.))
-                .px_3()
-                .gap_2()
-                .rounded_md()
-                .border_1()
-                .border_color(colors.border)
-                .bg(colors.editor_background)
-                .child(
-                    Icon::new(IconName::MagnifyingGlass)
-                        .size(IconSize::Small)
-                        .color(Color::Muted),
-                )
-                .child(div().flex_1().min_w_0().child(panel.models_filter.clone()))
+            search_field(&panel.models_filter, window, cx).debug_selector(|| "models-filter".into())
         });
         let mut rows = vec![ContentRow::section(
             v_flex()
@@ -600,7 +592,7 @@ impl SettingsPage {
             pieces.push(
                 div()
                     .debug_selector(|| "models-no-match".into())
-                    .child(render_empty_row("No models match."))
+                    .child(render_empty_row(crate::controls::NO_MATCHES))
                     .into_any_element(),
             );
         }

@@ -130,6 +130,10 @@ pub(crate) async fn pair(this_network: bool, tailscale: bool, browsers: bool) ->
         }
     }
     println!();
+    if let Some(why) = &offer.only_here {
+        println!("  Only a browser on this computer can use this code: {why}");
+        println!();
+    }
     println!("  Works once, for 10 minutes. Waiting…");
 
     let waited = tokio::select! {

@@ -70,14 +70,7 @@ pub(super) fn machine(
 }
 
 pub(super) fn mock_listing(login_sync: LoginSyncSupport) -> AgentListing {
-    let mut listing = listing(
-        "mock",
-        "Mock",
-        InstallState::Installed {
-            version: "2.0.0".into(),
-            update_available: false,
-        },
-    );
+    let mut listing = listing("mock", "Mock", InstallState::installed("2.0.0"));
     listing.accounts = Some(support(login_sync));
     listing
 }

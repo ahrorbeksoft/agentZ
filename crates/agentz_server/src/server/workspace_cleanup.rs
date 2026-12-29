@@ -24,9 +24,9 @@ use util::ResultExt as _;
 
 use super::build_output::{Cleaned, clean_pastures};
 use super::{ClientId, Server};
-use crate::agent_settings::{read_json, write_json};
+use crate::agent_settings::write_json;
 use crate::storage;
-use crate::workspaces::{self, Loss};
+use crate::workspaces::{self, CheckedOut, Loss};
 
 /// t3code's hourly cleanup.
 pub(super) const CLEANUP_INTERVAL: Duration = Duration::from_secs(60 * 60);
@@ -62,12 +62,12 @@ struct DeletedWorkspace {
 #[derive(Clone, Serialize, Deserialize)]
 struct RemovedWorkspace {
     path: PathBuf,
-    /// The commit it was at.
-    head: Option<String>,
+    #[serde(flatten)]
+    was: CheckedOut,
 }
 
-pub(crate) fn load(data_dir: &Path) -> Result<CleanupFile> {
-    Ok(read_json::<CleanupFile>(&path(data_dir))?.unwrap_or_default())
+pub(crate) fn load(data_dir: &Path) -> CleanupFile {
+    projects::load_state(&path(data_dir)).state
 }
 
 #[derive(Default)]
@@ -102,12 +102,13 @@ impl Cleanups {
         self.removed.iter().any(|removed| removed.path == path)
     }
 
-    /// The commit a removed workspace was at.
-    pub(super) fn removed_head(&self, path: &Path) -> Option<String> {
+    /// What a removed workspace had checked out.
+    pub(super) fn removed_at(&self, path: &Path) -> CheckedOut {
         self.removed
             .iter()
             .find(|removed| removed.path == path)
-            .and_then(|removed| removed.head.clone())
+            .map(|removed| removed.was.clone())
+            .unwrap_or_default()
     }
 }
 
@@ -119,8 +120,10 @@ struct Candidate {
     /// The thread working there, with its subthreads; `None` for a deleted thread's.
     thread_id: Option<ThreadId>,
     last_activity: Option<SystemTime>,
-    /// As last measured.
+    /// As last measured for Settings › Storage.
     bytes: Option<u64>,
+    /// As the last run had it.
+    last_bytes: Option<u64>,
     verdict: Verdict,
 }
 
@@ -138,7 +141,7 @@ struct Inspected {
     candidate: Candidate,
     /// `Ok` to remove it, with why, or why it stays.
     removal: std::result::Result<String, String>,
-    head: Option<String>,
+    was: CheckedOut,
     bytes: u64,
 }
 
@@ -350,6 +353,14 @@ impl Server {
                         .iter()
                         .find(|checkout| &checkout.path == path)
                         .map(|checkout| checkout.bytes),
+                    last_bytes: self
+                        .storage
+                        .cleanup
+                        .last_run
+                        .iter()
+                        .flat_map(|run| &run.entries)
+                        .find(|entry| &entry.path == path)
+                        .map(|entry| entry.bytes),
                     verdict: Verdict::Keep(String::new()),
                 };
                 candidate.verdict = match users.as_slice() {
@@ -450,7 +461,7 @@ impl Server {
                     // Noted before its folder goes: a server that stops meanwhile would find
                     // it gone, and take it for one its thread can't get back.
                     if item.candidate.thread_id.is_some() {
-                        self.note_removed_workspace(path.clone(), item.head.clone());
+                        self.note_removed_workspace(path.clone(), item.was.clone());
                     }
                     self.stop_agents_in(&path, item.candidate.thread_id);
                     removals.push((item, reason));
@@ -579,9 +590,9 @@ impl Server {
             .retain(|checkout| &checkout.path != path);
     }
 
-    fn note_removed_workspace(&mut self, path: PathBuf, head: Option<String>) {
+    fn note_removed_workspace(&mut self, path: PathBuf, was: CheckedOut) {
         self.cleanups.removed.retain(|removed| removed.path != path);
-        self.cleanups.removed.push(RemovedWorkspace { path, head });
+        self.cleanups.removed.push(RemovedWorkspace { path, was });
     }
 
     /// Stops the agents working in a workspace about to be removed, and its thread's: they'd be
@@ -695,9 +706,15 @@ async fn inspect(candidates: Vec<Candidate>, rules: CleanupRules) -> Vec<Inspect
     let mut inspected = Vec::new();
     for candidate in candidates {
         let path = candidate.workspace.path.clone();
-        let mut head = None;
-        let removal = removal(&candidate, &rules, &mut defaults, &mut head).await;
-        let bytes = match candidate.bytes {
+        let mut was = CheckedOut::default();
+        let removal = removal(&candidate, &rules, &mut defaults, &mut was).await;
+        // One that stays has its size as last measured, by Storage or an earlier run: walking
+        // all its files every hour would only be for the list of what the last run did.
+        let known = match &removal {
+            Ok(_) => candidate.bytes,
+            Err(_) => candidate.bytes.or(candidate.last_bytes),
+        };
+        let bytes = match known {
             Some(bytes) => bytes,
             None => {
                 let measured = path.clone();
@@ -709,7 +726,7 @@ async fn inspect(candidates: Vec<Candidate>, rules: CleanupRules) -> Vec<Inspect
         inspected.push(Inspected {
             candidate,
             removal,
-            head,
+            was,
             bytes,
         });
     }
@@ -721,7 +738,7 @@ async fn removal(
     candidate: &Candidate,
     rules: &CleanupRules,
     defaults: &mut HashMap<PathBuf, Option<String>>,
-    head: &mut Option<String>,
+    was: &mut CheckedOut,
 ) -> std::result::Result<String, String> {
     let path = &candidate.workspace.path;
     if let Verdict::Keep(reason) = &candidate.verdict {
@@ -748,7 +765,7 @@ async fn removal(
     if let Some(reason) = local_work(candidate).await {
         return Err(reason);
     }
-    *head = workspaces::head_commit(path).await;
+    *was = CheckedOut::of(path).await;
     match &candidate.verdict {
         Verdict::Keep(reason) => Err(reason.clone()),
         Verdict::Remove(reason) => Ok(reason.clone()),
@@ -757,7 +774,7 @@ async fn removal(
                 rules,
                 candidate,
                 default.as_deref(),
-                head.as_deref(),
+                was.head.as_deref(),
                 keep.clone(),
             )
             .await

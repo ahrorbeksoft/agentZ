@@ -53,7 +53,7 @@ async fn a_change_logs_where_it_shows() {
     assert_eq!(entries[0].id, activity_id);
     assert_eq!(entries[0].tool, "agentz_skill_create");
     assert_eq!(entries[0].place, Some(SettingsPlace::Skills));
-    assert_eq!(entries[0].thread_id, thread_id);
+    assert_eq!(entries[0].thread_id, Some(thread_id));
     let listed = client
         .call_tool(caller.clone(), "agentz_activity_list", json!({}))
         .await;
@@ -74,6 +74,24 @@ async fn a_change_logs_where_it_shows() {
         entries[1].place,
         Some(SettingsPlace::Agent(AgentId::new("mock")))
     );
+
+    // An agent reads it a page at a time, newest first: the log holds 2,000 changes.
+    let page = async |client: &mut TestClient, cursor: Value| {
+        let arguments = json!({"limit": 1, "cursor": cursor});
+        let page = client
+            .call_tool(caller.clone(), "agentz_activity_list", arguments)
+            .await;
+        let id = page.value["activity"][0]["id"].clone();
+        (
+            id,
+            page.value["nextCursor"].clone(),
+            page.value["total"].clone(),
+        )
+    };
+    let (newest, next, total) = page(&mut client, json!(0)).await;
+    assert_eq!((newest, total), (json!(entries[1].id), json!(2)));
+    let (oldest, next, _) = page(&mut client, next).await;
+    assert_eq!((oldest, next), (json!(activity_id), Value::Null));
 
     // The log is on disk — `activity.jsonl`, newest last. Its write is queued, so poll.
     let log = server.data_dir.path().join("activity.jsonl");

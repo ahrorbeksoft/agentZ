@@ -1,11 +1,12 @@
 //! An agent's Environment tab: the variables Shared or an account runs the agent with, edited a
-//! row at a time and saved as they change.
+//! row at a time and saved as they change, a moment after the last letter.
 
 use std::collections::{BTreeMap, HashSet};
+use std::time::Duration;
 
 use agentz_protocol::accounts::SharedAccountSection;
 use agentz_protocol::agents::AgentId;
-use gpui::{AnyElement, App, Context, Entity, Focusable as _, Subscription, Window};
+use gpui::{AnyElement, App, Context, Entity, Focusable as _, Subscription, Task, Window};
 use text_input::{TextInput, TextInputEvent};
 use ui::{Tooltip, prelude::*};
 
@@ -13,8 +14,37 @@ use super::agent_defaults::accounts_own_note;
 use super::agent_panel::{AccountView, env_follows, offers_shared};
 use super::rows::{render_empty_row, render_section, render_section_with_actions};
 use super::{SettingsPage, sharing};
-use crate::controls::text_field;
+use crate::controls::{error_line, text_field};
 use crate::server_client::ServerClient;
+
+/// Typing saves a moment after the last change, as Settings › Instructions does, so the server
+/// doesn't write its files at each letter and no agent starts with half a value.
+const SAVE_DEBOUNCE: Duration = Duration::from_millis(600);
+
+/// The variables as typed and whose they are, so leaving the page or picking another account
+/// still writes them there.
+pub(super) struct PendingEnv {
+    client: Entity<ServerClient>,
+    agent_id: AgentId,
+    view: AccountView,
+    env: BTreeMap<String, String>,
+    /// Dropping it calls the save off.
+    save: Task<()>,
+}
+
+impl PendingEnv {
+    fn write(self, cx: &mut App) -> Task<()> {
+        self.client.update(cx, |client, cx| {
+            self.view.update_settings(
+                client,
+                &self.agent_id,
+                |settings| settings.env = self.env,
+                cx,
+            )
+        });
+        self.save
+    }
+}
 
 impl SettingsPage {
     /// A variable on the Environment tab, saved as it's typed.
@@ -22,10 +52,10 @@ impl SettingsPage {
         let mut row = new_variable_row(key, value, cx);
         row.subscriptions = vec![
             cx.subscribe(&row.key, |this, _, _: &TextInputEvent, cx| {
-                this.save_env(cx)
+                this.env_changed(cx)
             }),
             cx.subscribe(&row.value, |this, _, _: &TextInputEvent, cx| {
-                this.save_env(cx)
+                this.env_changed(cx)
             }),
         ];
         row
@@ -45,7 +75,8 @@ impl SettingsPage {
                 .read(cx)
                 .accounts(agent_id)
                 .shared
-                .map(|shared| shared.env)
+                .as_ref()
+                .map(|shared| shared.env.clone())
                 .unwrap_or_default(),
             AccountView::Account(account) => {
                 client.read(cx).account_settings(agent_id, account).env
@@ -58,6 +89,7 @@ impl SettingsPage {
 
     /// Shows the view's variables on the Environment tab, read again from its settings.
     pub(super) fn show_env(&mut self, view: AccountView, cx: &mut Context<Self>) {
+        self.flush_env(cx);
         let Some(panel) = self.agent_panel() else {
             return;
         };
@@ -73,13 +105,27 @@ impl SettingsPage {
         cx.notify();
     }
 
-    /// Writes the panel's variables to their account's settings. Rows without a name are
-    /// skipped, and of two with one name the first is kept: the other says so meanwhile, and
-    /// a name typed on through another's (`PATH` to `PATH_X`) changes nothing of it.
+    /// Writes the panel's variables to their account's settings now.
     pub(super) fn save_env(&mut self, cx: &mut Context<Self>) {
+        self.env_changed(cx);
+        self.flush_env(cx);
+    }
+
+    /// Writes what was typed and not saved yet.
+    pub(super) fn flush_env(&mut self, cx: &mut App) {
+        if let Some(pending) = self.pending_env.take() {
+            drop(pending.write(cx));
+        }
+    }
+
+    /// Saves the panel's variables after a pause.
+    pub(super) fn env_changed(&mut self, cx: &mut Context<Self>) {
         let Some(panel) = self.agent_panel() else {
             return;
         };
+        // Rows without a name are skipped, and of two with one name the first is kept: the other
+        // says so meanwhile, and a name typed on through another's (`PATH` to `PATH_X`) changes
+        // nothing of it.
         let mut env = BTreeMap::new();
         for row in &panel.env_rows {
             let key = row.key.read(cx).text().trim().to_string();
@@ -88,10 +134,24 @@ impl SettingsPage {
                     .or_insert_with(|| row.value.read(cx).text().to_string());
             }
         }
+        let client = panel.client(cx);
         let agent_id = panel.agent_id.clone();
         let view = panel.env_view;
-        panel.client(cx).update(cx, |client, cx| {
-            view.update_settings(client, &agent_id, |settings| settings.env = env, cx)
+        self.pending_env = Some(PendingEnv {
+            client,
+            agent_id,
+            view,
+            env,
+            save: cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(SAVE_DEBOUNCE).await;
+                this.update(cx, |this, cx| {
+                    if let Some(pending) = this.pending_env.take() {
+                        // This is that task, done but for this.
+                        pending.write(cx).detach();
+                    }
+                })
+                .ok();
+            }),
         });
     }
 
@@ -276,11 +336,7 @@ pub(super) fn render_variable_rows(
                     row.child(
                         div()
                             .debug_selector(move || format!("{remove_id}-duplicate-{index}"))
-                            .child(
-                                Label::new("Duplicate name")
-                                    .size(LabelSize::Small)
-                                    .color(Color::Error),
-                            ),
+                            .child(error_line("Duplicate name")),
                     )
                 })
                 .into_any_element()

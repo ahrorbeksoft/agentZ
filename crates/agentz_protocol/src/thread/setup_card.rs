@@ -61,6 +61,12 @@ pub enum SetupKind {
 }
 
 impl SetupKind {
+    /// Whether the agent hears that the card closed unanswered: it asked for what every kind
+    /// today is about.
+    pub fn tells_agent(&self) -> bool {
+        true
+    }
+
     /// Whether the card asks for a yes, as an agent's permission request does: a change to
     /// allow, or a pairing. A sign-in asks for something the user does.
     pub fn asks_approval(&self) -> bool {

@@ -1,4 +1,4 @@
-//! What the notices over the composer say, and what stands in its place: archived, snoozed,
+//! What the notices over the composer say (archived, snoozed), and what stands in its place:
 //! offline, logins, lost history, the agent's own notices and the thread's errors
 //! (`composer_notices.rs` draws them); and those in the conversation: restoring, not sent.
 
@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::Request;
+use agentz_protocol::agents::AgentId;
 use agentz_protocol::thread::{ConnectionStatus, Entry, LostHistory, SessionRestore};
 use gpui::{
     AnyElement, App, ClickEvent, Context, DismissEvent, Focusable, Window, anchored, deferred,
@@ -15,6 +16,7 @@ use ui::{Callout, CopyButton, Severity, Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use crate::agent_login::{LoginDialog, method_button_label, method_description};
+use crate::app_settings::AppSettingsStore;
 use crate::mention_menu::Mention;
 use crate::model_picker::model_and_effort;
 use crate::server_client::MachineStatus;
@@ -22,7 +24,7 @@ use crate::settings_page::account_entry;
 use crate::status_marks::render_failed_icon;
 use crate::times::format_moment;
 
-use super::composer_notices::{ComposerNotice, composer_place_bar, notice_button};
+use super::composer_notices::{ComposerNotice, composer_place_bar};
 use super::failed_turns::retry_label;
 use super::{AgentView, AgentViewEvent};
 
@@ -40,30 +42,30 @@ impl AgentView {
     ) -> Vec<ComposerNotice> {
         self.render_limit_notice(cx)
             .into_iter()
+            .chain(self.render_account_notice(cx))
             .chain(self.render_login_notice(has_rows, cx))
             .chain(self.render_lost_history_notice(cx))
             .chain(self.render_session_notices(cx))
             .chain(self.render_no_images_notice(cx))
             .chain(self.render_snooze_notice(cx))
+            .chain(self.render_archived_notice(cx))
             .collect()
     }
 
-    /// Takes the composer's place while the thread is archived, like t3code's notice for a
-    /// settled thread.
-    pub(super) fn render_archived_bar(&self, cx: &mut Context<Self>) -> Div {
-        composer_place_bar(
-            "archived-bar",
-            IconName::Info,
-            Color::Muted,
-            "This thread is archived. Unarchive it to send new messages.",
-        )
-        .child(
-            div()
-                .debug_selector(|| "archived-bar-unarchive".into())
-                .child(notice_button(
+    /// While the thread is archived, a notice says so, with Unarchive. The composer stays, as a
+    /// snoozed thread's does: a message brings the thread back.
+    fn render_archived_notice(&self, cx: &mut Context<Self>) -> Option<ComposerNotice> {
+        if !self.is_archived || !self.takes_messages(cx) {
+            return None;
+        }
+        Some(
+            ComposerNotice::new("archived-notice", Severity::Info, "This thread is archived")
+                .description("Sending a message brings it back.")
+                .button(
+                    "archived-notice-unarchive",
                     Button::new("unarchive-thread", "Unarchive")
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(AgentViewEvent::Unarchive))),
-                )),
+                ),
         )
     }
 
@@ -80,22 +82,35 @@ impl AgentView {
         }
         let until = store.thread(self.thread_id)?.snoozed_until?;
         let thread_id = self.thread_id;
-        Some(
-            ComposerNotice::new(
-                "snooze-notice",
-                Severity::Info,
+        let keeps_snoozed = AppSettingsStore::global(cx)
+            .read(cx)
+            .settings()
+            .keep_snoozed;
+        let (title, returns) = if projects::is_indefinite(until) {
+            ("Snoozed".to_string(), "It comes back when you wake it")
+        } else {
+            (
                 format!("Snoozed until {}", format_moment(until, now)),
+                "It comes back to the list then",
             )
-            .description("It comes back to the list then. Sending a message wakes it now.")
-            .button(
-                "snooze-notice-wake",
-                Button::new("snooze-notice-wake", "Wake Now").on_click(cx.listener(
-                    move |this, _: &ClickEvent, _, cx| {
-                        this.store
-                            .update(cx, |store, cx| store.wake_thread(thread_id, cx));
-                    },
-                )),
-            ),
+        };
+        let description = if keeps_snoozed {
+            format!("{returns}, or once it needs you. Sending a message leaves it snoozed.")
+        } else {
+            format!("{returns}. Sending a message wakes it now.")
+        };
+        Some(
+            ComposerNotice::new("snooze-notice", Severity::Info, title)
+                .description(description)
+                .button(
+                    "snooze-notice-wake",
+                    Button::new("snooze-notice-wake", "Wake Now").on_click(cx.listener(
+                        move |this, _: &ClickEvent, _, cx| {
+                            this.store
+                                .update(cx, |store, cx| store.wake_thread(thread_id, cx));
+                        },
+                    )),
+                ),
         )
     }
 
@@ -194,6 +209,41 @@ impl AgentView {
         )
     }
 
+    /// The agent of a new thread that waits for the agent's first account: agentZ runs an agent
+    /// only on accounts it keeps, and a just-installed one has none.
+    pub(super) fn waits_for_account(&self, cx: &App) -> Option<AgentId> {
+        let agent_id = self.agent_id.clone()?;
+        let store = self.store.read(cx);
+        let thread = store.thread(self.thread_id)?;
+        let keeps_accounts = self
+            .registry
+            .read(cx)
+            .agent(&agent_id)
+            .is_some_and(|agent| agent.accounts.is_some());
+        (thread.is_draft
+            && thread.account.is_none()
+            && keeps_accounts
+            && self.client.read(cx).accounts(&agent_id).listed().is_empty())
+        .then_some(agent_id)
+    }
+
+    pub(super) fn render_account_notice(&self, cx: &mut Context<Self>) -> Option<ComposerNotice> {
+        let agent_id = self.waits_for_account(cx)?;
+        let title = format!("{} needs an account", self.agent_name(cx));
+        Some(
+            ComposerNotice::new("account-notice", Severity::Info, title).button(
+                "account-notice-add",
+                Button::new("account-notice-add", "Add Account…").on_click(cx.listener(
+                    move |_, _: &ClickEvent, _, cx| {
+                        cx.emit(AgentViewEvent::AddAccount {
+                            agent_id: agent_id.clone(),
+                        })
+                    },
+                )),
+            ),
+        )
+    }
+
     /// After a message, the agent's login is a notice over the composer offering each of its
     /// ways to log in, as Zed's "Authentication Required" callout does: the first one at the
     /// end. Each opens the login dialog on its step.
@@ -237,9 +287,6 @@ impl AgentView {
     /// The agent couldn't load the thread's conversation, so messages sent here wait ("Not sent
     /// · Resend with Context"): a notice over the composer says why.
     fn render_lost_history_notice(&self, cx: &Context<Self>) -> Option<ComposerNotice> {
-        if self.is_archived {
-            return None;
-        }
         let lost = self.thread.read(cx).lost_history()?;
         let agent_name = self.agent_name(cx);
         let description = match lost {
@@ -504,7 +551,9 @@ impl AgentView {
         // A failed turn says so where its reply stopped (`failed_turns.rs`), one whose agent
         // stopped in the middle of it too.
         let start_error = match self.thread.read(cx).status() {
-            ConnectionStatus::Failed(error) if !self.agent_stopped_mid_turn(cx) => {
+            ConnectionStatus::Failed(error)
+                if !self.agent_stopped_mid_turn(cx) && self.waits_for_account(cx).is_none() =>
+            {
                 Some(error.clone())
             }
             _ => None,
@@ -637,23 +686,68 @@ pub(super) fn is_long_error(text: &str) -> bool {
     json_error_message(text).is_some() || can_expand(text, text)
 }
 
+fn without_full_stop(text: &str) -> &str {
+    text.trim_end().trim_end_matches('.')
+}
+
 /// What stands in the composer's place while the thread's machine isn't connected. A thread
 /// kept in the machine's local copy shows while the app first connects, which reads as
 /// connecting, not offline (`server_client/local_copy.rs`).
 pub(super) fn offline_text(label: &str, status: &MachineStatus) -> String {
+    let text = unreachable_text(label, status);
+    match status {
+        MachineStatus::NeedsUpdate { .. } | MachineStatus::Attention { .. } => text,
+        MachineStatus::Connecting => {
+            format!("{text} New messages can be sent once it's connected.")
+        }
+        MachineStatus::Reconnecting(_) | MachineStatus::Online => {
+            format!("{text} New messages can be sent once it reconnects.")
+        }
+    }
+}
+
+/// Why nothing of the machine's can be opened now.
+pub(crate) fn unreachable_text(label: &str, status: &MachineStatus) -> String {
     match status {
         MachineStatus::NeedsUpdate { server_version } => format!(
             "Update {label} to open. Its server runs agentZ {server_version}, too old for this \
              app. Update it in Settings › Machines."
         ),
-        MachineStatus::Attention { error, .. } | MachineStatus::Reconnecting(error) => {
-            format!("{label} is offline. {error}. New messages can be sent once it reconnects.")
+        MachineStatus::Reconnecting(error) => {
+            format!("{label} is offline: {}.", without_full_stop(error))
         }
-        MachineStatus::Connecting => {
-            format!("Connecting to {label}… New messages can be sent once it's connected.")
+        // Retrying won't help until something is done, which the hint says.
+        MachineStatus::Attention { error, hint } => {
+            let offline = format!("{label} is offline: {}.", without_full_stop(error));
+            match hint {
+                Some(hint) => format!("{offline} {}.", without_full_stop(hint)),
+                None => offline,
+            }
         }
-        MachineStatus::Online => {
-            format!("{label} is offline. New messages can be sent once it reconnects.")
-        }
+        MachineStatus::Connecting => format!("Connecting to {label}…"),
+        MachineStatus::Online => format!("{label} is offline."),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_offline_machine_says_why_in_one_sentence() {
+        let refused = MachineStatus::Reconnecting("connecting to devbox1: refused".into());
+        assert_eq!(
+            offline_text("devbox1", &refused),
+            "devbox1 is offline: connecting to devbox1: refused. New messages can be sent once it \
+             reconnects."
+        );
+        let unpaired = MachineStatus::Attention {
+            error: "This browser isn't paired with it.".into(),
+            hint: Some("Add it again with a new code.".into()),
+        };
+        assert_eq!(
+            offline_text("devbox1", &unpaired),
+            "devbox1 is offline: This browser isn't paired with it. Add it again with a new code."
+        );
     }
 }

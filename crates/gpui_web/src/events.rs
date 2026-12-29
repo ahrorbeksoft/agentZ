@@ -1,15 +1,16 @@
-use gpui_util::collections::FxHashMap;
 use std::rc::Rc;
 
 use gpui::{
     Capslock, ClipboardEntry, ClipboardItem, ClipboardString, DispatchEventResult, GestureTuning,
     Image, ImageFormat, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent,
     MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection,
-    Pixels, PlatformInput, Point, TouchEvent, TouchId, TouchPhase, point, px,
+    Pixels, PlatformInput, Point, TouchEvent, TouchPhase, point, px,
 };
 use wasm_bindgen::prelude::*;
 
 use crate::ime_mirror::ImeMirror;
+use crate::input_state::{keystroke_modifiers, line_break_modifiers};
+use crate::keys::{DomKey, gpui_key, is_for_input_method};
 use crate::mirror_edit::{MirrorEdit, mirror_edit};
 use crate::window::WebWindowInner;
 
@@ -90,30 +91,6 @@ pub(crate) struct ClickState {
     last_position: Point<Pixels>,
     last_time: f64,
     current_count: usize,
-}
-
-#[derive(Default)]
-pub(crate) struct TouchIds {
-    next: u64,
-    active: FxHashMap<i32, TouchId>,
-}
-
-impl TouchIds {
-    fn start(&mut self, pointer_id: i32) -> Option<TouchId> {
-        let next = self.next.checked_add(1)?;
-        let touch_id = TouchId(self.next);
-        self.next = next;
-        self.active.insert(pointer_id, touch_id);
-        Some(touch_id)
-    }
-
-    fn active(&self, pointer_id: i32) -> Option<TouchId> {
-        self.active.get(&pointer_id).copied()
-    }
-
-    fn end(&mut self, pointer_id: i32) -> Option<TouchId> {
-        self.active.remove(&pointer_id)
-    }
 }
 
 impl Default for ClickState {
@@ -679,6 +656,13 @@ impl WebWindowInner {
         let this = Rc::clone(self);
         self.listen_input("keydown", move |event: JsValue| {
             let event: web_sys::KeyboardEvent = event.unchecked_into();
+            let (typed, code) = (event.key(), event.code());
+            let dom_key = DomKey {
+                key: &typed,
+                code: &code,
+                key_code: event.key_code(),
+                alt_graph: event.get_modifier_state("AltGraph"),
+            };
 
             let modifiers = modifiers_from_keyboard_event(&event, this.is_mac);
             let capslock = capslock_from_keyboard_event(&event);
@@ -690,7 +674,15 @@ impl WebWindowInner {
                 }));
             }
 
-            let key = dom_key_to_gpui_key(&event);
+            let is_composing = this.is_composing.get() || event.is_composing();
+            if is_for_input_method(dom_key, is_composing, &modifiers) {
+                if !is_composing {
+                    this.schedule_ime_mirror_sync();
+                }
+                return;
+            }
+
+            let key = gpui_key(dom_key, &modifiers, this.os);
 
             if is_modifier_only_key(&key) {
                 return;
@@ -733,11 +725,6 @@ impl WebWindowInner {
                 }
             }
 
-            if this.is_composing.get() || event.is_composing() {
-                event.prevent_default();
-                return;
-            }
-
             if keystroke_inserts_text(&modifiers, this.is_mac)
                 && let Some(text) = key_char
             {
@@ -758,6 +745,13 @@ impl WebWindowInner {
         let this = Rc::clone(self);
         self.listen_input("keyup", move |event: JsValue| {
             let event: web_sys::KeyboardEvent = event.unchecked_into();
+            let (typed, code) = (event.key(), event.code());
+            let dom_key = DomKey {
+                key: &typed,
+                code: &code,
+                key_code: event.key_code(),
+                alt_graph: event.get_modifier_state("AltGraph"),
+            };
 
             let modifiers = modifiers_from_keyboard_event(&event, this.is_mac);
             let capslock = capslock_from_keyboard_event(&event);
@@ -769,7 +763,12 @@ impl WebWindowInner {
                 }));
             }
 
-            let key = dom_key_to_gpui_key(&event);
+            let is_composing = this.is_composing.get() || event.is_composing();
+            if is_for_input_method(dom_key, is_composing, &modifiers) {
+                return;
+            }
+
+            let key = gpui_key(dom_key, &modifiers, this.os);
 
             if is_modifier_only_key(&key) {
                 return;
@@ -1183,52 +1182,6 @@ impl WebWindowInner {
     }
 }
 
-/// The modifiers a line break from `beforeinput` is dispatched with: Shift when the key
-/// event before it held Shift, so Shift+Enter stays a new line where Enter submits. The
-/// software keyboard's own Enter carries no modifiers.
-fn line_break_modifiers(held: Modifiers) -> Modifiers {
-    Modifiers {
-        shift: held.shift,
-        ..Modifiers::default()
-    }
-}
-
-fn dom_key_to_gpui_key(event: &web_sys::KeyboardEvent) -> String {
-    let key = event.key();
-    match key.as_str() {
-        "Enter" => "enter".to_string(),
-        "Backspace" => "backspace".to_string(),
-        "Tab" => "tab".to_string(),
-        "Escape" => "escape".to_string(),
-        "Delete" => "delete".to_string(),
-        " " => "space".to_string(),
-        "ArrowLeft" => "left".to_string(),
-        "ArrowRight" => "right".to_string(),
-        "ArrowUp" => "up".to_string(),
-        "ArrowDown" => "down".to_string(),
-        "Home" => "home".to_string(),
-        "End" => "end".to_string(),
-        "PageUp" => "pageup".to_string(),
-        "PageDown" => "pagedown".to_string(),
-        "Insert" => "insert".to_string(),
-        "Control" => "control".to_string(),
-        "Alt" => "alt".to_string(),
-        "Shift" => "shift".to_string(),
-        "Meta" => "platform".to_string(),
-        "CapsLock" => "capslock".to_string(),
-        other => {
-            if let Some(rest) = other.strip_prefix('F') {
-                if let Ok(number) = rest.parse::<u8>() {
-                    if (1..=35).contains(&number) {
-                        return format!("f{number}");
-                    }
-                }
-            }
-            other.to_lowercase()
-        }
-    }
-}
-
 fn dom_mouse_button_to_gpui(button: i16) -> MouseButton {
     match button {
         0 => MouseButton::Left,
@@ -1320,18 +1273,6 @@ pub(crate) fn platform_info(browser_window: &web_sys::Window) -> gpui::PlatformI
     }
 }
 
-/// Drops Shift from symbol keystrokes, as GPUI's Linux platform does.
-fn keystroke_modifiers(key: &str, mut modifiers: Modifiers) -> Modifiers {
-    // Browsers report the shifted character as the key (Shift+1 arrives as `!`),
-    // so keeping Shift would produce `shift-!`, which never matches a `!`
-    // binding. Shift stays on letters, where it distinguishes case, and on named
-    // keys such as `tab` and `enter`.
-    if modifiers.shift && key.chars().count() == 1 && key.to_lowercase() == key.to_uppercase() {
-        modifiers.shift = false;
-    }
-    modifiers
-}
-
 fn is_modifier_only_key(key: &str) -> bool {
     matches!(
         key,
@@ -1366,10 +1307,6 @@ fn compute_key_char(
 
     if is_modifier_only_key(gpui_key) {
         return None;
-    }
-
-    if gpui_key == "space" {
-        return Some(" ".to_string());
     }
 
     let raw_key = event.key();
@@ -1473,62 +1410,4 @@ fn predicted_pointer_position(
 pub(crate) fn mouse_position_in_element(event: &web_sys::MouseEvent) -> Point<Pixels> {
     // offset_x/offset_y give position relative to the target element's padding edge
     point(px(event.offset_x() as f32), px(event.offset_y() as f32))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn line_break_modifiers_keep_only_shift() {
-        assert_eq!(
-            line_break_modifiers(Modifiers::default()),
-            Modifiers::default()
-        );
-        assert_eq!(line_break_modifiers(Modifiers::shift()), Modifiers::shift());
-        assert_eq!(
-            line_break_modifiers(Modifiers::control_shift()),
-            Modifiers::shift()
-        );
-        assert_eq!(
-            line_break_modifiers(Modifiers {
-                control: true,
-                alt: true,
-                shift: false,
-                platform: true,
-                function: true,
-            }),
-            Modifiers::default()
-        );
-    }
-
-    #[test]
-    fn browser_pointer_id_reuse_gets_a_new_touch_id() {
-        let mut touch_ids = TouchIds::default();
-        let first = touch_ids.start(7).expect("first touch id");
-        let concurrent = touch_ids.start(8).expect("concurrent touch id");
-
-        assert_ne!(first, concurrent);
-        assert_eq!(touch_ids.active(7), Some(first));
-        assert_eq!(touch_ids.end(7), Some(first));
-        assert_eq!(touch_ids.active(7), None);
-
-        let reused = touch_ids.start(7).expect("reused pointer touch id");
-        assert_ne!(reused, first);
-        assert_ne!(reused, concurrent);
-    }
-
-    #[test]
-    fn shift_is_dropped_only_from_symbol_keys() {
-        let shift = Modifiers::shift();
-        assert_eq!(keystroke_modifiers("!", shift), Modifiers::none());
-        assert_eq!(keystroke_modifiers("?", shift), Modifiers::none());
-        assert_eq!(keystroke_modifiers("a", shift), shift);
-        assert_eq!(keystroke_modifiers("tab", shift), shift);
-        let control_shift = Modifiers::control_shift();
-        assert_eq!(
-            keystroke_modifiers("!", control_shift),
-            Modifiers::control()
-        );
-    }
 }

@@ -8,22 +8,24 @@ use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
 use agentz_protocol::artifacts::{Artifact, ArtifactId, ArtifactKind, DesignState};
+use anyhow::anyhow;
 use gpui::{
     Action, AnyElement, App, ClipboardItem, Context, DismissEvent, Entity, EventEmitter,
-    FocusHandle, Focusable, KeyBinding, PromptLevel, ScrollHandle, Subscription, WeakEntity,
+    FocusHandle, Focusable, KeyBinding, PromptLevel, ScrollHandle, Subscription, Task, WeakEntity,
     Window,
 };
 use projects::ThreadId;
 use text_input::{TextInput, TextInputEvent};
 use ui::{
-    ButtonLike, ContextMenu, HighlightedLabel, ListItem, ListItemSpacing, ToggleButtonGroup,
-    ToggleButtonGroupStyle, ToggleButtonSimple, WithScrollbar as _, prelude::*, right_click_menu,
+    ButtonLike, ContextMenu, HighlightedLabel, ListItem, ListItemSpacing, ToggleButtonSimple,
+    WithScrollbar as _, prelude::*, right_click_menu,
 };
 use util::ResultExt as _;
 
+use crate::controls::{choice_switch, nothing_listed, picker_note};
 use crate::machines::{MachineId, Machines, Scope, ThreadKey};
 use crate::times::format_relative_time;
-use search_folding::{SearchText as _, fold_search_text, fuzzy_match};
+use search_folding::{MatchRank, SearchQuery};
 
 const KEY_CONTEXT: &str = "ArtifactsList";
 
@@ -159,6 +161,8 @@ impl ArtifactsList {
         let subscriptions = vec![
             cx.subscribe(&search, |this, _, _: &TextInputEvent, cx| {
                 this.selected_index = 0;
+                // The first group's heading, over the row Enter opens.
+                this.scroll_handle.scroll_to_item(0);
                 this.update_rows(None, cx);
             }),
             cx.observe(&machines, |this, _, cx| {
@@ -191,26 +195,28 @@ impl ArtifactsList {
             .map(|row| (row.machine, row.artifact.id.clone()))
     }
 
-    /// Lists what the scope, the filter and the search let through, newest first in groups by
-    /// their thread, selecting `selected` if it's among them.
+    /// Lists what the scope, the filter and the search let through, the closest titles first
+    /// and then the newest, in groups by their thread, selecting `selected` if it's among them.
     fn update_rows(&mut self, selected: Option<(MachineId, ArtifactId)>, cx: &mut Context<Self>) {
-        let query = fold_search_text(self.search.read(cx).text().trim());
+        let query = SearchQuery::new(self.search.read(cx).text().trim());
         let machines = self.machines.read(cx);
         let under_all = machines.scope(cx) == Scope::All;
+        let mut found: Vec<(MatchRank, _)> = machines
+            .scoped_artifacts(cx)
+            .into_iter()
+            .filter(|(_, artifact)| self.filter.includes(artifact.kind))
+            .filter_map(|(machine, artifact)| {
+                let thread = thread_group(machines, machine, &artifact, under_all, cx);
+                let (rank, positions) =
+                    query.rank_or(&artifact.title, |query| query.is_in(&thread.1.label))?;
+                Some((rank, (machine, artifact, thread, positions)))
+            })
+            .collect();
+        found.sort_by_key(|(rank, _)| *rank);
         let mut keys: Vec<Option<(MachineId, ThreadId)>> = Vec::new();
         let mut groups = Vec::new();
         let mut grouped: Vec<Vec<Row>> = Vec::new();
-        for (machine, artifact) in machines.scoped_artifacts(cx) {
-            if !self.filter.includes(artifact.kind) {
-                continue;
-            }
-            let (key, group) = thread_group(machines, machine, &artifact, under_all, cx);
-            // A match on the thread alone has nothing in the title to highlight.
-            let Some(positions) = fuzzy_match(&query, &artifact.title)
-                .or_else(|| group.label.search_contains(&query).then(Vec::new))
-            else {
-                continue;
-            };
+        for (_, (machine, artifact, (key, group), positions)) in found {
             let index = match keys.iter().position(|existing| *existing == key) {
                 Some(index) => index,
                 None => {
@@ -246,6 +252,7 @@ impl ArtifactsList {
     fn set_filter(&mut self, filter: KindFilter, cx: &mut Context<Self>) {
         self.filter = filter;
         self.selected_index = 0;
+        self.scroll_handle.scroll_to_item(0);
         self.update_rows(None, cx);
     }
 
@@ -293,39 +300,40 @@ impl ArtifactsList {
         }
     }
 
-    fn confirm(&mut self, _: &menu::Confirm, _: &mut Window, cx: &mut Context<Self>) {
-        self.open(self.selected_index, cx);
+    fn confirm(&mut self, _: &menu::Confirm, window: &mut Window, cx: &mut Context<Self>) {
+        self.open(self.selected_index, window, cx);
     }
 
     fn cancel(&mut self, _: &menu::Cancel, _: &mut Window, cx: &mut Context<Self>) {
         cx.emit(DismissEvent);
     }
 
-    fn open(&mut self, index: usize, cx: &mut Context<Self>) {
+    fn open(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(row) = self.rows.get(index) else {
             return;
         };
-        if let Some(link) =
-            self.machines
-                .read(cx)
-                .artifact_link(row.machine, &row.artifact.id, None, cx)
-        {
-            cx.open_url(&link);
+        let machine = row.machine;
+        let link = self
+            .machines
+            .read(cx)
+            .artifact_link(machine, &row.artifact.id, None, cx);
+        let what = format!("“{}”", row.artifact.title);
+        if open_page(link, &what, machine, window, cx) {
+            cx.emit(DismissEvent);
         }
-        cx.emit(DismissEvent);
     }
 
     /// The artifacts page, at the picked project (topic 2's C).
-    fn open_artifacts_page(&mut self, cx: &mut Context<Self>) {
+    fn open_artifacts_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let machines = self.machines.read(cx);
         let project = match machines.scope(cx) {
             Scope::Group(key) => machines.group(&key, cx).map(|group| group.name()),
             Scope::All | Scope::Chats => None,
         };
-        if let Some(link) = machines.artifacts_home_link(project.as_deref(), cx) {
-            cx.open_url(&link);
+        let link = machines.artifacts_home_link(project.as_deref(), cx);
+        if open_page(link, "the artifacts page", MachineId::Local, window, cx) {
+            cx.emit(DismissEvent);
         }
-        cx.emit(DismissEvent);
     }
 
     fn render_group(&self, group: usize, index: usize) -> AnyElement {
@@ -408,7 +416,7 @@ impl ArtifactsList {
                     )
                     .child(end),
             )
-            .on_click(cx.listener(move |this, _, _, cx| this.open(index, cx)));
+            .on_click(cx.listener(move |this, _, window, cx| this.open(index, window, cx)));
         right_click_menu(("artifacts-list-menu", index))
             .trigger(move |_, _, _| item)
             .menu(self.row_menu(row, cx))
@@ -453,11 +461,11 @@ impl ArtifactsList {
                 let menu = menu.entry("Open", None, {
                     let link = link.clone();
                     let dismiss = dismiss.clone();
-                    move |_, cx| {
-                        if let Some(link) = &link {
-                            cx.open_url(link);
+                    let what = format!("“{title}”");
+                    move |window, cx| {
+                        if open_page(link.clone(), &what, machine, window, cx) {
+                            dismiss(cx);
                         }
-                        dismiss(cx);
                     }
                 });
                 let menu = menu.when_some(thread, |menu, thread| {
@@ -500,22 +508,19 @@ impl ArtifactsList {
                 cx.listener(move |this, _, _, cx| this.set_filter(filter, cx)),
             )
         };
-        ToggleButtonGroup::single_row(
+        choice_switch(
             "artifacts-list-kinds",
             [
                 tab("All", KindFilter::All, cx),
                 tab("Documents", KindFilter::Documents, cx),
                 tab("Designs", KindFilter::Designs, cx),
             ],
+            match self.filter {
+                KindFilter::All => 0,
+                KindFilter::Documents => 1,
+                KindFilter::Designs => 2,
+            },
         )
-        .style(ToggleButtonGroupStyle::Outlined)
-        .auto_width()
-        .label_size(LabelSize::Small)
-        .selected_index(match self.filter {
-            KindFilter::All => 0,
-            KindFilter::Documents => 1,
-            KindFilter::Designs => 2,
-        })
     }
 }
 
@@ -578,26 +583,73 @@ fn confirm_delete(
         &["Delete", "Cancel"],
         cx,
     );
-    let machines = Machines::global(cx);
-    cx.spawn(async move |cx| {
-        if answer.await == Ok(0) {
-            machines.update(cx, |machines, cx| {
-                if let Some(client) = machines.client(machine, cx) {
-                    client
-                        .read(cx)
-                        .delete_artifact(id, cx)
-                        .detach_and_log_err(cx);
+    let title = title.to_string();
+    window
+        .spawn(cx, async move |cx| {
+            if answer.await != Ok(0) {
+                return;
+            }
+            let deleted = cx.update(|_, cx| {
+                let machines = Machines::global(cx).read(cx);
+                match machines.client(machine, cx) {
+                    Some(client) => client.read(cx).delete_artifact(id, cx),
+                    None => {
+                        let label = machines.label(machine, cx);
+                        Task::ready(Err(anyhow!("{label} isn't connected")))
+                    }
                 }
             });
-        }
-    })
-    .detach();
+            let Ok(deleted) = deleted else {
+                return;
+            };
+            if let Err(error) = deleted.await {
+                log::error!("failed to delete an artifact: {error:#}");
+                let what = format!("Couldn't delete “{title}”");
+                cx.update(|window, cx| show_failure(&what, &format!("{error:#}"), window, cx))
+                    .log_err();
+            }
+        })
+        .detach();
+}
+
+/// Opens an artifact's page, or says why it can't: pages come from this machine's server, or
+/// in a browser from the `machine` the artifact is on. Whether it opened.
+fn open_page(
+    link: Option<String>,
+    what: &str,
+    machine: MachineId,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    if let Some(link) = link {
+        cx.open_url(&link);
+        return true;
+    }
+    let server = if cfg!(target_family = "wasm") {
+        machine
+    } else {
+        MachineId::Local
+    };
+    let machines = Machines::global(cx).read(cx);
+    let label = machines.label(server, cx);
+    let reason = if machines.is_online(server, cx) {
+        format!("{label} isn't serving artifacts' pages.")
+    } else {
+        format!("{label} isn't connected.")
+    };
+    show_failure(&format!("Couldn't open {what}"), &reason, window, cx);
+    false
+}
+
+fn show_failure(what: &str, reason: &str, window: &mut Window, cx: &mut App) {
+    let answer = window.prompt(PromptLevel::Critical, what, Some(reason), &["OK"], cx);
+    // Its one button only closes it.
+    cx.spawn(async move |_| answer.await.ok()).detach();
 }
 
 impl Render for ArtifactsList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let divider = cx.theme().colors().border;
-        let has_artifacts = !self.machines.read(cx).scoped_artifacts(cx).is_empty();
         let mut items = Vec::with_capacity(self.rows.len() + self.groups.len());
         for (index, row) in self.rows.iter().enumerate() {
             if self.starts_group(index) {
@@ -631,20 +683,7 @@ impl Render for ArtifactsList {
             .on_action(cx.listener(Self::select_previous))
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(Self::cancel))
-            .child(
-                h_flex()
-                    .px_3()
-                    .py_2()
-                    .gap_2()
-                    .border_b_1()
-                    .border_color(divider)
-                    .child(
-                        Icon::new(IconName::MagnifyingGlass)
-                            .size(IconSize::Small)
-                            .color(Color::Muted),
-                    )
-                    .child(self.search.clone()),
-            )
+            .child(crate::dialog_layout::picker_search_row(&self.search, cx))
             .child(
                 h_flex()
                     .px_2()
@@ -668,16 +707,13 @@ impl Render for ArtifactsList {
                             .p_1()
                             .children(items)
                             .when(self.rows.is_empty(), |list| {
-                                list.child(
-                                    div().px_2().py_1p5().child(
-                                        Label::new(if has_artifacts {
-                                            "No matching artifacts"
-                                        } else {
-                                            "No artifacts yet"
-                                        })
-                                        .color(Color::Muted),
-                                    ),
-                                )
+                                let query = self.search.read(cx).text();
+                                let missing = match self.filter {
+                                    KindFilter::All => "No artifacts yet",
+                                    KindFilter::Documents => "No documents yet",
+                                    KindFilter::Designs => "No designs yet",
+                                };
+                                list.child(picker_note(nothing_listed(query, missing)))
                             }),
                     )
                     .vertical_scrollbar_for(&self.scroll_handle, window, cx),
@@ -699,7 +735,9 @@ impl Render for ArtifactsList {
                                 )
                                 .child(Label::new("Open the artifacts page").color(Color::Accent)),
                         )
-                        .on_click(cx.listener(|this, _, _, cx| this.open_artifacts_page(cx))),
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.open_artifacts_page(window, cx)),
+                        ),
                 ),
             )
     }
@@ -918,6 +956,78 @@ mod tests {
         cx.run_until_parked();
         assert!(top("artifacts-list-local-notes", cx).is_some());
         assert!(top("artifacts-list-local-research", cx).is_none());
+    }
+
+    /// Typing goes back to the top, where the row Enter opens is, from wherever it was
+    /// scrolled, and that's the closest title.
+    #[gpui::test]
+    fn typing_shows_the_closest_artifact_at_the_top(cx: &mut TestAppContext) {
+        set_up(cx);
+        cx.update(|cx| {
+            Machines::local(cx).update(cx, |client, cx| {
+                let mut artifacts = client.artifacts().clone();
+                artifacts.artifacts = (0..60)
+                    .map(|index| artifact(&format!("a-{index}"), 1, ProjectId(1), index))
+                    .collect();
+                artifacts.artifacts[50].title = "Facts".into();
+                client.set_artifacts_for_test(artifacts, cx);
+            })
+        });
+        let (list, cx) = open_list(None, cx);
+        cx.simulate_keystrokes("up");
+        cx.run_until_parked();
+        let frame = cx.debug_bounds("artifacts-list").expect("the list");
+        assert!(
+            top("artifacts-list-local-a-0", cx).is_none_or(|first| first < frame.top()),
+            "the last row is scrolled to"
+        );
+
+        // "Artifact" holds it as well, further in.
+        cx.simulate_input("fact");
+        cx.run_until_parked();
+        let best = list.read_with(cx, |list, _| list.rows[0].artifact.title.clone());
+        assert_eq!(best, "Facts");
+        let first = top("artifacts-list-local-a-50", cx).expect("the first row");
+        assert!(frame.top() < first && first < frame.bottom());
+    }
+
+    /// An artifact whose page or machine can't be reached says so, and stays in the list.
+    #[gpui::test]
+    fn what_cannot_be_opened_or_deleted_says_why(cx: &mut TestAppContext) {
+        set_up(cx);
+        let (list, cx) = open_list(None, cx);
+        let dismissed = std::rc::Rc::new(std::cell::Cell::new(false));
+        cx.update(|_, cx| {
+            let dismissed = dismissed.clone();
+            cx.subscribe(&list, move |_, _: &gpui::DismissEvent, _| {
+                dismissed.set(true)
+            })
+            .detach();
+            Machines::local(cx).update(cx, |client, cx| {
+                let mut artifacts = client.artifacts().clone();
+                artifacts.pages = None;
+                client.set_artifacts_for_test(artifacts, cx);
+            });
+        });
+        cx.run_until_parked();
+        cx.simulate_keystrokes("enter");
+        assert_eq!(cx.opened_url(), None);
+        let (message, reason) = cx.pending_prompt().expect("it says why");
+        assert_eq!(message, "Couldn't open “Artifact plans”");
+        assert_eq!(reason, "This Mac isn't serving artifacts' pages.");
+        assert!(!dismissed.get());
+        cx.simulate_prompt_answer("OK");
+
+        // The test client has no connection, so its server never answers.
+        cx.update(|window, cx| {
+            let id = ArtifactId("plans".into());
+            super::confirm_delete(MachineId::Local, id, "Artifact plans", window, cx)
+        });
+        cx.simulate_prompt_answer("Delete");
+        cx.run_until_parked();
+        let (message, reason) = cx.pending_prompt().expect("it says why");
+        assert_eq!(message, "Couldn't delete “Artifact plans”");
+        assert!(reason.contains("not connected"), "{reason}");
     }
 
     /// Under All projects, every artifact, chats' too, with their project before the thread.

@@ -9,15 +9,15 @@ use serde_json::{Map, Value, json};
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::PromptPart;
 use agentz_protocol::accounts::AccountChoice;
-use agentz_protocol::agents::{AgentId, select_offers};
+use agentz_protocol::agents::select_offers;
 use agentz_protocol::diff::DiffScope;
 use agentz_protocol::setup::{AppCall, ThreadCall};
 use agentz_protocol::{ConnectionId, Request, Response};
-use projects::{ThreadId, ThreadSection, order_key};
+use projects::{ThreadCreator, ThreadId, ThreadSection, order_key};
 
 use super::{
-    CatalogAction, Failure, Server, Tool, arg, bare, failure, invalid, request, request_then,
-    via_app,
+    CatalogAction, Failure, Input, Server, Start, Tool, agent, answered, arg, bare, failure,
+    invalid, request, request_then, via_app,
 };
 
 /// The threads tools' [`CatalogAction`], or `None` for another area's.
@@ -25,6 +25,7 @@ pub(super) fn action(
     server: &Server,
     tool: &Tool,
     arguments: &Map<String, Value>,
+    changed_by: Option<ThreadId>,
 ) -> Option<Result<CatalogAction, Failure>> {
     match tool.name {
         "agentz_thread_snooze" => Some(thread_snooze(server, arguments)),
@@ -34,7 +35,7 @@ pub(super) fn action(
         "agentz_thread_fork" => Some(thread_fork(server, arguments)),
         "agentz_thread_fork_subchat" => Some(thread_fork_subchat(server, arguments)),
         "agentz_thread_merge_back" => Some(thread_merge_back(server, arguments)),
-        "agentz_thread_edit" => Some(thread_edit(server, arguments)),
+        "agentz_thread_edit" => Some(thread_edit(server, arguments, changed_by)),
         "agentz_thread_switch_agent" => Some(thread_switch_agent(server, arguments)),
         "agentz_thread_config" => Some(thread_config(server, arguments)),
         "agentz_thread_mode" => Some(thread_mode(server, arguments)),
@@ -76,17 +77,32 @@ fn thread_snooze(
 ) -> Result<CatalogAction, Failure> {
     let thread_id = thread(server, arguments)?;
     let title = thread_title(server, thread_id);
-    let until_text = arg::text(arguments, "until");
-    let until: jiff::Timestamp = until_text
-        .parse()
-        .map_err(|_| invalid("until must be RFC 3339, such as \"2026-03-01T09:00:00Z\"."))?;
-    let until: std::time::SystemTime = until.into();
-    if until <= std::time::SystemTime::now() {
-        return Err(invalid("until is in the past."));
-    }
+    let (until, summary, detail) = match arguments.get("until") {
+        // As t3code's `thread_organize` without `snoozedUntil`.
+        None | Some(Value::Null) => (
+            projects::indefinitely(),
+            format!("Snooze the thread \"{title}\" indefinitely"),
+            "It leaves the list until you wake it, or it needs you.",
+        ),
+        Some(_) => {
+            let until_text = arg::text(arguments, "until");
+            let until: jiff::Timestamp = until_text.parse().map_err(|_| {
+                invalid("until must be RFC 3339, such as \"2026-03-01T09:00:00Z\".")
+            })?;
+            let until: std::time::SystemTime = until.into();
+            if until <= std::time::SystemTime::now() {
+                return Err(invalid("until is in the past."));
+            }
+            (
+                until,
+                format!("Snooze the thread \"{title}\" until {until_text}"),
+                "It leaves the list until then.",
+            )
+        }
+    };
     Ok(bare(
-        format!("Snooze the thread \"{title}\" until {until_text}"),
-        vec!["It leaves the list until then.".to_string()],
+        summary,
+        vec![detail.to_string()],
         format!("agentz_thread_snooze:{thread_id:?}"),
         request(
             Request::SnoozeThread { thread_id, until },
@@ -227,7 +243,7 @@ fn thread_regenerate_title(
 
 fn thread_fork(server: &Server, arguments: &Map<String, Value>) -> Result<CatalogAction, Failure> {
     let thread_id = thread(server, arguments)?;
-    let entry = arg::int(arguments, "entry") as usize;
+    let entry = arg::int(arguments, "entry")? as usize;
     let title = thread_title(server, thread_id);
     Ok(bare(
         format!("Fork the thread \"{title}\" at {entry}"),
@@ -236,17 +252,11 @@ fn thread_fork(server: &Server, arguments: &Map<String, Value>) -> Result<Catalo
                 .to_string(),
         ],
         format!("agentz_thread_fork:{thread_id:?}:{entry}"),
-        request_then(
+        answered(
             Request::ForkThread { thread_id, entry },
-            move |server, result, finish| {
-                finish(
-                    server,
-                    match result {
-                        Ok(Response::ThreadCreated(fork)) => Ok(json!({"fork": fork.0})),
-                        Ok(_) => Err(failure("orchestration_error", "unexpected response")),
-                        Err(error) => Err(failure("orchestration_error", error.to_string())),
-                    },
-                );
+            |_, response| match response {
+                Response::ThreadCreated(fork) => Some(json!({"fork": fork.0})),
+                _ => None,
             },
         ),
     ))
@@ -264,21 +274,15 @@ fn thread_fork_subchat(
         format!("Fork the thread \"{title}\" into a subchat"),
         Vec::new(),
         format!("agentz_thread_fork_subchat:{thread_id:?}"),
-        request_then(
+        answered(
             Request::ForkSubchat {
                 thread_id,
                 prompt,
                 draft,
             },
-            move |server, result, finish| {
-                finish(
-                    server,
-                    match result {
-                        Ok(Response::ThreadCreated(fork)) => Ok(json!({"subchat": fork.0})),
-                        Ok(_) => Err(failure("orchestration_error", "unexpected response")),
-                        Err(error) => Err(failure("orchestration_error", error.to_string())),
-                    },
-                );
+            |_, response| match response {
+                Response::ThreadCreated(fork) => Some(json!({"subchat": fork.0})),
+                _ => None,
             },
         ),
     ))
@@ -298,18 +302,49 @@ fn thread_merge_back(
     ))
 }
 
-fn thread_edit(server: &Server, arguments: &Map<String, Value>) -> Result<CatalogAction, Failure> {
+/// The new message is marked as the asking thread's, as those of `agentz_thread_send` are, or
+/// as a command's when another machine asks.
+fn thread_edit(
+    server: &Server,
+    arguments: &Map<String, Value>,
+    changed_by: Option<ThreadId>,
+) -> Result<CatalogAction, Failure> {
     let thread_id = thread(server, arguments)?;
-    let entry = arg::int(arguments, "entry") as usize;
+    let entry = arg::int(arguments, "entry")? as usize;
     let prompt = arg::text(arguments, "prompt");
     let put_files_back = arg::boolean(arguments, "putFilesBack");
     let title = thread_title(server, thread_id);
+    let from = changed_by.map_or(ThreadCreator::Command, ThreadCreator::Thread);
+    let start: Start = Box::new(move |server, finish| {
+        server.run_catalog_input(
+            |client| {
+                Input::Run(Box::new(move |server: &mut Server| {
+                    let prompt = vec![PromptPart::Text(prompt)];
+                    server.edit_message(
+                        client,
+                        0,
+                        thread_id,
+                        entry,
+                        prompt,
+                        put_files_back,
+                        Some(from),
+                    );
+                }))
+            },
+            move |server, result| {
+                let result = result
+                    .map(|_| json!({"edited": true}))
+                    .map_err(|error| failure("orchestration_error", error.to_string()));
+                finish(server, result);
+            },
+        );
+    });
     let mut action = bare(
         format!("Edit the thread \"{title}\"'s message {entry}"),
         vec![
             "The message is replaced and the conversation from there on goes again.".to_string(),
             if put_files_back {
-                "The folder's files go back to what they were at the message — uncommitted changes go.".to_string()
+                "What the turns since the message changed in the folder goes back; other files stay.".to_string()
             } else {
                 String::new()
             },
@@ -318,15 +353,7 @@ fn thread_edit(server: &Server, arguments: &Map<String, Value>) -> Result<Catalo
         .filter(|line| !line.is_empty())
         .collect(),
         format!("agentz_thread_edit:{thread_id:?}:{entry}"),
-        request(
-            Request::EditMessage {
-                thread_id,
-                entry,
-                prompt: vec![PromptPart::Text(prompt)],
-                put_files_back,
-            },
-            json!({"edited": true}),
-        ),
+        start,
     );
     // Putting files back discards uncommitted work — always confirmed.
     action.must_ask = put_files_back;
@@ -338,10 +365,7 @@ fn thread_switch_agent(
     arguments: &Map<String, Value>,
 ) -> Result<CatalogAction, Failure> {
     let thread_id = thread(server, arguments)?;
-    let agent_id = AgentId::new(arg::text(arguments, "agentId"));
-    if server.registry.agent(&agent_id).is_none() && !server.custom_agents.contains_key(&agent_id) {
-        return Err(invalid(format!("There's no agent {agent_id}.")));
-    }
+    let agent_id = agent(server, arguments)?;
     let account = arg::account(arguments, "account")?;
     let title = thread_title(server, thread_id);
     Ok(bare(
@@ -362,20 +386,67 @@ fn thread_switch_agent(
     ))
 }
 
-/// Whether `option` — a select the agent advertised — lists `value` as a choice.
-fn option_offers(option: &acp::SessionConfigOption, value: &str) -> bool {
-    let acp::SessionConfigKind::Select(select) = &option.kind else {
-        // A kind without listed choices takes what it takes.
-        return true;
-    };
-    match &select.options {
-        acp::SessionConfigSelectOptions::Ungrouped(_)
-        | acp::SessionConfigSelectOptions::Grouped(_) => {
-            select_offers(select, &acp::SessionConfigValueId::new(value))
+/// `value` as the option takes it, among what the agent itself offers: on or off for a switch,
+/// one of its choices for a list.
+fn config_value(
+    option: &acp::SessionConfigOption,
+    value: &Value,
+) -> Result<acp::SessionConfigOptionValue, Failure> {
+    let id = &option.id.0;
+    match &option.kind {
+        acp::SessionConfigKind::Boolean(_) => {
+            let on = match value {
+                Value::Bool(on) => Some(*on),
+                Value::String(text) => text.parse::<bool>().ok(),
+                _ => None,
+            };
+            on.map(acp::SessionConfigOptionValue::boolean)
+                .ok_or_else(|| invalid(format!("{id} takes true or false, not {value}.")))
         }
-        // Nor does a kind of options that can't be read here say what it takes.
-        _ => true,
+        acp::SessionConfigKind::Select(select) => value
+            .as_str()
+            .map(acp::SessionConfigValueId::new)
+            .filter(|value| select_offers(select, value))
+            .map(acp::SessionConfigOptionValue::value_id)
+            .ok_or_else(|| {
+                let choices = choices(select);
+                invalid(format!(
+                    "{id} can't be {value}; it takes one of: {}.",
+                    choices.join(", ")
+                ))
+            }),
+        _ => Err(invalid(format!("{id} can't be set here."))),
     }
+}
+
+/// A start that changes a thread's mode or setting for it alone. The app's requests also make
+/// the user's choice their next threads' own, which a tool's isn't: an agent or app could
+/// otherwise have every new thread start in a mode that never asks.
+fn choose(
+    change: impl FnOnce(&mut Server) -> anyhow::Result<Value> + Send + 'static,
+) -> super::super::setup::Start {
+    Box::new(move |server, finish| {
+        let result =
+            change(server).map_err(|error| failure("orchestration_error", format!("{error:#}")));
+        finish(server, result);
+    })
+}
+
+/// The values a list offers, as many as a refusal has room for.
+fn choices(select: &acp::SessionConfigSelect) -> Vec<&str> {
+    const NAMED: usize = 20;
+    let choices: Vec<&acp::SessionConfigSelectOption> = match &select.options {
+        acp::SessionConfigSelectOptions::Ungrouped(choices) => choices.iter().collect(),
+        acp::SessionConfigSelectOptions::Grouped(groups) => {
+            groups.iter().flat_map(|group| &group.options).collect()
+        }
+        _ => Vec::new(),
+    };
+    choices
+        .into_iter()
+        .take(NAMED)
+        .map(|choice| choice.value.0.as_ref())
+        .collect()
 }
 
 fn thread_config(
@@ -384,39 +455,39 @@ fn thread_config(
 ) -> Result<CatalogAction, Failure> {
     let thread_id = thread(server, arguments)?;
     let config_id = arg::text(arguments, "configId");
-    let value = arguments.get("value").cloned().unwrap_or(Value::Null);
-    let value_text = value.as_str().unwrap_or_default().to_string();
+    let Some(value) = arguments.get("value") else {
+        return Err(invalid("value is required."));
+    };
     // Only a value the running agent itself lists goes — never an invented option.
     let options = server
         .threads
         .get(&thread_id)
         .map(|thread| &thread.state.config_options);
-    match options {
+    let value = match options {
         Some(options) if !options.is_empty() => {
             let option = options
                 .iter()
                 .find(|option| option.id.0.as_ref() == config_id)
                 .ok_or_else(|| invalid(format!("The agent has no config option {config_id}.")))?;
-            if !option_offers(option, &value_text) {
-                return Err(invalid(format!("{config_id} can't be {value_text}.")));
-            }
+            config_value(option, value)?
         }
         Some(_) => return Err(invalid("The agent hasn't listed config options yet.")),
         None => return Err(invalid("The thread's agent isn't running.")),
-    }
+    };
     let title = thread_title(server, thread_id);
     Ok(bare(
         format!("Set the thread \"{title}\"'s {config_id}"),
         Vec::new(),
         format!("agentz_thread_config:{thread_id:?}:{config_id}"),
-        request(
-            Request::SetConfigOption {
-                connection: ConnectionId::Thread(thread_id),
-                config_id: acp::SessionConfigId::new(config_id.clone()),
-                value: acp::SessionConfigOptionValue::value_id(value_text),
-            },
-            json!({"set": config_id}),
-        ),
+        choose(move |server| {
+            server.choose_config_option(
+                ConnectionId::Thread(thread_id),
+                acp::SessionConfigId::new(config_id.clone()),
+                value,
+                true,
+            )?;
+            Ok(json!({"set": config_id}))
+        }),
     ))
 }
 
@@ -435,7 +506,8 @@ fn thread_mode(server: &Server, arguments: &Map<String, Value>) -> Result<Catalo
         .is_some_and(|modes| modes.available_modes.iter().any(|m| m.id == mode_id))
         || agent_thread.state.config_options.iter().any(|option| {
             option.category.as_ref() == Some(&acp::SessionConfigOptionCategory::Mode)
-                && option_offers(option, &mode)
+                && matches!(&option.kind, acp::SessionConfigKind::Select(select)
+                    if select_offers(select, &acp::SessionConfigValueId::new(mode.clone())))
         });
     if !offered {
         return Err(invalid(format!("The agent offers no mode {mode}.")));
@@ -445,28 +517,13 @@ fn thread_mode(server: &Server, arguments: &Map<String, Value>) -> Result<Catalo
         format!("Set the thread \"{title}\"'s mode to {mode}"),
         vec!["What the agent may do changes for its next message.".to_string()],
         format!("agentz_thread_mode:{thread_id:?}"),
-        request(
-            Request::SetMode {
-                connection: ConnectionId::Thread(thread_id),
-                mode_id,
-            },
-            json!({"mode": mode}),
-        ),
+        choose(move |server| {
+            server.update_thread(ConnectionId::Thread(thread_id), |thread| {
+                thread.choosing_for_this_thread(|thread| thread.set_mode(mode_id))
+            })?;
+            Ok(json!({"mode": mode}))
+        }),
     ))
-}
-
-/// `scope` as a `DiffScope`: "latest_turn" (default), "all", "turn" (`turn` gives which),
-/// "working_tree", "branch", "against_base".
-fn scope(arguments: &Map<String, Value>) -> Result<DiffScope, Failure> {
-    match arg::text(arguments, "scope").as_str() {
-        "" | "latest_turn" => Ok(DiffScope::LatestTurn),
-        "all" => Ok(DiffScope::All),
-        "turn" => Ok(DiffScope::Turn(arg::int(arguments, "turn") as u32)),
-        "working_tree" => Ok(DiffScope::WorkingTree),
-        "branch" => Ok(DiffScope::Branch),
-        "against_base" => Ok(DiffScope::AgainstBase),
-        other => Err(invalid(format!("scope can't be {other}."))),
-    }
 }
 
 fn thread_restore(
@@ -474,15 +531,22 @@ fn thread_restore(
     arguments: &Map<String, Value>,
 ) -> Result<CatalogAction, Failure> {
     let thread_id = thread(server, arguments)?;
-    let scope = scope(arguments)?;
     let title = thread_title(server, thread_id);
+    let (scope, summary) = match arg::text(arguments, "scope").as_str() {
+        "latest_turn" => (
+            DiffScope::LatestTurn,
+            format!("Revert the latest turn's changes in \"{title}\""),
+        ),
+        "all" => (DiffScope::All, format!("Revert all changes in \"{title}\"")),
+        other => return Err(invalid(format!("scope can't be {other}."))),
+    };
     Ok(bare(
-        format!("Restore the thread \"{title}\"'s checkpoint"),
-        vec!["The folder's files go back to it; Undo Revert takes that back.".to_string()],
+        summary,
+        vec!["Undo Revert brings them back until its next turn.".to_string()],
         format!("agentz_thread_restore:{thread_id:?}"),
-        request(
+        files_request(
             Request::RestoreCheckpoint { thread_id, scope },
-            json!({"restored": true}),
+            json!({"reverted": true}),
         ),
     ))
 }
@@ -492,17 +556,43 @@ fn thread_undo_revert(
     arguments: &Map<String, Value>,
 ) -> Result<CatalogAction, Failure> {
     let thread_id = thread(server, arguments)?;
-    let scope = scope(arguments)?;
     let title = thread_title(server, thread_id);
     Ok(bare(
-        format!("Undo the thread \"{title}\"'s last revert"),
+        format!("Undo the last revert in \"{title}\""),
         Vec::new(),
         format!("agentz_thread_undo_revert:{thread_id:?}"),
-        request(
-            Request::UndoRevert { thread_id, scope },
-            json!({"reverted": true}),
+        files_request(
+            Request::UndoRevert {
+                thread_id,
+                scope: DiffScope::LatestTurn,
+                discard_changes: false,
+            },
+            json!({"undone": true}),
         ),
     ))
+}
+
+/// A revert's or its undo's start, answered with `value` in place of the thread's changes.
+fn files_request(request: Request, value: Value) -> Start {
+    request_then(request, move |server, result, finish| {
+        let answer = match result {
+            Ok(Response::ThreadDiff(_)) => Ok(value),
+            Ok(Response::ChangedFiles(files)) => Err(failure(
+                "operation_failed",
+                format!(
+                    "Files changed since the revert, and undoing it would discard that: {}. The \
+                     user can still undo it, in Changes.",
+                    files.join(", ")
+                ),
+            )),
+            Ok(_) => Err(failure(
+                "orchestration_error",
+                "the request answered with an unexpected response kind".to_string(),
+            )),
+            Err(error) => Err(failure("orchestration_error", error.to_string())),
+        };
+        finish(server, answer);
+    })
 }
 
 fn thread_switch_branch(
@@ -544,23 +634,17 @@ fn thread_commit(
             "Everything changed, untracked files included, is committed.".to_string()
         }],
         format!("agentz_thread_commit:{thread_id:?}"),
-        request_then(
+        answered(
             Request::GitCommit {
                 thread_id,
                 message,
                 push,
             },
-            move |server, result, finish| {
-                finish(
-                    server,
-                    match result {
-                        Ok(Response::GitCommitted { sha, pushed }) => {
-                            Ok(json!({"sha": sha, "pushed": pushed}))
-                        }
-                        Ok(_) => Err(failure("orchestration_error", "unexpected response")),
-                        Err(error) => Err(failure("orchestration_error", error.to_string())),
-                    },
-                );
+            |_, response| match response {
+                Response::GitCommitted { sha, pushed } => {
+                    Some(json!({"sha": sha, "pushed": pushed}))
+                }
+                _ => None,
             },
         ),
     );
@@ -677,6 +761,5 @@ fn thread_mark_unread(
         Vec::new(),
         format!("agentz_thread_mark_unread:{thread_id:?}"),
         AppCall::Threads(ThreadCall::MarkUnread { thread_id }),
-        Some(thread_id),
     ))
 }

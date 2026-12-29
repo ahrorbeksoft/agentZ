@@ -188,8 +188,7 @@ impl Server {
         });
         // Known once it has started.
         let mcp_capabilities = thread
-            .state
-            .command
+            .command()
             .is_some()
             .then_some(&thread.state.capabilities.mcp_capabilities)
             .filter(|capabilities| {
@@ -209,6 +208,7 @@ impl Server {
         let stopped_at_block = thread.stopped_at_blocked_action();
         let mut logged_in_or_out = false;
         let mut logged_in_here = false;
+        let mut logout_done = false;
         let mut reported_login = None;
         let mut turn_ended = false;
         let mut subagent_events = Vec::new();
@@ -252,7 +252,7 @@ impl Server {
                     self.projects.set_session_login(thread_id, login)
                 }
                 (ConnectionId::Thread(thread_id), AgentThreadEvent::TitleChanged(title)) => {
-                    if self.takes_agents_title(thread_id) {
+                    if self.takes_agents_title(thread_id, &title) {
                         self.projects
                             .rename_thread(thread_id, thread_title_from_prompt(&title));
                         self.name_branch_after_title(thread_id);
@@ -321,6 +321,7 @@ impl Server {
                         self.reader_logged_out(agent_id, account);
                     }
                 }
+                (_, AgentThreadEvent::LogoutDone) => logout_done = true,
                 (_, AgentThreadEvent::AccountReported(status)) => {
                     reported_login = Some(status.is_logged_in());
                     if let Some(agent_id) = &agent_id {
@@ -458,6 +459,9 @@ impl Server {
                 logged_in_or_out,
                 reported_login,
             );
+            if logout_done && let Some(account) = account {
+                self.end_logged_out_threads(agent_id, account, connection);
+            }
             if let Some(pools) = quota {
                 self.keep_quota(agent_id, account, &pools);
             }

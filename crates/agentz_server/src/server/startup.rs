@@ -38,7 +38,7 @@ use super::{
     Input, OPEN_GRACE, Server, Terminals, ToolResults, acp_v2, always_allowed, approve_in_bypass,
     auto_archive, instructions, local_server_scans, model_preferences, native_subagents,
     prompt_suggestions, queue_requests, restarts, storage_reads, subthread_limit, terminal_shells,
-    tools, workspace_cleanup,
+    tools, workspace_cleanup, workspace_setup,
 };
 
 /// t3code sweeps every project each minute; lookups that aren't stale are skipped.
@@ -66,21 +66,21 @@ impl Server {
         let mut projects = ProjectStore::load(Some(data_dir.join("state.json")))
             .context("the threads can't be read, so the server won't start")?;
         projects.set_chats_folder(data_dir.join("chats"));
-        let unfinished_work = restarts::load(&data_dir).log_err().unwrap_or_default();
+        let unfinished_work = restarts::load(&data_dir);
         let secret_files = crate::secret_files::SecretFiles::load(&data_dir);
         let restarts = restarts::Restarts::new(
             &data_dir,
             restarts::load_setting(&data_dir).log_err().unwrap_or(true),
         );
-        let agent_settings = AgentSettingsStore::load(
-            Some(data_dir.join("agents").join("settings.json")),
-            Some(&data_dir.join("settings.json")),
+        let agent_settings =
+            AgentSettingsStore::load(Some(data_dir.join("agents").join("settings.json")));
+        let accounts = AccountStore::load(
+            Some(data_dir.join("agents").join("accounts.json")),
+            &data_dir.join("accounts"),
         );
-        let accounts = AccountStore::load(Some(data_dir.join("agents").join("accounts.json")));
-        let mcp_servers = mcp_servers::load(&data_dir).log_err().unwrap_or_default();
-        let mcp_auth = crate::mcp_auth::SignIns::load(&data_dir, &mcp_servers)
-            .log_err()
-            .unwrap_or_default();
+        let mcp_servers = mcp_servers::load(&data_dir);
+        let mcp_auth = crate::mcp_auth::SignIns::load(&data_dir, &mcp_servers);
+        let mcp_servers = mcp_servers.state;
         let http_client = config.http_client;
         let (mut registry, registry_inbox) = AgentRegistryStore::new(
             runtime.clone(),
@@ -93,23 +93,20 @@ impl Server {
         let agent_sessions = AgentSessions::load(data_dir.join("terminal-agents.json"));
         let mut queues = queue_requests::Queues::load(data_dir.join("queues.json"));
         queues.retain(|thread_id| projects.thread(thread_id).is_some());
+        let saved_workspace_setups = workspace_setup::SavedSetups::new(&data_dir);
         let machine_icon = MachineIcon {
             detected: None,
             chosen: machine_kind::load_choice(&data_dir.join("machine.json")),
         };
         let title_generation = TitleGenerationState {
-            settings: crate::title_generation::load(&data_dir)
-                .log_err()
-                .unwrap_or_default(),
+            settings: crate::title_generation::load(&data_dir),
             providers: Vec::new(),
         };
         let auto_archive_days = auto_archive::load(&data_dir).log_err().flatten();
         let subthread_limit = subthread_limit::load(&data_dir)
             .log_err()
             .unwrap_or(Some(agentz_protocol::DEFAULT_SUBTHREAD_LIMIT));
-        let always_allowed_tools = always_allowed::load(&data_dir)
-            .log_err()
-            .unwrap_or_default();
+        let always_allowed_tools = always_allowed::load(&data_dir);
         let acp_v2 = acp_v2::load(&data_dir).log_err().unwrap_or(false);
         let chosen_shell = terminal_shells::load(&data_dir).log_err().flatten();
         let prompt_suggestions = prompt_suggestions::load(&data_dir)
@@ -120,12 +117,8 @@ impl Server {
             .unwrap_or(false);
         let native_subagents = native_subagents::load(&data_dir).log_err().unwrap_or(true);
         let instructions = instructions::load(&data_dir).log_err().unwrap_or_default();
-        let model_preferences = model_preferences::load(&data_dir)
-            .log_err()
-            .unwrap_or_default();
-        let cleanup_file = workspace_cleanup::load(&data_dir)
-            .log_err()
-            .unwrap_or_default();
+        let model_preferences = model_preferences::load(&data_dir);
+        let cleanup_file = workspace_cleanup::load(&data_dir);
         let artifacts = ArtifactStore::load(&data_dir);
         // The log of the catalog's changes (`tools/activity.rs`).
         let activities = tools::Activities::load(data_dir.join("activity.jsonl"));
@@ -160,6 +153,7 @@ impl Server {
                 .log_err()
                 .map(|()| directory)
         });
+        let unreadable_files = projects::take_unreadable(&data_dir);
         let mut server = Self {
             runtime,
             inputs,
@@ -199,19 +193,23 @@ impl Server {
             pending_prompts: Vec::new(),
             message_ids: Default::default(),
             pending_mention_reads: Vec::new(),
+            mentioned_conversations: HashMap::default(),
             workspace_setups: HashMap::default(),
+            saved_workspace_setups,
             branches_to_name: HashMap::default(),
             reading_prompts: Vec::new(),
             queues,
             tool_results: ToolResults::default(),
+            connected_apps: Default::default(),
             setup: tools::SetupState::default(),
             app_calls: tools::AppCalls::default(),
             activities,
             secret_files,
             secret_calls: HashMap::default(),
+            saving_secrets: Default::default(),
             relays: tools::Relays::default(),
             projects_revision_sent: projects.revision(),
-            projects_sent: projects.snapshot().for_clients(),
+            projects_sent: projects.client_snapshot(),
             projects_log: super::session_resume::ProjectsLog::new(projects.revision()),
             kept_copies: Default::default(),
             registry_sent: RegistrySnapshot::default(),
@@ -225,12 +223,14 @@ impl Server {
             projects,
             repository_checks: RepositoryChecks::default(),
             git_head_folders: BTreeSet::new(),
+            git_head_folders_checked: None,
             reading_git_heads: false,
             favicon_projects: BTreeMap::new(),
             reading_favicons: false,
             favicons_asked_again: false,
             reading_copy_statuses: false,
             reading_terminal_folders: false,
+            terminal_folder_gits: BTreeMap::new(),
             storage: Storage {
                 cleanup: WorkspaceCleanup {
                     rules: cleanup_file.rules.clone(),
@@ -283,11 +283,13 @@ impl Server {
             network,
             exit_routes,
             title_generation_path: config.title_generation_path,
-            generated_titles: HashSet::default(),
+            title_tries: HashMap::default(),
             auto_archive_days,
             subthread_limit,
             starting_tasks: Vec::new(),
             always_allowed_tools,
+            // Everything's read by now, the network's files and `custom.json` before this too.
+            unreadable_files,
             model_preferences,
             acp_v2,
             prompt_suggestions,
@@ -308,8 +310,10 @@ impl Server {
             taught_offers: HashMap::default(),
             skill_baselines: HashMap::default(),
             project_skills_tail: None,
+            project_skills_failures: Default::default(),
             repo_skills_tail: None,
             repo_skills_checked_at: None,
+            repo_skills_looked_at: Default::default(),
             draft_due: HashMap::default(),
             agents_idle_since: HashMap::default(),
             agent_connections: Default::default(),
@@ -317,10 +321,11 @@ impl Server {
             agent_sweep_at: None,
             draft_sweep_at: None,
             saved_transcripts: HashMap::default(),
+            transcript_saves: HashMap::default(),
             transcript_saver,
             message_index: Default::default(),
             attachment_writer,
-            transcript_save_scheduled: false,
+            transcript_save_at: None,
             restarts,
             keep_awake: KeepAwake::new(config.keep_awake),
             stopping: false,
@@ -343,6 +348,8 @@ impl Server {
         server.skills_sent = server.skills.clone();
         server.forget_gone_workspaces();
         server.refresh_repositories();
+        // Before the threads handed over, which show them.
+        server.load_workspace_setups();
         #[cfg(unix)]
         let handed_follow_ups = config.handed_over.map(|handed_over| {
             let crate::handoff::HandedOver {

@@ -814,3 +814,60 @@ fn a_card_let_go_in_place_in_a_scrolled_list_is_not_moved(cx: &mut TestAppContex
         assert_eq!(bounds(cx, card).top(), at.top());
     }
 }
+
+/// Drags what's at `row` up to the top of the list and lets it go among the cards.
+fn drag_to_the_top(
+    sidebar: &Entity<Sidebar>,
+    row: Point<Pixels>,
+    cx: &mut VisualTestContext,
+) -> Option<DragSection> {
+    let start = pick_up(row, cx);
+    assert!(is_held(sidebar, cx), "it's picked up");
+    let top = sidebar.read_with(cx, |sidebar, _| sidebar.thread_list.viewport_bounds().top());
+    let at = point(start.x, top + px(50.));
+    hold(at, cx);
+    let target = drag_target(sidebar, cx);
+    let_go(at, cx);
+    target
+}
+
+/// With no other card to measure, a working card and an archived row are picked up all the
+/// same: nothing was, and nothing said why.
+#[gpui::test]
+fn a_row_is_picked_up_with_no_card_in_view(cx: &mut TestAppContext) {
+    let (sidebar, store, cx) = new_sidebar(cx);
+    group_working_threads(cx);
+    show_snapshot(
+        &store,
+        ProjectsSnapshot {
+            threads: vec![thread(1, false, None)],
+            working_threads: vec![ThreadId(1)],
+            ..Default::default()
+        },
+        cx,
+    );
+    let card = bounds(cx, "thread-card-1");
+    assert_eq!(
+        drag_to_the_top(&sidebar, card.center(), cx),
+        Some(DragSection::Active)
+    );
+
+    let mut archived = thread(2, false, None);
+    archived.archived_at = Some(SystemTime::UNIX_EPOCH);
+    show_snapshot(
+        &store,
+        ProjectsSnapshot {
+            threads: vec![archived],
+            archived_expanded: true,
+            ..Default::default()
+        },
+        cx,
+    );
+    settle(cx);
+    let row = bounds(cx, "archived-row-2");
+    assert_eq!(
+        drag_to_the_top(&sidebar, row.center(), cx),
+        Some(DragSection::Active)
+    );
+    assert!(organizing_requests(cx).contains(&Request::UnarchiveThread(ThreadId(2))));
+}

@@ -152,7 +152,7 @@ pub(crate) fn fold(
                     fold.models.push(PickerModel {
                         group: Some(group),
                         value: value.clone(),
-                        name: agentz_protocol::models::devin::display_name(&value.0, name).into(),
+                        name: agentz_protocol::models::devin::display_name(name).into(),
                         suffix: None,
                         takes_images: takes_images(choice.meta.as_ref()),
                         is_hidden,

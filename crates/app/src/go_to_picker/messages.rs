@@ -15,10 +15,10 @@ use futures::FutureExt as _;
 use futures::future::BoxFuture;
 use futures::stream::{FuturesUnordered, StreamExt as _};
 use gpui::{AnyElement, Context, Entity, FontWeight, HighlightStyle, StyledText, Task};
-use search_folding::{fold_search_text, folded_range};
+use search_folding::{SearchQuery, fold_search_text, folded_range};
 use ui::{ListItem, ListItemSpacing, prelude::*};
 
-use super::{GoToPicker, Place};
+use super::{GoToPicker, Place, render_detail};
 use crate::machines::{MachineId, Machines, ThreadKey};
 use crate::markdown_text::markdown_text;
 use crate::server_client::ServerClient;
@@ -58,18 +58,22 @@ fn searches_messages(query: &str) -> bool {
 }
 
 impl GoToPicker {
-    /// Searches the listed threads' messages for the query, but those its title matches show:
-    /// a title match isn't repeated below.
+    /// Searches the listed threads' messages for the query, but those whose title holds it: a
+    /// title match isn't repeated below. A thread listed for its project, or for letters
+    /// scattered in its title, may still have said it.
     pub(super) fn search_messages(&mut self, cx: &mut Context<Self>) {
         let query: SharedString = self.search.read(cx).text().trim().to_string().into();
         self.messages = MessageResults::default();
         if !searches_messages(&query) {
             return;
         }
+        let typed = SearchQuery::new(&query);
         let shown: HashSet<ThreadKey> = self
             .matches
             .iter()
-            .filter_map(|(place, _)| match self.places[*place].place {
+            .map(|(place, _)| &self.places[*place])
+            .filter(|entry| typed.is_in(&entry.label))
+            .filter_map(|entry| match entry.place {
                 Place::Thread(thread) => Some(thread),
                 _ => None,
             })
@@ -203,7 +207,7 @@ impl GoToPicker {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let row = self.messages.rows.get(index)?;
-        let (place, detail) = self.message_threads.get(&row.thread)?;
+        let place = self.message_threads.get(&row.thread)?;
         let entry = &self.places[*place];
         let place = self.message_place(index)?;
         let row_index = self.matches.len() + index;
@@ -238,21 +242,20 @@ impl GoToPicker {
                                 .w_full()
                                 .min_w_0()
                                 .gap_2()
-                                .child(entry.icon.clone().size(IconSize::Small))
                                 .child(
-                                    div()
+                                    h_flex()
+                                        .flex_1()
                                         .min_w_0()
-                                        .child(Label::new(entry.label.clone()).truncate()),
+                                        // A list item's gap after its icon, as the threads' rows.
+                                        .gap_1p5()
+                                        .child(entry.icon.clone().size(IconSize::Small))
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .child(Label::new(entry.label.clone()).truncate()),
+                                        ),
                                 )
-                                .child(div().flex_1())
-                                .child(
-                                    div().flex_none().max_w(relative(0.45)).child(
-                                        Label::new(detail.clone())
-                                            .size(LabelSize::XSmall)
-                                            .color(Color::Placeholder)
-                                            .truncate(),
-                                    ),
-                                ),
+                                .child(render_detail(entry)),
                         )
                         .child(
                             h_flex()
@@ -260,7 +263,7 @@ impl GoToPicker {
                                 .min_w_0()
                                 .gap_2()
                                 // Under the title, past the icon.
-                                .pl(rems(1.375))
+                                .pl(rems(1.25))
                                 .child(
                                     h_flex()
                                         .flex_1()
@@ -282,7 +285,7 @@ impl GoToPicker {
                                 .child(
                                     Label::new(written)
                                         .size(LabelSize::XSmall)
-                                        .color(Color::Placeholder),
+                                        .color(Color::Muted),
                                 ),
                         ),
                 )

@@ -306,6 +306,38 @@ fn the_thread_is_as_it_was_left(cx: &mut TestAppContext) {
     assert_thread_shows("a second Escape", cx);
 }
 
+/// Go To opened while a file is still going, right after Escape, keeps the keys, at whatever
+/// moment of the fade: at its end they went to the message box behind it. Closed again, the
+/// thread has them.
+#[gpui::test]
+fn a_picker_opened_as_a_file_goes_keeps_the_keys(cx: &mut TestAppContext) {
+    cx.update(crate::go_to_picker::init);
+    let (shell, cx) = open_five(cx);
+    let view = view(&shell, cx);
+    let composer_text =
+        |cx: &mut VisualTestContext| view.read_with(cx, |view, cx| view.composer_text_for_test(cx));
+    for frames in 0..16 {
+        open_file(&shell, "/tmp/demo/src/pay.ts", cx);
+        cx.simulate_keystrokes("escape");
+        for _ in 0..frames {
+            cx.executor().advance_clock(Duration::from_millis(16));
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+        }
+        cx.dispatch_action(crate::GoTo);
+        cx.run_until_parked();
+        settle(cx);
+        cx.simulate_input("total");
+        cx.run_until_parked();
+        assert!(is_shown("go-to-picker", cx), "after {frames} frames");
+        assert_eq!(composer_text(cx), "", "after {frames} frames");
+        escape(cx);
+        assert!(!is_shown("go-to-picker", cx), "after {frames} frames");
+    }
+    cx.simulate_input("Half a thought");
+    cx.run_until_parked();
+    assert_eq!(composer_text(cx), "Half a thought");
+}
+
 /// The explorer opens to the file, and one picked there takes its place at once.
 #[gpui::test]
 fn a_files_explorer_is_opened_to_it(cx: &mut TestAppContext) {

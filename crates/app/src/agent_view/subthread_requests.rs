@@ -539,13 +539,10 @@ impl AgentView {
         // Beyond the entries, whose own diffs have their places' ids.
         let entry = self.thread.read(cx).entries().len() + place;
         let with_header = tool_call.diffs.len() > 1;
-        tool_call
-            .diffs
-            .iter()
-            .enumerate()
-            .map(|(part, diff)| {
+        (0..tool_call.diffs.len())
+            .filter_map(|part| {
                 self.render_file_diff(
-                    diff,
+                    tool_call,
                     (entry, part),
                     with_header,
                     folder.as_deref(),

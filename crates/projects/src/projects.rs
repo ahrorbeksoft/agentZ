@@ -5,21 +5,29 @@
 //! changes through [`ProjectStore::revision`].
 
 pub mod clock;
+mod connected_apps;
 pub mod millis;
 mod monogram;
 pub mod order_key;
 mod saving;
 mod snapshot;
+mod snooze;
 mod store;
 mod task;
 mod thread;
 mod turn_failure;
+mod unreadable;
 
+pub use connected_apps::{ConnectedApp, ConnectedAppId};
 pub use monogram::{MONOGRAM_COLORS, monogram, monogram_color, monogram_text};
-pub use saving::{OrderedWrite, OrderedWrites, Saver, read_state, sync_folder_of, write_durably};
+pub use saving::{
+    OrderedWrite, OrderedWrites, Saver, read_state, replace_file, sync_folder_of, write_durably,
+    write_state,
+};
 pub use snapshot::{
     CopyStatus, GitHead, LocalServer, ProjectsSnapshot, ProjectsUpdate, TerminalFolder,
 };
+pub use snooze::{indefinitely, is_indefinite};
 pub use task::{
     RemoteThread, Task, TaskChanges, TaskEnd, TaskOutcome, announced_end, notice_label,
 };
@@ -28,6 +36,10 @@ pub use thread::{
     TerminalCommand, Thread, UnsentMention,
 };
 pub use turn_failure::TurnFailure;
+pub use unreadable::{
+    LoadedState, ParsedState, Unreadable, UnreadableFile, load_state, parse_state, read_file,
+    salvage, set_aside, take_unreadable, tell_unreadable, try_load_state, unreadable_path,
+};
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -141,8 +153,6 @@ pub struct RepositoryIdentity {
     /// The key without its host, as `owner/repo`.
     #[serde(default)]
     pub display_name: Option<String>,
-    #[serde(default)]
-    pub owner: Option<String>,
     /// The last part of the key.
     #[serde(default)]
     pub name: Option<String>,
@@ -262,8 +272,8 @@ pub enum ProjectIcon {
     },
 }
 
-/// An agent that started a thread or sent it a message, as opposed to the user (t3code's
-/// `createdBy: agent`).
+/// An agent or app that started a thread or sent it a message, as opposed to the user
+/// (t3code's `createdBy: agent`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ThreadCreator {
     /// Another thread's agent, through MCP or the CLI.
@@ -272,6 +282,9 @@ pub enum ThreadCreator {
     Command,
     /// The server itself: continuing a turn its restart cut short.
     Server,
+    /// An app the user connected to their account, named by
+    /// [`ProjectStore::connected_app`].
+    App(ConnectedAppId),
 }
 
 /// How threads (and, in "All projects", the projects themselves) are ordered.
@@ -292,25 +305,6 @@ pub enum ThreadSection {
     Active,
 }
 
-/// Which projects the sidebar shows threads for.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", content = "project")]
-pub enum ProjectScope {
-    #[default]
-    All,
-    Project(ProjectId),
-}
-
-impl ProjectScope {
-    /// The selected project, or `None` for all projects.
-    pub fn project(self) -> Option<ProjectId> {
-        match self {
-            ProjectScope::All => None,
-            ProjectScope::Project(id) => Some(id),
-        }
-    }
-}
-
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct PersistedState {
     #[serde(default)]
@@ -320,8 +314,6 @@ struct PersistedState {
     #[serde(default)]
     threads: Vec<Thread>,
     #[serde(default)]
-    scope: ProjectScope,
-    #[serde(default)]
     thread_order: ThreadOrder,
     #[serde(default)]
     archived_expanded: bool,
@@ -329,13 +321,14 @@ struct PersistedState {
     workspaces_expanded: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     workspace_shells: BTreeMap<u64, ThreadId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    connected_apps: Vec<ConnectedApp>,
 }
 
 pub struct ProjectStore {
     next_id: u64,
     projects: Vec<Project>,
     threads: Vec<Thread>,
-    scope: ProjectScope,
     thread_order: ThreadOrder,
     /// Whether the sidebar's Archived shelf is open.
     archived_expanded: bool,
@@ -344,6 +337,8 @@ pub struct ProjectStore {
     /// The terminal thread each of Workspace mode's shells became, by its pane, until the file
     /// they came from is gone: a server that ended before it was makes no second one.
     workspace_shells: BTreeMap<u64, ThreadId>,
+    /// The connected apps that started threads or wrote in them.
+    connected_apps: Vec<ConnectedApp>,
     /// Where a chat works until its first message makes its own folder: the folder those are
     /// made in. Set by the server, which knows its data directory. Not persisted.
     chats_folder: Option<PathBuf>,
@@ -381,7 +376,12 @@ pub struct ProjectStore {
     revision: u64,
     /// Counts changes to what's saved ([`ProjectStore::saved_revision`]).
     saved_revision: u64,
+    /// What's saved changed since the saver last got it ([`ProjectStore::save_changes`]).
+    is_unsaved: bool,
     saver: Option<Saver<PersistedState>>,
+    /// A terminal's activity was recorded since the state was last given to be saved
+    /// ([`ProjectStore::record_terminal_activity`]).
+    has_unsaved_activity: bool,
     /// Made when first needed after the threads change.
     index: OnceLock<store::ThreadIndex>,
 }

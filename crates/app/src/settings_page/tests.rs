@@ -36,6 +36,7 @@ mod account_sync;
 mod accounts;
 mod activity;
 mod agents;
+mod connected_apps;
 mod dictation;
 mod fusion;
 mod general;
@@ -48,6 +49,7 @@ mod project_page;
 mod project_skills;
 mod search;
 mod server_update;
+mod snooze_options;
 mod synced_exits;
 mod user_account;
 
@@ -241,7 +243,6 @@ fn checkout(id: u64, path: &str) -> Project {
             remote_name: "origin".into(),
             remote_url: "https://github.com/agentz/agentz.git".into(),
             display_name: Some("agentz/agentz".into()),
-            owner: Some("agentz".into()),
             name: Some("agentz".into()),
         }),
     }

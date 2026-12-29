@@ -15,7 +15,8 @@ use super::{
     login_elicitation,
 };
 use crate::controls::{
-    ActionButton, ActionStyle, code_boxes, field_label, link_host, reveal_button, text_field,
+    ActionButton, ActionStyle, code_boxes, error_line, field_label, link_host, reveal_button,
+    text_field,
 };
 use crate::dialog_layout::{dialog_input, in_sheet};
 use crate::quick_loading::loading_line;
@@ -198,13 +199,7 @@ impl AgentLogin {
                         .child(copy_link)
                         .child(open),
                 )
-                .children(
-                    self.page_callback
-                        .read(cx)
-                        .error()
-                        .cloned()
-                        .map(|error| Label::new(error).size(LabelSize::Small).color(Color::Error)),
-                )
+                .children(self.page_callback.read(cx).error().cloned().map(error_line))
                 .children(
                     self.render_paste_address(window, cx)
                         .map(|field| div().mt_1().child(field)),
@@ -248,9 +243,7 @@ impl AgentLogin {
                         .debug_selector(|| "login-paste-address".into())
                         .child(field),
                 )
-                .children(
-                    error.map(|error| Label::new(error).size(LabelSize::Small).color(Color::Error)),
-                )
+                .children(error.map(error_line))
                 .into_any_element(),
         )
     }
@@ -293,10 +286,7 @@ impl AgentLogin {
     ) -> AnyElement {
         let agent_name = self.thread.read(cx).agent_name().clone();
         let has_error = self.input_error.is_some();
-        let error = self
-            .input_error
-            .clone()
-            .map(|error| Label::new(error).size(LabelSize::Small).color(Color::Error));
+        let error = self.input_error.clone().map(error_line);
         match login_input(method) {
             LoginInput::ApiKey => v_flex()
                 .gap_1p5()
@@ -518,11 +508,13 @@ impl AgentLogin {
                         .color(Color::Muted),
                 ),
             )
-            .children(self.page_callback.read(cx).error().cloned().map(|error| {
-                div()
-                    .max_w(px(380.))
-                    .child(Label::new(error).size(LabelSize::Small).color(Color::Error))
-            }))
+            .children(
+                self.page_callback
+                    .read(cx)
+                    .error()
+                    .cloned()
+                    .map(|error| div().max_w(px(380.)).child(error_line(error))),
+            )
             .when(copy_link.is_some() || open.is_some(), |panel| {
                 panel.child(
                     h_flex()

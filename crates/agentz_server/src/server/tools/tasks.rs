@@ -63,33 +63,7 @@ impl Server {
             question: None,
             mcp_notice: false,
         };
-        self.start(task)?;
-        match self.thread_status(task) {
-            "failed" => {
-                return Err(failure(
-                    "thread_not_sendable",
-                    "The task's agent failed to start.",
-                ));
-            }
-            "needs_login" => {
-                return Err(failure(
-                    "thread_not_sendable",
-                    "The task's agent needs the user to log in.",
-                ));
-            }
-            _ => {}
-        }
-        if self
-            .threads
-            .get(&task)
-            .is_some_and(|thread| thread.lost_history().is_some())
-        {
-            return Err(failure(
-                "thread_not_sendable",
-                "The task's agent couldn't load its conversation, and the user decides how it \
-                 goes on.",
-            ));
-        }
+        self.ready_for_message(task, "task")?;
         if self.can_steer_thread(task) {
             self.refuse_steering_into_question(task)?;
         }

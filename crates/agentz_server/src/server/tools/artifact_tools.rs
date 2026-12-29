@@ -6,6 +6,7 @@
 //! their paths (another machine's on request, copied over). Each publish is served to the
 //! user's browser by the pages server, whose link the answer carries.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use agentz_protocol::artifacts::{
@@ -35,6 +36,10 @@ const PICTURES: [&str; 7] = ["png", "jpg", "jpeg", "gif", "webp", "svg", "avif"]
 const PAGES: [&str; 2] = ["html", "htm"];
 const SCOPES: [&str; 3] = ["thread", "project", "all"];
 
+/// The largest file of an artifact a connected app gets: base64 makes it a third longer, and
+/// one cut to fit its answer would be no use.
+const MAX_APP_FILE_BYTES: usize = 32_000;
+
 impl Server {
     pub(super) fn document_publish(&mut self, caller: Caller, arguments: &Arguments) -> Outcome {
         let thread_id = publishing_thread(caller)?;
@@ -49,7 +54,10 @@ impl Server {
                 let Some(path) = path.as_str() else {
                     return Err(invalid("files holds paths."));
                 };
-                attachments.push(absolute(path, "each file")?);
+                let path = absolute(path, "each file")?;
+                if !attachments.contains(&path) {
+                    attachments.push(path);
+                }
             }
         }
         let update = artifact_id(arguments)?;
@@ -58,9 +66,10 @@ impl Server {
                 .await
                 .map_err(|error| unreadable(&file, error))?;
             let mut files = Vec::with_capacity(attachments.len());
+            let mut taken = HashSet::new();
             for path in attachments {
                 let bytes = read_file(&path).await?;
-                files.push((file_name_of(&path), bytes));
+                files.push((free_name(file_name_of(&path), &mut taken), bytes));
             }
             Ok(Content::Document { source, files })
         };
@@ -218,7 +227,13 @@ impl Server {
     /// This machine's artifacts in the scope, then, for the project or all, those of the other
     /// machines the app reaches, each naming its machine.
     pub(super) fn artifact_list(&mut self, caller: Caller, arguments: &Arguments) -> Outcome {
-        let scope = arguments.string("scope", 16)?.unwrap_or("project");
+        // An app is in no project, so it's given all of this machine's.
+        let default_scope = if caller.app.is_some() {
+            "all"
+        } else {
+            "project"
+        };
+        let scope = arguments.string("scope", 16)?.unwrap_or(default_scope);
         if !SCOPES.contains(&scope) {
             return Err(invalid("scope is thread, project or all."));
         }
@@ -241,7 +256,16 @@ impl Server {
                 }
                 _ => true,
             })
-            .map(|artifact| self.artifact_json(artifact, &this_machine))
+            .map(|artifact| {
+                let mut listed = self.artifact_json(artifact, &this_machine);
+                // Its address opens pages on this machine alone, with their token in it.
+                if caller.app.is_some()
+                    && let Value::Object(listed) = &mut listed
+                {
+                    listed.remove("url");
+                }
+                listed
+            })
             .collect();
         if caller.relayed || scope == "thread" {
             return Ok(Step::Done(json!({ "artifacts": local })));
@@ -379,29 +403,38 @@ impl Server {
                 artifact.latest()
             )));
         };
+        // The agent opens the files by the paths it's given: they're on the disk by then, though
+        // the version is listed before.
+        let landed = self.artifacts.landed();
         if let Some(name) = arguments.string("file", 256)? {
             let path = self
                 .artifacts
                 .file_path(&id, version, name)
                 .map_err(|error| invalid(format!("{error:#}")))?;
-            let name = name.to_string();
-            let answer = json!({
+            let mut answer = json!({
                 "artifactId": id.0,
                 "version": version,
                 "file": name,
             });
-            if !caller.relayed {
-                let mut answer = answer;
-                answer["path"] = json!(path);
-                return Ok(Step::Done(answer));
-            }
-            // The calling machine keeps it where its agent can read it.
+            let for_app = caller.app.is_some();
+            let name = name.to_string();
             return Ok(Step::Background(
                 async move {
-                    let bytes = read_file(&path).await?;
-                    let mut answer = answer;
-                    answer["base64"] =
-                        json!(base64::engine::general_purpose::STANDARD.encode(bytes));
+                    landed.await;
+                    if caller.relayed {
+                        // The calling machine keeps it where its agent can read it.
+                        let bytes = read_file(&path).await?;
+                        if for_app && bytes.len() > MAX_APP_FILE_BYTES {
+                            return Err(invalid(format!(
+                                "{name} is {} bytes, over the {MAX_APP_FILE_BYTES} an app can get.",
+                                bytes.len()
+                            )));
+                        }
+                        answer["base64"] =
+                            json!(base64::engine::general_purpose::STANDARD.encode(bytes));
+                    } else {
+                        answer["path"] = json!(path);
+                    }
                     Ok(answer)
                 }
                 .boxed(),
@@ -482,7 +515,13 @@ impl Server {
                  a picture or read a page."
             });
         }
-        Ok(Step::Done(answer))
+        Ok(Step::Background(
+            async move {
+                landed.await;
+                Ok(answer)
+            }
+            .boxed(),
+        ))
     }
 
     /// What a publish answers: the link, and for a design, what came over from the version
@@ -497,10 +536,20 @@ impl Server {
             "version": version,
             "url": url,
         });
-        let is_design = self
-            .artifacts
-            .get(id)
-            .is_some_and(|artifact| artifact.kind == ArtifactKind::Design);
+        let artifact = self.artifacts.get(id);
+        let is_design = artifact.is_some_and(|artifact| artifact.kind == ArtifactKind::Design);
+        // The names the document's downloads got, as two files of one name can't both keep it.
+        if !is_design
+            && let Some(published) = artifact.and_then(|artifact| artifact.version(version))
+            && !published.files.is_empty()
+        {
+            let names: Vec<&str> = published
+                .files
+                .iter()
+                .map(|file| file.name.as_str())
+                .collect();
+            answer["files"] = json!(names);
+        }
         if is_design {
             let picks = self.artifacts.read_picks(id, version);
             if let Some(from) = picks.carried_from {
@@ -519,7 +568,8 @@ impl Server {
     }
 }
 
-/// Publishes once the files are read off the server's task.
+/// Publishes once the files are read off the server's task, and answers once they're on the
+/// disk, where the agent and other threads read them by path. Pages show it at once.
 fn publish_then(
     thread_id: ThreadId,
     update: Option<ArtifactId>,
@@ -552,7 +602,15 @@ fn publish_then(
                     })
                     .map_err(|error| invalid(format!("{error:#}")))?;
                 server.artifacts_changed(Some(id.clone()));
-                Ok(Step::Done(server.published_json(&id, version)))
+                let answer = server.published_json(&id, version);
+                let landed = server.artifacts.landed();
+                Ok(Step::Then(
+                    async move {
+                        landed.await;
+                        Box::new(move |_: &mut Server| Ok(Step::Done(answer))) as Continuation
+                    }
+                    .boxed(),
+                ))
             }) as Continuation
         }
         .boxed(),
@@ -584,9 +642,21 @@ pub(super) async fn keep_fetched_file(
     let name = crate::artifacts::file_name(&name)
         .map_err(|error| invalid(format!("{error:#}")))?
         .to_string();
+    // Another machine names it, so it's checked as one of ours is made: hex, never a path.
+    let id = answer["artifactId"].as_str().unwrap_or_default();
+    if id.is_empty()
+        || !id
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric())
+    {
+        return Err(failure(
+            "operation_failed",
+            format!("{machine} answered with an artifact id that isn't one."),
+        ));
+    }
     let folder = folder
         .join(crate::artifacts::file_name(&machine).unwrap_or("machine"))
-        .join(answer["artifactId"].as_str().unwrap_or_default())
+        .join(id)
         .join(answer["version"].as_u64().unwrap_or_default().to_string());
     let path = folder.join(&name);
     let written = async {
@@ -663,6 +733,24 @@ fn file_name_of(path: &Path) -> String {
     path.file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default()
+}
+
+/// `name`, or with a number before its extension when it's taken: results-2.csv. Compared
+/// without case, as macOS and Windows keep one file for Results.csv and results.csv.
+fn free_name(name: String, taken: &mut HashSet<String>) -> String {
+    let given = Path::new(&name);
+    let stem = given.file_stem().unwrap_or_default().to_string_lossy();
+    let extension = given
+        .extension()
+        .map(|extension| format!(".{}", extension.to_string_lossy()))
+        .unwrap_or_default();
+    let mut free = name.clone();
+    let mut number = 2;
+    while !taken.insert(free.to_lowercase()) {
+        free = format!("{stem}-{number}{extension}");
+        number += 1;
+    }
+    free
 }
 
 fn unreadable(path: &Path, error: std::io::Error) -> Failure {
@@ -934,7 +1022,54 @@ pub(super) fn definitions(design_defaults: &DesignDefaults) -> Vec<Value> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ReadPage, read_page};
+    use super::*;
+
+    #[test]
+    fn files_of_one_name_each_get_their_own() {
+        let mut taken = HashSet::new();
+        let names: Vec<String> = [
+            "results.csv",
+            "Results.csv",
+            "results-2.csv",
+            "results.csv",
+            "README",
+            "README",
+        ]
+        .into_iter()
+        .map(|name| free_name(name.to_string(), &mut taken))
+        .collect();
+        assert_eq!(
+            names,
+            [
+                "results.csv",
+                "Results-2.csv",
+                "results-2-2.csv",
+                "results-3.csv",
+                "README",
+                "README-2",
+            ]
+        );
+    }
+
+    /// Another machine's answer can't have its file written outside the folder for them.
+    #[tokio::test]
+    async fn a_fetched_file_stays_in_its_folder() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let folder = temp.path().join("artifacts/fetched");
+        let answer = |id: &str| json!({"artifactId": id, "version": 1, "file": "notes.txt", "base64": "aGk="});
+        let outside = temp.path().join("skills");
+        for id in ["../../skills", "..", "", outside.to_str().expect("a path")] {
+            let kept = keep_fetched_file(folder.clone(), "devbox".into(), answer(id)).await;
+            assert!(kept.is_err(), "{id:?}");
+        }
+        assert!(!outside.exists());
+        let kept = keep_fetched_file(folder.clone(), "devbox".into(), answer("1a2b3c4d"))
+            .await
+            .expect("kept");
+        let path = folder.join("devbox/1a2b3c4d/1/notes.txt");
+        assert_eq!(kept["path"], json!(path));
+        assert_eq!(std::fs::read_to_string(path).expect("the file"), "hi");
+    }
 
     #[test]
     fn long_texts_are_read_in_pages_of_whole_lines() {

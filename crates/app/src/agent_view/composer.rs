@@ -241,7 +241,14 @@ impl AgentView {
             .on_action(cx.listener(Self::send))
             .on_action(cx.listener(Self::stop))
             .on_action(cx.listener(Self::select_next_command))
-            .on_action(cx.listener(Self::accept_slash_command))
+            // Only while there's something for it to take, as the command palette lists what's
+            // handled.
+            .when(self.has_something_to_accept(cx), |this| {
+                this.on_action(cx.listener(Self::accept_slash_command))
+            })
+            .when(self.shows_login_card, |this| {
+                this.on_action(cx.listener(Self::go_to_login_card))
+            })
             // → takes the suggestion before the editor's own Right, which has nothing to move
             // past in an empty composer (t3code's ArrowRight).
             .capture_action(cx.listener(|this, _: &text_input::Right, _, cx| {
@@ -573,10 +580,16 @@ pub(super) fn static_chip(
 /// (`ComposerControl.tsx`, PR #24865): one neutral style for each, muted so they sit behind
 /// the prompt, brightening while its button (whose group is `""`) is under the pointer. Their
 /// icons stay muted, as t3code's do.
-pub(super) fn control_label(label: impl Into<SharedString>, enabled: bool, cx: &App) -> Div {
+pub(super) fn control_label(
+    label: impl Into<SharedString>,
+    enabled: bool,
+    cx: &App,
+) -> gpui::Stateful<Div> {
     let colors = cx.theme().colors();
     let (muted, text) = (colors.text_muted, colors.text);
     div()
+        // Without an id of its own, text doesn't take its group's hover color.
+        .id("label")
         .min_w_0()
         .truncate()
         .text_ui_sm(cx)

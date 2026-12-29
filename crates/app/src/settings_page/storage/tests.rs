@@ -106,6 +106,7 @@ fn storage_lists_the_biggest_first_and_deletes_after_asking(cx: &mut TestAppCont
     let client = cx.update(|cx| {
         crate::init_for_test(cx);
         let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
+        client.update(cx, |client, cx| client.set_online_for_test(cx));
         let project = serde_json::from_value(serde_json::json!({
             "id": 1,
             "path": "/work/agentz",

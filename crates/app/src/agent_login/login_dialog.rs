@@ -12,8 +12,8 @@ use ui::prelude::*;
 use super::{AgentLogin, DIALOG_KEY_CONTEXT, LoginLayout, LoginStep};
 use crate::controls::dialog_frame;
 use crate::dialog_layout::{
-    FooterRole, dialog_body, dialog_footer, dialog_max_height, dialog_title, dialog_width,
-    footer_button,
+    DIALOG_DIM, FooterRole, dialog_body, dialog_footer, dialog_max_height, dialog_title,
+    dialog_width, footer_button,
 };
 use crate::form_fields::tabs_within;
 use crate::quick_loading::loading_line;
@@ -255,7 +255,7 @@ impl Render for LoginDialog {
             .flex()
             .items_center()
             .justify_center()
-            .bg(gpui::black().opacity(0.25))
+            .bg(gpui::black().opacity(DIALOG_DIM))
             // As the shell's modal backdrop: nothing under it gets the mouse, and pressing on it
             // closes the dialog.
             .occlude()

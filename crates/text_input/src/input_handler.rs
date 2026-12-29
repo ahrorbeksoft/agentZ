@@ -106,11 +106,19 @@ impl EntityInputHandler for TextInput {
         } else {
             self.marked_range = None;
         }
+        // The selection is counted from the start of the composed text, whose characters can
+        // be wider or narrower than those before it.
+        let start_utf16 = self.offset_to_utf16(range.start);
+        let len_utf16 = new_text.encode_utf16().count();
         self.selected_range = new_selected_range_utf16
-            .as_ref()
-            .map(|range_utf16| self.range_from_utf16(range_utf16))
-            .map(|new_range| new_range.start + range.start..new_range.end + range.start)
+            .map(|selected| {
+                self.range_from_utf16(
+                    &(start_utf16 + selected.start.min(len_utf16)
+                        ..start_utf16 + selected.end.min(len_utf16)),
+                )
+            })
             .unwrap_or_else(|| range.start + new_text.len()..range.start + new_text.len());
+        self.selection_reversed = false;
 
         cx.emit(TextInputEvent::Changed);
         self.pause_blinking(cx);

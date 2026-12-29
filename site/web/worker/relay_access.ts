@@ -25,6 +25,7 @@ export const ACCESS_TTL_SECS = 5 * 60;
 /** What a machine's relay credential starts with, which tells it apart from a session's. */
 export const MACHINE_TOKEN_PREFIX = "azrelay_";
 const ACCESS_TYPE = "agentz-relay-access";
+const APP_CALL_TYPE = "agentz-app-call";
 
 const encoder = new TextEncoder();
 
@@ -41,7 +42,7 @@ export interface AccessClaims {
   exp: number;
 }
 
-interface SigningKey {
+export interface SigningKey {
   privateKey: CryptoKey;
   /** The raw 32-byte public key, base64url: what a machine verifies with. */
   publicKey: string;
@@ -111,16 +112,40 @@ export async function signAccess(
     iat: now,
     exp: now + ACCESS_TTL_SECS,
   };
+  return { credential: await signed(key, claims), expiresAt: claims.exp };
+}
+
+/**
+ * A credential for one call of a connected app on one machine (apps_mcp.ts). Its type is
+ * another than a device's, so neither passes for the other.
+ */
+export async function signAppCall(
+  key: SigningKey,
+  app: { id: string; user_id: string; name: string; access: string },
+  machineId: string,
+  now: number
+): Promise<string> {
+  return signed(key, {
+    typ: APP_CALL_TYPE,
+    v: 1,
+    acct: app.user_id,
+    app: app.id,
+    name: app.name,
+    access: app.access,
+    mach: machineId,
+    iat: now,
+    exp: now + ACCESS_TTL_SECS,
+  });
+}
+
+async function signed(key: SigningKey, claims: object): Promise<string> {
   const payload = base64Url(encoder.encode(JSON.stringify(claims)));
   const signature = await crypto.subtle.sign(
     { name: "Ed25519" },
     key.privateKey,
     encoder.encode(payload)
   );
-  return {
-    credential: `${payload}.${base64Url(new Uint8Array(signature))}`,
-    expiresAt: claims.exp,
-  };
+  return `${payload}.${base64Url(new Uint8Array(signature))}`;
 }
 
 async function sha256Base64(input: string): Promise<string> {

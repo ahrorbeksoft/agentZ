@@ -157,15 +157,17 @@ impl ChoiceCard {
 impl RenderOnce for ChoiceCard {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.theme().colors();
-        let border_color = if self.invalid {
-            Color::Error.color(cx)
+        // agentZ: the card's outline is a hairline, but an unpicked circle shows by itself.
+        let (border_color, indicator_border) = if self.invalid {
+            let error = Color::Error.color(cx);
+            (error, error)
         } else {
-            colors.border.opacity(0.8)
+            (colors.border.opacity(0.8), crate::control_accent(cx).edge)
         };
         let focus_ring = crate::utils::focus_ring(cx);
         let editor_background = colors.editor_background;
         let (background, hover_background) = if self.is_selected {
-            let accent = Color::Accent.color(cx);
+            let accent = colors.border_focused;
             (
                 editor_background.blend(accent.opacity(0.08)),
                 editor_background.blend(accent.opacity(0.1)),
@@ -173,16 +175,15 @@ impl RenderOnce for ChoiceCard {
         } else {
             (
                 editor_background,
-                colors
-                    .element_background
-                    .blend(colors.editor_foreground.opacity(0.025)),
+                // agentZ: over the card's own color, as the theme's element color is see-through.
+                editor_background.blend(colors.element_background),
             )
         };
 
         let (role, indicator) = match self.kind {
             ChoiceCardKind::Radio => (
                 Role::RadioButton,
-                Self::render_radio_indicator(self.is_selected, border_color, editor_background)
+                Self::render_radio_indicator(self.is_selected, indicator_border, editor_background)
                     .into_any_element(),
             ),
             ChoiceCardKind::Checkbox => {

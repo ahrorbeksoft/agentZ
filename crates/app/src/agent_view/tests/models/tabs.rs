@@ -329,7 +329,11 @@ fn a_tabs_picks_go_with_the_model_picked_there(cx: &mut TestAppContext) {
     let codex = AgentId::new("codex");
     let effort = |level: &str| acp::SessionConfigOptionValue::value_id(level.to_string());
     client.update(cx, |client, cx| {
-        let mut accounts = client.all_accounts().clone();
+        let mut accounts: BTreeMap<AgentId, AgentAccounts> = client
+            .all_accounts()
+            .iter()
+            .map(|(agent, accounts)| (agent.clone(), (**accounts).clone()))
+            .collect();
         let account = accounts
             .get_mut(&codex)
             .and_then(|accounts| accounts.account_mut(AccountId(1)))

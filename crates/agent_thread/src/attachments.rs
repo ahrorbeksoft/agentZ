@@ -76,10 +76,15 @@ impl Attachments {
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(data)
             .context("decoding the image")?;
-        let id = image_id(mime_type, &bytes)?;
+        self.add_synchronously(mime_type, &bytes)
+    }
+
+    /// [`Self::add`] written before it returns ([`Self::add_base64_synchronously`]).
+    pub fn add_synchronously(&self, mime_type: &str, bytes: &[u8]) -> Result<AttachmentId> {
+        let id = image_id(mime_type, bytes)?;
         let path = self.path(&id);
         if !path.exists() {
-            write_new(&path, &bytes)?;
+            write_new(&path, bytes)?;
         }
         Ok(id)
     }

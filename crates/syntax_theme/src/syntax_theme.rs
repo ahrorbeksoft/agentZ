@@ -225,10 +225,10 @@ mod bundled_themes {
     }
 
     impl SyntaxTheme {
-        /// Load the "One Dark" syntax theme from the bundled theme JSON.
+        /// Load the "One Dark" syntax theme from the theme JSON the surfaces are built on.
         pub fn one_dark() -> Arc<Self> {
             load_theme(
-                include_str!("../../../assets/themes/one/one.json"),
+                include_str!("../../../assets/themes/src/one/one.json"),
                 "One Dark",
             )
         }

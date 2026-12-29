@@ -13,7 +13,7 @@ use agentz_server::service::{self, ServiceDefinition};
 use anyhow::{Context as _, Result};
 use serde::Serialize;
 
-use crate::server_requests::{connect_cli, request_once};
+use crate::server_requests::{NotAnswering, connect_cli, end_process_command, request_once};
 use crate::service_commands::{describe, print_problems};
 
 /// `--json`'s object.
@@ -45,12 +45,19 @@ struct Work {
 pub(crate) async fn run(json: bool) -> Result<()> {
     let socket = paths::server_socket();
     let definition = ServiceDefinition::current()?;
-    let connected = connect_cli(&socket).await.ok().flatten();
+    let (connected, not_answering) = match connect_cli(&socket).await {
+        Ok(connected) => (connected, None),
+        Err(error) => (None, error.downcast::<NotAnswering>().ok()),
+    };
     let (welcome, server_status) = match connected {
         Some((mut reader, mut writer, welcome)) => {
             let server_status = if welcome.error.is_none() {
-                match request_once(&mut reader, &mut writer, Request::ServerStatus).await {
-                    Ok(Some(Ok(Response::ServerStatus(status)))) => Some(status),
+                let asked = tokio::time::timeout(
+                    agentz_client::LOCAL_WELCOME_TIMEOUT,
+                    request_once(&mut reader, &mut writer, Request::ServerStatus),
+                );
+                match asked.await {
+                    Ok(Ok(Some(Ok(Response::ServerStatus(status))))) => Some(status),
                     _ => None,
                 }
             } else {
@@ -69,13 +76,17 @@ pub(crate) async fn run(json: bool) -> Result<()> {
     let mut problems = server_problems(
         &socket,
         welcome.as_ref(),
+        not_answering.as_ref(),
         &binary,
         installed_version.as_deref(),
     );
     problems.extend(service_status.problems.iter().cloned());
     let status = Status {
-        running: welcome.is_some(),
-        pid: welcome.as_ref().map(|welcome| welcome.pid),
+        running: welcome.is_some() || not_answering.is_some(),
+        pid: match &not_answering {
+            Some(not_answering) => not_answering.pid,
+            None => welcome.as_ref().map(|welcome| welcome.pid),
+        },
         version: welcome
             .as_ref()
             .map(|welcome| welcome.server_version.clone()),
@@ -118,9 +129,17 @@ pub(crate) async fn run(json: bool) -> Result<()> {
 fn server_problems(
     socket: &Path,
     welcome: Option<&ServerWelcome>,
+    not_answering: Option<&NotAnswering>,
     binary: &Path,
     installed_version: Option<&str>,
 ) -> Vec<Problem> {
+    if let Some(not_answering) = not_answering {
+        return vec![Problem {
+            name: "not-answering".into(),
+            text: format!("{not_answering} Ending it ends its terminals and turns."),
+            fix: not_answering.pid.map(end_process_command),
+        }];
+    }
     let Some(welcome) = welcome else {
         return vec![if socket.exists() {
             Problem {
@@ -207,6 +226,8 @@ fn print(status: &Status, server_status: Option<&ServerStatus>, definition: &Ser
                 .unwrap_or_default();
             println!("Server:   running (pid {pid}), {version}{since}");
         }
+        (Some(pid), None) => println!("Server:   not answering (pid {pid})"),
+        _ if status.running => println!("Server:   not answering"),
         _ => println!("Server:   not running"),
     }
     let installed = status

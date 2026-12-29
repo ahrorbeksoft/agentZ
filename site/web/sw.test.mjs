@@ -10,13 +10,14 @@ const MODULE_PATH = `/wasm/agentz_bg.${BUILD}.wasm`;
 const PRECACHE = ["/", `/agentz.${BUILD}.js`, MODULE_PATH];
 
 // `refuses(path, response)` says whether a put fails, as Chrome's does when out of room.
-function load({ refuses = () => false } = {}) {
+// The assets lack the paths in `missing`: they answer the page, as Cloudflare's do.
+function load({ refuses = () => false, missing = [], windows = [] } = {}) {
   const source = readFileSync(new URL("./sw.js", import.meta.url), "utf8")
     .replace("__BUILD_HASH__", BUILD)
     .replace("__PRECACHE__", JSON.stringify(PRECACHE));
   const listeners = {};
   const stores = new Map();
-  const worker = { skippedWaiting: false, warnings: [], stores };
+  const worker = { skippedWaiting: false, warnings: [], stores, opened: [] };
   const cacheFor = (name) => {
     if (!stores.has(name)) {
       stores.set(name, new Map());
@@ -38,7 +39,13 @@ function load({ refuses = () => false } = {}) {
   const self = {
     location: { origin: "https://agent.example" },
     registration: { active: {}, update: async () => {} },
-    clients: { claim: async () => {} },
+    clients: {
+      claim: async () => {},
+      matchAll: async () => windows,
+      openWindow: async (path) => {
+        worker.opened.push(path);
+      },
+    },
     addEventListener: (name, listener) => {
       listeners[name] = listener;
     },
@@ -54,9 +61,12 @@ function load({ refuses = () => false } = {}) {
       delete: async (name) => stores.delete(name),
     },
     fetch: async (request) => {
-      const path = new URL(request.url, "https://agent.example").pathname;
-      const body = path === "/" ? `<script src="/agentz.${BUILD}.js"></script>` : `${path} body`;
-      const response = new Response(body, { headers: { "content-type": "application/wasm" } });
+      const path = new URL(request.url ?? request, "https://agent.example").pathname;
+      const page = path === "/" || missing.includes(path);
+      const response = new Response(
+        page ? `<script src="/agentz.${BUILD}.js"></script>` : `${path} body`,
+        { headers: { "content-type": page ? "text/html; charset=utf-8" : "application/wasm" } },
+      );
       // Its body comes as a stream, of no length known ahead.
       response.streamed = true;
       return response;
@@ -76,8 +86,34 @@ function load({ refuses = () => false } = {}) {
     listeners.install({ waitUntil: (promise) => (done = promise) });
     await done;
   };
-  worker.message = (data) => {
-    listeners.message({ data });
+  /** Whether the worker answers this navigation itself. */
+  worker.answersPage = (path) => {
+    let answered = false;
+    listeners.fetch({
+      request: { method: "GET", mode: "navigate", url: `https://agent.example${path}`, headers: new Headers() },
+      respondWith: () => (answered = true),
+      waitUntil: () => {},
+    });
+    return answered;
+  };
+  worker.get = async (path) => {
+    const waits = [];
+    let answer;
+    listeners.fetch({
+      request: { url: `https://agent.example${path}`, method: "GET", headers: new Headers() },
+      respondWith: (promise) => (answer = promise),
+      waitUntil: (promise) => waits.push(promise),
+    });
+    const response = await answer;
+    await Promise.all(waits);
+    return response;
+  };
+  worker.click = async (tag) => {
+    let done;
+    const notification = { tag, closed: false, close: () => (notification.closed = true) };
+    listeners.notificationclick({ notification, waitUntil: (promise) => (done = promise) });
+    await done;
+    return notification;
   };
   return worker;
 }
@@ -103,10 +139,47 @@ test("an update with no room for its module still takes over", async () => {
   assert.equal(worker.warnings.length, 1);
 });
 
-test("SKIP_WAITING message activates the waiting worker", () => {
-  const worker = load();
-  worker.message({ type: "OTHER" });
+test("a build whose files are gone already neither takes over nor keeps the page as one", async () => {
+  const gone = `/agentz.${BUILD}.js`;
+  const worker = load({ missing: [gone] });
+  await assert.rejects(worker.install());
   assert.ok(!worker.skippedWaiting);
-  worker.message({ type: "SKIP_WAITING" });
-  assert.ok(worker.skippedWaiting);
+
+  await worker.get(gone);
+  assert.ok(!worker.stores.get(`agentz-assets-${BUILD}`).has(gone));
+});
+
+test("the page that lets a connected app in always comes from the network", () => {
+  const worker = load();
+  assert.ok(worker.answersPage("/settings"));
+  assert.ok(!worker.answersPage("/oauth/authorize?client_id=x"));
+});
+
+function appWindow(url) {
+  const messages = [];
+  const client = { url, messages, focused: false };
+  client.postMessage = (message) => messages.push({ ...message });
+  client.focus = async () => {
+    client.focused = true;
+  };
+  return client;
+}
+
+test("a clicked notification brings the app forward and names itself to it", async () => {
+  const signIn = appWindow("https://agent.example/oauth/callback");
+  const app = appWindow("https://agent.example/local/12");
+  const worker = load({ windows: [signIn, app] });
+  const notification = await worker.click("local-12");
+  assert.ok(notification.closed);
+  assert.ok(app.focused);
+  assert.deepEqual(app.messages, [{ type: "NOTIFICATION_CLICKED", tag: "local-12" }]);
+  assert.deepEqual(signIn.messages, []);
+  assert.deepEqual(worker.opened, []);
+});
+
+test("a notification clicked with no window open opens the app", async () => {
+  const worker = load();
+  const notification = await worker.click("local-12");
+  assert.ok(notification.closed);
+  assert.deepEqual(worker.opened, ["/"]);
 });

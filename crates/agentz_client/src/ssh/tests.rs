@@ -213,6 +213,26 @@ async fn retires_a_shared_connection_that_stopped_answering() {
     assert_eq!(calls.len(), 1, "{calls:?}");
 }
 
+/// After sleep or another network, the old connection's master takes a session and never
+/// answers it: reconnecting waited out its 15 seconds before trying anything else. A machine
+/// that takes no new login still waits for it.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_silent_master_isnt_waited_out() {
+    let scratch = tempfile::tempdir().expect("temp dir");
+    let started = std::time::Instant::now();
+    let (prepared, calls) =
+        prepare_with(scratch.path(), "silent", "exec sleep 14", ANSWERS, true).await;
+    assert!(prepared.expect("recovers"));
+    assert!(started.elapsed() < Duration::from_secs(8));
+    assert!(calls[3].ends_with("-O stop devbox"), "{calls:?}");
+
+    let (prepared, calls) =
+        prepare_with(scratch.path(), "slow", "exec sleep 5", LOCKED, true).await;
+    assert!(!prepared.expect("the master answers"));
+    assert!(!calls.iter().any(|call| call.contains(" -O ")), "{calls:?}");
+}
+
 /// A stand-in for `ssh` running `script`, which leaves a process holding its output open,
 /// as one started at the same moment elsewhere in the app can.
 #[cfg(unix)]

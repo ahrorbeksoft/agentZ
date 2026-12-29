@@ -49,6 +49,16 @@ static OWN_CONNECTIONS: std::sync::LazyLock<
     parking_lot::Mutex<collections::HashMap<(String, LocalForward), tokio::process::Child>>,
 > = std::sync::LazyLock::new(Default::default);
 
+/// Stops them as the app quits: nothing drops a static then, and they'd hold their ports, which
+/// the next login may need, for as long as their connections last.
+pub fn stop_own_connections() {
+    for (_, mut connection) in OWN_CONNECTIONS.lock().drain() {
+        if let Err(error) = connection.start_kill() {
+            log::debug!("stopping a forward's ssh: {error}");
+        }
+    }
+}
+
 /// How often a forward of its own is checked for its port while ssh logs in.
 const LISTEN_POLL: Duration = Duration::from_millis(100);
 

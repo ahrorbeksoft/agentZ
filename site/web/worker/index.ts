@@ -3,13 +3,16 @@
 // against Cloudflare D1. All synced settings, machines, and device tokens arrive as opaque
 // AES-256-GCM ciphertext; this Worker never sees plaintext passwords or vault contents.
 
+import { handleMcp } from "./apps_mcp.ts";
+import { deleteExpiredApps, endUsersApps, handleAppsApi, wellKnown } from "./apps_oauth.ts";
+import { errorResponse, jsonResponse, nowSecs, readJson } from "./http.ts";
 import {
   deleteAllUserRelayTunnels,
   handleMachineRelayApi,
   handleRelayApi,
   reclaimIdleTunnels,
 } from "./relay.ts";
-import { machineTokenOf } from "./relay_access.ts";
+import { base64Url, machineTokenOf } from "./relay_access.ts";
 import { serveWasm } from "./wasm.ts";
 
 export interface D1PreparedStatement {
@@ -31,6 +34,7 @@ export interface Fetcher {
 export interface Env {
   ASSETS: Fetcher;
   DB: D1Database;
+  /** Takes the place of the pepper the database keeps (migrations/0006). */
   PRELOGIN_PEPPER?: string;
   /** Optional comma-separated reusable invite codes (in addition to D1 `invite_codes`). */
   INVITE_CODES?: string;
@@ -44,9 +48,10 @@ export interface Env {
   CF_API_BASE_URL?: string;
   /** Ed25519 private key (PKCS #8 DER, base64) signing Cloud Relay access (relay_access.ts). */
   RELAY_SIGNING_KEY?: string;
+  /** Set once connected apps are let in (apps_oauth.ts); without it their paths answer 404. */
+  CONNECTED_APPS?: string;
 }
 
-const SESSION_COOKIE = "agentz_session";
 const SESSION_TTL_SECS = 30 * 24 * 60 * 60;
 /** A session without Remember me: it ends after this long unused… */
 const UNREMEMBERED_IDLE_SECS = 2 * 60 * 60;
@@ -58,6 +63,15 @@ const DEFAULT_CLIENT_KDF_ITERATIONS = 200_000;
 const MIN_CLIENT_KDF_ITERATIONS = 100_000;
 const MAX_CLIENT_KDF_ITERATIONS = 1_000_000;
 const MAX_VAULT_CIPHERTEXT_BYTES = 2 * 1024 * 1024;
+/**
+ * How many tries an address has at each, and for how long they count. Prelogin comes before each
+ * sign-in, password change and account deletion, so it takes more.
+ */
+const RATE_LIMITS = {
+  prelogin: { limit: 60, windowSecs: 900 },
+  login: { limit: 25, windowSecs: 900 },
+  register: { limit: 10, windowSecs: 3600 },
+};
 const USERNAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{2,31}$/;
 
 const encoder = new TextEncoder();
@@ -101,10 +115,6 @@ interface VaultRow {
   nonce: string;
   ciphertext: string;
   updated_at: number;
-}
-
-function nowSecs(): number {
-  return Math.floor(Date.now() / 1000);
 }
 
 function toBase64(bytes: Uint8Array): string {
@@ -190,85 +200,11 @@ async function dummySaltFor(usernameLower: string, pepper: string): Promise<stri
   return toBase64(new Uint8Array(digest).slice(0, 16));
 }
 
-function jsonResponse(
-  body: unknown,
-  status = 200,
-  extraHeaders: Record<string, string> = {}
-): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: {
-      "Content-Type": "application/json; charset=utf-8",
-      "Cache-Control": "no-store",
-      ...extraHeaders,
-    },
-  });
-}
-
-function errorResponse(status: number, message: string, extra?: Record<string, unknown>): Response {
-  return jsonResponse({ error: message, ...extra }, status);
-}
-
-function parseCookies(header: string | null): Record<string, string> {
-  const out: Record<string, string> = {};
-  if (!header) return out;
-  for (const part of header.split(";")) {
-    const idx = part.indexOf("=");
-    if (idx <= 0) continue;
-    const key = part.slice(0, idx).trim();
-    const val = part.slice(idx + 1).trim();
-    out[key] = val;
-  }
-  return out;
-}
-
-function sessionCookieHeader(token: string, request: Request, maxAge: number): string {
-  const url = new URL(request.url);
-  const secure = url.protocol === "https:" ? "; Secure" : "";
-  return `${SESSION_COOKIE}=${token}; Path=/api; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure}`;
-}
-
-/**
- * The session cookie for a new session, or none for a browser that signed in without Remember
- * me: the app sends its token itself, and a cookie would keep the session in the browser after
- * the tab closes (the user's decision of December 16, 2026, for public computers).
- */
-function newSessionHeaders(token: string, request: Request, remember: unknown): Record<string, string> {
-  if (remember === false) return {};
-  return { "Set-Cookie": sessionCookieHeader(token, request, SESSION_TTL_SECS) };
-}
-
-function extractToken(request: Request): { token: string; fromCookie: boolean } | null {
+function bearerToken(request: Request): string | null {
   const auth = request.headers.get("Authorization");
-  if (auth && auth.startsWith("Bearer ")) {
-    const token = auth.slice(7).trim();
-    if (token.length >= 16) return { token, fromCookie: false };
-  }
-  const cookies = parseCookies(request.headers.get("Cookie"));
-  const cookieToken = cookies[SESSION_COOKIE];
-  if (cookieToken && cookieToken.length >= 16) {
-    return { token: cookieToken, fromCookie: true };
-  }
-  return null;
-}
-
-function checkSameOriginCsrf(request: Request, fromCookie: boolean): boolean {
-  if (!fromCookie) return true;
-  if (request.method === "GET" || request.method === "HEAD") return true;
-  const origin = request.headers.get("Origin");
-  if (origin) {
-    const reqUrl = new URL(request.url);
-    return origin === reqUrl.origin;
-  }
-  return request.headers.get("X-AgentZ-Client") === "1";
-}
-
-async function readJson<T>(request: Request): Promise<T | null> {
-  try {
-    return (await request.json()) as T;
-  } catch {
-    return null;
-  }
+  if (!auth?.startsWith("Bearer ")) return null;
+  const token = auth.slice(7).trim();
+  return token.length >= 16 ? token : null;
 }
 
 function clientIp(request: Request): string {
@@ -279,38 +215,37 @@ function clientIp(request: Request): string {
   );
 }
 
-async function enforceRateLimit(
-  db: D1Database,
-  action: string,
-  ip: string,
-  limit: number,
-  windowSecs: number
+/**
+ * Counts a try and says whether it's within the limit, in one statement: tries sent together
+ * would all read the same count before any of them was added to it.
+ */
+async function withinRateLimit(
+  env: Env,
+  action: keyof typeof RATE_LIMITS,
+  request: Request
 ): Promise<boolean> {
-  const now = nowSecs();
-  const bucket = `${action}:${ip}`;
-  const row = await db
-    .prepare("SELECT count, window_start FROM rate_limits WHERE bucket = ?")
-    .bind(bucket)
-    .first<{ count: number; window_start: number }>();
+  const { limit, windowSecs } = RATE_LIMITS[action];
+  const count = await env.DB.prepare(
+    "INSERT INTO rate_limits (bucket, count, window_start) VALUES (?1, 1, ?2) " +
+      "ON CONFLICT(bucket) DO UPDATE SET " +
+      "count = CASE WHEN excluded.window_start - window_start >= ?3 THEN 1 ELSE count + 1 END, " +
+      "window_start = CASE WHEN excluded.window_start - window_start >= ?3 " +
+      "THEN excluded.window_start ELSE window_start END " +
+      "RETURNING count"
+  )
+    .bind(`${action}:${clientIp(request)}`, nowSecs(), windowSecs)
+    .first<number>("count");
+  return count !== null && count <= limit;
+}
 
-  if (!row || now - row.window_start >= windowSecs) {
-    await db
-      .prepare(
-        "INSERT INTO rate_limits (bucket, count, window_start) VALUES (?, 1, ?) " +
-          "ON CONFLICT(bucket) DO UPDATE SET count = 1, window_start = excluded.window_start"
-      )
-      .bind(bucket, now)
-      .run();
-    return true;
-  }
-  if (row.count >= limit) {
-    return false;
-  }
-  await db
-    .prepare("UPDATE rate_limits SET count = count + 1 WHERE bucket = ?")
-    .bind(bucket)
-    .run();
-  return true;
+/** Deletes sessions that ended, and the addresses of tries that no longer count. */
+async function deleteExpired(env: Env): Promise<void> {
+  const now = nowSecs();
+  const longestWindow = Math.max(...Object.values(RATE_LIMITS).map((limit) => limit.windowSecs));
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(now),
+    env.DB.prepare("DELETE FROM rate_limits WHERE window_start <= ?").bind(now - longestWindow),
+  ]);
 }
 
 async function createSession(
@@ -321,10 +256,7 @@ async function createSession(
   remembered: boolean
 ): Promise<{ id: string; token: string; expiresAt: number }> {
   const id = randomId();
-  const token = toBase64(randomBytes(32))
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
+  const token = base64Url(randomBytes(32));
   const tokenHash = await sha256Base64(token);
   const now = nowSecs();
   const endsAt = remembered ? null : now + UNREMEMBERED_MAX_SECS;
@@ -346,15 +278,12 @@ async function createSession(
 async function authenticate(
   request: Request,
   db: D1Database
-): Promise<{ session: SessionRow; fromCookie: boolean } | Response> {
-  const extracted = extractToken(request);
-  if (!extracted) {
+): Promise<{ session: SessionRow } | Response> {
+  const token = bearerToken(request);
+  if (!token) {
     return errorResponse(401, "Sign in required.");
   }
-  if (!checkSameOriginCsrf(request, extracted.fromCookie)) {
-    return errorResponse(403, "Cross-origin request rejected.");
-  }
-  const tokenHash = await sha256Base64(extracted.token);
+  const tokenHash = await sha256Base64(token);
   const now = nowSecs();
   const session = await db
     .prepare(
@@ -377,7 +306,7 @@ async function authenticate(
       .run();
   }
 
-  return { session, fromCookie: extracted.fromCookie };
+  return { session };
 }
 
 function validateUsername(raw: unknown): string | null {
@@ -439,33 +368,38 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
   const method = request.method;
 
   if (path === "/api/auth/prelogin" && method === "POST") {
+    if (!(await withinRateLimit(env, "prelogin", request))) {
+      return errorResponse(429, "Too many sign-in attempts. Wait a few minutes and try again.");
+    }
     const body = await readJson<{ username?: unknown }>(request);
     const username = validateUsername(body?.username);
     if (!username) {
       return errorResponse(400, "Enter a valid username (3–32 letters, numbers, ., _, -).");
     }
     const lower = username.toLowerCase();
+    // The pepper comes with every name's answer, so a name nobody has doesn't take longer.
     const row = await env.DB.prepare(
-      "SELECT client_salt, kdf_iterations FROM users WHERE username_lower = ?"
+      "SELECT s.value AS pepper, u.client_salt, u.kdf_iterations FROM server_secrets s " +
+        "LEFT JOIN users u ON u.username_lower = ? WHERE s.name = 'prelogin_pepper'"
     )
       .bind(lower)
-      .first<{ client_salt: string; kdf_iterations: number }>();
+      .first<{ pepper: string; client_salt: string | null; kdf_iterations: number | null }>();
+    if (!row) throw new Error("the prelogin pepper is missing: apply migrations/0006");
 
-    if (row) {
+    if (row.client_salt !== null) {
       return jsonResponse({
         client_salt: row.client_salt,
         kdf_iterations: row.kdf_iterations,
       });
     }
     return jsonResponse({
-      client_salt: await dummySaltFor(lower, env.PRELOGIN_PEPPER || "agentz"),
+      client_salt: await dummySaltFor(lower, env.PRELOGIN_PEPPER || row.pepper),
       kdf_iterations: DEFAULT_CLIENT_KDF_ITERATIONS,
     });
   }
 
   if (path === "/api/auth/register" && method === "POST") {
-    const allowed = await enforceRateLimit(env.DB, "register", clientIp(request), 10, 3600);
-    if (!allowed) {
+    if (!(await withinRateLimit(env, "register", request))) {
       return errorResponse(429, "Too many sign-up attempts. Try again later.");
     }
     const body = await readJson<{
@@ -537,7 +471,7 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
           now
         )
         .run();
-    } catch {
+    } catch (error) {
       if (consumedDbInvite) {
         await env.DB.prepare(
           "UPDATE invite_codes SET uses = MAX(uses - 1, 0) WHERE code = ?"
@@ -545,7 +479,11 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
           .bind(inviteCode)
           .run();
       }
-      return errorResponse(409, "That username is already taken.");
+      // Someone else took it since the check above; anything else is the database's failure.
+      if (String(error).includes("UNIQUE constraint failed")) {
+        return errorResponse(409, "That username is already taken.");
+      }
+      throw error;
     }
 
     const session = await createSession(
@@ -564,14 +502,12 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
         expires_at: session.expiresAt,
         vault_revision: 0,
       },
-      201,
-      newSessionHeaders(session.token, request, body?.remember)
+      201
     );
   }
 
   if (path === "/api/auth/login" && method === "POST") {
-    const allowed = await enforceRateLimit(env.DB, "login", clientIp(request), 25, 900);
-    if (!allowed) {
+    if (!(await withinRateLimit(env, "login", request))) {
       return errorResponse(429, "Too many sign-in attempts. Wait a few minutes and try again.");
     }
     const body = await readJson<{
@@ -607,43 +543,20 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
       .bind(user.id)
       .first<{ revision: number }>();
 
-    return jsonResponse(
-      {
-        user: { id: user.id, username: user.username },
-        session_id: session.id,
-        session_token: session.token,
-        expires_at: session.expiresAt,
-        vault_revision: vault?.revision ?? 0,
-      },
-      200,
-      newSessionHeaders(session.token, request, body?.remember)
-    );
+    return jsonResponse({
+      user: { id: user.id, username: user.username },
+      session_id: session.id,
+      session_token: session.token,
+      expires_at: session.expiresAt,
+      vault_revision: vault?.revision ?? 0,
+    });
   }
 
   if (path === "/api/auth/logout" && method === "POST") {
     const auth = await authenticate(request, env.DB);
     if (auth instanceof Response) return auth;
     await env.DB.prepare("DELETE FROM sessions WHERE id = ?").bind(auth.session.id).run();
-    return jsonResponse({ ok: true }, 200, {
-      "Set-Cookie": sessionCookieHeader("", request, 0),
-    });
-  }
-
-  if (path === "/api/auth/me" && method === "GET") {
-    const auth = await authenticate(request, env.DB);
-    if (auth instanceof Response) return auth;
-    const vault = await env.DB.prepare(
-      "SELECT revision, updated_at FROM sync_vaults WHERE user_id = ?"
-    )
-      .bind(auth.session.user_id)
-      .first<{ revision: number; updated_at: number }>();
-
-    return jsonResponse({
-      user: { id: auth.session.user_id, username: auth.session.username },
-      session_id: auth.session.id,
-      vault_revision: vault?.revision ?? 0,
-      vault_updated_at: vault?.updated_at ?? null,
-    });
+    return jsonResponse({ ok: true });
   }
 
   if (path === "/api/auth/sessions" && method === "GET") {
@@ -755,6 +668,9 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
         "UPDATE users SET client_salt = ?, kdf_iterations = ?, server_salt = ?, auth_hash = ?, updated_at = ? WHERE id = ?"
       ).bind(kdf.clientSalt, kdf.kdfIterations, newServerSalt, newAuthHash, now, user.id)
     );
+    // Also those of an app allowed with the old password while this ran: approving one needs
+    // the hash this replaces.
+    statements.push(endUsersApps(env, user.id));
     // Revoke other devices because their cached vault key is now stale.
     statements.push(
       env.DB.prepare("DELETE FROM sessions WHERE user_id = ? AND id != ?").bind(
@@ -782,11 +698,10 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
     await env.DB.batch([
       env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(user.id),
       env.DB.prepare("DELETE FROM sync_vaults WHERE user_id = ?").bind(user.id),
+      endUsersApps(env, user.id),
       env.DB.prepare("DELETE FROM users WHERE id = ?").bind(user.id),
     ]);
-    return jsonResponse({ ok: true }, 200, {
-      "Set-Cookie": sessionCookieHeader("", request, 0),
-    });
+    return jsonResponse({ ok: true });
   }
 
   if (path === "/api/sync/vault" && method === "GET") {
@@ -800,6 +715,11 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
 
     if (!vault) {
       return jsonResponse({ revision: 0, nonce: null, ciphertext: null, updated_at: null });
+    }
+    // The app asks every minute with the revision it holds, and nearly always holds the latest:
+    // it needs no contents then. Only when they're equal: a vault made anew counts from 1 again.
+    if (url.searchParams.get("known") === String(vault.revision)) {
+      return jsonResponse({ ...vault, nonce: null, ciphertext: null });
     }
     return jsonResponse(vault);
   }
@@ -881,14 +801,50 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
     return handleRelayApi(request, env, auth.session);
   }
 
+  if (path === "/api/apps" || path.startsWith("/api/apps/")) {
+    return handleAppsApi(request, env, {
+      withinLoginLimit: () => withinRateLimit(env, "login", request),
+      userOf: (username, authKey) => userWithPassword(env.DB, username, authKey),
+      session: async () => {
+        const auth = await authenticate(request, env.DB);
+        return auth instanceof Response ? auth : auth.session;
+      },
+    });
+  }
+
   return errorResponse(404, "Not found.");
+}
+
+/** The user of this name whose password this key is made from, or null. */
+async function userWithPassword(
+  db: D1Database,
+  username: unknown,
+  authKey: unknown
+): Promise<UserRow | null> {
+  const name = validateUsername(username);
+  if (!name || typeof authKey !== "string") return null;
+  const user = await db
+    .prepare("SELECT * FROM users WHERE username_lower = ?")
+    .bind(name.toLowerCase())
+    .first<UserRow>();
+  if (!user || !(await verifyAuthKey(authKey, user.server_salt, user.auth_hash))) return null;
+  return user;
 }
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
-    if (url.pathname.startsWith("/api/")) {
-      return handleApi(request, env);
+    const isApps = url.pathname === "/mcp" || url.pathname.startsWith("/.well-known/");
+    if (isApps || url.pathname.startsWith("/api/")) {
+      // D1 drops a query now and then. Uncaught, Cloudflare answers with a page of HTML.
+      try {
+        if (url.pathname === "/mcp") return await handleMcp(request, env);
+        if (isApps) return await wellKnown(request, env);
+        return await handleApi(request, env);
+      } catch (error) {
+        console.error(`${request.method} ${url.pathname}:`, error);
+        return errorResponse(500, "agentZ's servers have a problem. Try again in a few minutes.");
+      }
     }
     if (url.pathname.startsWith("/wasm/")) {
       return serveWasm(request, env.ASSETS);
@@ -896,6 +852,11 @@ export default {
     return env.ASSETS.fetch(request);
   },
   async scheduled(_controller: unknown, env: Env): Promise<void> {
-    await reclaimIdleTunnels(env);
+    try {
+      await deleteExpired(env);
+      await deleteExpiredApps(env);
+    } finally {
+      await reclaimIdleTunnels(env);
+    }
   },
 };

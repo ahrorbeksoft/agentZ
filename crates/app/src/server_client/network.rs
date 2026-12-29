@@ -5,7 +5,8 @@
 //! `machine-tokens.json`, for the machine's network route later.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use agentz_protocol::network::{
     DeviceGrant, DeviceId, NetworkRequest, NetworkResponse, NetworkStatus,
@@ -168,12 +169,11 @@ impl ServerClient {
             let kept_for = machine_id.clone();
             let current = cx
                 .background_spawn(async move {
-                    load_tokens()
-                        .unwrap_or_default()
-                        .remove(&kept_for)
-                        .map(|kept| kept.token)
+                    // Tokens that can't be read now are still there: asking without the one
+                    // kept would have the machine list this Mac twice.
+                    anyhow::Ok(load_tokens()?.remove(&kept_for).map(|kept| kept.token))
                 })
-                .await;
+                .await?;
             let request = Request::Network(NetworkRequest::IssueDeviceToken {
                 name,
                 current: current.clone(),
@@ -202,25 +202,64 @@ pub(crate) struct KeptToken {
 }
 
 fn tokens_path() -> PathBuf {
+    // The data directory is the user's own, whose machines a test must not touch. A test runs
+    // on one thread, its background tasks too.
+    if cfg!(test) {
+        return std::env::temp_dir()
+            .join(format!(
+                "agentz-test-tokens-{}-{:?}",
+                std::process::id(),
+                std::thread::current().id()
+            ))
+            .join("machine-tokens.json");
+    }
     paths::data_dir().join("machine-tokens.json")
+}
+
+/// Held over a read, a change and a write of the tokens: a new computer's synced machines all
+/// connect at once, each giving it a token.
+fn lock_tokens() -> MutexGuard<'static, ()> {
+    static TOKENS: Mutex<()> = Mutex::new(());
+    TOKENS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// The tokens kept, by the machine id each server reports.
 pub(crate) fn load_tokens() -> Result<BTreeMap<String, KeptToken>> {
-    let path = tokens_path();
-    match std::fs::read(&path) {
-        Ok(bytes) => {
-            serde_json::from_slice(&bytes).with_context(|| format!("parsing {}", path.display()))
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
-        Err(error) => Err(error).with_context(|| format!("reading {}", path.display())),
-    }
+    let _lock = lock_tokens();
+    read_tokens(&tokens_path())
 }
 
-/// Replaces the saved machine tokens file atomically (used by cloud vault sync).
-pub(crate) fn save_tokens_map(tokens: &BTreeMap<String, KeptToken>) -> Result<()> {
+/// Changes the tokens kept.
+pub(crate) fn update_tokens(change: impl FnOnce(&mut BTreeMap<String, KeptToken>)) -> Result<()> {
+    update_tokens_in(&tokens_path(), change)
+}
+
+fn update_tokens_in(
+    path: &Path,
+    change: impl FnOnce(&mut BTreeMap<String, KeptToken>),
+) -> Result<()> {
+    let _lock = lock_tokens();
+    let before = read_tokens(path)?;
+    let mut tokens = before.clone();
+    change(&mut tokens);
+    if tokens == before {
+        return Ok(());
+    }
+    write_tokens(path, &tokens)
+}
+
+/// A file that's there and can't be opened is an error, so it's never written over with the
+/// tokens it holds missing. Of one that can't be read whole the other tokens are used, and it's
+/// kept aside, or no machine could be paired again.
+fn read_tokens(path: &Path) -> Result<BTreeMap<String, KeptToken>> {
+    let tokens =
+        projects::try_load_state(path).with_context(|| format!("reading {}", path.display()))?;
+    Ok(tokens.state)
+}
+
+/// Replaces the tokens' file, whole or not at all.
+fn write_tokens(path: &Path, tokens: &BTreeMap<String, KeptToken>) -> Result<()> {
     let bytes = serde_json::to_vec_pretty(tokens).context("encoding the tokens")?;
-    let path = tokens_path();
     let folder = path.parent().context("a file in a folder")?;
     std::fs::create_dir_all(folder).with_context(|| format!("creating {}", folder.display()))?;
     let mut file = tempfile::NamedTempFile::new_in(folder)
@@ -228,7 +267,7 @@ pub(crate) fn save_tokens_map(tokens: &BTreeMap<String, KeptToken>) -> Result<()
     std::io::Write::write_all(&mut file, &bytes)
         .with_context(|| format!("writing {}", path.display()))?;
     // Readable by its owner alone, as a temporary file is made.
-    file.persist(&path)
+    file.persist(path)
         .with_context(|| format!("writing {}", path.display()))?;
     Ok(())
 }
@@ -242,20 +281,22 @@ pub(crate) fn keep_token(
     let Some(token) = grant.token.or(current) else {
         return Ok(());
     };
-    let mut tokens = load_tokens().unwrap_or_default();
-    if tokens.get(machine_id).is_some_and(|kept| {
-        kept.device == grant.device && kept.token == token && kept.fingerprint == grant.fingerprint
-    }) {
-        return Ok(());
-    }
-    let kept = KeptToken {
-        device: grant.device,
-        token,
-        fingerprint: grant.fingerprint,
-        issued_at: chrono::Utc::now().timestamp(),
-    };
-    tokens.insert(machine_id.to_string(), kept);
-    save_tokens_map(&tokens)
+    update_tokens(|tokens| {
+        if tokens.get(machine_id).is_some_and(|kept| {
+            kept.device == grant.device
+                && kept.token == token
+                && kept.fingerprint == grant.fingerprint
+        }) {
+            return;
+        }
+        let kept = KeptToken {
+            device: grant.device,
+            token,
+            fingerprint: grant.fingerprint,
+            issued_at: chrono::Utc::now().timestamp(),
+        };
+        tokens.insert(machine_id.to_string(), kept);
+    })
 }
 
 /// What this Mac is called in a machine's devices: its host name, without `.local`.
@@ -266,4 +307,83 @@ pub(crate) fn this_mac_name() -> String {
     agentz_client::hostname()
         .map(|name| name.trim_end_matches(".local").to_string())
         .unwrap_or_else(|| "agentZ".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn token(name: &str) -> KeptToken {
+        KeptToken {
+            device: DeviceId(format!("device-{name}")),
+            token: format!("token-{name}"),
+            fingerprint: "fingerprint".into(),
+            issued_at: 1,
+        }
+    }
+
+    /// Tokens that can't be read this once stay as they are, two machines giving theirs at
+    /// once both keep them, and of a file that can't be read whole, what can be is used and
+    /// the rest put aside, so pairing works again.
+    #[test]
+    fn the_tokens_survive_each_others_writes_and_a_failed_read() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let path = folder.path().join("machine-tokens.json");
+        std::thread::scope(|scope| {
+            for name in ["one", "two", "three", "four"] {
+                let path = &path;
+                scope.spawn(move || {
+                    update_tokens_in(path, |tokens| {
+                        tokens.insert(name.into(), token(name));
+                    })
+                    .expect("a token kept");
+                });
+            }
+        });
+        assert_eq!(read_tokens(&path).expect("the tokens").len(), 4);
+
+        // Something in the file's place that can't be read as one.
+        let blocked = folder.path().join("blocked.json");
+        std::fs::create_dir(&blocked).expect("a folder in its place");
+        let mut changed = false;
+        assert!(update_tokens_in(&blocked, |_| changed = true).is_err());
+        assert!(!changed, "nothing is changed from an empty start");
+
+        // One that isn't a token takes no other with it, and the file is kept as it was.
+        let kept_as = folder.path().join("machine-tokens.json.unreadable");
+        let mut written = serde_json::to_value(read_tokens(&path).expect("the tokens"))
+            .expect("the tokens as JSON");
+        written["one"]["token"] = 7.into();
+        std::fs::write(&path, written.to_string()).expect("writes");
+        update_tokens_in(&path, |tokens| {
+            tokens.insert("five".into(), token("five"));
+        })
+        .expect("a token kept");
+        assert_eq!(
+            read_tokens(&path)
+                .expect("the tokens")
+                .into_keys()
+                .collect::<Vec<_>>(),
+            ["five", "four", "three", "two"]
+        );
+        let kept = std::fs::read(&kept_as).expect("the file as it was");
+        assert_eq!(kept, written.to_string().as_bytes());
+
+        let cut_short = "{\"one\": {\"dev";
+        std::fs::write(&path, cut_short).expect("a file cut short");
+        update_tokens_in(&path, |tokens| {
+            tokens.insert("five".into(), token("five"));
+        })
+        .expect("pairing works again");
+        assert_eq!(
+            read_tokens(&path)
+                .expect("the tokens")
+                .into_keys()
+                .collect::<Vec<_>>(),
+            ["five"]
+        );
+        let kept = std::fs::read(&kept_as).expect("the file as it was");
+        assert_eq!(kept, cut_short.as_bytes());
+        assert_eq!(projects::take_unreadable(folder.path()).len(), 2);
+    }
 }

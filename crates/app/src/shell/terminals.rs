@@ -9,9 +9,8 @@ use agentz_protocol::terminal::TerminalKey;
 use collections::{HashMap, HashSet};
 use gpui::{App, AppContext as _, Context, Entity, Window};
 use projects::ThreadId;
-use util::ResultExt as _;
 
-use super::Shell;
+use super::{Shell, ThreadView};
 use crate::ToggleTerminal;
 use crate::machines::{MachineId, ThreadKey};
 use crate::panel_layouts::PanelLayouts;
@@ -147,10 +146,36 @@ impl Shell {
             self.show_terminal(thread, 1, cx);
             return;
         }
+        // The thread's own view says so when it fails, wherever it was asked for.
+        let agent_view = self
+            .open_threads
+            .get(&thread)
+            .or_else(|| self.panel_views.get(&thread))
+            .and_then(|open| match &open.view {
+                ThreadView::Agent(view) => Some(view.downgrade()),
+                ThreadView::Terminal(_) => None,
+            });
+        // Asked for from that view, it's being updated still.
+        if let Some(view) = agent_view.clone() {
+            cx.defer(move |cx| {
+                view.update(cx, |view, cx| view.terminal_starts(cx)).ok();
+            });
+        }
         let started = thread_terminals::start_terminal(&client, thread.thread, cx);
         cx.spawn(async move |this, cx| {
-            let Some(number) = started.await.log_err() else {
-                return;
+            let number = match started.await {
+                Ok(number) => number,
+                Err(error) => {
+                    let reason = format!("{error:#}");
+                    match agent_view {
+                        Some(view) => {
+                            view.update(cx, |view, cx| view.terminal_failed(&reason, cx))
+                                .ok();
+                        }
+                        None => log::error!("couldn't start a terminal: {reason}"),
+                    }
+                    return;
+                }
             };
             this.update(cx, |this, cx| {
                 this.terminals.closing.remove(&(thread, number));

@@ -15,22 +15,11 @@ async fn wait_for_file(path: &std::path::Path) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn threads_work_in_worktrees_and_pastures() {
-    if child_process::output(tokio::process::Command::new("git").arg("--version"))
-        .await
-        .is_err()
-    {
-        return;
-    }
     let Some(server) = TestServer::start() else {
         return;
     };
     let repository = server.project_dir.path();
-    git(repository, &["init", "-q", "-b", "main"]).await;
-    git(repository, &["config", "user.name", "Test"]).await;
-    git(repository, &["config", "user.email", "test@example.com"]).await;
-    std::fs::write(repository.join("README.md"), "one\n").expect("a file");
-    git(repository, &["add", "."]).await;
-    git(repository, &["commit", "-q", "-m", "first"]).await;
+    make_repository(repository, &[("README.md", "one\n")]).await;
 
     let mut client = server.connect().await;
     assert!(
@@ -401,23 +390,11 @@ async fn threads_work_in_worktrees_and_pastures() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn threads_started_in_panes_work_in_any_folder() {
-    if child_process::output(tokio::process::Command::new("git").arg("--version"))
-        .await
-        .is_err()
-    {
-        return;
-    }
     let Some(server) = TestServer::start() else {
         return;
     };
     let repository = dunce::canonicalize(server.project_dir.path()).expect("a resolved path");
-    git(&repository, &["init", "-q", "-b", "main"]).await;
-    git(&repository, &["config", "user.name", "Test"]).await;
-    git(&repository, &["config", "user.email", "test@example.com"]).await;
-    std::fs::create_dir_all(repository.join("src")).expect("a folder");
-    std::fs::write(repository.join("src/main.rs"), "fn main() {}\n").expect("a file");
-    git(&repository, &["add", "."]).await;
-    git(&repository, &["commit", "-q", "-m", "first"]).await;
+    make_repository(&repository, &[("src/main.rs", "fn main() {}\n")]).await;
 
     let mut client = server.connect().await;
     let Response::Session(session) = client.ok(Request::SubscribeSession).await else {
@@ -537,7 +514,7 @@ async fn threads_started_in_panes_work_in_any_folder() {
 }
 
 /// A chat works in a folder of its own, made with its first message and removed with the
-/// chat. Its agent reads every project's threads, and starts or changes none.
+/// chat. Its agent reads every project's threads.
 #[tokio::test(flavor = "multi_thread")]
 async fn chats_work_in_their_own_folder_and_read_every_project() {
     let Some(server) = TestServer::start() else {
@@ -610,8 +587,8 @@ async fn chats_work_in_their_own_folder_and_read_every_project() {
     let denied = client
         .tool_failure(
             ToolCaller::Thread(chat),
-            "agentz_thread_send",
-            json!({"threadId": thread.0, "message": "hi"}),
+            "agentz_thread_interrupt",
+            json!({"threadId": thread.0}),
         )
         .await;
     assert_eq!(denied, "capability_denied");
@@ -679,12 +656,7 @@ async fn new_workspaces_are_made_as_the_first_message_is_sent() {
     let upstream = remotes.path().join("upstream");
     let origin = remotes.path().join("origin.git");
     std::fs::create_dir_all(&upstream).expect("a folder");
-    git(&upstream, &["init", "-q", "-b", "main"]).await;
-    git(&upstream, &["config", "user.name", "Test"]).await;
-    git(&upstream, &["config", "user.email", "test@example.com"]).await;
-    std::fs::write(upstream.join("README.md"), "one\n").expect("a file");
-    git(&upstream, &["add", "."]).await;
-    git(&upstream, &["commit", "-q", "-m", "first"]).await;
+    make_repository(&upstream, &[("README.md", "one\n")]).await;
     let origin_path = origin.to_string_lossy().into_owned();
     git(
         remotes.path(),
@@ -852,9 +824,29 @@ async fn new_workspaces_are_made_as_the_first_message_is_sent() {
             .is_err(),
         "the first message is still waiting"
     );
+    // Its message didn't go, so it wakes, even left snoozed over it.
+    client
+        .ok(Request::SnoozeThread {
+            thread_id: failing,
+            until: projects::indefinitely(),
+        })
+        .await;
+    client.ok(Request::KeepSnoozed(failing)).await;
+    let is_kept = move |client: &TestClient| {
+        client
+            .project_thread(failing)
+            .is_some_and(|thread| thread.snooze_kept)
+    };
+    client.wait_until(is_kept).await;
     client.ok(Request::RetryWorkspaceSetup(failing)).await;
-    client.wait_until(move |client| !is_failed(client)).await;
-    client.wait_until(is_failed).await;
+    client
+        .wait_until(move |client| {
+            is_failed(client)
+                && client
+                    .project_thread(failing)
+                    .is_some_and(|thread| thread.snoozed_until.is_none())
+        })
+        .await;
     client.ok(Request::UseLocal(failing)).await;
     client
         .wait_until(|client| {

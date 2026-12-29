@@ -64,6 +64,10 @@ impl AgentView {
             })
             .flatten();
         let panel_shows = panel.is_some();
+        if let Some(inspector) = &self.inspector {
+            let is_shown = panel_shows && !self.is_on_new_thread_screen && !self.is_kept;
+            inspector.update(cx, |inspector, cx| inspector.set_shown(is_shown, cx));
+        }
         let card_clearance = if is_card && panel_shows {
             self.card_clearance(window)
         } else {
@@ -90,6 +94,12 @@ impl AgentView {
             .flex_1()
             .min_w_0()
             .h_full()
+            .when(shows_thread, |this| {
+                this.children(
+                    self.render_crumb_line(cx)
+                        .map(|line| div().flex_none().w_full().pr(card_clearance).child(line)),
+                )
+            })
             .when(shows_thread && shows_new_thread_screen, |this| {
                 this.child(self.render_new_thread(window, cx))
             })
@@ -104,8 +114,7 @@ impl AgentView {
                         .w_full()
                         // The column moves left to stay clear of the card.
                         .pr(card_clearance)
-                        .children(self.render_crumb_line(cx))
-                        .children(self.render_find_bar(cx))
+                        .children(self.render_find_bar(window, cx))
                         .children(self.render_restore_notice(cx))
                         .children((self.renaming && self.is_phone()).then(|| {
                             // A phone has no toolbar to rename in: the rename input is a bar
@@ -239,8 +248,6 @@ impl AgentView {
                             }
                             let bar = if is_read_only {
                                 self.render_read_only_bar(cx)
-                            } else if self.is_archived {
-                                Some(self.render_archived_bar(cx))
                             } else if self.client.read(cx).shows_offline() {
                                 // Quiet for five seconds while another route is tried
                                 // (`design/connections`, topic 6 A).
@@ -282,18 +289,22 @@ impl AgentView {
                 !self.is_panel_tab && !self.is_own_tab && !self.in_mobile_shell,
                 |this| this.child(self.render_toolbar(cx)),
             )
-            // Its title is on its tab, which has no room to rename in.
-            .when(self.is_own_tab && self.renaming, |this| {
-                this.child(
-                    h_flex()
-                        .flex_none()
-                        .h(TOOLBAR_HEIGHT)
-                        .px_2()
-                        .border_b_1()
-                        .border_color(cx.theme().colors().border)
-                        .child(self.render_rename_input(cx)),
-                )
-            })
+            // Its title is on its tab, which has no room to rename in. One with a parent has it in
+            // its breadcrumb line.
+            .when(
+                self.is_own_tab && self.renaming && self.parent(cx).is_none(),
+                |this| {
+                    this.child(
+                        h_flex()
+                            .flex_none()
+                            .h(TOOLBAR_HEIGHT)
+                            .px_2()
+                            .border_b_1()
+                            .border_color(cx.theme().colors().border)
+                            .child(self.render_rename_input(cx)),
+                    )
+                },
+            )
             .child(
                 h_flex()
                     .flex_1()
@@ -408,6 +419,8 @@ impl Render for AgentView {
         self.refocus_after_drawer(window, cx);
         self.refocus_after_files(window, cx);
         self.refocus_after_cards(window, cx);
+        // The panel comes and goes with its button and with the room there is.
+        self.tell_explorer_if_shown(cx);
         self.sync_mention_query(cx);
         let menu_open = self.mention_query.is_some() || !self.matching_commands(cx).is_empty();
         self.composer
@@ -529,15 +542,31 @@ impl Render for AgentView {
                     }))
                 },
             )
-            .on_action(cx.listener(|this, _: &AllowOnce, _, cx| {
-                this.answer_first_request(acp::PermissionOptionKind::AllowOnce, cx)
-            }))
-            .on_action(cx.listener(|this, _: &AllowAlways, _, cx| {
-                this.answer_first_request(acp::PermissionOptionKind::AllowAlways, cx)
-            }))
-            .on_action(cx.listener(|this, _: &RejectOnce, _, cx| {
-                this.answer_first_request(acp::PermissionOptionKind::RejectOnce, cx)
-            }))
+            // Each only while a request takes it, as the command palette lists what's handled.
+            .when(
+                self.can_answer_first_request(acp::PermissionOptionKind::AllowOnce, cx),
+                |this| {
+                    this.on_action(cx.listener(|this, _: &AllowOnce, _, cx| {
+                        this.answer_first_request(acp::PermissionOptionKind::AllowOnce, cx)
+                    }))
+                },
+            )
+            .when(
+                self.can_answer_first_request(acp::PermissionOptionKind::AllowAlways, cx),
+                |this| {
+                    this.on_action(cx.listener(|this, _: &AllowAlways, _, cx| {
+                        this.answer_first_request(acp::PermissionOptionKind::AllowAlways, cx)
+                    }))
+                },
+            )
+            .when(
+                self.can_answer_first_request(acp::PermissionOptionKind::RejectOnce, cx),
+                |this| {
+                    this.on_action(cx.listener(|this, _: &RejectOnce, _, cx| {
+                        this.answer_first_request(acp::PermissionOptionKind::RejectOnce, cx)
+                    }))
+                },
+            )
             .on_action(cx.listener(Self::find_in_thread))
             .on_action(cx.listener(Self::scroll_to_previous_message))
             .on_action(cx.listener(Self::scroll_to_next_message))

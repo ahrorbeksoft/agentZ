@@ -1,5 +1,5 @@
-//! Sharing's Tailscale parts (round topics 6 A and 3 C): the Tailscale switch with who it runs
-//! as here, the address `tailscale serve` gives browsers, and Trust my Tailscale account. Where
+//! Sharing's Tailscale parts (round topics 6 A and 3 C): the Tailscale row with who it runs as
+//! here, and the address `tailscale serve` gives browsers. Where
 //! Tailscale isn't installed, signed in or running, or the tailnet lacks MagicDNS or HTTPS
 //! certificates, the rows say so with a link to fix it.
 
@@ -69,10 +69,10 @@ pub(super) fn tailscale_lines(status: &TailscaleStatus, cx: &App) -> (String, An
     }
 }
 
-/// The line under Browsers once they're on: the address `tailscale serve` gives them, or why
-/// it can't.
-pub(super) fn browsers_line(status: &TailscaleStatus, browsers: bool) -> Option<AnyElement> {
-    if !browsers {
+/// The line for browsers under a Tailscale that runs: the address `tailscale serve` gives
+/// them, or why it can't.
+pub(super) fn browsers_line(status: &TailscaleStatus) -> Option<AnyElement> {
+    if status.state != TailscaleState::Running {
         return None;
     }
     if let Some(error) = &status.serve_error {
@@ -107,43 +107,22 @@ pub(super) fn browsers_line(status: &TailscaleStatus, browsers: bool) -> Option<
                 .into_any_element(),
         );
     }
-    match status.state {
-        TailscaleState::Running if !status.magic_dns || !status.https => Some(
-            v_flex()
-                .debug_selector(|| "sharing-serve-needs-https".into())
-                .items_start()
-                .gap_1()
-                .child(
-                    Label::new(
-                        "Browsers need MagicDNS and HTTPS certificates on in your tailnet's \
-                         DNS settings.",
-                    )
-                    .size(LabelSize::Small)
-                    .color(Color::Warning),
+    (!status.magic_dns || !status.https).then(|| {
+        v_flex()
+            .debug_selector(|| "sharing-serve-needs-https".into())
+            .items_start()
+            .gap_1()
+            .child(
+                Label::new(
+                    "Browsers need MagicDNS and HTTPS certificates on in your tailnet's DNS \
+                     settings.",
                 )
-                .child(link("sharing-tailscale-dns", "DNS Settings", DNS_ADMIN_URL))
-                .into_any_element(),
-        ),
-        TailscaleState::Running => None,
-        _ => Some(
-            v_flex()
-                .items_start()
-                .gap_1()
-                .child(
-                    Label::new(
-                        "Browsers reach agentZ through Tailscale, which isn't running here.",
-                    )
-                    .size(LabelSize::Small)
-                    .color(Color::Muted),
-                )
-                .child(link(
-                    "sharing-browsers-install",
-                    "Get Tailscale",
-                    INSTALL_URL,
-                ))
-                .into_any_element(),
-        ),
-    }
+                .size(LabelSize::Small)
+                .color(Color::Warning),
+            )
+            .child(link("sharing-tailscale-dns", "DNS Settings", DNS_ADMIN_URL))
+            .into_any_element()
+    })
 }
 
 fn copy_button(id: &'static str, text: String, tooltip: &'static str) -> AnyElement {

@@ -102,10 +102,17 @@ pub(super) struct Unreported {
     usage: Usage,
 }
 
+/// Raised when a change to the parser finds calls in files read already: each is read again
+/// from its start. The other agents' calls, and those of files that are gone, stay, which
+/// raising the cache's version would drop.
+pub(super) const PARSER: u32 = 1;
+
 /// What the parser carries between lines, and between scans of a file that grew.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(super) struct CodexState {
+    /// The [`PARSER`] that read the file.
+    pub parser: u32,
     model: String,
     speed: Speed,
     session: String,
@@ -116,8 +123,6 @@ pub(super) struct CodexState {
     latest_cumulative_at_ms: Option<i64>,
     unreported: Option<Vec<Unreported>>,
     ledger_active: bool,
-    /// Snapshots that couldn't be counted.
-    pub malformed: u64,
     saw_session_meta: bool,
     suppressing_fork_copies: bool,
     fork_copy_anchor_ms: i64,
@@ -262,10 +267,14 @@ fn token_count(
     let Some(timestamp) = timestamp.filter(|_| !state.model.is_empty()) else {
         return;
     };
-    let last = Usage::read(info.get("last_token_usage"));
-    let raw_cumulative = info
-        .get("total_token_usage")
-        .filter(|value| !value.is_null());
+    let counters = |name: &str| info.get(name).filter(|value| !value.is_null());
+    let raw_last = counters("last_token_usage");
+    let raw_cumulative = counters("total_token_usage");
+    // Limits alone, with nothing counted.
+    if raw_last.is_none() && raw_cumulative.is_none() {
+        return;
+    }
+    let last = Usage::read(raw_last);
     let has_cumulative = raw_cumulative.is_some();
     let cumulative = Usage::read(raw_cumulative);
 
@@ -295,11 +304,16 @@ fn token_count(
     let latest_at = state.latest_cumulative_at_ms;
     let pending = state.unreported.clone();
     // A valid snapshot is the next baseline even when the request beside it isn't.
+    let unchanged = cumulative.is_some() && cumulative == previous;
     if let Some(cumulative) = cumulative {
         rebase(state, cumulative, timestamp);
+        // The last counters again, as Codex sends with a limits' refresh after an interrupted
+        // turn: the requests noted since are still to come in the next ones.
+        if unchanged {
+            state.unreported = pending.clone();
+        }
     }
     let Some(last) = last.filter(|_| !has_cumulative || cumulative.is_some()) else {
-        state.malformed += 1;
         return;
     };
     // Counters of nothing report the context's size, not a request.
@@ -307,11 +321,10 @@ fn token_count(
         state.last_signature = None;
         return;
     }
-    if cumulative.is_some() && cumulative == previous {
+    if unchanged {
         return;
     }
     if last.0[TOTAL] != last.sent() {
-        state.malformed += 1;
         return;
     }
 
@@ -323,6 +336,7 @@ fn token_count(
         // Only the same event is a replay; a later request can restart with the same counts.
         if restarted && Some(sequence_start) == state.sequence_start {
             state.last_cumulative = previous;
+            state.unreported = pending;
             if latest_at.is_none() {
                 state.latest_cumulative_at_ms = None;
             }
@@ -349,12 +363,9 @@ fn token_count(
                             state.unreported = pending;
                         }
                     }
-                    state.malformed += 1;
                     return;
                 }
             }
-        } else if !restarted && rewound {
-            state.malformed += 1;
         }
         if restarted {
             state.sequence_start = Some(sequence_start);
@@ -365,7 +376,6 @@ fn token_count(
         }
         // Moves the expected totals on, so the same snapshot sent again is stale.
         let Some(advanced) = Usage::plus(previous, &last) else {
-            state.malformed += 1;
             return;
         };
         state.last_cumulative = Some(advanced);

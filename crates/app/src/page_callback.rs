@@ -22,13 +22,24 @@ use crate::server_client::ServerClient;
 /// Sends the address the browser came back to on to the server, whose login waits for it.
 type SendAddress = Box<dyn Fn(String, &App) -> BoxFuture<'static, Result<Response>>>;
 
+/// What the browser reads once it has come back here.
+#[derive(Clone)]
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
+pub(crate) struct AnswerWords {
+    /// The title once the server took it: "Signed in to linear".
+    pub worked: String,
+    pub failed: &'static str,
+    /// The server's reason goes on the page. An MCP server's can quote the callback, so it
+    /// stays in the app.
+    pub shows_reason: bool,
+}
+
 pub(crate) struct PageCallback {
     #[cfg_attr(target_family = "wasm", allow(dead_code))]
     client: Entity<ServerClient>,
     send: SendAddress,
-    /// What the browser reads once the server took what it brought.
     #[cfg_attr(target_family = "wasm", allow(dead_code))]
-    success: &'static str,
+    words: AnswerWords,
     /// The page last opened here, or being opened while its ports are forwarded.
     opened: Option<SharedString>,
     /// The page whose ports couldn't be forwarded, and why.
@@ -55,7 +66,7 @@ impl PageCallback {
     pub(crate) fn new(
         client: Entity<ServerClient>,
         example: &'static str,
-        success: &'static str,
+        words: AnswerWords,
         send: impl Fn(String, &App) -> BoxFuture<'static, Result<Response>> + 'static,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -68,7 +79,7 @@ impl PageCallback {
         Self {
             client,
             send: Box::new(send),
-            success,
+            words,
             opened: None,
             failed: None,
             address,
@@ -273,7 +284,7 @@ impl PageCallback {
     /// to the server as a pasted address would go. False where it can't: the port is taken.
     #[cfg(not(target_family = "wasm"))]
     pub(crate) fn listen(&mut self, page: &SharedString, cx: &mut Context<Self>) -> bool {
-        use crate::loopback_callback::{Callback, listen, send_hits};
+        use crate::loopback_callback::{AnswerPages, Callback, listen, send_hits};
 
         if self
             .listening
@@ -285,7 +296,11 @@ impl PageCallback {
         let Some(callback) = Callback::of_page(page) else {
             return false;
         };
-        match listen(&callback, self.success) {
+        let pages = AnswerPages {
+            theme: crate::shell::artifact_pages::page_theme(cx),
+            words: self.words.clone(),
+        };
+        match listen(&callback, pages) {
             Ok((listener, hits)) => {
                 self.listening = Some((page.clone(), listener));
                 self._sending = send_hits(

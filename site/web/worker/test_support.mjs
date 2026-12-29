@@ -132,7 +132,8 @@ export async function registered(env, username, fill = 1) {
 
 /**
  * Stands in for Cloudflare's API (tunnels and DNS records of account `acc-1` and zone `zone-1`)
- * until `restore()`.
+ * until `restore()`. While `failing` is set, the calls it says yes to (their method and path)
+ * answer 503.
  */
 export function mockCloudflare() {
   const tunnels = new Map();
@@ -140,6 +141,14 @@ export function mockCloudflare() {
   let nextTunnel = 1;
   let nextDns = 1;
   const originalFetch = globalThis.fetch;
+  const cloudflare = {
+    tunnels,
+    dns,
+    failing: null,
+    restore() {
+      globalThis.fetch = originalFetch;
+    },
+  };
   const ok = (result) => new Response(JSON.stringify({ success: true, result }), { status: 200 });
   const missing = () => new Response(JSON.stringify({ success: false }), { status: 404 });
   globalThis.fetch = async (input, init = {}) => {
@@ -148,7 +157,14 @@ export function mockCloudflare() {
     const body = init.body ? JSON.parse(String(init.body)) : undefined;
     const pathname = url.pathname;
 
+    if (cloudflare.failing?.(method, pathname)) {
+      return new Response("Service Unavailable", { status: 503 });
+    }
     if (pathname === "/client/v4/accounts/acc-1/cfd_tunnel" && method === "POST") {
+      if (Array.from(tunnels.values()).some((t) => t.name === body.name && !t.deleted_at)) {
+        const errors = [{ code: 1013, message: "You already have a tunnel with this name" }];
+        return new Response(JSON.stringify({ success: false, errors }), { status: 409 });
+      }
       const id = `tun-${nextTunnel++}`;
       tunnels.set(id, { id, name: body.name, token: `tok-${id}`, ingress: null });
       return ok({ id, token: `tok-${id}` });
@@ -168,6 +184,10 @@ export function mockCloudflare() {
       return ok({});
     }
     const tunnelMatch = pathname.match(/^\/client\/v4\/accounts\/acc-1\/cfd_tunnel\/([^/]+)$/);
+    if (tunnelMatch && method === "GET") {
+      const tunnel = tunnels.get(tunnelMatch[1]);
+      return tunnel ? ok({ id: tunnel.id, deleted_at: tunnel.deleted_at ?? null }) : missing();
+    }
     if (tunnelMatch && method === "DELETE") {
       tunnels.delete(tunnelMatch[1]);
       return ok({});
@@ -183,6 +203,7 @@ export function mockCloudflare() {
     }
     const dnsMatch = pathname.match(/^\/client\/v4\/zones\/zone-1\/dns_records\/([^/]+)$/);
     if (dnsMatch && method === "PUT") {
+      if (!dns.has(dnsMatch[1])) return missing();
       dns.set(dnsMatch[1], { id: dnsMatch[1], ...body });
       return ok({ id: dnsMatch[1] });
     }
@@ -195,13 +216,7 @@ export function mockCloudflare() {
       { status: 404 }
     );
   };
-  return {
-    tunnels,
-    dns,
-    restore() {
-      globalThis.fetch = originalFetch;
-    },
-  };
+  return cloudflare;
 }
 
 /** The environment Cloud Relay's tests run in, with a signing key unless `signing` is false. */

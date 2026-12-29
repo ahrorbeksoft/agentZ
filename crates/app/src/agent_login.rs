@@ -35,7 +35,7 @@ use markdown::Markdown;
 use text_input::{TextInput, TextInputEvent};
 use ui::prelude::*;
 
-use crate::page_callback::PageCallback;
+use crate::page_callback::{AnswerWords, PageCallback};
 use crate::terminal_element::TerminalMode;
 use crate::terminal_entity::Terminal;
 use crate::terminal_view::TerminalView;
@@ -184,7 +184,11 @@ impl AgentLogin {
             PageCallback::new(
                 client,
                 "http://localhost:…/callback?code=…",
-                "Logged in. You can close this tab and go back to agentZ.",
+                AnswerWords {
+                    worked: "Logged in".to_string(),
+                    failed: "The login didn't work",
+                    shows_reason: true,
+                },
                 move |address, cx| {
                     let thread = thread.read(cx);
                     let Some(connection) = thread.connection() else {

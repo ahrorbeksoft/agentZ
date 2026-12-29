@@ -20,11 +20,12 @@ use agentz_protocol::accounts::{
 };
 pub(crate) use agentz_protocol::accounts::{Pace, pace};
 use gpui::{AnyElement, App, ClickEvent, FontWeight, relative};
-use ui::{Tooltip, prelude::*};
+use ui::{Tooltip, prelude::*, utils::capitalize};
 
 use crate::app_settings::UsageWindow;
 use crate::times::{format_moment, format_span};
-use model_limits::usage_tone;
+use meter::{MIN_FILL, reset_lane};
+use model_limits::{tightest, usage_tone};
 
 /// At or under this much left, a bar turns red (critically low).
 pub(crate) const CRITICAL_PERCENT: u8 = 10;
@@ -236,7 +237,6 @@ pub(crate) fn render_limit_cell(
 /// the next expires, with Use Reset, which asks first.
 pub(crate) fn render_limit_resets(
     key: &str,
-    icon: IconName,
     resets: LimitResets,
     using: bool,
     now: SystemTime,
@@ -247,7 +247,11 @@ pub(crate) fn render_limit_resets(
     h_flex()
         .debug_selector(move || selector)
         .gap_2()
-        .child(Icon::new(icon).size(IconSize::Small).color(Color::Muted))
+        .child(
+            Icon::new(IconName::RotateCcw)
+                .size(IconSize::Small)
+                .color(Color::Muted),
+        )
         // Wraps rather than pushing the button out of a narrow popover.
         .child(
             div().flex_1().min_w_0().child(
@@ -283,6 +287,7 @@ pub(crate) fn render_extra_usage(
 ) -> AnyElement {
     let selector = format!("extra-usage-{key}");
     let button_selector = format!("extra-usage-manage-{key}");
+    let summary_selector = format!("extra-usage-summary-{key}");
     h_flex()
         .debug_selector(move || selector)
         .gap_2()
@@ -298,9 +303,20 @@ pub(crate) fn render_extra_usage(
         )
         .child(
             div().flex_1().min_w_0().child(
-                Label::new(extra_usage.summary.clone())
-                    .size(LabelSize::Small)
-                    .truncate(),
+                h_flex().child(
+                    div()
+                        .id(SharedString::from(format!("extra-usage-summary-{key}")))
+                        .debug_selector(move || summary_selector)
+                        .min_w_0()
+                        .child(
+                            Label::new(extra_usage.summary.clone())
+                                .size(LabelSize::Small)
+                                .truncate(),
+                        )
+                        .when_some(extra_usage.note.clone(), |summary, note| {
+                            summary.tooltip(Tooltip::text(note))
+                        }),
+                ),
             ),
         )
         .children(manage_page.map(|url| {
@@ -355,7 +371,6 @@ pub(crate) fn render_bar(
     height: Pixels,
     cx: &App,
 ) -> AnyElement {
-    let colors = cx.theme().colors();
     let resetting = is_resetting(window, now);
     let left = if resetting { 0 } else { window.left_percent() };
     let time_left = window.time_left(now).filter(|_| !resetting);
@@ -410,6 +425,7 @@ pub(crate) fn render_bar(
                             .left_0()
                             .top_0()
                             .bottom_0()
+                            .min_w(MIN_FILL)
                             .w(relative(f32::from(left) / 100.))
                             .rounded_full()
                             .bg(fill),
@@ -425,7 +441,7 @@ pub(crate) fn render_bar(
                     .bottom_0()
                     .left(relative(share as f32))
                     .w(px(1.))
-                    .bg(colors.text.opacity(0.55)),
+                    .bg(crate::thread_inspector::rows::bar_tick(cx)),
             )
         })
         .tooltip(Tooltip::element(move |_, _| {
@@ -454,20 +470,6 @@ pub(crate) fn render_bar(
         .into_any_element()
 }
 
-pub(crate) fn capitalize(text: &str) -> String {
-    let mut characters = text.chars();
-    match characters.next() {
-        Some(first) => first.to_uppercase().chain(characters).collect(),
-        None => String::new(),
-    }
-}
-
-/// The window closest to running out. One past its reset is left out, its last read being out
-/// of date.
-fn tightest_window(windows: &[LimitWindow], now: SystemTime) -> Option<&LimitWindow> {
-    model_limits::tightest(windows, now)
-}
-
 /// The window the gauge and the pickers show, as the setting says. The current session is the
 /// shortest window, whatever it's called, but a window that's used up stops the account until it
 /// resets, so it shows in its place, however much the session has left. Without any window's
@@ -478,7 +480,7 @@ pub(crate) fn shown_window(
     now: SystemTime,
 ) -> Option<&LimitWindow> {
     match which {
-        UsageWindow::Tightest => tightest_window(windows, now),
+        UsageWindow::Tightest => tightest(windows, now),
         UsageWindow::Session => used_up_window(windows, now)
             .or_else(|| {
                 windows
@@ -487,7 +489,7 @@ pub(crate) fn shown_window(
                     .filter(|window| window.length.is_some_and(|length| !length.is_zero()))
                     .min_by_key(|window| window.length)
             })
-            .or_else(|| tightest_window(windows, now)),
+            .or_else(|| tightest(windows, now)),
     }
 }
 
@@ -506,12 +508,7 @@ pub(crate) fn format_resets_in(window: &LimitWindow, now: SystemTime) -> Option<
 /// t3code's countdown in a table's cell: `↻ 2h 13m`, `↻ under 1m`. Past the reset the cell
 /// says it's resetting instead.
 pub(crate) fn format_short_resets_in(window: &LimitWindow, now: SystemTime) -> Option<String> {
-    let remaining = window
-        .resets_at?
-        .duration_since(now)
-        .ok()
-        .filter(|remaining| !remaining.is_zero())?;
-    Some(format!("↻ {}", format_span(remaining)))
+    reset_lane(window, now).map(|lane| format!("↻ {lane}"))
 }
 
 /// When a limit resets, in a sentence: "at 16:10" today, else its day before it, "Mon 16:10".
@@ -675,7 +672,7 @@ mod tests {
         let hours = |hours: u64| Duration::from_secs(hours * 3600);
         // A 10-hour window with `elapsed` hours gone.
         let window = |used_percent: f64, elapsed: u64| LimitWindow {
-            label: "Session".into(),
+            label: "5-hour".into(),
             used_percent,
             resets_at: Some(now + hours(10 - elapsed)),
             length: Some(hours(10)),

@@ -7,6 +7,7 @@ use agentz_protocol::thread::ConnectionStatus;
 use gpui::{App, Context, Focusable, Window};
 
 use super::{AcceptSlashCommand, AgentView};
+use crate::form_fields::{FocusNextField, focus_next_within};
 use search_folding::{SearchText as _, fold_search_text};
 
 /// agentZ's command for a side question in a subchat (t3code's `/btw`).
@@ -160,10 +161,18 @@ impl AgentView {
         cx.notify();
     }
 
+    /// Whether [`Self::accept_slash_command`] has something to take: a mention, a command or
+    /// the suggested prompt.
+    pub(super) fn has_something_to_accept(&self, cx: &App) -> bool {
+        (self.mention_query.is_some() && !self.mention_matches.is_empty())
+            || !self.matching_commands(cx).is_empty()
+            || self.offered_prompt_suggestion(cx).is_some()
+    }
+
     pub(super) fn accept_slash_command(
         &mut self,
         _: &AcceptSlashCommand,
-        window: &mut Window,
+        _: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.mention_query.is_some() && !self.mention_matches.is_empty() {
@@ -180,13 +189,19 @@ impl AgentView {
                 self.accept_command(&name, cx);
             }
             None if self.accept_prompt_suggestion(cx) => {}
-            // Nothing can be sent before the login over it: Tab goes on to that.
-            None if self.shows_login_card => {
-                let card = self.login.focus_handle(cx);
-                crate::form_fields::focus_next_within(&card, true, window, cx);
-            }
             None => cx.propagate(),
         }
+    }
+
+    /// Tab in the message while the login's card is over it, as nothing can be sent before that:
+    /// on to the card.
+    pub(super) fn go_to_login_card(
+        &mut self,
+        _: &FocusNextField,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        focus_next_within(&self.login.focus_handle(cx), true, window, cx);
     }
 
     pub(super) fn accept_command(&mut self, name: &str, cx: &mut Context<Self>) {
@@ -248,12 +263,12 @@ impl AgentView {
 
     pub(crate) fn send_message(&mut self, cx: &mut Context<Self>) {
         // While the machine switches routes, Send waits for it (`design/connections`, 6 A).
-        if !self.is_archived && self.client.read(cx).is_switching() {
+        if self.client.read(cx).is_switching() {
             self.send_when_connected = true;
             cx.notify();
             return;
         }
-        if self.is_archived || !self.client.read(cx).is_online() || self.needs_login(cx) {
+        if !self.client.read(cx).is_online() || self.needs_login(cx) {
             return;
         }
         // As Zed waits for its mentions to load: the message goes once its files are there.
@@ -348,7 +363,7 @@ impl AgentView {
 
     /// Sends the agent's own compact command, as typing `/compact` does.
     pub(super) fn compact_context(&mut self, cx: &mut Context<Self>) {
-        if self.is_archived || !self.client.read(cx).is_online() || self.needs_login(cx) {
+        if !self.client.read(cx).is_online() || self.needs_login(cx) {
             return;
         }
         self.send_prompt(PromptPart::text("/compact"), cx);

@@ -12,6 +12,7 @@ use super::{
     SendNextQueuedMessage, THREAD_KEY_CONTEXT, ToggleCaseSensitive, ToggleModelSelector,
     ToggleRegex, ToggleWholeWord, dictation, thread_panel,
 };
+use crate::form_fields::FocusNextField;
 
 pub fn init(cx: &mut App) {
     crate::dictation::session::init(cx);
@@ -27,12 +28,15 @@ pub fn init(cx: &mut App) {
         // Only acted on while the slash-command menu is open.
         KeyBinding::new("up", menu::SelectPrevious, Some(KEY_CONTEXT)),
         KeyBinding::new("down", menu::SelectNext, Some(KEY_CONTEXT)),
+        // While nothing is there to accept, on to a login's card over the message.
+        KeyBinding::new("tab", FocusNextField, Some(KEY_CONTEXT)),
         KeyBinding::new("tab", AcceptSlashCommand, Some(KEY_CONTEXT)),
         // Zed's key for cycling the thinking effort steps up; with Shift, down. Shift-' is read
         // as `"`, with no Shift.
         KeyBinding::new("ctrl-'", IncreaseEffort, Some(KEY_CONTEXT)),
         KeyBinding::new("ctrl-\"", DecreaseEffort, Some(KEY_CONTEXT)),
-        // Zed's keys for its model selector and favorites: ⌥⌘/ (Ctrl-Alt-/ on Linux) and ⌥⇥.
+        // Zed's keys for its model selector and favorites: ⌥⌘/ (Ctrl-Alt-/ off macOS) and ⌥⇥
+        // (also Alt-M off macOS, below).
         KeyBinding::new(secondary!("alt-/"), ToggleModelSelector, Some(KEY_CONTEXT)),
         KeyBinding::new("alt-tab", CycleFavoriteModels, Some(KEY_CONTEXT)),
         KeyBinding::new(secondary!("1"), PickFavorite(0), Some(KEY_CONTEXT)),
@@ -49,7 +53,7 @@ pub fn init(cx: &mut App) {
         // Zed's key for pasting as it is, which t3code takes for a large paste typed in.
         KeyBinding::new(secondary!("shift-v"), PasteRaw, Some(KEY_CONTEXT)),
     ]);
-    // Zed's keys for its message queue.
+    // Zed's keys for its message queue, and a second one for the favorites.
     if cx.platform_info().is_mac() {
         cx.bind_keys([
             KeyBinding::new(
@@ -69,6 +73,9 @@ pub fn init(cx: &mut App) {
             ),
             KeyBinding::new("ctrl-alt-e", EditFirstQueuedMessage, Some(KEY_CONTEXT)),
             KeyBinding::new("ctrl-alt-backspace", ClearMessageQueue, Some(KEY_CONTEXT)),
+            // Most desktops keep Alt-Tab for switching windows. Bound after it, so this is the
+            // key that shows; Alt-Tab stays for a window manager that leaves it to the app.
+            KeyBinding::new("alt-m", CycleFavoriteModels, Some(KEY_CONTEXT)),
         ]);
     }
     cx.bind_keys([

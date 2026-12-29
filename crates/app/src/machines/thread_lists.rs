@@ -2,12 +2,11 @@
 //! the machines its filter shows (`thread_filter.rs`).
 
 use std::cmp::Ordering;
-use std::time::SystemTime;
 
 use agentz_protocol::artifacts::{Artifact, ArtifactId, PageTheme};
 use collections::HashMap;
 use gpui::{App, Context, Entity};
-use projects::{ProjectId, Thread, ThreadId, ThreadOrder, ThreadSection, order_key, project_at};
+use projects::{ProjectId, Thread, ThreadOrder, ThreadSection, order_key, project_at};
 
 use crate::app_settings::AppSettingsStore;
 use crate::project_store::ThreadStatus;
@@ -246,13 +245,14 @@ impl Machines {
 
     /// Every machine's chats the Chats entry counts: those among the threads.
     pub fn chat_count(&self, cx: &App) -> usize {
-        self.threads_where(cx, |_, thread| {
-            thread.is_chat()
-                && thread.archived_at.is_none()
-                && thread.task.is_none()
-                && !thread.is_draft
-        })
-        .len()
+        self.all_threads(cx)
+            .filter(|(_, thread)| {
+                thread.is_chat()
+                    && thread.archived_at.is_none()
+                    && thread.task.is_none()
+                    && !thread.is_draft
+            })
+            .count()
     }
 
     /// The most pressing status among every machine's chats.
@@ -287,69 +287,62 @@ impl Machines {
         });
         let order = self.thread_order(cx);
         threads.sort_by(|(a_machine, a), (b_machine, b)| {
-            let created = |thread: &Thread| thread.created_at.or(thread.last_activity_at);
-            let placement = match (a.is_pinned(), b.is_pinned()) {
-                (true, false) => Ordering::Less,
-                (false, true) => Ordering::Greater,
-                (true, true) => order_key::compare(
-                    (a.pin_order_key.as_deref(), a.pinned_at),
-                    (b.pin_order_key.as_deref(), b.pinned_at),
-                    false,
-                ),
-                (false, false) => match order {
-                    ThreadOrder::LastActivity => {
-                        return by_latest_activity((*a_machine, a), (*b_machine, b));
-                    }
-                    ThreadOrder::Created => order_key::compare(
-                        (a.active_order_key.as_deref(), created(a)),
-                        (b.active_order_key.as_deref(), created(b)),
-                        true,
-                    ),
-                },
-            };
-            placement
-                .then(b_machine.cmp(a_machine))
-                .then(b.id.cmp(&a.id))
+            in_list_order(order, (*a_machine, a), (*b_machine, b))
         });
         threads
     }
 
-    /// The active threads that are snoozed, the soonest to wake first, for the sidebar's
-    /// Snoozed shelf (t3code's).
-    pub fn snoozed_threads(&self, cx: &App) -> Vec<(MachineId, Thread)> {
-        let now = crate::clock::now();
-        let mut threads: Vec<(MachineId, Thread)> = self
-            .active_threads(cx)
-            .into_iter()
-            .filter(|(machine, thread)| self.is_snoozed(*machine, thread.id, now, cx))
-            .collect();
-        threads.sort_by_key(|(_, thread)| thread.snoozed_until);
-        threads
+    /// The threads on every machine that wait on the user, in any project and whichever the
+    /// sidebar shows, as each says so when it starts to wait. Nearly always none, so it's asked
+    /// for on every frame: no thread is copied, and the few there are come in no order.
+    pub fn waiting_threads<'a>(
+        &'a self,
+        cx: &'a App,
+    ) -> impl Iterator<Item = (MachineId, ThreadStatus, &'a Thread)> {
+        let chats_enabled = Self::chats_enabled(cx);
+        self.all_threads(cx).filter_map(move |(machine, thread)| {
+            let is_listed = thread.archived_at.is_none()
+                && thread.task.is_none()
+                && !thread.is_draft
+                && (chats_enabled || !thread.is_chat())
+                && !self.is_shell(machine, thread, cx);
+            if !is_listed {
+                return None;
+            }
+            let store = self.projects(machine, cx)?;
+            let status = store.read(cx).thread_status(thread.id)?;
+            matches!(
+                status,
+                ThreadStatus::PendingApproval | ThreadStatus::AwaitingInput
+            )
+            .then_some((machine, status, thread))
+        })
     }
 
-    /// [`projects::ProjectStore::is_thread_snoozed`] on the thread's machine.
-    pub fn is_snoozed(
+    /// Where a thread stands among [`Self::active_threads`].
+    pub fn compare_in_list(
         &self,
-        machine: MachineId,
-        thread: ThreadId,
-        now: SystemTime,
+        a: (MachineId, &Thread),
+        b: (MachineId, &Thread),
         cx: &App,
-    ) -> bool {
-        self.projects(machine, cx)
-            .is_some_and(|store| store.read(cx).is_thread_snoozed(thread, now))
+    ) -> Ordering {
+        in_list_order(self.thread_order(cx), a, b)
     }
 
     /// The order keys of every machine's threads in `section`, shown or not: those a reorder
     /// leaves free.
     pub fn order_keys(&self, section: ThreadSection, cx: &App) -> HashMap<ThreadKey, String> {
         let mut keys = HashMap::default();
-        for (machine, thread) in self.threads_where(cx, |_, thread| thread.archived_at.is_none()) {
+        for (machine, thread) in self.all_threads(cx) {
+            if thread.archived_at.is_some() {
+                continue;
+            }
             let key = match section {
-                ThreadSection::Pinned if thread.is_pinned() => thread.pin_order_key,
-                ThreadSection::Active if !thread.is_pinned() => thread.active_order_key,
-                _ => None,
+                ThreadSection::Pinned if thread.is_pinned() => &thread.pin_order_key,
+                ThreadSection::Active if !thread.is_pinned() => &thread.active_order_key,
+                _ => &None,
             };
-            if let Some(key) = key {
+            if let Some(key) = key.clone() {
                 keys.insert(
                     ThreadKey {
                         machine,
@@ -411,7 +404,7 @@ impl Machines {
     }
 
     /// Unarchived terminal threads of the visible projects running no agent CLI, latest active
-    /// first, for the sidebar's Shells shelf.
+    /// first, for the sidebar's Terminals shelf.
     pub fn shell_threads(&self, cx: &App) -> Vec<(MachineId, Thread)> {
         let scope = self.scope(cx);
         let cached = self.cached_project_groups(cx);
@@ -562,8 +555,12 @@ impl Machines {
                     .map(|thread| (machine, thread)),
             );
         }
-        threads.sort_by_key(|(_, thread)| std::cmp::Reverse(thread.archived_at));
         let count = threads.len();
+        // Folded, only how many there are shows.
+        if limit == 0 {
+            return (count, Vec::new());
+        }
+        threads.sort_by_key(|(_, thread)| std::cmp::Reverse(thread.archived_at));
         let page = threads
             .into_iter()
             .take(limit)
@@ -572,22 +569,28 @@ impl Machines {
         (count, page)
     }
 
-    pub(super) fn threads_where(
+    /// Every machine's threads.
+    pub(super) fn all_threads<'a>(
+        &'a self,
+        cx: &'a App,
+    ) -> impl Iterator<Item = (MachineId, &'a Thread)> {
+        self.clients.iter().flat_map(move |client| {
+            let client = client.read(cx);
+            let machine = client.machine();
+            let threads = client.projects().read(cx).threads();
+            threads.iter().map(move |thread| (machine, thread))
+        })
+    }
+
+    fn threads_where(
         &self,
         cx: &App,
         filter: impl Fn(MachineId, &Thread) -> bool,
     ) -> Vec<(MachineId, Thread)> {
-        let mut threads = Vec::new();
-        for client in &self.clients {
-            let client = client.read(cx);
-            let machine = client.machine();
-            for thread in client.projects().read(cx).threads() {
-                if filter(machine, thread) {
-                    threads.push((machine, thread.clone()));
-                }
-            }
-        }
-        threads
+        self.all_threads(cx)
+            .filter(|(machine, thread)| filter(*machine, thread))
+            .map(|(machine, thread)| (machine, thread.clone()))
+            .collect()
     }
 
     /// The most pressing status among the group's threads.
@@ -602,6 +605,37 @@ impl Machines {
             })
             .max()
     }
+}
+
+/// The sidebar's order of threads: the pinned ones as the user put them, then the rest.
+fn in_list_order(
+    order: ThreadOrder,
+    (a_machine, a): (MachineId, &Thread),
+    (b_machine, b): (MachineId, &Thread),
+) -> Ordering {
+    let created = |thread: &Thread| thread.created_at.or(thread.last_activity_at);
+    let placement = match (a.is_pinned(), b.is_pinned()) {
+        (true, false) => Ordering::Less,
+        (false, true) => Ordering::Greater,
+        (true, true) => order_key::compare(
+            (a.pin_order_key.as_deref(), a.pinned_at),
+            (b.pin_order_key.as_deref(), b.pinned_at),
+            false,
+        ),
+        (false, false) => match order {
+            ThreadOrder::LastActivity => {
+                return by_latest_activity((a_machine, a), (b_machine, b));
+            }
+            ThreadOrder::Created => order_key::compare(
+                (a.active_order_key.as_deref(), created(a)),
+                (b.active_order_key.as_deref(), created(b)),
+                true,
+            ),
+        },
+    };
+    placement
+        .then(b_machine.cmp(&a_machine))
+        .then(b.id.cmp(&a.id))
 }
 
 /// How the unpinned threads follow [`ThreadOrder::LastActivity`]: latest active first.

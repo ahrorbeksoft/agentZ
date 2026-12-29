@@ -4,7 +4,7 @@
 
 use serde_json::{Map, Value, json};
 
-use agentz_protocol::accounts::AgentAccount;
+use agentz_protocol::accounts::{AccountId, AgentAccount};
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::mcp_servers::{McpServer, McpServerEdit, McpTransportEdit, mcp_summary};
 use agentz_protocol::setup::{AppCall, SharedCall};
@@ -12,8 +12,8 @@ use agentz_protocol::skills::SkillFile;
 use agentz_protocol::{Request, Response};
 
 use super::{
-    CatalogAction, Failure, Server, Start, Tool, arg, bare, failure, invalid, request,
-    request_then, via_app,
+    CatalogAction, Failure, Server, Start, Tool, agent, answered, arg, bare, invalid, request,
+    via_app,
 };
 
 /// The skills and MCP tools' [`CatalogAction`], or `None` for another area's.
@@ -23,12 +23,12 @@ pub(super) fn action(
     arguments: &Map<String, Value>,
 ) -> Option<Result<CatalogAction, Failure>> {
     match tool.name {
-        "agentz_skill_list" => Some(skill_list(server, arguments)),
+        "agentz_skill_list" => Some(skill_list(arguments)),
         "agentz_skill_create" => Some(skill_create(server, arguments)),
         "agentz_skill_add_folder" => Some(skill_add_folder(server, arguments)),
         "agentz_skill_delete" => Some(skill_delete(server, arguments)),
         "agentz_skill_keep_off" => Some(skill_keep_off(server, arguments)),
-        "agentz_mcp_server_list" => Some(mcp_server_list(server, arguments)),
+        "agentz_mcp_server_list" => Some(mcp_server_list(arguments)),
         "agentz_mcp_server_save" => Some(mcp_server_save(server, arguments)),
         "agentz_mcp_server_enable" => Some(mcp_server_enable(server, arguments)),
         "agentz_mcp_server_delete" => Some(mcp_server_delete(server, arguments)),
@@ -50,14 +50,14 @@ fn shared_call(
     target: String,
     call: SharedCall,
 ) -> CatalogAction {
-    via_app(summary, lines, target, AppCall::Shared(call), None)
+    via_app(summary, lines, target, AppCall::Shared(call))
 }
 
 fn skill(name: &str, server: &Server) -> bool {
     server.skills.iter().any(|skill| skill.name == name)
 }
 
-fn skill_list(_server: &Server, arguments: &Map<String, Value>) -> Result<CatalogAction, Failure> {
+fn skill_list(arguments: &Map<String, Value>) -> Result<CatalogAction, Failure> {
     if shared(arguments) {
         return Ok(shared_call(
             String::new(),
@@ -74,7 +74,14 @@ fn skill_list(_server: &Server, arguments: &Map<String, Value>) -> Result<Catalo
                 json!({
                     "name": skill.name,
                     "description": skill.description,
-                    "keptOff": skill.kept_off.len(),
+                    "keptOff": skill
+                        .kept_off
+                        .iter()
+                        .map(|kept| json!({
+                            "agentId": kept.agent_id.to_string(),
+                            "account": kept.account.map(|account| account.0),
+                        }))
+                        .collect::<Vec<_>>(),
                 })
             })
             .collect();
@@ -93,7 +100,7 @@ fn skill_create(server: &Server, arguments: &Map<String, Value>) -> Result<Catal
             vec!["Every machine that follows Shared gets it.".to_string()],
             format!("agentz_skill_create:shared:{name}"),
             SharedCall::CreateSkill {
-                name: name,
+                name,
                 description,
                 body,
             },
@@ -153,24 +160,16 @@ fn skill_add_folder(
             "The folder's copy becomes one of agentZ's skills, named as its SKILL.md says, loaded by every account.".to_string(),
         ],
         "agentz_skill_add_folder".to_string(),
-        request_then(Request::AddSkill(files), move |server, result, finish| {
-            finish(
-                server,
-                match result {
-                    Ok(Response::Ok) => Ok(json!({
-                        "added": server
-                            .skills
-                            .iter()
-                            .find(|skill| !before.contains(&skill.name))
-                            .map(|skill| skill.name.clone()),
-                    })),
-                    Ok(_) => Err(failure(
-                        "orchestration_error",
-                        "unexpected response".to_string(),
-                    )),
-                    Err(error) => Err(failure("orchestration_error", error.to_string())),
-                },
-            );
+        answered(Request::AddSkill(files), move |server, response| {
+            matches!(response, Response::Ok).then(|| {
+                json!({
+                    "added": server
+                        .skills
+                        .iter()
+                        .find(|skill| !before.contains(&skill.name))
+                        .map(|skill| skill.name.clone()),
+                })
+            })
         }),
     ))
 }
@@ -204,13 +203,43 @@ fn skill_delete(server: &Server, arguments: &Map<String, Value>) -> Result<Catal
     Ok(action)
 }
 
+/// The accounts keeping something off: the one named, or every one of the agent's.
+fn kept_off_accounts(
+    server: &Server,
+    agent_id: &AgentId,
+    arguments: &Map<String, Value>,
+) -> Result<Vec<AgentAccount>, Failure> {
+    let accounts = server.accounts.get(agent_id);
+    let ids: Vec<AccountId> = match arg::account(arguments, "account")? {
+        Some(id) if accounts.account(id).is_some() => vec![id],
+        Some(id) => return Err(invalid(format!("{agent_id} has no account {id}."))),
+        None if accounts.accounts.is_empty() => {
+            return Err(invalid(format!("{agent_id} has no accounts.")));
+        }
+        None => accounts.accounts.iter().map(|account| account.id).collect(),
+    };
+    let on = |id| AgentAccount {
+        agent_id: agent_id.clone(),
+        account: Some(id),
+    };
+    Ok(ids.into_iter().map(on).collect())
+}
+
+/// Adds the accounts to those keeping something off, or takes them out.
+fn change_kept_off(kept_off: &mut Vec<AgentAccount>, accounts: Vec<AgentAccount>, keeps: bool) {
+    kept_off.retain(|kept| !accounts.contains(kept));
+    if keeps {
+        kept_off.extend(accounts);
+    }
+}
+
 fn skill_keep_off(
     server: &Server,
     arguments: &Map<String, Value>,
 ) -> Result<CatalogAction, Failure> {
     let name = arg::text(arguments, "name");
-    let agent_id = AgentId::new(arg::text(arguments, "agentId"));
-    let on = !arg::boolean(arguments, "keptOff");
+    let agent_id = agent(server, arguments)?;
+    let keeps = arg::boolean(arguments, "keptOff");
     let account = arg::account(arguments, "account")?;
     if shared(arguments) {
         return Err(invalid(
@@ -221,16 +250,8 @@ fn skill_keep_off(
         return Err(invalid(format!("There's no skill {name}.")));
     };
     let mut kept_off = skill.kept_off.clone();
-    let entry = AgentAccount {
-        agent_id: agent_id.clone(),
-        account,
-    };
-    if on {
-        kept_off.retain(|kept| kept != &entry);
-    } else if !kept_off.contains(&entry) {
-        kept_off.push(entry);
-    }
-    let keeps = !on;
+    let accounts = kept_off_accounts(server, &agent_id, arguments)?;
+    change_kept_off(&mut kept_off, accounts, keeps);
     Ok(bare(
         format!(
             "{} the skill \"{name}\" on {agent_id}",
@@ -256,10 +277,7 @@ fn mcp_server(name: &str, server: &Server) -> Option<McpServer> {
         .cloned()
 }
 
-fn mcp_server_list(
-    _server: &Server,
-    arguments: &Map<String, Value>,
-) -> Result<CatalogAction, Failure> {
+fn mcp_server_list(arguments: &Map<String, Value>) -> Result<CatalogAction, Failure> {
     if shared(arguments) {
         return Ok(shared_call(
             String::new(),
@@ -277,7 +295,8 @@ fn mcp_server_list(
 
 /// The call's `McpServerEdit`: exactly one endpoint, and `args`/`env`/`headers` only when
 /// the call gives them — `merged` then keeps the stored ones (secrets included) where the
-/// endpoint is unchanged. Secret-looking values never reach here (`reject_secrets`).
+/// endpoint is unchanged. A secret here is one the user typed (`asked_secrets.rs`): a literal
+/// never gets this far (`reject_secrets`).
 fn mcp_server_edit(arguments: &Map<String, Value>) -> Result<McpServerEdit, Failure> {
     let name = arg::text(arguments, "name");
     let command = arg::opt_text(arguments, "command");
@@ -342,7 +361,21 @@ fn mcp_server_save(
         ));
     }
     let previous = mcp_server(&replacing.clone().unwrap_or_else(|| name.clone()), server);
+    if let Some(replacing) = &replacing
+        && previous.is_none()
+    {
+        return Err(invalid(format!("There's no MCP server {replacing}.")));
+    }
+    // The one of its name is the one it changes, whether or not the call says so.
+    let replacing = previous.as_ref().map(|previous| previous.name.clone());
     let merged = edit.merged(previous.as_ref()).map_err(invalid)?;
+    // As saving it would, but before the user is asked for a secret it couldn't keep.
+    let others = server
+        .mcp_servers
+        .iter()
+        .map(|other| other.name.as_str())
+        .filter(|other| Some(*other) != replacing.as_deref());
+    merged.validate(others).map_err(invalid)?;
     let updating = previous.is_some();
     let action = bare(
         format!("Save the MCP server {name}"),
@@ -377,10 +410,7 @@ fn mcp_server_enable(
             ),
             Vec::new(),
             format!("agentz_mcp_server_enable:shared:{name}"),
-            SharedCall::SetMcpServerEnabled {
-                name: name,
-                enabled,
-            },
+            SharedCall::SetMcpServerEnabled { name, enabled },
         ));
     }
     if mcp_server(&name, server).is_none() {
@@ -394,10 +424,7 @@ fn mcp_server_enable(
         Vec::new(),
         format!("agentz_mcp_server_enable:{name}"),
         request(
-            Request::SetMcpServerEnabled {
-                name: name,
-                enabled,
-            },
+            Request::SetMcpServerEnabled { name, enabled },
             json!({"enabled": enabled}),
         ),
     ))
@@ -413,7 +440,7 @@ fn mcp_server_delete(
             format!("Delete Shared's MCP server \"{name}\""),
             vec!["It leaves every machine that follows Shared.".to_string()],
             format!("agentz_mcp_server_delete:shared:{name}"),
-            SharedCall::DeleteMcpServer { name: name },
+            SharedCall::DeleteMcpServer { name },
         );
         return Ok(action);
     }
@@ -437,7 +464,7 @@ fn mcp_server_keep_off(
     arguments: &Map<String, Value>,
 ) -> Result<CatalogAction, Failure> {
     let name = arg::text(arguments, "name");
-    let agent_id = AgentId::new(arg::text(arguments, "agentId"));
+    let agent_id = agent(server, arguments)?;
     let account = arg::account(arguments, "account")?;
     let keeps = arg::boolean(arguments, "keptOff");
     if shared(arguments) {
@@ -449,17 +476,8 @@ fn mcp_server_keep_off(
         return Err(invalid(format!("There's no MCP server {name}.")));
     };
     let mut kept_off = server_entry.kept_off;
-    let entry = AgentAccount {
-        agent_id: agent_id.clone(),
-        account,
-    };
-    if keeps {
-        if !kept_off.contains(&entry) {
-            kept_off.push(entry);
-        }
-    } else {
-        kept_off.retain(|kept| kept != &entry);
-    }
+    let accounts = kept_off_accounts(server, &agent_id, arguments)?;
+    change_kept_off(&mut kept_off, accounts, keeps);
     Ok(bare(
         format!(
             "{} the MCP server {name} on {agent_id}",
@@ -468,10 +486,7 @@ fn mcp_server_keep_off(
         Vec::new(),
         format!("agentz_mcp_server_keep_off:{name}:{agent_id}:{account:?}"),
         request(
-            Request::SetMcpServerKeptOff {
-                name: name,
-                kept_off,
-            },
+            Request::SetMcpServerKeptOff { name, kept_off },
             json!({"keptOff": keeps}),
         ),
     ))

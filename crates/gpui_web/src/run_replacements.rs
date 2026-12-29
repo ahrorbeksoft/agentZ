@@ -1,4 +1,4 @@
-use crate::canvas_fallback::classify_canvas_fallback;
+use crate::canvas_fallback::{classify_canvas_fallback, is_joined_emoji, is_private_use};
 use gpui::{FontId, FontRun, LineLayout, Pixels, Point, ShapedGlyph, ShapedGlyphs, ShapedRun};
 use smallvec::SmallVec;
 use std::ops::Range;
@@ -50,10 +50,13 @@ pub(crate) fn collect_candidates(
         }
         let fallback = match classify_canvas_fallback(grapheme) {
             Some(fallback) => fallback,
-            None if allow_any_missing && !grapheme.is_ascii() => {
+            // No system font has private-use characters, a prompt's symbols, so the browser would
+            // draw boxes. Left missing, they're reported and a font can be loaded for them.
+            None if allow_any_missing && !grapheme.is_ascii() && !is_private_use(grapheme) => {
+                let is_emoji = is_joined_emoji(grapheme);
                 crate::canvas_fallback::CanvasFallback {
-                    is_emoji: false,
-                    emoji_presentation: false,
+                    is_emoji,
+                    emoji_presentation: is_emoji,
                 }
             }
             None => continue,
@@ -404,6 +407,55 @@ mod tests {
                 .is_some_and(|s| s.missing)
         );
         Ok(())
+    }
+
+    #[test]
+    fn missing_emoji_are_drawn_in_color_and_letters_as_text() {
+        // The one candidate of a single missing grapheme: is it an emoji, drawn in color?
+        let drawn = |grapheme: &str| {
+            let mut layout = layout(&[1]);
+            layout.runs[0].glyphs = ShapedGlyphs::from_vec(vec![source_glyph(0, 0.0, 0, false)]);
+            let font_runs = [FontRun {
+                len: grapheme.len(),
+                font_id: FontId(7),
+            }];
+            collect_candidates(grapheme, &font_runs, &layout, true)
+                .iter()
+                .map(|candidate| (candidate.is_emoji, candidate.color))
+                .collect::<Vec<_>>()
+        };
+        for emoji in [
+            "🤷\u{200d}♂\u{fe0f}",
+            "🏃🏽\u{200d}♀\u{fe0f}",
+            // Without its last selector.
+            "👨\u{200d}⚕",
+        ] {
+            assert_eq!(drawn(emoji), [(true, true)], "{emoji}");
+        }
+        // An emoji that asks for text presentation.
+        assert_eq!(drawn("⚕\u{fe0e}"), [(true, false)]);
+        // Devanagari and Arabic letters with a joiner.
+        for letters in ["क\u{94d}\u{200d}", "ه\u{200d}"] {
+            assert_eq!(drawn(letters), [(false, false)], "{letters}");
+        }
+    }
+
+    #[test]
+    fn private_use_characters_stay_missing() {
+        // A prompt's rounded cap: reported as missing, it loads the font that has it.
+        let text = "\u{e0b4}Қ";
+        let mut layout = layout(&[2]);
+        layout.runs[0].glyphs = ShapedGlyphs::from_vec(vec![
+            source_glyph(0, 0.0, 0, false),
+            source_glyph(3, 10.0, 0, false),
+        ]);
+        let font_runs = [FontRun {
+            len: text.len(),
+            font_id: FontId(7),
+        }];
+        let candidates = collect_candidates(text, &font_runs, &layout, true);
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].source, 3..5);
     }
 
     fn glyph(index: usize) -> ShapedGlyph {

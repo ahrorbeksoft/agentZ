@@ -18,7 +18,7 @@ use super::{
     SettingsPageEvent,
 };
 use crate::agent_login::{AgentLogin, LoginLayout, LoginStep};
-use crate::controls::{ActionButton, ActionSize};
+use crate::controls::{ActionButton, ActionSize, error_line};
 use crate::dialog_layout::{
     DialogFrame, FooterRole, dialog_body, dialog_footer, dialog_surface, dialog_title,
     footer_button, in_sheet,
@@ -76,7 +76,7 @@ impl SettingsPage {
     /// Add Account opens its dialog, and the server makes the account's folder. The account
     /// arrives with the agent's accounts, which opens its login session, and the dialog logs
     /// it in.
-    pub(super) fn add_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn add_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(panel) = self.agent_panel() else {
             return;
         };
@@ -375,7 +375,7 @@ impl SettingsPage {
                                     div()
                                         .debug_selector(|| "add-account-error".into())
                                         .pt_2()
-                                        .child(render_account_error(error))
+                                        .child(error_line(error))
                                 })),
                         )
                         .child(dialog_footer(None, buttons, window, cx))
@@ -712,7 +712,7 @@ pub(super) struct AccountDialogState {
 
 /// What an agent's account dialog shows.
 pub(super) enum DialogContent {
-    /// An account's whole card, `None` being the External account.
+    /// An account's whole card.
     Account(Option<AccountId>),
     Adding(AddingAccount),
 }
@@ -740,11 +740,6 @@ impl SettingsPage {
             cx.notify();
         }
     }
-}
-
-/// Why the last change to an account failed.
-pub(super) fn render_account_error(error: SharedString) -> Label {
-    Label::new(error).size(LabelSize::Small).color(Color::Error)
 }
 
 /// Where an account's card is drawn.

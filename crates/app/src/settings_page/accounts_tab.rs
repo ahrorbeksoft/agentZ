@@ -4,12 +4,12 @@
 use agentz_protocol::Request;
 use agentz_protocol::accounts::{AccountChange, AccountId, AccountSupport, AgentAccounts};
 use agentz_protocol::thread::{AuthStatus, ConnectionStatus};
-use gpui::{AnyElement, App, Context, Focusable, Window};
+use gpui::{AnyElement, Context, Focusable, Window};
 use text_input::TextInput;
 use ui::prelude::*;
 use util::ResultExt as _;
 
-use super::account_dialog::{CardPlace, DialogContent, render_account_error};
+use super::account_dialog::{CardPlace, DialogContent};
 use super::account_entries::{
     AccountEntry, account_entry, account_selector, account_tag, login_method_subject,
     render_entry_avatar,
@@ -19,230 +19,45 @@ use super::account_sync;
 use super::agent_panel::{AccountRename, AccountState};
 use super::rows::{ContentRow, render_loading_row, render_section_title, render_status_row};
 use super::{
-    ACCOUNT_COLUMN_WIDTH, ACCOUNT_SPACING, AVATAR_SIZE, LINE_AVATAR_SIZE, SECTION_SPACING,
-    SettingsPage, SettingsPageEvent, USAGE_COLUMN_GAP, USAGE_COLUMN_MIN_WIDTH, USAGE_COLUMN_WIDTH,
+    ACCOUNT_COLUMN_WIDTH, ACCOUNT_SPACING, LINE_AVATAR_SIZE, SECTION_SPACING, SettingsPage,
+    SettingsPageEvent, USAGE_COLUMN_GAP, USAGE_COLUMN_MIN_WIDTH, USAGE_COLUMN_WIDTH,
 };
 use crate::confirm_dialog::ConfirmRequest;
-use crate::controls::{ActionButton, ActionStyle, account_badge, avatar, status_dot};
-use crate::quick_loading::ask_again_button;
+use crate::controls::{error_line, status_dot};
 use crate::status_marks::render_failed_icon;
 use crate::usage_limits::render_limit_cell;
 
 impl SettingsPage {
-    /// The account card: who the agent is logged in as, with Change Account and Log Out; or
-    /// that it isn't, with a row for each way it offers to log in; or the login in progress.
-    /// The page a login asks to open shows in the card, other requests for input under it.
+    /// The Account tab of an agent agentZ can't keep accounts for, which it doesn't run: why.
     pub(super) fn render_account_tab(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(panel) = self.agent_panel() else {
             return div().into_any_element();
         };
-        let account = &panel.external;
-        let colors = cx.theme().colors().clone();
-        let status_colors = cx.theme().status().clone();
-        let connection = account.connection.read(cx);
-        let agent_name = connection.agent_name().clone();
-        let state = AccountState::of(connection);
-        let has_auth_methods = !connection.auth_methods().is_empty();
-        let can_log_out = connection.supports_logout();
-        let auth_status = connection
-            .auth_status()
-            .filter(|status| status.is_logged_in())
-            .cloned();
-        let auth_error = connection.auth_error().cloned();
-        let failure = match connection.status() {
-            ConnectionStatus::Failed(error) => Some(error.clone()),
-            _ => None,
-        };
-        // Agents that don't report their account leave the method last used from agentZ.
-        let login_method = connection
-            .client()
-            .read(cx)
-            .agent_settings(&panel.agent_id.0)
-            .login_method;
-        let machine = self.machines.read(cx).label(self.agents_machine, cx);
-        // Checking shows its own line in the card's place.
-        let check_again = ask_again_button(
-            "account-check",
-            "Check Again",
-            false,
-            cx.listener(|this, _, _, cx| {
-                if let Some(panel) = this.agent_panel_mut() {
-                    panel
-                        .external
-                        .connection
-                        .update(cx, |connection, cx| connection.check_login(cx));
-                }
-            }),
-        );
-
-        let mut rows: Vec<AnyElement> = Vec::new();
-        let mut shows_login = false;
-        // Agents that report no account show the method as the card's title.
-        let mut title_shows_method = false;
-        match state {
-            AccountState::Connecting => rows.push(render_loading_row(format!(
-                "Checking whether {agent_name} is logged in…"
-            ))),
-            AccountState::Failed => rows.push(render_status_row(
+        let colors = cx.theme().colors();
+        let connection = panel.external.connection.read(cx);
+        let agent_name = connection.agent_name();
+        let row = match connection.status() {
+            ConnectionStatus::Failed(error) => render_status_row(
                 render_failed_icon().into_any_element(),
                 format!("Couldn't start {agent_name}").into(),
-                failure.map(|error| (error, Color::Error)),
-                vec![
-                    ActionButton::new("account-retry", "Retry")
-                        .on_click(cx.listener(|this, _, window, cx| this.reopen_agent(window, cx)))
-                        .into_any_element(),
-                ],
-            )),
-            AccountState::LoggingIn => shows_login = true,
-            AccountState::LoggedOut => {
-                let subtitle = match auth_error {
-                    Some(error) => (error, Color::Error),
-                    None if has_auth_methods => (
-                        format!(
-                            "Choose how {agent_name} logs in. Every thread with it shares the \
-                             login."
-                        )
-                        .into(),
-                        Color::Muted,
-                    ),
-                    None => (
-                        format!(
-                            "{agent_name} doesn't offer logging in from agentZ. Log in where it \
-                             runs, then check again."
-                        )
-                        .into(),
-                        Color::Muted,
-                    ),
-                };
-                rows.push(render_status_row(
-                    status_dot(status_colors.warning).into_any_element(),
-                    "Not logged in".into(),
-                    Some(subtitle),
-                    vec![check_again],
-                ));
-                shows_login = has_auth_methods;
-            }
-            AccountState::LoggedIn => {
-                let email = auth_status
-                    .as_ref()
-                    .and_then(|status| status.account.as_ref())
-                    .and_then(|account| account.email.clone());
-                title_shows_method = email.is_none()
-                    && auth_status
-                        .as_ref()
-                        .is_none_or(|status| status.label.is_none());
-                let title: SharedString = match &email {
-                    Some(email) => email.clone().into(),
-                    None => logged_in_title(auth_status.as_ref(), login_method.as_deref()),
-                };
-                let details = auth_status
-                    .as_ref()
-                    .map(account_details)
-                    .filter(|details| !details.is_empty())
-                    .map(|details| SharedString::from(details.join(" · ")));
-                let mut actions = Vec::new();
-                if has_auth_methods {
-                    actions.push(if account.changing_account {
-                        ActionButton::new("account-change", "Cancel")
-                            .style(ActionStyle::Ghost)
-                            .on_click(
-                                cx.listener(|this, _, _, cx| this.set_changing_account(false, cx)),
-                            )
-                            .into_any_element()
-                    } else {
-                        ActionButton::new("account-change", "Change Account")
-                            .on_click(
-                                cx.listener(|this, _, _, cx| this.set_changing_account(true, cx)),
-                            )
-                            .into_any_element()
-                    });
-                }
-                if can_log_out && !account.changing_account {
-                    actions.push(
-                        ActionButton::new("account-logout", "Log Out")
-                            .style(ActionStyle::Ghost)
-                            .on_click(
-                                cx.listener(|this, _, _, cx| this.confirm_logout(None, None, cx)),
-                            )
-                            .into_any_element(),
-                    );
-                }
-                rows.push(
-                    h_flex()
-                        .px_4()
-                        .py_3()
-                        .gap_3()
-                        .child(match &email {
-                            Some(email) => avatar(email, None, AVATAR_SIZE, cx),
-                            None => account_badge(AVATAR_SIZE, cx),
-                        })
-                        .child(
-                            v_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .gap_0p5()
-                                .child(crate::privacy::blur_emails_in_text(
-                                    &format!("account-single-title-{title}"),
-                                    title.clone(),
-                                    |part| Label::new(part).truncate(),
-                                    cx,
-                                ))
-                                .children(details.map(|details| {
-                                    crate::privacy::blur_emails_in_text(
-                                        &format!("account-single-detail-{title}"),
-                                        details,
-                                        |part| {
-                                            Label::new(part)
-                                                .size(LabelSize::Small)
-                                                .color(Color::Muted)
-                                                .truncate()
-                                        },
-                                        cx,
-                                    )
-                                })),
-                        )
-                        .children(actions)
-                        .into_any_element(),
-                );
-                shows_login = account.changing_account;
-            }
-        }
-        let cards: Vec<AnyElement> = account
-            .elicitation_cards
-            .iter()
-            .map(|card| card.clone().into_any_element())
-            .collect();
-
-        v_flex()
-            .gap_5()
-            .child(
-                v_flex()
-                    .debug_selector(|| "account-card".into())
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(colors.border)
-                    .bg(colors.panel_background)
-                    .overflow_hidden()
-                    .children(rows)
-                    .when(shows_login, |card| card.child(account.login.clone())),
-            )
-            .when(state == AccountState::LoggedIn, |tab| {
-                tab.child(render_login_source(
-                    &agent_name,
-                    &machine,
-                    login_method.as_deref(),
-                    title_shows_method,
-                    can_log_out,
-                    cx,
-                ))
-            })
-            .children(cards)
+                Some((error.clone(), Color::Error)),
+                Vec::new(),
+            ),
+            _ => render_loading_row(format!("Checking whether {agent_name} is logged in…")),
+        };
+        div()
+            .debug_selector(|| "account-card".into())
+            .rounded_lg()
+            .border_1()
+            .border_color(colors.border)
+            .bg(colors.panel_background)
+            .overflow_hidden()
+            .child(row)
             .into_any_element()
     }
 
     /// The Account tab of an agent that can have more accounts: a card per account under
-    /// "Accounts" and Add Account, the External account first while it's listed. Each card is a
-    /// row of the page's list, so a scroll lays out only the cards in view.
+    /// "Accounts" and Add Account. Each card is a row of the page's list, so a scroll lays out only the cards in view.
     pub(super) fn render_accounts_tab(
         &self,
         support: &AccountSupport,
@@ -345,7 +160,7 @@ impl SettingsPage {
             .account_error
             .clone()
             .filter(|_| panel.dialog.is_none())
-            .map(|error| render_account_error(error).into_any_element());
+            .map(|error| error_line(error).into_any_element());
         let line_count = lines.len();
         std::iter::once(ContentRow::section(header))
             .chain(
@@ -500,9 +315,6 @@ impl SettingsPage {
                                                 cx,
                                             ),
                                         ))
-                                        .when(account.is_none(), |name| {
-                                            name.child(account_tag("External", Color::Muted, cx))
-                                        })
                                         .when(default == account, |name| {
                                             name.child(account_tag("Default", Color::Accent, cx))
                                         })
@@ -755,13 +567,6 @@ impl SettingsPage {
         let label = Some(name).filter(|name| !name.is_empty());
         self.update_account(rename.account, AccountChange::Rename(label), cx);
     }
-
-    fn set_changing_account(&mut self, changing_account: bool, cx: &mut Context<Self>) {
-        if let Some(panel) = self.agent_panel_mut() {
-            panel.external.changing_account = changing_account;
-        }
-        cx.notify();
-    }
 }
 
 /// "Logged in as …" with the account the agent reported (Claude Agent and Codex report one),
@@ -800,76 +605,6 @@ fn account_column(cell: Div) -> Div {
 /// way before the account's name does.
 pub(super) fn usage_cells(width: Pixels, min_width: Pixels) -> Div {
     div().w(width).min_w(min_width).flex_shrink(100.)
-}
-
-/// Under the account card: that agentZ logged the agent in, with which method, or that it was
-/// logged in outside agentZ (as by its own CLI), which a callout explains since logging out here
-/// logs that login out too. Either way, every thread with the agent on the machine shares it.
-fn render_login_source(
-    agent_name: &SharedString,
-    machine: &SharedString,
-    login_method: Option<&str>,
-    title_shows_method: bool,
-    can_log_out: bool,
-    cx: &App,
-) -> AnyElement {
-    let Some(method) = login_method else {
-        let colors = cx.theme().colors();
-        let heading = "External login.";
-        let text = format!(
-            "{heading} {agent_name} found the login it already had on {machine} (from its CLI or \
-             its own settings). Every thread with it uses this login{}",
-            if can_log_out {
-                ", and logging out here logs out the CLI too."
-            } else {
-                "."
-            }
-        );
-        let heading_style = gpui::HighlightStyle {
-            color: Some(colors.text),
-            font_weight: Some(gpui::FontWeight::MEDIUM),
-            ..Default::default()
-        };
-        return h_flex()
-            .debug_selector(|| "login-source-external".into())
-            .items_start()
-            .gap_2p5()
-            .px_3()
-            .py_2p5()
-            .rounded_lg()
-            .border_1()
-            .border_color(colors.border)
-            .child(
-                div().pt(px(1.)).child(
-                    Icon::new(IconName::Info)
-                        .size(IconSize::Small)
-                        .color(Color::Accent),
-                ),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_ui_sm(cx)
-                    .text_color(colors.text_muted)
-                    .child(
-                        gpui::StyledText::new(text)
-                            .with_highlights([(0..heading.len(), heading_style)]),
-                    ),
-            )
-            .into_any_element();
-    };
-    let subject = login_method_subject(method).filter(|_| !title_shows_method);
-    let source = match subject {
-        Some(subject) => format!("Logged in from agentZ with {subject}."),
-        None => "Logged in from agentZ.".to_string(),
-    };
-    Label::new(format!(
-        "{source} Every thread with {agent_name} on {machine} uses this login."
-    ))
-    .size(LabelSize::Small)
-    .color(Color::Muted)
-    .into_any_element()
 }
 
 /// The rest of what the agent said about the account: how it's logged in (when the title

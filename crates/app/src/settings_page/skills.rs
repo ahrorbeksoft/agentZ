@@ -19,15 +19,17 @@ use gpui::{AnyElement, App, Context, Window};
 use ui::{ContextMenu, ContextMenuEntry, PopoverMenu, Tooltip, prelude::*};
 use util::ResultExt as _;
 
-use super::accounts_menu::{KeptOffItem, account_groups, render_accounts_menu};
+use conflicts::MachineConflicts;
+
+use super::accounts_menu::{AccountGroup, KeptOffItem, account_groups, render_accounts_menu};
 use super::header::PageHeader;
 use super::rows::render_row_title;
 use super::search::wrap_section;
 use super::sharing::{MachineScope, count_summary};
 use super::{SettingsPage, account_entry, account_tag, on_page, render_section};
+use crate::controls::error_line;
 use crate::machines::MachineId;
 use crate::shared_settings::{self, SharedSection, SharedSkill};
-use crate::status_marks::render_failed_icon;
 
 pub(super) use form::SkillForm;
 pub(crate) use github::AddFromGitHubDialog;
@@ -78,13 +80,13 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         match &self.skills_page {
-            SkillsPage::List => self.render_skill_list(window, cx),
+            SkillsPage::List => self.render_skill_list(cx),
             SkillsPage::Create(form) => self.render_skill_form(form, window, cx),
         }
     }
 
     /// A machine's skills, after "Use shared settings" once Shared is offered.
-    fn render_skill_list(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn render_skill_list(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let machine = match self.lists_view(SharedSection::Skills, cx) {
             MachineScope::Shared => return self.render_shared_skill_list(cx),
             MachineScope::Machine(machine) => machine,
@@ -103,11 +105,21 @@ impl SettingsPage {
         if skills.is_empty() {
             rows.push(render_no_skills("No global skills installed.", cx));
         } else {
+            let groups = account_groups(
+                self.registry(cx).read(cx).agents(),
+                self.agents_client(cx).read(cx),
+                |agent| {
+                    agent
+                        .accounts
+                        .as_ref()
+                        .is_some_and(|accounts| accounts.loads_skills)
+                },
+            );
             rows.extend(
                 skills
                     .iter()
                     .enumerate()
-                    .map(|(index, skill)| self.render_skill_row(index, skill, window, cx)),
+                    .map(|(index, skill)| self.render_skill_row(index, skill, &groups, cx)),
             );
         }
         let list = render_section(
@@ -128,10 +140,11 @@ impl SettingsPage {
         let rows = if skills.is_empty() {
             vec![render_no_skills("No shared skills yet.", cx)]
         } else {
+            let conflicts = self.skill_conflicts(cx);
             skills
                 .iter()
                 .enumerate()
-                .map(|(index, skill)| self.render_shared_skill_row(index, skill, cx))
+                .map(|(index, skill)| self.render_shared_skill_row(index, skill, &conflicts, cx))
                 .collect()
         };
         let section = render_section(
@@ -162,6 +175,7 @@ impl SettingsPage {
         &self,
         index: usize,
         skill: &SharedSkill,
+        conflicts: &[MachineConflicts],
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let skill_path = shared_settings::skill_folder(
@@ -188,7 +202,7 @@ impl SettingsPage {
                             .color(Color::Muted)
                             .line_clamp(5),
                     )
-                    .children(self.render_skill_conflicts(index, &skill.name, cx)),
+                    .children(self.render_skill_conflicts(index, &skill.name, conflicts, cx)),
             )
             .child(
                 h_flex()
@@ -238,33 +252,28 @@ impl SettingsPage {
         &self,
         index: usize,
         skill: &Skill,
-        window: &mut Window,
+        groups: &Rc<Vec<AccountGroup>>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let reasons = self.skip_reasons(skill, cx);
         let client = self.agents_client(cx);
-        let groups = account_groups(
-            self.registry(cx).read(cx).agents(),
-            client.read(cx),
-            |agent| {
-                agent
-                    .accounts
-                    .as_ref()
-                    .is_some_and(|accounts| accounts.loads_skills)
-            },
-        );
         let page = cx.weak_entity();
         let accounts_menu = render_accounts_menu(
             KeptOffItem::Skill(skill.name.clone()),
-            groups,
+            groups.clone(),
             client.clone(),
             Rc::new(move |request, cx| {
                 page.update(cx, |page, cx| {
-                    page.send_skill_request(&client, request, "Couldn't change the skill", cx)
+                    page.send_skill_request(
+                        &client,
+                        request,
+                        "Couldn't change the skill",
+                        |_| {},
+                        cx,
+                    )
                 })
                 .log_err();
             }),
-            window,
             cx,
         );
         let is_given = self.is_given_skill(&skill.name, cx);
@@ -354,15 +363,23 @@ impl SettingsPage {
                             .filter(|_| !is_given && skill.source.is_some()),
                         |actions, update| {
                             let name = skill.name.clone();
+                            let is_updating = self
+                                .updating_skills
+                                .contains(&(self.agents_machine, name.clone()));
                             let page = cx.weak_entity();
                             actions.child(
                                 div()
                                     .debug_selector(move || format!("skill-update-{index}"))
                                     .child(
-                                        Button::new(("skill-update", index), "Update")
-                                            .style(ButtonStyle::Outlined)
-                                            .label_size(LabelSize::Small)
-                                            .on_click(move |_, _, cx| {
+                                        Button::new(
+                                            ("skill-update", index),
+                                            if is_updating { "Updating…" } else { "Update" },
+                                        )
+                                        .style(ButtonStyle::Outlined)
+                                        .label_size(LabelSize::Small)
+                                        .disabled(is_updating)
+                                        .on_click(
+                                            move |_, _, cx| {
                                                 page.update(cx, |page, cx| {
                                                     page.update_repo_skill(
                                                         name.clone(),
@@ -371,7 +388,8 @@ impl SettingsPage {
                                                     )
                                                 })
                                                 .log_err();
-                                            }),
+                                            },
+                                        ),
                                     ),
                             )
                         },
@@ -612,12 +630,8 @@ fn short_commit(commit: &str) -> &str {
 }
 
 pub(super) fn render_error(error: SharedString, selector: &'static str) -> AnyElement {
-    h_flex()
+    error_line(error)
         .debug_selector(move || selector.into())
-        .gap_2()
-        .items_start()
-        .child(render_failed_icon())
-        .child(Label::new(error).size(LabelSize::Small).color(Color::Error))
         .into_any_element()
 }
 
@@ -633,14 +647,17 @@ fn open_shared_skill(skill_path: &std::path::Path, cx: &mut App) {
     cx.open_with_system(skill_path);
     #[cfg(target_family = "wasm")]
     {
-        let Some(name) = skill_path
-            .parent()
-            .and_then(|folder| folder.file_name())
-            .map(|name| name.to_string_lossy().into_owned())
+        let store = crate::app_settings::AppSettingsStore::global(cx);
+        let name = skill_path.parent().and_then(|folder| folder.file_name());
+        let shared = &store.read(cx).settings().shared;
+        let Some(skill) = shared
+            .skills
+            .iter()
+            .find(|skill| name.is_some_and(|name| name == skill.name.as_str()))
         else {
             return;
         };
-        let files = shared_settings::skill_files::read(name, cx);
+        let files = shared_settings::skill_files::read(skill, cx);
         cx.spawn(async move |_| {
             let files = files.await?;
             let skill = files

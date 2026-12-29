@@ -3,7 +3,8 @@
 //!
 //! None of it ever holds the value. It goes once from the card to the thread's server in a
 //! [`SecretValue`], which writes it to a private file and forgets it; the request keeps only
-//! the file's path.
+//! the file's path. One a setting asks for ([`SecretSetting`]) goes into that setting instead,
+//! and the request keeps only what the setting is.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -41,15 +42,58 @@ pub struct SecretRequest {
     /// The files the values went to, by field name (`""` for a single value), once saved.
     #[serde(default)]
     pub files: Vec<(String, PathBuf)>,
+    /// The setting the values go into, in place of files: one a catalog tool asked for.
+    #[serde(default)]
+    pub setting: Option<SecretSetting>,
+}
+
+/// A change to a setting that waits for the secrets it left to the user
+/// (`design/agent-control-everything`, topic 16 A). It holds no secret, so it's kept with the
+/// request and any server, one started since included, can make the change once they're typed.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SecretSetting {
+    /// The catalog tool that makes the change.
+    pub tool: String,
+    /// The tool's arguments, with `{"ask": true}` still in each secret's place.
+    pub arguments: serde_json::Value,
+    /// Whether what the call changes was there as it asked, rather than new: once that's no
+    /// longer so, the change isn't the one the agent asked for.
+    pub changes_existing: bool,
+    /// Where the values are kept, as Settings names it: "Settings › MCP Servers".
+    pub kept_in: String,
+    /// An answer couldn't be saved, which a decline then says to the agent.
+    #[serde(default)]
+    pub failed: bool,
+    /// What the tool answered once the change was made.
+    #[serde(default)]
+    pub result: Option<serde_json::Value>,
 }
 
 impl SecretRequest {
     /// Whether `other` asks the user for the very same thing, all its card says included.
     pub fn asks_the_same(&self, other: &Self) -> bool {
-        self.label == other.label
+        let same_setting = match (&self.setting, &other.setting) {
+            (None, None) => true,
+            (Some(setting), Some(other)) => {
+                setting.tool == other.tool
+                    && setting.arguments == other.arguments
+                    && setting.changes_existing == other.changes_existing
+            }
+            _ => false,
+        };
+        same_setting
+            && self.label == other.label
             && self.reason == other.reason
             && self.url == other.url
             && self.fields == other.fields
+    }
+
+    /// Whether the user answered but nothing was saved, as what the setting was for had
+    /// changed by then.
+    pub fn lost_its_setting(&self) -> bool {
+        self.setting.is_some()
+            && self.status == SecretStatus::Cancelled
+            && self.answered_at.is_some()
     }
 
     pub fn is_pending(&self) -> bool {
@@ -57,8 +101,12 @@ impl SecretRequest {
     }
 
     /// The page to get it from: the request's `url`, or else the one http(s) link in its
-    /// reason (design/secrets topic 3 A).
+    /// reason (design/secrets topic 3 A). A setting's reason names the address it's for, which
+    /// isn't where to get the secret.
     pub fn page(&self) -> Option<&str> {
+        if self.setting.is_some() {
+            return None;
+        }
         if let Some(url) = &self.url {
             return Some(url);
         }
@@ -100,6 +148,8 @@ pub enum SecretStatus {
     Saved {
         deleted_at: SystemTime,
     },
+    /// The values are in the request's setting ([`SecretSetting`]).
+    Set,
     Declined,
     /// The user stopped the turn that asked, or its thread went, before an answer. Older
     /// transcripts also name a card whose time was up.
@@ -169,6 +219,10 @@ pub const SECRET_REQUEST_ANSWERED: &str = "This secret request was already answe
 pub const SECRET_REQUEST_ENDED: &str =
     "The agent that asked has stopped, so this secret can't be used.";
 pub const SECRET_NOT_STORED: &str = "Could not store the secret.";
+pub const SECRET_SETTING_NOT_SAVED: &str =
+    "The setting could not be saved with this, so nothing was kept.";
+pub const SECRET_SETTING_GONE: &str =
+    "What this secret was for has changed since, so nothing was saved.";
 pub const SECRET_ANSWER_FAILED: &str = "Could not answer the request. Try again.";
 
 /// What the app shows when answering failed: the server's message if it's one of the known
@@ -179,6 +233,8 @@ pub fn secret_answer_error(message: &str) -> &'static str {
         SECRET_REQUEST_ANSWERED,
         SECRET_REQUEST_ENDED,
         SECRET_NOT_STORED,
+        SECRET_SETTING_NOT_SAVED,
+        SECRET_SETTING_GONE,
     ]
     .into_iter()
     .find(|known| message.contains(known))
@@ -212,6 +268,7 @@ mod tests {
             asked_at: SystemTime::UNIX_EPOCH,
             answered_at: None,
             files: Vec::new(),
+            setting: None,
         };
         assert_eq!(
             request.page(),

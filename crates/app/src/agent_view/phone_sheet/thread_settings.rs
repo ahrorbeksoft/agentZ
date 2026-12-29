@@ -63,7 +63,7 @@ impl AgentView {
                                 .px(px(16.))
                                 .pt(px(8.))
                                 .pb(px(2.))
-                                .text_size(px(11.))
+                                .text_size(rems_from_px(11_f32))
                                 .text_color(group_label_color)
                                 .child(name.clone())
                                 .into_any_element(),
@@ -160,11 +160,16 @@ impl AgentView {
                 v_flex()
                     .flex_1()
                     .min_w_0()
-                    .child(div().truncate().text_size(px(15.)).child(agent_name))
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(rems_from_px(15_f32))
+                            .child(agent_name),
+                    )
                     .children(subtitle.map(|subtitle| {
                         div()
                             .truncate()
-                            .text_size(px(11.))
+                            .text_size(rems_from_px(11_f32))
                             .text_color(colors.text_muted)
                             .child(subtitle)
                     })),
@@ -212,7 +217,7 @@ impl AgentView {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(15.))
+                    .text_size(rems_from_px(15_f32))
                     .child(model.full_name()),
             )
             .when(selected, |row| {
@@ -292,7 +297,7 @@ impl AgentView {
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
-                    .text_size(px(14.))
+                    .text_size(rems_from_px(14_f32))
                     .text_color(text)
                     .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
                         let value = acp::SessionConfigOptionValue::value_id(value.clone());
@@ -342,13 +347,13 @@ impl AgentView {
                             .child(
                                 div()
                                     .truncate()
-                                    .text_size(px(15.))
+                                    .text_size(rems_from_px(15_f32))
                                     .child(choice.name.clone()),
                             )
                             .children(choice.description.clone().map(|description| {
                                 div()
                                     .truncate()
-                                    .text_size(px(11.))
+                                    .text_size(rems_from_px(11_f32))
                                     .text_color(colors.text_muted)
                                     .child(description)
                             })),
@@ -387,7 +392,7 @@ impl AgentView {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(15.))
+                            .text_size(rems_from_px(15_f32))
                             .child(setting.name.clone()),
                     )
                     .child(

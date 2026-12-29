@@ -18,7 +18,7 @@ use ui::{IconName, SharedString};
 use crate::app_settings::{AppSettingsStore, MachineProfile};
 use crate::project_store::{ProjectStore, ProjectStoreEvent, ThreadStatus, ThreadUndo};
 use crate::server_client::{ServerClient, ServerClientEvent, Transport};
-use crate::shared_settings::ListStep;
+use crate::shared_settings::{ListStep, SharedSkill};
 use agentz_protocol::MachineKind;
 use agentz_protocol::artifacts::{Artifact, PageTheme};
 
@@ -30,6 +30,7 @@ mod network_change;
 pub(crate) mod network_exits;
 mod project_groups;
 mod relay;
+mod removed;
 mod sync;
 mod thread_filter;
 mod thread_lists;
@@ -197,10 +198,14 @@ pub enum MachinesEvent {
     Archiving(ThreadKey),
     /// The user snoozed, archived or unpinned the thread from this app.
     Undoable(ThreadKey, ThreadUndo),
+    /// The user changed something of a machine that isn't connected, which was left as it was.
+    Refused(MachineId),
     /// A page asks agentZ to show its thread.
     ShowThread(ThreadKey),
     /// A machine's agent published an artifact, or a new version of one.
     ArtifactPublished(MachineId, Artifact),
+    /// Files a machine's server couldn't read whole as it started.
+    UnreadableFiles(MachineId, Vec<projects::UnreadableFile>),
 }
 
 pub struct Machines {
@@ -211,8 +216,14 @@ pub struct Machines {
     shared_list_syncs: HashMap<MachineId, Task<()>>,
     /// The steps last tried for each machine's lists, this connection.
     shared_list_attempts: HashMap<MachineId, Vec<ListStep>>,
+    /// Shared's skills whose files no connected machine could give.
+    missing_skills: Vec<SharedSkill>,
+    /// The machines saved in the settings, switched-off ones too, to see one go.
+    saved: Vec<MachineProfile>,
     /// Account sync's pushes of logins between machines, while they're sent.
     login_pushes: HashMap<login_pushes::LoginPushKey, login_pushes::LoginPush>,
+    /// The commands one machine's agents run on another through this app, by their keys.
+    relayed_commands: HashMap<String, relay::RelayedCommand>,
     /// The app's theme for every machine's pages, given to each as it connects.
     page_theme: Option<PageTheme>,
     /// Cached project groups and O(1) lookups, invalidated when store revisions or grouping
@@ -264,7 +275,10 @@ pub fn init(cx: &mut App) {
             subscriptions: HashMap::default(),
             shared_list_syncs: HashMap::default(),
             shared_list_attempts: HashMap::default(),
+            missing_skills: Vec::new(),
+            saved: Vec::new(),
             login_pushes: HashMap::default(),
+            relayed_commands: HashMap::default(),
             page_theme: None,
             project_groups_cache: RefCell::new(None),
             #[cfg(target_family = "wasm")]
@@ -290,6 +304,7 @@ pub fn init(cx: &mut App) {
             );
             this.add(local, cx);
         }
+        this.forget_removed_before(cx);
         this.sync(cx);
         this
     });
@@ -306,7 +321,10 @@ pub fn init_for_test(clients: Vec<Entity<ServerClient>>, cx: &mut App) {
             subscriptions: HashMap::default(),
             shared_list_syncs: HashMap::default(),
             shared_list_attempts: HashMap::default(),
+            missing_skills: Vec::new(),
+            saved: Vec::new(),
             login_pushes: HashMap::default(),
+            relayed_commands: HashMap::default(),
             page_theme: None,
             project_groups_cache: RefCell::new(None),
             found: Vec::new(),
@@ -414,6 +432,17 @@ impl Machines {
         machine_kind_icon(&kind)
     }
 
+    /// The machine's icon beside something of its: the crossed-out cloud while it shows as
+    /// offline. [`Self::machine_icon`] is the icon alone, for a list that says how each
+    /// machine is.
+    pub fn machine_mark(&self, machine: MachineId, cx: &App) -> IconName {
+        if self.shows_offline(machine, cx) {
+            IconName::Disconnected
+        } else {
+            self.machine_icon(machine, cx)
+        }
+    }
+
     /// The mark of the route the machine's server is reached by (Wi-Fi for this network, the
     /// network for Tailscale, a terminal for SSH), shown beside its name; none for This Mac.
     pub fn route_mark(&self, machine: MachineId, cx: &App) -> Option<IconName> {
@@ -516,7 +545,8 @@ impl Machines {
         self.subscriptions.insert(
             machine,
             vec![
-                cx.observe(&client, |this, _, cx| {
+                cx.observe(&client, |this, client, cx| {
+                    this.stop_commands_of_disconnected(&client, cx);
                     this.sync_servers(cx);
                     this.sync_machine_ids(cx);
                     this.sync_found(cx);
@@ -530,11 +560,12 @@ impl Machines {
                     ServerClientEvent::RelayToolCall(call) => {
                         this.relay_tool_call(client, call.clone(), cx)
                     }
-                    ServerClientEvent::AppCall {
-                        call_id,
-                        call,
-                        from,
-                    } => this.app_call(client, *call_id, call.clone(), from.clone(), cx),
+                    ServerClientEvent::StopRelayedCommand { machine, command } => {
+                        this.stop_relayed_command(machine, command.clone(), cx)
+                    }
+                    ServerClientEvent::AppCall { call_id, call } => {
+                        this.app_call(client, *call_id, call.clone(), cx)
+                    }
                     ServerClientEvent::ActivityChanged => {}
                     ServerClientEvent::LearnedAddresses(addresses) => {
                         this.keep_learned_addresses(machine, addresses.clone(), cx)
@@ -564,6 +595,9 @@ impl Machines {
                     ServerClientEvent::ArtifactPublished(artifact) => {
                         cx.emit(MachinesEvent::ArtifactPublished(machine, artifact.clone()))
                     }
+                    ServerClientEvent::UnreadableFiles(files) => {
+                        cx.emit(MachinesEvent::UnreadableFiles(machine, files.clone()))
+                    }
                 }),
                 cx.observe(&registry, |_, _, cx| cx.notify()),
                 cx.subscribe(&projects, move |_, _, event, cx| match event {
@@ -589,6 +623,7 @@ impl Machines {
                         },
                         undo.clone(),
                     )),
+                    ProjectStoreEvent::Refused => cx.emit(MachinesEvent::Refused(machine)),
                 }),
             ],
         );

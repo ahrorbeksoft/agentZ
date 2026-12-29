@@ -233,7 +233,13 @@ async fn a_pairing_card_gives_its_code_only_to_the_app() {
     let port = listen(&server, &mut app, THIS_NETWORK).await;
     let connection = ConnectionId::Thread(thread_id);
     app.subscribe_thread(connection).await;
-    let id = call_started(&mut client, caller, "agentz_device_pair", json!({})).await;
+    let id = call_started(
+        &mut client,
+        caller,
+        "agentz_device_pair",
+        json!({"browsers": true}),
+    )
+    .await;
     let card_id = wait_for_card(&mut app, connection).await;
     let Response::Network(NetworkResponse::Pairing(offer)) = app
         .ok(Request::AnswerSetupCard {
@@ -245,6 +251,11 @@ async fn a_pairing_card_gives_its_code_only_to_the_app() {
     else {
         panic!("the app gets the code");
     };
+    // No Tailscale serves the page here, so the code is for this machine's own browser.
+    assert_eq!(
+        offer.only_here.as_deref(),
+        Some("Tailscale isn't installed.")
+    );
     let card = format!("{:?}", app.thread(connection).state.setup_cards);
     assert!(!card.contains(&offer.code), "{card}");
 
@@ -370,4 +381,48 @@ async fn an_mcp_sign_in_waits_on_the_threads_card() {
         .call_tool(caller, TOOL, json!({"name": "other"}))
         .await;
     assert_eq!(signed_in.value["signedIn"], json!(true));
+}
+
+/// Allowed, Log Out answers once the login is gone from the account's home, though the session
+/// it opens for it was still starting when it asked.
+#[tokio::test(flavor = "multi_thread")]
+async fn logging_out_waits_for_the_agent() {
+    let Some(server) = login_server() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let thread_id = client.create_thread(&server).await;
+    let caller = tool_token(&server, thread_id).await;
+    let added = client
+        .call_tool(
+            caller.clone(),
+            "agentz_account_add",
+            json!({"agentId": "mock"}),
+        )
+        .await;
+    assert!(!added.is_error, "{}", added.value);
+    let login = server.data_dir.path().join("accounts/mock/2/login");
+    std::fs::write(&login, "").expect("its login");
+
+    let mut user = server.connect().await;
+    let connection = ConnectionId::Thread(thread_id);
+    user.subscribe_thread(connection).await;
+    let id = call_started(
+        &mut client,
+        caller,
+        "agentz_account_log_out",
+        json!({"agentId": "mock", "account": 2}),
+    )
+    .await;
+    let card_id = wait_for_card(&mut user, connection).await;
+    user.ok(Request::AnswerSetupCard {
+        thread_id,
+        id: card_id,
+        answer: SetupAnswer::Allow,
+    })
+    .await;
+    let result = call_answered(&mut client, id).await;
+    assert!(!result.is_error, "{}", result.value);
+    assert_eq!(result.value["loggedOut"], json!(true));
+    assert!(!login.exists());
 }

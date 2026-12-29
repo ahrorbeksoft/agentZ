@@ -81,7 +81,7 @@ fn fusion_names(name: &str) -> Option<(&str, &str)> {
 /// in a name. " Priority" and " 1M" mark real variants and stay ("SWE-2 Medium Priority" →
 /// "SWE-2 Priority", "GLM-5.2 High 1M" → "GLM-5.2 1M"), as does " Thinking" alone ("Claude
 /// Opus 4.6 Thinking 1M").
-pub fn display_name(_value: &str, name: &str) -> String {
+pub fn display_name(name: &str) -> String {
     let variant = [" Priority", " 1M"]
         .into_iter()
         .find(|variant| name.ends_with(variant))
@@ -114,7 +114,7 @@ fn sidekick_display_name(name: &str) -> String {
 /// SWE-2 High Thinking)" → ("Claude Opus 5.5", "SWE-2 High")), for the chip and the pickers.
 pub fn pairing_names(name: &str) -> Option<(String, String)> {
     let (lead, sidekick) = fusion_names(name)?;
-    Some((display_name("", lead), sidekick_display_name(sidekick)))
+    Some((display_name(lead), sidekick_display_name(sidekick)))
 }
 
 /// A fusion lead or sidekick as capabilities list it (`{id, name}`): a lead's id is its
@@ -145,7 +145,7 @@ impl Fusion {
                 continue;
             };
             let (lead_name, sidekick_name) = pairing_names(name)
-                .unwrap_or_else(|| (display_name(lead, lead), sidekick_display_name(sidekick)));
+                .unwrap_or_else(|| (display_name(lead), sidekick_display_name(sidekick)));
             let lead = fusion
                 .leads
                 .iter()

@@ -8,14 +8,18 @@ use super::*;
 mod activity;
 mod always_allowed;
 mod app_calls;
+mod asked_secrets;
 mod interactive;
 mod mappings;
+mod reverts;
 
 /// A server whose agents get agentZ's tools: the mock agent and an agent-control descriptor
 /// (its bridge and socket are never used: the calls here run as the session's own).
 fn catalog_server() -> Option<TestServer> {
-    let command = mock_agent()?;
-    let data_dir = tempfile::tempdir().expect("temp dir");
+    catalog_server_with(tempfile::tempdir().expect("temp dir"), mock_agent()?)
+}
+
+fn catalog_server_with(data_dir: tempfile::TempDir, command: AgentCommand) -> Option<TestServer> {
     let control = crate::AgentControl {
         executable: PathBuf::from("/bin/false"),
         socket: data_dir.path().join("server.sock"),
@@ -287,7 +291,7 @@ async fn arguments_are_checked_and_secrets_refused() {
             failure.value["message"]
                 .as_str()
                 .unwrap_or_default()
-                .contains("key card"),
+                .contains("Settings"),
             "{}",
             failure.value["message"]
         );
@@ -669,22 +673,11 @@ async fn prompt_answer(client: &mut TestClient, connection: ConnectionId, prompt
 /// worktree goes and the call says so, rather than failing on the removal's own response.
 #[tokio::test(flavor = "multi_thread")]
 async fn removing_a_workspace_answers_removed() {
-    if child_process::output(tokio::process::Command::new("git").arg("--version"))
-        .await
-        .is_err()
-    {
-        return;
-    }
     let Some(server) = catalog_server() else {
         return;
     };
     let repository = server.project_dir.path();
-    git(repository, &["init", "-q", "-b", "main"]).await;
-    git(repository, &["config", "user.name", "Test"]).await;
-    git(repository, &["config", "user.email", "test@example.com"]).await;
-    std::fs::write(repository.join("README.md"), "one\n").expect("a file");
-    git(repository, &["add", "."]).await;
-    git(repository, &["commit", "-q", "-m", "first"]).await;
+    make_repository(repository, &[("README.md", "one\n")]).await;
     let outside = tempfile::tempdir().expect("tempdir");
     let linked = outside.path().join("linked");
     git(
@@ -724,4 +717,158 @@ async fn removing_a_workspace_answers_removed() {
     assert!(!result.is_error, "{}", result.value);
     assert_eq!(result.value["removed"], json!(true));
     assert!(!linked.exists());
+}
+
+/// A message another thread's agent edited is marked as that agent's, so a card's "You asked"
+/// quotes the user's own last one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_card_quotes_the_user_and_not_an_agents_edit() {
+    let Some(server) = catalog_server() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let editor = client.create_thread(&server).await;
+    let caller = tool_token(&server, editor).await;
+    client
+        .call_tool(
+            caller.clone(),
+            "agentz_skill_create",
+            json!({"name": "the-skill", "description": "d", "body": "b"}),
+        )
+        .await;
+    let edited = client.create_thread(&server).await;
+    client.wait_until_ready(edited).await;
+    client.prompt_and_wait(edited, "hello").await;
+    client.prompt_and_wait(edited, "second").await;
+    let connection = ConnectionId::Thread(edited);
+    let entry = client
+        .thread(connection)
+        .entries()
+        .iter()
+        .position(|entry| matches!(entry, Entry::UserMessage(text) if text == "second"))
+        .expect("the message");
+
+    let mut asking = server.connect().await;
+    let result = asking
+        .call_tool(
+            caller,
+            "agentz_thread_edit",
+            json!({"threadId": edited.0, "entry": entry, "prompt": "third"}),
+        )
+        .await;
+    assert!(!result.is_error, "{}", result.value);
+    client
+        .wait_until(|client| {
+            client.user_messages(edited) == ["hello", "third"]
+                && !client.thread(connection).is_working()
+                && client.thread(connection).prompt_sender(entry)
+                    == Some(ThreadCreator::Thread(editor))
+        })
+        .await;
+
+    let caller = tool_token(&server, edited).await;
+    call_started(
+        &mut asking,
+        caller,
+        "agentz_skill_delete",
+        json!({"name": "the-skill"}),
+    )
+    .await;
+    wait_for_card(&mut client, connection).await;
+    let cards = &client.thread(connection).state.setup_cards;
+    assert_eq!(cards.last().expect("the card").because, "hello");
+}
+
+/// The user can edit their message again after an agent did, and it's theirs then; one an
+/// agent sent stays as sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_user_edits_a_message_an_agent_edited() {
+    let Some(server) = catalog_server() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let editor = client.create_thread(&server).await;
+    let edited = client.create_thread(&server).await;
+    client.wait_until_ready(edited).await;
+    client.prompt_and_wait(edited, "hello").await;
+    let connection = ConnectionId::Thread(edited);
+    let mut asking = server.connect().await;
+    let mut change = async |tool: &str, arguments: serde_json::Value, last: &str| {
+        let caller = tool_token(&server, editor).await;
+        let result = asking.call_tool(caller, tool, arguments).await;
+        assert!(!result.is_error, "{}", result.value);
+        client
+            .wait_until(|client| {
+                let thread = client.thread(connection);
+                client
+                    .user_messages(edited)
+                    .last()
+                    .is_some_and(|text| text == last)
+                    && !thread.is_working()
+            })
+            .await;
+    };
+    change(
+        "agentz_thread_edit",
+        json!({"threadId": edited.0, "entry": 0, "prompt": "by the agent"}),
+        "by the agent",
+    )
+    .await;
+    change(
+        "agentz_thread_send",
+        json!({"threadId": edited.0, "message": "sent by the agent"}),
+        "sent by the agent",
+    )
+    .await;
+    // In a fork the message is as much theirs, and the one an agent sent as little.
+    let end = client.thread(connection).entries().len();
+    let Response::ThreadCreated(fork) = client
+        .ok(Request::ForkThread {
+            thread_id: edited,
+            entry: end - 1,
+        })
+        .await
+    else {
+        panic!("expected a thread");
+    };
+    let forked = ConnectionId::Thread(fork);
+    client.subscribe_thread(forked).await;
+    client
+        .wait_until(|client| client.user_messages(fork).len() == 2)
+        .await;
+    let edit_in = |thread_id, entry, text: &str| Request::EditMessage {
+        thread_id,
+        entry,
+        prompt: PromptPart::text(text),
+        put_files_back: false,
+    };
+    let edit = |entry, text: &str| edit_in(edited, entry, text);
+    let sent = client
+        .thread(connection)
+        .entries()
+        .iter()
+        .rposition(|entry| matches!(entry, Entry::UserMessage(_)))
+        .expect("the sent message");
+    let refused = client.request(edit(sent, "no")).await;
+    assert!(refused.is_err(), "{refused:?}");
+
+    let refused = client.request(edit_in(fork, sent, "no")).await;
+    assert!(refused.is_err(), "{refused:?}");
+    client.ok(edit_in(fork, 0, "mine in the fork")).await;
+    client
+        .wait_until(|client| {
+            client.user_messages(fork) == ["mine in the fork"]
+                && !client.thread(forked).is_working()
+                && client.thread(forked).prompt_sender(0).is_none()
+        })
+        .await;
+
+    client.ok(edit(0, "mine again")).await;
+    client
+        .wait_until(|client| {
+            client.user_messages(edited) == ["mine again"]
+                && !client.thread(connection).is_working()
+                && client.thread(connection).prompt_sender(0).is_none()
+        })
+        .await;
 }

@@ -5,12 +5,13 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use agentz_protocol::skills::{ProjectSkill, Skill};
+use agentz_protocol::skills::{ProjectSkill, ProjectSkills, Skill};
 
 use super::*;
 
 /// The section asks the copy's machine for the skills afresh, and its switches send
-/// `SetProjectSkills` and `SetProjectSkillKeptOff` there — never to the other machine.
+/// `SetProjectSkills` and `SetProjectSkillKeptOff` there — never to the other machine. It says
+/// why the machine couldn't link them.
 #[gpui::test]
 fn project_skills_come_from_the_copy_and_the_switches_write_it(cx: &mut TestAppContext) {
     let asked: Rc<RefCell<Vec<(MachineId, Request)>>> = Rc::default();
@@ -27,14 +28,15 @@ fn project_skills_come_from_the_copy_and_the_switches_write_it(cx: &mut TestAppC
                     asked.borrow_mut().push((machine, request.clone()));
                 }
                 match request {
-                    Request::ProjectSkills(_) => {
-                        Some(Response::ProjectSkills(vec![ProjectSkill {
+                    Request::ProjectSkills(_) => Some(Response::ProjectSkills(ProjectSkills {
+                        skills: vec![ProjectSkill {
                             folder: ".claude/skills".into(),
                             name: "deploy".into(),
                             description: "Ships it.".into(),
                             agents: vec![AgentId::new("claude-acp")],
-                        }]))
-                    }
+                        }],
+                        error: (machine == devbox_id).then(|| "not a git repository".into()),
+                    })),
                     _ => None,
                 }
             });
@@ -82,6 +84,7 @@ fn project_skills_come_from_the_copy_and_the_switches_write_it(cx: &mut TestAppC
     );
     assert!(cx.debug_bounds("share-project-skills").is_some());
     assert!(cx.debug_bounds("project-skill-switch-review").is_some());
+    assert!(cx.debug_bounds("project-skills-error").is_none());
 
     click("share-project-skills", cx);
     assert!(sent(cx).contains(&Request::SetProjectSkills {
@@ -113,4 +116,5 @@ fn project_skills_come_from_the_copy_and_the_switches_write_it(cx: &mut TestAppC
             .borrow()
             .contains(&(devbox_id, Request::ProjectSkills(ProjectId(1))))
     );
+    assert!(cx.debug_bounds("project-skills-error").is_some());
 }

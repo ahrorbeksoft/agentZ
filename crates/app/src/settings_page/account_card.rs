@@ -15,7 +15,7 @@ use gpui::{AnyElement, App, Context, Focusable, WeakEntity, Window};
 use ui::{ContextMenu, ContextMenuEntry, DropdownMenu, PopoverMenu, Tooltip, prelude::*};
 use util::ResultExt as _;
 
-use super::account_dialog::{CardPlace, render_account_error};
+use super::account_dialog::CardPlace;
 use super::account_entries::{
     AccountEntry, account_entries, account_selector, account_tag, render_account_entry,
     render_entry_avatar,
@@ -27,6 +27,7 @@ use super::rows::{on_page, render_row};
 use super::{ACCOUNT_RENAME_KEY_CONTEXT, AVATAR_SIZE, MENU_AVATAR_SIZE, SettingsPage};
 use crate::controls::{
     ACCOUNT_COLORS, ActionButton, ActionStyle, account_badge, account_color, avatar, color_hex,
+    error_line,
 };
 use crate::machines::MachineId;
 use crate::settings_page::rows::SettingsSelect as _;
@@ -255,30 +256,6 @@ impl SettingsPage {
         };
 
         let mut tags: Vec<AnyElement> = Vec::new();
-        if account.is_none() {
-            let machine = self.machines.read(cx).label(self.agents_machine, cx);
-            let explanation = format!(
-                "{agent_name}'s own login on {machine}, from its CLI. Threads on it go into the \
-                 CLI's history{}",
-                if can_log_out {
-                    ", and logging out here logs out the CLI too."
-                } else {
-                    "."
-                }
-            );
-            tags.push(
-                account_tag("External", Color::Muted, cx)
-                    .id("account-tag-external")
-                    .debug_selector(|| "account-tag-external".into())
-                    .tooltip(Tooltip::element(move |_, _| {
-                        div()
-                            .w(px(320.))
-                            .child(Label::new(explanation.clone()).size(LabelSize::Small))
-                            .into_any_element()
-                    }))
-                    .into_any_element(),
-            );
-        }
         let is_default = listed_count > 1 && accounts.new_thread_account() == account;
         if is_default {
             let selector = selector.clone();
@@ -420,7 +397,6 @@ impl SettingsPage {
             let (name, agent_name, status) = (title.clone(), agent_name.clone(), status.clone());
             Some(render_limit_resets(
                 &selector,
-                IconName::RotateCcw,
                 resets,
                 panel.using_limit_reset.contains(&account),
                 crate::clock::now(),
@@ -528,7 +504,7 @@ impl SettingsPage {
                         .pl(TEXT_INDENT)
                         .pr_4()
                         .pb_3()
-                        .child(render_account_error(error))
+                        .child(error_line(error))
                 }),
         )
         // Right under what says it isn't logged in, not among the account's settings.
@@ -912,11 +888,10 @@ fn build_account_menu(
                 .icon(IconName::Exit)
                 .icon_color(Color::Muted)
                 .handler(on_page(page, move |page, _, cx| {
-                    page.confirm_logout(account, Some(name.clone()), cx)
+                    page.confirm_logout(account, name.clone(), cx)
                 })),
         );
     }
-    // The External account is the agent's own login, which agentZ never removes.
     if let (Some(id), Some(machine)) = (account, &menu.synced_here) {
         let name = menu.name.clone();
         return context_menu.item(

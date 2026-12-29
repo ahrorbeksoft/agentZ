@@ -15,7 +15,7 @@ use agentz_protocol::accounts::AccountId;
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::network::{NetworkRequest, NetworkResponse};
 use agentz_protocol::setup::{SettingsPlace, settings_place};
-use agentz_protocol::thread::{ConnectionStatus, SetupAnswer, SetupKind};
+use agentz_protocol::thread::{ConnectionStatus, SetupKind};
 use agentz_protocol::{ConnectionId, Request, Response};
 use futures::channel::oneshot;
 use projects::ThreadId;
@@ -60,10 +60,9 @@ impl Server {
                 )));
             }
         };
-        match self.raise_setup_card(thread_id, prompt, None, Some(waiting)) {
-            Ok(_) => None,
-            Err(failure) => Some(Err(failure)),
-        }
+        self.raise_setup_card(thread_id, prompt, None, Some(waiting))
+            .err()
+            .map(Err)
     }
 
     /// "Sign in to Codex here?", or `None` when the account is logged in already.
@@ -196,8 +195,7 @@ impl Server {
         if self.network.status().port.is_none() {
             return Err(failure(
                 "not_available",
-                "Network access is off here. The user turns on This network, Tailscale or \
-                 Browsers in Settings › Sharing first.",
+                "This machine isn't listening for devices yet; Settings › Sharing says why.",
             ));
         }
         let what = if browsers { "a browser" } else { "a device" };
@@ -215,33 +213,19 @@ impl Server {
     }
 }
 
-/// An interactive card's answer (`Server::answer_setup_card` checked it fits): its step
-/// runs, the card staying up, or a no ends it.
+/// A yes to an interactive card (`Server::answer_setup_card` checked it fits its `kind`): its
+/// step runs, the card staying up.
 pub(in crate::server) fn answer_interactive(
     server: &mut Server,
     key: (ThreadId, u64),
-    answer: SetupAnswer,
+    kind: SetupKind,
 ) -> anyhow::Result<Response> {
-    let Some(kind) = server
-        .setup
-        .pending
-        .get(&key)
-        .map(|pending| pending.kind.clone())
-    else {
-        anyhow::bail!("card {} was answered meanwhile", key.1);
-    };
-    match (kind, answer) {
-        (_, SetupAnswer::NotNow) => decline(server, key, "You chose Not Now"),
-        (_, SetupAnswer::Deny) => decline(server, key, "You denied it"),
-        (_, SetupAnswer::Cancel) => decline(server, key, "You cancelled it"),
-        (
-            SetupKind::Login {
-                agent_id, account, ..
-            },
-            _,
-        ) => open_card_login(server, key, agent_id, account),
-        (SetupKind::Pairing { browsers, .. }, _) => start_pairing(server, key, browsers),
-        (SetupKind::Confirm { .. }, _) => anyhow::bail!("that answer doesn't fit this card"),
+    match kind {
+        SetupKind::Login {
+            agent_id, account, ..
+        } => open_card_login(server, key, agent_id, account),
+        SetupKind::Pairing { browsers, .. } => start_pairing(server, key, browsers),
+        SetupKind::Confirm { .. } => anyhow::bail!("that answer doesn't fit this card"),
     }
 }
 
@@ -373,7 +357,11 @@ fn paired(server: &mut Server, key: (ThreadId, u64), offer: u64, result: anyhow:
 
 /// Not Now, Deny or Cancel: the card folds, its session or code goes, the same ask is
 /// refused until the user speaks, and the agent hears the no.
-fn decline(server: &mut Server, key: (ThreadId, u64), outcome: &str) -> anyhow::Result<Response> {
+pub(super) fn decline(
+    server: &mut Server,
+    key: (ThreadId, u64),
+    outcome: &str,
+) -> anyhow::Result<Response> {
     let Some(pending) = server.setup.pending.remove(&key) else {
         anyhow::bail!("card {} was answered meanwhile", key.1);
     };
@@ -476,7 +464,8 @@ fn succeed(
     let place = card_place(&pending.kind);
     let setting = place.as_ref().map(SettingsPlace::label);
     let activity_id = server.log_activity(Change {
-        thread_id,
+        thread_id: Some(thread_id),
+        app: None,
         tool: pending.tool,
         summary,
         allowed: true,

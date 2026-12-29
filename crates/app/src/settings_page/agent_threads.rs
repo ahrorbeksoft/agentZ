@@ -156,7 +156,6 @@ impl SettingsPage {
         let agent_name = connection.agent_name().clone();
         let client = connection.client().clone();
         let machine = self.machines.read(cx).label(self.agents_machine, cx);
-
         let mut rows: Vec<AnyElement> = Vec::new();
         let mut toolbar = None;
         let mut notes: Vec<(SharedString, Color)> = Vec::new();

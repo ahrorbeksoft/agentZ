@@ -1,41 +1,42 @@
-//! Global GPUI entity managing the user's agentZ account session and automatic encrypted cloud
-//! sync (`design/user-account`).
+//! Global GPUI entity managing the user's agentZ account session (`design/user-account`): who's
+//! signed in, how, and the devices signed in with it. Its automatic encrypted cloud sync is
+//! `store/sync.rs`, Cloud Relay's part `store/relay.rs` and the browser's `store/browser.rs`.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use agentz_protocol::agents::AgentId;
-use agentz_protocol::models::ModelPreferences;
 use anyhow::{Context as _, Result, anyhow};
-use gpui::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
+use gpui::{
+    App, AppContext as _, AsyncApp, Context, Entity, Global, Subscription, Task, TaskExt as _,
+    WeakEntity,
+};
 use http_client::HttpClient;
 use serde::{Deserialize, Serialize};
 use util::ResultExt as _;
 
 use super::api::{
-    AccountApi, ChangePasswordRequest, ChangePasswordVault, DeviceSession, LoginRequest,
-    PutVaultResult, RegisterRequest, RemoteVault, is_unauthorized,
+    AccountApi, AuthResponse, ChangePasswordRequest, ChangePasswordVault, DeviceSession,
+    LoginRequest, RegisterRequest, is_unauthorized,
 };
 use super::crypto::{
-    DEFAULT_KDF_ITERATIONS, WrongVaultKey, decode_vault_key, decrypt_vault, derive_keys_aside,
-    encode_vault_key, encrypt_vault, random_salt_b64,
+    DEFAULT_KDF_ITERATIONS, WrongVaultKey, derive_keys_aside, encode_vault_key, encrypt_vault,
+    random_salt_b64,
 };
-use super::model_defaults::ModelDefaults;
-use super::vault::{
-    SyncCategories, SyncedMachines, VaultPayload, apply_vault_to_settings, apply_vault_tokens,
-    capture_local_vault, is_self_machine, machine_sync_key, merge_vaults, needs_first_sync_choice,
-};
+use super::vault::{AccountSync, SyncCategories, VaultPayload, merge_vaults};
 
 mod browser;
-mod finish;
+mod connected_apps;
 #[cfg(test)]
 pub(crate) use browser::sign_out_confirmation;
 pub(crate) use browser::sign_out_or_confirm;
+mod model_defaults;
 mod relay;
+mod sync;
+use sync::{HeldVault, Local, SyncReason, Synced};
+
 use crate::app_settings::AppSettingsStore;
-use crate::machines::Machines;
 use crate::storage;
 
 fn current_device_name() -> String {
@@ -44,6 +45,12 @@ fn current_device_name() -> String {
     #[cfg(not(target_family = "wasm"))]
     crate::server_client::this_mac_name()
 }
+
+const DEVICE_KIND: &str = if cfg!(target_family = "wasm") {
+    "browser"
+} else {
+    "desktop"
+};
 
 const DEBOUNCE_PUSH: Duration = Duration::from_secs(2);
 const POLL_INTERVAL: Duration = Duration::from_secs(60);
@@ -62,8 +69,6 @@ pub(crate) enum FirstSyncChoice {
 pub(crate) struct PendingFirstSync {
     pub local_machines: usize,
     pub cloud_machines: usize,
-    pub remote_revision: u64,
-    pub remote_vault: VaultPayload,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -73,7 +78,7 @@ pub(crate) enum SyncStatus {
     Idle,
     Syncing,
     Synced { at: i64 },
-    NeedsFirstSyncChoice(Box<PendingFirstSync>),
+    NeedsFirstSyncChoice(PendingFirstSync),
     Error(String),
 }
 
@@ -85,19 +90,23 @@ struct StoredAccountSession {
     session_token: String,
     vault_key_b64: String,
     #[serde(default)]
-    last_revision: u64,
-    #[serde(default)]
     last_synced_at: Option<i64>,
     #[serde(default)]
     categories: SyncCategories,
+    /// This device's setup and the account's haven't been put together yet, and the user may
+    /// have put off saying how: nothing syncs either way until they do, after a restart and in
+    /// a browser's other tabs too.
     #[serde(default)]
-    removed_machines: BTreeMap<String, i64>,
+    asks_first_sync: bool,
     /// Signed in with Remember me, as the desktop app always is. A browser signed in without
     /// it may be anyone's, so it only reads the account: it never changes the vault.
     #[serde(default = "remembered_by_default")]
     remembered: bool,
+    /// The machines the app reached since signing in, by their server's id: each is given the
+    /// account's model preferences once, as it's first reached (`store/model_defaults.rs`).
+    /// One emptied later is the user's doing.
     #[serde(default)]
-    model_defaults: ModelDefaults,
+    given_models: BTreeSet<String>,
 }
 
 fn remembered_by_default() -> bool {
@@ -109,11 +118,19 @@ pub(crate) struct UserAccountStore {
     persist: bool,
     session: Option<StoredAccountSession>,
     status: SyncStatus,
-    pub(super) last_remote_vault: Option<VaultPayload>,
-    /// This computer's model preferences as the vault being sent has them, and the client's
-    /// settings they were last compared at (`model_defaults.rs`).
-    pub(super) captured_models: Option<BTreeMap<AgentId, ModelPreferences>>,
-    pub(super) models_revision: u64,
+    session_writes: projects::OrderedWrites,
+    /// The account's whole vault, to send a change without fetching it first. `None` until the
+    /// first sync after a start.
+    held: Option<HeldVault>,
+    /// The sync that's running, and what asked for another meanwhile.
+    running_sync: Option<Task<()>>,
+    next_sync: Option<SyncReason>,
+    /// The synced settings as they last changed, so a change to anything else (the sidebar
+    /// hidden, a project picked) sends nothing.
+    last_captured: Option<VaultPayload>,
+    /// When a synced setting that hasn't gone up was changed here.
+    edited_at: Option<i64>,
+    seen_models: Option<model_defaults::SeenModels>,
     sessions: Vec<DeviceSession>,
     loading_sessions: bool,
     /// Another device is being signed out.
@@ -122,12 +139,7 @@ pub(crate) struct UserAccountStore {
     devices_error: Option<(&'static str, String)>,
     /// A new account or password is on its way, which the server may have taken already.
     committing: bool,
-    /// Snapshot of known machine sync keys so local removals create tombstones.
-    known_machine_keys: HashSet<String>,
-    /// True while applying a pulled vault to `AppSettingsStore` so the observer doesn't echo push.
-    applying_remote: bool,
-    /// Counts the settings' changes made here, so a sync that ends after one doesn't undo it.
-    local_edits: u64,
+    apps: connected_apps::AppsState,
     pending_push: Option<Task<()>>,
     _poll_task: Task<()>,
     #[cfg(target_family = "wasm")]
@@ -156,46 +168,23 @@ impl UserAccountStore {
 
     fn new(api: AccountApi, persist: bool, cx: &mut Context<Self>) -> Self {
         let session = if persist { load_session() } else { None };
-        let status = match &session {
-            Some(s) => match s.last_synced_at {
-                Some(at) => SyncStatus::Synced { at },
-                None => SyncStatus::Idle,
-            },
-            None => SyncStatus::SignedOut,
-        };
-        let mut known_machine_keys = HashSet::new();
+        let status = status_of(session.as_ref());
         let settings_subscription = AppSettingsStore::try_global(cx).map(|settings_store| {
-            for profile in &settings_store.read(cx).settings().machines {
-                known_machine_keys.insert(machine_sync_key(profile));
-            }
-            cx.observe(&settings_store, |this, store, cx| {
-                this.on_settings_changed(&store, cx);
-            })
+            cx.observe(&settings_store, |this, _, cx| this.on_settings_changed(cx))
         });
 
         let poll_task = cx.spawn(async move |this, cx| {
-            // Pull once shortly after startup if already signed in.
+            // Once shortly after startup if already signed in, then every minute.
             cx.background_executor().timer(Duration::from_secs(2)).await;
-            let _ = this.update(cx, |this, cx| {
-                if this.is_signed_in() && !this.has_pending_first_sync() {
-                    this.sync_now(cx);
-                }
-            });
-            loop {
+            while this
+                .update(cx, |this, cx| {
+                    // Again where the account's server couldn't be asked before.
+                    this.learn_connected_apps(cx);
+                    this.sync(SyncReason::Poll, cx)
+                })
+                .is_ok()
+            {
                 cx.background_executor().timer(POLL_INTERVAL).await;
-                let keep_running = this
-                    .update(cx, |this, cx| {
-                        if this.is_signed_in()
-                            && !this.has_pending_first_sync()
-                            && !matches!(this.status, SyncStatus::Syncing)
-                        {
-                            this.sync_now(cx);
-                        }
-                    })
-                    .is_ok();
-                if !keep_running {
-                    break;
-                }
             }
         });
 
@@ -206,29 +195,33 @@ impl UserAccountStore {
             None
         };
 
-        Self {
+        let mut this = Self {
             api,
             persist,
             session,
             status,
-            last_remote_vault: None,
-            captured_models: None,
-            models_revision: 0,
+            session_writes: projects::OrderedWrites::default(),
+            held: None,
+            running_sync: None,
+            next_sync: None,
+            last_captured: None,
+            edited_at: None,
+            seen_models: None,
             sessions: Vec::new(),
+            apps: Default::default(),
             loading_sessions: false,
             ending_session: false,
             devices_error: None,
             committing: false,
-            known_machine_keys,
-            applying_remote: false,
-            local_edits: 0,
             pending_push: None,
             _poll_task: poll_task,
             #[cfg(target_family = "wasm")]
             _storage_task: storage_task,
             _settings_subscription: settings_subscription,
             _models_subscription: Self::watch_models(cx),
-        }
+        };
+        this.settle_unread_settings(cx);
+        this
     }
 
     pub(crate) fn base_url(&self) -> &str {
@@ -297,38 +290,46 @@ impl UserAccountStore {
         self.pending_first_sync().is_some()
     }
 
-    /// What this device keeps of the account's model preferences, while it may change the
-    /// account: a browser that only reads it changes no machine either.
-    pub(super) fn model_defaults(&self) -> Option<&ModelDefaults> {
-        self.session
-            .as_ref()
-            .filter(|session| session.remembered)
-            .map(|session| &session.model_defaults)
+    /// Keeps the session as it is now, or removes the kept one once signed out: in the
+    /// background, a later one never overtaken by an earlier.
+    fn save_session(&mut self, cx: &mut Context<Self>) {
+        self.write_session(cx).detach_and_log_err(cx);
     }
 
-    pub(super) fn model_defaults_mut(&mut self) -> Option<&mut ModelDefaults> {
-        self.session
-            .as_mut()
-            .filter(|session| session.remembered)
-            .map(|session| &mut session.model_defaults)
-    }
-
-    /// The account has a vault, which hasn't been read since the app started.
-    pub(super) fn is_vault_unread(&self) -> bool {
-        self.last_remote_vault.is_none()
-            && self
-                .session
-                .as_ref()
-                .is_some_and(|session| session.last_revision > 0)
-    }
-
-    pub(super) fn persist_session(&self) {
+    fn write_session(&mut self, cx: &mut Context<Self>) -> Task<Result<()>> {
         if !self.persist {
-            return;
+            return Task::ready(Ok(()));
         }
-        if let Some(session) = &self.session {
-            save_session(session).log_err();
-        }
+        let session = self.session.clone();
+        let write = self.session_writes.next();
+        cx.background_spawn(async move {
+            write.write(|| match &session {
+                Some(session) => save_session(session),
+                None => storage::remove(&session_path()),
+            })
+        })
+    }
+
+    /// Whoever was signed in isn't any more: nothing of their sync is left to go on.
+    fn leave_session(&mut self, status: SyncStatus, cx: &mut Context<Self>) {
+        self.session = None;
+        self.reset_sync();
+        self.sessions.clear();
+        self.devices_error = None;
+        self.apps = Default::default();
+        self.loading_sessions = false;
+        self.status = status;
+        self.update_account(cx, |account| *account = AccountSync::default());
+        cx.notify();
+    }
+
+    fn reset_sync(&mut self) {
+        self.held = None;
+        self.running_sync = None;
+        self.next_sync = None;
+        self.pending_push = None;
+        self.last_captured = None;
+        self.edited_at = None;
     }
 
     pub(crate) fn set_category(
@@ -340,74 +341,10 @@ impl UserAccountStore {
             return;
         };
         update(&mut session.categories);
-        self.persist_session();
+        self.save_session(cx);
         cx.notify();
-        self.schedule_push(cx);
-    }
-
-    fn on_settings_changed(
-        &mut self,
-        settings_store: &Entity<AppSettingsStore>,
-        cx: &mut Context<Self>,
-    ) {
-        let local_id = local_machine_id(cx);
-        let self_key = local_id.as_deref().map(|id| format!("id:{id}"));
-        let current_keys: HashSet<String> = settings_store
-            .read(cx)
-            .settings()
-            .machines
-            .iter()
-            .filter(|profile| !is_self_machine(profile, local_id.as_deref()))
-            .map(machine_sync_key)
-            .collect();
-        let pruned_self_only = self_key.as_deref().is_some_and(|key| {
-            self.known_machine_keys.contains(key)
-                && self.known_machine_keys.len() == current_keys.len() + 1
-                && current_keys
-                    .iter()
-                    .all(|existing| self.known_machine_keys.contains(existing))
-        });
-        if !self.applying_remote
-            && let Some(session) = &mut self.session
-        {
-            let now = unix_now();
-            let mut removed_any = false;
-            if let Some(key) = self_key.as_deref()
-                && session.removed_machines.remove(key).is_some()
-            {
-                removed_any = true;
-            }
-            for old_key in &self.known_machine_keys {
-                if self_key.as_deref() == Some(old_key.as_str()) {
-                    continue;
-                }
-                if !current_keys.contains(old_key) {
-                    session.removed_machines.insert(old_key.clone(), now);
-                    removed_any = true;
-                }
-            }
-            for key in &current_keys {
-                if session.removed_machines.remove(key).is_some() {
-                    removed_any = true;
-                }
-            }
-            if removed_any {
-                self.persist_session();
-            }
-        }
-        self.known_machine_keys = current_keys;
-        if !self.applying_remote {
-            self.local_edits += 1;
-        }
-
-        if self.applying_remote
-            || pruned_self_only
-            || !self.is_signed_in()
-            || self.has_pending_first_sync()
-        {
-            return;
-        }
-        self.schedule_push(cx);
+        // Switched on, what it held back goes both ways.
+        self.sync(SyncReason::Poll, cx);
     }
 
     /// Creates a new account, signs in, and uploads this device's initial encrypted vault.
@@ -421,12 +358,6 @@ impl UserAccountStore {
     ) -> Task<Result<()>> {
         let api = self.api.clone();
         let device_name = current_device_name();
-        let device_kind = if cfg!(target_family = "wasm") {
-            "browser"
-        } else {
-            "desktop"
-        };
-        let persist = self.persist;
         cx.spawn(async move |this, cx| {
             let salt = random_salt_b64()?;
             let derived =
@@ -440,38 +371,14 @@ impl UserAccountStore {
                     kdf_iterations: DEFAULT_KDF_ITERATIONS,
                     auth_key: &derived.auth_key_b64,
                     device_name: &device_name,
-                    device_kind,
+                    device_kind: DEVICE_KIND,
                     remember,
                 })
                 .await;
             this.update(cx, |this, cx| this.set_committing(false, cx))?;
             let auth = auth?;
-            let stored = StoredAccountSession {
-                user_id: auth.user.id,
-                username: auth.user.username,
-                session_id: auth.session_id,
-                session_token: auth.session_token,
-                vault_key_b64: encode_vault_key(&derived.vault_key),
-                last_revision: auth.vault_revision,
-                last_synced_at: None,
-                categories: SyncCategories::default(),
-                removed_machines: BTreeMap::new(),
-                remembered: remember,
-                model_defaults: ModelDefaults::default(),
-            };
-            if persist {
-                keep_signed_in_data(remember)?;
-                save_session(&stored)?;
-            }
-            this.update(cx, |this, cx| {
-                this.session = Some(stored);
-                this.status = SyncStatus::Idle;
-                this.last_remote_vault = None;
-                cx.notify();
-                // Nothing goes up from a browser signed in without Remember me.
-                this.push_now(cx);
-                this.refresh_sessions(cx);
-            })?;
+            let vault = HeldVault::empty();
+            Self::signed_in(&this, auth, &derived.vault_key, remember, vault, cx).await?;
             Ok(())
         })
     }
@@ -487,12 +394,6 @@ impl UserAccountStore {
     ) -> Task<Result<bool>> {
         let api = self.api.clone();
         let device_name = current_device_name();
-        let device_kind = if cfg!(target_family = "wasm") {
-            "browser"
-        } else {
-            "desktop"
-        };
-        let persist = self.persist;
         cx.spawn(async move |this, cx| {
             let trimmed = username.trim().to_string();
             let prelogin = api.prelogin(&trimmed).await?;
@@ -504,135 +405,56 @@ impl UserAccountStore {
                     username: &trimmed,
                     auth_key: &derived.auth_key_b64,
                     device_name: &device_name,
-                    device_kind,
+                    device_kind: DEVICE_KIND,
                     remember,
                 })
                 .await?;
-            let remote = api.get_vault(&auth.session_token).await?;
-            let remote_vault = decrypt_remote_vault(&derived.vault_key, &remote).await?;
-
-            let stored = StoredAccountSession {
-                user_id: auth.user.id,
-                username: auth.user.username,
-                session_id: auth.session_id,
-                session_token: auth.session_token,
-                vault_key_b64: encode_vault_key(&derived.vault_key),
-                last_revision: remote.revision,
-                last_synced_at: remote.updated_at,
-                categories: SyncCategories::default(),
-                removed_machines: BTreeMap::new(),
-                remembered: remember,
-                model_defaults: ModelDefaults::default(),
-            };
-            if persist {
-                keep_signed_in_data(remember)?;
-                save_session(&stored)?;
-            }
-
-            let needs_choice = this.update(cx, |this, cx| {
-                this.session = Some(stored);
-                this.last_remote_vault = remote_vault.clone();
-                let local_settings = AppSettingsStore::try_global(cx)
-                    .map(|store| store.read(cx).settings().clone())
-                    .unwrap_or_default();
-                let local_id = local_machine_id(cx);
-                let needs_choice = match remote_vault {
-                    // A browser that only reads the account takes the cloud's setup as it is.
-                    Some(vault)
-                        if remember
-                            && needs_first_sync_choice(
-                                &local_settings,
-                                &vault,
-                                local_id.as_deref(),
-                            ) =>
-                    {
-                        let local_machines = local_settings
-                            .machines
-                            .iter()
-                            .filter(|profile| !is_self_machine(profile, local_id.as_deref()))
-                            .count();
-                        let cloud_machines = vault.machines.as_ref().map_or(0, |m| {
-                            m.profiles
-                                .iter()
-                                .filter(|profile| !is_self_machine(profile, local_id.as_deref()))
-                                .count()
-                        });
-                        this.status =
-                            SyncStatus::NeedsFirstSyncChoice(Box::new(PendingFirstSync {
-                                local_machines,
-                                cloud_machines,
-                                remote_revision: remote.revision,
-                                remote_vault: vault,
-                            }));
-                        true
-                    }
-                    Some(vault) => {
-                        this.apply_remote_vault(&vault, cx);
-                        let now = remote.updated_at.unwrap_or_else(unix_now);
-                        if let Some(session) = &mut this.session {
-                            session.last_synced_at = Some(now);
-                        }
-                        this.persist_session();
-                        this.status = SyncStatus::Synced { at: now };
-                        false
-                    }
-                    None => {
-                        this.status = SyncStatus::Idle;
-                        this.push_now(cx);
-                        false
-                    }
-                };
-                this.refresh_sessions(cx);
-                cx.notify();
-                needs_choice
-            })?;
-            Ok(needs_choice)
+            let vault = sync::fetch(&api, &auth.session_token, &derived.vault_key, None).await?;
+            Self::signed_in(&this, auth, &derived.vault_key, remember, vault, cx).await
         })
     }
 
-    /// Resolves the first-sign-in Merge / Use cloud / Push local prompt (topic 5 B).
-    pub(crate) fn resolve_first_sync(&mut self, choice: FirstSyncChoice, cx: &mut Context<Self>) {
-        let Some(pending) = self.pending_first_sync().cloned() else {
-            return;
+    /// Keeps the session, then puts this device's setup and the account's together. Returns
+    /// whether the user is asked how.
+    async fn signed_in(
+        this: &WeakEntity<Self>,
+        auth: AuthResponse,
+        vault_key: &[u8; 32],
+        remember: bool,
+        vault: HeldVault,
+        cx: &mut AsyncApp,
+    ) -> Result<bool> {
+        let session = StoredAccountSession {
+            user_id: auth.user.id,
+            username: auth.user.username,
+            session_id: auth.session_id,
+            session_token: auth.session_token,
+            vault_key_b64: encode_vault_key(vault_key),
+            last_synced_at: None,
+            categories: SyncCategories::default(),
+            asks_first_sync: true,
+            remembered: remember,
+            given_models: BTreeSet::new(),
         };
-        match choice {
-            FirstSyncChoice::UseCloud => {
-                self.apply_remote_vault(&pending.remote_vault, cx);
-                let now = unix_now();
-                if let Some(session) = &mut self.session {
-                    session.last_revision = pending.remote_revision;
-                    session.last_synced_at = Some(now);
-                    session.removed_machines.clear();
-                }
-                self.persist_session();
-                self.last_remote_vault = Some(pending.remote_vault);
-                self.status = SyncStatus::Synced { at: now };
-                cx.notify();
+        let written = this.update(cx, |this, cx| {
+            this.reset_sync();
+            if this.persist {
+                keep_signed_in_data(remember)?;
             }
-            FirstSyncChoice::PushLocal => {
-                if let Some(session) = &mut self.session {
-                    session.last_revision = pending.remote_revision;
-                }
-                self.send_all_models(cx);
-                self.persist_session();
-                self.status = SyncStatus::Idle;
-                cx.notify();
-                self.push_now(cx);
-            }
-            FirstSyncChoice::Merge => {
-                let local = self.capture_current_vault(cx);
-                let merged = merge_vaults(&local, &pending.remote_vault, None);
-                self.apply_remote_vault(&merged, cx);
-                self.last_remote_vault = Some(merged);
-                if let Some(session) = &mut self.session {
-                    session.last_revision = pending.remote_revision;
-                }
-                self.persist_session();
-                self.status = SyncStatus::Idle;
-                cx.notify();
-                self.push_now(cx);
-            }
+            this.apps = Default::default();
+            this.session = Some(session);
+            anyhow::Ok(this.write_session(cx))
+        })??;
+        if let Err(error) = written.await {
+            this.update(cx, |this, cx| this.leave_session(SyncStatus::SignedOut, cx))?;
+            return Err(error);
         }
+        this.update(cx, |this, cx| {
+            let asks = this.settle_first_sync(vault, cx);
+            this.refresh_sessions(cx);
+            cx.notify();
+            asks
+        })
     }
 
     pub(crate) fn sign_out(&mut self, cx: &mut Context<Self>) {
@@ -642,18 +464,11 @@ impl UserAccountStore {
     /// Signs out, and with `delete_local_data` (offered on the web) then deletes everything
     /// agentZ keeps in this browser and reloads (`browser_data.rs`).
     pub(crate) fn sign_out_and(&mut self, delete_local_data: bool, cx: &mut Context<Self>) {
-        let previous = self.session.take();
-        self.pending_push = None;
-        self.last_remote_vault = None;
-        self.sessions.clear();
-        self.devices_error = None;
-        self.status = SyncStatus::SignedOut;
-        if self.persist {
-            remove_session().log_err();
-        }
+        let previous = self.session.clone();
+        self.leave_session(SyncStatus::SignedOut, cx);
+        self.save_session(cx);
         #[cfg(target_family = "wasm")]
         self.clear_browser_synced_machines(cx);
-        cx.notify();
 
         let api = self.api.clone();
         let persist = self.persist;
@@ -675,40 +490,25 @@ impl UserAccountStore {
     /// `localStorage` so a shared browser does not retain live credentials.
     #[cfg(target_family = "wasm")]
     fn clear_browser_synced_machines(&mut self, cx: &mut Context<Self>) {
-        crate::web_storage::replace_tokens(&BTreeMap::new()).log_err();
-        if let Some(settings_store) = AppSettingsStore::try_global(cx)
-            && !settings_store.read(cx).settings().machines.is_empty()
-        {
-            self.applying_remote = true;
+        crate::web_storage::forget_all_tokens().log_err();
+        if let Some(settings_store) = AppSettingsStore::try_global(cx) {
             settings_store.update(cx, |store, cx| {
                 store.update(|settings| settings.machines.clear(), cx);
             });
-            self.applying_remote = false;
         }
     }
 
     fn handle_session_expired(&mut self, token: &str, message: String, cx: &mut Context<Self>) {
-        if !self
-            .session
-            .as_ref()
-            .is_some_and(|session| session.session_token == token)
-        {
+        if !self.is_session(token) {
             return;
         }
-        self.session = None;
-        self.pending_push = None;
-        self.last_remote_vault = None;
-        self.sessions.clear();
-        self.devices_error = None;
-        self.loading_sessions = false;
-        self.status = SyncStatus::SessionExpired(message);
+        self.leave_session(SyncStatus::SessionExpired(message), cx);
+        self.save_session(cx);
         if self.persist {
-            remove_session().log_err();
             // Ended from another device, or by a password change: this browser keeps nothing
             // of the account, as Delete local data.
             browser::session_ended(cx);
         }
-        cx.notify();
     }
 
     #[cfg(any(target_family = "wasm", test))]
@@ -717,55 +517,76 @@ impl UserAccountStore {
         stored: Option<StoredAccountSession>,
         cx: &mut Context<Self>,
     ) {
-        match stored {
-            None => {
-                if self.session.is_none() {
-                    return;
-                }
-                self.session = None;
-                self.pending_push = None;
-                self.last_remote_vault = None;
-                self.sessions.clear();
-                self.devices_error = None;
-                self.loading_sessions = false;
-                self.status = SyncStatus::SignedOut;
+        let Some(next) = stored else {
+            if self.session.is_some() {
+                self.leave_session(SyncStatus::SignedOut, cx);
                 #[cfg(target_family = "wasm")]
                 self.clear_browser_synced_machines(cx);
-                cx.notify();
             }
-            Some(next) => {
-                if let Some(current) = &mut self.session
-                    && current.session_token == next.session_token
-                {
-                    current.vault_key_b64 = next.vault_key_b64;
-                    current.last_revision = next.last_revision;
-                    current.last_synced_at = next.last_synced_at;
-                    current.categories = next.categories;
-                    current.removed_machines = next.removed_machines;
-                    current.model_defaults = next.model_defaults;
-                    if let Some(at) = next.last_synced_at
-                        && matches!(self.status, SyncStatus::Idle | SyncStatus::Synced { .. })
-                    {
-                        self.status = SyncStatus::Synced { at };
-                    }
-                    cx.notify();
-                    return;
-                }
-                self.pending_push = None;
-                self.last_remote_vault = None;
-                self.sessions.clear();
-                self.devices_error = None;
-                self.loading_sessions = false;
-                self.status = match next.last_synced_at {
-                    Some(at) => SyncStatus::Synced { at },
-                    None => SyncStatus::Idle,
-                };
+            return;
+        };
+        let answered = self
+            .session
+            .as_ref()
+            .filter(|session| session.session_token == next.session_token)
+            .map(|session| session.asks_first_sync && !next.asks_first_sync);
+        match answered {
+            // How another tab stands: this one has its own copy of the settings, and its own
+            // sync brings them up to date.
+            Some(false) => {
                 self.session = Some(next);
                 cx.notify();
-                self.sync_now(cx);
+            }
+            // The first sync's question was answered there, and the account holds the answer.
+            Some(true) => {
+                self.session = Some(next);
+                self.reset_sync();
+                let base = self.nothing_changed_here(cx);
+                self.update_account(cx, |account| account.base = base.map(Into::into));
+                self.set_status(status_of(self.session.as_ref()), cx);
+                self.sync(SyncReason::Asked, cx);
+            }
+            None => {
+                self.reset_sync();
+                self.sessions.clear();
+                self.devices_error = None;
+                self.apps = Default::default();
+                self.status = status_of(Some(&next));
+                self.session = Some(next);
+                cx.notify();
+                self.sync(SyncReason::Asked, cx);
                 self.refresh_sessions(cx);
             }
         }
+    }
+
+    /// What the session's file holds, for a test to start the app again with.
+    #[cfg(test)]
+    pub(crate) fn kept_session_for_test(&self) -> String {
+        serde_json::to_string(&self.session).expect("the session's file")
+    }
+
+    /// Started with the session kept, as [`Self::new`] reads it.
+    #[cfg(test)]
+    pub(crate) fn start_with_for_test(&mut self, session: String, cx: &mut Context<Self>) {
+        self.session = serde_json::from_str(&session).expect("the session's file");
+        self.status = status_of(self.session.as_ref());
+        self.reset_sync();
+        self.settle_unread_settings(cx);
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn held_vault_for_test(&self) -> Option<&VaultPayload> {
+        self.held.as_ref().map(|held| &held.vault)
+    }
+
+    /// The app quit: nothing of it runs any more.
+    #[cfg(test)]
+    pub(crate) fn close_for_test(&mut self, _: &mut Context<Self>) {
+        self.reset_sync();
+        self._poll_task = Task::ready(());
+        self._settings_subscription = None;
     }
 
     #[cfg(test)]
@@ -779,6 +600,7 @@ impl UserAccountStore {
         };
         self.loading_sessions = true;
         cx.notify();
+        self.refresh_connected_apps(cx);
         let api = self.api.clone();
         cx.spawn(async move |this, cx| {
             let result = api.list_sessions(&token).await;
@@ -849,8 +671,16 @@ impl UserAccountStore {
             return Task::ready(Err(anyhow!("Not signed in.")));
         };
         let api = self.api.clone();
-        let snapshot = self.capture_current_vault(cx);
-        let base = self.last_remote_vault.clone();
+        let Local {
+            base,
+            side: local,
+            models_machine,
+        } = self.local_side(cx);
+        let edited_at = self.edited_at;
+        // It would send the vault under the key that's about to change.
+        self.running_sync = None;
+        self.next_sync = None;
+        self.pending_push = None;
         cx.spawn(async move |this, cx| {
             let prelogin = api.prelogin(&session.username).await?;
             let current_keys = derive_keys_aside(
@@ -865,27 +695,29 @@ impl UserAccountStore {
                 derive_keys_aside(new_password, new_salt.clone(), DEFAULT_KDF_ITERATIONS, cx)
                     .await?;
 
-            // Fetch latest remote revision so we re-encrypt the most up-to-date vault.
-            let remote = match api.get_vault(&session.session_token).await {
-                Ok(remote) => remote,
-                Err(error) => {
-                    if is_unauthorized(&error) {
-                        let message = format!("{error:#}");
-                        let _ = this.update(cx, |this, cx| {
-                            this.handle_session_expired(&session.session_token, message, cx);
-                        });
-                    }
-                    return Err(error);
-                }
-            };
-            let merged = match decrypt_remote_vault(&current_keys.vault_key, &remote).await {
-                Ok(Some(remote_vault)) => merge_vaults(&snapshot, &remote_vault, base.as_ref()),
-                Ok(None) => snapshot,
+            // The latest whole, to re-encrypt the most up-to-date vault.
+            let token = &session.session_token;
+            let held = match sync::fetch(&api, token, &current_keys.vault_key, None).await {
+                Ok(held) => held,
                 // The account server's words, for the password it would refuse next.
                 Err(error) if error.is::<WrongVaultKey>() => {
                     return Err(anyhow!("Current password is incorrect."));
                 }
-                Err(error) => return Err(error),
+                Err(error) => {
+                    if is_unauthorized(&error) {
+                        let message = format!("{error:#}");
+                        this.update(cx, |this, cx| {
+                            this.handle_session_expired(token, message, cx);
+                        })?;
+                    }
+                    return Err(error);
+                }
+            };
+            // An open first-sync question stays open: the vault is only re-encrypted.
+            let merged = if session.asks_first_sync {
+                held.vault.clone()
+            } else {
+                merge_vaults(base.as_deref(), &local, edited_at, &held.vault)?
             };
             let plaintext = serde_json::to_vec(&merged)?;
             let (nonce, ciphertext) = encrypt_vault(new_keys.vault_key, plaintext).await?;
@@ -899,7 +731,7 @@ impl UserAccountStore {
                         new_kdf_iterations: DEFAULT_KDF_ITERATIONS,
                         new_auth_key: &new_keys.auth_key_b64,
                         vault: Some(ChangePasswordVault {
-                            expected_revision: remote.revision,
+                            expected_revision: held.revision,
                             nonce: &nonce,
                             ciphertext: &ciphertext,
                         }),
@@ -909,297 +741,35 @@ impl UserAccountStore {
             this.update(cx, |this, cx| this.set_committing(false, cx))?;
             let response = response?;
             this.update(cx, |this, cx| {
-                if let Some(active) = &mut this.session {
-                    active.vault_key_b64 = encode_vault_key(&new_keys.vault_key);
-                    active.last_revision = response.vault_revision;
-                    active.last_synced_at = Some(unix_now());
+                let Some(active) = &mut this.session else {
+                    return Ok(());
+                };
+                active.vault_key_b64 = encode_vault_key(&new_keys.vault_key);
+                let asks_first_sync = active.asks_first_sync;
+                this.save_session(cx);
+                let held = HeldVault {
+                    revision: response.vault_revision,
+                    vault: merged.clone(),
+                };
+                if asks_first_sync {
+                    this.held = Some(held);
+                } else {
+                    this.take_in(&local, models_machine, Synced { held, merged }, cx)?;
+                    this.synced(true, cx);
                 }
-                this.persist_session();
-                this.last_remote_vault = Some(merged);
                 this.refresh_sessions(cx);
                 cx.notify();
-            })?;
-            Ok(())
+                Ok(())
+            })?
         })
-    }
-
-    pub(crate) fn schedule_push(&mut self, cx: &mut Context<Self>) {
-        if !self.is_signed_in() || self.has_pending_first_sync() || self.is_read_only() {
-            return;
-        }
-        self.pending_push = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(DEBOUNCE_PUSH).await;
-            let _ = this.update(cx, |this, cx| this.push_now(cx));
-        }));
-    }
-
-    /// Pulls latest remote vault, merges any changes, and pushes back if newer.
-    pub(crate) fn sync_now(&mut self, cx: &mut Context<Self>) {
-        let Some(session) = self.session.clone() else {
-            return;
-        };
-        if self.has_pending_first_sync() {
-            return;
-        }
-        let Ok(vault_key) = decode_vault_key(&session.vault_key_b64) else {
-            self.handle_session_expired(
-                &session.session_token,
-                "Stored vault key is invalid; sign in again.".into(),
-                cx,
-            );
-            return;
-        };
-        if !session.remembered {
-            self.pull_only(session, vault_key, cx);
-            return;
-        }
-        self.status = SyncStatus::Syncing;
-        cx.notify();
-        let api = self.api.clone();
-        let has_cached_remote = self.last_remote_vault.is_some();
-        let local_snapshot = self.capture_current_vault(cx);
-        let (base, edits) = (self.last_remote_vault.clone(), self.local_edits);
-
-        cx.spawn(async move |this, cx| {
-            let outcome: Result<(u64, i64, Option<VaultPayload>)> = async {
-                let remote = api.get_vault(&session.session_token).await?;
-                if remote.revision == 0 {
-                    let plaintext = serde_json::to_vec(&local_snapshot)?;
-                    let (nonce, ciphertext) = encrypt_vault(vault_key, plaintext).await?;
-                    match api
-                        .put_vault(&session.session_token, 0, &nonce, &ciphertext)
-                        .await?
-                    {
-                        PutVaultResult::Updated {
-                            revision,
-                            updated_at,
-                        } => Ok((revision, updated_at, Some(local_snapshot))),
-                        PutVaultResult::Conflict(latest) => {
-                            let remote_vault = decrypt_remote_vault(&vault_key, &latest)
-                                .await?
-                                .unwrap_or_default();
-                            let merged =
-                                merge_vaults(&local_snapshot, &remote_vault, base.as_ref());
-                            let (rev, at) = push_merged_vault(
-                                &api,
-                                &session.session_token,
-                                &vault_key,
-                                latest.revision,
-                                &merged,
-                            )
-                            .await?;
-                            Ok((rev, at, Some(merged)))
-                        }
-                    }
-                } else if remote.revision > session.last_revision {
-                    let remote_vault = decrypt_remote_vault(&vault_key, &remote)
-                        .await?
-                        .unwrap_or_default();
-                    let merged = merge_vaults(&local_snapshot, &remote_vault, base.as_ref());
-                    if merged != remote_vault {
-                        let (rev, at) = push_merged_vault(
-                            &api,
-                            &session.session_token,
-                            &vault_key,
-                            remote.revision,
-                            &merged,
-                        )
-                        .await?;
-                        Ok((rev, at, Some(merged)))
-                    } else {
-                        Ok((
-                            remote.revision,
-                            remote.updated_at.unwrap_or_else(unix_now),
-                            Some(remote_vault),
-                        ))
-                    }
-                } else if !has_cached_remote {
-                    // Hydrate `last_remote_vault` after restart so later pushes preserve
-                    // opposite-platform tokens and this desktop machine's remote profile.
-                    let remote_vault = decrypt_remote_vault(&vault_key, &remote).await?;
-                    Ok((
-                        remote.revision,
-                        remote.updated_at.unwrap_or_else(unix_now),
-                        remote_vault,
-                    ))
-                } else {
-                    Ok((
-                        remote.revision,
-                        remote.updated_at.unwrap_or_else(unix_now),
-                        None,
-                    ))
-                }
-            }
-            .await;
-
-            let _ = this.update(cx, |this, cx| {
-                this.finish_sync(&session.session_token, outcome, Some(edits), cx);
-            });
-        })
-        .detach();
-    }
-
-    pub(crate) fn push_now(&mut self, cx: &mut Context<Self>) {
-        let Some(session) = self.session.clone() else {
-            return;
-        };
-        if self.has_pending_first_sync() || !session.remembered {
-            return;
-        }
-        let Ok(vault_key) = decode_vault_key(&session.vault_key_b64) else {
-            self.handle_session_expired(
-                &session.session_token,
-                "Stored vault key is invalid; sign in again.".into(),
-                cx,
-            );
-            return;
-        };
-        self.status = SyncStatus::Syncing;
-        cx.notify();
-        let api = self.api.clone();
-        let needs_remote_hydration = self.is_vault_unread();
-        let local_snapshot = self.capture_current_vault(cx);
-        let (base, edits) = (self.last_remote_vault.clone(), self.local_edits);
-
-        cx.spawn(async move |this, cx| {
-            let outcome: Result<(u64, i64, Option<VaultPayload>)> = async {
-                let (expected_revision, to_push) = if needs_remote_hydration {
-                    let remote = api.get_vault(&session.session_token).await?;
-                    let payload = match decrypt_remote_vault(&vault_key, &remote).await? {
-                        Some(remote_vault) => {
-                            merge_vaults(&local_snapshot, &remote_vault, base.as_ref())
-                        }
-                        None => local_snapshot.clone(),
-                    };
-                    (remote.revision, payload)
-                } else {
-                    (session.last_revision, local_snapshot.clone())
-                };
-                let plaintext = serde_json::to_vec(&to_push)?;
-                let (nonce, ciphertext) = encrypt_vault(vault_key, plaintext).await?;
-                match api
-                    .put_vault(
-                        &session.session_token,
-                        expected_revision,
-                        &nonce,
-                        &ciphertext,
-                    )
-                    .await?
-                {
-                    PutVaultResult::Updated {
-                        revision,
-                        updated_at,
-                    } => Ok((revision, updated_at, Some(to_push))),
-                    PutVaultResult::Conflict(latest) => {
-                        let remote_vault = decrypt_remote_vault(&vault_key, &latest)
-                            .await?
-                            .unwrap_or_default();
-                        let merged = merge_vaults(&local_snapshot, &remote_vault, base.as_ref());
-                        let (rev, at) = push_merged_vault(
-                            &api,
-                            &session.session_token,
-                            &vault_key,
-                            latest.revision,
-                            &merged,
-                        )
-                        .await?;
-                        Ok((rev, at, Some(merged)))
-                    }
-                }
-            }
-            .await;
-
-            let _ = this.update(cx, |this, cx| {
-                this.finish_sync(&session.session_token, outcome, Some(edits), cx);
-            });
-        })
-        .detach();
-    }
-
-    fn capture_current_vault(&mut self, cx: &App) -> VaultPayload {
-        let settings = AppSettingsStore::try_global(cx)
-            .map(|store| store.read(cx).settings().clone())
-            .unwrap_or_default();
-        let categories = self.categories();
-        let removed = self
-            .session
-            .as_ref()
-            .map(|s| &s.removed_machines)
-            .cloned()
-            .unwrap_or_default();
-        let now = unix_now();
-        let agent_defaults = categories
-            .agent_defaults
-            .then(|| self.capture_model_preferences(now, cx))
-            .flatten();
-        let local_id = local_machine_id(cx);
-        capture_local_vault(
-            &settings,
-            &categories,
-            agent_defaults,
-            &removed,
-            self.last_remote_vault.as_ref(),
-            local_id.as_deref(),
-            now,
-        )
-    }
-
-    fn apply_remote_vault(&mut self, vault: &VaultPayload, cx: &mut Context<Self>) {
-        let categories = self.categories();
-        apply_vault_tokens(vault, &categories);
-        let Some(settings_store) = AppSettingsStore::try_global(cx) else {
-            return;
-        };
-        let mut next = settings_store.read(cx).settings().clone();
-        let before = next.clone();
-        let local_id = local_machine_id(cx);
-        apply_vault_to_settings(vault, &mut next, &categories, local_id.as_deref());
-        if next != before {
-            self.applying_remote = true;
-            settings_store.update(cx, |store, cx| {
-                store.update(|settings| *settings = next, cx);
-            });
-            self.applying_remote = false;
-        }
     }
 }
 
-fn local_machine_id(cx: &App) -> Option<String> {
-    Machines::try_global(cx).and_then(|machines| machines.read(cx).local_machine_id(cx))
-}
-
-async fn decrypt_remote_vault(
-    vault_key: &[u8; 32],
-    remote: &RemoteVault,
-) -> Result<Option<VaultPayload>> {
-    let (Some(nonce), Some(ciphertext)) = (&remote.nonce, &remote.ciphertext) else {
-        return Ok(None);
-    };
-    let bytes = decrypt_vault(*vault_key, nonce.clone(), ciphertext.clone()).await?;
-    let vault: VaultPayload = serde_json::from_slice(&bytes).context("parsing decrypted vault")?;
-    Ok(Some(vault))
-}
-
-async fn push_merged_vault(
-    api: &AccountApi,
-    token: &str,
-    vault_key: &[u8; 32],
-    expected_revision: u64,
-    merged: &VaultPayload,
-) -> Result<(u64, i64)> {
-    let plaintext = serde_json::to_vec(merged)?;
-    let (nonce, ciphertext) = encrypt_vault(*vault_key, plaintext).await?;
-    match api
-        .put_vault(token, expected_revision, &nonce, &ciphertext)
-        .await?
-    {
-        PutVaultResult::Updated {
-            revision,
-            updated_at,
-        } => Ok((revision, updated_at)),
-        PutVaultResult::Conflict(_) => {
-            Err(anyhow!("Vault changed again during sync; try Sync Now."))
-        }
+fn status_of(session: Option<&StoredAccountSession>) -> SyncStatus {
+    match session.map(|session| session.last_synced_at) {
+        Some(Some(at)) => SyncStatus::Synced { at },
+        Some(None) => SyncStatus::Idle,
+        None => SyncStatus::SignedOut,
     }
 }
 
@@ -1215,10 +785,6 @@ fn load_session() -> Option<StoredAccountSession> {
 fn save_session(session: &StoredAccountSession) -> Result<()> {
     let bytes = serde_json::to_vec_pretty(session).context("encoding account session")?;
     storage::write(&session_path(), &bytes)
-}
-
-fn remove_session() -> Result<()> {
-    storage::remove(&session_path())
 }
 
 /// Where what signing in writes is kept: in the browser's storage with Remember me, in the

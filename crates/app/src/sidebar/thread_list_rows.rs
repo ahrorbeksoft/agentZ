@@ -18,6 +18,9 @@ use crate::app_settings::AppSettingsStore;
 use crate::machines::{MachineId, Scope, ThreadKey};
 use crate::project_store::{ProjectStore, ThreadStatus};
 
+/// How many of a shelf's rows opening it scrolls into view.
+const REVEALED_ROWS: usize = 3;
+
 type CardData = (ThreadKey, Entity<ProjectStore>, Thread);
 
 /// One row in the flat virtualized list. The rows carry only data; elements are made for the
@@ -38,11 +41,11 @@ enum ThreadListRow {
     MachinesHidden,
     DragLabel(DragItem),
     DragCard {
-        item: DragItem,
+        key: ThreadKey,
         store: Entity<ProjectStore>,
         thread: Thread,
     },
-    DragThreadPlaceholder(DragItem),
+    DragThreadPlaceholder(ThreadKey),
     WorkingHeader {
         count: usize,
     },
@@ -117,14 +120,8 @@ impl ThreadListRow {
             Self::Empty { .. } => ThreadListRowKey::Empty,
             Self::MachinesHidden => ThreadListRowKey::MachinesHidden,
             Self::DragLabel(item) => ThreadListRowKey::DragLabel(*item),
-            Self::DragCard { item, .. } => match item {
-                DragItem::Thread(key) => ThreadListRowKey::DragCard(*key),
-                _ => ThreadListRowKey::Empty,
-            },
-            Self::DragThreadPlaceholder(item) => match item {
-                DragItem::Thread(key) => ThreadListRowKey::DragThreadPlaceholder(*key),
-                _ => ThreadListRowKey::Empty,
-            },
+            Self::DragCard { key, .. } => ThreadListRowKey::DragCard(*key),
+            Self::DragThreadPlaceholder(key) => ThreadListRowKey::DragThreadPlaceholder(*key),
             Self::WorkingHeader { .. } => ThreadListRowKey::WorkingHeader,
             Self::SnoozedHeader { .. } => ThreadListRowKey::SnoozedHeader,
             Self::Slim { key, shelf, .. } => ThreadListRowKey::Slim(*shelf, *key),
@@ -170,7 +167,7 @@ pub(super) fn is_working_card(thread: &Thread, status: Option<ThreadStatus>) -> 
     !thread.is_pinned() && matches!(status, Some(ThreadStatus::Working | ThreadStatus::Waiting))
 }
 
-fn card_key(store: &Entity<ProjectStore>, thread: &Thread, cx: &App) -> ThreadKey {
+pub(super) fn card_key(store: &Entity<ProjectStore>, thread: &Thread, cx: &App) -> ThreadKey {
     ThreadKey {
         machine: store.read(cx).machine(),
         thread: thread.id,
@@ -222,6 +219,7 @@ impl Sidebar {
         } else {
             sync_list_count(&self.thread_list, rows.len(), window.rem_size());
         }
+        self.scroll_to_revealed_shelf();
         let cards: Vec<_> = self
             .thread_list_row_keys
             .iter()
@@ -310,6 +308,45 @@ impl Sidebar {
             .into_any_element()
     }
 
+    /// Opened near the end of a scrolled list, a shelf's rows are below its edge: they scroll
+    /// into view as they come.
+    fn reveal_shelf_when(&mut self, shelf: Shelf, opens: bool) {
+        self.revealed_shelf = opens.then_some(shelf);
+    }
+
+    /// Scrolls as far as shows the shelf's third row, or its last if it has fewer.
+    fn scroll_to_revealed_shelf(&mut self) {
+        let Some(shelf) = self.revealed_shelf.take() else {
+            return;
+        };
+        let header = match shelf {
+            Shelf::Working => ThreadListRowKey::WorkingHeader,
+            Shelf::Snoozed => ThreadListRowKey::SnoozedHeader,
+            Shelf::Shells => ThreadListRowKey::ShellsHeader,
+            Shelf::Workspaces => ThreadListRowKey::WorkspacesHeader,
+            Shelf::Archived => ThreadListRowKey::ArchivedHeader,
+        };
+        let Some(header) = self
+            .thread_list_row_keys
+            .iter()
+            .position(|row| *row == header)
+        else {
+            return;
+        };
+        let shown = self.thread_list_row_keys[header + 1..]
+            .iter()
+            .take(REVEALED_ROWS)
+            .take_while(|row| match row {
+                ThreadListRowKey::Card(_) => shelf == Shelf::Working,
+                ThreadListRowKey::Slim(row, _) => *row == shelf,
+                _ => false,
+            })
+            .count();
+        if shown > 0 {
+            self.thread_list.scroll_to_reveal_item(header + shown);
+        }
+    }
+
     /// Whether working threads fold into the Working shelf, as the user can ask.
     pub(super) fn folds_working_threads(&self, cx: &App) -> bool {
         AppSettingsStore::global(cx)
@@ -348,8 +385,9 @@ impl Sidebar {
             rem * 3.625
         };
         match row {
-            ThreadListRowKey::Draft(_) => CARD_HEIGHT.to_pixels(rem) + px(4.),
-            ThreadListRowKey::Card(_) | ThreadListRowKey::DragCard(_) => card_height,
+            ThreadListRowKey::Draft(_)
+            | ThreadListRowKey::Card(_)
+            | ThreadListRowKey::DragCard(_) => card_height,
             ThreadListRowKey::DraftDivider => px(1.) + rem * 0.75,
             ThreadListRowKey::Empty => px(32.),
             // 98 px at the default text size: its margins, line, gap and button.
@@ -417,9 +455,10 @@ impl Sidebar {
             },
             cx,
         );
-        let (snoozed_count, snoozed_rows) = self.snoozed_shelf_entries(cx);
-        let mut cards: Vec<CardData> = self
-            .shown_cards(cx)
+        let (cards, snoozed) = self.cards_and_snoozed(cx);
+        let snoozed_count = snoozed.len();
+        let snoozed_rows = self.snoozed_shelf_entries(snoozed, cx);
+        let mut cards: Vec<CardData> = cards
             .into_iter()
             .map(|(store, thread)| {
                 let key = card_key(&store, &thread, cx);
@@ -463,11 +502,15 @@ impl Sidebar {
                     });
                 }
                 if rows.is_empty() && working.is_empty() && snoozed_count == 0 {
-                    rows.push(if has_projects && machines.hides_machines(cx) {
-                        ThreadListRow::MachinesHidden
-                    } else {
-                        ThreadListRow::Empty { has_projects }
-                    });
+                    // Chats need no project, so the filter can be hiding some without one.
+                    let is_chats = machines.scope(cx) == Scope::Chats;
+                    rows.push(
+                        if (has_projects || is_chats) && machines.hides_machines(cx) {
+                            ThreadListRow::MachinesHidden
+                        } else {
+                            ThreadListRow::Empty { has_projects }
+                        },
+                    );
                 }
             }
             // The cards in the order the drag shows them, sliding over to make room for the
@@ -485,12 +528,12 @@ impl Sidebar {
                             rows.push(ThreadListRow::DragLabel(*item));
                         }
                         DragItem::Thread(key) if *key == drag.thread => {
-                            rows.push(ThreadListRow::DragThreadPlaceholder(*item));
+                            rows.push(ThreadListRow::DragThreadPlaceholder(*key));
                         }
                         DragItem::Thread(key) => {
                             if let Some((store, thread)) = cards.remove(key) {
                                 rows.push(ThreadListRow::DragCard {
-                                    item: *item,
+                                    key: *key,
                                     store,
                                     thread,
                                 });
@@ -656,11 +699,11 @@ impl Sidebar {
             ThreadListRow::Draft(_, store, thread) => {
                 self.render_draft_row(store, thread.clone(), cx)
             }
+            // The list doesn't count a row's own margins, so they're inside it.
             ThreadListRow::DraftDivider => div()
-                .mx_2p5()
-                .my_1p5()
-                .h_px()
-                .bg(cx.theme().colors().border)
+                .debug_selector(|| "draft-divider".into())
+                .py_1p5()
+                .child(div().mx_2p5().h_px().bg(cx.theme().colors().border))
                 .into_any_element(),
             ThreadListRow::Card {
                 key,
@@ -673,14 +716,16 @@ impl Sidebar {
                     self.render_thread_card(store, thread.clone(), project, None, *status, cx);
                 self.render_moving_card(*key, card, cx)
             }
+            // Only says so: the main area's Welcome page has Add Project….
             ThreadListRow::Empty { has_projects } => h_flex()
+                .debug_selector(|| "empty-sidebar".into())
                 .h_8()
                 .px_2p5()
                 .child(
-                    Label::new(if !*has_projects {
-                        "No projects yet"
-                    } else if self.machines.read(cx).scope(cx) == Scope::Chats {
+                    Label::new(if self.machines.read(cx).scope(cx) == Scope::Chats {
                         "No chats yet"
+                    } else if !*has_projects {
+                        "No projects yet"
                     } else {
                         "No threads yet"
                     })
@@ -711,18 +756,17 @@ impl Sidebar {
             ThreadListRow::DragLabel(item) => {
                 self.render_drag_row(*item, gpui::Empty.into_any_element(), window, cx)
             }
-            ThreadListRow::DragCard {
-                item,
-                store,
-                thread,
-            } => {
+            ThreadListRow::DragCard { key, store, thread } => {
                 let project = store.read(cx).project(thread.project_id).cloned();
                 let card = self.render_thread_card(store, thread.clone(), project, None, None, cx);
-                self.render_drag_row(*item, card, window, cx)
+                self.render_drag_row(DragItem::Thread(*key), card, window, cx)
             }
-            ThreadListRow::DragThreadPlaceholder(item) => {
-                self.render_drag_row(*item, gpui::Empty.into_any_element(), window, cx)
-            }
+            ThreadListRow::DragThreadPlaceholder(key) => self.render_drag_row(
+                DragItem::Thread(*key),
+                gpui::Empty.into_any_element(),
+                window,
+                cx,
+            ),
             ThreadListRow::WorkingHeader { count } => Self::render_shelf_header(
                 "working-group-toggle",
                 "Working",
@@ -731,6 +775,7 @@ impl Sidebar {
                 HeaderTone::Muted,
                 |this, cx| {
                     this.working_expanded = !this.working_expanded;
+                    this.reveal_shelf_when(Shelf::Working, this.working_expanded);
                     // Its cards appear or go at once, as the user asked.
                     this.card_motion_scope = None;
                     cx.notify();
@@ -745,6 +790,7 @@ impl Sidebar {
                 HeaderTone::Muted,
                 |this, cx| {
                     this.snoozed_expanded = !this.snoozed_expanded;
+                    this.reveal_shelf_when(Shelf::Snoozed, this.snoozed_expanded);
                     cx.notify();
                 },
                 cx,
@@ -765,12 +811,13 @@ impl Sidebar {
             }
             ThreadListRow::ShellsHeader { count } => Self::render_shelf_header(
                 "shells-shelf-toggle",
-                "Shells",
+                "Terminals",
                 *count,
                 self.shells_expanded,
                 HeaderTone::Muted,
                 |this, cx| {
                     this.shells_expanded = !this.shells_expanded;
+                    this.reveal_shelf_when(Shelf::Shells, this.shells_expanded);
                     cx.notify();
                 },
                 cx,
@@ -783,7 +830,8 @@ impl Sidebar {
                     *count,
                     expanded,
                     HeaderTone::Muted,
-                    |this, cx| {
+                    move |this, cx| {
+                        this.reveal_shelf_when(Shelf::Workspaces, !expanded);
                         // Kept by this Mac's server, as Archived's is.
                         if let Some(store) = this.store(MachineId::Local, cx) {
                             store.update(cx, |store, cx| store.toggle_workspaces_expanded(cx));
@@ -798,6 +846,7 @@ impl Sidebar {
                 tone,
             } => {
                 let archived_top = self.archived_top.clone();
+                let opens = !*expanded;
                 div()
                     .relative()
                     .child(Self::render_shelf_header(
@@ -806,7 +855,8 @@ impl Sidebar {
                         *count,
                         *expanded,
                         tone.unwrap_or(HeaderTone::Muted),
-                        |this, cx| {
+                        move |this, cx| {
+                            this.reveal_shelf_when(Shelf::Archived, opens);
                             // Kept by this Mac's server, like the thread order.
                             if let Some(store) = this.store(MachineId::Local, cx) {
                                 store.update(cx, |store, cx| store.toggle_archived_expanded(cx));

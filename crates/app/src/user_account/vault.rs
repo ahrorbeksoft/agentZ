@@ -1,25 +1,37 @@
-//! Plaintext vault schema and section-level merge rules (`design/user-account`, topics 4 & 5).
+//! What the account keeps of the app's setup (`design/user-account`, topic 4): the vault's
+//! schema, and how this device's settings go into it and come out of it. Two devices' changes
+//! are merged in `vault/merge.rs`. Serialized to JSON and AES-256-GCM encrypted before leaving
+//! the client.
 //!
-//! Serialized to JSON and AES-256-GCM encrypted before leaving the client.
+//! A machine's number is each device's own (`MachineProfile::id`, and This Mac is another
+//! computer on each), so the vault names a machine by the id its server reports, and what the
+//! settings key by number ([`MachineNames`]) is translated on the way in and out. What names a
+//! machine that never reported an id stays on this device.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::models::{FavoriteModel, ModelPreferences};
 use serde::{Deserialize, Serialize};
 
-use super::model_defaults::merge_model_preferences;
 use crate::app_settings::{
-    AppSettings, ArtifactAutoOpen, MachineProfile, PlaySound, ThemeMode, ThreadPanelPart,
-    UsageWindow,
+    AppSettings, ArtifactAutoOpen, MachineProfile, PlaySound, ReduceMotion, SnoozeOption,
+    ThemeMode, ThreadPanelPart, UsageWindow,
 };
-use crate::machines::{GroupKey, ProjectGroupingMode};
-use crate::shared_settings::SharedMachineSettings;
+use crate::machines::{GroupKey, MachineId, ProjectGroupingMode, ProjectKey};
+use crate::shared_settings::{MachineSharing, SharedMachineSettings};
 use crate::stats_view::StatsFilters;
 use crate::theme_colors::AccentColor;
-use crate::usage_view::UsageFilters;
 
-pub(crate) const VAULT_VERSION: u32 = 1;
+mod merge;
+mod tokens;
+pub(crate) use merge::merge_vaults;
+pub(crate) use tokens::{keep_vault_tokens, load_local_tokens};
+
+/// 2 since a device sends only what it changed. An app from before stamped all it had as
+/// changed at every sync, so a vault it wrote (version 1) says nothing of what changed there.
+pub(crate) const VAULT_VERSION: u32 = 2;
 
 /// Which categories this device pushes and pulls (Settings › Account switches, topic 7 A).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,13 +76,49 @@ impl Default for VaultPayload {
     }
 }
 
+/// What the settings keep of the account's sync, in their own file: read back together, the
+/// two always match, so a change made offline or just before quitting is still told apart from
+/// one made on another device after a restart.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct AccountSync {
+    /// The synced settings as this device had them at its last sync. What differs from it now
+    /// was changed here and hasn't gone up; what the account has unlike it was changed on
+    /// another device. `None` before the first sync.
+    pub base: Option<Arc<VaultPayload>>,
+    /// The machine whose model preferences `base` has, by the id its server reports
+    /// ([`Self::base_for`]).
+    pub models_machine: Option<String>,
+    /// The id this computer's own server reports, kept for the seconds after a start in which
+    /// it hasn't connected yet.
+    pub this_machine_id: Option<String>,
+    /// This computer's own profile, which other devices reach it by: it's in the account and
+    /// never among this device's machines.
+    pub this_machine: Option<MachineProfile>,
+}
+
+impl AccountSync {
+    /// [`Self::base`], without model preferences that aren't `models_machine`'s: in a browser
+    /// the machine they're read from can become another, which changed nothing by having others.
+    pub fn base_for(&self, models_machine: Option<&str>) -> Option<Arc<VaultPayload>> {
+        let mut base = self.base.clone()?;
+        if self.models_machine.is_some()
+            && self.models_machine.as_deref() != models_machine
+            && base.agent_defaults.is_some()
+        {
+            Arc::make_mut(&mut base).agent_defaults = None;
+        }
+        Some(base)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct SyncedMachines {
     pub updated_at: i64,
+    /// In the order of their keys and numbered from 1, so the same machines make the same list
+    /// on every device ([`in_vault_order`]).
     pub profiles: Vec<MachineProfile>,
-    /// Machine keys removed on any device (`machine_id`, SSH target, or primary address -> unix secs).
-    pub removed: BTreeMap<String, i64>,
     /// Desktop `machine-tokens.json` entries keyed by server `machine_id`, for the user's
     /// own computers on the machines' network or tailnet. A browser never keeps them: it may
     /// be anyone's, and reaches machines over Cloud Relay with the account's short-lived
@@ -98,6 +146,7 @@ pub(crate) struct SyncedPreferences {
     pub dark_theme: String,
     pub accent_color: AccentColor,
     pub project_grouping: ProjectGroupingMode,
+    /// By the project's machine, as the vault names it, and its number there.
     pub project_grouping_overrides: BTreeMap<GroupKey, ProjectGroupingMode>,
     pub last_combined_grouping: ProjectGroupingMode,
     pub show_repository_owner: bool,
@@ -106,6 +155,8 @@ pub(crate) struct SyncedPreferences {
     pub show_thinking: bool,
     pub chats: bool,
     pub working_group: bool,
+    pub snooze_options: Vec<SnoozeOption>,
+    pub keep_snoozed: bool,
     pub favorite_models: Vec<FavoriteModel>,
     pub download_updates: bool,
     pub artifact_auto_open: ArtifactAutoOpen,
@@ -115,11 +166,12 @@ pub(crate) struct SyncedPreferences {
     pub sound_volume: f32,
     pub notify_when_unfocused: bool,
     pub notify_only_when_needed: bool,
-    pub reduce_motion: bool,
+    pub reduce_motion: ReduceMotion,
     pub thread_panel_order: Vec<String>,
     pub thread_panel_items: BTreeMap<String, bool>,
     pub thread_panel_parts: BTreeMap<String, ThreadPanelPart>,
-    pub usage_filters: UsageFilters,
+    /// The machines Usage leaves out, as the vault names them.
+    pub usage_hides_machines: BTreeSet<String>,
     pub stats_filters: StatsFilters,
 }
 
@@ -130,6 +182,7 @@ impl Default for SyncedPreferences {
 }
 
 impl SyncedPreferences {
+    /// All but what's keyed by a machine, which [`capture_vault`] adds.
     pub fn from_settings(settings: &AppSettings, updated_at: i64) -> Self {
         Self {
             updated_at,
@@ -138,7 +191,7 @@ impl SyncedPreferences {
             dark_theme: settings.dark_theme.clone(),
             accent_color: settings.accent_color,
             project_grouping: settings.project_grouping,
-            project_grouping_overrides: settings.project_grouping_overrides.clone(),
+            project_grouping_overrides: BTreeMap::new(),
             last_combined_grouping: settings.last_combined_grouping,
             show_repository_owner: settings.show_repository_owner,
             text_size: settings.text_size,
@@ -146,6 +199,8 @@ impl SyncedPreferences {
             show_thinking: settings.show_thinking,
             chats: settings.chats,
             working_group: settings.working_group,
+            snooze_options: settings.snooze_options.clone(),
+            keep_snoozed: settings.keep_snoozed,
             favorite_models: settings.favorite_models.clone(),
             download_updates: settings.download_updates,
             artifact_auto_open: settings.artifact_auto_open,
@@ -159,18 +214,18 @@ impl SyncedPreferences {
             thread_panel_order: settings.thread_panel_order.clone(),
             thread_panel_items: settings.thread_panel_items.clone(),
             thread_panel_parts: settings.thread_panel_parts.clone(),
-            usage_filters: settings.usage_filters.clone(),
+            usage_hides_machines: BTreeSet::new(),
             stats_filters: settings.stats_filters.clone(),
         }
     }
 
+    /// All but what's keyed by a machine, which [`apply_vault_to_settings`] does.
     pub fn apply_to(&self, settings: &mut AppSettings) {
         settings.theme_mode = self.theme_mode;
         settings.light_theme = self.light_theme.clone();
         settings.dark_theme = self.dark_theme.clone();
         settings.accent_color = self.accent_color;
         settings.project_grouping = self.project_grouping;
-        settings.project_grouping_overrides = self.project_grouping_overrides.clone();
         settings.last_combined_grouping = self.last_combined_grouping;
         settings.show_repository_owner = self.show_repository_owner;
         settings.text_size = self.text_size;
@@ -178,6 +233,8 @@ impl SyncedPreferences {
         settings.show_thinking = self.show_thinking;
         settings.chats = self.chats;
         settings.working_group = self.working_group;
+        settings.snooze_options = self.snooze_options.clone();
+        settings.keep_snoozed = self.keep_snoozed;
         settings.favorite_models = self.favorite_models.clone();
         settings.download_updates = self.download_updates;
         settings.artifact_auto_open = self.artifact_auto_open;
@@ -191,7 +248,6 @@ impl SyncedPreferences {
         settings.thread_panel_order = self.thread_panel_order.clone();
         settings.thread_panel_items = self.thread_panel_items.clone();
         settings.thread_panel_parts = self.thread_panel_parts.clone();
-        settings.usage_filters = self.usage_filters.clone();
         settings.stats_filters = self.stats_filters.clone();
     }
 }
@@ -200,7 +256,10 @@ impl SyncedPreferences {
 #[serde(default)]
 pub(crate) struct SyncedSharedSetup {
     pub updated_at: i64,
+    /// Without its `machines`, which are keyed by this device's numbers.
     pub shared: SharedMachineSettings,
+    /// What each machine takes from Shared and was given, as the vault names it.
+    pub machines: BTreeMap<String, MachineSharing>,
 }
 
 /// What a machine is given when it's new and has none of its own (`model_defaults.rs`).
@@ -248,21 +307,25 @@ pub(crate) fn is_self_machine(profile: &MachineProfile, local_machine_id: Option
 const NOT_ASKED_ABOUT: [&str; 4] = [
     "updated_at",
     "last_combined_grouping",
-    "usage_filters",
+    "usage_hides_machines",
     "stats_filters",
 ];
 
 /// Whether the cloud's preferences would replace one set on this device: neither the default
 /// nor what the cloud has.
-fn would_lose_a_preference(settings: &AppSettings, remote: Option<&SyncedPreferences>) -> bool {
+fn would_lose_a_preference(
+    local: Option<&SyncedPreferences>,
+    remote: Option<&SyncedPreferences>,
+) -> bool {
     let fields = |preferences: &SyncedPreferences| match serde_json::to_value(preferences) {
         Ok(serde_json::Value::Object(fields)) => fields,
         _ => Default::default(),
     };
     let default = SyncedPreferences::default();
+    let local = fields(local.unwrap_or(&default));
     let remote = fields(remote.unwrap_or(&default));
     let default = fields(&default);
-    fields(&SyncedPreferences::from_settings(settings, 0))
+    local
         .iter()
         .filter(|(name, _)| !NOT_ASKED_ABOUT.contains(&name.as_str()))
         .any(|(name, value)| default.get(name) != Some(value) && remote.get(name) != Some(value))
@@ -289,409 +352,307 @@ pub(crate) fn needs_first_sync_choice(
         return true;
     }
 
-    if would_lose_a_preference(settings, remote.preferences.as_ref()) {
+    let local = capture_vault(settings, &SyncCategories::default(), None, local_machine_id);
+    if would_lose_a_preference(local.preferences.as_ref(), remote.preferences.as_ref()) {
         return true;
     }
 
     let default = AppSettings::default();
-    settings.shared != default.shared
+    let shared = shared_without_machines(&settings.shared);
+    shared != default.shared
         && remote
             .shared_setup
             .as_ref()
-            .is_none_or(|setup| setup.shared != settings.shared)
+            .is_none_or(|setup| setup.shared != shared)
 }
 
-pub(crate) fn load_local_desktop_tokens() -> BTreeMap<String, SyncedDesktopToken> {
-    #[cfg(not(target_family = "wasm"))]
-    {
-        crate::server_client::network::load_tokens()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(machine_id, kept)| {
-                (
-                    machine_id,
-                    SyncedDesktopToken {
-                        device: kept.device.0,
-                        token: kept.token,
-                        fingerprint: kept.fingerprint,
-                        issued_at: kept.issued_at,
-                    },
-                )
-            })
-            .collect()
-    }
-    #[cfg(target_family = "wasm")]
-    {
-        BTreeMap::new()
+fn shared_without_machines(shared: &SharedMachineSettings) -> SharedMachineSettings {
+    SharedMachineSettings {
+        machines: BTreeMap::new(),
+        ..shared.clone()
     }
 }
 
-/// Keeps the vault's tokens for the user's machines in `machine-tokens.json`, a newer one
-/// kept here staying.
-#[cfg(not(target_family = "wasm"))]
-pub(crate) fn apply_vault_tokens(vault: &VaultPayload, categories: &SyncCategories) {
-    use crate::server_client::network::{KeptToken, load_tokens, save_tokens_map};
-    use agentz_protocol::network::DeviceId;
+/// This device's machines by the names the vault has for them, the ids their servers report.
+struct MachineNames<'a> {
+    this_machine: Option<&'a str>,
+    profiles: &'a [MachineProfile],
+}
 
-    if !categories.machines {
-        return;
-    }
-    let Some(machines) = &vault.machines else {
-        return;
-    };
-    let mut merged = load_tokens().unwrap_or_default();
-    let mut changed = false;
-    for (machine_id, token) in &machines.desktop_tokens {
-        let kept = KeptToken {
-            device: DeviceId(token.device.clone()),
-            token: token.token.clone(),
-            fingerprint: token.fingerprint.clone(),
-            issued_at: token.issued_at,
-        };
-        // One this device got after the vault's stays, and goes up with the next push.
-        if merged
-            .get(machine_id)
-            .is_none_or(|local| local != &kept && local.issued_at <= kept.issued_at)
-        {
-            merged.insert(machine_id.clone(), kept);
-            changed = true;
+impl MachineNames<'_> {
+    fn name(&self, machine: MachineId) -> Option<&str> {
+        match machine {
+            MachineId::Local => self.this_machine,
+            MachineId::Remote(id) => self
+                .profiles
+                .iter()
+                .find(|profile| profile.id == id)?
+                .machine_id
+                .as_deref(),
         }
     }
-    if changed && let Err(error) = save_tokens_map(&merged) {
-        log::error!("failed to save synced machine tokens: {error:#}");
-    }
-}
 
-/// A browser keeps none of the account's tokens, and lets go of the relay tokens browsers
-/// were given before access credentials: the relay takes none now.
-#[cfg(target_family = "wasm")]
-pub(crate) fn apply_vault_tokens(_: &VaultPayload, _: &SyncCategories) {
-    use crate::server_client::is_relay_address;
-    use crate::web_storage::{all_tokens, replace_tokens};
-
-    let mut kept = all_tokens().unwrap_or_default();
-    let before = kept.len();
-    kept.retain(|address, _| !is_relay_address(address));
-    if kept.len() != before
-        && let Err(error) = replace_tokens(&kept)
-    {
-        log::error!("failed to drop the old relay tokens: {error:#}");
-    }
-}
-
-/// Captures a local vault snapshot for upload (preserving any untouched remote tokens from the
-/// opposite platform and this desktop machine's own remote profile so other devices keep it).
-pub(crate) fn capture_local_vault(
-    settings: &AppSettings,
-    categories: &SyncCategories,
-    agent_defaults: Option<SyncedAgentDefaults>,
-    removed_machines: &BTreeMap<String, i64>,
-    previous_remote: Option<&VaultPayload>,
-    local_machine_id: Option<&str>,
-    now: i64,
-) -> VaultPayload {
-    let machines = if categories.machines {
-        // A token kept here goes up only when it's newer than the vault's: a device that
-        // missed a machine's new token (its relay enabled again) mustn't put back the old one,
-        // which the machine no longer takes.
-        let desktop_tokens = newest_tokens(
-            previous_remote
-                .and_then(|v| v.machines.as_ref())
-                .map(|m| m.desktop_tokens.clone())
-                .unwrap_or_default(),
-            load_local_desktop_tokens(),
-            |token| token.issued_at,
-        );
-        let mut profiles: Vec<MachineProfile> = settings
-            .machines
+    fn machine(&self, name: &str) -> Option<MachineId> {
+        if self.this_machine == Some(name) {
+            return Some(MachineId::Local);
+        }
+        self.profiles
             .iter()
-            .filter(|profile| !is_self_machine(profile, local_machine_id))
-            .cloned()
-            .collect();
-        if let Some(local_id) = local_machine_id
-            && let Some(remote_machines) = previous_remote.and_then(|v| v.machines.as_ref())
-        {
-            for profile in &remote_machines.profiles {
-                if is_self_machine(profile, Some(local_id)) {
-                    profiles.push(profile.clone());
+            .find(|profile| profile.machine_id.as_deref() == Some(name))
+            .map(|profile| MachineId::Remote(profile.id))
+    }
+
+    /// Whether it's one of this device's machines that the vault can't name yet, so what's
+    /// kept for it is only here.
+    fn is_unnamed(&self, machine: MachineId) -> bool {
+        let is_known = match machine {
+            MachineId::Local => true,
+            MachineId::Remote(id) => self.profiles.iter().any(|profile| profile.id == id),
+        };
+        is_known && self.name(machine).is_none()
+    }
+
+    fn group(&self, key: &GroupKey) -> Option<GroupKey> {
+        let project = key.project()?;
+        let name = self.name(project.machine)?;
+        Some(GroupKey(format!("{name}/{}", project.project.0)))
+    }
+
+    fn group_here(&self, key: &GroupKey) -> Option<GroupKey> {
+        let (name, project) = key.0.rsplit_once('/')?;
+        Some(GroupKey::of_project(ProjectKey {
+            machine: self.machine(name)?,
+            project: projects::ProjectId(project.parse().ok()?),
+        }))
+    }
+}
+
+/// The id of the computer the app runs on: as its server says now (`live`), or as it last did.
+fn this_machine_id(settings: &AppSettings, live: Option<&str>) -> Option<String> {
+    live.map(str::to_string)
+        .or_else(|| settings.account.this_machine_id.clone())
+}
+
+/// `profiles` as the vault keeps them: each machine once, in the order of their keys, numbered
+/// from 1. A machine saved twice (over SSH and from Found) is one, with both ways to it.
+fn in_vault_order(profiles: impl IntoIterator<Item = MachineProfile>) -> Vec<MachineProfile> {
+    let mut by_key: BTreeMap<String, MachineProfile> = BTreeMap::new();
+    for profile in profiles {
+        match by_key.entry(machine_sync_key(&profile)) {
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                entry.insert(profile);
+            }
+            std::collections::btree_map::Entry::Occupied(mut entry) => {
+                let kept = entry.get_mut();
+                if kept.target.trim().is_empty() {
+                    kept.target = profile.target;
+                }
+                for address in profile.addresses {
+                    if !kept.addresses.contains(&address) {
+                        kept.addresses.push(address);
+                    }
                 }
             }
         }
+    }
+    by_key
+        .into_values()
+        .zip(1..)
+        .map(|(profile, id)| MachineProfile { id, ..profile })
+        .collect()
+}
 
-        let self_key = local_machine_id
+/// Whether both are the same machine: by the ids their servers report, or while one hasn't
+/// learned it, by how they're reached.
+fn is_same_machine(one: &MachineProfile, other: &MachineProfile) -> bool {
+    let id = |profile: &MachineProfile| {
+        profile
+            .machine_id
+            .as_deref()
             .map(str::trim)
             .filter(|id| !id.is_empty())
-            .map(|id| format!("id:{id}"));
-        let removed: BTreeMap<String, i64> = removed_machines
-            .iter()
-            .filter(|(key, _)| self_key.as_deref() != Some(key.as_str()))
-            .map(|(key, &ts)| (key.clone(), ts))
-            .collect();
-
-        Some(SyncedMachines {
-            updated_at: now,
-            profiles,
-            removed,
-            desktop_tokens,
-        })
-    } else {
-        previous_remote.and_then(|v| v.machines.clone())
+            .map(str::to_string)
     };
-
-    let preferences = if categories.preferences {
-        Some(SyncedPreferences::from_settings(settings, now))
-    } else {
-        previous_remote.and_then(|v| v.preferences.clone())
-    };
-
-    let shared_setup = if categories.shared_setup {
-        Some(SyncedSharedSetup {
-            updated_at: now,
-            shared: settings.shared.clone(),
-        })
-    } else {
-        previous_remote.and_then(|v| v.shared_setup.clone())
-    };
-
-    let agent_defaults = if categories.agent_defaults {
-        agent_defaults.or_else(|| previous_remote.and_then(|v| v.agent_defaults.clone()))
-    } else {
-        previous_remote.and_then(|v| v.agent_defaults.clone())
-    };
-
-    VaultPayload {
-        version: VAULT_VERSION,
-        machines,
-        preferences,
-        shared_setup,
-        agent_defaults,
+    if let (Some(one), Some(other)) = (id(one), id(other)) {
+        return one == other;
     }
+    let (one_target, other_target) = (one.target.trim(), other.target.trim());
+    if !one_target.is_empty() && !other_target.is_empty() {
+        return one_target == other_target;
+    }
+    if one.addresses.is_empty() || other.addresses.is_empty() {
+        return machine_sync_key(one) == machine_sync_key(other);
+    }
+    one.addresses
+        .iter()
+        .any(|address| other.addresses.contains(address))
 }
 
-/// Merges a local vault with a remote vault section-by-section so concurrent edits across
-/// devices don't clobber each other (`design/user-account`, topic 5 B).
-/// `local` merged with `remote`. `base` is the vault this device last had from the account:
-/// a machine's route settings changed here since (a route switched on or off, held,
-/// reordered) are kept over the account's, and with no base known, this device's win. So is
-/// each agent's models changed here since.
-pub(crate) fn merge_vaults(
-    local: &VaultPayload,
-    remote: &VaultPayload,
-    base: Option<&VaultPayload>,
+/// This device's side of a sync: the settings as the vault keeps them, without the device
+/// tokens, which are in a file of their own. A category switched off is left out.
+///
+/// What the vault says of machines this device doesn't have isn't in it, and neither is it in
+/// [`AccountSync::base`], which is captured the same way: so it never reads as removed here.
+pub(crate) fn capture_vault(
+    settings: &AppSettings,
+    categories: &SyncCategories,
+    agent_defaults: Option<SyncedAgentDefaults>,
+    live_machine_id: Option<&str>,
 ) -> VaultPayload {
-    let mut machines = merge_machines(local.machines.as_ref(), remote.machines.as_ref());
-    if let (Some(merged), Some(local)) = (&mut machines, &local.machines) {
-        keep_route_edits(merged, local, base.and_then(|base| base.machines.as_ref()));
-    }
+    let this_machine = this_machine_id(settings, live_machine_id);
+    let names = MachineNames {
+        this_machine: this_machine.as_deref(),
+        profiles: &settings.machines,
+    };
     VaultPayload {
         version: VAULT_VERSION,
-        machines,
-        preferences: newest_by(
-            local.preferences.as_ref(),
-            remote.preferences.as_ref(),
-            |p| p.updated_at,
-        ),
-        shared_setup: newest_by(
-            local.shared_setup.as_ref(),
-            remote.shared_setup.as_ref(),
-            |s| s.updated_at,
-        ),
-        agent_defaults: merge_model_preferences(
-            local.agent_defaults.as_ref(),
-            remote.agent_defaults.as_ref(),
-            base,
-        ),
-    }
-}
-
-/// A machine's route settings, as the user sets them in its routes.
-fn route_settings(
-    profile: &MachineProfile,
-) -> (
-    &Option<Vec<agentz_client::routes::RouteKind>>,
-    &Option<crate::app_settings::SavedRoute>,
-    &Vec<crate::app_settings::SavedRoute>,
-) {
-    (
-        &profile.route_order,
-        &profile.pinned_route,
-        &profile.routes_off,
-    )
-}
-
-/// Gives each merged machine this device's route settings where they changed here since
-/// `base`: the merge keeps the account's otherwise, which undid a switch flipped here.
-fn keep_route_edits(
-    merged: &mut SyncedMachines,
-    local: &SyncedMachines,
-    base: Option<&SyncedMachines>,
-) {
-    for profile in &mut merged.profiles {
-        let key = machine_sync_key(profile);
-        let Some(local) = local
-            .profiles
-            .iter()
-            .find(|local| machine_sync_key(local) == key)
-        else {
-            continue;
-        };
-        let before = base.and_then(|base| {
-            base.profiles
+        machines: categories.machines.then(|| SyncedMachines {
+            profiles: in_vault_order(
+                settings
+                    .machines
+                    .iter()
+                    .filter(|profile| !is_self_machine(profile, this_machine.as_deref()))
+                    .chain(&settings.account.this_machine)
+                    .cloned(),
+            ),
+            ..SyncedMachines::default()
+        }),
+        preferences: categories.preferences.then(|| SyncedPreferences {
+            project_grouping_overrides: settings
+                .project_grouping_overrides
                 .iter()
-                .find(|before| machine_sync_key(before) == key)
-        });
-        let edited_here =
-            before.is_none_or(|before| route_settings(before) != route_settings(local));
-        if edited_here {
-            profile.route_order = local.route_order.clone();
-            profile.pinned_route = local.pinned_route.clone();
-            profile.routes_off = local.routes_off.clone();
-        }
+                .filter_map(|(key, mode)| Some((names.group(key)?, *mode)))
+                .collect(),
+            usage_hides_machines: settings
+                .usage_filters
+                .machines
+                .hidden()
+                .filter_map(|machine| names.name(*machine).map(str::to_string))
+                .collect(),
+            ..SyncedPreferences::from_settings(settings, 0)
+        }),
+        shared_setup: categories.shared_setup.then(|| SyncedSharedSetup {
+            updated_at: 0,
+            shared: shared_without_machines(&settings.shared),
+            machines: settings
+                .shared
+                .machines
+                .iter()
+                .filter_map(|(slug, sharing)| {
+                    let name = names.name(MachineId::from_slug(slug)?)?;
+                    Some((name.to_string(), sharing.clone()))
+                })
+                .collect(),
+        }),
+        agent_defaults: agent_defaults.filter(|_| categories.agent_defaults),
     }
 }
 
-pub(super) fn newest_by<T: Clone>(
-    local: Option<&T>,
-    remote: Option<&T>,
-    ts: impl Fn(&T) -> i64,
-) -> Option<T> {
-    match (local, remote) {
-        (Some(l), Some(r)) => Some(if ts(l) >= ts(r) { l.clone() } else { r.clone() }),
-        (Some(l), None) => Some(l.clone()),
-        (None, Some(r)) => Some(r.clone()),
-        (None, None) => None,
-    }
-}
-
-fn merge_machines(
-    local: Option<&SyncedMachines>,
-    remote: Option<&SyncedMachines>,
-) -> Option<SyncedMachines> {
-    let (local, remote) = match (local, remote) {
-        (Some(l), Some(r)) => (l, r),
-        (Some(l), None) => return Some(l.clone()),
-        (None, Some(r)) => return Some(r.clone()),
-        (None, None) => return None,
-    };
-
-    let mut removed = remote.removed.clone();
-    for (key, &ts) in &local.removed {
-        removed
-            .entry(key.clone())
-            .and_modify(|existing| *existing = (*existing).max(ts))
-            .or_insert(ts);
-    }
-
-    let mut by_key: BTreeMap<String, MachineProfile> = BTreeMap::new();
-    let local_newer = local.updated_at >= remote.updated_at;
-    let (first, second) = if local_newer {
-        (remote, local)
-    } else {
-        (local, remote)
-    };
-
-    for source in [first, second] {
-        for profile in &source.profiles {
-            let key = machine_sync_key(profile);
-            if removed
-                .get(&key)
-                .is_some_and(|&removed_at| removed_at > source.updated_at)
-            {
-                continue;
-            }
-            by_key
-                .entry(key)
-                .and_modify(|existing| merge_machine_profile(existing, profile))
-                .or_insert_with(|| profile.clone());
-        }
-    }
-
-    // Re-assign clean sequential local IDs while keeping existing local IDs where possible.
-    let mut profiles: Vec<MachineProfile> = by_key.into_values().collect();
-    let mut next_id = profiles.iter().map(|m| m.id).max().unwrap_or(0) + 1;
-    let mut seen_ids = std::collections::HashSet::new();
-    for profile in &mut profiles {
-        if profile.id == 0 || !seen_ids.insert(profile.id) {
-            profile.id = next_id;
-            seen_ids.insert(next_id);
-            next_id += 1;
-        }
-    }
-
-    let desktop_tokens = newest_tokens(
-        first.desktop_tokens.clone(),
-        second.desktop_tokens.clone(),
-        |token| token.issued_at,
-    );
-
-    Some(SyncedMachines {
-        updated_at: local.updated_at.max(remote.updated_at),
-        profiles,
-        removed,
-        desktop_tokens,
-    })
-}
-
-/// `base`'s tokens with `incoming`'s added, an incoming one replacing `base`'s for the same
-/// machine only when the machine issued it later.
-pub(crate) fn newest_tokens<T>(
-    mut base: BTreeMap<String, T>,
-    incoming: BTreeMap<String, T>,
-    issued_at: impl Fn(&T) -> i64,
-) -> BTreeMap<String, T> {
-    for (key, token) in incoming {
-        match base.get(&key) {
-            Some(kept) if issued_at(kept) >= issued_at(&token) => {}
-            _ => {
-                base.insert(key, token);
-            }
-        }
-    }
-    base
-}
-
-fn merge_machine_profile(target: &mut MachineProfile, incoming: &MachineProfile) {
-    if !incoming.label.trim().is_empty() {
-        target.label = incoming.label.clone();
-    }
-    if !incoming.target.trim().is_empty() {
-        target.target = incoming.target.clone();
-    }
-    if incoming.machine_id.is_some() {
-        target.machine_id = incoming.machine_id.clone();
-    }
-    for address in &incoming.addresses {
-        if !target.addresses.contains(address) {
-            target.addresses.push(address.clone());
-        }
-    }
-    target.enabled = incoming.enabled;
-}
-
+/// Brings the vault into the settings. Machines keep the numbers they have here, which
+/// everything else on this device names them by, and new ones get the next free.
 pub(crate) fn apply_vault_to_settings(
     vault: &VaultPayload,
     settings: &mut AppSettings,
     categories: &SyncCategories,
-    local_machine_id: Option<&str>,
+    live_machine_id: Option<&str>,
 ) {
+    let this_machine = this_machine_id(settings, live_machine_id);
     if categories.machines
         && let Some(machines) = &vault.machines
     {
-        settings.machines = machines
+        let is_this_machine =
+            |profile: &&MachineProfile| is_self_machine(profile, this_machine.as_deref());
+        if this_machine.is_some() {
+            settings.account.this_machine = machines.profiles.iter().find(is_this_machine).cloned();
+        }
+        let mut incoming: Vec<&MachineProfile> = machines
             .profiles
             .iter()
-            .filter(|profile| !is_self_machine(profile, local_machine_id))
-            .cloned()
+            .filter(|profile| !is_this_machine(profile))
             .collect();
+        let mut next_id = settings
+            .machines
+            .iter()
+            .map(|profile| profile.id)
+            .max()
+            .map_or(1, |id| id + 1);
+        let mut profiles = Vec::new();
+        for saved in &settings.machines {
+            if let Some(index) = incoming
+                .iter()
+                .position(|profile| is_same_machine(profile, saved))
+            {
+                profiles.push(MachineProfile {
+                    id: saved.id,
+                    ..incoming.remove(index).clone()
+                });
+            }
+        }
+        for profile in incoming {
+            profiles.push(MachineProfile {
+                id: next_id,
+                ..profile.clone()
+            });
+            next_id += 1;
+        }
+        settings.machines = profiles;
     }
+
+    let names = MachineNames {
+        this_machine: this_machine.as_deref(),
+        profiles: &settings.machines,
+    };
+    // What's kept for a machine the vault can't name yet stays; the rest is as the vault says.
+    let mut overrides = settings.project_grouping_overrides.clone();
+    overrides.retain(|key, _| {
+        key.project()
+            .is_some_and(|project| names.is_unnamed(project.machine))
+    });
+    let mut hidden = settings.usage_filters.machines.clone();
+    for machine in settings.usage_filters.machines.hidden() {
+        if !names.is_unnamed(*machine) {
+            hidden.set_shown(machine, true);
+        }
+    }
+    let mut sharing = settings.shared.machines.clone();
+    sharing.retain(|slug, _| {
+        MachineId::from_slug(slug).is_some_and(|machine| names.is_unnamed(machine))
+    });
+    if let Some(preferences) = &vault.preferences {
+        overrides.extend(
+            preferences
+                .project_grouping_overrides
+                .iter()
+                .filter_map(|(key, mode)| Some((names.group_here(key)?, *mode))),
+        );
+        for machine in &preferences.usage_hides_machines {
+            if let Some(machine) = names.machine(machine) {
+                hidden.set_shown(&machine, false);
+            }
+        }
+    }
+    if let Some(shared_setup) = &vault.shared_setup {
+        sharing.extend(
+            shared_setup
+                .machines
+                .iter()
+                .filter_map(|(name, sharing)| Some((names.machine(name)?.slug(), sharing.clone()))),
+        );
+    }
+
     if categories.preferences
         && let Some(preferences) = &vault.preferences
     {
         preferences.apply_to(settings);
+        settings.project_grouping_overrides = overrides;
+        settings.usage_filters.machines = hidden;
     }
     if categories.shared_setup
         && let Some(shared_setup) = &vault.shared_setup
     {
-        settings.shared = shared_setup.shared.clone();
+        settings.shared = SharedMachineSettings {
+            machines: sharing,
+            ..shared_setup.shared.clone()
+        };
     }
 }
