@@ -299,12 +299,16 @@ impl AgentView {
             self.is_drawer_open = false;
             self.drawer_full_screen = false;
             if let Some((drawer, _)) = &self.drawer {
-                drawer.update(cx, |drawer, cx| drawer.set_full_screen(false, cx));
+                drawer.update(cx, |drawer, cx| {
+                    drawer.set_full_screen(false, cx);
+                    drawer.set_open(false, cx);
+                });
             }
             window.focus(&self.focus_handle(cx), cx);
         } else if self.can_have_terminals(cx) {
             let drawer = self.ensure_drawer(cx);
             self.is_drawer_open = true;
+            drawer.update(cx, |drawer, cx| drawer.set_open(true, cx));
             window.focus(&drawer.focus_handle(cx), cx);
         }
         cx.notify();

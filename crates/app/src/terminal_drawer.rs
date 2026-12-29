@@ -54,7 +54,10 @@ pub struct TerminalDrawer {
     starting: usize,
     /// The shell in front takes the focus as it's drawn.
     takes_focus: bool,
+    /// Its thread's view is kept hidden.
     is_hidden: bool,
+    /// It shows under the conversation. Closed, it keeps its shells for the next time.
+    is_open: bool,
     is_full_screen: bool,
     tab_scroll: ScrollHandle,
     shown_tab: FollowedTab<u32>,
@@ -91,6 +94,8 @@ impl TerminalDrawer {
             starting: 0,
             takes_focus: false,
             is_hidden: false,
+            // It's made as it opens.
+            is_open: true,
             is_full_screen: false,
             tab_scroll: ScrollHandle::new(),
             shown_tab: FollowedTab::default(),
@@ -136,14 +141,41 @@ impl TerminalDrawer {
             .find(|terminal| terminal.number == number)
     }
 
-    /// Its thread's view is kept hidden, or shown again: hidden terminals stop streaming.
+    /// Its thread's view is kept hidden, or shown again.
     pub fn set_hidden(&mut self, hidden: bool, cx: &mut Context<Self>) {
         self.is_hidden = hidden;
+        self.hide_what_isnt_shown(cx);
+    }
+
+    /// It opens under the conversation, or closes.
+    pub fn set_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.is_open = open;
+        self.hide_what_isnt_shown(cx);
+    }
+
+    /// Hides every shell but the one in front while the drawer shows: hidden terminals stop
+    /// streaming, which a phone's connection would carry for nothing.
+    fn hide_what_isnt_shown(&self, cx: &mut Context<Self>) {
+        let is_shown = self.is_open && !self.is_hidden;
         for terminal in &self.terminals {
+            let hidden = !is_shown || terminal.number != self.active;
             terminal
                 .view
                 .update(cx, |view, cx| view.set_hidden(hidden, cx));
         }
+    }
+
+    /// The shells the server sends the frames of.
+    #[cfg(test)]
+    pub(crate) fn streaming_for_test(&self, cx: &App) -> Vec<u32> {
+        self.terminals
+            .iter()
+            .filter(|terminal| {
+                let shell = terminal.view.read(cx).terminal();
+                shell.read(cx).is_streaming()
+            })
+            .map(|terminal| terminal.number)
+            .collect()
     }
 
     pub fn set_full_screen(&mut self, is_full_screen: bool, cx: &mut Context<Self>) {
@@ -167,17 +199,13 @@ impl TerminalDrawer {
         }
         let key = TerminalKey::drawer(self.thread_id, number);
         let terminal = Terminal::shared(&self.client, key, cx);
-        let is_hidden = self.is_hidden;
-        let view = cx.new(|cx| {
-            let mut view = TerminalView::new(terminal, TerminalMode::Scrollable, cx);
-            view.set_hidden(is_hidden, cx);
-            view
-        });
+        let view = cx.new(|cx| TerminalView::new(terminal, TerminalMode::Scrollable, cx));
         if self.terminals.is_empty() {
             self.active = number;
         }
         self.terminals
             .insert(position, DrawerTerminal { number, view });
+        self.hide_what_isnt_shown(cx);
         cx.notify();
     }
 
@@ -197,6 +225,7 @@ impl TerminalDrawer {
             if let Some(terminal) = self.terminals.get(next) {
                 self.active = terminal.number;
             }
+            self.hide_what_isnt_shown(cx);
         }
         self.emit_if_empty(cx);
         cx.notify();
@@ -232,6 +261,7 @@ impl TerminalDrawer {
     fn show(&mut self, number: u32, cx: &mut Context<Self>) {
         if self.terminal(number).is_some() {
             self.active = number;
+            self.hide_what_isnt_shown(cx);
             self.focus_when_drawn(cx);
         }
     }
@@ -282,6 +312,7 @@ impl TerminalDrawer {
     fn activate(&mut self, number: u32, window: &mut Window, cx: &mut Context<Self>) {
         if self.terminal(number).is_some() {
             self.active = number;
+            self.hide_what_isnt_shown(cx);
             self.focus_active(window, cx);
             cx.notify();
         }

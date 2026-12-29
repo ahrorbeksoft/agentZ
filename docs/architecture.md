@@ -2465,7 +2465,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   decoded in the background, with the zoom, pan and pinch of the viewer over the window
   (`ViewerLayout`). When the thread has more, an 84 px strip under it has them all: those in
   its messages and those its tools read, wrote or gave back, of the part of the thread that's
-  loaded, looked for again as each turn ends. ← and → go through them, the ones beside read
+  loaded, looked for again as each turn ends. It reads the thumbnails in view and near it
+  (`Media::is_thumbnail_near`). ← and → go through them, the ones beside read
   ahead, and the tab takes the shown one's name until its file is opened again. An SVG has Show
   Source. GPUI can't play a video, so one shows as its file's icon with Open in Default App.
 
@@ -3098,7 +3099,9 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   new draft from its first frame (`NewThreadScreen::open_model_menu`, with where the chip was:
   `ui::PopoverMenuHandle::show_on_first_layout` opens it as the new chip is laid out, where
   opening it after drawing left one frame without it). Opening another agent's tab changes nothing: only a model clicked there switches the composer, and its default model shows no ✓ or highlight (the picker opens on the composer's own tab, its model highlighted). Its settings column shows dimmed there, the composer's own tile carries an accent ring (a dot there means a thread is working) (Escape closes the picker from any tab). It reads what it
-  offers again (`model_picker/reads.rs`): the server starts it once on that account when it's
+  offers again (`model_picker/reads.rs`), once it has been open for a moment and unless a picker
+  read it in the last 15 minutes with the same version and account, or at once when no models are
+  known: the server starts it once on that account when it's
   known logged in, or when login is unknown and no models are known yet, with no prompt
   (`Request::OpenLoginSession`, as Settings' agent page does), learns its options and stops it;
   the tab shows the account's last offer until the new one replaces it, or "Loading models…"
@@ -6159,7 +6162,7 @@ Zed's `terminal` and `terminal_view`, t3code's drawer, herdr's surface interest.
   30-pixel strip with a tab for each shell, then New Terminal and Full Screen; it opens
   with the shells still running, or a first one, and follows them as they come and go; a tab's ×
   asks first while a program runs, and the focus goes to the next shell, or the composer after the
-  last.
+  last. Only the shell in front streams, while the drawer is open.
 - **A thread's terminals** (`server/terminal_requests/drawer_terminals.rs`,
   `app/src/thread_terminals.rs`): they're the same wherever they show, and the server
   says which a thread has and what runs in each, idle ones too

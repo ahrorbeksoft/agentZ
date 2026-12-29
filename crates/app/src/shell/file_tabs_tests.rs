@@ -149,6 +149,17 @@ fn open_picture(
     panel: Pixels,
     cx: &mut TestAppContext,
 ) -> (Entity<Shell>, &mut VisualTestContext) {
+    let reply = "[cart.png](out/cart.png), [pay.png](out/pay.png) and [demo.mp4](demo.mp4)";
+    open_picture_of(reply.into(), window, panel, cx)
+}
+
+/// Opens cart.png of a thread whose agent replied with `reply`.
+fn open_picture_of(
+    reply: String,
+    window: gpui::Size<Pixels>,
+    panel: Pixels,
+    cx: &mut TestAppContext,
+) -> (Entity<Shell>, &mut VisualTestContext) {
     let (shell, cx) = open_shell(cx);
     let wide = png(1280, 800);
     shell.update(cx, |shell, cx| {
@@ -182,9 +193,7 @@ fn open_picture(
         .expect("the thread's view");
     view.update(cx, |view, cx| {
         view.set_entries_for_test(
-            vec![agentz_protocol::thread::Entry::AgentMessage(
-                "[cart.png](out/cart.png), [pay.png](out/pay.png) and [demo.mp4](demo.mp4)".into(),
-            )],
+            vec![agentz_protocol::thread::Entry::AgentMessage(reply.into())],
             cx,
         )
     });
@@ -237,6 +246,39 @@ fn a_picture_opens_fitted_over_the_strip(cx: &mut TestAppContext) {
     shell.update(cx, |shell, cx| shell.set_panel_width(Some(px(1300.)), cx));
     cx.run_until_parked();
     assert!(check(cx) > laptop);
+}
+
+/// A thread can have hundreds of pictures: the strip reads those in view, and the others as
+/// it's scrolled to them.
+#[gpui::test]
+fn the_strip_reads_only_the_pictures_in_view(cx: &mut TestAppContext) {
+    let others = (0..200).map(|index| format!(", [{index}.png](out/{index}.png)"));
+    let reply = format!("[cart.png](out/cart.png){}", others.collect::<String>());
+    let window = gpui::size(px(1440.), px(900.));
+    let (_, cx) = open_picture_of(reply, window, px(480.), cx);
+    let read = |cx: &mut VisualTestContext| {
+        let sent = cx.update(|_, cx| Machines::local(cx).read(cx).sent_for_test());
+        sent.into_iter()
+            .filter_map(|request| match request {
+                Request::ImageFile { path, .. } => Some(path),
+                _ => None,
+            })
+            .collect::<std::collections::HashSet<_>>()
+    };
+    let at_first = read(cx);
+    assert!((2..30).contains(&at_first.len()), "{} read", at_first.len());
+    assert!(!at_first.contains("/tmp/demo/out/195.png"));
+
+    let strip = shown_bounds("file-viewer-strip", cx);
+    cx.simulate_event(gpui::ScrollEvent {
+        position: strip.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(-50_000.), px(0.))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    let scrolled = read(cx);
+    assert!(scrolled.contains("/tmp/demo/out/195.png"));
+    assert!(scrolled.len() < 60, "{} read", scrolled.len());
 }
 
 /// → and ← go through the thread's pictures and videos and around its ends, the tab named after
