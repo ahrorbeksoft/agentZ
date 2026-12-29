@@ -267,6 +267,7 @@ impl AgentView {
                     for row in &rows {
                         let view = view.clone();
                         let target = row.target;
+                        let is_current = row.is_current;
                         let row = row.clone();
                         menu = menu
                             .custom_entry(
@@ -280,7 +281,8 @@ impl AgentView {
                                     }
                                 },
                             )
-                            .selectable(target.is_some());
+                            .selectable(target.is_some())
+                            .toggled(is_current);
                     }
                     if !rows.is_empty() {
                         menu = menu.separator();

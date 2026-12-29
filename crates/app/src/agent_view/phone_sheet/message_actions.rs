@@ -23,10 +23,10 @@ impl AgentView {
     }
 
     /// The sheet's title: the reply's "Response", the message's "Message".
-    pub(super) fn message_actions_title(&self, entry: usize, cx: &App) -> String {
+    pub(super) fn message_actions_title(&self, entry: usize, cx: &App) -> &'static str {
         match self.thread.read(cx).entries().get(entry) {
-            Some(Entry::UserMessage(_)) => "Message".into(),
-            _ => "Response".into(),
+            Some(Entry::UserMessage(_)) => "Message",
+            _ => "Response",
         }
     }
 
@@ -112,7 +112,7 @@ impl AgentView {
                     sheet_action(
                         "message-action-fork",
                         IconName::GitFork,
-                        "Fork from Here",
+                        "Fork from This Response",
                         false,
                         cx,
                     )

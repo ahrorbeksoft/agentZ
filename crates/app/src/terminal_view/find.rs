@@ -3,9 +3,9 @@
 
 use agentz_protocol::terminal::{TerminalMatches, TerminalRange};
 use anyhow::Result;
-use gpui::{Action, Context, Focusable as _, Window};
+use gpui::{Context, Focusable as _, Window};
 use text_input::{TextInput, TextInputEvent};
-use ui::{Tooltip, prelude::*};
+use ui::prelude::*;
 use util::ResultExt as _;
 
 use super::{
@@ -13,6 +13,7 @@ use super::{
     TerminalView,
 };
 use crate::controls::text_field;
+use crate::find_bar::{find_close, find_steps};
 use crate::terminal_element::TerminalMode;
 
 impl TerminalView {
@@ -31,7 +32,7 @@ impl TerminalView {
         }
         let selection = self.terminal.read(cx).selection_text(cx);
         let find_bar = self.find_bar.get_or_insert_with(|| {
-            let input = cx.new(|cx| TextInput::new("Search…", cx));
+            let input = cx.new(|cx| TextInput::new("Search this terminal…", cx));
             let subscription = cx.subscribe(&input, |this, _, _: &TextInputEvent, cx| {
                 this.find(true, cx)
             });
@@ -196,16 +197,11 @@ impl TerminalView {
         let has_query = !find_bar.input.read(cx).text().is_empty();
         let found_nothing = has_query && find_bar.search.is_none() && find_bar.matches.is_empty();
         let input_focus = find_bar.input.focus_handle(cx);
-        let step_button =
-            |id: &'static str, icon: IconName, title: &'static str, action: Box<dyn Action>| {
-                let input_focus = input_focus.clone();
-                IconButton::new(id, icon)
-                    .icon_size(IconSize::Small)
-                    .disabled(!has_match)
-                    .tooltip(move |_, cx| {
-                        Tooltip::for_action_in(title, action.as_ref(), &input_focus, cx)
-                    })
-            };
+        let count = if has_query {
+            find_bar.count()
+        } else {
+            String::new()
+        };
         Some(
             h_flex()
                 .debug_selector(|| "terminal-find".into())
@@ -223,48 +219,19 @@ impl TerminalView {
                 .border_color(cx.theme().colors().border)
                 .child(text_field(&find_bar.input, found_nothing, window, cx).flex_1())
                 .child(
-                    step_button(
-                        "terminal-find-previous",
-                        IconName::ChevronLeft,
-                        "Select Previous Match",
-                        SelectPreviousMatch.boxed_clone(),
+                    find_steps(
+                        "terminal-find",
+                        count,
+                        has_match,
+                        &SelectPreviousMatch,
+                        &SelectNextMatch,
+                        &input_focus,
                     )
-                    .on_click(cx.listener(|this, _, _, cx| this.step_match(false, cx))),
-                )
-                .child(
-                    step_button(
-                        "terminal-find-next",
-                        IconName::ChevronRight,
-                        "Select Next Match",
-                        SelectNextMatch.boxed_clone(),
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| this.step_match(true, cx))),
-                )
-                .child(
-                    div().min_w(rems_from_px(40_f32)).child(
-                        Label::new(find_bar.count())
-                            .size(LabelSize::Small)
-                            .color(if has_match {
-                                Color::Default
-                            } else {
-                                Color::Disabled
-                            }),
-                    ),
-                )
-                .child(
-                    IconButton::new("terminal-find-close", IconName::Close)
-                        .icon_size(IconSize::Small)
-                        .tooltip(move |_, cx| {
-                            Tooltip::for_action_in(
-                                "Close Search Bar",
-                                &DismissFind,
-                                &input_focus,
-                                cx,
-                            )
-                        })
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.dismiss_find(&DismissFind, window, cx)
-                        })),
+                    .child(find_close(
+                        "terminal-find",
+                        &DismissFind,
+                        &input_focus,
+                    )),
                 )
                 .into_any_element(),
         )

@@ -44,6 +44,7 @@ impl TextInput {
             goal_x: None,
             menu_open: false,
             handles_paste: false,
+            locked: false,
             edit_menu: None,
             input_action: gpui::TextInputAction::default(),
             hovered_chip: None,
@@ -546,7 +547,16 @@ impl TextInput {
         self.pause_blinking(cx);
     }
 
+    /// While locked, typing, deleting, pasting, undo and redo change nothing, as while what the
+    /// text says is being sent. The owner still changes it.
+    pub fn set_locked(&mut self, locked: bool) {
+        self.locked = locked;
+    }
+
     pub(super) fn undo(&mut self, _: &Undo, _: &mut Window, cx: &mut Context<Self>) {
+        if self.locked {
+            return;
+        }
         if let Some(before) = self.undo_stack.pop() {
             self.redo_stack.push(self.snapshot());
             self.restore(before, cx);
@@ -554,6 +564,9 @@ impl TextInput {
     }
 
     pub(super) fn redo(&mut self, _: &Redo, _: &mut Window, cx: &mut Context<Self>) {
+        if self.locked {
+            return;
+        }
         if let Some(after) = self.redo_stack.pop() {
             self.undo_stack.push(self.snapshot());
             self.restore(after, cx);

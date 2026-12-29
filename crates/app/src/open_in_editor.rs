@@ -165,7 +165,7 @@ impl Choices {
                 ContextMenuEntry::new(match cx.platform_info().os {
                     gpui::OperatingSystem::Mac => "Show in Finder",
                     gpui::OperatingSystem::Windows => "Show in File Explorer",
-                    _ => "Show in Files",
+                    _ => "Show in File Manager",
                 })
                 .icon(IconName::FolderOpen)
                 .icon_color(Color::Muted)
@@ -295,10 +295,12 @@ pub fn render_panel_row(
                     .style(ButtonStyle::Transparent)
                     .height(rows::ROW_HEIGHT.into())
                     .width(rows::ROW_HEIGHT)
+                    // With the button's own 4 px, as far in as the other rows' chevrons.
                     .child(
                         h_flex()
                             .size_full()
-                            .justify_center()
+                            .justify_end()
+                            .pr(rows::ROW_PADDING - px(4.))
                             .child(rows::row_chevron(IconName::ChevronDown)),
                     ),
                 Tooltip::text("Open In…"),
@@ -319,8 +321,8 @@ pub fn render_panel_row(
         });
     let primary = rows::row_frame("panel-open-primary")
         .flex_1()
-        .rounded_r_none()
-        .hover(move |style| style.bg(hover));
+        .rounded_r_none();
+    let has_editor = choices.preferred().is_some();
     let primary = match choices.preferred() {
         None => primary.child(rows::row_icon(IconName::ArrowUpRight)).child(
             div()
@@ -331,6 +333,7 @@ pub fn render_panel_row(
             let label: SharedString = format!("Open in {}", editor.label).into();
             primary
                 .cursor_pointer()
+                .hover(move |style| style.bg(hover))
                 .tooltip({
                     let label = label.clone();
                     move |_, cx| Tooltip::for_action(label.clone(), &OpenInEditor, cx)
@@ -353,7 +356,8 @@ pub fn render_panel_row(
         .w_full()
         .h(rows::ROW_HEIGHT)
         .rounded_lg()
-        .hover(move |style| style.bg(hover))
+        // With no editor only the chevron half does anything.
+        .when(has_editor, |row| row.hover(move |style| style.bg(hover)))
         .when(is_menu_open, |row| row.bg(hover))
         .child(primary)
         .child(divider)

@@ -70,7 +70,7 @@ impl FileViewer {
         }
         self.is_preview = false;
         let placeholder = match mode {
-            FindMode::Text => "Find…",
+            FindMode::Text => "Search this file…",
             FindMode::Line => "Go to line…",
         };
         let reuse = self.find.as_ref().filter(|find| find.mode == mode);

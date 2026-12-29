@@ -114,6 +114,24 @@ fn a_key_names_itself_and_goes_once(cx: &mut TestAppContext) {
     assert_eq!(text(|dialog| dialog.value.clone(), &mut opened), "");
 }
 
+/// Tab goes from the value to its name and round to the value again, so a name typed after it
+/// never joins the secret.
+#[gpui::test]
+fn tab_goes_between_the_value_and_its_name(cx: &mut TestAppContext) {
+    let mut opened = open(&[], Ok(PathBuf::from(FILE)), cx);
+    opened.cx.simulate_input("hunter2");
+    opened.cx.simulate_keystrokes("tab");
+    opened.cx.simulate_input("NAME");
+    assert_eq!(text(|dialog| dialog.value.clone(), &mut opened), "hunter2");
+    assert_eq!(text(|dialog| dialog.name.clone(), &mut opened), "NAME");
+    opened.cx.simulate_keystrokes("tab");
+    opened.cx.simulate_input("!");
+    opened.cx.simulate_keystrokes("shift-tab");
+    opened.cx.simulate_input("_2");
+    assert_eq!(text(|dialog| dialog.value.clone(), &mut opened), "hunter2!");
+    assert_eq!(text(|dialog| dialog.name.clone(), &mut opened), "NAME_2");
+}
+
 /// A name the user typed stays as the value changes; one already in the message, or one
 /// that isn't a variable's name, says so and can't be added.
 #[gpui::test]

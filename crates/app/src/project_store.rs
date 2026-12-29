@@ -932,6 +932,25 @@ impl ProjectStore {
         )
     }
 
+    /// [`Self::set_unsent_text`], for a composer that keeps the text until it's saved.
+    pub fn save_unsent_text(
+        &self,
+        thread_id: ThreadId,
+        text: Option<String>,
+        mentions: Vec<UnsentMention>,
+        cx: &App,
+    ) -> Task<Result<()>> {
+        self.request(
+            Request::SetUnsentText {
+                thread_id,
+                text,
+                mentions,
+            },
+            |response| matches!(response, Response::Ok).then_some(()),
+            cx,
+        )
+    }
+
     pub fn set_custom_title(&mut self, id: ThreadId, title: String, cx: &mut Context<Self>) {
         self.send(
             Request::RenameThread {

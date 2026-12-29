@@ -5,7 +5,7 @@ use super::*;
 
 /// A project on two machines is named as the project picker names it, and New Thread's
 /// machine picker lists each copy. A machine without the draft's agent can be picked, and
-/// the draft moves there with that machine's own agent.
+/// the draft moves there with that machine's own agent, still planning its new worktree.
 #[gpui::test]
 fn the_machine_picker_lists_each_copy(cx: &mut TestAppContext) {
     let repository = projects::RepositoryIdentity {
@@ -21,6 +21,11 @@ fn the_machine_picker_lists_each_copy(cx: &mut TestAppContext) {
         let mut snapshot = snapshot(None);
         snapshot.projects[0].path = path.into();
         snapshot.projects[0].repository = Some(repository.clone());
+        snapshot.threads[2].planned_workspace = Some(PlannedWorkspace {
+            kind: WorkspaceKind::Worktree,
+            base: Some("main".into()),
+            branch: None,
+        });
         snapshot.copy_statuses = vec![(
             ProjectId(1),
             projects::CopyStatus {
@@ -32,7 +37,7 @@ fn the_machine_picker_lists_each_copy(cx: &mut TestAppContext) {
         )];
         snapshot
     };
-    let created_with: Rc<RefCell<Vec<AgentId>>> = Rc::default();
+    let created_with: Rc<RefCell<Vec<(AgentId, WorkspaceChoice)>>> = Rc::default();
     let (mac, _devbox) = cx.update(|cx| {
         crate::init_for_test(cx);
         let [mac, devbox] = [
@@ -55,8 +60,14 @@ fn the_machine_picker_lists_each_copy(cx: &mut TestAppContext) {
         let created_with = created_with.clone();
         devbox.update(cx, |client, _| {
             client.answer_for_test(move |request| match request {
-                Request::CreateThread { agent_id, .. } => {
-                    created_with.borrow_mut().push(agent_id.clone());
+                Request::CreateThread {
+                    agent_id,
+                    workspace,
+                    ..
+                } => {
+                    created_with
+                        .borrow_mut()
+                        .push((agent_id.clone(), workspace.clone()));
                     Some(Response::ThreadCreated(ThreadId(9)))
                 }
                 _ => None,
@@ -97,7 +108,17 @@ fn the_machine_picker_lists_each_copy(cx: &mut TestAppContext) {
 
     cx.simulate_click(devbox_row.center(), gpui::Modifiers::none());
     cx.run_until_parked();
-    assert_eq!(*created_with.borrow(), vec![AgentId::new("other")]);
+    assert_eq!(
+        *created_with.borrow(),
+        vec![(
+            AgentId::new("other"),
+            WorkspaceChoice::New {
+                kind: WorkspaceKind::Worktree,
+                base: Some("main".into()),
+                branch: None,
+            }
+        )]
+    );
 }
 
 /// A task delegated to another machine is a card in its parent whose Stop stops its thread

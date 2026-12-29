@@ -74,8 +74,7 @@ impl AgentView {
                 .occlude()
                 .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
                     if this.is_inspector_floating && !this.is_inspector_inline() {
-                        this.is_inspector_floating = false;
-                        cx.notify();
+                        this.close_floating_panel(cx);
                     }
                 }))
                 .child(render_pane(

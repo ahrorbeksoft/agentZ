@@ -1,14 +1,16 @@
 //! The Thread settings sheet (`design/mobile-view`, topic 9, mock `pickers-A`): the desktop
 //! model picker's cascade as a bottom sheet — who answers (agent and account, with what's
-//! left of their window), the model, its thinking level, the mode, and the session's other
-//! settings. It re-reads targets and data on every render, so a pick shows at once.
+//! left of their window), the model, its thinking level, a pairing's sidekick, the mode, and
+//! the session's other settings. It re-reads targets and data on every render, so a pick shows
+//! at once.
 
 use agent_client_protocol::v1::schema as acp;
-use gpui::{AnyElement, Context, Div, SharedString, px};
+use gpui::{AnyElement, App, Context, Div, SharedString, Stateful, px};
 use ui::prelude::*;
 
 use crate::agent_icons::agent_logo_or;
 use crate::controls::{AgentIcon, account_color};
+use crate::model_picker::devin::SidekickSetting;
 use crate::model_picker::{ModeSetting, PickerTarget, Setting, SettingKind, TargetData};
 use crate::settings_page::account_entry;
 
@@ -87,6 +89,12 @@ impl AgentView {
                     "phone-sheet-effort",
                     cx,
                 ));
+            }
+
+            // SIDEKICK: the other half of a pairing, as the picker's flyout lists them.
+            if let Some(sidekick) = &data.sidekick {
+                sections.push(sheet_section_header("Sidekick", false, cx).into_any_element());
+                sections.push(self.render_sheet_sidekicks(picker, &target, data, sidekick, cx));
             }
 
             // MODE: rows like the models', with their descriptions.
@@ -240,39 +248,18 @@ impl AgentView {
         selector: &'static str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let colors = cx.theme().colors();
         let thread = self.thread.clone();
         let client = self.client.clone();
-        let mut row = h_flex().flex_wrap().gap(px(8.)).px(px(16.)).py(px(4.));
+        let mut row = level_buttons();
         for (index, (value, name, _)) in levels.iter().enumerate() {
             let is_current = value == current;
-            let (fill, text, border) = if is_current {
-                (colors.element_selected, colors.text, colors.border_focused)
-            } else {
-                (colors.element_hover, colors.text_muted, colors.border)
-            };
             let value = value.clone();
             let config_id = config_id.clone();
             let target = target.clone();
             let (thread, client) = (thread.clone(), client.clone());
             row = row.child(
-                div()
-                    .id((selector, index))
-                    .debug_selector(move || format!("{selector}-{index}"))
-                    .flex_1()
-                    .min_w(px(64.))
-                    .h(px(40.))
-                    .rounded(px(10.))
-                    .border_1()
-                    .border_color(border)
-                    .bg(fill)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .text_size(px(14.))
-                    .text_color(text)
-                    .on_click(cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
+                level_button(selector, index, name.clone(), is_current, cx).on_click(cx.listener(
+                    move |_, _: &gpui::ClickEvent, _, cx| {
                         crate::model_picker::set_target_setting(
                             &thread,
                             &client,
@@ -281,11 +268,75 @@ impl AgentView {
                             acp::SessionConfigOptionValue::value_id(value.clone()),
                             cx,
                         );
-                    }))
-                    .child(name.clone()),
+                    },
+                )),
             );
         }
         row.into_any_element()
+    }
+
+    /// SIDEKICK's rows, the current checked: every one the agent offers, dimmed and inert where
+    /// the current lead doesn't pair with it.
+    fn render_sheet_sidekicks(
+        &self,
+        picker: PickerFor,
+        target: &PickerTarget,
+        data: &TargetData,
+        sidekick: &SidekickSetting,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let colors = cx.theme().colors().clone();
+        let mut column = v_flex();
+        for (index, (name, value)) in sidekick.choices.iter().enumerate() {
+            let selected = *name == sidekick.current_name;
+            let is_offered = value.is_some();
+            // Exactly as `ModelPicker::choose_sidekick` builds the choice: the pair's model with
+            // the effort it runs on, which the pair's own name would otherwise set.
+            let pick =
+                value
+                    .as_ref()
+                    .zip(data.model_option.as_ref())
+                    .map(|(value, model_option)| {
+                        let mut choices = vec![(model_option.0.to_string(), value.0.to_string())];
+                        if let Some(effort) = &data.effort
+                            && let SettingKind::Levels { current, .. } = &effort.kind
+                        {
+                            choices.push((effort.id.0.to_string(), current.0.to_string()));
+                        }
+                        choices
+                    });
+            let target = target.clone();
+            column = column.child(
+                sheet_row(("phone-sheet-sidekick", index), cx)
+                    .min_h(px(46.))
+                    .debug_selector(move || format!("phone-sheet-sidekick-{index}"))
+                    .when(selected, |row| row.bg(colors.element_selected))
+                    .when(!is_offered, |row| {
+                        row.cursor_default().text_color(colors.text_muted)
+                    })
+                    .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                        if let Some(choices) = &pick {
+                            this.pick_model_target(picker, target.clone(), choices.clone(), cx);
+                        }
+                    }))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(15.))
+                            .child(name.clone()),
+                    )
+                    .when(selected, |row| {
+                        row.child(
+                            Icon::new(IconName::Check)
+                                .size(IconSize::Small)
+                                .color(Color::Accent),
+                        )
+                    }),
+            );
+        }
+        column.into_any_element()
     }
 
     /// MODE's rows, the current checked.
@@ -350,7 +401,7 @@ impl AgentView {
     }
 
     /// One of the picker's right-column settings beyond effort and mode: a switch inline, a
-    /// select as its own section of level buttons.
+    /// select, and Speed's Standard and Fast, as its own section of level buttons.
     fn render_sheet_extra(
         &self,
         target: &PickerTarget,
@@ -361,6 +412,43 @@ impl AgentView {
         let thread = self.thread.clone();
         let client = self.client.clone();
         match &setting.kind {
+            // "Speed" beside a switch wouldn't say what on means.
+            &SettingKind::Switch { is_on } if setting.is_fast => {
+                let mut row = level_buttons();
+                for (index, (name, is_fast)) in [("Standard", false), ("Fast", true)]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let config_id = setting.id.clone();
+                    let target = target.clone();
+                    let (thread, client) = (thread.clone(), client.clone());
+                    row = row.child(
+                        level_button(
+                            "phone-sheet-speed",
+                            index,
+                            name.into(),
+                            is_on == is_fast,
+                            cx,
+                        )
+                        .on_click(cx.listener(
+                            move |_, _: &gpui::ClickEvent, _, cx| {
+                                crate::model_picker::set_target_setting(
+                                    &thread,
+                                    &client,
+                                    &target,
+                                    config_id.clone(),
+                                    acp::SessionConfigOptionValue::boolean(is_fast),
+                                    cx,
+                                );
+                            },
+                        )),
+                    );
+                }
+                v_flex()
+                    .child(sheet_section_header(setting.name.clone(), false, cx))
+                    .child(row)
+                    .into_any_element()
+            }
             SettingKind::Switch { is_on } => {
                 let config_id = setting.id.clone();
                 let target = target.clone();
@@ -488,4 +576,42 @@ impl AgentView {
         }
         sections
     }
+}
+
+/// The row a setting's levels are in.
+fn level_buttons() -> Div {
+    h_flex().flex_wrap().gap(px(8.)).px(px(16.)).py(px(4.))
+}
+
+/// One level of a setting, the current accented.
+fn level_button(
+    selector: &'static str,
+    index: usize,
+    name: SharedString,
+    is_current: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let colors = cx.theme().colors();
+    let (fill, text, border) = if is_current {
+        (colors.element_selected, colors.text, colors.border_focused)
+    } else {
+        (colors.element_hover, colors.text_muted, colors.border)
+    };
+    div()
+        .id((selector, index))
+        .debug_selector(move || format!("{selector}-{index}"))
+        .flex_1()
+        .min_w(px(64.))
+        .h(px(40.))
+        .rounded(px(10.))
+        .border_1()
+        .border_color(border)
+        .bg(fill)
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .text_size(px(14.))
+        .text_color(text)
+        .child(name)
 }

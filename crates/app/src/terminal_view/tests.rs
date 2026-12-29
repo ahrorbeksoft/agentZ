@@ -245,6 +245,16 @@ fn cmd_f_finds_in_the_terminal_and_enter_steps_through_the_matches(cx: &mut Test
     assert_eq!(count(cx), Some("5/5".into()));
     assert_eq!(shown(cx), [matches[2], matches[0], matches[2]]);
 
+    // Its arrows step too, and keep the cursor in the query.
+    for (button, at) in [("next", "3/5"), ("previous", "5/5")] {
+        let button = cx
+            .debug_bounds(format!("terminal-find-{button}").leak())
+            .expect("the arrow");
+        cx.simulate_click(button.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(count(cx), Some(at.into()));
+    }
+
     // Nothing found reads 0/0.
     cx.simulate_input("y");
     cx.run_until_parked();

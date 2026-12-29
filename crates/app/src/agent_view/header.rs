@@ -27,7 +27,7 @@ use super::{AgentView, AgentViewEvent, RENAME_KEY_CONTEXT, TOOLBAR_HEIGHT};
 const PROJECT_ICON_WIDTH: Pixels = px(400.);
 /// The least the header leaves the title. The project's name never shrinks, so this is what
 /// holds while a long title truncates.
-pub(super) const MIN_HEADER_TITLE_WIDTH: Pixels = px(120.);
+pub(crate) const MIN_HEADER_TITLE_WIDTH: Pixels = px(120.);
 /// How wide a header's crumb of another thread is ([`render_thread_crumb`]).
 pub(crate) const MIN_THREAD_CRUMB_WIDTH: Pixels = px(48.);
 pub(crate) const MAX_THREAD_CRUMB_WIDTH: Pixels = px(240.);
@@ -173,8 +173,13 @@ impl AgentView {
                 }))
             })
             .trigger(TitleButton::new(title, move |window, cx| {
-                view.update(cx, |view, cx| view.start_rename(window, cx))
-                    .log_err();
+                view.update(cx, |view, cx| {
+                    // The double-click's first click opened the menu. Only here: Rename in the
+                    // menu runs while the menu is being updated, and it closes by itself.
+                    view.title_menu.hide(cx);
+                    view.start_rename(window, cx)
+                })
+                .log_err();
             }))
             .anchor(gpui::Anchor::TopLeft)
             .offset(gpui::point(px(0.), px(4.)))
@@ -364,8 +369,6 @@ impl AgentView {
     }
 
     pub(crate) fn start_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // The double-click's first click opened the menu.
-        self.title_menu.hide(cx);
         if self.is_phone() {
             window.request_virtual_keyboard();
         }

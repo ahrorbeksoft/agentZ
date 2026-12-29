@@ -315,6 +315,63 @@ fn a_draft_made_again_with_another_agent_shows_no_loading(cx: &mut TestAppContex
     assert_eq!(text, "fix the header");
 }
 
+/// A draft made again after the user went to another thread doesn't bring them back: the new
+/// one waits hidden in its place, with what was typed, saved.
+#[gpui::test]
+fn a_draft_made_again_behind_another_thread_stays_there(cx: &mut TestAppContext) {
+    let (store, _) = init_for_drafts(cx);
+    cx.update(install_mock_agent);
+    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
+    store.update(cx, |store, cx| {
+        store.set_snapshot(
+            ProjectsSnapshot {
+                projects: vec![demo_project(1, "/tmp/demo")],
+                threads: vec![
+                    thread_record(5, false, Some("session")),
+                    thread_record(8, true, None),
+                    thread_record(10, true, None),
+                ],
+                ..Default::default()
+            },
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    let client = cx.update(|_, cx| Machines::local(cx));
+    answer_subscriptions(&client, Rc::new(Cell::new(true)), Rc::default(), cx);
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open_thread(local_thread(8), window, cx)
+    });
+    cx.run_until_parked();
+    cx.simulate_input("fix the header");
+    let draft = shell
+        .read_with(cx, |shell, _| shell.agent_view(local_thread(8)))
+        .expect("the draft's view");
+
+    draft.update(cx, |view, cx| {
+        view.change_new_thread_agent_for_test(AgentId::new("other"), cx)
+    });
+    // Before the server has answered.
+    assert!(!sent(cx).contains(&Request::DeleteThread(ThreadId(8))));
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open_thread(local_thread(5), window, cx)
+    });
+    cx.run_until_parked();
+
+    assert!(sent(cx).contains(&Request::DeleteThread(ThreadId(8))));
+    shell.read_with(cx, |shell, cx| {
+        assert_eq!(shell.active_thread, Some(local_thread(5)));
+        assert_eq!(shell.is_kept(local_thread(10), cx), Some(true));
+        let view = shell.agent_view(local_thread(10)).expect("the new draft");
+        assert_eq!(view.read(cx).composer_text_for_test(cx), "fix the header");
+    });
+    assert!(sent(cx).iter().any(|request| matches!(
+        request,
+        Request::SetUnsentText { thread_id: ThreadId(10), text: Some(text), .. }
+            if text == "fix the header"
+    )));
+}
+
 /// A terminal thread left for another streams no frames until it's opened again.
 #[gpui::test]
 fn a_terminal_thread_not_shown_stops_streaming(cx: &mut TestAppContext) {

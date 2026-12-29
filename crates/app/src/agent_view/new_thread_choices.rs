@@ -3,14 +3,14 @@
 
 use agentz_protocol::accounts::AccountChoice;
 use agentz_protocol::agents::AgentId;
-use agentz_protocol::workspace::WorkspaceChoice;
+use agentz_protocol::workspace::{PastureSupport, WorkspaceChoice};
 use gpui::{App, Context};
-use projects::{PlannedWorkspace, ProjectId, TerminalCommand, Thread};
-use util::ResultExt as _;
+use projects::{PlannedWorkspace, ProjectId, TerminalCommand, Thread, WorkspaceKind};
 
-use crate::machines::{Machines, ProjectKey, ThreadKey};
+use crate::machines::{Machines, ProjectKey};
 
-use super::{AgentView, AgentViewEvent};
+use super::AgentView;
+use super::remaking::MadeAs;
 
 impl AgentView {
     /// Asks for the project's repository once, for the checkout picker, which shows what the
@@ -49,8 +49,12 @@ impl AgentView {
                     this.store
                         .update(cx, |store, _| store.keep_git(folder, git.clone()));
                 }
+                let is_read = git.is_ok();
                 // A server that can't read the repository offers only the checkout.
                 this.draft_git = Some(git.unwrap_or_default());
+                if is_read {
+                    this.fit_carried_plan(cx);
+                }
                 cx.notify();
             })
             .ok();
@@ -157,6 +161,7 @@ impl AgentView {
     }
 
     fn plan_new_workspace(&mut self, plan: Option<PlannedWorkspace>, cx: &mut Context<Self>) {
+        self.has_carried_plan = false;
         let thread_id = self.thread_id;
         let planned = self
             .store
@@ -175,9 +180,59 @@ impl AgentView {
         cx.notify();
     }
 
-    /// The thread moves to the project's checkout on another machine, in its own folder there,
-    /// on that machine's account for new threads: each machine has its own accounts. A machine
-    /// without the thread's agent gives it the one its own new threads start with.
+    /// What was planned for a thread made in this one's place in another project or on another
+    /// machine: a new worktree or pasture is still one there, as t3code carries the workspace
+    /// picked. Its base goes along to another copy of the project, where the branch can be the
+    /// same. A worktree or pasture that's there already stays behind.
+    fn carried_workspace(&self, project: ProjectKey, cx: &App) -> WorkspaceChoice {
+        if project.project == ProjectId::CHATS || self.in_workspaces(cx) {
+            return WorkspaceChoice::Checkout;
+        }
+        let WorkspaceChoice::New { kind, base, branch } = self.current_workspace_choice(cx) else {
+            return WorkspaceChoice::Checkout;
+        };
+        let is_copy = self.current_project(cx).is_some_and(|current| {
+            Machines::global(cx)
+                .read(cx)
+                .group_of(current.machine, current.project, cx)
+                .is_some_and(|group| group.contains(project.machine, project.project))
+        });
+        WorkspaceChoice::New {
+            kind,
+            base: base.filter(|_| is_copy),
+            branch: branch.filter(|_| is_copy),
+        }
+    }
+
+    /// Fits a plan carried from another project or machine to what this one's repository can
+    /// do, once that's read: a pasture its disk can't make is a worktree, a base it doesn't have
+    /// is the checkout's branch, and outside git there's only the folder.
+    fn fit_carried_plan(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.has_carried_plan) {
+            return;
+        }
+        let (Some(git), Some(plan)) = (&self.draft_git, self.planned_workspace(cx)) else {
+            return;
+        };
+        let kind = match (plan.kind, &git.pastures) {
+            (WorkspaceKind::Pasture, PastureSupport::Unsupported(_)) => WorkspaceKind::Worktree,
+            (kind, _) => kind,
+        };
+        let has_branch = |name: &String| git.branches.iter().any(|branch| branch.name == *name);
+        let fitted = git.is_repository.then(|| PlannedWorkspace {
+            kind,
+            base: plan.base.clone().filter(has_branch),
+            branch: plan.branch.clone(),
+        });
+        if fitted.as_ref() != Some(&plan) {
+            self.plan_new_workspace(fitted, cx);
+        }
+    }
+
+    /// The thread moves to the project's checkout on another machine, in its own folder there
+    /// or the new worktree or pasture planned, on that machine's account for new threads: each
+    /// machine has its own accounts. A machine without the thread's agent gives it the one its
+    /// own new threads start with.
     pub(super) fn change_new_thread_machine(
         &mut self,
         project: ProjectKey,
@@ -201,13 +256,8 @@ impl AgentView {
                 None => return,
             }
         };
-        self.replace_new_thread(
-            project,
-            agent_id,
-            WorkspaceChoice::Checkout,
-            AccountChoice::Default,
-            cx,
-        );
+        let workspace = self.carried_workspace(project, cx);
+        self.replace_new_thread(project, agent_id, workspace, AccountChoice::Default, cx);
     }
 
     /// The draft moves to another project, or out of every project into a chat, keeping what's
@@ -231,7 +281,8 @@ impl AgentView {
             return;
         };
         let account = self.current_account_choice(cx);
-        self.replace_new_thread(project, agent_id, WorkspaceChoice::Checkout, account, cx);
+        let workspace = self.carried_workspace(project, cx);
+        self.replace_new_thread(project, agent_id, workspace, account, cx);
     }
 
     pub(super) fn change_new_thread_to_chat(&mut self, cx: &mut Context<Self>) {
@@ -286,68 +337,27 @@ impl AgentView {
     }
 
     /// The model picker's Terminal tile (design/skills-sharing topic 4 A): the draft is
-    /// replaced by a terminal thread, the user's shell, in its checkout. The tile only shows
-    /// on a project draft, so this always has a project and a machine.
+    /// replaced by a terminal thread, the user's shell, in its checkout; one with something
+    /// typed stays a draft beside it. The tile only shows on a project draft, so this always
+    /// has a project and a machine.
     pub(super) fn replace_new_thread_terminal(&mut self, cx: &mut Context<Self>) {
-        if self.replacing.is_some() {
-            return;
-        }
         let Some(project) = self.current_project(cx) else {
             return;
         };
-        let Some(store) = Machines::global(cx).read(cx).projects(project.machine, cx) else {
-            return;
-        };
         let workspace = self.current_workspace_choice(cx);
-        let command = TerminalCommand::default();
-        self.replacing = Some("Starting…".into());
-        self.replace_error = None;
-        cx.notify();
-        let created = store.update(cx, |store, cx| {
-            store.create_terminal_thread(project.project, command, workspace, cx)
-        });
-        self._replacing = cx.spawn(async move |this, cx| {
-            // The draft's images are deleted with it, so they're copied first, as a draft
-            // made again does.
-            let created = match created.await {
-                Ok(thread) => {
-                    let Ok(copying) = this.update(cx, |this, cx| {
-                        this.copy_composer_images(project.machine, thread, cx)
-                    }) else {
-                        return;
-                    };
-                    Ok((thread, copying.await))
-                }
-                Err(error) => Err(error),
-            };
-            this.update(cx, |this, cx| {
-                this.replacing = None;
-                match created {
-                    Ok((thread, copied)) => {
-                        let draft = this.carried_draft(project.machine, &copied, cx);
-                        cx.emit(AgentViewEvent::Replaced {
-                            thread: ThreadKey {
-                                machine: project.machine,
-                                thread,
-                            },
-                            draft,
-                        });
-                        this.forget_unsent_text(cx);
-                        let store = this.store.clone();
-                        let old = this.thread_id;
-                        cx.defer(move |cx| {
-                            store.update(cx, |store, cx| store.delete_thread(old, cx))
-                        });
-                    }
-                    Err(error) => {
-                        log::error!("couldn't start the terminal thread: {error:#}");
-                        this.replace_error = Some(format!("{error:#}").into());
-                    }
-                }
-                cx.notify();
-            })
-            .log_err();
-        });
+        self.make_again(
+            self.store.clone(),
+            MadeAs::Terminal,
+            move |store, cx| {
+                store.create_terminal_thread(
+                    project.project,
+                    TerminalCommand::default(),
+                    workspace,
+                    cx,
+                )
+            },
+            cx,
+        );
     }
 
     /// [`Self::replace_new_thread`], with the model and effort picked for the agent's first
@@ -361,9 +371,6 @@ impl AgentView {
         config_options: projects::ConfigValueChoices,
         cx: &mut Context<Self>,
     ) {
-        if self.replacing.is_some() {
-            return;
-        }
         let Some(store) = Machines::global(cx).read(cx).projects(project.machine, cx) else {
             return;
         };
@@ -377,91 +384,34 @@ impl AgentView {
             AccountChoice::Account(id) => Some(id),
             AccountChoice::Default => None,
         };
-        let pending_model_choices = (!config_options.is_empty())
-            .then(|| (agent_id.clone(), pending_account, config_options.clone()));
-        self.replacing = Some("Starting…".into());
-        self.replace_error = None;
-        cx.notify();
-        let created = store.update(cx, |store, cx| match starting_folder {
-            Some(folder) => store.create_workspaces_thread(
-                folder,
-                agent_id,
-                workspace,
-                account,
-                config_options,
-                cx,
-            ),
-            None => store.create_thread_with_options(
-                project.project,
-                agent_id,
-                workspace,
-                account,
-                config_options,
-                cx,
-            ),
-        });
-        self._replacing = cx.spawn(async move |this, cx| {
-            // This thread's images are deleted with it, so they're copied first.
-            let created = match created.await {
-                Ok(thread) => {
-                    let Ok(copying) = this.update(cx, |this, cx| {
-                        this.copy_composer_images(project.machine, thread, cx)
-                    }) else {
-                        return;
-                    };
-                    Ok((thread, copying.await))
-                }
-                Err(error) => Err(error),
-            };
-            this.update(cx, |this, cx| {
-                this.replacing = None;
-                match created {
-                    Ok((thread, copied)) => {
-                        let mut draft = this.carried_draft(project.machine, &copied, cx);
-                        // A Workspaces draft keeps its folder, so its repository too.
-                        let same_project = this.current_project(cx) == Some(project);
-                        let open_model_menu = this.model_menu.is_deployed().then(|| {
-                            let restore = this
-                                .open_model_picker
-                                .borrow()
-                                .as_ref()
-                                .and_then(|(_, menu)| menu.upgrade())
-                                .map(|menu| menu.read(cx).snapshot(cx));
-                            super::drafts::OpenModelMenu {
-                                trigger_bounds: this.model_menu.trigger_bounds(),
-                                restore,
-                            }
-                        });
-                        draft.screen = Some(super::drafts::NewThreadScreen {
-                            git: this.draft_git.clone().filter(|_| same_project),
-                            is_inspector_open: this.is_inspector_open,
-                            is_inspector_floating: this.is_inspector_floating,
-                            open_model_menu,
-                            pending_model_choices,
-                        });
-                        cx.emit(AgentViewEvent::Replaced {
-                            thread: ThreadKey {
-                                machine: project.machine,
-                                thread,
-                            },
-                            draft,
-                        });
-                        // After the event: the new thread shows before this one is deleted.
-                        this.forget_unsent_text(cx);
-                        let store = this.store.clone();
-                        let old = this.thread_id;
-                        cx.defer(move |cx| {
-                            store.update(cx, |store, cx| store.delete_thread(old, cx))
-                        });
-                    }
-                    Err(error) => {
-                        log::error!("couldn't make the new thread again: {error:#}");
-                        this.replace_error = Some(format!("{error:#}").into());
-                    }
-                }
-                cx.notify();
-            })
-            .log_err();
-        });
+        let made_as = MadeAs::Draft {
+            project,
+            pending_model_choices: (!config_options.is_empty())
+                .then(|| (agent_id.clone(), pending_account, config_options.clone())),
+            has_plan: matches!(workspace, WorkspaceChoice::New { .. }),
+        };
+        self.make_again(
+            store,
+            made_as,
+            move |store, cx| match starting_folder {
+                Some(folder) => store.create_workspaces_thread(
+                    folder,
+                    agent_id,
+                    workspace,
+                    account,
+                    config_options,
+                    cx,
+                ),
+                None => store.create_thread_with_options(
+                    project.project,
+                    agent_id,
+                    workspace,
+                    account,
+                    config_options,
+                    cx,
+                ),
+            },
+            cx,
+        );
     }
 }

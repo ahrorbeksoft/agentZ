@@ -9,16 +9,17 @@ use markdown::MarkdownElement;
 use projects::{ProjectStore, ThreadId};
 use ui::{ContextMenu, KeyBinding, PopoverMenu, Tooltip, WithScrollbar as _, prelude::*};
 
+use crate::controls::text_field;
+use crate::find_bar::{find_close, find_steps};
 use crate::quick_loading::{loading_line, shown_once_slow};
 
-use super::find::{FIND_KEY_CONTEXT, FindMode};
+use super::find::{CloseFind, FIND_KEY_CONTEXT, FindMode, FindNext, FindPrevious};
 use super::media::MEDIA_KEY_CONTEXT;
 use super::{
     AddToPrompt, Content, CopyLines, FileViewer, Find, GoToLine, KEY_CONTEXT, TogglePreview,
 };
 
 const HEADER_HEIGHT: Pixels = px(34.);
-const FIND_HEIGHT: Pixels = px(32.);
 /// The narrowest header with room for all it has while lines are selected.
 const CROWDED_WIDTH: Pixels = px(480.);
 
@@ -75,7 +76,7 @@ impl Render for FileViewer {
                         })),
                 )
             })
-            .children(self.render_find(cx))
+            .children(self.render_find(window, cx))
             .child(div().flex_1().min_h_0().child(body))
     }
 }
@@ -350,19 +351,35 @@ impl FileViewer {
             .into_any_element()
     }
 
-    fn render_find(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_find(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let find = self.find.as_ref()?;
         let focus = find.query.focus_handle(cx);
-        let count = match find.mode {
-            FindMode::Line => format!("of {}", self.line_count()),
-            FindMode::Text if find.matches.is_empty() => "No matches".to_string(),
-            FindMode::Text => format!(
-                "{} of {}",
-                find.current.map_or(0, |current| current + 1),
-                find.matches.len()
+        let has_matches = !find.matches.is_empty();
+        let has_query = !find.query.read(cx).text().is_empty();
+        let end = match find.mode {
+            FindMode::Line => h_flex().flex_none().gap_2().child(
+                Label::new(format!("of {}", self.line_count()))
+                    .size(LabelSize::Small)
+                    .color(Color::Muted),
             ),
+            FindMode::Text => {
+                let count = if has_query {
+                    let current = find.current.map_or(0, |current| current + 1);
+                    format!("{current}/{}", find.matches.len())
+                } else {
+                    String::new()
+                };
+                find_steps(
+                    "file-viewer-find",
+                    count,
+                    has_matches,
+                    &FindPrevious,
+                    &FindNext,
+                    &focus,
+                )
+            }
         };
-        let colors = cx.theme().colors();
+        let found_nothing = find.mode == FindMode::Text && has_query && !has_matches;
         Some(
             h_flex()
                 .debug_selector(|| "file-viewer-find".into())
@@ -371,76 +388,14 @@ impl FileViewer {
                 .on_action(cx.listener(Self::find_previous))
                 .on_action(cx.listener(Self::close_find))
                 .flex_none()
-                .h(FIND_HEIGHT)
+                .w_full()
                 .px_2()
-                .gap_1()
+                .py_1()
+                .gap_2()
                 .border_b_1()
-                .border_color(colors.border)
-                .child(
-                    h_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .h_6()
-                        .px_1p5()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(colors.border)
-                        .child(div().flex_1().min_w_0().child(find.query.clone())),
-                )
-                .child(Label::new(count).size(LabelSize::Small).color(Color::Muted))
-                .when(find.mode == FindMode::Text, |this| {
-                    this.child(
-                        IconButton::new("file-viewer-find-previous", IconName::ChevronUp)
-                            .tooltip({
-                                let focus = focus.clone();
-                                move |_, cx| {
-                                    Tooltip::for_action_in(
-                                        "Previous Match",
-                                        &super::find::FindPrevious,
-                                        &focus,
-                                        cx,
-                                    )
-                                }
-                            })
-                            .icon_size(IconSize::Small)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.find_previous(&super::find::FindPrevious, window, cx)
-                            })),
-                    )
-                    .child(
-                        IconButton::new("file-viewer-find-next", IconName::ChevronDown)
-                            .tooltip({
-                                let focus = focus.clone();
-                                move |_, cx| {
-                                    Tooltip::for_action_in(
-                                        "Next Match",
-                                        &super::find::FindNext,
-                                        &focus,
-                                        cx,
-                                    )
-                                }
-                            })
-                            .icon_size(IconSize::Small)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.find_next(&super::find::FindNext, window, cx)
-                            })),
-                    )
-                })
-                .child(
-                    IconButton::new("file-viewer-find-close", IconName::Close)
-                        .tooltip(move |_, cx| {
-                            Tooltip::for_action_in(
-                                "Close Search",
-                                &super::find::CloseFind,
-                                &focus,
-                                cx,
-                            )
-                        })
-                        .icon_size(IconSize::Small)
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.close_find(&super::find::CloseFind, window, cx)
-                        })),
-                )
+                .border_color(cx.theme().colors().border)
+                .child(text_field(&find.query, found_nothing, window, cx).flex_1())
+                .child(end.child(find_close("file-viewer-find", &CloseFind, &focus)))
                 .into_any_element(),
         )
     }

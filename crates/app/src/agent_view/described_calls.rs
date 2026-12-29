@@ -63,13 +63,21 @@ impl AgentView {
         call
     }
 
-    /// Forgets what was made of a call that changed, and of those that say something of
-    /// another entry.
-    pub(super) fn forget_described_call(&self, tool_call_id: Option<&acp::ToolCallId>) {
+    /// Forgets what was made of a call that changed.
+    pub(super) fn forget_described_call(&self, tool_call_id: &acp::ToolCallId) {
         self.described_calls
             .described
             .borrow_mut()
-            .retain(|id, kept| !kept.refers && Some(id) != tool_call_id);
+            .remove(tool_call_id);
+    }
+
+    /// Forgets what was made of the calls that say something of another entry, once for all
+    /// the entries that changed: a long thread brings thousands at a time.
+    pub(super) fn forget_referring_calls(&self) {
+        self.described_calls
+            .described
+            .borrow_mut()
+            .retain(|_, kept| !kept.refers);
     }
 
     pub(super) fn keep_described_calls(&mut self, live_calls: &HashSet<acp::ToolCallId>) {

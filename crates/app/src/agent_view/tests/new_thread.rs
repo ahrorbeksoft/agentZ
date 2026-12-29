@@ -173,12 +173,17 @@ fn a_drafts_headline_moves_it_to_a_chat_or_another_project(cx: &mut TestAppConte
     click_on("headline-project-api", cx);
     assert!(created_in(ProjectId(2), &requests));
 
-    // Its own project makes nothing.
+    // Its own project makes nothing, and is what the menu opens on.
     store.update(cx, |store, cx| store.set_snapshot(snapshot_with_chat(), cx));
     cx.run_until_parked();
     requests.borrow_mut().clear();
     click_on("new-thread-project", cx);
     click_on("headline-project-demo", cx);
+    assert!(requests.borrow().is_empty());
+    click_on("new-thread-project", cx);
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("headline-project-demo").is_none());
     assert!(requests.borrow().is_empty());
 
     // Off, chats aren't offered.
@@ -310,6 +315,67 @@ fn a_new_worktree_is_planned_from_the_branch_picked(cx: &mut TestAppContext) {
         })
     );
     assert!(cx.debug_bounds("new-thread-base").is_none());
+}
+
+/// A pasture planned on another machine or in another project is fitted to what this one's
+/// repository can do once that's read, and one picked here is left alone.
+#[gpui::test]
+fn a_carried_plan_is_fitted_to_the_repository(cx: &mut TestAppContext) {
+    use agentz_protocol::workspace::{GitBranch, PastureSupport};
+
+    let mut planned = snapshot(None);
+    planned.threads[0].planned_workspace = Some(PlannedWorkspace {
+        kind: WorkspaceKind::Pasture,
+        base: Some("payments".into()),
+        branch: None,
+    });
+    let (view, cx) = open_in(planned.clone(), 1, false, cx);
+    let git: Rc<RefCell<ProjectGit>> = Rc::new(RefCell::new(ProjectGit {
+        is_repository: true,
+        branches: vec![GitBranch {
+            name: "main".into(),
+            is_remote: false,
+            is_checked_out: true,
+        }],
+        pastures: PastureSupport::Unsupported("no copy-on-write here".into()),
+        ..Default::default()
+    }));
+    let plans: Rc<RefCell<Vec<Option<PlannedWorkspace>>>> = Rc::default();
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    client.update(cx, |client, _| {
+        let (git, plans) = (git.clone(), plans.clone());
+        client.answer_for_test(move |request| match request {
+            Request::ProjectGit(_) => Some(Response::ProjectGit(git.borrow().clone())),
+            Request::PlanWorkspace { plan, .. } => {
+                plans.borrow_mut().push(plan.clone());
+                Some(Response::Ok)
+            }
+            _ => None,
+        })
+    });
+    let store = view.read_with(cx, |view, _| view.store.clone());
+    let read = |is_carried: bool, cx: &mut VisualTestContext| {
+        store.update(cx, |store, cx| store.set_snapshot(planned.clone(), cx));
+        view.update(cx, |view, cx| {
+            view._draft_git_load = None;
+            view.has_carried_plan = is_carried;
+            view.load_new_thread_git(cx);
+        });
+        cx.run_until_parked();
+    };
+
+    read(false, cx);
+    assert!(plans.borrow().is_empty());
+    read(true, cx);
+    let worktree = PlannedWorkspace {
+        kind: WorkspaceKind::Worktree,
+        base: None,
+        branch: None,
+    };
+    assert_eq!(*plans.borrow(), [Some(worktree)]);
+    git.borrow_mut().is_repository = false;
+    read(true, cx);
+    assert_eq!(plans.borrow().last(), Some(&None));
 }
 
 /// While its worktree is made, the first message shows above the steps making it, and

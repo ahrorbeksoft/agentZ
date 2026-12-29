@@ -7,13 +7,15 @@ use agentz_protocol::thread::{Entry, ToolCall};
 use collections::HashSet;
 use gpui::{
     AnyElement, App, Bounds, Context, Entity, Focusable, FollowMode, HighlightStyle, ListOffset,
-    Pixels, Point, StyledText, WeakEntity, Window, point,
+    Pixels, Point, StyledText, WeakEntity, Window, canvas, point,
 };
 use text_input::{TextInput, TextInputEvent};
-use ui::{Tooltip, prelude::*};
+use ui::prelude::*;
 use util::ResultExt as _;
 
 use crate::attachment_image::{MessagePiece, image_link_ranges, message_pieces};
+use crate::controls::field_frame;
+use crate::find_bar::{find_button, find_close, find_steps};
 use crate::thread_find::{
     FindOptions, FindTarget, MATCH_TOP_OFFSET, RESCAN_DELAY, Searched, ThreadFind, find_matches,
     find_query, merge_ranges,
@@ -83,11 +85,25 @@ impl AgentView {
                     }
                 });
                 // While find is open the conversation stays where its matches take it, rather
-                // than following what the agent writes.
-                self.list_state.set_follow_mode(FollowMode::Normal);
-                self.find = Some(ThreadFind::new(input.clone(), subscription));
+                // than following what the agent writes. At its end, that's once the bar has taken
+                // its room, or it would push the last lines under the composer.
+                let mut find = ThreadFind::new(input.clone(), subscription);
+                find.opened_at_end = self.list_state.is_following_tail();
+                if !find.opened_at_end {
+                    self.list_state.set_follow_mode(FollowMode::Normal);
+                }
+                self.find = Some(find);
                 input
             }
+        }
+    }
+
+    /// The conversation stops following its end, which is in view under the bar now.
+    fn stop_following_for_find(&mut self) {
+        if let Some(find) = &mut self.find
+            && std::mem::take(&mut find.opened_at_end)
+        {
+            self.list_state.set_follow_mode(FollowMode::Normal);
         }
     }
 
@@ -165,7 +181,7 @@ impl AgentView {
     /// Searches the conversation for the query, as Zed's thread search does: the current match
     /// stays current where it still is; otherwise the one in its place, or the first, becomes
     /// current and is shown.
-    fn search_thread(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn search_thread(&mut self, cx: &mut Context<Self>) {
         let Some(find) = &mut self.find else {
             return;
         };
@@ -370,8 +386,8 @@ impl AgentView {
         }
     }
 
-    /// Shows the current match, as t3code does: what holds it opens (a folded run, a plan's
-    /// card, the plan section) and it's scrolled to about 96 px below the top.
+    /// Shows the current match, as t3code does: what holds it opens (a folded run, a folded
+    /// message, a plan's card, the plan section) and it's scrolled to about 96 px below the top.
     fn reveal_find_match(&mut self, cx: &mut Context<Self>) {
         let Some(found) = self
             .find
@@ -403,6 +419,7 @@ impl AgentView {
         match found.target {
             FindTarget::Markdown(key) => {
                 self.open_plan_for_find(entry, cx);
+                self.open_message_for_find(entry, cx);
                 if let Some(find) = &self.find {
                     find.scroll_to_line.set(None);
                 }
@@ -457,6 +474,21 @@ impl AgentView {
         }
     }
 
+    /// Opens the message at `entry` if it shows only a part of its text: one that another
+    /// thread or the CLI sent folds to its first line, and a long one of the user's own is cut.
+    fn open_message_for_find(&mut self, entry: usize, cx: &mut Context<Self>) {
+        let is_folded = self.message_sender(entry, cx).is_some();
+        if is_folded {
+            // Opened, it scrolls by itself past 384 px, so the match is scrolled to there too.
+            self.found_message_scrolls.entry(entry).or_default();
+        } else if !self.may_be_long(entry, cx) {
+            return;
+        }
+        if self.expanded_messages.insert(entry) {
+            self.remeasure_entry(entry);
+        }
+    }
+
     /// The line a tool call's row shows, when it has one of its own: subagents' and published
     /// artifacts' cards, a delegated task's card, a hidden call and one whose card asks its
     /// questions have none.
@@ -487,35 +519,23 @@ impl AgentView {
 
     /// Zed's thread search bar: a strip under the header with the query and its options, ‹ ›,
     /// the count and ×, and why the query isn't a regular expression under them.
-    pub(super) fn render_find_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_find_bar(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let find = self.find.as_ref()?;
         let colors = cx.theme().colors();
         let query = find.input.read(cx).text().clone();
         let has_matches = !find.matches.is_empty();
         let is_invalid = find.error.is_some() || (!query.is_empty() && !has_matches);
         let focus = find.input.focus_handle(cx);
-        // Zed's: a click puts the cursor in the query, and acts as the key would there.
-        let button = |id: &'static str,
+        let option = |id: &'static str,
                       icon: IconName,
                       tooltip: &'static str,
                       action: &'static dyn gpui::Action,
-                      toggled: bool,
-                      enabled: bool| {
-            let focus_for_click = focus.clone();
-            let focus = focus.clone();
-            div().debug_selector(move || id.into()).child(
-                IconButton::new(id, icon)
-                    .shape(ui::IconButtonShape::Square)
-                    .toggle_state(toggled)
-                    .disabled(!enabled)
-                    .on_click(move |_, window, cx| {
-                        if !focus_for_click.is_focused(window) {
-                            window.focus(&focus_for_click, cx);
-                        }
-                        window.dispatch_action(action.boxed_clone(), cx);
-                    })
-                    .tooltip(move |_, cx| Tooltip::for_action_in(tooltip, action, &focus, cx)),
-            )
+                      is_on: bool| {
+            find_button(id, icon, tooltip, action, is_on, true, &focus)
         };
         let options = find.options;
         Some(
@@ -524,107 +544,83 @@ impl AgentView {
                 .key_context(FIND_KEY_CONTEXT)
                 .flex_none()
                 .w_full()
-                .p_1p5()
+                .px_2()
+                .py_1()
                 .bg(colors.editor_background)
                 .border_b_1()
-                .border_color(colors.border.opacity(0.6))
+                .border_color(colors.border)
+                .children(find.opened_at_end.then(|| {
+                    // Once the frame it's drawn in is laid out, the list under it too.
+                    let view = cx.entity().downgrade();
+                    canvas(
+                        move |_, window, cx| {
+                            window.defer(cx, move |_, cx| {
+                                view.update(cx, |view, _| view.stop_following_for_find())
+                                    .log_err();
+                            });
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .size_full()
+                }))
                 .child(
                     h_flex()
                         .w_full()
                         .gap_2()
                         .child(
-                            h_flex()
-                                .min_h_8()
+                            field_frame(focus.is_focused(window), is_invalid, cx)
                                 .min_w_32()
                                 .flex_1()
-                                .px_1p5()
-                                .border_1()
-                                .border_color(colors.border)
-                                .bg(colors.editor_background)
-                                .rounded_md()
+                                .pr(px(3.))
                                 .child(
                                     div()
                                         .debug_selector(|| "thread-find-query".into())
-                                        .px_1()
                                         .flex_1()
                                         .min_w_0()
-                                        .text_sm()
-                                        .when(is_invalid, |this| {
-                                            this.text_color(Color::Error.color(cx))
-                                        })
                                         .child(find.input.clone()),
                                 )
                                 .child(
                                     h_flex()
                                         .flex_none()
                                         .gap_1()
-                                        .child(button(
+                                        .child(option(
                                             "thread-find-case",
                                             IconName::CaseSensitive,
                                             "Match Case Sensitivity",
                                             &ToggleCaseSensitive,
                                             options.case_sensitive,
-                                            true,
                                         ))
-                                        .child(button(
+                                        .child(option(
                                             "thread-find-word",
                                             IconName::WholeWord,
                                             "Match Whole Words",
                                             &ToggleWholeWord,
                                             options.whole_word,
-                                            true,
                                         ))
-                                        .child(button(
+                                        .child(option(
                                             "thread-find-regex",
                                             IconName::Regex,
                                             "Use Regular Expressions",
                                             &ToggleRegex,
                                             options.regex,
-                                            true,
                                         )),
                                 ),
                         )
                         .child(
-                            h_flex()
-                                .flex_none()
-                                .gap_1()
-                                .child(button(
-                                    "thread-find-previous",
-                                    IconName::ChevronLeft,
-                                    "Previous Match",
-                                    &SelectPreviousThreadMatch,
-                                    false,
-                                    has_matches,
-                                ))
-                                .child(button(
-                                    "thread-find-next",
-                                    IconName::ChevronRight,
-                                    "Next Match",
-                                    &SelectNextThreadMatch,
-                                    false,
-                                    has_matches,
-                                ))
-                                .child(
-                                    div()
-                                        .debug_selector(|| "thread-find-count".into())
-                                        .ml_1()
-                                        .min_w(rems(2.5))
-                                        .child(
-                                            Label::new(find.count(&query))
-                                                .size(LabelSize::Small)
-                                                .when(!has_matches, |this| {
-                                                    this.color(Color::Muted)
-                                                }),
-                                        ),
-                                )
-                                .child(button(
-                                    "thread-find-close",
-                                    IconName::Close,
-                                    "Close Search",
-                                    &DismissThreadSearch,
-                                    false,
-                                    true,
-                                )),
+                            find_steps(
+                                "thread-find",
+                                find.count(&query),
+                                has_matches,
+                                &SelectPreviousThreadMatch,
+                                &SelectNextThreadMatch,
+                                &focus,
+                            )
+                            .child(find_close(
+                                "thread-find",
+                                &DismissThreadSearch,
+                                &focus,
+                            )),
                         ),
                 )
                 .children(find.error.clone().map(|error| {

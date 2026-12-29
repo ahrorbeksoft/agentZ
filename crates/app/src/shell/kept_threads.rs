@@ -23,7 +23,7 @@ impl Shell {
     /// Shows `active`, keeps the threads opened before it, most recent first, up to
     /// [`KEPT_THREADS`], and closes the rest. Terminal threads stay open, and so do the
     /// thread a dictation types into (its view is the session's target) and one with a secret
-    /// typed in its card, which is nowhere else.
+    /// typed in its card or a draft its machine doesn't have yet, which are nowhere else.
     pub(super) fn keep_recent_threads(&mut self, active: ThreadKey, cx: &mut Context<Self>) {
         self.recent_threads.retain(|key| *key != active);
         self.recent_threads.push(active);
@@ -91,15 +91,20 @@ impl Shell {
                 continue;
             }
             self.open_threads.insert(key, open_thread);
-            self.recent_threads.retain(|recent| *recent != key);
-            let active = self
-                .recent_threads
-                .iter()
-                .position(|recent| Some(*recent) == self.active_thread)
-                .unwrap_or(self.recent_threads.len());
-            self.recent_threads.insert(active, key);
+            self.note_just_left(key);
         }
         self.trim_kept_threads(cx);
+    }
+
+    /// Orders the thread among the recent ones as left just before the open one.
+    pub(super) fn note_just_left(&mut self, key: ThreadKey) {
+        self.recent_threads.retain(|recent| *recent != key);
+        let active = self
+            .recent_threads
+            .iter()
+            .position(|recent| Some(*recent) == self.active_thread)
+            .unwrap_or(self.recent_threads.len());
+        self.recent_threads.insert(active, key);
     }
 
     /// Closes the kept threads past [`KEPT_THREADS`], and has each remaining view shown or
@@ -127,7 +132,10 @@ impl Shell {
                 || matches!(open_thread.view, ThreadView::Terminal(_))
                 || Some(*key) == dictation_target
                 || kept.contains(key)
-                || matches!(&open_thread.view, ThreadView::Agent(view) if view.read(cx).has_typed_secret(cx))
+                || matches!(&open_thread.view, ThreadView::Agent(view) if {
+                    let view = view.read(cx);
+                    view.has_typed_secret(cx) || view.has_unkept_draft(cx)
+                })
         });
         let open_threads = &self.open_threads;
         self.recent_threads

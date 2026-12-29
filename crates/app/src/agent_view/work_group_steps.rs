@@ -15,6 +15,7 @@ use ui::{ScrollAxes, Scrollbars, WithScrollbar as _, prelude::*};
 use util::ResultExt as _;
 
 use super::tool_call::tool_call_motion_key;
+use super::work_groups::thought_motion_key;
 use super::{AgentView, Row};
 
 /// A closed step's row until it's drawn, t3code's `compactWorkEntryHeight`.
@@ -208,7 +209,12 @@ impl AgentView {
                         .permission_request(&tool_call.id)
                         .is_some()
             }
-            Entry::AgentThought(_) => self.toggled_thoughts.contains(&index),
+            Entry::AgentThought(_) => {
+                self.toggled_thoughts.contains(&index)
+                    || self
+                        .moving_contents
+                        .contains_key(&thought_motion_key(index))
+            }
             _ => false,
         }
     }

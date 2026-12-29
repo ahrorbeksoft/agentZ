@@ -121,3 +121,39 @@ fn no_suggestion_while_off_or_working(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(placeholder(&view, cx), (COMPOSER_PLACEHOLDER.into(), false));
 }
+
+/// The words Esc hid are offered again once a later turn ends with them: agents suggest
+/// "Run the tests" after many a turn.
+#[gpui::test]
+fn a_later_turn_suggests_the_same_words_again(cx: &mut TestAppContext) {
+    let (view, cx) = suggesting(true, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let end_turn = |ended_at: u64, cx: &mut VisualTestContext| {
+        thread.update(cx, |thread, cx| {
+            thread.update_state_for_test(
+                |state| {
+                    state.finished_turns.push(TurnTime {
+                        entries_start: 1,
+                        entries_end: 1,
+                        duration: Duration::from_secs(5),
+                        agent: None,
+                        model: None,
+                        effort: None,
+                        model_changes: Vec::new(),
+                        outcome: TurnOutcome::Completed,
+                        ended_at: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(ended_at)),
+                        failure: None,
+                    })
+                },
+                cx,
+            )
+        });
+        cx.run_until_parked();
+    };
+    end_turn(100, cx);
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert_eq!(placeholder(&view, cx), (COMPOSER_PLACEHOLDER.into(), false));
+    end_turn(200, cx);
+    assert_eq!(placeholder(&view, cx), ("Run the tests".into(), true));
+}

@@ -3,7 +3,8 @@
 //! place with an outlined `⇥ Tab` key after it (topic 1 A), and Tab, →, a click on it or on
 //! its key put it in the composer, while Esc hides it until the next turn ends (topic 2).
 
-use std::collections::HashSet;
+use std::collections::HashMap;
+use std::time::SystemTime;
 
 use gpui::{App, Context, EntityId, Global, SharedString};
 
@@ -12,11 +13,11 @@ use super::AgentView;
 /// The key drawn after the suggestion, as t3code's hint.
 const HINT: &str = "⇥ Tab";
 
-/// Suggestions Esc dismissed, by thread and text, apart from the thread's view so one stays
-/// hidden once that's made anew (t3code keeps them by run). A turn's end brings a new
-/// suggestion, which shows.
+/// The suggestion Esc dismissed in each thread, with when the turn that brought it ended,
+/// apart from the thread's view so it stays hidden once that's made anew (t3code keeps them by
+/// run). A later turn's shows, in the same words too.
 #[derive(Default)]
-struct DismissedSuggestions(HashSet<(EntityId, SharedString)>);
+struct DismissedSuggestions(HashMap<EntityId, (SharedString, Option<SystemTime>)>);
 
 impl Global for DismissedSuggestions {}
 
@@ -41,10 +42,9 @@ impl AgentView {
             && !self.needs_login(cx);
         let dismissed = cx
             .try_global::<DismissedSuggestions>()
-            .is_some_and(|dismissed| {
-                dismissed
-                    .0
-                    .contains(&(self.thread.entity_id(), suggestion.clone()))
+            .and_then(|dismissed| dismissed.0.get(&self.thread.entity_id()))
+            .is_some_and(|(words, turn_ended_at)| {
+                *words == suggestion && *turn_ended_at == self.last_turn_ended_at(cx)
             });
         (offered && !dismissed).then_some(suggestion)
     }
@@ -68,11 +68,18 @@ impl AgentView {
             return false;
         };
         let thread = self.thread.entity_id();
+        let turn_ended_at = self.last_turn_ended_at(cx);
         cx.default_global::<DismissedSuggestions>()
             .0
-            .insert((thread, suggestion));
+            .insert(thread, (suggestion, turn_ended_at));
         cx.notify();
         true
+    }
+
+    /// When the thread's last finished turn ended, which tells it from the ones after it: how
+    /// many there are doesn't, as the app holds only those of the entries it has loaded.
+    pub(super) fn last_turn_ended_at(&self, cx: &App) -> Option<SystemTime> {
+        self.thread.read(cx).state.finished_turns.last()?.ended_at
     }
 
     /// Shows the offered suggestion as the composer's placeholder, with its key, or the

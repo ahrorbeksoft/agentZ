@@ -88,6 +88,9 @@ pub(crate) struct ThreadFind {
     pub scroll_to_line: Rc<Cell<Option<Pixels>>>,
     /// The plan section's step to scroll to once it's laid out.
     pub scroll_to_plan_item: Cell<Option<usize>>,
+    /// Whether it was opened at the conversation's end, which stays in view as the bar takes
+    /// its room: the list follows the end until the bar has been drawn once.
+    pub opened_at_end: bool,
     pub _subscription: Subscription,
 }
 
@@ -105,6 +108,7 @@ impl ThreadFind {
             rescan: None,
             scroll_to_line: Rc::default(),
             scroll_to_plan_item: Cell::new(None),
+            opened_at_end: false,
             _subscription: subscription,
         }
     }

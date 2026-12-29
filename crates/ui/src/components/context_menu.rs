@@ -59,6 +59,7 @@ pub enum ContextMenuItem {
         entry_render: Box<dyn Fn(&mut Window, &mut App) -> AnyElement>,
         handler: Rc<dyn Fn(Option<&FocusHandle>, &mut Window, &mut App)>,
         selectable: bool,
+        toggled: bool,
         documentation_aside: Option<DocumentationAside>,
     },
     EmbeddedView(AnyView),
@@ -75,6 +76,7 @@ impl ContextMenuItem {
             entry_render: Box::new(entry_render),
             handler: Rc::new(move |_, window, cx| handler(window, cx)),
             selectable: true,
+            toggled: false,
             documentation_aside,
         }
     }
@@ -768,6 +770,7 @@ impl ContextMenu {
             entry_render: Box::new(entry_render),
             handler: Rc::new(|_, _, _| {}),
             selectable: false,
+            toggled: false,
             documentation_aside: None,
         });
         self
@@ -782,6 +785,7 @@ impl ContextMenu {
             entry_render: Box::new(entry_render),
             handler: Rc::new(move |_, window, cx| handler(window, cx)),
             selectable: true,
+            toggled: false,
             documentation_aside: None,
         });
         self
@@ -794,6 +798,19 @@ impl ContextMenu {
         }) = self.items.last_mut()
         {
             *entry_selectable = selectable;
+        }
+        self
+    }
+
+    /// Whether the custom entry just added is the current choice, which the menu opens on. The
+    /// entry draws its own tick.
+    pub fn toggled(mut self, toggled: bool) -> Self {
+        if let Some(ContextMenuItem::CustomEntry {
+            toggled: entry_toggled,
+            ..
+        }) = self.items.last_mut()
+        {
+            *entry_toggled = toggled;
         }
         self
     }
@@ -1251,7 +1268,11 @@ impl ContextMenu {
                 ContextMenuItem::Entry(ContextMenuEntry {
                     toggle: Some((_, true)),
                     ..
-                })
+                }) | ContextMenuItem::CustomEntry {
+                    toggled: true,
+                    selectable: true,
+                    ..
+                }
             )
         });
         if let Some(ix) = toggled_ix {

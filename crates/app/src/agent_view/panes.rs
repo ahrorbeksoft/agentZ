@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use agentz_protocol::{Request, Response};
 use gpui::{
     AnyElement, App, Bounds, Context, DragMoveEvent, Entity, EntityId, Focusable, Pixels,
     WeakEntity, Window,
@@ -242,17 +243,58 @@ impl AgentView {
     /// Subchats open beside a top-level thread with a conversation: not beside a subthread or
     /// another subchat, a draft, or an archived thread.
     pub(super) fn can_start_subchat(&self, cx: &App) -> bool {
-        self.inspector.is_some()
-            && self.parent(cx).is_none()
-            && !self.is_archived
-            && !self.is_draft(cx)
+        self.parent(cx).is_none() && !self.is_archived && !self.is_draft(cx)
     }
 
-    /// Starts a subchat beside this thread (t3code's side chat), which opens full screen.
+    /// Starts a subchat beside this thread (t3code's side chat), which opens where subthreads
+    /// open.
     pub(super) fn start_subchat(&mut self, cx: &mut Context<Self>) {
-        if let Some(inspector) = &self.inspector {
-            inspector.update(cx, |inspector, cx| inspector.new_subchat(None, cx));
+        self.new_subchat(None, cx);
+    }
+
+    /// [`Self::start_subchat`], with the question `/btw` gives it as its first message, which
+    /// it sends.
+    pub(super) fn new_subchat(&mut self, question: Option<String>, cx: &mut Context<Self>) {
+        if self.creating_subchat.is_some() {
+            return;
         }
+        self.continue_error = None;
+        let request = self.client.read(cx).request(Request::ForkSubchat {
+            thread_id: self.thread_id,
+            prompt: question.clone(),
+            draft: None,
+        });
+        self.creating_subchat = Some(cx.spawn(async move |this, cx| {
+            let result = request.await;
+            this.update(cx, |this, cx| {
+                this.creating_subchat = None;
+                let error: SharedString = match result {
+                    Ok(Response::ThreadCreated(subchat)) => {
+                        this.is_inspector_floating = false;
+                        this.open_subthread(subchat, false, cx);
+                        cx.notify();
+                        return;
+                    }
+                    Ok(response) => {
+                        log::error!("unexpected answer to a subchat: {response:?}");
+                        "Couldn't start a subchat".into()
+                    }
+                    Err(error) => format!("Couldn't start a subchat: {error:#}").into(),
+                };
+                this.continue_error = Some(error);
+                // The question isn't lost, unless something else was typed meanwhile.
+                if let Some(question) = question
+                    && this.composer.read(cx).text().is_empty()
+                {
+                    this.composer.update(cx, |composer, cx| {
+                        composer.set_text(format!("/btw {question}"), cx)
+                    });
+                }
+                cx.notify();
+            })
+            .log_err();
+        }));
+        cx.notify();
     }
 
     /// Whether the thread draws a panel. One in a tab of the tabbed panel doesn't.

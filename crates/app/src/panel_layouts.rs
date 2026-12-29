@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use gpui::{App, AppContext as _, Context, Entity, Global, Pixels, Task, px};
 use serde::{Deserialize, Serialize};
@@ -65,13 +65,17 @@ impl Widths {
     }
 }
 
-/// How a thread's panels were left.
+/// How a thread's panels were left, and its limit notice.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 struct ThreadLayout {
     #[serde(default, skip_serializing_if = "Widths::is_empty")]
     widths: Widths,
     #[serde(default, skip_serializing_if = "is_default")]
     tabs: PanelTabs,
+    /// When the turn whose limit notice the user closed ended: it stays closed on this device
+    /// until another turn stops at a limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    closed_limit_notice: Option<SystemTime>,
 }
 
 fn is_default(tabs: &PanelTabs) -> bool {
@@ -256,6 +260,23 @@ impl PanelLayouts {
         })
     }
 
+    /// When the turn ended whose limit notice was closed in `key`'s thread.
+    pub fn closed_limit_notice(key: ThreadKey, cx: &App) -> Option<SystemTime> {
+        Self::global(cx)
+            .read(cx)
+            .saved
+            .threads
+            .get(&thread_slug(key))?
+            .closed_limit_notice
+    }
+
+    pub fn set_closed_limit_notice(key: ThreadKey, ended_at: Option<SystemTime>, cx: &mut App) {
+        Self::global(cx).update(cx, |layouts, cx| {
+            layouts.thread(key).closed_limit_notice = ended_at;
+            layouts.changed(cx);
+        });
+    }
+
     /// Closes `tab` in every thread's panel that has it: what it showed is gone.
     pub fn remove_tab(tab: &PanelTab, cx: &mut App) {
         Self::global(cx).update(cx, |layouts, cx| {
@@ -263,6 +284,22 @@ impl PanelLayouts {
             for layout in layouts.saved.threads.values_mut() {
                 if layout.tabs.find(tab).is_some() {
                     layout.tabs.remove(tab);
+                    has_changed = true;
+                }
+            }
+            if has_changed {
+                layouts.changed(cx);
+            }
+        });
+    }
+
+    /// Shows `tab` where `gone` was, in every thread's panel that has it.
+    pub fn replace_tab(gone: &PanelTab, tab: &PanelTab, cx: &mut App) {
+        Self::global(cx).update(cx, |layouts, cx| {
+            let mut has_changed = false;
+            for layout in layouts.saved.threads.values_mut() {
+                if layout.tabs.find(gone).is_some() {
+                    layout.tabs.replace(gone, tab.clone());
                     has_changed = true;
                 }
             }

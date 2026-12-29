@@ -522,6 +522,17 @@ impl PanelTabs {
         }
     }
 
+    /// Shows `tab` where `gone` was, as a thread made again takes the old one's place.
+    pub fn replace(&mut self, gone: &PanelTab, tab: PanelTab) {
+        if let Some((id, index)) = self.find(gone)
+            && let Some(place) = self
+                .group_mut(id)
+                .and_then(|group| group.tabs.get_mut(index))
+        {
+            *place = tab;
+        }
+    }
+
     /// Closes a group's tabs, and the group with them unless the thread's own is there.
     pub fn close_group(&mut self, id: u64) {
         let Some(group) = self.group_mut(id) else {

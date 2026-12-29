@@ -16,6 +16,7 @@ use crate::controls::fold_arrow;
 use crate::times::format_moment;
 
 use super::AgentView;
+use super::divider_line::{divider_line, divider_words, opens_on_click};
 use super::messages::user_message_background;
 use super::rendered_markdown::{chat_style, reply_style};
 use super::timeline::Row;
@@ -28,7 +29,8 @@ const REPLACED_OPACITY: f32 = 0.4;
 /// The user's message being edited in the composer.
 pub(super) struct EditingMessage {
     pub(super) entry: usize,
-    /// What the composer held before, given back on cancel.
+    /// What the composer held before, given back once the edit is sent, cancelled or gone. The
+    /// thread's unsent text stays this meanwhile.
     draft: Vec<PromptPart>,
     /// The files changed since the message, which sending can put back.
     changed_files: Vec<String>,
@@ -77,9 +79,16 @@ impl AgentView {
         else {
             return;
         };
+        // One on its way would leave its answer to the edit begun here.
+        if self.is_sending_edit() {
+            return;
+        }
         let draft = match self.editing.take() {
             Some(editing) => editing.draft,
-            None => self.composer_prompt(cx),
+            None => {
+                self.save_unsent_text_now(cx);
+                self.composer_prompt(cx)
+            }
         };
         self.restore_prompt(&message_prompt(&text), cx);
         let thread_id = self.thread_id;
@@ -117,26 +126,49 @@ impl AgentView {
         let Some(editing) = self.editing.take() else {
             return false;
         };
+        self.composer
+            .update(cx, |composer, _| composer.set_locked(false));
         self.restore_prompt(&editing.draft, cx);
         cx.notify();
         true
     }
 
-    /// Ends an edit whose message is gone, as when another client's edit replaced it.
-    pub(super) fn drop_stale_edit(&mut self, cx: &App) {
-        let entry = self.editing.as_ref().map(|editing| editing.entry);
-        if entry.is_some_and(|entry| {
-            !matches!(
-                self.thread.read(cx).entries().get(entry),
-                Some(Entry::UserMessage(_))
-            )
-        }) {
-            self.editing = None;
+    /// Ends an edit whose message is gone, as when another client's edit replaced it, giving
+    /// the composer back what was typed before. One being sent here cuts the thread at its
+    /// message too, and ends with its answer.
+    pub(super) fn drop_stale_edit(&mut self, cx: &mut Context<Self>) {
+        let is_stale = self.editing.as_ref().is_some_and(|editing| {
+            editing.sending.is_none()
+                && !matches!(
+                    self.thread.read(cx).entries().get(editing.entry),
+                    Some(Entry::UserMessage(_))
+                )
+        });
+        if is_stale {
+            self.cancel_edit(cx);
         }
     }
 
+    /// Whether an edit is on its way, whose text the composer keeps, unchanged, until it's sent.
+    pub(super) fn is_sending_edit(&self) -> bool {
+        self.editing
+            .as_ref()
+            .is_some_and(|editing| editing.sending.is_some())
+    }
+
+    /// Forgets what was typed before the edit, as it was discarded elsewhere. Whether there's
+    /// an edit.
+    pub(super) fn discard_draft_behind_edit(&mut self) -> bool {
+        let Some(editing) = self.editing.as_mut() else {
+            return false;
+        };
+        editing.draft.clear();
+        true
+    }
+
     /// Sends the edited message in place of the one being edited, with the files put back
-    /// first if the box is ticked. The composer empties once it's sent.
+    /// first if the box is ticked. Once it's sent, the composer has what was typed before again;
+    /// nothing is typed in it until then.
     pub(super) fn send_edit(&mut self, prompt: Vec<PromptPart>, cx: &mut Context<Self>) {
         let Some(editing) = &self.editing else {
             return;
@@ -155,9 +187,7 @@ impl AgentView {
             this.update(cx, |this, cx| {
                 match result {
                     Ok(()) => {
-                        this.editing = None;
-                        this.composer
-                            .update(cx, |composer, cx| composer.set_text("", cx));
+                        this.cancel_edit(cx);
                         this.list_state.scroll_to_end();
                     }
                     Err(error) => {
@@ -165,6 +195,8 @@ impl AgentView {
                         if let Some(editing) = this.editing.as_mut() {
                             editing.sending = None;
                         }
+                        this.composer
+                            .update(cx, |composer, _| composer.set_locked(false));
                         this.continue_error =
                             Some(format!("Couldn't edit the message: {error:#}").into());
                     }
@@ -176,6 +208,8 @@ impl AgentView {
         if let Some(editing) = self.editing.as_mut() {
             editing.sending = Some(sending);
         }
+        self.composer
+            .update(cx, |composer, _| composer.set_locked(true));
         cx.notify();
     }
 
@@ -414,38 +448,18 @@ impl AgentView {
     ) -> Option<AnyElement> {
         let mark = *self.thread.read(cx).edit_mark(index)?;
         let replaced = self.replaced_messages.get(&mark.made_at);
-        let border = cx.theme().colors().border;
-        let line = || div().flex_1().min_w_4().h_px().bg(border);
-        let divider = h_flex()
-            .id(("edit-divider", index))
-            .debug_selector(move || format!("edit-divider-{index}"))
-            .w_full()
-            .px_5()
-            .pt_3()
-            .gap_3()
-            .cursor_pointer()
-            .on_click(cx.listener(move |this, _, _, cx| this.toggle_replaced(mark, cx)))
-            .child(line())
-            .child(
-                h_flex()
-                    .flex_none()
-                    .gap_1p5()
-                    .child(
-                        Icon::new(IconName::Pencil)
-                            .size(IconSize::XSmall)
-                            .color(Color::Muted),
-                    )
-                    .child(
-                        Label::new(format!(
-                            "Edited · {} replaced",
-                            messages_label(mark.messages)
-                        ))
-                        .size(LabelSize::Small)
-                        .color(Color::Muted),
-                    )
-                    .child(fold_arrow(replaced.is_some())),
-            )
-            .child(line());
+        let words = divider_words(
+            IconName::Pencil,
+            format!("Edited · {} replaced", messages_label(mark.messages)),
+        )
+        .child(fold_arrow(replaced.is_some()));
+        let divider = opens_on_click(
+            divider_line(words, cx).pt_3(),
+            ("edit-divider", index),
+            cx,
+            cx.listener(move |this, _, _, cx| this.toggle_replaced(mark, cx)),
+        )
+        .debug_selector(move || format!("edit-divider-{index}"));
         let messages = replaced
             .and_then(|replaced| replaced.messages.as_ref())
             .map(|messages| {

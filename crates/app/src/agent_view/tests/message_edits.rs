@@ -194,6 +194,48 @@ fn an_edit_can_put_back_the_files_changed_since(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("edit-chip").is_none());
 }
 
+/// What was being written before an edit is there again once the edit is sent, and is what the
+/// thread keeps as its unsent text meanwhile. Nothing is typed over an edit on its way.
+#[gpui::test]
+fn a_sent_edit_gives_back_the_draft(cx: &mut TestAppContext) {
+    let (view, requests, cx) = open_conversation(&[], cx);
+    view.update(cx, |view, cx| view.type_for_test("half a thought", cx));
+    view.update_in(cx, |view, window, cx| view.edit_message(2, window, cx));
+    cx.run_until_parked();
+    cx.simulate_input(" and reset");
+    cx.executor().advance_clock(UNSENT_TEXT_SAVE_DELAY * 2);
+    cx.run_until_parked();
+    let edited = "Also check the signup test and reset";
+    assert_eq!(composer_text(&view, cx), edited);
+
+    view.update_in(cx, |view, window, cx| {
+        view.send(&menu::Confirm, window, cx);
+        assert!(view.is_sending_edit());
+        view.composer.update(cx, |composer, cx| {
+            gpui::EntityInputHandler::replace_text_in_range(composer, None, "!", window, cx)
+        });
+        assert_eq!(view.composer.read(cx).text(), edited);
+    });
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |view, _| view.editing.is_none()));
+    assert_eq!(composer_text(&view, cx), "half a thought");
+    cx.simulate_input(" more");
+    assert_eq!(composer_text(&view, cx), "half a thought more");
+
+    let kept: Vec<String> = requests
+        .borrow()
+        .iter()
+        .filter_map(|request| match request {
+            Request::SetUnsentText { text, .. } => text.clone(),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        !kept.is_empty() && kept.iter().all(|text| text == "half a thought"),
+        "{kept:?}"
+    );
+}
+
 /// Where an edit replaced messages, a divider says how many, and opens to them, dimmed,
 /// above the edited message (topic 10 B).
 #[gpui::test]

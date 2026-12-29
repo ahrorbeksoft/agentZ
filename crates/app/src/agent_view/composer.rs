@@ -37,6 +37,8 @@ impl AgentView {
             return;
         }
         self.agent_id = Some(agent_id.clone());
+        // That was a mode of the agent before.
+        self.last_non_plan_mode = None;
         self.login
             .update(cx, |login, cx| login.set_agent_id(Some(agent_id), cx));
     }
@@ -122,7 +124,7 @@ impl AgentView {
         let who_answers = self.render_who_answers(style, cx);
         let thread = self.thread.read(cx);
         let needs_login = thread.status() == &ConnectionStatus::AuthRequired;
-        let send_controls = self.render_send_controls(window, cx);
+        let send_controls = self.render_send_controls(cx);
         let contents = self
             .composer_frame(cx)
             .child(
@@ -131,6 +133,17 @@ impl AgentView {
                     .min_w_0()
                     .p_2()
                     .gap_2()
+                    // The card reads as one text box, so a press on it that no control took is
+                    // meant for the text, not for the thread, which would take the keys.
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(|this, _, window, cx| {
+                            if !window.default_prevented() {
+                                window.focus(&this.composer.focus_handle(cx), cx);
+                                window.prevent_default();
+                            }
+                        }),
+                    )
                     // A draft can still be typed, but the composer reads as waiting on the login,
                     // which the notice over it offers.
                     .when(needs_login, |this| this.opacity(0.55))
@@ -156,7 +169,7 @@ impl AgentView {
                                     .min_w_0()
                                     .items_center()
                                     .when(self.wraps_composer_controls(), |this| {
-                                        this.w_full().flex_none().flex_wrap()
+                                        this.max_w_full().flex_none().flex_wrap()
                                     })
                                     .gap_1()
                                     .child(self.render_add_context_button(cx))
@@ -404,35 +417,10 @@ impl AgentView {
                 None => {
                     if self.in_workspaces(cx) {
                         left.push(self.render_folder_picker(ChipStyle::Strip, cx));
-                        left.push(self.render_machine_label(
-                            "new-thread-machine",
-                            ChipStyle::Strip,
-                            cx,
-                        ));
-                    } else if is_chat {
-                        left.push(
-                            self.render_chat_machine_picker(ChipStyle::Strip, cx)
-                                .unwrap_or_else(|| {
-                                    self.render_machine_label(
-                                        "new-thread-machine",
-                                        ChipStyle::Strip,
-                                        cx,
-                                    )
-                                }),
-                        );
-                    } else {
+                    } else if !is_chat {
                         left.push(self.render_checkout_picker(ChipStyle::Strip, cx));
-                        left.push(
-                            self.render_machine_picker(ChipStyle::Strip, cx)
-                                .unwrap_or_else(|| {
-                                    self.render_machine_label(
-                                        "new-thread-machine",
-                                        ChipStyle::Strip,
-                                        cx,
-                                    )
-                                }),
-                        );
                     }
+                    left.push(self.render_machine_choice(ChipStyle::Strip, cx));
                 }
             }
             if !is_chat {
@@ -542,7 +530,7 @@ pub(super) fn picker_chip(
                     ),
             ),
         ChipStyle::PanelRow => ButtonLike::new(id)
-            .style(ButtonStyle::Subtle)
+            .row(crate::thread_inspector::rows::row_hover(cx))
             .disabled(!enabled)
             .height(crate::thread_inspector::rows::ROW_HEIGHT.into())
             .full_width()

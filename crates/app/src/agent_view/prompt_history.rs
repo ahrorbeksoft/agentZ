@@ -97,7 +97,7 @@ impl AgentView {
     fn recalls_prompts(&self, cx: &App) -> bool {
         !self.is_archived
             && self.mention_query.is_none()
-            && self.matching_commands(cx).is_empty()
+            && !self.has_matching_commands(cx)
             && self.uploads.is_empty()
             && self.marked_chips.is_empty()
     }

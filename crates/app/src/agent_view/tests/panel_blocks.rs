@@ -399,11 +399,31 @@ fn a_block_drags_to_another_place(cx: &mut TestAppContext) {
     assert!(bounds("inspector-changes", cx).bottom() <= bounds("inspector-machine", cx).top());
 }
 
-/// The icon a block's first row leads with drags it as its grip does.
+/// The icon a block's first row leads with drags it as its grip does, and clicks the row as the
+/// rest of it does, but not where a drag is let go.
 #[gpui::test]
 fn a_block_drags_by_its_icon(cx: &mut TestAppContext) {
     let (view, cx) = open_on_main(cx);
     has_worked(&view, cx);
+    let icon = bounds("panel-block-icon-handle-branch", cx).center();
+    let left = gpui::MouseButton::Left;
+    cx.simulate_mouse_down(icon, left, Default::default());
+    for by in [12., 6., 0.] {
+        cx.simulate_mouse_move(
+            gpui::point(icon.x + px(by), icon.y),
+            left,
+            Default::default(),
+        );
+        cx.run_until_parked();
+    }
+    cx.simulate_mouse_up(icon, left, Default::default());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("inspector-branch-menu").is_none());
+    assert_eq!(panel_settings(cx).0, Vec::<String>::new());
+    click_on("panel-block-icon-handle-branch", cx);
+    assert!(cx.debug_bounds("inspector-branch-menu").is_some());
+    click_on("panel-block-icon-handle-branch", cx);
+    assert!(cx.debug_bounds("inspector-branch-menu").is_none());
     let row = bounds("inspector-branch", cx);
     let handle = drag_onto_machine("panel-block-branch", "panel-block-icon-handle-branch", cx);
     assert!(row.contains(&handle.center()), "{handle:?} {row:?}");

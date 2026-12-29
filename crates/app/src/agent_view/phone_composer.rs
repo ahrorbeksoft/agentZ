@@ -77,7 +77,6 @@ impl AgentView {
             && !self.phone_composer_open
             && self.composer.read(cx).text().is_empty()
             && self.editing.is_none()
-            && self.continue_error.is_none()
             && !has_chips;
         if rests {
             let open = cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
@@ -121,7 +120,6 @@ impl AgentView {
                                 size: px(32.),
                                 phone: true,
                             },
-                            window,
                             cx,
                         )),
                 )
@@ -182,7 +180,6 @@ impl AgentView {
                                     size: px(36.),
                                     phone: true,
                                 },
-                                window,
                                 cx,
                             )),
                     )

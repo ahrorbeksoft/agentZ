@@ -17,12 +17,13 @@ use ui::{Tooltip, prelude::*};
 use super::AgentView;
 use super::blocks::BlockInputs;
 use crate::server_client::{MachineLoadFeed, ServerClient};
+use crate::sizes::format_size;
 use crate::thread_inspector::{
     METER_ERROR, METER_LABEL_WIDTH, METER_ROW_HEIGHT, METER_WARNING, USAGE_VALUE_WIDTH,
     foot_column_width, rows,
 };
 use memory::{memory_amounts, summarize_memory};
-use storage::{PrimarySource, StorageSummary, format_bytes, percent_of, summarize_storage};
+use storage::{PrimarySource, StorageSummary, percent_of, summarize_storage};
 
 /// As high as the foot's Context and usage meters, so the meters keep one rhythm.
 const ROW_HEIGHT: Rems = METER_ROW_HEIGHT;
@@ -233,7 +234,7 @@ fn disk_tooltip(storage: StorageSummary, level: PressureLevel) -> TooltipContent
         let border = cx.theme().colors().border;
         // Only agentZ's own disk says how little it has left.
         let warning_free = (storage.primary_source == PrimarySource::Agentz)
-            .then(|| format_bytes(storage.primary.free_bytes));
+            .then(|| format_size(storage.primary.free_bytes));
         let with_free = |text: &str| match &warning_free {
             Some(free) => format!("{text} · {free} free"),
             None => text.to_string(),
@@ -299,8 +300,8 @@ fn disk_tooltip(storage: StorageSummary, level: PressureLevel) -> TooltipContent
                         .children(storage.disks.iter().map(|disk| {
                             Label::new(format!(
                                 "{} / {}",
-                                format_bytes(disk.used_bytes),
-                                format_bytes(disk.total_bytes)
+                                format_size(disk.used_bytes),
+                                format_size(disk.total_bytes)
                             ))
                             .size(LabelSize::Small)
                         })),

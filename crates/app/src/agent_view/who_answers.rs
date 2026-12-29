@@ -66,7 +66,7 @@ impl AgentView {
         let Some((agent_id, account)) = self.shown_agent(cx) else {
             return self.thread_agent_icon(cx);
         };
-        let icon = agent_logo_or(&agent_id, IconName::Terminal, Color::Muted, cx);
+        let icon = agent_logo_or(&agent_id, IconName::Sparkle, Color::Muted, cx);
         AgentIcon::new(icon, self.account_icon_color(&agent_id, account, cx))
     }
 

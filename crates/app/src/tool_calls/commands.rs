@@ -12,7 +12,7 @@ use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::thread::ToolCall;
 use serde_json::Value;
 
-use super::{raw_input, text_in};
+use super::{raw_input, terminal_text, text_in};
 
 /// A command as its row shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -202,6 +202,12 @@ pub fn exit_code(tool_call: &ToolCall) -> Option<i32> {
 /// "Command output:", and CRLF line ends.
 pub fn output(text: &str) -> String {
     output_parts(text).0
+}
+
+/// A command's [`output`] as a terminal would leave it on the screen, for where it's shown.
+pub fn shown_output(text: &str) -> String {
+    let output = output(text);
+    terminal_text::on_screen(&output).unwrap_or(output)
 }
 
 fn output_parts(text: &str) -> (String, Option<i32>) {
@@ -401,6 +407,10 @@ mod tests {
         );
         assert_eq!(output_parts("```\nok\n```"), ("ok".to_string(), None));
         assert_eq!(output_parts("```live\nCompiling\n```").0, "Compiling");
+        assert_eq!(
+            shown_output("```\nExit code 1\n 10%\r100%\n\u{1b}[31merror\u{1b}[0m\n```"),
+            "100%\nerror"
+        );
     }
 
     #[test]

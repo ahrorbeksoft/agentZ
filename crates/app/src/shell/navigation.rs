@@ -10,10 +10,11 @@ use util::ResultExt as _;
 
 use super::attention::notification_tag;
 use super::{OpenThread, OverlayKind, Shell, ThreadView};
-use crate::agent_view::{AgentView, AgentViewEvent};
+use crate::agent_view::{AgentView, AgentViewEvent, ComposerDraft};
 use crate::app_settings::AppSettingsStore;
 use crate::go_to_picker::Place;
 use crate::machines::{MachineId, ProjectKey, ThreadKey};
+use crate::panel_layouts::PanelLayouts;
 use crate::settings_page::{SettingsPage, SettingsPageEvent};
 use crate::sidebar::{Direction, NextThread, OpenCard, PreviousThread};
 use crate::tabbed_panel::PanelTab;
@@ -279,6 +280,14 @@ impl Shell {
         // before its first message, is removed then, unless something is typed. A thread
         // dictating keeps its view however many were left since: its view is the session's
         // target, and returning to it must return to the same composer.
+        self.make_active(thread_id, cx);
+        self.focus_main(window, cx);
+        self.mark_shown_threads_viewed(window, cx);
+        self.sync_panel(cx);
+    }
+
+    /// Has the thread, which has a view in the main area, be the open one.
+    fn make_active(&mut self, thread_id: ThreadKey, cx: &mut Context<Self>) {
         self.active_thread = Some(thread_id);
         self.keep_recent_threads(thread_id, cx);
         self.active_project = self.project_of(thread_id, cx);
@@ -288,9 +297,51 @@ impl Shell {
             sidebar.set_active_thread(Some(thread_id), cx)
         });
         self.fill_panel(thread_id, cx);
-        self.focus_main(window, cx);
-        self.mark_shown_threads_viewed(window, cx);
+    }
+
+    /// Puts `new`, the draft `old` made again, where that is, with `draft` in its composer: in
+    /// the main area, in its tab of the panel, or kept hidden where the user went elsewhere
+    /// meanwhile, who isn't brought back. False where `new` has no view: `old` stays then.
+    fn replace_draft(
+        &mut self,
+        old: ThreadKey,
+        new: ThreadKey,
+        draft: ComposerDraft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.view_in_main(new, window, cx) {
+            return false;
+        }
+        // First, so the text is in the view, and saved, before anything can close it.
+        if let Some(view) = self.agent_view(new) {
+            view.update(cx, |view, cx| view.set_composer_draft(draft, cx));
+        }
+        let (old_tab, new_tab) = (PanelTab::thread(old), PanelTab::thread(new));
+        let had_keys = self.panel_focus.contains_focused(window, cx)
+            && self
+                .panel_tabs(cx)
+                .is_some_and(|(_, tabs)| tabs.selected_tab(tabs.focused()) == Some(&old_tab));
+        PanelLayouts::replace_tab(&old_tab, &new_tab, cx);
+        if let Some(open_thread) = self.panel_views.remove(&old) {
+            self.open_threads.insert(old, open_thread);
+            self.view_in_tab(new, window, cx);
+            if had_keys {
+                self.focus_panel_tab = Some(new_tab);
+            }
+            self.note_just_left(old);
+            self.trim_kept_threads(cx);
+        } else if self.active_thread != Some(old) {
+            self.note_just_left(new);
+            self.trim_kept_threads(cx);
+        } else if self.has_sheet() || self.is_phone && !self.mobile_showing_thread {
+            // Settings opened over the draft stays, with the keys, as a phone's list does.
+            self.make_active(new, cx);
+        } else {
+            self.open_thread(new, window, cx);
+        }
         self.sync_panel(cx);
+        true
     }
 
     /// Hides the terminal threads kept open but not shown, so their terminals stop streaming
@@ -390,7 +441,7 @@ impl Shell {
         let view_subscription = cx.subscribe_in(
             &view,
             window,
-            move |this, _, event, window, cx| match event {
+            move |this, view, event, window, cx| match event {
                 AgentViewEvent::Unarchive => {
                     store.update(cx, |store, cx| store.unarchive_thread(thread_id, cx))
                 }
@@ -448,14 +499,8 @@ impl Shell {
                     this.open_settings_place(key.machine, place, window, cx)
                 }
                 AgentViewEvent::Replaced { thread, draft } => {
-                    this.open_thread(*thread, window, cx);
-                    if let Some(OpenThread {
-                        view: ThreadView::Agent(view),
-                        ..
-                    }) = this.open_threads.get(thread)
-                    {
-                        let draft = draft.clone();
-                        view.update(cx, |view, cx| view.set_composer_draft(draft, cx));
+                    if !this.replace_draft(key, *thread, draft.clone(), window, cx) {
+                        view.update(cx, |view, cx| view.keep_unreplaced(cx));
                     }
                 }
             },

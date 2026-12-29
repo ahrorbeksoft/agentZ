@@ -266,22 +266,39 @@ pub(super) fn render_answer_line(index: usize, answer: &ToolAnswer, cx: &App) ->
         .into_any_element()
 }
 
+/// Whether the option's name is only a plain word for its kind ("Allow once", "Yes"), so the
+/// phone's buttons and the line an answer leaves can say it in their own words.
+pub(super) fn plain_option_name(kind: acp::PermissionOptionKind, name: &str) -> bool {
+    let name = name.trim().trim_end_matches('.').trim().to_lowercase();
+    match kind {
+        acp::PermissionOptionKind::AllowOnce => matches!(
+            name.as_str(),
+            "allow" | "allow once" | "yes" | "yes, allow once" | "approve" | "ok"
+        ),
+        acp::PermissionOptionKind::AllowAlways => matches!(
+            name.as_str(),
+            "always" | "allow always" | "always allow" | "yes, always"
+        ),
+        acp::PermissionOptionKind::RejectOnce => matches!(
+            name.as_str(),
+            "deny" | "reject" | "reject once" | "no" | "decline" | "cancel"
+        ),
+        _ => false,
+    }
+}
+
 /// What choosing a permission option did, in words: the plain choices by what they do
 /// ("You allowed it once"), the always-allow ones by what they allow from now on, and any
 /// other by its name.
 pub(super) fn chosen_words(option: &PermissionOption) -> (AnswerMark, String) {
     let name = option.name.trim().trim_end_matches('.');
-    let plain = name.to_lowercase();
+    let is_plain = plain_option_name(option.kind, name);
     match option.kind {
-        acp::PermissionOptionKind::AllowOnce
-            if matches!(
-                plain.as_str(),
-                "yes" | "allow" | "allow once" | "yes, allow once" | "approve" | "ok"
-            ) =>
-        {
+        acp::PermissionOptionKind::AllowOnce if is_plain => {
             (AnswerMark::Yes, "You allowed it once".to_string())
         }
         acp::PermissionOptionKind::AllowAlways => {
+            let plain = name.to_lowercase();
             let subject = plain
                 .find("don't ask again for ")
                 .or_else(|| plain.find("don’t ask again for "))
@@ -293,16 +310,10 @@ pub(super) fn chosen_words(option: &PermissionOption) -> (AnswerMark, String) {
                     AnswerMark::FromNowOn,
                     format!("You allowed {subject} from now on"),
                 ),
-                None if matches!(
-                    plain.as_str(),
-                    "allow always" | "always allow" | "yes, always" | "always"
-                ) =>
-                {
-                    (
-                        AnswerMark::FromNowOn,
-                        "You allowed it from now on".to_string(),
-                    )
-                }
+                None if is_plain => (
+                    AnswerMark::FromNowOn,
+                    "You allowed it from now on".to_string(),
+                ),
                 None => (AnswerMark::FromNowOn, format!("You chose: {name}")),
             }
         }

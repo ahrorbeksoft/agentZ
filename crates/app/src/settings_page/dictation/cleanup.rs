@@ -106,7 +106,7 @@ impl SettingsPage {
             "Clean-up",
             rows,
             "Shorter dictations go in as heard. While it works the words stay dimmed; Skip or \
-             Escape keeps them as heard, and ⌘Z after it brings them back.",
+             Escape keeps them as heard, and Undo after it brings them back.",
             cx,
         )
     }
