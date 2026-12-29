@@ -132,6 +132,15 @@ impl ArtifactStore {
             .write(self.folder.clone(), "theme.json".into(), bytes)
     }
 
+    /// Nothing published from now on is written until the closure is called
+    /// ([`ArtifactWrites::held`]).
+    #[cfg(test)]
+    pub(crate) fn hold_writes(&mut self) -> impl FnOnce() + Send + use<> {
+        let (writes, write_what_is_queued) = ArtifactWrites::held();
+        self.writes = writes;
+        write_what_is_queued
+    }
+
     /// Done once what was published by now is on the disk, where agents read its files.
     pub fn landed(&self) -> impl Future<Output = ()> + Send + use<> {
         self.writes.landed()

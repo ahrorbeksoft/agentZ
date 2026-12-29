@@ -379,29 +379,30 @@ impl Server {
                 artifact.latest()
             )));
         };
+        // The agent opens the files by the paths it's given: they're on the disk by then, though
+        // the version is listed before.
+        let landed = self.artifacts.landed();
         if let Some(name) = arguments.string("file", 256)? {
             let path = self
                 .artifacts
                 .file_path(&id, version, name)
                 .map_err(|error| invalid(format!("{error:#}")))?;
-            let name = name.to_string();
-            let answer = json!({
+            let mut answer = json!({
                 "artifactId": id.0,
                 "version": version,
                 "file": name,
             });
-            if !caller.relayed {
-                let mut answer = answer;
-                answer["path"] = json!(path);
-                return Ok(Step::Done(answer));
-            }
-            // The calling machine keeps it where its agent can read it.
             return Ok(Step::Background(
                 async move {
-                    let bytes = read_file(&path).await?;
-                    let mut answer = answer;
-                    answer["base64"] =
-                        json!(base64::engine::general_purpose::STANDARD.encode(bytes));
+                    landed.await;
+                    if caller.relayed {
+                        // The calling machine keeps it where its agent can read it.
+                        let bytes = read_file(&path).await?;
+                        answer["base64"] =
+                            json!(base64::engine::general_purpose::STANDARD.encode(bytes));
+                    } else {
+                        answer["path"] = json!(path);
+                    }
                     Ok(answer)
                 }
                 .boxed(),
@@ -482,7 +483,13 @@ impl Server {
                  a picture or read a page."
             });
         }
-        Ok(Step::Done(answer))
+        Ok(Step::Background(
+            async move {
+                landed.await;
+                Ok(answer)
+            }
+            .boxed(),
+        ))
     }
 
     /// What a publish answers: the link, and for a design, what came over from the version

@@ -686,3 +686,49 @@ async fn artifacts_are_published_served_and_sent_back() {
         .await;
     assert_eq!(page_request(address, "GET", &content, "").await.0, 404);
 }
+
+/// An agent opens a version's files by the paths it's given. A version is listed before it's
+/// written, so another thread's read of it waits until they're there.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_names_files_that_are_on_the_disk() {
+    use crate::artifacts::{Content, Publish};
+
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let thread = client.create_thread(&server).await;
+    for file in [None, Some("runs.csv")] {
+        let publish = Publish {
+            id: None,
+            title: "Benchmarks".into(),
+            content: Content::Document {
+                source: "Faster.".into(),
+                files: vec![("runs.csv".into(), b"1,20".to_vec())],
+            },
+            thread_id: thread,
+            project_id: ProjectId(1),
+            agent_id: None,
+        };
+        let (id, write_what_is_queued) = server
+            .handle
+            .on_server(move |server| server.publish_unwritten(publish))
+            .await
+            .expect("published");
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            write_what_is_queued();
+        });
+        let mut arguments = json!({"artifactId": id.0});
+        if let Some(name) = file {
+            arguments["file"] = json!(name);
+        }
+        let read = client.tool(thread, "agentz_artifact_read", arguments).await;
+        let path = match file {
+            Some(_) => &read["path"],
+            None => &read["files"][0]["path"],
+        };
+        let path = path.as_str().expect("the file's path");
+        assert_eq!(std::fs::read(path).expect("the file"), b"1,20", "{file:?}");
+    }
+}

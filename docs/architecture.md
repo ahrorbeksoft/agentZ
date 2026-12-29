@@ -5071,8 +5071,10 @@ Claude Code's artifacts, kept on each machine, as picked in `design/artifacts/` 
   reaches, each with its machine and a design's state.
 - **Kept by each machine's server** (`agentz_server::artifacts`, `ArtifactStore`): in
   `artifacts/` (Data above), sent to apps in the session and `Event::Artifacts`. Writes go to
-  one artifact writer in order (a version's source and files before its metadata), reads wait
-  for what it has queued, and the server flushes it when it exits or hands off. A design's
+  one artifact writer in order (a version's source and files before its metadata), the server
+  reads what's queued from memory until it's on the disk (`ArtifactWrites::read`), an agent's
+  publish or read is answered once it is, as agents open the files by path
+  (`ArtifactStore::landed`), and the server flushes the writer when it exits or hands off. A design's
   card state (`DesignState`: topics, variants, decided, submitted, the one-topic pick) rides
   along. Deleting the thread keeps its artifacts ("from a deleted thread"); Delete… removes
   one with every version (`Request::DeleteArtifact`).
