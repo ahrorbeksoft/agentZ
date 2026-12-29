@@ -717,11 +717,13 @@ fn steps_coming_move_nothing_scrolled_up(cx: &mut TestAppContext) {
     // Down to the run's end, then up from it.
     scroll_over(format!("work-group-steps-{start}"), -2000., cx);
     scroll_over(format!("work-group-steps-{start}"), 48., cx);
-    let row = bounds(format!("tool-call-row-{}", start + 3), cx);
+    // One in the box: those out of it aren't drawn.
+    let shown = format!("tool-call-row-{}", start + 25);
+    let row = bounds(shown.clone(), cx);
     let line = bounds(live.clone(), cx);
     for _ in 0..3 {
         stream_step(&view, cx);
-        assert_eq!(bounds(format!("tool-call-row-{}", start + 3), cx), row);
+        assert_eq!(bounds(shown.clone(), cx), row);
         assert_eq!(bounds(live.clone(), cx), line);
     }
 

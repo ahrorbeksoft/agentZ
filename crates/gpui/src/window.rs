@@ -70,6 +70,8 @@ use std::{
 use uuid::Uuid;
 
 pub(crate) mod a11y;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) mod cached_views_check;
 mod image_atlas;
 mod native_view;
 mod prompts;
@@ -269,6 +271,12 @@ impl WindowInvalidator {
     #[cfg(feature = "profiler")]
     fn take_frame_dirty(&self) -> FrameDirtyAccumulator {
         mem::take(&mut self.inner.borrow_mut().frame_dirty)
+    }
+
+    /// Whether any of `entities` was notified since the draw in progress began, or since the last
+    /// one while there's none.
+    fn notified_any(&self, entities: &FxHashSet<EntityId>) -> bool {
+        !self.inner.borrow().dirty_views.is_disjoint(entities)
     }
 
     pub fn take_views(&self) -> FxHashSet<EntityId> {
@@ -1077,6 +1085,8 @@ pub(crate) struct Frame {
     pub(crate) debug_bounds: FxHashMap<String, Bounds<Pixels>>,
     #[cfg(any(test, feature = "test-support"))]
     debug_bounds_records: Vec<(String, Bounds<Pixels>)>,
+    #[cfg(any(test, feature = "test-support"))]
+    painted_lines: Vec<(SharedString, Point<Pixels>, Option<Hsla>)>,
     #[cfg(any(feature = "inspector", debug_assertions))]
     pub(crate) next_inspector_instance_ids: FxHashMap<Rc<crate::InspectorElementPath>, usize>,
     #[cfg(any(feature = "inspector", debug_assertions))]
@@ -1100,6 +1110,8 @@ pub(crate) struct PaintIndex {
     scene_index: usize,
     #[cfg(any(test, feature = "test-support"))]
     debug_bounds_index: usize,
+    #[cfg(any(test, feature = "test-support"))]
+    painted_lines_index: usize,
     mouse_listeners_index: usize,
     input_handlers_index: usize,
     window_control_hitboxes_index: usize,
@@ -1142,6 +1154,8 @@ impl Frame {
             debug_bounds: FxHashMap::default(),
             #[cfg(any(test, feature = "test-support"))]
             debug_bounds_records: Vec::new(),
+            #[cfg(any(test, feature = "test-support"))]
+            painted_lines: Vec::new(),
 
             #[cfg(any(feature = "inspector", debug_assertions))]
             next_inspector_instance_ids: FxHashMap::default(),
@@ -1175,6 +1189,7 @@ impl Frame {
         {
             self.debug_bounds.clear();
             self.debug_bounds_records.clear();
+            self.painted_lines.clear();
         }
 
         #[cfg(any(feature = "inspector", debug_assertions))]
@@ -1423,6 +1438,16 @@ pub struct Window {
     pub(crate) tooltip_bounds: Option<TooltipBounds>,
     pub(crate) next_frame_callbacks: Rc<RefCell<Vec<FrameCallback>>>,
     pub(crate) dirty_views: FxHashSet<EntityId>,
+    /// The entities notified since the last draw, without the views marked dirty for being
+    /// around them: a cached view that read one of them is drawn again.
+    notified_entities: FxHashSet<EntityId>,
+    /// The key contexts asked for in this draw, by the view that asked, which it was given as
+    /// they were in the last one.
+    contexts_asked_for: RefCell<Vec<(EntityId, FocusId, Option<Vec<KeyContext>>)>>,
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) view_renders: FxHashMap<EntityId, usize>,
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) checked_generation: u64,
     focus_listeners: SingleSubscriberSet<AnyWindowFocusListener>,
     pub(crate) focus_lost_listeners: SingleSubscriberSet<AnyObserver>,
     focus_lost_path: SmallVec<[FocusId; 8]>,
@@ -1465,6 +1490,7 @@ pub struct Window {
     /// Incremented every time focus moves. Used to invalidate a
     /// pending keyboard activation state when focus changes.
     pub(crate) focus_generation: u64,
+    focus_generation_before_draw: u64,
     pending_input: Option<PendingInput>,
     pending_modifier: ModifierState,
     pub(crate) pending_input_observers: SingleSubscriberSet<AnyObserver>,
@@ -2644,6 +2670,12 @@ impl Window {
             next_tooltip_id: TooltipId::default(),
             tooltip_bounds: None,
             dirty_views: FxHashSet::default(),
+            notified_entities: FxHashSet::default(),
+            contexts_asked_for: RefCell::default(),
+            #[cfg(any(test, feature = "test-support"))]
+            view_renders: FxHashMap::default(),
+            #[cfg(any(test, feature = "test-support"))]
+            checked_generation: 0,
             focus_listeners: SingleSubscriberSet::new(),
             focus_lost_listeners: SingleSubscriberSet::new(),
             focus_lost_path: SmallVec::new(),
@@ -2682,6 +2714,7 @@ impl Window {
             focus: None,
             focus_enabled: true,
             focus_generation: 0,
+            focus_generation_before_draw: 0,
             pending_input: None,
             pending_modifier: ModifierState::default(),
             pending_input_observers: SingleSubscriberSet::new(),
@@ -3497,6 +3530,45 @@ impl Window {
         self.rendered_frame.scene.underlines.clone()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn record_painted_line(
+        &mut self,
+        text: &SharedString,
+        origin: Point<Pixels>,
+        color: Option<Hsla>,
+    ) {
+        self.next_frame
+            .painted_lines
+            .push((text.clone(), origin, color));
+    }
+
+    /// What the most recently rendered frame shows, in no order: its quads, its lines of text
+    /// and its named elements, each with how it looks. Two frames that look the same give the
+    /// same, however much of them was drawn from a cache.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn painted_frame(&self) -> Vec<(String, String)> {
+        let frame = &self.rendered_frame;
+        let quads = frame.scene.quads.iter().map(|quad| {
+            (
+                format!("quad {:?} in {:?}", quad.bounds, quad.content_mask.bounds),
+                format!(
+                    "{:?}, border {:?} {:?}, corners {:?}",
+                    quad.background, quad.border_widths, quad.border_color, quad.corner_radii,
+                ),
+            )
+        });
+        let lines = frame.painted_lines.iter().map(|(text, origin, color)| {
+            (format!("text {text:?} at {origin:?}"), format!("{color:?}"))
+        });
+        let named = frame
+            .debug_bounds_records
+            .iter()
+            .map(|(name, bounds)| (name.clone(), format!("{bounds:?}")));
+        let mut shown: Vec<_> = quads.chain(lines).chain(named).collect();
+        shown.sort();
+        shown
+    }
+
     /// Set the content size of the window.
     pub fn resize(&mut self, size: Size<Pixels>) {
         self.platform_window.resize(size);
@@ -4166,6 +4238,11 @@ impl Window {
         if self.platform_window.prepare_frame() {
             self.refresh();
         }
+        #[cfg(any(test, feature = "test-support"))]
+        if cached_views_check::caches_nothing() {
+            self.refreshing = true;
+        }
+        self.focus_generation_before_draw = self.focus_generation;
         self.invalidate_entities();
         cx.entities.clear_accessed();
         debug_assert!(self.rendered_entity_stack.is_empty());
@@ -4222,6 +4299,7 @@ impl Window {
             }
         }
         self.dirty_views.clear();
+        self.notified_entities.clear();
         self.next_frame.window_active = self.active.get();
 
         // Register requested input handler with the platform window.
@@ -4341,6 +4419,7 @@ impl Window {
         if self.focus != focus_before_listeners {
             self.refresh();
         }
+        self.redraw_where_contexts_changed(cx);
         self.needs_present.set(true);
 
         #[cfg(feature = "profiler")]
@@ -4374,6 +4453,7 @@ impl Window {
         let mut views = self.invalidator.take_views();
         for entity in views.drain() {
             self.mark_view_dirty(entity);
+            self.notified_entities.insert(entity);
         }
         self.invalidator.replace_views(views);
     }
@@ -4479,7 +4559,11 @@ impl Window {
         let scale_factor = self.scale_factor();
         #[cfg(feature = "profiler")]
         let request_layout_start = Instant::now();
-        let mut root_element = self.root.as_ref().unwrap().clone().into_any_element();
+        let root = self.root.as_ref().unwrap().clone();
+        #[cfg(not(any(test, feature = "test-support")))]
+        let mut root_element = root.into_any_element();
+        #[cfg(any(test, feature = "test-support"))]
+        let mut root_element = cached_views_check::root_element(root);
         let root_layout_id = root_element.request_layout(self, cx);
         #[cfg(feature = "profiler")]
         let prepaint_start = Instant::now();
@@ -4804,6 +4888,56 @@ impl Window {
         }
     }
 
+    /// Whether an entity read while a cached view was last drawn was notified since, so its
+    /// drawing shows something old. That counts what the views around it notified as they
+    /// rendered in this draw, which schedules no other. Its menus and popovers are drawn after
+    /// it, each with what it read of its own.
+    pub(crate) fn read_notified_entity(
+        &self,
+        accessed_entities: &FxHashSet<EntityId>,
+        prepaint_range: &Range<PrepaintStateIndex>,
+    ) -> bool {
+        !accessed_entities.is_disjoint(&self.notified_entities)
+            || self.invalidator.notified_any(accessed_entities)
+            || self
+                .rendered_frame
+                .deferred_draws
+                .get(
+                    prepaint_range.start.deferred_draws_index
+                        ..prepaint_range.end.deferred_draws_index,
+                )
+                .into_iter()
+                .flatten()
+                .any(|deferred_draw| {
+                    self.read_notified_entity(
+                        &deferred_draw.accessed_entities,
+                        &deferred_draw.prepaint_range,
+                    )
+                })
+    }
+
+    /// Whether the focus moved since the draw in progress began, as a view around the cached
+    /// ones rendered: too late for the refresh that asks for, so they're drawn again.
+    pub(crate) fn moved_focus_while_drawing(&self) -> bool {
+        self.focus_generation != self.focus_generation_before_draw
+    }
+
+    /// How many times a view was rendered in this window, rather than drawn from its cache.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn view_render_count(&self, view: EntityId) -> usize {
+        self.view_renders.get(&view).copied().unwrap_or_default()
+    }
+
+    /// What each view took to draw by itself since this was last asked, by its type's name.
+    #[cfg(all(any(test, feature = "test-support"), feature = "profiler"))]
+    pub fn take_view_costs(&mut self) -> Vec<(&'static str, Duration)> {
+        let mut costs: Vec<_> = mem::take(&mut self.window_profiler.view_costs)
+            .into_iter()
+            .collect();
+        costs.sort_by_key(|(_, cost)| std::cmp::Reverse(*cost));
+        costs
+    }
+
     pub(crate) fn reuse_prepaint(&mut self, range: Range<PrepaintStateIndex>) {
         let hitboxes_start = self.next_frame.hitboxes.len();
         self.next_frame.hitboxes.extend(
@@ -4868,6 +5002,8 @@ impl Window {
             scene_index: self.next_frame.scene.len(),
             #[cfg(any(test, feature = "test-support"))]
             debug_bounds_index: self.next_frame.debug_bounds_records.len(),
+            #[cfg(any(test, feature = "test-support"))]
+            painted_lines_index: self.next_frame.painted_lines.len(),
             mouse_listeners_index: self.next_frame.mouse_listeners.len(),
             input_handlers_index: self.next_frame.input_handlers.len(),
             window_control_hitboxes_index: self.next_frame.window_control_hitboxes.len(),
@@ -4888,6 +5024,11 @@ impl Window {
             self.next_frame
                 .record_debug_bounds(selector.clone(), *bounds);
         }
+        #[cfg(any(test, feature = "test-support"))]
+        self.next_frame.painted_lines.extend_from_slice(
+            &self.rendered_frame.painted_lines
+                [range.start.painted_lines_index..range.end.painted_lines_index],
+        );
         self.next_frame.cursor_styles.extend(
             self.rendered_frame.cursor_styles
                 [range.start.cursor_styles_index..range.end.cursor_styles_index]
@@ -7936,8 +8077,33 @@ impl Window {
         &self,
         focus_handle: &FocusHandle,
     ) -> Option<Vec<KeyContext>> {
+        let contexts = self.context_stack_in_rendered_frame(focus_handle.id);
+        if !self.invalidator.not_drawing()
+            && let Some(view) = self.rendered_entity_stack.last()
+        {
+            let asked = (*view, focus_handle.id, contexts.clone());
+            let mut asked_for = self.contexts_asked_for.borrow_mut();
+            if !asked_for.contains(&asked) {
+                asked_for.push(asked);
+            }
+        }
+        contexts
+    }
+
+    /// A key shown beside what it does is looked up in the contexts of the last frame, so it's
+    /// missing as they're first drawn. The next frame has it, and a cached view nothing else
+    /// changes in would stay without.
+    fn redraw_where_contexts_changed(&mut self, cx: &mut App) {
+        for (view, focus, contexts) in self.contexts_asked_for.take() {
+            if self.context_stack_in_rendered_frame(focus) != contexts {
+                cx.notify(view);
+            }
+        }
+    }
+
+    fn context_stack_in_rendered_frame(&self, focus: FocusId) -> Option<Vec<KeyContext>> {
         let dispatch_tree = &self.rendered_frame.dispatch_tree;
-        let node_id = dispatch_tree.focusable_node_id(focus_handle.id)?;
+        let node_id = dispatch_tree.focusable_node_id(focus)?;
         let context_stack: Vec<_> = dispatch_tree
             .dispatch_path(node_id)
             .into_iter()
@@ -12011,6 +12177,43 @@ mod tests {
             })
             .expect("the window is open");
         }
+    }
+
+    /// An action's key is looked up in the contexts of the frame before, so the first frame
+    /// a view is in shows none. Nothing else draws a cached one again.
+    #[gpui::test]
+    fn cached_view_shows_the_key_its_own_context_has(cx: &mut TestAppContext) {
+        crate::actions!(cached_view_test, [Named]);
+
+        struct Button(FocusHandle);
+
+        impl Render for Button {
+            fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let key = window.highest_precedence_binding_for_action_in(&Named, &self.0);
+                div()
+                    .size_full()
+                    .key_context("Button")
+                    .track_focus(&self.0)
+                    .when(key.is_some(), |div| div.bg(crate::black()))
+            }
+        }
+
+        struct Root(Entity<Button>);
+
+        impl Render for Root {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let button = self.0.clone();
+                button.cached(crate::StyleRefinement::default().size_full())
+            }
+        }
+
+        cx.update(|cx| cx.bind_keys([crate::KeyBinding::new("a", Named, Some("Button"))]));
+        let window = cx.add_window(|_, cx| Root(cx.new(|cx| Button(cx.focus_handle()))));
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, _| {
+            assert_eq!(window.rendered_frame.scene.quads.len(), 1);
+        })
+        .expect("the window is open");
     }
 
     #[gpui::test]

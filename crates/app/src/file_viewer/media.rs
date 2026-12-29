@@ -34,6 +34,8 @@ use crate::status_marks::render_failed_icon;
 
 pub(crate) const MEDIA_KEY_CONTEXT: &str = "FileViewerMedia";
 const STRIP_HEIGHT: Pixels = px(84.);
+/// Between two thumbnails.
+const STRIP_GAP: Rems = rems(0.5);
 const THUMBNAIL_SIZE: Size<Pixels> = Size {
     width: px(88.),
     height: px(56.),
@@ -705,7 +707,7 @@ impl FileViewer {
         let mut thumbnails = Vec::with_capacity(media.items.len());
         for (index, item) in media.items.iter().enumerate() {
             let is_shown = index == media.shown;
-            let image = (!item.is_video)
+            let image = (!item.is_video && media.is_thumbnail_near(index, window))
                 .then(|| media.image(&item.source, true))
                 .flatten()
                 .and_then(|source| load_image(&source, window, cx));
@@ -777,7 +779,7 @@ impl FileViewer {
                 h_flex()
                     .id("file-viewer-strip")
                     .size_full()
-                    .gap_2()
+                    .gap(STRIP_GAP)
                     .overflow_x_scroll()
                     .track_scroll(&media.strip)
                     .children(thumbnails),
@@ -790,6 +792,28 @@ fn item_icon(item: &Item, cx: &App) -> Icon {
     item.path
         .as_deref()
         .map_or_else(|| Icon::new(IconName::Image), |path| file_icon(path, cx))
+}
+
+impl Media {
+    /// Whether a thumbnail is in view in the strip, or near it: only those are read, as a
+    /// thread can have hundreds of pictures. What's shown is scrolled to as the strip is
+    /// drawn, so those that then fit beside it count too.
+    fn is_thumbnail_near(&self, index: usize, window: &Window) -> bool {
+        let step = THUMBNAIL_SIZE.width + STRIP_GAP.to_pixels(window.rem_size());
+        let strip = self.strip.bounds();
+        let width = if strip.size.width > px(0.) {
+            strip.size.width
+        } else {
+            window.viewport_size().width
+        };
+        if index.abs_diff(self.shown) <= (width / step).ceil() as usize {
+            return true;
+        }
+        self.strip.bounds_for_item(index).is_some_and(|thumbnail| {
+            let left = thumbnail.left() + self.strip.offset().x;
+            left > strip.left() - step * 4. && left < strip.right() + step * 3.
+        })
+    }
 }
 
 /// Most pictures are there within a frame or two.

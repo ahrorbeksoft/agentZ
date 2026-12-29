@@ -116,6 +116,11 @@ pub struct DiffPanel {
     working: bool,
     /// Its thread or its panel is hidden: it keeps its place and doesn't reload.
     is_hidden: bool,
+    /// Its tab is the one in front, with no settings over it. Behind another it keeps what it
+    /// has, and loads as it comes forward only if that may have changed.
+    is_shown: bool,
+    /// Something changed what it shows while it wasn't shown.
+    is_stale: bool,
     /// Whether the machine was connected when last heard of, to reload once it's back.
     is_online: bool,
     rows: Rc<Vec<Row>>,
@@ -157,7 +162,7 @@ impl DiffPanel {
                 if completed_at != this.completed_at && !this.is_hidden {
                     this.completed_at = completed_at;
                     this.is_scope_due = true;
-                    this.reload(cx);
+                    this.changed(cx);
                 } else {
                     cx.notify();
                 }
@@ -167,12 +172,14 @@ impl DiffPanel {
                 let was_online =
                     std::mem::replace(&mut this.is_online, client.read(cx).is_online());
                 if this.is_online && !was_online && !this.is_hidden {
-                    this.reload(cx);
+                    this.changed(cx);
                 }
             }),
         ];
         let mut this = Self {
             is_hidden: false,
+            is_shown: true,
+            is_stale: false,
             is_online: client.read(cx).is_online(),
             focus_handle: cx.focus_handle(),
             client,
@@ -236,13 +243,39 @@ impl DiffPanel {
                 self.completed_at = completed_at;
                 self.is_scope_due = true;
             }
+            self.changed(cx);
+        }
+        self.sync_live_refresh(cx);
+    }
+
+    /// Its tab comes to the front, or goes behind another or under Settings, where nobody
+    /// looks: it asks for nothing until it's back. A finished turn's changes are the same then.
+    pub fn set_shown(&mut self, is_shown: bool, cx: &mut Context<Self>) {
+        if self.is_shown == is_shown {
+            return;
+        }
+        self.is_shown = is_shown;
+        // What's on its way, as a scope just picked for it, is as fresh.
+        let may_differ = !self.loading && (self.error.is_some() || !self.scope.is_turns());
+        if is_shown && !self.is_hidden && (self.is_stale || may_differ) {
             self.reload(cx);
         }
         self.sync_live_refresh(cx);
     }
 
+    /// What it shows changed: loaded now, or as it's next shown.
+    fn changed(&mut self, cx: &mut Context<Self>) {
+        if self.is_shown {
+            self.reload(cx);
+        } else {
+            self.is_stale = true;
+            cx.notify();
+        }
+    }
+
     /// Loads the changes again, choosing the scope first where that's due.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
+        self.is_stale = false;
         if self.is_scope_due && !self.is_scope_picked {
             self.choose_scope(cx);
         } else {
@@ -428,7 +461,7 @@ impl DiffPanel {
     /// here they're asked for every 5 seconds while shown. That never changes the scope, under
     /// who reads it.
     fn sync_live_refresh(&mut self, cx: &mut Context<Self>) {
-        if self.scope.is_turns() || self.is_hidden {
+        if self.scope.is_turns() || self.is_hidden || !self.is_shown {
             self._live_refresh = None;
             return;
         }

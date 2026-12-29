@@ -1,18 +1,19 @@
 //! What the conversation keeps of its tool calls beyond their entries: each call put in words
-//! (`tool_calls::describe`) and its edits' hunks, which cost too much to do every frame for a
+//! (`tool_calls::describe`) and its edits' lines, which cost too much to do every frame for a
 //! long answer or a whole file, and what the user opened inside one.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use agent_client_protocol::v1::schema as acp;
-use agentz_protocol::thread::{Entry, FileDiff, HunkLine, ToolCall};
+use agentz_protocol::thread::{Entry, FileDiff, ToolCall};
 use collections::{HashMap, HashSet};
 use gpui::{App, Context, SharedString};
 
 use crate::tool_calls::{self, Described, Reference, Referred, ToolCallKind, commands};
 
 use super::AgentView;
+use super::diff_lines::DiffLines;
 use super::tool_call_live::LiveLines;
 
 /// The most of a call's Markdown drawn until Show All: laying a whole book out on every frame
@@ -36,9 +37,9 @@ pub(super) struct DescribedCalls {
 
 /// An edit's diff as it's drawn.
 pub(super) struct ShownDiff {
-    pub(super) hunks: Vec<Vec<HunkLine>>,
+    pub(super) lines: DiffLines,
     /// Its widest line is wider than its block, so it has a scrollbar, as of when it was last
-    /// laid out.
+    /// laid out: laid out another way, its row is drawn again.
     pub(super) scrolls: Cell<bool>,
     /// The sizes of the texts compared. A subthread's edit, asked about here, changes without
     /// an entry here changing.
@@ -96,7 +97,7 @@ impl AgentView {
             .retain(|_, kept| !kept.refers);
     }
 
-    /// The hunks of a call's `part`th diff.
+    /// A call's `part`th diff.
     pub(super) fn shown_diff(
         &self,
         tool_call_id: &acp::ToolCallId,
@@ -112,7 +113,7 @@ impl AgentView {
             return kept.clone();
         }
         let shown = Rc::new(ShownDiff {
-            hunks: diff.hunks(DIFF_CONTEXT_LINES),
+            lines: DiffLines::new(diff.hunks(DIFF_CONTEXT_LINES)),
             scrolls: Cell::new(false),
             sizes,
         });

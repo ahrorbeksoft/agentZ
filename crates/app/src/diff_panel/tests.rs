@@ -198,6 +198,23 @@ fn test_client(cx: &mut gpui::TestAppContext) -> Entity<ServerClient> {
     })
 }
 
+/// The panel of a thread whose every scope has `diff`.
+fn open_diff(
+    diff: ThreadDiff,
+    cx: &mut TestAppContext,
+) -> (Entity<DiffPanel>, &mut gpui::VisualTestContext) {
+    let client = test_client(cx);
+    client.update(cx, |client, _| {
+        client.answer_for_test(move |request| match request {
+            Request::ThreadDiff { .. } => Some(Response::ThreadDiff(diff.clone())),
+            _ => None,
+        });
+    });
+    let (panel, cx) = cx.add_window_view(|_, cx| DiffPanel::new(client, ThreadId(2), cx));
+    cx.run_until_parked();
+    (panel, cx)
+}
+
 fn patch_for(paths: &[&str]) -> String {
     paths
         .iter()
@@ -449,15 +466,7 @@ fn the_scope_without_a_base_a_turn_or_with_a_revert(cx: &mut TestAppContext) {
 fn long_line_numbers_do_not_wrap(cx: &mut gpui::TestAppContext) {
     let patch = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n\
         @@ -7 +7 @@\n-old\n+new\n@@ -10997 +10997 @@\n line\n";
-    let diff = ready_diff(patch, false);
-    let client = test_client(cx);
-    client.update(cx, |client, _| {
-        client.answer_for_test(move |request| match request {
-            Request::ThreadDiff { .. } => Some(Response::ThreadDiff(diff.clone())),
-            _ => None,
-        });
-    });
-    let (panel, cx) = cx.add_window_view(|_, cx| DiffPanel::new(client.clone(), ThreadId(2), cx));
+    let (panel, cx) = open_diff(ready_diff(patch, false), cx);
     for rem_size in [16., 25.] {
         cx.update(|window, _| window.set_rem_size(px(rem_size)));
         panel.update(cx, |_, cx| cx.notify());
@@ -470,19 +479,28 @@ fn long_line_numbers_do_not_wrap(cx: &mut gpui::TestAppContext) {
     }
 }
 
+/// A line of a million characters, as a minified script is, is drawn cut: whole, each frame
+/// with its row in it would lay every one of them out.
+#[gpui::test]
+fn a_very_long_line_is_drawn_cut(cx: &mut gpui::TestAppContext) {
+    let patch = format!(
+        "diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -1 +1,2 @@\n+{}\n+last\n",
+        "let a=1;".repeat(125_000)
+    );
+    let (panel, cx) = open_diff(ready_diff(&patch, false), cx);
+    cx.simulate_resize(gpui::size(px(900.), px(800.)));
+    cx.run_until_parked();
+    // The file's header, its hunk's and the two lines.
+    let last = panel.read_with(cx, |panel, _| panel.list_state.bounds_for_item(3));
+    let last = last.expect("the line after it is in view");
+    assert!(last.top() < px(800.), "{last:?}");
+}
+
 /// A later file's header keeps off the file above it, and its own lines off its foot.
 #[gpui::test]
 fn every_files_lines_start_as_far_under_its_header(cx: &mut gpui::TestAppContext) {
     let diff = ready_diff(&patch_for(&["a.txt", "b.txt"]), false);
-    let client = test_client(cx);
-    client.update(cx, |client, _| {
-        client.answer_for_test(move |request| match request {
-            Request::ThreadDiff { .. } => Some(Response::ThreadDiff(diff.clone())),
-            _ => None,
-        });
-    });
-    let (_, cx) = cx.add_window_view(|_, cx| DiffPanel::new(client.clone(), ThreadId(2), cx));
-    cx.run_until_parked();
+    let (_, cx) = open_diff(diff, cx);
     let mut under = |header, line| {
         let header = cx.debug_bounds(header).expect("the header's button");
         cx.debug_bounds(line).expect("a line").top() - header.bottom()

@@ -727,6 +727,10 @@ fn opening_another_agents_tab_reads_its_models_again(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("picker-model-1-gpt-5").is_some());
     click_selector("picker-target-mock-1", cx);
     click_selector("picker-target-codex-1", cx);
+    // Only once the tab has been open for a moment, and once.
+    assert!(started(&requests).is_empty());
+    cx.executor().advance_clock(Duration::from_millis(400));
+    cx.run_until_parked();
     assert_eq!(
         started(&requests),
         vec![("codex".to_string(), Some(AccountId(1)))]

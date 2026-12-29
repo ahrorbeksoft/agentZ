@@ -550,6 +550,7 @@ dependencies = [
  "ui",
  "unicode-properties",
  "unicode-segmentation",
+ "unicode-width",
  "url",
  "util",
  "wasm-bindgen",

@@ -293,13 +293,25 @@ The copies match Zed (synced from Zed's `278361180c` of December 7, 2026, with `
 `gpui_d3d11` copied only because `gpui_platform` and `gpui_windows` name them) except here.
 `ui`'s looping animations that render again on every redraw (the pulses of `ThreadItem` and
 `AiSettingItem`) and the app's own (the shimmer) redraw at
-`LOOPING_ANIMATION_FPS` (15) rather than on every frame: no view is cached, so each redraw renders
-every view again, and at 60 a second a running turn kept the main thread at 35-45% of a core.
-Caching the sidebar wouldn't help while a turn runs: a view that animates marks its ancestors
-dirty. Any new looping animation needs `with_max_fps(LOOPING_ANIMATION_FPS)`. Spinners need none
+`LOOPING_ANIMATION_FPS` (15) rather than on every frame: each redraw renders what they're in
+again (see Drawing only what changed, under Window), and at 60 a second a running turn kept the main thread at 35-45% of a core.
+Any new looping animation needs `with_max_fps(LOOPING_ANIMATION_FPS)`. Spinners need none
 of it: Zed's `with_rotate_animation` turns an icon with a timed transformation the window applies
 as it presents the last frame again, with no render (`quick_loading::tests`), and `SpinnerLabel` and
 `LoadingLabel` render only when their glyph or dots change.
+`gpui`'s cached views (`Entity::cached`) are drawn again once any entity they read as they were
+drawn is notified, in their rows and menus too, and at another rem size; in Zed only the view's
+own notify counts, so what one showed of another entity it didn't observe stayed old. What the
+views around it notify as they render counts for that frame too, and so does focus they move
+then (`Window::moved_focus_while_drawing`): neither has another frame drawn. An action's key,
+shown on its button, is looked up in the key contexts of the frame before: a view that asked is
+drawn once more where its frame has others (`Window::redraw_where_contexts_changed`), or a
+file's Add to Prompt would stay without its key. So a parsed
+`Markdown` only notifies, where Zed's also draws every window again for the views that read it
+without showing it (`App::is_read_without_view`, left out here). While a screen reader is on,
+nothing is drawn from a cache, as in GPUI's own repository now. For tests,
+`Window::view_render_count` counts a view's renders, `painted_frame` gives what a frame shows and
+`take_view_costs` what each view took.
 `gpui_apple`'s `MetalRenderer` fetches drawables on a helper thread (`drawable_provider.rs`) on
 macOS, and the macOS window draws again on the next frame when no drawable was ready
 (`present_skipped`): waiting for one on the main thread stalled scrolling whenever a full-screen
@@ -887,6 +899,25 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   be reached or runs an older server, by its own icon with a dot: accent for an update,
   warning for attention, dim while it reconnects. Its tooltip says which and why, and a click
   opens Settings › Machines.
+- **Drawing only what changed** (`view_part.rs`, `ViewPart`, `still`): every change in the window
+  renders the shell and the open thread's view again, the cursor's blink too, but their big
+  still parts are drawn from what they last drew, as Zed draws its docks and panes: the title
+  bar, the sidebar, the thread's toolbar, its conversation and its docked panel, the side
+  panel's tabs, what has the thread's place, and the sheets. A part is drawn again once anything
+  it read is notified, at another place, size or text size, and on every refresh of the window
+  (a theme, a setting, focus, the window's size or activity, a drag, a menu). So what one shows
+  has to come from an entity that's notified as it changes; what its owner sets as the window is
+  drawn, with no notify, is its input (`Surroundings`), and the whole window is drawn every 30
+  seconds for the times it shows (`CLOCK_INTERVAL`). `shell/still_parts_tests.rs` makes each
+  kind of change and compares the frame with one that draws everything: add yours there. Every
+  other test looks for what stays old too, once it's run with `GPUI_CHECK_CACHED_VIEWS=1`
+  (`cargo test -p app --bin agentz <module>:: -- --nocapture`), which prints `STALE` where a
+  window at rest isn't what drawing everything gives (`gpui`'s `window/cached_views_check.rs`,
+  in tests only, says what to leave out): run it on the modules you changed. An
+  unoptimized build's frame, layout and paint alone, for 80 threads beside a long one: 21 ms with
+  everything drawn; 5 ms for a blink or a letter, 13 ms for a step of scrolling and 17 ms for a
+  streamed chunk; with an edit of 1,500 lines or a run of 100 steps open 12 and 15 ms, where
+  making all their rows took 122 and 49 (`shell/frame_cost_tests.rs`, `what_a_frame_costs`).
 - **Dialogs fit their window** (`dialog_layout.rs`, `shell/modal_layer.rs`; `design/mobile-view`
   topic 13 A): every dialog's width comes from one helper (`dialog_width` /
   `dialog_surface`), its preferred width clamped to the window less a 12 px margin each side,
@@ -951,8 +982,9 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   project switcher, Usage and Settings (the account's picture once signed in) in its header, New
   as a round button over the list's end, and the sidebar drawn as Needs you / Working / Recent,
   then its Terminals and Workspaces shelves and Snoozed and Archived, folded with their counts,
-  behind the phone search, which scrolls away with the list. A row has its project's tile, or its
-  agent's icon in one project; its status goes to the second line in large text. Opening a thread
+  behind the phone search, which scrolls away with the list; only the rows in view are made
+  (`fixed_rows.rs`). A row has its project's tile, or its agent's icon in one project; its status
+  goes to the second line in large text. Opening a thread
   pushes it under its own back header. The list is the route `/` and a
   pushed thread its own (`shell/routes.rs`), so going back (the header's chevron, the edge
   swipe, the browser's Back) closes the thread and the URL and title follow; no draft opens
@@ -1724,7 +1756,9 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   are rows of their own: a frame lays out only the rows in view, each on its own. Laid out whole, a page of
   nested flex columns took taffy a measure of each label twice per column around it, and an
   agent with seven accounts scrolled at 20 to 30 fps. The rows out of view are measured again
-  on each frame that isn't a scroll, since anything else may have changed their height.
+  on each frame that isn't a scroll, since anything else may have changed their height, except
+  those of one height whatever is in them (`RowHeight`). A card that can have hundreds of those,
+  as Storage's do, makes each only as it's laid out (`CardRow::lazy`).
 - **Shared** (`shared_settings.rs`, `settings_page/sharing.rs`, `Machines::sync_shared_settings`;
   `design/settings-2` topic 2, t3code's scope menu): the machine picker of General (server &
   experimental switches), Threads (auto-archive), Subthreads (native subagents & limit),
@@ -2778,7 +2812,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   decoded in the background, with the zoom, pan and pinch of the viewer over the window
   (`ViewerLayout`). When the thread has more, an 84 px strip under it has them all: those in
   its messages and those its tools read, wrote or gave back, of the part of the thread that's
-  loaded, looked for again as each turn ends. ← and → go through them, the ones beside read
+  loaded, looked for again as each turn ends. It reads the thumbnails in view and near it
+  (`Media::is_thumbnail_near`). ← and → go through them, the ones beside read
   ahead, and the tab takes the shown one's name until its file is opened again. An SVG has Show
   Source. GPUI can't play a video, so one shows as its file's icon with Open in Default App.
 
@@ -3436,7 +3471,9 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   new draft from its first frame (`NewThreadScreen::open_model_menu`, with where the chip was:
   `ui::PopoverMenuHandle::show_on_first_layout` opens it as the new chip is laid out, where
   opening it after drawing left one frame without it). Opening another agent's tab changes nothing: only a model clicked there switches the composer, and its default model shows no ✓ or highlight (the picker opens on the composer's own tab, its model highlighted). Its settings column says "For new threads" there, as what's set in it is what that agent's new threads start with, the composer's own tile carries an accent ring (a dot there means a thread is working) (Escape closes the picker from any tab). It reads what it
-  offers again (`model_picker/reads.rs`): the server starts it once on that account when it's
+  offers again (`model_picker/reads.rs`), once it has been open for a moment and unless a picker
+  read it in the last 15 minutes with the same version and account, or at once when no models are
+  known: the server starts it once on that account when it's
   known logged in, or when login is unknown and no models are known yet, with no prompt
   (`Request::OpenLoginSession`, as Settings' agent page does), learns its options and stops it;
   the tab shows the account's last offer until the new one replaces it, or "Loading models…"
@@ -3637,7 +3674,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   thoughts between two messages as one line in t3code's words ("Read 2 files, ran 1 command,
   and performed 1 other action", `summarize_work`) with the icon of what it mostly did
   (`group_icon`), opening to its steps, which scroll past 18 rem with a scrollbar
-  (`render_group_steps`, t3code's `ExpandedWorkGroupEntries`): while they show their end, a
+  (`render_group_steps`, t3code's `ExpandedWorkGroupEntries`; of the closed ones whose height was
+  measured only those in view are made, `known_row`): while they show their end, a
   step coming scrolls into view (`shouldFollowWorkGroupAppend`), and scrolled up they stay
   put; a step opened among them opens under its row and the box grows by it
   (`expandedContentHeight`: a spacer after the rows takes back what they overflow 18 rem by
@@ -3806,7 +3844,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   the agent's terminals and images. A call that's no file or command opens to its answer in
   words instead (`tool_calls/answer.rs`, `agent_view/tool_call_body.rs`; `design/small-and-wide`
   topics 10, 32 and 35): an object's fields as lines of a dim name and its value, a list one
-  item a line (only those in view are drawn, `fixed_rows.rs`), text as Markdown when it's
+  item a line (only those in view are drawn, `fixed_rows.rs`, as an edit's lines are,
+  `agent_view/diff_lines.rs`), text as Markdown when it's
   written in it (up to 40 KB, then Show All), a search's results a line each with a globe,
   the title and the site, which open in the browser, and what an MCP call asked for folded
   under Request at the foot. No site's icon is fetched, which would tell the site or someone
@@ -4235,7 +4274,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   while its machine was offline is fetched again once it's back. Decoded thread, file, web and
   remote-icon images loaded through custom sources are counted in a 128 MiB least-recently-used
   cache (`image_assets.rs`), whose deferred end-of-frame evictions remove inactive entries from
-  GPUI's global asset cache without evicting images drawn in the current frame. Picked in
+  GPUI's global asset cache without evicting images drawn in the current frame, or shown in a
+  part that stayed as it was drawn (`Window::painted_images`). Picked in
   `design/tool-calls/` (topics 4–6): an agent's images (`message_pieces`) show as 100 × 75
   thumbnails cropped to fill, two to a row, where they are in its reply. The user's show in
   their message where they were written ("in this [image] it looks like that"), as the
@@ -6515,7 +6555,10 @@ t3code's checkpoints (`apps/server/src/checkpointing/`).
   `design/december-29`, topic 10.1). That's chosen as the panel loads and as a turn ends, with
   what was shown staying until it's known; a picked scope is kept while the thread's panel is.
   Before a turn has finished the menu has no turns. The changes that aren't turns' are fetched
-  again every 5 seconds while shown, t3code's 5-second staleness, in the scope they're in. Before the first answer, up to four 32-pixel file-header
+  again every 5 seconds while shown, t3code's 5-second staleness, in the scope they're in. Behind
+  another tab or under Settings nothing is asked for (`DiffPanel::set_shown`): in front again it
+  loads what may have changed, which a finished turn's changes can't have. A line past 2,000
+  characters is drawn cut. Before the first answer, up to four 32-pixel file-header
   placeholders pulse in t3code's stepped 2.4-second cycle (`diff_panel/loading.rs`). Files and
   hunks, Viewed (a file reopens when it changes). With the panel focused, ⌥↓ marks the current
   file Viewed, collapses it and puts the next unviewed file at the top, ⇧⌥↓ only moves on, and
@@ -6696,6 +6739,8 @@ Zed's `terminal` and `terminal_view`, t3code's drawer, herdr's surface interest.
   element shares (`Terminal::shared_frame`) rather than copies. The element works out a
   style once per run of cells and each contrast once (Zed's contrast cache), and paints each
   row's backgrounds by themselves (Zed merges them across rows first, for the same rectangles).
+  Block characters' rectangles are merged in one pass, where Zed compares each pair: a picture
+  made of them has thousands.
   The theme's palette goes with each subscription and again once the theme changes
   (`Terminal::theme_changed`), as the server answers a program's color questions from it. The
   font size follows the app's text size (Text size, under Window, sidebar and settings).
@@ -6762,7 +6807,7 @@ Zed's `terminal` and `terminal_view`, t3code's drawer, herdr's surface interest.
   keyboard itself), which takes no focus. It opens
   with the shells still running, or a first one, and follows them as they come and go; a tab's ×
   asks first while a program runs, and the focus goes to the next shell, or the composer after the
-  last.
+  last. Only the shell in front streams, while the drawer is open.
 - **A thread's terminals** (`server/terminal_requests/drawer_terminals.rs`,
   `app/src/thread_terminals.rs`): they're the same wherever they show, and the server
   says which a thread has and what runs in each, idle ones too

@@ -244,7 +244,8 @@ impl Shell {
         let open = panel
             .as_ref()
             .filter(|(key, _)| self.open_threads.contains_key(key));
-        // The Changes panel shows while its tab is there, so switching tabs doesn't reload it.
+        // The Changes panel stays while its tab is there, as it was left (`prepare_panel` tells
+        // it whether it shows).
         let changes = open
             .filter(|(_, tabs)| tabs.find(&PanelTab::Changes).is_some())
             .map(|(key, _)| *key);
@@ -363,6 +364,10 @@ impl Shell {
             .filter(|tab| matches!(tab, PanelTab::File { .. }))
         {
             self.file_viewer(tab, window, cx);
+        }
+        if let Some(changes) = &self.diff_panel {
+            let is_shown = shown.contains(&PanelTab::Changes) && !self.has_sheet();
+            changes.update(cx, |changes, cx| changes.set_shown(is_shown, cx));
         }
         self.show_panel_files(&shown, cx);
         self.prepare_terminals(&shown, cx);

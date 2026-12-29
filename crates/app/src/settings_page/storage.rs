@@ -10,7 +10,8 @@ mod cleanup;
 mod groups;
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use agentz_protocol::storage::{Storage, StorageCache};
 use gpui::{AnyElement, App, Context, Hsla, Window};
@@ -19,16 +20,17 @@ use ui::{Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use super::header::PageHeader;
+use super::rows::{CardRow, ContentRow, divided_rows};
 use super::sharing::MachineScope;
 use super::skills::render_error;
-use super::{Section, SettingsPage, render_rows, render_section_title};
+use super::{Section, SettingsPage, render_section_title};
 use crate::agent_icons::agent_logo_or;
 use crate::controls::ACCOUNT_COLORS;
 use crate::machines::MachineId;
 use crate::quick_loading::loading_line;
 use crate::responsive::is_touch_layout;
 use crate::sizes::format_size;
-use groups::listed_threads;
+use groups::{listed_threads, threads_by_folder};
 
 const ROW_GROUP: &str = "storage-row";
 /// The columns at a row's end, so sizes line up down a group.
@@ -38,6 +40,10 @@ const SLOT_WIDTH: Pixels = px(22.);
 /// What follows a row's size: when it was last used and its trash, or its buttons, or what's
 /// being done to it. As wide on every row, or the sizes wouldn't line up down the page.
 const TAIL_WIDTH: Pixels = px(66.);
+/// The rows there can be hundreds of, which are of one height each: every text in them is one
+/// line.
+const THREAD_ROW: &str = "storage-thread";
+const CHECKOUT_ROW: &str = "storage-checkout";
 /// How far a project's threads are set in, past its chevron and icon.
 const THREAD_INDENT: Pixels = px(34.);
 
@@ -195,6 +201,13 @@ impl SettingsPage {
         cx.notify();
     }
 
+    fn has_failure(&self, machine: MachineId, checkout: &Path) -> bool {
+        self.storage_page
+            .checkout_work
+            .get(&(machine, checkout.to_path_buf()))
+            .is_some_and(|work| matches!(work, CheckoutWork::Failed(_)))
+    }
+
     /// The page's header, with the machine it shows or Shared, whose cleanup rules machines
     /// take.
     pub(super) fn storage_header(&self, window: &mut Window, cx: &mut Context<Self>) -> PageHeader {
@@ -213,16 +226,16 @@ impl SettingsPage {
         &self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    ) -> Vec<ContentRow> {
         // Sizes are each machine's, so Shared has only the cleanup rules.
         if self.storage_view(cx) == MachineScope::Shared {
-            return vec![self.render_shared_cleanup(window, cx)];
+            return vec![ContentRow::section(self.render_shared_cleanup(window, cx))];
         }
         let is_touch = is_touch_layout(window);
         let machine = self.agents_machine;
         let client = self.agents_client(cx);
         let label = self.machines.read(cx).label(machine, cx);
-        let storage = client.read(cx).storage().clone();
+        let storage = client.read(cx).storage();
         let store = self.machines.read(cx).projects(machine, cx);
         let (Some(store), true) = (store, storage.measured) else {
             let line = if client.read(cx).is_online() {
@@ -234,14 +247,18 @@ impl SettingsPage {
                     .color(Color::Muted)
                     .into_any_element()
             };
-            return vec![render_unmeasured(line, cx)];
+            return vec![ContentRow::section(render_unmeasured(line, cx))];
         };
 
-        let (chats, project_threads) = listed_threads(&storage, store.read(cx));
+        let (chats, project_threads) = listed_threads(storage, store.read(cx));
         let mut checkouts = storage.checkouts.clone();
         checkouts.sort_by_key(|checkout| std::cmp::Reverse(checkout.bytes));
         let mut agents = storage.agents.clone();
         agents.sort_by_key(|agent| std::cmp::Reverse(agent.bytes));
+        let node = storage.node.clone();
+        let (registry_cache, server_log) = (storage.registry_cache, storage.server_log);
+        let cleanup = storage.cleanup.clone();
+        let build_output = storage.build_output_bytes();
         let totals: Vec<(Kind, u64)> = Kind::ALL
             .into_iter()
             .map(|kind| {
@@ -250,71 +267,66 @@ impl SettingsPage {
                     Kind::Threads => project_threads.iter().map(|project| project.bytes).sum(),
                     Kind::Checkouts => checkouts.iter().map(|checkout| checkout.bytes).sum(),
                     Kind::Agents => {
-                        agents.iter().map(|agent| agent.bytes).sum::<u64>() + storage.registry_cache
+                        agents.iter().map(|agent| agent.bytes).sum::<u64>() + registry_cache
                     }
-                    Kind::Other => {
-                        storage.node.as_ref().map_or(0, |node| node.bytes) + storage.server_log
-                    }
+                    Kind::Other => node.as_ref().map_or(0, |node| node.bytes) + server_log,
                 };
                 (kind, bytes)
             })
             .collect();
-        let total = |kind: Kind| {
-            totals
-                .iter()
-                .find(|(listed, _)| *listed == kind)
-                .map_or(0, |(_, bytes)| *bytes)
-        };
 
-        let mut sections = vec![render_summary(&storage, &label, &totals, cx)];
-        sections.extend(self.storage_page.error.clone().map(|error| {
-            div()
-                .child(render_error(error, "storage-error"))
-                .into_any_element()
+        let mut page = vec![ContentRow::section(render_summary(
+            storage, &label, &totals, cx,
+        ))];
+        page.extend(self.storage_page.error.clone().map(|error| {
+            ContentRow::section(
+                div()
+                    .child(render_error(error, "storage-error"))
+                    .into_any_element(),
+            )
         }));
-        sections.push(self.render_cleanup(
+        page.push(ContentRow::section(self.render_cleanup(
             machine,
             &client,
-            &storage.cleanup,
-            storage.build_output_bytes(),
+            &cleanup,
+            build_output,
             window,
             cx,
-        ));
-        if !chats.is_empty() {
-            let rows = chats
-                .iter()
-                .map(|chat| self.render_thread_row(machine, chat, false, is_touch, cx))
-                .collect();
-            sections.push(render_group(Kind::Chats, total(Kind::Chats), rows, cx));
-        }
-        if !project_threads.is_empty() {
-            let mut rows = Vec::new();
-            for project in &project_threads {
-                rows.extend(self.render_project_threads(
-                    machine,
-                    project,
-                    store.read(cx),
-                    is_touch,
-                    cx,
-                ));
-            }
-            sections.push(render_group(Kind::Threads, total(Kind::Threads), rows, cx));
-        }
-        if !checkouts.is_empty() {
-            let rows = checkouts
-                .iter()
-                .map(|checkout| {
-                    self.render_checkout_row(&client, checkout, store.read(cx), is_touch, cx)
+        )));
+        // Chats, threads, worktrees and pastures can be hundreds, so each is a row of the
+        // page's list, made as it comes into view: a hover or a step of a scroll laid out all
+        // of them.
+        let chat_rows = chats
+            .into_iter()
+            .map(|chat| {
+                CardRow::lazy(Some(THREAD_ROW), cx, move |this, cx| {
+                    this.render_thread_row(machine, &chat, false, is_touch, cx)
                 })
-                .collect();
-            sections.push(render_group(
-                Kind::Checkouts,
-                total(Kind::Checkouts),
-                rows,
-                cx,
-            ));
-        }
-        let mut agent_rows: Vec<AnyElement> = agents
+            })
+            .collect();
+        let thread_rows = project_threads
+            .into_iter()
+            .flat_map(|project| {
+                self.render_project_threads(machine, project, store.read(cx), is_touch, cx)
+            })
+            .collect();
+        let threads_by_folder = Rc::new(threads_by_folder(&checkouts, store.read(cx)));
+        let checkout_rows = checkouts
+            .into_iter()
+            .map(|checkout| {
+                let (client, store) = (client.clone(), store.clone());
+                let threads_by_folder = threads_by_folder.clone();
+                // Why one couldn't be deleted goes under its row, over as many lines as it takes.
+                let kind = (!self.has_failure(machine, &checkout.path)).then_some(CHECKOUT_ROW);
+                CardRow::lazy(kind, cx, move |this, cx| {
+                    let threads = threads_by_folder.get(&checkout.path);
+                    let threads = threads.map_or(&[][..], Vec::as_slice);
+                    let store = store.read(cx);
+                    this.render_checkout_row(&client, &checkout, threads, store, is_touch, cx)
+                })
+            })
+            .collect();
+        let mut agent_rows: Vec<CardRow> = agents
             .iter()
             .map(|agent| {
                 let lead = agent_logo_or(&agent.agent_id, IconName::Sparkle, Color::Muted, cx)
@@ -340,43 +352,36 @@ impl SettingsPage {
                     },
                     cx,
                 )
+                .into()
             })
             .collect();
-        agent_rows.push(self.render_cache_row(
-            &client,
-            StorageCache::RegistryCache,
-            storage.registry_cache,
-            cx,
-        ));
-        sections.push(render_group(
-            Kind::Agents,
-            total(Kind::Agents),
-            agent_rows,
-            cx,
-        ));
-        let mut other_rows = Vec::new();
-        if let Some(node) = &storage.node {
-            other_rows.push(self.render_node_row(
-                &client,
-                &node.version,
-                node.bytes,
-                node.in_use,
-                cx,
-            ));
+        let registry_cache =
+            self.render_cache_row(&client, StorageCache::RegistryCache, registry_cache, cx);
+        agent_rows.push(registry_cache.into());
+        let node = node
+            .map(|node| self.render_node_row(&client, &node.version, node.bytes, node.in_use, cx));
+        let log = self.render_cache_row(&client, StorageCache::ServerLog, server_log, cx);
+        let other_rows = node.into_iter().chain([log]).map(CardRow::from).collect();
+
+        let groups: [(Kind, Vec<CardRow>); 5] = [
+            (Kind::Chats, chat_rows),
+            (Kind::Threads, thread_rows),
+            (Kind::Checkouts, checkout_rows),
+            (Kind::Agents, agent_rows),
+            (Kind::Other, other_rows),
+        ];
+        for (kind, rows) in groups {
+            if rows.is_empty() {
+                continue;
+            }
+            let total = totals
+                .iter()
+                .find(|(listed, _)| *listed == kind)
+                .map_or(0, |(_, bytes)| *bytes);
+            page.push(ContentRow::section(render_group_label(kind, total)));
+            page.extend(divided_rows(rows, rems(0.625), cx));
         }
-        other_rows.push(self.render_cache_row(
-            &client,
-            StorageCache::ServerLog,
-            storage.server_log,
-            cx,
-        ));
-        sections.push(render_group(
-            Kind::Other,
-            total(Kind::Other),
-            other_rows,
-            cx,
-        ));
-        sections
+        page
     }
 }
 
@@ -462,23 +467,18 @@ fn render_summary(
         .into_any_element()
 }
 
-/// A group's title with its total beside it, over its rows, as Settings' other sections.
-fn render_group(kind: Kind, total: u64, rows: Vec<AnyElement>, cx: &App) -> AnyElement {
-    v_flex()
+/// A group's title with its total beside it, as Settings' other sections.
+fn render_group_label(kind: Kind, total: u64) -> AnyElement {
+    h_flex()
         .debug_selector(move || format!("storage-group-{}", kind.name()))
-        .gap_2p5()
+        .min_h(rems(1.25))
+        .gap_2()
+        .child(render_section_title(kind.name()))
         .child(
-            h_flex()
-                .min_h(rems(1.25))
-                .gap_2()
-                .child(render_section_title(kind.name()))
-                .child(
-                    Label::new(format_size(total))
-                        .size(LabelSize::Small)
-                        .color(Color::Muted),
-                ),
+            Label::new(format_size(total))
+                .size(LabelSize::Small)
+                .color(Color::Muted),
         )
-        .child(render_rows(rows, cx))
         .into_any_element()
 }
 

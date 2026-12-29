@@ -789,6 +789,105 @@ fn a_tool_call_without_output_doesnt_open(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("tool-call-card-1").is_none());
 }
 
+/// A written file of thousands of lines makes only the lines in view: all of them were compared
+/// and laid out on every frame its card was near the view.
+#[gpui::test]
+fn an_opened_edit_makes_only_the_lines_in_view(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let mut edit = completed_call("write", "Write", acp::ToolKind::Edit, None);
+    edit.diffs = vec![FileDiff {
+        path: "/tmp/demo/long.ts".into(),
+        old_text: None,
+        new_text: "const line = 1;\n".repeat(3_000),
+        start_line: Some(1),
+    }];
+    let entries = |edit: &ToolCall| {
+        vec![
+            Entry::UserMessage("Write it".into()),
+            Entry::ToolCall(edit.clone()),
+            Entry::AgentMessage("Done.".into()),
+        ]
+    };
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(entries(&edit), cx)
+    });
+    cx.run_until_parked();
+    open_work(&view, cx);
+    click("tool-call-row-1", cx);
+
+    let lines = |cx: &mut VisualTestContext| {
+        cx.debug_bounds("tool-diff-lines-1-0")
+            .expect("the diff's lines")
+            .size
+            .height
+    };
+    // Every line made, wherever it is, with the longest, which is made unseen for its width.
+    let made = |cx: &mut VisualTestContext| {
+        let frame = cx.update(|window, _| window.painted_frame());
+        let is_line = |(shown, _): &&(String, String)| shown.starts_with("text \"const line");
+        frame.iter().filter(is_line).count()
+    };
+    assert_eq!(lines(cx), px(3_000. * 18.));
+    assert!((15..40).contains(&made(cx)), "{} lines", made(cx));
+    // The card shows the edit as it is now.
+    edit.diffs[0].new_text = "const line = 2;\n".repeat(4);
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(entries(&edit), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(lines(cx), px(4. * 18.));
+    assert_eq!(made(cx), 4 + 1);
+
+    // Two changes far apart, each with three lines beside it, and a row for those between.
+    let written = |line: &str| format!("{line}\n{}{line}\n", "const line = 3;\n".repeat(20));
+    edit.diffs[0].old_text = Some(written("before"));
+    edit.diffs[0].new_text = written("after");
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(entries(&edit), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(lines(cx), px(11. * 18.));
+    let between = cx.debug_bounds("tool-diff-gap-1-0-0").expect("the row");
+    assert_eq!(between.size.height, px(18.));
+    let first = cx.debug_bounds("tool-diff-line-1-0").expect("a line");
+    assert_eq!(between.top() - first.top(), px(5. * 18.));
+}
+
+/// The widest line sets how far an edit's lines scroll sideways, whatever it's written in: a
+/// Cyrillic comment has more bytes than a line of code twice as wide, whose end was out of
+/// reach.
+#[gpui::test]
+fn an_edits_widest_line_is_scrolled_to_its_end(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let code = "n".repeat(220);
+    let width = |comment: &str, cx: &mut VisualTestContext| {
+        let mut edit = completed_call("edit", "Edit", acp::ToolKind::Edit, None);
+        edit.diffs = vec![FileDiff {
+            path: "/tmp/demo/long.ts".into(),
+            old_text: None,
+            new_text: format!("// {comment}\nlet new = \"{code}\";\n"),
+            start_line: Some(1),
+        }];
+        let entries = vec![
+            Entry::UserMessage("Edit it".into()),
+            Entry::ToolCall(edit),
+            Entry::AgentMessage("Done.".into()),
+        ];
+        thread.update(cx, |thread, cx| thread.set_entries_for_test(entries, cx));
+        cx.run_until_parked();
+        if cx.debug_bounds("tool-diff-lines-1-0").is_none() {
+            open_work(&view, cx);
+            click("tool-call-row-1", cx);
+        }
+        let lines = cx.debug_bounds("tool-diff-lines-1-0");
+        lines.expect("the diff's lines").size.width
+    };
+    let latin = width("the total", cx);
+    assert_eq!(width(&"итог".repeat(40), cx), latin);
+}
+
 /// A long diff line is wider than its card and scrolls sideways inside it, while a vertical
 /// wheel keeps scrolling the conversation (`design/mobile-view`, topic 7 A).
 #[gpui::test]

@@ -8,7 +8,7 @@ use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::terminal::TerminalKey;
 use agentz_protocol::thread::{Entry, FileDiff, TurnOutcome, trim_message_text, without_handoff};
 use collections::HashSet;
-use gpui::{App, Context};
+use gpui::{App, Context, WeakEntity};
 use markdown::{Markdown, MarkdownOptions};
 use ui::prelude::*;
 use util::ResultExt as _;
@@ -84,6 +84,7 @@ impl AgentView {
                 continue;
             };
             changed.push(index);
+            self.forget_step_height(index);
             self.sync_entry(index, &entry, cx);
         }
         let setup_message = self.sync_setup_message(cx);
@@ -124,6 +125,7 @@ impl AgentView {
             && self.list_state.logical_scroll_top().item_ix <= self.entry_row(was_first))
         .then_some(was_first);
         self.laid_out_first_loaded = first_loaded;
+        self.rows_revision += 1;
         let old = std::mem::replace(&mut self.rows, timeline.rows);
         self.entry_rows = timeline.entry_rows;
         let new = &self.rows;
@@ -614,4 +616,15 @@ impl AgentView {
             }
         }
     }
+}
+
+/// Measures and draws an entry's row again. The list is laying its rows out, so it's after that.
+pub(super) fn remeasure_after_layout(view: WeakEntity<AgentView>, entry: usize, cx: &mut App) {
+    cx.defer(move |cx| {
+        view.update(cx, |view, cx| {
+            view.remeasure_entry(entry);
+            cx.notify();
+        })
+        .log_err();
+    });
 }

@@ -4,6 +4,8 @@
 //! away with the list. Rows are a wrapper and their content as separate elements, so the row
 //! swipe can slide the content sideways while a revealed action stays put underneath.
 
+use std::rc::Rc;
+
 use gpui::{
     Animation, AnimationExt as _, App, Context, FontWeight, ScrollSource, SharedString, TouchPhase,
     Window, ease_out_quint,
@@ -17,6 +19,7 @@ use super::thread_card::shown_title;
 use super::{ARCHIVED_PAGE_COUNT, SEARCH_KEY_CONTEXT, Sidebar, SidebarEvent, thread_element_id};
 use crate::NewThread;
 use crate::controls::fold_arrow;
+use crate::fixed_rows::{KnownRow, known_row};
 use crate::machines::{MachineId, Machines, Scope, ThreadKey};
 use crate::project_info::render_project_icon;
 use crate::project_store::ThreadStatus;
@@ -53,6 +56,14 @@ impl PhoneRow {
     /// Out of the way on a shelf, where one line says enough.
     fn is_shelved(&self) -> bool {
         self.is_snoozed || self.thread.archived_at.is_some()
+    }
+
+    fn height(&self) -> Rems {
+        if self.is_shelved() {
+            SHELF_ROW_HEIGHT
+        } else {
+            ROW_HEIGHT
+        }
     }
 }
 
@@ -151,11 +162,7 @@ impl Sidebar {
     }
 
     /// The search results as one flat list of phone rows, as t3code's flat results are.
-    fn render_phone_search_results(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_phone_search_results(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let results = self.search_results(cx);
         if results.is_empty() {
             return div()
@@ -172,15 +179,41 @@ impl Sidebar {
             .iter()
             .filter_map(|(machine, thread)| self.phone_row(*machine, thread.clone(), cx))
             .collect();
-        let rows = rows
-            .into_iter()
-            .map(|row| self.render_phone_row(row, window, cx))
-            .collect::<Vec<_>>();
-        v_flex().w_full().children(rows).into_any_element()
+        v_flex()
+            .w_full()
+            .children(self.render_phone_rows(rows, window, cx))
+            .into_any_element()
+    }
+
+    /// Rows one under the other, each made only while it's in view: a letter in the search finds
+    /// most of the archive, and all of it was laid out on every step of a scroll.
+    fn render_phone_rows(
+        &self,
+        rows: Vec<PhoneRow>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<KnownRow> {
+        let rem_size = window.rem_size();
+        rows.into_iter()
+            .map(|row| {
+                let height = row.height().to_pixels(rem_size);
+                let row = Rc::new(row);
+                let sidebar = cx.weak_entity();
+                known_row(
+                    height,
+                    move |window, cx| {
+                        sidebar
+                            .update(cx, |this, cx| this.render_phone_row(&row, window, cx))
+                            .unwrap_or_else(|_| gpui::Empty.into_any_element())
+                    },
+                    |_, _| {},
+                )
+            })
+            .collect()
     }
 
     /// The three sections (`thread-list-C`), each only while it has rows.
-    fn render_phone_sections(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_phone_sections(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         // Drafts are the desktop list's too: typed ones first in Recent, then the cards' threads
         // bucketed by what they need.
         let mut needs_you: Vec<PhoneRow> = Vec::new();
@@ -310,9 +343,7 @@ impl Sidebar {
                 warning,
                 "phone-section-needs-you",
             ));
-            for row in needs_you {
-                list = list.child(self.render_phone_row(row, window, cx));
-            }
+            list = list.children(self.render_phone_rows(needs_you, window, cx));
         }
         if !working.is_empty() {
             list = list.child(heading(
@@ -320,9 +351,7 @@ impl Sidebar {
                 colors.text_placeholder,
                 "phone-section-working",
             ));
-            for row in working {
-                list = list.child(self.render_phone_row(row, window, cx));
-            }
+            list = list.children(self.render_phone_rows(working, window, cx));
         }
         for (title, selector, rows) in [
             ("Recent", "phone-section-recent", recent_rows),
@@ -332,10 +361,9 @@ impl Sidebar {
             if rows.is_empty() {
                 continue;
             }
-            list = list.child(heading(title.into(), colors.text_placeholder, selector));
-            for row in rows {
-                list = list.child(self.render_phone_row(row, window, cx));
-            }
+            list = list
+                .child(heading(title.into(), colors.text_placeholder, selector))
+                .children(self.render_phone_rows(rows, window, cx));
         }
 
         if has_shelves {
@@ -351,9 +379,7 @@ impl Sidebar {
                 |this, _| this.snoozed_expanded = !this.snoozed_expanded,
                 cx,
             ));
-            for row in snoozed {
-                list = list.child(self.render_phone_row(row, window, cx));
-            }
+            list = list.children(self.render_phone_rows(snoozed, window, cx));
         }
         if archived_count > 0 {
             list = list.child(self.render_phone_shelf_header(
@@ -365,9 +391,7 @@ impl Sidebar {
                 |this, _| this.phone_archived_expanded = !this.phone_archived_expanded,
                 cx,
             ));
-            for row in archived {
-                list = list.child(self.render_phone_row(row, window, cx));
-            }
+            list = list.children(self.render_phone_rows(archived, window, cx));
             let hidden = archived_count.saturating_sub(self.archived_shown);
             if self.phone_archived_expanded && hidden > 0 {
                 list = list.child(
@@ -466,18 +490,13 @@ impl Sidebar {
     /// over the Snooze and Archive tiles while a long press hears the row.
     fn render_phone_row(
         &self,
-        row: PhoneRow,
+        row: &Rc<PhoneRow>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let key = row.key;
         let width = window.viewport_size().width;
         let press_row = row.clone();
-        let height = if row.is_shelved() {
-            SHELF_ROW_HEIGHT
-        } else {
-            ROW_HEIGHT
-        };
         let content = self.render_phone_row_content(row, false, cx);
         let swipe = self.phone_row_offset(key);
         let sidebar = cx.entity().downgrade();
@@ -486,7 +505,7 @@ impl Sidebar {
             .debug_selector(move || format!("phone-row-{}-{}", key.machine.slug(), key.thread.0))
             .relative()
             .overflow_hidden()
-            .h(height)
+            .h(row.height())
             .flex_none()
             .on_scroll(cx.listener(move |this, event: &gpui::ScrollEvent, _, _| {
                 if event.source == ScrollSource::Touch && event.touch_phase == TouchPhase::Started {
@@ -554,6 +573,7 @@ impl Sidebar {
                         let menu = builder(window, cx);
                         sidebar
                             .update(cx, |this, cx| {
+                                let row = PhoneRow::clone(&row);
                                 this.finish_phone_thread_menu(row, bounds, menu, window, cx)
                             })
                             .ok();
@@ -567,7 +587,7 @@ impl Sidebar {
     /// the thread when tapped.
     pub(super) fn render_phone_row_content(
         &self,
-        row: PhoneRow,
+        row: &PhoneRow,
         raised: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {

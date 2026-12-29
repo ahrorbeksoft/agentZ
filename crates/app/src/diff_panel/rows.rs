@@ -15,6 +15,10 @@ use super::DiffPanel;
 use crate::{open_in_editor, theme_colors};
 
 const TAB: &str = "    ";
+/// A longer line is cut: a rebuilt minified script or a drawing is one line of a million
+/// characters, all of them laid out on each frame its row is in. The file's View File has the
+/// rest.
+const MAX_LINE_LENGTH: usize = 2_000;
 
 /// One line of the panel's list.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -296,7 +300,7 @@ pub(super) fn render_row(
                         .when(line.kind == DiffLineKind::Context, |this| {
                             this.text_color(colors.text_muted)
                         })
-                        .child(line.text.replace('\t', TAB)),
+                        .child(shown_line(&line.text)),
                 )
                 .into_any_element()
         }
@@ -318,6 +322,14 @@ pub(super) fn render_row(
                     .color(Color::Warning),
             )
             .into_any_element(),
+    }
+}
+
+/// A line as it's drawn: its tabs as spaces, and cut where it's too long.
+fn shown_line(text: &str) -> String {
+    match text.char_indices().nth(MAX_LINE_LENGTH) {
+        Some((end, _)) => format!("{}…", text[..end].replace('\t', TAB)),
+        None => text.replace('\t', TAB),
     }
 }
 

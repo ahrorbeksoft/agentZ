@@ -225,48 +225,46 @@ impl BackgroundRegion {
             color,
         }
     }
-
-    fn can_merge_with(&self, other: &BackgroundRegion) -> bool {
-        if self.color != other.color {
-            return false;
-        }
-        if self.start_line == other.start_line && self.end_line == other.end_line {
-            return self.end_col + 1 == other.start_col || other.end_col + 1 == self.start_col;
-        }
-        if self.start_col == other.start_col && self.end_col == other.end_col {
-            return self.end_line + 1 == other.start_line || other.end_line + 1 == self.start_line;
-        }
-        false
-    }
-
-    fn merge_with(&mut self, other: &BackgroundRegion) {
-        self.start_line = self.start_line.min(other.start_line);
-        self.start_col = self.start_col.min(other.start_col);
-        self.end_line = self.end_line.max(other.end_line);
-        self.end_col = self.end_col.max(other.end_col);
-    }
 }
 
-/// Merge grid regions to minimize the number of rectangles.
-pub(super) fn merge_background_regions(regions: Vec<BackgroundRegion>) -> Vec<BackgroundRegion> {
-    let mut merged = regions;
-    let mut changed = true;
-    while changed {
-        changed = false;
-        let mut i = 0;
-        while i < merged.len() {
-            let mut j = i + 1;
-            while j < merged.len() {
-                if merged[i].can_merge_with(&merged[j]) {
-                    let other = merged.remove(j);
-                    merged[i].merge_with(&other);
-                    changed = true;
-                } else {
-                    j += 1;
-                }
-            }
-            i += 1;
+/// Merges the block characters' rectangles into as few as neighbors allow, in one pass: first
+/// those next to each other on the same lines, then those runs with one of the same columns
+/// right under them. Both matter: they're painted at unrounded positions, where unjoined
+/// neighbors can show a seam. They come as the cells do, by line and then by column, the lines
+/// of one cell after each other, so what ends just before or above one was the last there. A
+/// picture made of block characters has thousands, which comparing each with every other took a
+/// tenth of a second or more of every frame.
+pub(super) fn merge_block_regions(regions: Vec<BackgroundRegion>) -> Vec<BackgroundRegion> {
+    let mut runs: Vec<BackgroundRegion> = Vec::with_capacity(regions.len());
+    let mut last_on_lines: HashMap<(Hsla, i32, i32), usize> = HashMap::default();
+    for region in regions {
+        let lines = (region.color, region.start_line, region.end_line);
+        if let Some(run) = last_on_lines
+            .get(&lines)
+            .and_then(|index| runs.get_mut(*index))
+            && run.end_col + 1 == region.start_col
+        {
+            run.end_col = region.end_col;
+            continue;
         }
+        last_on_lines.insert(lines, runs.len());
+        runs.push(region);
+    }
+
+    let mut merged: Vec<BackgroundRegion> = Vec::with_capacity(runs.len());
+    let mut last_in_columns: HashMap<(Hsla, i32, i32), usize> = HashMap::default();
+    for run in runs {
+        let columns = (run.color, run.start_col, run.end_col);
+        if let Some(above) = last_in_columns
+            .get(&columns)
+            .and_then(|index| merged.get_mut(*index))
+            && above.end_line + 1 == run.start_line
+        {
+            above.end_line = run.end_line;
+            continue;
+        }
+        last_in_columns.insert(columns, merged.len());
+        merged.push(run);
     }
     merged
 }
@@ -432,7 +430,7 @@ pub fn layout_grid(
             color: region.color,
         })
         .collect();
-    let block_element_rects = merge_background_regions(block_element_regions)
+    let block_element_rects = merge_block_regions(block_element_regions)
         .into_iter()
         .map(|region| BlockElementLayoutRect {
             point: LayoutPoint::new(region.start_line, region.start_col),
@@ -607,7 +605,7 @@ fn push_block_element_region(
     let end_col = start_col + num_of_columns - 1;
 
     // Extend the previous region when possible (e.g. runs of `█` in a QR
-    // code) to keep the quadratic merge pass over a small input.
+    // code), which leaves less to merge.
     if let Some(last_region) = regions.last_mut()
         && last_region.color == color
         && last_region.start_line == start_line

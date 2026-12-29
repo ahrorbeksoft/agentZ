@@ -221,6 +221,25 @@ fn a_phones_terminals_fill_its_page(cx: &mut TestAppContext) {
     view.update(cx, |view, cx| view.run_command_for_test("terminal", cx));
     cx.run_until_parked();
     assert!(cx.debug_bounds("drawer-tab-4").is_some(), "another one");
+
+    // Only the shell in front streams its screen over the phone's connection, and none while
+    // the drawer is closed.
+    let streaming = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, cx| {
+            let (drawer, _) = view.drawer.as_ref().expect("the drawer");
+            drawer.read(cx).streaming_for_test(cx)
+        })
+    };
+    assert_eq!(streaming(cx), [4]);
+    click("drawer-tab-1", cx);
+    assert_eq!(streaming(cx), [1]);
+    for expected in [&[][..], &[1]] {
+        view.update_in(cx, |view, window, cx| {
+            view.toggle_terminal_drawer(window, cx)
+        });
+        cx.run_until_parked();
+        assert_eq!(streaming(cx), expected);
+    }
     // Its last shells end.
     list(&view, &[(1, None), (4, None)], cx);
     list(&view, &[], cx);

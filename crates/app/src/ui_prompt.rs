@@ -355,9 +355,11 @@ mod tests {
             answer
         };
         let answer = ask(&["OK"], cx);
+        assert!(cx.debug_bounds("prompt").is_some());
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
         assert_eq!(answer.now_or_never().expect("answered"), Ok(0));
+        assert!(cx.debug_bounds("prompt").is_none());
 
         let answer = ask(&["OK"], cx);
         cx.simulate_click(gpui::point(px(20.), px(20.)), gpui::Modifiers::none());

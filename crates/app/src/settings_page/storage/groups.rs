@@ -1,7 +1,8 @@
 //! The rows of Storage's groups: threads by project, worktrees and pastures, agents, Node.js
 //! and caches, each with what it takes, and deleting or clearing them after asking.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
 use std::time::SystemTime;
 
 use agentz_protocol::storage::{CheckoutStorage, Storage, StorageCache};
@@ -11,9 +12,11 @@ use projects::{ProjectId, Thread, ThreadId, WorkspaceKind};
 use ui::{Tooltip, prelude::*};
 use util::ResultExt as _;
 
+use super::super::rows::CardRow;
 use super::super::{SettingsPage, SettingsPageEvent};
 use super::{
-    CheckoutWork, StorageRow, THREAD_INDENT, format_size, render_storage_row, trash_button,
+    CheckoutWork, StorageRow, THREAD_INDENT, THREAD_ROW, format_size, render_storage_row,
+    trash_button,
 };
 use crate::confirm_dialog::ConfirmRequest;
 use crate::controls::fold_arrow;
@@ -104,11 +107,11 @@ impl SettingsPage {
     pub(super) fn render_project_threads(
         &self,
         machine: MachineId,
-        project: &ProjectThreads,
+        project: ProjectThreads,
         store: &ProjectStore,
         is_touch: bool,
         cx: &Context<Self>,
-    ) -> Vec<AnyElement> {
+    ) -> Vec<CardRow> {
         let key = (machine, project.project_id);
         let is_open = self.storage_page.open_projects.contains(&key);
         let (name, icon) = match store.project(project.project_id) {
@@ -152,7 +155,7 @@ impl SettingsPage {
             },
             cx,
         );
-        let mut rows = vec![
+        let mut rows = vec![CardRow::from(
             div()
                 .id(SharedString::from(format!(
                     "storage-project-toggle-{}",
@@ -168,7 +171,7 @@ impl SettingsPage {
                     cx.notify();
                 }))
                 .into_any_element(),
-        ];
+        )];
         if !is_open {
             return rows;
         }
@@ -178,16 +181,14 @@ impl SettingsPage {
             .get(&key)
             .copied()
             .unwrap_or(THREADS_INITIAL_COUNT);
-        rows.extend(
-            project
-                .threads
-                .iter()
-                .take(shown)
-                .map(|thread| self.render_thread_row(machine, thread, true, is_touch, cx)),
-        );
+        rows.extend(project.threads.into_iter().take(shown).map(|thread| {
+            CardRow::lazy(Some(THREAD_ROW), cx, move |this, cx| {
+                this.render_thread_row(machine, &thread, true, is_touch, cx)
+            })
+        }));
         let hidden = count.saturating_sub(shown);
         if hidden > 0 {
-            rows.push(
+            rows.push(CardRow::from(
                 h_flex()
                     .id(SharedString::from(format!(
                         "storage-show-more-{}",
@@ -215,7 +216,7 @@ impl SettingsPage {
                         cx.notify();
                     }))
                     .into_any_element(),
-            );
+            ));
         }
         rows
     }
@@ -225,6 +226,7 @@ impl SettingsPage {
         &self,
         client: &Entity<ServerClient>,
         checkout: &CheckoutStorage,
+        threads: &[ThreadId],
         store: &ProjectStore,
         is_touch: bool,
         cx: &Context<Self>,
@@ -236,10 +238,9 @@ impl SettingsPage {
                 || SharedString::from(checkout.repository.clone()),
                 |project| project.name(),
             );
-        let threads: Vec<&Thread> = store
-            .threads_in_folder(&checkout.path)
-            .into_iter()
-            .filter_map(|thread_id| store.thread(thread_id))
+        let threads: Vec<&Thread> = threads
+            .iter()
+            .filter_map(|thread_id| store.thread(*thread_id))
             .collect();
         let is_working = threads
             .iter()
@@ -694,6 +695,28 @@ pub(super) fn listed_threads(
         .collect();
     projects.sort_by_key(|project| std::cmp::Reverse(project.bytes));
     (chats, projects)
+}
+
+/// The threads that work in each worktree and pasture, gone through once for all of them.
+pub(super) fn threads_by_folder(
+    checkouts: &[CheckoutStorage],
+    store: &ProjectStore,
+) -> HashMap<PathBuf, Vec<ThreadId>> {
+    let mut folders: HashMap<PathBuf, Vec<ThreadId>> = checkouts
+        .iter()
+        .map(|checkout| (checkout.path.clone(), Vec::new()))
+        .collect();
+    if folders.is_empty() {
+        return folders;
+    }
+    for thread in store.threads() {
+        if let Some(folder) = store.thread_folder(thread.id)
+            && let Some(threads) = folders.get_mut(&folder)
+        {
+            threads.push(thread.id);
+        }
+    }
+    folders
 }
 
 /// The tag of a thread at work, and of a checkout one works in.

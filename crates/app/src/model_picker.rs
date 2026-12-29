@@ -26,7 +26,7 @@ use agentz_protocol::agents::{AgentId, AgentSettings, select_offers};
 use agentz_protocol::models::{self, FavoriteModel, ModelPreferences};
 use gpui::{
     App, Bounds, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding,
-    KeyContext, MouseDownEvent, Pixels, ScrollHandle, Subscription, Window,
+    KeyContext, MouseDownEvent, Pixels, ScrollHandle, Subscription, Task, Window,
 };
 use text_input::{TextInput, TextInputEvent};
 use ui::prelude::*;
@@ -539,6 +539,8 @@ pub struct ModelPicker {
     pub(super) options_scroll: ScrollHandle,
     /// The tabs whose agent was started to read what it offers now: running, or done.
     offer_reads: HashMap<usize, Option<reads::OfferRead>>,
+    /// The open tab's, until it has been open for a moment.
+    _waiting_read: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -628,6 +630,7 @@ impl ModelPicker {
             models_scroll: ScrollHandle::new(),
             options_scroll: ScrollHandle::new(),
             offer_reads: HashMap::new(),
+            _waiting_read: None,
             _subscriptions: subscriptions,
         };
         this.rebuild(cx);

@@ -203,7 +203,8 @@ impl Sidebar {
                     if *card == key)
             })
         });
-        if row_keys != self.thread_list_row_keys {
+        let rows_changed = row_keys != self.thread_list_row_keys;
+        if rows_changed {
             let spacing = self.estimated_shelf_spacing(&rows, window, cx);
             // Before the list forgets where it drew each row.
             self.plan_card_motion(&row_keys, spacing, window, cx);
@@ -237,8 +238,16 @@ impl Sidebar {
         let has_shelf = rows
             .iter()
             .any(|row| matches!(row, ThreadListRow::ShelfSpacing));
-        if !has_shelf || self.thread_list.max_offset_for_scrollbar().y > px(0.) {
+        if !has_shelf {
             self.shelf_spacing.set(px(0.));
+        } else if self.shelf_spacing.get() > px(0.) {
+            if rows_changed {
+                // Rows just added count as cards until they're measured, which says nothing of
+                // whether they fit: the estimate does, and the next frame checks it.
+                window.request_animation_frame();
+            } else if self.thread_list.max_offset_for_scrollbar().y > px(0.5) {
+                self.shelf_spacing.set(px(0.));
+            }
         }
 
         let rows = Rc::new(rows);
@@ -389,7 +398,7 @@ impl Sidebar {
             | ThreadListRowKey::Card(_)
             | ThreadListRowKey::DragCard(_) => card_height,
             ThreadListRowKey::DraftDivider => px(1.) + rem * 0.75,
-            ThreadListRowKey::Empty => px(32.),
+            ThreadListRowKey::Empty => rem * 2.,
             // 98 px at the default text size: its margins, line, gap and button.
             ThreadListRowKey::MachinesHidden => rem * 6.125,
             ThreadListRowKey::DragLabel(_) => super::drag::DRAG_LABEL_HEIGHT,
@@ -405,8 +414,9 @@ impl Sidebar {
             | ThreadListRowKey::SnoozedHeader
             | ThreadListRowKey::ShellsHeader
             | ThreadListRowKey::WorkspacesHeader
-            | ThreadListRowKey::ArchivedHeader => px(32.),
-            ThreadListRowKey::Slim(Shelf::Shells, _) => px(60.),
+            | ThreadListRowKey::ArchivedHeader => rem * 2.,
+            // 55 px at the default text size: its padding, its line and what's under it.
+            ThreadListRowKey::Slim(Shelf::Shells, _) => rem * 3.4375,
             ThreadListRowKey::Slim(..)
             | ThreadListRowKey::ArchivedRowPlaceholder
             | ThreadListRowKey::ShowMoreArchived => ARCHIVED_ROW_HEIGHT.to_pixels(rem),

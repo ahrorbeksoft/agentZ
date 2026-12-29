@@ -38,6 +38,7 @@ impl AgentView {
         self.phone_sheet = None;
         self.is_drawer_open = true;
         self.ensure_drawer(cx).update(cx, |drawer, cx| {
+            drawer.set_open(true, cx);
             if starts_first {
                 drawer.focus_when_drawn(cx)
             } else {

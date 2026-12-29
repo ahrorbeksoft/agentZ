@@ -69,7 +69,7 @@ impl Shell {
     /// some hasn't answered, it says so in place of Welcome.
     pub(super) fn render_mobile_home_body(&self, cx: &mut Context<Self>) -> AnyElement {
         if self.shows_mobile_list(cx) {
-            return self.sidebar.clone().into_any_element();
+            return self.draw_sidebar(cx);
         }
         match self.unanswered_machine(cx) {
             Some((label, status)) => self.render_mobile_waiting(&label, &status, cx),

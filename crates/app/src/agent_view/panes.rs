@@ -21,6 +21,7 @@ use crate::open_in_editor::{self, Choices, OpenWith};
 use crate::panel_layouts::{MIN_AGENT_PANEL_WIDTH, PanelLayouts, ThreadPanel};
 use crate::terminal_drawer::{TerminalDrawer, TerminalDrawerEvent};
 use crate::thread_inspector::{ThreadInspector, ThreadInspectorEvent, inspector_width};
+use crate::view_part::still;
 
 use super::{AgentView, AgentViewEvent, ComposerDraft, MAX_CONTENT_WIDTH};
 
@@ -376,11 +377,15 @@ impl AgentView {
             self.is_drawer_open = false;
             self.drawer_full_screen = false;
             if let Some((drawer, _)) = &self.drawer {
-                drawer.update(cx, |drawer, cx| drawer.set_full_screen(false, cx));
+                drawer.update(cx, |drawer, cx| {
+                    drawer.set_full_screen(false, cx);
+                    drawer.set_open(false, cx);
+                });
             }
             window.focus(&self.focus_handle(cx), cx);
         } else if self.can_have_terminals(cx) {
             let drawer = self.ensure_drawer(cx);
+            drawer.update(cx, |drawer, cx| drawer.set_open(true, cx));
             self.is_drawer_open = true;
             window.focus(&drawer.focus_handle(cx), cx);
         }
@@ -577,7 +582,7 @@ impl AgentView {
                 })
                 .border_t_1()
                 .border_color(cx.theme().colors().border)
-                .child(drawer.clone())
+                .child(still(drawer))
                 .into_any_element(),
         )
     }

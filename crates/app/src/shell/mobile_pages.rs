@@ -9,6 +9,7 @@ use super::mobile_layers::MobileLayer;
 use crate::edge_swipe::{self, edge_swipe_layer, render_edge_swipe};
 use crate::machines::ThreadKey;
 use crate::responsive::SafeAreaInsets;
+use crate::view_part::still;
 
 /// A page lower than this keeps its height for the conversation.
 const LOW_PAGE_HEIGHT: Pixels = px(540.);
@@ -139,7 +140,7 @@ impl Shell {
             Some(MobileLayer::Changes(panel)) => div()
                 .debug_selector(|| "diff-panel".into())
                 .size_full()
-                .child(panel)
+                .child(still(&panel))
                 .into_any_element(),
             // The thread's view draws its terminals in the conversation's place.
             Some(MobileLayer::Terminals(_)) | None => {

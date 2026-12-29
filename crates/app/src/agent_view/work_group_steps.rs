@@ -12,11 +12,12 @@ use gpui::{
     linear_color_stop, linear_gradient, point, size,
 };
 use ui::{ScrollAxes, Scrollbars, WithScrollbar as _, prelude::*};
-use util::ResultExt as _;
 
+use super::entries::remeasure_after_layout;
 use super::tool_call::tool_call_motion_key;
 use super::work_groups::thought_motion_key;
 use super::{AgentView, Row};
+use crate::fixed_rows::known_row;
 
 /// A closed step's row until it's drawn, t3code's `compactWorkEntryHeight`.
 const STEP_ROW_HEIGHT: Pixels = px(24.);
@@ -29,6 +30,8 @@ pub(super) struct StepsScroll {
     drawn_steps: Rc<Cell<usize>>,
     /// Each step's row as last drawn closed, by its entry.
     closed_heights: Rc<RefCell<HashMap<usize, Pixels>>>,
+    /// How wide the box was and how large the text as they were drawn.
+    measured_at: Rc<Cell<(Pixels, Pixels)>>,
 }
 
 #[cfg(test)]
@@ -39,6 +42,13 @@ impl StepsScroll {
 }
 
 impl AgentView {
+    /// A step changed, so its row may have another height.
+    pub(super) fn forget_step_height(&self, entry: usize) {
+        for scroll in self.group_scrolls.borrow().values() {
+            scroll.closed_heights.borrow_mut().remove(&entry);
+        }
+    }
+
     /// Scrolls an opened run to the step find is showing, counting only the rows it draws.
     pub(super) fn scroll_run_to_step(&self, entry: usize, cx: &App) {
         let Some(Row::Group(group)) = self.rows.get(self.entry_row(entry)) else {
@@ -56,11 +66,13 @@ impl AgentView {
             .scroll_to_item(step);
     }
 
-    /// The rows of the run starting at `start`, its `steps` with their entries' indices.
+    /// The rows of the run starting at `start`, its `steps` as their entries' indices. The box
+    /// shows about a dozen, so of those drawn before only the ones in view, and those open, are
+    /// made.
     pub(super) fn render_group_steps(
         &self,
         start: usize,
-        steps: &[(usize, Entry)],
+        entries: Vec<usize>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -72,54 +84,82 @@ impl AgentView {
             .or_default()
             .clone();
         let handle = scroll.handle;
+        // At another width or text size every row is measured again.
+        let measured_at = (handle.bounds().size.width, window.rem_size());
+        if scroll.measured_at.replace(measured_at) != measured_at {
+            scroll.closed_heights.borrow_mut().clear();
+        }
         // t3code's `shouldFollowWorkGroupAppend`: a step coming while the box shows its end
         // (or all of it) is scrolled into view; scrolled up, the box stays where it is.
-        let drawn = scroll.drawn_steps.replace(steps.len());
+        let drawn = scroll.drawn_steps.replace(entries.len());
         let shows_end = handle.offset().y <= px(1.) - handle.max_offset().y;
-        if drawn > 0 && steps.len() > drawn && shows_end {
+        if drawn > 0 && entries.len() > drawn && shows_end {
             handle.scroll_to_bottom();
         }
         // t3code's `expandedContentHeight`: the box is 18 rem plus what its opened rows add,
         // so opening a row moves no row and the box scrolls as far as before. That is all its
         // rows less what they overflow 18 rem by closed, which a spacer after them takes
         // back, so the box grows with a row as it opens.
-        let opened: Vec<bool> = steps
+        let opened: Vec<bool> = entries
             .iter()
-            .map(|(index, entry)| self.is_step_open(*index, entry, cx))
+            .map(|index| {
+                let entry = self.thread.read(cx).entries().get(*index);
+                entry.is_some_and(|entry| self.is_step_open(*index, entry, cx))
+            })
             .collect();
-        let entries: Vec<usize> = steps.iter().map(|(index, _)| *index).collect();
+        let known: Vec<Option<Pixels>> = {
+            let heights = scroll.closed_heights.borrow();
+            let known = entries
+                .iter()
+                .zip(&opened)
+                .map(|(index, is_open)| (!is_open).then(|| heights.get(index).copied()).flatten());
+            known.collect()
+        };
         let closed = closed_height(&entries, &scroll.closed_heights.borrow());
         let max_height = rems(18.).to_pixels(window.rem_size());
         let overflow = (closed - max_height).max(px(0.));
-        let rows: Vec<AnyElement> = steps
+        let view = cx.entity().downgrade();
+        let rows: Vec<AnyElement> = entries
             .iter()
-            .map(|(index, entry)| {
-                self.render_work_row(*index, entry, index + 1 == entry_count, window, cx)
+            .zip(&known)
+            .map(|(&index, known)| {
+                let is_last = index + 1 == entry_count;
+                let Some(height) = *known else {
+                    return self.render_step(index, is_last, window, cx);
+                };
+                let heights = scroll.closed_heights.clone();
+                let (made, resized) = (view.clone(), view.clone());
+                known_row(
+                    height,
+                    move |window, cx| {
+                        made.update(cx, |view, cx| view.render_step(index, is_last, window, cx))
+                            .unwrap_or_else(|_| gpui::Empty.into_any_element())
+                    },
+                    // What's above it stays where it is; the run is drawn again with it.
+                    move |height, cx| {
+                        heights.borrow_mut().insert(index, height);
+                        remeasure_after_layout(resized, start, cx);
+                    },
+                )
+                .into_any_element()
             })
             .collect();
-        let view = cx.entity().downgrade();
         let measured = handle.clone();
         let steps = v_flex()
             .on_children_prepainted(move |_, _, cx| {
                 let mut heights = scroll.closed_heights.borrow_mut();
                 for (row, entry) in entries.iter().enumerate() {
-                    if let (false, Some(bounds)) = (opened[row], measured.bounds_for_item(row)) {
+                    if known[row].is_none()
+                        && let (false, Some(bounds)) = (opened[row], measured.bounds_for_item(row))
+                    {
                         heights.insert(*entry, bounds.size.height);
                     }
                 }
                 if (closed_height(&entries, &heights) - closed).abs() < px(0.5) {
                     return;
                 }
-                let view = view.clone();
                 // A new row drawn at another height than it was taken for changes the spacer.
-                // The list is laying its rows out, so the run's row is drawn again after.
-                cx.defer(move |cx| {
-                    view.update(cx, |view, cx| {
-                        view.remeasure_entry(start);
-                        cx.notify();
-                    })
-                    .log_err();
-                });
+                remeasure_after_layout(view.clone(), start, cx);
             })
             .id(("work-group-steps", start))
             .debug_selector(move || format!("work-group-steps-{start}"))
@@ -191,6 +231,19 @@ impl AgentView {
                 cx,
             )
             .into_any_element()
+    }
+
+    fn render_step(
+        &self,
+        index: usize,
+        is_last: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        match self.thread.read(cx).entries().get(index).cloned() {
+            Some(entry) => self.render_work_row(index, &entry, is_last, window, cx),
+            None => gpui::Empty.into_any_element(),
+        }
     }
 
     /// Whether a step's row is open or still moving between open and closed, so its height
