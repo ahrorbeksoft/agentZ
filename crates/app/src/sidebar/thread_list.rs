@@ -3,7 +3,6 @@
 
 use gpui::{App, Entity};
 use projects::Thread;
-use ui::prelude::*;
 
 use super::Sidebar;
 use super::parts::is_listed_in_sidebar;
@@ -49,15 +48,5 @@ impl Sidebar {
             .filter_map(|(machine, thread)| Some((self.store(machine, cx)?, thread)))
             .filter(|(store, thread)| !store.read(cx).is_thread_snoozed(thread.id, now))
             .collect()
-    }
-
-    /// Only says so: the main area's Welcome page has Add Project….
-    pub(super) fn render_empty_state(&self) -> impl IntoElement {
-        v_flex()
-            .flex_1()
-            .items_center()
-            .justify_center()
-            .p_4()
-            .child(Label::new("No projects yet").color(Color::Muted))
     }
 }

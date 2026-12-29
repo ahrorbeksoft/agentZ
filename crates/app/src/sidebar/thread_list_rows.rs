@@ -715,7 +715,9 @@ impl Sidebar {
                     self.render_thread_card(store, thread.clone(), project, None, *status, cx);
                 self.render_moving_card(*key, card, cx)
             }
+            // Only says so: the main area's Welcome page has Add Project….
             ThreadListRow::Empty { has_projects } => h_flex()
+                .debug_selector(|| "empty-sidebar".into())
                 .h_8()
                 .px_2p5()
                 .child(

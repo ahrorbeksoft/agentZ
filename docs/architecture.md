@@ -1028,7 +1028,9 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   selected machines" with Show All Machines (`ThreadListRow::MachinesHidden`). The filter
   keeps the machines left out (`AppSettings::thread_machines`, a `sheet_header::Filter`, so
   a machine added later shows) in the app's settings beside the picked project, so it lasts
-  across launches as that does. Each
+  across launches as that does. An empty list otherwise has one small line at its top left,
+  whatever is missing (`ThreadListRow::Empty`): "No chats yet" with Chats picked, "No projects
+  yet" without one, or "No threads yet". Each
   machine's server reads the branch checked out in its projects' folders, worktrees and pastures
   and Workspaces threads' folders every 5 seconds and when a new one appears
   (`Server::refresh_git_heads`, `repositories::read_git_head`), and sends them with the
