@@ -1883,7 +1883,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
     with a credential for that session as its `Authorization`. The relay checks the
     credential, its account's reach and `Mcp-Session-Id` ownership, swaps in the grant's token
     and passes requests and responses through verbatim (SSE included). It renews a token near
-    its end, and once on a 401, single-flight per server. Other headers pass through.
+    its end, and once on a 401, single-flight per server; a renewal that fails for now leaves
+    the sign-in, and the call says to try again. Other headers pass through.
     `agentz-server mcp-bridge --server <name>` posts each stdio line to the same route,
     with the session id and negotiated version, or the version a 2026-07-28 request names in
     `_meta` (for that request alone), and `Mcp-Method` and, for `tools/call`, `prompts/get`
