@@ -119,11 +119,16 @@ impl TerminalColor {
     pub const BACKGROUND: Self = Self::Named(257);
 }
 
+/// What's at its default is left out: each colored word of a screen carries one, and a program
+/// that scrolls sends every line again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
 pub struct TerminalStyle {
+    #[serde(skip_serializing_if = "is_foreground")]
     pub foreground: TerminalColor,
+    #[serde(skip_serializing_if = "is_background")]
     pub background: TerminalColor,
-    #[serde(default, skip_serializing_if = "is_zero")]
+    #[serde(skip_serializing_if = "is_zero")]
     pub flags: u16,
 }
 
@@ -155,6 +160,14 @@ impl Default for TerminalStyle {
             flags: 0,
         }
     }
+}
+
+fn is_foreground(color: &TerminalColor) -> bool {
+    *color == TerminalColor::FOREGROUND
+}
+
+fn is_background(color: &TerminalColor) -> bool {
+    *color == TerminalColor::BACKGROUND
 }
 
 fn is_zero(value: &u16) -> bool {

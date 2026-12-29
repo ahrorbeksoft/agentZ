@@ -6326,7 +6326,7 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   the app's own for This Mac) as `run --handoff` with a socket pair
   as its stdin, flushes `state.json`, pauses every terminal's event loop and
   sends a JSON manifest (each terminal's key, spawn, size, title and its screen and scrollback
-  as escape sequences, `screen_replay`), then the listening socket, the pages server's
+  as escape sequences, links and the cursor's shape too, `screen_replay`), then the listening socket, the pages server's
   listening socket (`pages.rs`: the old server holds its kept port until it exits, so the new
   one couldn't bind it, and links would break), the Agent HTTPS exit's listening sockets and
   its loopback route's (the same reason) and the PTYs over `SCM_RIGHTS`. The new server

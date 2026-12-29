@@ -145,6 +145,18 @@ pub fn to_esc_str(
 ) -> Option<Cow<'static, str>> {
     let modifiers = TerminalModifiers::new(keystroke);
 
+    // Ctrl with a letter is the letter's place in the alphabet, with Shift and in either case
+    // too: `Ctrl+C`, as most write it, is `ctrl-c`.
+    if let [letter] = keystroke.key.as_bytes()
+        && letter.is_ascii_alphabetic()
+        && matches!(
+            modifiers,
+            TerminalModifiers::Ctrl | TerminalModifiers::CtrlShift
+        )
+    {
+        return Some(Cow::Owned(control_code(*letter).to_string()));
+    }
+
     // Manual Bindings including modifiers
     let manual_esc_str: Option<&'static str> = match (keystroke.key.as_ref(), &modifiers) {
         //Basic special keys
@@ -199,58 +211,6 @@ pub fn to_esc_str(
         ("f20", TerminalModifiers::None) => Some("\x1b[34~"),
         // NumpadEnter, Action::Esc("\n".into());
         //Mappings for caret notation keys
-        ("a", TerminalModifiers::Ctrl) => Some("\x01"), //1
-        ("A", TerminalModifiers::CtrlShift) => Some("\x01"), //1
-        ("b", TerminalModifiers::Ctrl) => Some("\x02"), //2
-        ("B", TerminalModifiers::CtrlShift) => Some("\x02"), //2
-        ("c", TerminalModifiers::Ctrl) => Some("\x03"), //3
-        ("C", TerminalModifiers::CtrlShift) => Some("\x03"), //3
-        ("d", TerminalModifiers::Ctrl) => Some("\x04"), //4
-        ("D", TerminalModifiers::CtrlShift) => Some("\x04"), //4
-        ("e", TerminalModifiers::Ctrl) => Some("\x05"), //5
-        ("E", TerminalModifiers::CtrlShift) => Some("\x05"), //5
-        ("f", TerminalModifiers::Ctrl) => Some("\x06"), //6
-        ("F", TerminalModifiers::CtrlShift) => Some("\x06"), //6
-        ("g", TerminalModifiers::Ctrl) => Some("\x07"), //7
-        ("G", TerminalModifiers::CtrlShift) => Some("\x07"), //7
-        ("h", TerminalModifiers::Ctrl) => Some("\x08"), //8
-        ("H", TerminalModifiers::CtrlShift) => Some("\x08"), //8
-        ("i", TerminalModifiers::Ctrl) => Some("\x09"), //9
-        ("I", TerminalModifiers::CtrlShift) => Some("\x09"), //9
-        ("j", TerminalModifiers::Ctrl) => Some("\x0a"), //10
-        ("J", TerminalModifiers::CtrlShift) => Some("\x0a"), //10
-        ("k", TerminalModifiers::Ctrl) => Some("\x0b"), //11
-        ("K", TerminalModifiers::CtrlShift) => Some("\x0b"), //11
-        ("l", TerminalModifiers::Ctrl) => Some("\x0c"), //12
-        ("L", TerminalModifiers::CtrlShift) => Some("\x0c"), //12
-        ("m", TerminalModifiers::Ctrl) => Some("\x0d"), //13
-        ("M", TerminalModifiers::CtrlShift) => Some("\x0d"), //13
-        ("n", TerminalModifiers::Ctrl) => Some("\x0e"), //14
-        ("N", TerminalModifiers::CtrlShift) => Some("\x0e"), //14
-        ("o", TerminalModifiers::Ctrl) => Some("\x0f"), //15
-        ("O", TerminalModifiers::CtrlShift) => Some("\x0f"), //15
-        ("p", TerminalModifiers::Ctrl) => Some("\x10"), //16
-        ("P", TerminalModifiers::CtrlShift) => Some("\x10"), //16
-        ("q", TerminalModifiers::Ctrl) => Some("\x11"), //17
-        ("Q", TerminalModifiers::CtrlShift) => Some("\x11"), //17
-        ("r", TerminalModifiers::Ctrl) => Some("\x12"), //18
-        ("R", TerminalModifiers::CtrlShift) => Some("\x12"), //18
-        ("s", TerminalModifiers::Ctrl) => Some("\x13"), //19
-        ("S", TerminalModifiers::CtrlShift) => Some("\x13"), //19
-        ("t", TerminalModifiers::Ctrl) => Some("\x14"), //20
-        ("T", TerminalModifiers::CtrlShift) => Some("\x14"), //20
-        ("u", TerminalModifiers::Ctrl) => Some("\x15"), //21
-        ("U", TerminalModifiers::CtrlShift) => Some("\x15"), //21
-        ("v", TerminalModifiers::Ctrl) => Some("\x16"), //22
-        ("V", TerminalModifiers::CtrlShift) => Some("\x16"), //22
-        ("w", TerminalModifiers::Ctrl) => Some("\x17"), //23
-        ("W", TerminalModifiers::CtrlShift) => Some("\x17"), //23
-        ("x", TerminalModifiers::Ctrl) => Some("\x18"), //24
-        ("X", TerminalModifiers::CtrlShift) => Some("\x18"), //24
-        ("y", TerminalModifiers::Ctrl) => Some("\x19"), //25
-        ("Y", TerminalModifiers::CtrlShift) => Some("\x19"), //25
-        ("z", TerminalModifiers::Ctrl) => Some("\x1a"), //26
-        ("Z", TerminalModifiers::CtrlShift) => Some("\x1a"), //26
         ("@", TerminalModifiers::Ctrl) => Some("\x00"), //0
         ("[", TerminalModifiers::Ctrl) => Some("\x1b"), //27
         ("\\", TerminalModifiers::Ctrl) => Some("\x1c"), //28
@@ -316,15 +276,17 @@ pub fn to_esc_str(
             return Some(Cow::Owned(format!("\x1b{key}")));
         } else if keystroke.modifiers.shift {
             return Some(Cow::Owned(format!("\x1b{}", key.to_ascii_uppercase())));
-        } else if keystroke.modifiers.control && key.is_ascii_lowercase() {
-            return Some(Cow::Owned(format!(
-                "\x1b{}",
-                (key as u8 - b'a' + 1) as char
-            )));
+        } else if keystroke.modifiers.control && key.is_ascii_alphabetic() {
+            return Some(Cow::Owned(format!("\x1b{}", control_code(key as u8))));
         }
     }
 
     None
+}
+
+/// What Ctrl makes of a letter, as caret notation has it: `a` is `\x01`, `z` is `\x1a`.
+fn control_code(letter: u8) -> char {
+    char::from(letter & 0x1f)
 }
 
 ///   Code     Modifiers
@@ -380,6 +342,7 @@ mod test {
         assert_eq!(bytes("ctrl-c"), Some(b"\x03".to_vec()));
         assert_eq!(bytes("ctrl+c"), Some(b"\x03".to_vec()));
         assert_eq!(bytes("C-c"), Some(b"\x03".to_vec()));
+        assert_eq!(bytes("Ctrl+C"), Some(b"\x03".to_vec()));
         assert_eq!(bytes("esc"), Some(b"\x1b".to_vec()));
         assert_eq!(bytes("shift-tab"), Some(b"\x1b[Z".to_vec()));
         assert_eq!(bytes("space"), Some(b" ".to_vec()));
@@ -438,26 +401,19 @@ mod test {
 
     #[test]
     fn test_ctrl_codes() {
-        let letters_lower = 'a'..='z';
-        let letters_upper = 'A'..='Z';
-        let mode = Modes::APP_CURSOR;
-
-        for (lower, upper) in letters_lower.zip(letters_upper) {
-            assert_eq!(
-                to_esc_str(
-                    &Keystroke::parse(&format!("ctrl-shift-{}", lower)).unwrap(),
-                    mode,
-                    false
-                ),
-                to_esc_str(
-                    &Keystroke::parse(&format!("ctrl-{}", upper)).unwrap(),
-                    mode,
-                    false
-                ),
-                "On letter: {}/{}",
-                lower,
-                upper
-            )
+        for (letter, code) in ('a'..='z').zip('\x01'..='\x1a') {
+            let upper = letter.to_ascii_uppercase();
+            for key in [
+                format!("ctrl-{letter}"),
+                format!("ctrl-{upper}"),
+                format!("ctrl-shift-{letter}"),
+            ] {
+                assert_eq!(
+                    to_esc_str(&Keystroke::parse(&key).unwrap(), Modes::APP_CURSOR, false),
+                    Some(code.to_string().into()),
+                    "{key}"
+                );
+            }
         }
     }
 
