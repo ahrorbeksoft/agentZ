@@ -8,7 +8,7 @@ use pulldown_cmark::{
 use std::{ops::Range, sync::Arc};
 use util::markdown::generate_heading_slug;
 
-use crate::{html, path_range::PathWithRange};
+use crate::{formulas, html, path_range::PathWithRange};
 
 pub const PARSE_OPTIONS: Options = Options::ENABLE_TABLES
     .union(Options::ENABLE_FOOTNOTES)
@@ -26,7 +26,11 @@ pub const PARSE_OPTIONS: Options = Options::ENABLE_TABLES
 struct ParseState {
     events: Vec<(Range<usize>, MarkdownEvent)>,
     root_block_starts: Vec<usize>,
-    depth: usize,
+    /// Where the starts of the elements around the next event are in `events`.
+    open_elements: Vec<usize>,
+    /// The end of the paragraph a formula of its own lines was taken out of, while what follows
+    /// it there isn't known.
+    split_paragraph_end: Option<usize>,
 }
 
 #[derive(Debug, Default)]
@@ -62,18 +66,25 @@ impl ParseState {
     fn push_event(&mut self, range: Range<usize>, event: MarkdownEvent) {
         match &event {
             MarkdownEvent::Start(_) => {
-                if self.depth == 0 {
+                if self.open_elements.is_empty() {
                     self.root_block_starts.push(range.start);
                     self.events.push((range.clone(), MarkdownEvent::RootStart));
                 }
-                self.depth += 1;
+                self.open_elements.push(self.events.len());
                 self.events.push((range, event));
             }
-            MarkdownEvent::End(_) => {
+            MarkdownEvent::End(tag) => {
+                let start = self.open_elements.pop();
+                let range = match start {
+                    // What's left of a paragraph after a formula starts there.
+                    Some(start) if *tag == MarkdownTagEnd::Paragraph => {
+                        self.events[start].0.clone()
+                    }
+                    _ => range,
+                };
                 self.events.push((range.clone(), event));
-                if self.depth > 0 {
-                    self.depth -= 1;
-                    if self.depth == 0 {
+                if start.is_some() {
+                    if self.open_elements.is_empty() {
                         let root_block_index = self.root_block_starts.len() - 1;
                         self.events
                             .push((range, MarkdownEvent::RootEnd(root_block_index)));
@@ -81,7 +92,7 @@ impl ParseState {
                 }
             }
             MarkdownEvent::Rule => {
-                if self.depth == 0 && !range.is_empty() {
+                if self.open_elements.is_empty() && !range.is_empty() {
                     self.root_block_starts.push(range.start);
                     let root_block_index = self.root_block_starts.len() - 1;
                     self.events.push((range.clone(), MarkdownEvent::RootStart));
@@ -96,6 +107,92 @@ impl ParseState {
                 self.events.push((range, event));
             }
         }
+    }
+
+    /// Whether what comes next starts a line of a paragraph's or a list item's own.
+    fn at_block_line_start(&self) -> bool {
+        let Some(open) = self.open_elements.last().copied() else {
+            return false;
+        };
+        let is_block = matches!(
+            self.events[open].1,
+            MarkdownEvent::Start(MarkdownTag::Paragraph | MarkdownTag::Item)
+        );
+        let is_line_start = open + 1 == self.events.len()
+            || matches!(
+                self.events.last(),
+                Some((_, MarkdownEvent::SoftBreak | MarkdownEvent::HardBreak))
+            );
+        is_block && is_line_start
+    }
+
+    /// Adds a formula that has its lines to itself as a code block, ending the paragraph it's in
+    /// before it. [`Self::go_on_after_formula_block`] follows.
+    fn push_formula_block(&mut self, text: &str, range: Range<usize>) {
+        while let Some((_, MarkdownEvent::SoftBreak | MarkdownEvent::HardBreak)) =
+            self.events.last()
+        {
+            self.events.pop();
+        }
+        if let Some(open) = self.open_elements.last().copied()
+            && let (paragraph, MarkdownEvent::Start(MarkdownTag::Paragraph)) =
+                self.events[open].clone()
+        {
+            self.split_paragraph_end = Some(paragraph.end);
+            if open + 1 == self.events.len() {
+                self.events.pop();
+                self.open_elements.pop();
+                if self.open_elements.is_empty() {
+                    // The root block the paragraph had begun.
+                    self.events.pop();
+                    self.root_block_starts.pop();
+                }
+            } else {
+                let end = self
+                    .events
+                    .last()
+                    .map_or(range.start, |(range, _)| range.end);
+                self.events[open].0.end = end;
+                if self.open_elements.len() == 1 {
+                    self.events[open - 1].0.end = end;
+                }
+                self.push_event(
+                    paragraph.start..end,
+                    MarkdownEvent::End(MarkdownTagEnd::Paragraph),
+                );
+            }
+        }
+        let lines = formulas::content_lines(text, range.clone());
+        let content_range = lines.first().map_or(range.start, |line| line.start)
+            ..lines.last().map_or(range.start, |line| line.end);
+        let metadata = CodeBlockMetadata {
+            line_count: text[content_range.clone()].matches('\n').count(),
+            content_range,
+            is_fenced_closed: true,
+        };
+        self.push_event(
+            range.clone(),
+            MarkdownEvent::Start(MarkdownTag::CodeBlock {
+                kind: CodeBlockKind::Fenced,
+                metadata,
+            }),
+        );
+        for line in lines {
+            self.push_event(line, MarkdownEvent::Text);
+        }
+        self.push_event(range, MarkdownEvent::End(MarkdownTagEnd::CodeBlock));
+    }
+
+    /// Goes on with the paragraph a formula was taken out of, from where its text goes on.
+    /// Returns whether there's nothing left of it, so its end is to be passed over.
+    fn go_on_after_formula_block(&mut self, next_start: Option<usize>) -> bool {
+        let Some(end) = self.split_paragraph_end.take() else {
+            return false;
+        };
+        if let Some(start) = next_start {
+            self.push_event(start..end, MarkdownEvent::Start(MarkdownTag::Paragraph));
+        }
+        next_start.is_none()
     }
 }
 
@@ -286,6 +383,7 @@ pub(crate) fn parse_markdown_with_options(
         parse_heading_slugs,
         parse_metadata_blocks,
         true,
+        false,
     )
 }
 
@@ -295,7 +393,18 @@ pub(crate) fn parse_markdown_with_punctuation(
     parse_heading_slugs: bool,
     parse_metadata_blocks: bool,
     smart_punctuation: bool,
+    parse_formulas: bool,
 ) -> ParsedMarkdownData {
+    // The parser reads the copy; every range it gives is read from the text itself.
+    let formulas_copy = parse_formulas
+        .then(|| formulas::copy_for_parsing(text))
+        .flatten();
+    let parsed_text = formulas_copy.as_ref().map_or(text, |copy| &copy.text);
+    // A string the parser gives rather than a range has the copy's stand-ins in it.
+    let kept = |parsed: CowStr<'_>| match &formulas_copy {
+        Some(copy) => copy.with_signs(&parsed),
+        None => parsed.into_string(),
+    };
     let mut state = ParseState::default();
     let mut language_names = HashSet::default();
     let mut language_paths = HashSet::default();
@@ -309,7 +418,7 @@ pub(crate) fn parse_markdown_with_punctuation(
     let mut current_metadata_block_start = None;
     let mut metadata_block_content_range: Option<Range<usize>> = None;
     let mut frontmatter = Vec::new();
-    if parse_metadata_blocks && let Some(candidate) = yaml_frontmatter_candidate(text) {
+    if parse_metadata_blocks && let Some(candidate) = yaml_frontmatter_candidate(parsed_text) {
         let mut parser = Parser::new_ext(
             candidate,
             PARSE_OPTIONS.union(Options::ENABLE_YAML_STYLE_METADATA_BLOCKS),
@@ -333,7 +442,12 @@ pub(crate) fn parse_markdown_with_punctuation(
     } else {
         PARSE_OPTIONS.difference(Options::ENABLE_SMART_PUNCTUATION)
     };
-    let parser = Parser::new_ext(&text[body_start..], parse_options);
+    let parse_options = if formulas_copy.is_some() {
+        parse_options.union(Options::ENABLE_MATH)
+    } else {
+        parse_options
+    };
+    let parser = Parser::new_ext(&parsed_text[body_start..], parse_options);
     let mut link_definition_spans = parser
         .reference_definitions()
         .iter()
@@ -397,9 +511,9 @@ pub(crate) fn parse_markdown_with_punctuation(
                         within_link = true;
                         MarkdownTag::Link {
                             link_type,
-                            dest_url: SharedString::from(dest_url.into_string()),
-                            title: SharedString::from(title.into_string()),
-                            id: SharedString::from(id.into_string()),
+                            dest_url: SharedString::from(kept(dest_url)),
+                            title: SharedString::from(kept(title)),
+                            id: SharedString::from(kept(id)),
                         }
                     }
                     pulldown_cmark::Tag::MetadataBlock(kind) => {
@@ -444,6 +558,7 @@ pub(crate) fn parse_markdown_with_punctuation(
                             is_fenced_closed,
                         };
 
+                        let info = kept(info.clone());
                         let info = info.trim();
                         let kind = if info.is_empty() {
                             has_untagged_code_block = true;
@@ -469,17 +584,17 @@ pub(crate) fn parse_markdown_with_punctuation(
                         classes,
                         attrs,
                     } => {
-                        let id = id.map(|id| SharedString::from(id.into_string()));
+                        let id = id.map(|id| SharedString::from(kept(id)));
                         let classes = classes
                             .into_iter()
-                            .map(|c| SharedString::from(c.into_string()))
+                            .map(|class| SharedString::from(kept(class)))
                             .collect();
                         let attrs = attrs
                             .into_iter()
                             .map(|(key, value)| {
                                 (
-                                    SharedString::from(key.into_string()),
-                                    value.map(|v| SharedString::from(v.into_string())),
+                                    SharedString::from(kept(key)),
+                                    value.map(|value| SharedString::from(kept(value))),
                                 )
                             })
                             .collect();
@@ -494,7 +609,7 @@ pub(crate) fn parse_markdown_with_punctuation(
                     pulldown_cmark::Tag::List(start_number) => MarkdownTag::List(start_number),
                     pulldown_cmark::Tag::Item => MarkdownTag::Item,
                     pulldown_cmark::Tag::FootnoteDefinition(label) => {
-                        MarkdownTag::FootnoteDefinition(SharedString::from(label.to_string()))
+                        MarkdownTag::FootnoteDefinition(SharedString::from(kept(label)))
                     }
                     pulldown_cmark::Tag::Table(alignments) => {
                         within_table = true;
@@ -515,9 +630,9 @@ pub(crate) fn parse_markdown_with_punctuation(
                         id,
                     } => MarkdownTag::Image {
                         link_type,
-                        dest_url: SharedString::from(dest_url.into_string()),
-                        title: SharedString::from(title.into_string()),
-                        id: SharedString::from(id.into_string()),
+                        dest_url: SharedString::from(kept(dest_url)),
+                        title: SharedString::from(kept(title)),
+                        id: SharedString::from(kept(id)),
                     },
                     pulldown_cmark::Tag::HtmlBlock => MarkdownTag::HtmlBlock, // this is handled above separately
                     pulldown_cmark::Tag::DefinitionList => MarkdownTag::DefinitionList,
@@ -558,17 +673,13 @@ pub(crate) fn parse_markdown_with_punctuation(
                 state.push_event(range, MarkdownEvent::End(tag));
             }
             pulldown_cmark::Event::Text(parsed) => {
-                fn event_for(
-                    text: &str,
-                    range: Range<usize>,
-                    str: &str,
-                ) -> (Range<usize>, MarkdownEvent) {
-                    if str == &text[range.clone()] {
+                let event_for = |range: Range<usize>, str: &str| {
+                    if str == &parsed_text[range.clone()] {
                         (range, MarkdownEvent::Text)
                     } else {
-                        (range, MarkdownEvent::SubstitutedText(str.to_owned()))
+                        (range, MarkdownEvent::SubstitutedText(kept(str.into())))
                     }
-                }
+                };
 
                 if within_metadata {
                     match &mut metadata_block_content_range {
@@ -583,7 +694,7 @@ pub(crate) fn parse_markdown_with_punctuation(
                 }
 
                 if within_code_block {
-                    let (range, event) = event_for(text, range, &parsed);
+                    let (range, event) = event_for(range, &parsed);
                     state.push_event(range, event);
                     continue;
                 }
@@ -631,6 +742,8 @@ pub(crate) fn parse_markdown_with_punctuation(
                 for range in &ranges {
                     merged_text.push_str(&range.parsed);
                 }
+                // An address goes on over a "$", which has as many bytes as its stand-in.
+                let merged_text = kept(merged_text.into());
 
                 let mut ranges = ranges.into_iter().peekable();
 
@@ -648,7 +761,7 @@ pub(crate) fn parse_markdown_with_punctuation(
                             .is_some_and(|range| range.merged_range.end <= link_start_in_merged)
                         {
                             let range = ranges.next().unwrap();
-                            let (range, event) = event_for(text, range.source_range, &range.parsed);
+                            let (range, event) = event_for(range.source_range, &range.parsed);
                             state.push_event(range, event);
                         }
 
@@ -659,7 +772,6 @@ pub(crate) fn parse_markdown_with_punctuation(
                         if prefix_len > 0 {
                             let (head, tail) = range.parsed.split_at(prefix_len);
                             let (event_range, event) = event_for(
-                                text,
                                 range.source_range.start..range.source_range.start + prefix_len,
                                 head,
                             );
@@ -679,7 +791,7 @@ pub(crate) fn parse_markdown_with_punctuation(
                         {
                             let range = ranges.next().unwrap();
                             link_end_in_source = range.source_range.end;
-                            link_events.push(event_for(text, range.source_range, &range.parsed));
+                            link_events.push(event_for(range.source_range, &range.parsed));
                         }
 
                         if let Some(range) = ranges.peek_mut() {
@@ -687,7 +799,6 @@ pub(crate) fn parse_markdown_with_punctuation(
                             if prefix_len > 0 {
                                 let (head, tail) = range.parsed.split_at(prefix_len);
                                 link_events.push(event_for(
-                                    text,
                                     range.source_range.start..range.source_range.start + prefix_len,
                                     head,
                                 ));
@@ -716,7 +827,7 @@ pub(crate) fn parse_markdown_with_punctuation(
                 }
 
                 for range in ranges {
-                    let (range, event) = event_for(text, range.source_range, &range.parsed);
+                    let (range, event) = event_for(range.source_range, &range.parsed);
                     state.push_event(range, event);
                 }
             }
@@ -726,7 +837,7 @@ pub(crate) fn parse_markdown_with_punctuation(
                     content_range.start + range.start..content_range.end + range.start;
                 let source = &text[content_range.clone()];
                 let event = if within_table && source.contains(r"\|") {
-                    MarkdownEvent::SubstitutedCode(parsed.to_string())
+                    MarkdownEvent::SubstitutedCode(kept(parsed))
                 } else {
                     MarkdownEvent::Code
                 };
@@ -742,7 +853,7 @@ pub(crate) fn parse_markdown_with_punctuation(
             }
             pulldown_cmark::Event::FootnoteReference(label) => state.push_event(
                 range,
-                MarkdownEvent::FootnoteReference(SharedString::from(label.to_string())),
+                MarkdownEvent::FootnoteReference(SharedString::from(kept(label))),
             ),
             pulldown_cmark::Event::SoftBreak => state.push_event(range, MarkdownEvent::SoftBreak),
             pulldown_cmark::Event::HardBreak => state.push_event(range, MarkdownEvent::HardBreak),
@@ -750,7 +861,52 @@ pub(crate) fn parse_markdown_with_punctuation(
             pulldown_cmark::Event::TaskListMarker(checked) => {
                 state.push_event(range, MarkdownEvent::TaskListMarker(checked))
             }
-            pulldown_cmark::Event::InlineMath(_) | pulldown_cmark::Event::DisplayMath(_) => {}
+            pulldown_cmark::Event::InlineMath(_) | pulldown_cmark::Event::DisplayMath(_) => {
+                let ends_line = matches!(
+                    parser.peek(),
+                    None | Some((
+                        pulldown_cmark::Event::SoftBreak
+                            | pulldown_cmark::Event::HardBreak
+                            | pulldown_cmark::Event::End(
+                                pulldown_cmark::TagEnd::Paragraph | pulldown_cmark::TagEnd::Item
+                            ),
+                        _
+                    ))
+                );
+                if ends_line && formulas::is_display(text, &range) && state.at_block_line_start() {
+                    state.push_formula_block(text, range);
+                    // The break after it is the block's own end.
+                    while let Some((
+                        pulldown_cmark::Event::SoftBreak | pulldown_cmark::Event::HardBreak,
+                        _,
+                    )) = parser.peek()
+                    {
+                        parser.next();
+                    }
+                    let next_start = parser.peek().and_then(|(event, range)| match event {
+                        pulldown_cmark::Event::End(_) => None,
+                        _ => Some(range.start),
+                    });
+                    if state.go_on_after_formula_block(next_start) {
+                        parser.next();
+                    }
+                    continue;
+                }
+                let content_range = formulas::content_range(text, range);
+                let source = &text[content_range.clone()];
+                let is_escaped = within_table && source.contains(r"\|");
+                let event = if is_escaped || source.contains('\n') {
+                    let source = if is_escaped {
+                        source.replace(r"\|", "|")
+                    } else {
+                        source.to_string()
+                    };
+                    MarkdownEvent::SubstitutedCode(source.replace('\n', " "))
+                } else {
+                    MarkdownEvent::Code
+                };
+                state.push_event(content_range, event)
+            }
         }
     }
 
@@ -1063,10 +1219,10 @@ mod tests {
     use super::MarkdownTag::*;
     use super::*;
 
-    const CONDITIONAL_OPTIONS: Options = Options::ENABLE_YAML_STYLE_METADATA_BLOCKS;
-    const UNWANTED_OPTIONS: Options = Options::ENABLE_MATH
-        .union(Options::ENABLE_DEFINITION_LIST)
-        .union(Options::ENABLE_WIKILINKS);
+    const CONDITIONAL_OPTIONS: Options =
+        Options::ENABLE_YAML_STYLE_METADATA_BLOCKS.union(Options::ENABLE_MATH);
+    const UNWANTED_OPTIONS: Options =
+        Options::ENABLE_DEFINITION_LIST.union(Options::ENABLE_WIKILINKS);
 
     #[test]
     fn all_options_considered() {
@@ -1508,14 +1664,16 @@ mod tests {
 
     #[test]
     fn test_plain_punctuation() {
-        let plain = parse_markdown_with_punctuation("\"a\" -- it's...", false, false, false, false);
+        let plain =
+            parse_markdown_with_punctuation("\"a\" -- it's...", false, false, false, false, false);
         assert!(
             plain
                 .events
                 .iter()
                 .all(|(_, event)| !matches!(event, MarkdownEvent::SubstitutedText(_)))
         );
-        let smart = parse_markdown_with_punctuation("\"a\" -- it's...", false, false, false, true);
+        let smart =
+            parse_markdown_with_punctuation("\"a\" -- it's...", false, false, false, true, false);
         assert!(
             smart
                 .events
@@ -2120,5 +2278,140 @@ mod tests {
                 "unrecognized inline HTML \"{input}\" should not emit HardBreak"
             );
         }
+    }
+
+    /// The text as it's drawn: `code` for inline code, [code] for a block, everything else as
+    /// it reads, a new paragraph after "¶".
+    fn drawn(text: &str) -> String {
+        let parsed = parse_markdown_with_punctuation(text, false, false, false, false, true);
+        let mut drawn = String::new();
+        for (range, event) in &parsed.events {
+            match event {
+                Text => drawn.push_str(&text[range.clone()]),
+                SubstitutedText(text) => drawn.push_str(text),
+                Code => drawn.push_str(&format!("`{}`", &text[range.clone()])),
+                SubstitutedCode(code) => drawn.push_str(&format!("`{code}`")),
+                Start(CodeBlock { .. }) => drawn.push('['),
+                End(MarkdownTagEnd::CodeBlock) => drawn.push(']'),
+                Start(Strong) | End(MarkdownTagEnd::Strong) => drawn.push('*'),
+                End(MarkdownTagEnd::Paragraph) => drawn.push('¶'),
+                SoftBreak => drawn.push(' '),
+                Start(Item) => drawn.push('•'),
+                End(MarkdownTagEnd::TableCell) => drawn.push('|'),
+                _ => {}
+            }
+        }
+        drawn
+    }
+
+    #[test]
+    fn prices_and_shell_names_are_not_formulas() {
+        for (text, expected) in [
+            ("**$5** to **$10**", "*$5* to *$10*¶"),
+            ("It costs **$5**, not **$7**.", "It costs *$5*, not *$7*.¶"),
+            ("$5-$10", "$5-$10¶"),
+            ("US$5 or A$6", "US$5 or A$6¶"),
+            ("from $5 to $10 a month", "from $5 to $10 a month¶"),
+            ("$HOME/$USER", "$HOME/$USER¶"),
+            ("${A}${B}", "${A}${B}¶"),
+            ("$(pwd)/$(date)", "$(pwd)/$(date)¶"),
+            ("a $ b $ c", "a $ b $ c¶"),
+            (r"\$a\$ stays", "$a$ stays¶"),
+            ("$a\n\nb$", "$a¶b$¶"),
+            ("- $5\n- 6$", "•$5•6$"),
+            ("run `$a$` and ``x`$b$``", "run `$a$` and `x`$b$`¶"),
+            ("```sh\n$a$ $$b$$\n```", "[$a$ $$b$$\n]"),
+            ("    $a$\n", "[$a$\n]"),
+            ("$$$", "$$$¶"),
+            ("not ended $x", "not ended $x¶"),
+            ("$$\nx = 1", "$$ x = 1¶"),
+            // A text with everything that can stand in for a sign keeps its formulas as typed.
+            ("%@;?,^ $5 $a$", "%@;?,^ $5 $a$¶"),
+            ("%@ $5 $a$; $6?", "%@ $5 `a`; $6?¶"),
+        ] {
+            assert_eq!(drawn(text), expected, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn formulas_are_code_exactly_as_written() {
+        for (text, expected) in [
+            ("$a^2 + b^2 = c^2$", "`a^2 + b^2 = c^2`¶"),
+            (r"$$\int_0^1 x^2 \, dx$$", r"[\int_0^1 x^2 \, dx]"),
+            (
+                r"it’s $t = s \cdot (1 - r)$, so $40 becomes $35.",
+                r"it’s `t = s \cdot (1 - r)`, so $40 becomes $35.¶",
+            ),
+            (r"**$x$** and ($y$)", "*`x`* and (`y`)¶"),
+            (r"so $$x_i \% y$$ holds", r"so `x_i \% y` holds¶"),
+            (r"$a *b* _c_ &amp; \{d$", r"`a *b* _c_ &amp; \{d`¶"),
+            (r"with \(a \, b\) in it", r"with `a \, b` in it¶"),
+            (r"\(x\)", "`x`¶"),
+            (r"see \[1\] here", "see [1] here¶"),
+            ("\\[\nx \\\\\ny\n\\]", "[x \\\\\ny]"),
+            // Lines that would begin a list, a heading or a quote.
+            ("$$\na\n+ b\n- c\n# d\n= e\n$$", "[a\n+ b\n- c\n# d\n= e]"),
+            ("Then:\n$$\nx\n$$\nas **said**.", "Then:¶[x]as *said*.¶"),
+            ("Then:\n$$ x $$", "Then:¶[x]"),
+            ("- one\n  $$\n  x\n    y\n  $$\n- two", "•one[x\n  y]•two"),
+            ("> $$\n> x\n> y\n> $$", "[x\ny]"),
+            ("a $x +\ny$ b", "a `x + y` b¶"),
+            (
+                "|a|b|\n|-|-|\n|$x$|$y \\| z$|\n|$5|6$|",
+                "a|b|`x`|`y | z`|$5|6$|",
+            ),
+        ] {
+            assert_eq!(drawn(text), expected, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_text_with_formulas_keeps_its_signs_elsewhere() {
+        let text = "$x$ at https://example.com/?$top=1 or [here](/$id$ \"$5\")";
+        let parsed = parse_markdown_with_punctuation(text, false, false, false, false, true);
+        let links = parsed
+            .events
+            .iter()
+            .filter_map(|(_, event)| match event {
+                Start(Link {
+                    dest_url, title, ..
+                }) => Some((dest_url.as_ref(), title.as_ref())),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            links,
+            [("https://example.com/?$top=1", ""), ("/$id$", "$5")]
+        );
+        // Prices alone don't turn their text into a substituted one.
+        assert!(
+            parsed
+                .events
+                .iter()
+                .all(|(_, event)| !matches!(event, SubstitutedText(_)))
+        );
+    }
+
+    #[test]
+    fn a_formula_between_lines_splits_their_paragraph() {
+        let text = "a\n$$x$$\nb";
+        let parsed = parse_markdown_with_punctuation(text, false, false, false, false, true);
+        assert_eq!(parsed.root_block_starts, [0, 2, 8]);
+        assert_eq!(
+            parsed
+                .events
+                .iter()
+                .filter(|(_, event)| matches!(event, RootStart | RootEnd(_)))
+                .cloned()
+                .collect::<Vec<_>>(),
+            [
+                (0..1, RootStart),
+                (0..1, RootEnd(0)),
+                (2..7, RootStart),
+                (2..7, RootEnd(1)),
+                (8..9, RootStart),
+                (8..9, RootEnd(2)),
+            ]
+        );
     }
 }
