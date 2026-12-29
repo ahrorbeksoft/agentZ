@@ -27,6 +27,7 @@ impl Shell {
         };
         view.update(cx, |view, cx| match transfer {
             Transfer::Files(files) => view.attach_browser_files(files, window, cx),
+            Transfer::Refused(reasons) => view.attachments_refused(&reasons, cx),
             Transfer::Folder(name) => view.attachment_failed(
                 format!("{name} is a folder, which a browser can't attach. Drop its files."),
                 cx,

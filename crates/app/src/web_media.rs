@@ -11,6 +11,8 @@ use futures::channel::oneshot;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast as _, JsValue};
 
+use crate::web_storage::js_error;
+
 thread_local! {
     /// Each sound's player, made the first time it plays, by its asset's path.
     static PLAYERS: RefCell<HashMap<&'static str, web_sys::HtmlAudioElement>> =
@@ -109,11 +111,4 @@ fn start_speaking(words: &str) -> Result<(oneshot::Receiver<Result<()>>, Speakin
             _listeners: (on_end, on_error),
         },
     ))
-}
-
-fn js_error(error: JsValue) -> anyhow::Error {
-    anyhow!(
-        "{}",
-        error.as_string().unwrap_or_else(|| format!("{error:?}"))
-    )
 }

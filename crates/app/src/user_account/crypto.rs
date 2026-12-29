@@ -150,17 +150,15 @@ mod platform {
     use wasm_bindgen::{JsCast as _, JsValue};
     use wasm_bindgen_futures::JsFuture;
 
-    use super::{DerivedKeys, KEY_LEN, NONCE_LEN, SALT_LEN, split_master_key};
+    use crate::web_storage::js_error;
 
-    fn js_err(err: JsValue) -> anyhow::Error {
-        anyhow!("{}", err.as_string().unwrap_or_else(|| format!("{err:?}")))
-    }
+    use super::{DerivedKeys, KEY_LEN, NONCE_LEN, SALT_LEN, split_master_key};
 
     fn web_crypto() -> Result<web_sys::Crypto> {
         web_sys::window()
             .context("no browser window")?
             .crypto()
-            .map_err(js_err)
+            .map_err(js_error)
     }
 
     fn subtle() -> Result<web_sys::SubtleCrypto> {
@@ -168,7 +166,7 @@ mod platform {
     }
 
     fn obj_set(obj: &Object, key: &str, value: JsValue) -> Result<()> {
-        Reflect::set(obj, &JsValue::from_str(key), &value).map_err(js_err)?;
+        Reflect::set(obj, &JsValue::from_str(key), &value).map_err(js_error)?;
         Ok(())
     }
 
@@ -176,7 +174,7 @@ mod platform {
         let mut salt = [0u8; SALT_LEN];
         web_crypto()?
             .get_random_values_with_u8_array(&mut salt)
-            .map_err(js_err)?;
+            .map_err(js_error)?;
         Ok(BASE64.encode(salt))
     }
 
@@ -194,10 +192,10 @@ mod platform {
         let base_key = JsFuture::from(
             subtle
                 .import_key_with_str("raw", &pw_bytes, "PBKDF2", false, &usages)
-                .map_err(js_err)?,
+                .map_err(js_error)?,
         )
         .await
-        .map_err(js_err)?;
+        .map_err(js_error)?;
 
         let params = Object::new();
         obj_set(&params, "name", JsValue::from_str("PBKDF2"))?;
@@ -208,10 +206,10 @@ mod platform {
         let bits = JsFuture::from(
             subtle
                 .derive_bits_with_object(&params, base_key.unchecked_ref(), (KEY_LEN * 8) as u32)
-                .map_err(js_err)?,
+                .map_err(js_error)?,
         )
         .await
-        .map_err(js_err)?;
+        .map_err(js_error)?;
         let derived = Uint8Array::new(&bits).to_vec();
         let master_key: [u8; KEY_LEN] = derived
             .try_into()
@@ -228,10 +226,10 @@ mod platform {
         JsFuture::from(
             subtle
                 .import_key_with_object("raw", &key_bytes, &algo, false, &usages)
-                .map_err(js_err)?,
+                .map_err(js_error)?,
         )
         .await
-        .map_err(js_err)
+        .map_err(js_error)
     }
 
     pub(crate) async fn encrypt_vault(
@@ -241,7 +239,7 @@ mod platform {
         let mut nonce_bytes = [0u8; NONCE_LEN];
         web_crypto()?
             .get_random_values_with_u8_array(&mut nonce_bytes)
-            .map_err(js_err)?;
+            .map_err(js_error)?;
         let key = import_aes_key(&vault_key, "encrypt").await?;
         let params = Object::new();
         obj_set(&params, "name", JsValue::from_str("AES-GCM"))?;
@@ -254,10 +252,10 @@ mod platform {
         let encrypted = JsFuture::from(
             subtle()?
                 .encrypt_with_object_and_buffer_source(&params, key.unchecked_ref(), &data)
-                .map_err(js_err)?,
+                .map_err(js_error)?,
         )
         .await
-        .map_err(js_err)?;
+        .map_err(js_error)?;
         let bytes = Uint8Array::new(&encrypted).to_vec();
         Ok((BASE64.encode(nonce_bytes), BASE64.encode(bytes)))
     }
@@ -282,7 +280,7 @@ mod platform {
         let decrypted = JsFuture::from(
             subtle()?
                 .decrypt_with_object_and_buffer_source(&params, key.unchecked_ref(), &data)
-                .map_err(js_err)?,
+                .map_err(js_error)?,
         )
         .await
         .map_err(|_| anyhow!("couldn't decrypt vault (wrong password or corrupted data)"))?;

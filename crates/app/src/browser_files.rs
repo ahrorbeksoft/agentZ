@@ -12,11 +12,19 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast as _, JsValue};
 use wasm_bindgen_futures::JsFuture;
 
+use crate::web_storage::js_error;
+
 /// A file the user picked: its name, or its path inside the picked folder with `/` between
 /// names, and its bytes.
 pub struct PickedFile {
     pub path: String,
     pub bytes: Vec<u8>,
+}
+
+/// What came of picking: the files, and why any others were left out, in a sentence each.
+pub struct Picked {
+    pub files: Vec<PickedFile>,
+    pub refused: Vec<String>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -29,11 +37,34 @@ pub struct PickOptions {
     /// The device's camera rather than its files (`capture="environment"`), for the phone's
     /// Camera tile: browsers ignore it on a desktop, which shows the picker as before.
     pub capture: bool,
+    /// The most bytes a file has, or a folder's files together. Nothing larger is read, since
+    /// the page's memory never shrinks again and a file it has no room for ends the app.
+    pub max_size: Option<usize>,
+}
+
+/// A file's bytes, or why it can't be taken.
+pub(crate) async fn read(file: &web_sys::File, max_size: Option<usize>) -> Result<Vec<u8>, String> {
+    if let Some(max_size) = max_size
+        && file.size() > max_size as f64
+    {
+        return Err(format!(
+            "{} is larger than {} MB.",
+            file.name(),
+            max_size >> 20
+        ));
+    }
+    match JsFuture::from(file.array_buffer()).await {
+        Ok(buffer) => Ok(js_sys::Uint8Array::new(&buffer).to_vec()),
+        Err(error) => {
+            log::error!("couldn't read {}: {:#}", file.name(), js_error(error));
+            Err(format!("Couldn't read {}.", file.name()))
+        }
+    }
 }
 
 /// Opens the browser's file picker. Call it while handling a click: browsers open it only for
 /// what the user just did. `None` when the user closes it without picking.
-pub fn pick(options: PickOptions) -> impl Future<Output = Result<Option<Vec<PickedFile>>>> {
+pub fn pick(options: PickOptions) -> impl Future<Output = Result<Option<Picked>>> {
     let opened = open_picker(options);
     async move {
         let (input, picked, _listeners) = opened?;
@@ -41,15 +72,15 @@ pub fn pick(options: PickOptions) -> impl Future<Output = Result<Option<Vec<Pick
             return Ok(None);
         }
         let files = input.files().context("the browser gave no files")?;
-        let mut picked = Vec::new();
+        let mut picked = Picked {
+            files: Vec::new(),
+            refused: Vec::new(),
+        };
+        let mut folder_size = 0.;
         for index in 0..files.length() {
             let Some(file) = files.get(index) else {
                 continue;
             };
-            let buffer = JsFuture::from(file.array_buffer())
-                .await
-                .map_err(js_error)
-                .with_context(|| format!("reading {}", file.name()))?;
             // web-sys doesn't bind `webkitRelativePath`, which every browser has.
             let path = js_sys::Reflect::get(&file, &"webkitRelativePath".into())
                 .ok()
@@ -61,10 +92,28 @@ pub fn pick(options: PickOptions) -> impl Future<Output = Result<Option<Vec<Pick
                 Some((_, inside)) if options.folder => inside.to_string(),
                 _ => file.name(),
             };
-            picked.push(PickedFile {
-                path,
-                bytes: js_sys::Uint8Array::new(&buffer).to_vec(),
-            });
+            // A clone's `.git` and Finder's `.DS_Store` aren't part of a folder's work.
+            if options.folder
+                && path
+                    .split('/')
+                    .any(|name| name == ".git" || name == ".DS_Store")
+            {
+                continue;
+            }
+            if options.folder
+                && let Some(max_size) = options.max_size
+            {
+                folder_size += file.size();
+                if folder_size > max_size as f64 {
+                    anyhow::bail!("The folder is larger than {} MB.", max_size >> 20);
+                }
+            }
+            match read(&file, options.max_size).await {
+                Ok(bytes) => picked.files.push(PickedFile { path, bytes }),
+                // Half a folder is no use.
+                Err(reason) if options.folder => return Err(anyhow!(reason)),
+                Err(reason) => picked.refused.push(reason),
+            }
         }
         Ok(Some(picked))
     }
@@ -117,15 +166,32 @@ fn open_picker(
     Ok((input, receiver, (changed, cancelled)))
 }
 
-/// Saves `bytes` as a download named `name`, as the desktop app saves a file where the user
-/// picks.
-pub fn download(name: &str, bytes: &[u8], mime_type: &str) -> Result<()> {
+/// An address of the bytes for this page, let go once a tab or a download had a minute to read
+/// them.
+fn blob_url(bytes: &[u8], mime_type: &str) -> Result<String> {
     let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes));
     let properties = web_sys::BlobPropertyBag::new();
     properties.set_type(mime_type);
     let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &properties)
         .map_err(js_error)?;
     let url = web_sys::Url::create_object_url_with_blob(&blob).map_err(js_error)?;
+    let revoke = Closure::once_into_js({
+        let url = url.clone();
+        move || {
+            web_sys::Url::revoke_object_url(&url).ok();
+        }
+    });
+    web_sys::window()
+        .context("no window")?
+        .set_timeout_with_callback_and_timeout_and_arguments_0(revoke.unchecked_ref(), 60_000)
+        .map_err(js_error)?;
+    Ok(url)
+}
+
+/// Saves `bytes` as a download named `name`, as the desktop app saves a file where the user
+/// picks.
+pub fn download(name: &str, bytes: &[u8], mime_type: &str) -> Result<()> {
+    let url = blob_url(bytes, mime_type)?;
     let anchor: web_sys::HtmlAnchorElement = document()?
         .create_element("a")
         .map_err(js_error)?
@@ -134,14 +200,6 @@ pub fn download(name: &str, bytes: &[u8], mime_type: &str) -> Result<()> {
     anchor.set_href(&url);
     anchor.set_download(name);
     anchor.click();
-    // The download reads the URL after the click returns.
-    let revoke = Closure::once_into_js(move || {
-        web_sys::Url::revoke_object_url(&url).ok();
-    });
-    web_sys::window()
-        .context("no window")?
-        .set_timeout_with_callback_and_timeout_and_arguments_0(revoke.unchecked_ref(), 60_000)
-        .map_err(js_error)?;
     Ok(())
 }
 
@@ -153,12 +211,7 @@ pub fn show(name: &str, bytes: &[u8]) -> Result<()> {
     let Some(mime_type) = shown_type(name, bytes) else {
         return download(name, bytes, "application/octet-stream");
     };
-    let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes));
-    let properties = web_sys::BlobPropertyBag::new();
-    properties.set_type(mime_type);
-    let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &properties)
-        .map_err(js_error)?;
-    let url = web_sys::Url::create_object_url_with_blob(&blob).map_err(js_error)?;
+    let url = blob_url(bytes, mime_type)?;
     let window = web_sys::window().context("no window")?;
     // Browsers open a tab only for what the user just did; the file came back within the
     // moment that counts as the click.
@@ -166,16 +219,8 @@ pub fn show(name: &str, bytes: &[u8]) -> Result<()> {
         .open_with_url_and_target(&url, "_blank")
         .map_err(js_error)?;
     if opened.is_none() {
-        web_sys::Url::revoke_object_url(&url).ok();
         return download(name, bytes, mime_type);
     }
-    // Kept a while for the tab to load it.
-    let revoke = Closure::once_into_js(move || {
-        web_sys::Url::revoke_object_url(&url).ok();
-    });
-    window
-        .set_timeout_with_callback_and_timeout_and_arguments_0(revoke.unchecked_ref(), 60_000)
-        .map_err(js_error)?;
     Ok(())
 }
 
@@ -218,11 +263,4 @@ fn document() -> Result<web_sys::Document> {
         .context("no window")?
         .document()
         .context("no document")
-}
-
-fn js_error(error: JsValue) -> anyhow::Error {
-    anyhow!(
-        "{}",
-        error.as_string().unwrap_or_else(|| format!("{error:?}"))
-    )
 }

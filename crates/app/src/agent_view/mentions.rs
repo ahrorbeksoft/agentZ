@@ -25,6 +25,8 @@ use crate::times::format_relative_time;
 
 use super::AgentView;
 use super::attachments::image_format;
+#[cfg(target_family = "wasm")]
+use agentz_protocol::attachments::MAX_ATTACHMENT_SIZE;
 
 impl AgentView {
     /// Puts a mention's chip in place of `range` (or the selection).
@@ -606,15 +608,22 @@ impl AgentView {
         let picked = crate::browser_files::pick(crate::browser_files::PickOptions {
             accept: Some("image/*"),
             multiple: true,
-            folder: false,
-            capture: false,
+            max_size: Some(MAX_ATTACHMENT_SIZE),
+            ..Default::default()
         });
         cx.spawn_in(window, async move |this, cx| {
             let files = match picked.await {
-                Ok(Some(files)) => files,
+                Ok(Some(picked)) => {
+                    this.update(cx, |this, cx| this.attachments_refused(&picked.refused, cx))
+                        .log_err();
+                    picked.files
+                }
                 Ok(None) => return,
                 Err(error) => {
-                    log::error!("failed to pick images: {error:#}");
+                    this.update(cx, |this, cx| {
+                        this.attachment_failed(format!("Couldn't open the files: {error:#}"), cx)
+                    })
+                    .log_err();
                     return;
                 }
             };
@@ -663,15 +672,22 @@ impl AgentView {
         let picked = crate::browser_files::pick(crate::browser_files::PickOptions {
             accept: None,
             multiple: true,
-            folder: false,
-            capture: false,
+            max_size: Some(MAX_ATTACHMENT_SIZE),
+            ..Default::default()
         });
         cx.spawn_in(window, async move |this, cx| {
             let files = match picked.await {
-                Ok(Some(files)) => files,
+                Ok(Some(picked)) => {
+                    this.update(cx, |this, cx| this.attachments_refused(&picked.refused, cx))
+                        .log_err();
+                    picked.files
+                }
                 Ok(None) => return,
                 Err(error) => {
-                    log::error!("failed to pick files: {error:#}");
+                    this.update(cx, |this, cx| {
+                        this.attachment_failed(format!("Couldn't open the files: {error:#}"), cx)
+                    })
+                    .log_err();
                     return;
                 }
             };
@@ -715,15 +731,23 @@ impl AgentView {
         let picked = crate::browser_files::pick(crate::browser_files::PickOptions {
             accept: Some("image/*"),
             multiple: false,
-            folder: false,
             capture: true,
+            max_size: Some(MAX_ATTACHMENT_SIZE),
+            ..Default::default()
         });
         cx.spawn_in(window, async move |this, cx| {
             let files = match picked.await {
-                Ok(Some(files)) => files,
+                Ok(Some(picked)) => {
+                    this.update(cx, |this, cx| this.attachments_refused(&picked.refused, cx))
+                        .log_err();
+                    picked.files
+                }
                 Ok(None) => return,
                 Err(error) => {
-                    log::error!("failed to pick from the camera: {error:#}");
+                    this.update(cx, |this, cx| {
+                        this.attachment_failed(format!("Couldn't open the files: {error:#}"), cx)
+                    })
+                    .log_err();
                     return;
                 }
             };
