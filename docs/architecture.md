@@ -7475,7 +7475,7 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
     itself: the user presses for it, so the page is no open redirect. The page's own CSS and
     script are the only ones it runs, and nothing may frame it.
   - *What the app holds*: a client id the Worker sealed and doesn't store, an access token of
-    an hour, and a refresh token that changes with each use (two uses within a minute, an app's processes
+    an hour, and a refresh token that changes with each use (two uses within ten seconds, an app's processes
     renewing at once, get the same new one); the Worker keeps hashes. An older
     refresh token than the last two ends the approval. So do Remove, 30 days unused, a
     password change and the account's deletion, each from the next call on, as every call
@@ -7489,8 +7489,9 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
     what the level may call (`TOOLS`), whatever the Worker let by. Setup tools go by their
     catalog tier: `Read` at both levels, `Runs` at Full access, and what asks the user in a card
     never; so does making an agent's mode the default of the user's next threads
-    (`agentz_account_defaults`), for agents too. No tool has an app speak in the user's own name
-    (`agentz_thread_edit`). `delegate_task` and the others of a calling thread aren't there, as an app has none.
+    (`agentz_account_defaults`, and what copies or shares an account's settings), for agents too.
+    No tool has an app speak in the user's own name (`agentz_thread_edit`,
+    `agentz_thread_continue_at_reset`). `delegate_task` and the others of a calling thread aren't there, as an app has none.
     An app's call has the limits of one: 8 at once, 10 threads working, answers of 50,000
     characters within 50 seconds. Starting and sending take a `clientRequestId`, so a call sent
     twice does it once; the last 200 of each app are remembered.
