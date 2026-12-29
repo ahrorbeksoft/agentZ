@@ -1,7 +1,8 @@
 //! A draft's new worktree or pasture, made as its first message is sent (t3code's thread
 //! setup). The message waits while the steps run, shown in the thread; then the agent starts
-//! there and gets it. A failed step waits for Retry or Use Local. Once the thread has a title,
-//! the workspace's temporary branch is renamed after it.
+//! there and gets it. The project's own setup commands (its `.cow.json`'s, run in a pasture once
+//! it's copied) are steps too, told as they go. A failed step waits for Retry or Use Local. Once
+//! the thread has a title, the workspace's temporary branch is renamed after it.
 //!
 //! A workspace a cleanup removed (workspace_cleanup.rs) is made again the same way with its
 //! thread's next message, at its folder and on its branch, and the agent goes on in its
@@ -22,9 +23,9 @@ use futures::future::BoxFuture;
 use projects::{PlannedWorkspace, ThreadCreator, ThreadId, Workspace};
 use util::ResultExt as _;
 
-use super::Server;
+use super::{Input, Server};
 use crate::continuations;
-use crate::workspaces::{self, NewWorkspace};
+use crate::workspaces::{self, CommandProgress, NewWorkspace};
 
 /// A first message waiting for its thread's workspace.
 pub(super) struct SetupRun {
@@ -41,6 +42,18 @@ pub(super) struct SetupRun {
     step_started: Instant,
     /// A removed workspace to make again, with the commit it was at.
     remake: Option<(Workspace, Option<String>)>,
+}
+
+impl SetupRun {
+    fn end_running_step(&mut self) {
+        for step in &mut self.setup.steps {
+            if step.state == SetupStepState::Running {
+                step.state = SetupStepState::Done;
+                step.took = Some(self.step_started.elapsed());
+            }
+        }
+        self.step_started = Instant::now();
+    }
 }
 
 impl Server {
@@ -257,12 +270,7 @@ impl Server {
             .get_mut(&thread_id)
             .context("the thread's workspace isn't being made")?;
         anyhow::ensure!(run.setup.is_failed(), "the workspace is still being made");
-        run.setup.error = None;
-        for step in &mut run.setup.steps {
-            if step.state == SetupStepState::Failed {
-                step.state = SetupStepState::Waiting;
-            }
-        }
+        run.setup.retry();
         self.projects.set_thread_working(thread_id, true);
         self.advance_workspace_setup(thread_id);
         Ok(Response::Ok)
@@ -298,6 +306,14 @@ impl Server {
     /// Runs the next step, or starts the agent in the workspace once they're all done.
     fn advance_workspace_setup(&mut self, thread_id: ThreadId) {
         let data_dir = self.data_dir.clone();
+        let inputs = self.inputs.clone();
+        let report = move |progress: CommandProgress| {
+            inputs
+                .unbounded_send(Input::Run(Box::new(move |server| {
+                    server.workspace_setup_command_moved(thread_id, progress)
+                })))
+                .ok();
+        };
         let in_workspaces = self
             .projects
             .thread(thread_id)
@@ -329,7 +345,7 @@ impl Server {
                             run.resolved = Some((repo, base));
                             server.advance_workspace_setup(thread_id);
                         }
-                        Err(error) => server.workspace_setup_failed(thread_id, 0, error),
+                        Err(error) => server.workspace_setup_failed(thread_id, error),
                     }
                 },
             );
@@ -345,7 +361,7 @@ impl Server {
         };
         let step = &mut run.setup.steps[index];
         step.state = SetupStepState::Running;
-        let kind = step.kind;
+        let kind = step.kind.clone();
         run.step_started = Instant::now();
         let work: BoxFuture<'static, Result<Option<Workspace>>> = match kind {
             SetupStepKind::Fetch => {
@@ -361,7 +377,7 @@ impl Server {
                 let remake = run.remake.clone();
                 async move {
                     let (workspace, head) = remake.context("nothing to make again")?;
-                    workspaces::recreate(&repo, &workspace, head.as_deref()).await?;
+                    workspaces::recreate(&repo, &workspace, head.as_deref(), &report).await?;
                     Ok(Some(workspace))
                 }
                 .boxed()
@@ -375,8 +391,10 @@ impl Server {
                     branch: run.plan.branch.clone(),
                     submodules: false,
                 };
-                async move { workspaces::create(new).await.map(Some) }.boxed()
+                async move { workspaces::create_reporting(new, &report).await.map(Some) }.boxed()
             }
+            // Run as the pasture is copied, whose end they come before.
+            SetupStepKind::Command(_) => async { Ok(None) }.boxed(),
             SetupStepKind::Submodules => {
                 let path = run.made.as_ref().map(|workspace| workspace.path.clone());
                 async move {
@@ -393,14 +411,43 @@ impl Server {
         };
         self.show_workspace_setup(thread_id);
         self.spawn_then(work, move |server, result| {
-            server.workspace_setup_step_ended(thread_id, index, result)
+            server.workspace_setup_step_ended(thread_id, result)
         });
+    }
+
+    /// Shows the project's setup commands as they're read and as each starts.
+    fn workspace_setup_command_moved(&mut self, thread_id: ThreadId, progress: CommandProgress) {
+        if self.projects.thread(thread_id).is_none() {
+            return;
+        }
+        let Some(run) = self.workspace_setups.get_mut(&thread_id) else {
+            return;
+        };
+        match progress {
+            CommandProgress::Listed(commands) => {
+                if !run.setup.set_commands(commands) {
+                    return;
+                }
+            }
+            CommandProgress::Started(index) => {
+                run.end_running_step();
+                if let Some(step) = run
+                    .setup
+                    .steps
+                    .iter_mut()
+                    .filter(|step| matches!(step.kind, SetupStepKind::Command(_)))
+                    .nth(index)
+                {
+                    step.state = SetupStepState::Running;
+                }
+            }
+        }
+        self.show_workspace_setup(thread_id);
     }
 
     fn workspace_setup_step_ended(
         &mut self,
         thread_id: ThreadId,
-        index: usize,
         result: Result<Option<Workspace>>,
     ) {
         let thread_is_gone = self.projects.thread(thread_id).is_none();
@@ -418,16 +465,13 @@ impl Server {
         };
         match result {
             Ok(made) => {
-                if let Some(step) = run.setup.steps.get_mut(index) {
-                    step.state = SetupStepState::Done;
-                    step.took = Some(run.step_started.elapsed());
-                }
+                run.end_running_step();
                 if made.is_some() {
                     run.made = made;
                 }
                 self.advance_workspace_setup(thread_id);
             }
-            Err(error) => self.workspace_setup_failed(thread_id, index, error),
+            Err(error) => self.workspace_setup_failed(thread_id, error),
         }
     }
 
@@ -453,7 +497,8 @@ impl Server {
         }
     }
 
-    fn workspace_setup_failed(&mut self, thread_id: ThreadId, index: usize, error: anyhow::Error) {
+    /// The running step failed, or before any runs, the first.
+    fn workspace_setup_failed(&mut self, thread_id: ThreadId, error: anyhow::Error) {
         let Some(run) = self.workspace_setups.get_mut(&thread_id) else {
             return;
         };
@@ -462,6 +507,12 @@ impl Server {
             thread_id.0,
             run.setup.kind.label().to_lowercase()
         );
+        let index = run
+            .setup
+            .steps
+            .iter()
+            .position(|step| step.state == SetupStepState::Running)
+            .unwrap_or_default();
         if let Some(step) = run.setup.steps.get_mut(index) {
             step.state = SetupStepState::Failed;
         }

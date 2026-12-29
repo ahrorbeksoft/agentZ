@@ -122,12 +122,15 @@ pub struct SetupStep {
     pub took: Option<Duration>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SetupStepKind {
     /// `git fetch` of a base on origin.
     Fetch,
     /// `git worktree add`, or a pasture's copy switched to the base.
     CheckOut,
+    /// One of the project's own setup commands, as its `.cow.json` writes it, run in the
+    /// pasture once it's copied.
+    Command(String),
     Submodules,
 }
 
@@ -183,6 +186,48 @@ impl WorkspaceSetup {
 
     pub fn is_failed(&self) -> bool {
         self.error.is_some()
+    }
+
+    /// The project's setup commands, a step each after the copy they run in, in place of those
+    /// an earlier try read. Returns whether that changed the steps.
+    pub fn set_commands(&mut self, commands: Vec<String>) -> bool {
+        let before = self.steps.clone();
+        self.steps
+            .retain(|step| !matches!(step.kind, SetupStepKind::Command(_)));
+        let after_copy = self
+            .steps
+            .iter()
+            .position(|step| step.kind == SetupStepKind::CheckOut)
+            .map_or(self.steps.len(), |index| index + 1);
+        self.steps.splice(
+            after_copy..after_copy,
+            commands.into_iter().map(|command| SetupStep {
+                kind: SetupStepKind::Command(command),
+                state: SetupStepState::Waiting,
+                took: None,
+            }),
+        );
+        self.steps != before
+    }
+
+    /// Readies the step that failed to run again. A setup command's failure undid the copy it
+    /// ran in, so that and the commands before it run again too.
+    pub fn retry(&mut self) {
+        self.error = None;
+        let copies_again = self.steps.iter().any(|step| {
+            step.state == SetupStepState::Failed && matches!(step.kind, SetupStepKind::Command(_))
+        });
+        for step in &mut self.steps {
+            let was_undone = copies_again
+                && matches!(
+                    step.kind,
+                    SetupStepKind::CheckOut | SetupStepKind::Command(_)
+                );
+            if step.state == SetupStepState::Failed || was_undone {
+                step.state = SetupStepState::Waiting;
+                step.took = None;
+            }
+        }
     }
 }
 

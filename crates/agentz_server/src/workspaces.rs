@@ -37,8 +37,8 @@ pub(crate) use checkouts::{main_checkout, project_git, repository_and_base, repo
 pub(crate) use commits::{has_commit, head_commit, pasture_unpushed_commits, unpushed_commits};
 pub(crate) use free_branch::free_branch;
 pub(crate) use losses::{Loss, losses};
-pub(crate) use pastures::{clean_build_output, is_build_output};
-use pastures::{copy_project, create_pasture, finish_pasture, switch_copy};
+pub(crate) use pastures::{CommandProgress, ReportCommands, clean_build_output, is_build_output};
+use pastures::{PostClone, copy_project, create_pasture, finish_pasture, switch_copy};
 pub(crate) use removal::{delete, delete_leftovers, is_leftover, may_be_away, remove, why_ask};
 use removal::{forget_deleted_worktree_of, forget_worktree};
 pub(crate) use sync::{bring_back, sync};
@@ -56,6 +56,14 @@ pub(crate) struct NewWorkspace {
 
 /// Makes a worktree or pasture of the project on a new branch.
 pub(crate) async fn create(new: NewWorkspace) -> Result<Workspace> {
+    create_reporting(new, &|_| ()).await
+}
+
+/// [`create`], telling `report` how the project's setup commands go.
+pub(crate) async fn create_reporting(
+    new: NewWorkspace,
+    report: ReportCommands<'_>,
+) -> Result<Workspace> {
     let repo = &new.repo;
     anyhow::ensure!(
         is_repository(repo).await,
@@ -132,7 +140,7 @@ pub(crate) async fn create(new: NewWorkspace) -> Result<Workspace> {
     match new.kind {
         WorkspaceKind::Worktree => create_worktree(repo, &path, &branch, &base).await?,
         WorkspaceKind::Pasture => {
-            if let Err(error) = create_pasture(repo, &path, &branch, &base).await {
+            if let Err(error) = create_pasture(repo, &path, &branch, &base, report).await {
                 remove_folder(&path).await.ok();
                 return Err(error);
             }
@@ -189,7 +197,13 @@ pub(crate) fn has_submodules(folder: &Path) -> bool {
 /// Makes a workspace a cleanup removed again at its folder (t3code): a worktree on its branch,
 /// a pasture as a new copy of the project on it. A branch that's gone starts again from `head`,
 /// the commit it was at, if the project has it or can fetch it, or else from the workspace's base.
-pub(crate) async fn recreate(repo: &Path, workspace: &Workspace, head: Option<&str>) -> Result<()> {
+/// `report` hears how the project's setup commands go.
+pub(crate) async fn recreate(
+    repo: &Path,
+    workspace: &Workspace,
+    head: Option<&str>,
+    report: ReportCommands<'_>,
+) -> Result<()> {
     let path = &workspace.path;
     anyhow::ensure!(!path.exists(), "{} already exists", path.display());
     let branch = workspace
@@ -220,9 +234,10 @@ pub(crate) async fn recreate(repo: &Path, workspace: &Workspace, head: Option<&s
         }
         WorkspaceKind::Pasture => {
             let made = async {
+                let post_clone = PostClone::read(repo, report).await?;
                 copy_project(repo, path).await?;
                 switch_copy(path, branch, &start, true).await?;
-                finish_pasture(repo, path).await
+                finish_pasture(path, post_clone, report).await
             };
             if let Err(error) = made.await {
                 remove_folder(path).await.ok();
