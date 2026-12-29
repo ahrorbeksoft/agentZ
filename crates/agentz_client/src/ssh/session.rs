@@ -25,6 +25,11 @@ use super::{
     trim_carriage_return, validate_target, windows_host,
 };
 
+/// How long a shared connection's master has to answer before a connection of its own is
+/// tried beside it: longer than most logins take, which would otherwise make two each time.
+#[cfg(unix)]
+const MASTER_HEAD_START: Duration = Duration::from_secs(3);
+
 impl Ssh {
     pub fn new(target: &str) -> Result<Self> {
         Self::with_program(ssh_program(), target)
@@ -127,6 +132,9 @@ impl Ssh {
     /// connection of its own does, the master is asked to stop taking sessions (`-O stop`;
     /// `-O exit` would also cut those it still carries), and the next command starts a new
     /// one. True when it will.
+    ///
+    /// One whose network went away says nothing for the whole of its 15 seconds, so after a
+    /// moment's silence both are asked at once, and the one that answers first decides.
     pub(super) async fn prepare_shared_connection(&self) -> Result<bool> {
         #[cfg(windows)]
         {
@@ -155,15 +163,34 @@ impl Ssh {
                     return Ok(false);
                 }
             };
-            if self.check(&pinned.alias, true).await.is_ok() {
-                return Ok(false);
-            }
+            let mut master = std::pin::pin!(self.check(&pinned.alias, true));
+            let mut master_failed = match tokio::time::timeout(MASTER_HEAD_START, &mut master).await
+            {
+                Ok(Ok(())) => return Ok(false),
+                Ok(Err(_)) => true,
+                Err(_) => false,
+            };
             if !pinned.is_current()? {
                 return Ok(true);
             }
             // The same allowance as the master's check, so a slow login shell doesn't count
             // against the master.
-            let fresh = self.check(Path::new("none"), false).await;
+            let mut fresh = std::pin::pin!(self.check(Path::new("none"), false));
+            let fresh = loop {
+                tokio::select! {
+                    // The master's answer first, should both have come.
+                    biased;
+                    answer = &mut master, if !master_failed => match answer {
+                        Ok(()) => return Ok(false),
+                        Err(_) => master_failed = true,
+                    },
+                    answer = &mut fresh => break answer,
+                }
+            };
+            // The machine may take no new login while the master still works.
+            if fresh.is_err() && !master_failed && master.await.is_ok() {
+                return Ok(false);
+            }
             if !pinned.is_current()? {
                 return Ok(true);
             }

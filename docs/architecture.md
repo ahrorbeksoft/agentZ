@@ -4740,9 +4740,11 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   new revision to every connected target (`Machines::sync_logins`: `Export` on the source,
   `Store` on the target). With it closed, the target's server pulls over the source's network
   listener (`NetworkHello::SyncedLogin`, TLS pinned to the source's key, the machine id
-  checked first) with a token per target the source keeps in `agentz-sync-targets.json`
-  (0600) and the target in `agentz-sync-source.json`: before starting a thread (waiting up to
-  15 seconds), every 5 minutes once a Codex copy is within 30 minutes of its end (asking for a
+  checked first, all of the source's addresses tried at once and the token sent to the first
+  that answers) with a token per target the source keeps in `agentz-sync-targets.json`
+  (0600) and the target in `agentz-sync-source.json`: before starting a thread, unless the
+  login came within the last 5 minutes (waiting up to 3 seconds, 15 when the login held is
+  refused or a Codex copy near its end), every 5 minutes once a Codex copy is within 30 minutes of its end (asking for a
   renewal), when the vendor refuses the copy (a login check or usage read finds it logged
   out), and on Sync Now. A target's Remove from <machine>… removes its account and tells the
   source to stop (`SyncPull::Stop`, and `RemoveTarget` while the app has the source); when it
@@ -6227,9 +6229,10 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   recovery): the server's welcome must come within 5 seconds on this Mac and a minute over
   SSH (`Connection::new`), or the connection is closed and tried again. Before connecting,
   a shared master that no longer answers (its network went away while the Mac slept) is
-  checked against a connection of its own and, if that works, asked to stop taking sessions
-  (`-O stop` through a hard link to its socket, so a new master isn't stopped instead, and
-  never `-O exit`, which would cut what it still carries; `Ssh::prepare_shared_connection`).
+  checked against a connection of its own, beside its own check once it's been silent for 3
+  seconds, and if that works asked to stop taking sessions (`-O stop` through a hard link to
+  its socket, so a new master isn't stopped instead, and never `-O exit`, which would cut
+  what it still carries; `Ssh::prepare_shared_connection`).
   When the Mac wakes (`Machines::observe_wake`, `ServerClient::system_woke`), a machine
   over SSH waiting to reconnect is tried at once and for 30 seconds every 2 seconds at most,
   and a connected one must answer a `Request::Ping` within 10 seconds or is reconnected.
