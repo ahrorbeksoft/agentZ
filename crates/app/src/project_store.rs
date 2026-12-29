@@ -219,6 +219,10 @@ impl ProjectStore {
                 None => "an agent in a deleted thread".to_string(),
             },
             ThreadCreator::Command => "the agentZ CLI".to_string(),
+            ThreadCreator::App(app) => match self.store.connected_app(app) {
+                Some(name) => format!("{name}, a connected app"),
+                None => "a connected app".to_string(),
+            },
             ThreadCreator::Server => "agentZ's server".to_string(),
         }
     }

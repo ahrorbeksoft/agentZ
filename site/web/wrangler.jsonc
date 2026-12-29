@@ -13,7 +13,7 @@
     // A pairing link (`/pair#<address>/<secret>`) loads the app, which reads the fragment.
     "not_found_handling": "single-page-application",
     // The WebAssembly modules are stored compressed and sent as stored (`worker/wasm.ts`).
-    "run_worker_first": ["/api/*", "/wasm/*"]
+    "run_worker_first": ["/api/*", "/wasm/*", "/mcp", "/.well-known/*"]
   },
   "triggers": {
     "crons": ["*/15 * * * *"]

@@ -16,7 +16,8 @@ fn activity(id: u64, at_secs: u64, summary: &str, place: Option<SettingsPlace>) 
     Activity {
         id,
         at: SystemTime::UNIX_EPOCH + Duration::from_secs(at_secs),
-        thread_id: ThreadId(4),
+        thread_id: Some(ThreadId(4)),
+        app: None,
         thread_title: "Set up the agents".into(),
         agent: "mock".into(),
         tool: "agentz_skill_create".into(),
@@ -156,7 +157,7 @@ fn a_long_log_draws_only_the_changes_in_view(cx: &mut TestAppContext) {
     let always_allow = "always-allow-agentz_workspace_remove";
     page.update_in(cx, |page, window, cx| {
         page.search_input
-            .update(cx, |input, cx| input.set_text("what changed", cx));
+            .update(cx, |input, cx| input.set_text("agents did", cx));
         page.update_search(window, cx);
         page.select(Section::Activity, window, cx);
     });

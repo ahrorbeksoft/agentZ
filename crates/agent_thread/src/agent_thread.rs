@@ -723,6 +723,8 @@ pub struct AgentThread {
     synthesizes_yolo: bool,
     /// The user chose agentZ's YOLO ([`Self::synthesizes_yolo`]).
     synthetic_yolo: bool,
+    /// Whether a choice made now is this thread's alone ([`Self::choosing_for_this_thread`]).
+    chooses_for_this_thread: bool,
     /// What the agent still asks for in a mode that approves everything is allowed without the
     /// user ([`Self::set_approves_in_bypass`]).
     approves_in_bypass: bool,
@@ -1079,6 +1081,7 @@ impl AgentThread {
             steers_with_prompts: false,
             synthesizes_yolo: false,
             synthetic_yolo: false,
+            chooses_for_this_thread: false,
             approves_in_bypass: false,
             confirmed_mode: None,
             shown_requests: HashSet::new(),

@@ -1,5 +1,8 @@
 //! Settings › Account (`design/user-account`, topic 7 A): profile header, Change Password / Sign
-//! Out, end-to-end encrypted Cloud Sync status & per-category switches, and signed-in devices.
+//! Out, end-to-end encrypted Cloud Sync status & per-category switches, connected apps
+//! (`connected_apps`), and signed-in devices.
+
+mod connected_apps;
 
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -272,6 +275,8 @@ impl SettingsPage {
             sync_action,
             cx,
         ));
+
+        sections.extend(self.render_connected_apps(&store, cx));
 
         // Signed-in devices section.
         let refresh_store = store.clone();
