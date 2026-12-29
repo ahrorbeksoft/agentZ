@@ -165,6 +165,11 @@ async fn what_asks_the_user_is_refused_before_a_card() {
             "agentz_account_defaults",
             json!({"agentId": "mock", "account": 1, "configId": "mode", "value": "bypassPermissions"}),
         ),
+        // Without one, the next thread starts in the mode picked last.
+        (
+            "agentz_account_defaults",
+            json!({"agentId": "mock", "account": 1, "configId": "mode", "value": null}),
+        ),
     ] {
         let why = app
             .is_refused(
@@ -201,6 +206,16 @@ async fn what_asks_the_user_is_refused_before_a_card() {
             json!({"threadId": id, "prompt": "x"}),
             "agentz_thread_send",
         ),
+        (
+            "agentz_thread_fork_subchat",
+            json!({"threadId": id, "draft": "x"}),
+            "agentz_thread_send",
+        ),
+        (
+            "agentz_thread_continue_at_reset",
+            json!({"threadId": id}),
+            "agentz_thread_send",
+        ),
     ] {
         let call = json!({"name": tool, "arguments": arguments});
         let why = app.is_refused("agentz_tool_call", call).await;
@@ -221,6 +236,12 @@ async fn an_app_gone_wrong_is_held_back() {
         let threads = vec![json!({"agentId": "mock", "prompt": "running"}); count];
         json!({"project": project_id.0, "threads": threads, "clientRequestId": count.to_string()})
     };
+    let idle = app
+        .does("agentz_thread_launch", launch(project_id, "idle"))
+        .await["threadId"]
+        .clone();
+    app.does("agentz_thread_wait", json!({"threadId": idle}))
+        .await;
     let why = app.is_refused("create_threads", working(11)).await;
     assert!(why.contains("Claude Code has 0 threads working"), "{why}");
     let ten = app.does("create_threads", working(10)).await;
@@ -228,6 +249,9 @@ async fn an_app_gone_wrong_is_held_back() {
     let why = app
         .is_refused("agentz_thread_launch", launch(project_id, "one more"))
         .await;
+    assert!(why.contains("Claude Code has 10 threads working"), "{why}");
+    let retry = json!({"name": "agentz_thread_retry", "arguments": {"threadId": idle}});
+    let why = app.is_refused("agentz_tool_call", retry).await;
     assert!(why.contains("Claude Code has 10 threads working"), "{why}");
     // Another app isn't held back by it.
     let other = App::new(&server, 9, "Codex", AppLevel::Full);
@@ -439,32 +463,29 @@ async fn no_mode_comes_along_with_copied_settings() {
         let to = json!({"agentId": "mock", "account": 1, "from": from});
         json!({"name": "agentz_account_copy_settings", "arguments": to})
     };
-    app.does("agentz_tool_call", copy(json!(2))).await;
+    app.does("agentz_tool_call", copy(json!("nothing"))).await;
+    // An account's files can hold more than agentZ knows of.
+    let why = app.is_refused("agentz_tool_call", copy(json!(2))).await;
+    assert!(why.contains("asks the user in a card"), "{why}");
 
     let agent_id = AgentId::new("mock");
     let mode = |mode: Option<&'static str>| {
         AgentSettingsChange::SetDefaultMode(mode.map(acp::SessionModeId::new))
     };
-    let own = |mode| Request::UpdateAgentSettings {
-        agent_id: agent_id.clone(),
-        account: Some(AccountId(2)),
-        change: mode,
-    };
-    client.ok(own(mode(Some("bypassPermissions")))).await;
-    let why = app.is_refused("agentz_tool_call", copy(json!(2))).await;
-    assert!(why.contains("asks the user in a card"), "{why}");
-
-    client.ok(own(mode(None))).await;
     client
         .ok(Request::UpdateSharedAccountSettings {
             agent_id: agent_id.clone(),
             change: mode(Some("bypassPermissions")),
         })
         .await;
-    let why = app
-        .is_refused("agentz_tool_call", copy(json!("nothing")))
-        .await;
-    assert!(why.contains("asks the user in a card"), "{why}");
+    let share = json!({"agentId": "mock", "account": 1, "section": "defaults", "on": true});
+    for call in [
+        copy(json!("nothing")),
+        json!({"name": "agentz_account_use_shared", "arguments": share}),
+    ] {
+        let why = app.is_refused("agentz_tool_call", call).await;
+        assert!(why.contains("asks the user in a card"), "{why}");
+    }
 }
 
 static LOGGED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
