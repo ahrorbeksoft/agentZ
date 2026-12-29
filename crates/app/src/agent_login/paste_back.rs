@@ -182,7 +182,6 @@ impl AgentLogin {
                 .key_context(KEY_CONTEXT)
                 .on_action(cx.listener(|this, _: &menu::Confirm, _, cx| this.submit_address(cx)))
                 .w_full()
-                .max_w(px(380.))
                 .gap_1p5()
                 .text_left()
                 .child(

@@ -141,9 +141,8 @@ const SECTION_SPACING: Rems = rems(1.5);
 const ACCOUNT_SPACING: Rems = rems(0.625);
 /// An account's avatar on its line, with several accounts.
 const LINE_AVATAR_SIZE: Pixels = px(26.);
-/// An account's card in its dialog, and Add Account's dialog.
+/// An account's card in its dialog.
 const ACCOUNT_DIALOG_WIDTH: Pixels = px(600.);
-pub(crate) const ADD_ACCOUNT_DIALOG_WIDTH: Pixels = px(480.);
 /// An agent can keep hundreds of sessions in a project, so the Threads tab shows them a page at
 /// a time, as the sidebar shows archived threads.
 const SESSIONS_INITIAL_COUNT: usize = 10;

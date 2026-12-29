@@ -13,19 +13,50 @@ use util::ResultExt as _;
 
 use super::account_entries::{account_entry, render_entry_avatar};
 use super::agent_panel::{AccountState, AgentPanel};
-use super::{
-    ACCOUNT_DIALOG_KEY_CONTEXT, ACCOUNT_DIALOG_WIDTH, ADD_ACCOUNT_DIALOG_WIDTH, SettingsPage,
-    SettingsPageEvent,
+use super::{ACCOUNT_DIALOG_KEY_CONTEXT, ACCOUNT_DIALOG_WIDTH, SettingsPage, SettingsPageEvent};
+use crate::agent_login::{
+    AgentLogin, CARD_WIDTH, LoginLayout, LoginStep, PARTS_GAP, back_button, login_foot, login_head,
+    login_line,
 };
-use crate::agent_login::{AgentLogin, LoginLayout, LoginStep};
 use crate::controls::{ActionButton, ActionSize};
 use crate::dialog_layout::{
-    DialogFrame, FooterRole, dialog_body, dialog_footer, dialog_surface, dialog_title,
-    footer_button, in_sheet,
+    DialogFrame, FooterRole, dialog_body, dialog_surface, footer_button, in_sheet,
 };
 use crate::quick_loading::loading_line;
 use crate::status_marks::render_failed_icon;
 use crate::usage_limits::render_limit_windows;
+
+/// Under Add Account's title.
+const ACCOUNTS_ARE_APART: &str = "Each account has its own login, sessions and history.";
+
+/// What Add Account's dialog shows at one step.
+struct AddingStep {
+    title: SharedString,
+    line: Option<AnyElement>,
+    body: AnyElement,
+    back: Option<AnyElement>,
+    buttons: Vec<AnyElement>,
+}
+
+impl AddingStep {
+    fn new(title: impl Into<SharedString>, body: AnyElement, button: AnyElement) -> Self {
+        Self {
+            title: title.into(),
+            line: None,
+            body,
+            back: None,
+            buttons: vec![button],
+        }
+    }
+
+    /// With the line for an account that's still being added.
+    fn line(self) -> Self {
+        Self {
+            line: Some(login_line(ACCOUNTS_ARE_APART)),
+            ..self
+        }
+    }
+}
 
 /// An agent's account dialog: an account's whole card, opened from its line, or Add Account
 /// from picking how to log in to the account added. The settings page draws it and keeps what
@@ -168,6 +199,7 @@ impl SettingsPage {
             panel.dialog = Some(AccountDialogState {
                 view: dialog.downgrade(),
                 content,
+                focus_handle: dialog.focus_handle(cx),
                 _released: released,
             });
         }
@@ -231,8 +263,11 @@ impl SettingsPage {
         else {
             return;
         };
-        let login =
-            cx.new(|cx| AgentLogin::new(connection, LoginLayout::Dialog, Some(agent_id), cx));
+        let login = cx.new(|cx| {
+            let mut login = AgentLogin::new(connection, LoginLayout::Dialog, Some(agent_id), cx);
+            login.set_account(Some(ACCOUNTS_ARE_APART.into()), cx);
+            login
+        });
         if let Some(adding) = self.agent_panel_mut().and_then(AgentPanel::adding_mut) {
             adding.login = Some(login);
         }
@@ -312,23 +347,28 @@ impl SettingsPage {
                 )
             }
             DialogContent::Adding(adding) => {
-                let (title, body, buttons) =
-                    self.render_adding_account(adding, &accounts, &support, window, cx);
+                let AddingStep {
+                    title,
+                    line,
+                    body,
+                    back,
+                    buttons,
+                } = self.render_adding_account(adding, &accounts, &support, window, cx)?;
                 let elicitations = adding
                     .account
                     .map(|id| elicitation_cards(Some(id)))
                     .unwrap_or_default();
                 Some(
-                    dialog_surface(DialogFrame::Card, ADD_ACCOUNT_DIALOG_WIDTH, window, cx)
+                    dialog_surface(DialogFrame::Card, CARD_WIDTH, window, cx)
                         .debug_selector(|| "add-account-dialog".into())
                         .child(
                             dialog_body(window)
-                                .gap_1()
-                                .child(dialog_title(title, window, cx))
+                                .gap(PARTS_GAP)
+                                .child(login_head(Some(&panel.agent_id), title, line, window, cx))
                                 .child(body)
                                 .children(elicitations),
                         )
-                        .child(dialog_footer(None, buttons, window, cx))
+                        .child(login_foot(back, buttons, window, cx))
                         .into_any_element(),
                 )
             }
@@ -345,10 +385,8 @@ impl SettingsPage {
         support: &AccountSupport,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> (SharedString, AnyElement, Vec<AnyElement>) {
-        let Some(panel) = self.agent_panel() else {
-            return ("".into(), div().into_any_element(), Vec::new());
-        };
+    ) -> Option<AddingStep> {
+        let panel = self.agent_panel()?;
         let agent_name = panel.external.connection.read(cx).agent_name().clone();
         let adding_title: SharedString = format!("Add a {agent_name} account").into();
         let sheet = in_sheet(window);
@@ -402,7 +440,7 @@ impl SettingsPage {
 
         let Some(id) = adding.account else {
             let body = loading(format!("Starting {agent_name}…"));
-            return (adding_title, body, vec![cancel(window, cx)]);
+            return Some(AddingStep::new(adding_title, body, cancel(window, cx)).line());
         };
         if let Some(duplicate) = accounts
             .duplicate
@@ -421,7 +459,11 @@ impl SettingsPage {
                     cx,
                 ))
                 .into_any_element();
-            return ("Account already added".into(), body, vec![done(window, cx)]);
+            return Some(AddingStep::new(
+                "Account already added",
+                body,
+                done(window, cx),
+            ));
         }
         let session = panel.session(Some(id));
         let state = session.map(|session| AccountState::of(session.connection.read(cx)));
@@ -462,11 +504,11 @@ impl SettingsPage {
                         .child(loading("Reading the account…".into()))
                         .into_any_element(),
                 };
-                return (adding_title, body, vec![done(window, cx)]);
+                return Some(AddingStep::new(adding_title, body, done(window, cx)).line());
             }
             Some(AccountState::LoggedIn) => {
                 let body = self.render_account_added(id, accounts, cx);
-                return ("Account added".into(), body, vec![done(window, cx)]);
+                return Some(AddingStep::new("Account added", body, done(window, cx)));
             }
             Some(AccountState::Failed) => {
                 let error = session
@@ -491,7 +533,7 @@ impl SettingsPage {
                         ),
                     ),
                 ]);
-                return (adding_title, body, vec![cancel(window, cx)]);
+                return Some(AddingStep::new(adding_title, body, cancel(window, cx)).line());
             }
             _ => {}
         }
@@ -501,23 +543,10 @@ impl SettingsPage {
             .filter(|_| state.is_some_and(|state| state != AccountState::Connecting));
         let Some(login) = login else {
             let body = loading(format!("Starting {agent_name}…"));
-            return (adding_title, body, vec![cancel(window, cx)]);
+            return Some(AddingStep::new(adding_title, body, cancel(window, cx)).line());
         };
         let step = login.read(cx).step(cx);
-        let mut body = v_flex();
-        if step == LoginStep::Choosing {
-            body = body.child(
-                div().mb_2p5().child(
-                    Label::new(
-                        "Each account has its own login, sessions and history. Choose how to \
-                         log in.",
-                    )
-                    .size(LabelSize::Small)
-                    .color(Color::Muted),
-                ),
-            );
-        }
-        body = body.child(login.clone());
+        let mut body = v_flex().gap(PARTS_GAP).child(login.clone());
         let has_others = accounts.listed().iter().any(|&account| account != Some(id));
         if step == LoginStep::Choosing && has_others {
             body = body.child(self.render_copy_settings(
@@ -529,39 +558,43 @@ impl SettingsPage {
                 cx,
             ));
         }
-        let back = |window: &Window| {
+        let back = (step != LoginStep::Choosing).then(|| {
             let login = login.clone();
-            footer_button(
+            // The step's field goes, and Escape still closes the dialog.
+            let dialog = panel
+                .dialog
+                .as_ref()
+                .map(|dialog| dialog.focus_handle.clone());
+            back_button(
                 "add-account-back",
-                "Back",
-                FooterRole::Cancel,
-                false,
-                move |_, _, cx| login.update(cx, |login, cx| login.back(cx)),
+                move |_, window, cx| {
+                    login.update(cx, |login, cx| login.back(cx));
+                    if let Some(dialog) = &dialog {
+                        window.focus(dialog, cx);
+                    }
+                },
                 window,
             )
-        };
-        let buttons = match step {
-            LoginStep::Choosing => vec![cancel(window, cx)],
-            LoginStep::InProgress | LoginStep::Failed => {
-                vec![back(window), cancel(window, cx)]
-            }
-            LoginStep::Entering { can_submit } => {
-                let login = login.clone();
-                vec![
-                    back(window),
-                    cancel(window, cx),
-                    footer_button(
-                        "add-account-log-in",
-                        "Log In",
-                        FooterRole::Primary,
-                        !can_submit,
-                        move |_, _, cx| login.update(cx, |login, cx| login.submit(cx)),
-                        window,
-                    ),
-                ]
-            }
-        };
-        (adding_title, body.into_any_element(), buttons)
+        });
+        let mut buttons = vec![cancel(window, cx)];
+        if let LoginStep::Entering { can_submit } = step {
+            let login = login.clone();
+            buttons.push(footer_button(
+                "add-account-log-in",
+                "Log In",
+                FooterRole::Primary,
+                !can_submit,
+                move |_, _, cx| login.update(cx, |login, cx| login.submit(cx)),
+                window,
+            ));
+        }
+        Some(AddingStep {
+            title: adding_title,
+            line: Some(login.read(cx).head_line(window, cx)),
+            body: body.into_any_element(),
+            back,
+            buttons,
+        })
     }
 
     /// Add Account's result: the account named by its email, its plan and limits, and where
@@ -600,8 +633,7 @@ impl SettingsPage {
         };
         v_flex()
             .debug_selector(|| "add-account-added".into())
-            .pt_1p5()
-            .gap_3()
+            .gap(PARTS_GAP)
             .child(
                 v_flex()
                     .rounded_lg()
@@ -657,6 +689,8 @@ impl SettingsPage {
 pub(super) struct AccountDialogState {
     pub(super) view: WeakEntity<AccountDialog>,
     pub(super) content: DialogContent,
+    /// The view's, which draws this and can't be read meanwhile.
+    focus_handle: FocusHandle,
     _released: Subscription,
 }
 

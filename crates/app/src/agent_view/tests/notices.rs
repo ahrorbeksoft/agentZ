@@ -567,8 +567,8 @@ fn authenticated_with(
     })
 }
 
-/// An empty thread's login is a card in its middle: the methods as rows, and the one picked
-/// shows its step in their place, with Back to them.
+/// An empty thread's login is a card in its middle: the usual way as its button, the others
+/// folded under it, and the one picked shows its step in their place, with Back to them.
 #[gpui::test]
 fn an_empty_threads_login_is_a_card(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
@@ -584,10 +584,24 @@ fn an_empty_threads_login_is_a_card(cx: &mut TestAppContext) {
         )
     });
     cx.run_until_parked();
-    assert!(cx.debug_bounds("login-card").is_some());
+    let card = cx.debug_bounds("login-card").expect("the card");
+    assert_eq!(card.size.width, crate::agent_login::CARD_WIDTH);
+    cx.simulate_resize(gpui::size(px(400.), px(800.)));
+    cx.run_until_parked();
+    let narrow = cx.debug_bounds("login-card").expect("the card");
+    assert!(
+        narrow.left() > px(0.) && narrow.right() < px(400.),
+        "{narrow:?}"
+    );
     assert!(cx.debug_bounds("login-notice").is_none());
     assert!(cx.debug_bounds("login-back").is_none());
+    assert!(cx.debug_bounds("login-method-login").is_some());
+    assert!(
+        cx.debug_bounds("login-method-key").is_none(),
+        "folded until it's asked for"
+    );
 
+    click("login-other-ways", cx);
     click("login-method-key", cx);
     assert!(
         cx.debug_bounds("login-method-login").is_none(),
@@ -600,12 +614,15 @@ fn an_empty_threads_login_is_a_card(cx: &mut TestAppContext) {
 
     click("login-back", cx);
     assert!(cx.debug_bounds("login-method-login").is_some());
+    assert!(
+        cx.debug_bounds("login-method-key").is_some(),
+        "still unfolded, where Back came from"
+    );
     assert!(cx.debug_bounds("login-back").is_none());
 }
 
-/// After a message, the login is a notice over the composer offering each way to log in,
-/// the first one last, and the message that didn't go is marked under it. Each
-/// opens the login dialog on its step. Logged in, the dialog says as whom, with Done, and
+/// After a message, the login is a notice over the composer, and the message that didn't go is
+/// marked under it. Log In opens the login dialog on its ways to log in. Logged in, the dialog says as whom, with Done, and
 /// only the mark stays.
 #[gpui::test]
 fn a_login_after_a_message_opens_in_a_dialog(cx: &mut TestAppContext) {
@@ -634,13 +651,6 @@ fn a_login_after_a_message_opens_in_a_dialog(cx: &mut TestAppContext) {
         cx.debug_bounds("login-dialog").is_none(),
         "it doesn't open by itself"
     );
-    let first = cx
-        .debug_bounds("login-notice-method-login")
-        .expect("the first way to log in");
-    let other = cx
-        .debug_bounds("login-notice-method-key")
-        .expect("the other way to log in");
-    assert!(other.right() <= first.left(), "the first one comes last");
     let placeholder = view.read_with(cx, |view, cx| {
         view.composer.read(cx).placeholder().to_string()
     });
@@ -649,23 +659,38 @@ fn a_login_after_a_message_opens_in_a_dialog(cx: &mut TestAppContext) {
         "one placeholder in every state"
     );
 
-    click("login-notice-method-key", cx);
+    click("login-notice-log-in", cx);
     assert!(cx.debug_bounds("login-dialog").is_some());
-    assert!(
-        cx.debug_bounds("login-dialog-log-in").is_some(),
-        "it opens on the key's step"
-    );
+    assert!(cx.debug_bounds("login-dialog-back").is_none());
+    // Tab goes from the button to Other ways, then through what it unfolds.
+    cx.simulate_keystrokes("tab tab");
+    crate::form_fields::press_focused(cx);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("login-method-key").is_some());
+    cx.simulate_keystrokes("tab");
+    crate::form_fields::press_focused(cx);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("login-dialog-log-in").is_some());
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     assert!(cx.debug_bounds("login-dialog").is_none());
 
-    click("login-notice-method-key", cx);
+    click("login-notice-log-in", cx);
+    click("login-other-ways", cx);
+    click("login-method-key", cx);
     click("login-dialog-back", cx);
     assert!(cx.debug_bounds("login-method-key").is_some());
+    // The key's field is gone, and Escape still closes the dialog.
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("login-dialog").is_none());
+
+    click("login-notice-log-in", cx);
     click("login-dialog-cancel", cx);
     assert!(cx.debug_bounds("login-dialog").is_none());
 
-    click("login-notice-method-login", cx);
+    click("login-notice-log-in", cx);
+    click("login-method-login", cx);
     assert!(authenticated_with(&client, "login", cx));
     assert!(cx.debug_bounds("login-dialog-back").is_some());
     thread.update(cx, |thread, cx| {

@@ -1740,8 +1740,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   Each account has its own login session (`OpenLoginSession` with the account) while the page
   is open, and its login rows while logged out. Add Account (topic 6, t3code's Add account
   dialog) opens a dialog while the server makes the account (`AddingAccount`), which isn't on
-  the page until it's done. Its steps follow the account's login session: the agent's login
-  methods as a list (`AgentLogin` with `LoginLayout::Dialog`) with "Copy settings from" (the
+  the page until it's done. Its steps follow the account's login session: the ways to
+  log in (`AgentLogin` with `LoginLayout::Dialog`) with "Copy settings from" (the
   other accounts, the default one first, or Nothing), which starts the session again with
   them; then the picked method's progress in the dialog (the browser page or code, the
   terminal, the key's fields with Log In), with Back (`AgentLogin::back`) and Cancel; a failed
@@ -4575,25 +4575,26 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   thread's other pages outside a login (which the user may have asked for), opens in the real
   browser. The mock agent's `relogin` prompt drives the case of a login that runs out
   (`tests/browser.rs`).
-- **The login panel** (`agent_login.rs` with `agent_login/layouts.rs`, `agent_login/steps.rs` and
-  `agent_login/login_dialog.rs`, the login round's picks, in the look of Add Account's
-  dialog, since Zed only has a callout): one look everywhere (topic 6), only the frame differs.
-  The methods are rows (topic 2): the method's icon in a tile, its name, the agent's
-  description of it and a chevron; a click starts it. The picked one's step takes their place
-  (topic 4): the code with Copy Code and Open, the method's name over its terminal, the key's
-  field; it ends in Back to the methods and Cancel, or Log In for a key
-  (`AgentLogin::render_footer`). `LoginLayout::Rows` is an account's card on the agent's page,
-  `LoginLayout::Dialog` Add Account's dialog, and `LoginLayout::Card` an empty thread's login
-  (topic 1 A): a 440 px card in its middle, the agent's icon and "Log in to <agent>", under it
-  what the agent said, else "Every thread with <agent> shares the login." or with several
-  accounts the thread's (topic 3 B, Zed's description), then the rows or the step. After a
-  message (topic 1 C), the thread shows only a notice over the composer, "<agent> needs a
-  login to answer" with each of the agent's ways to log in as a button, the first one
-  last, as Zed's "Authentication Required" callout has them (`AgentView::render_login_notice`,
-  `design/agent-input/` topic 9). Each opens `LoginDialog` in the shell's modal layer
-  (`AgentViewEvent::OpenLogin`), over the thread while it's on screen, on its step
-  (`LoginDialog::choose`), titled "Log in to <agent>": the step, Back to the rows, then
-  "Logged in as …" with Done. It doesn't open by itself. Escape, Cancel or the
+- **The login panel** (`agent_login.rs` with `agent_login/layouts.rs`, `agent_login/ways.rs`,
+  `agent_login/steps.rs` and `agent_login/login_dialog.rs`; `design/december-29`, topic 3 A):
+  one look everywhere, a 440 px card. The usual way to log in is its one button, with what it
+  does under it, and the others are rows folded under Other ways (`ways::by_use`): the way's
+  icon in a tile, its name, what it does and a chevron. `ways::KNOWN_WAYS` has the words, icons
+  and usual way of Codex, Claude Agent, Antigravity and Devin, whose own descriptions repeat
+  the names; any other method keeps its agent's words, and the usual one is then the first
+  that asks for nothing. Its head (`login_head`) is the agent's logo beside "Log in to <agent>"
+  and under it what the agent said, else the thread's account with several of them, else "Every
+  thread with <agent> shares the login.". The way picked takes the ways' place as its step, and
+  its name the line under the title (`AgentLogin::step_line`): the code in boxes with Copy Code
+  and Open, the browser to finish in, its terminal, the key's field, or why it failed with
+  Retry. Under a line, Back goes to the ways and Log In sends a key; only a dialog has Cancel,
+  which closes it (`login_foot`). `LoginLayout::Card` is an empty thread's login, in its middle,
+  `LoginLayout::Dialog` the body of Add Account's dialog and of a thread's, and
+  `LoginLayout::Rows` an account's card on the agent's page, whose own head says the step.
+  After a message, the thread shows only a notice over the composer, "<agent> needs a login to
+  answer", whose Log In (`AgentView::render_login_notice`) opens `LoginDialog` in the shell's
+  modal layer (`AgentViewEvent::OpenLogin`), over the thread while it's on screen, on the ways;
+  then "Logged in as …" with Done. It doesn't open by itself. Escape, Cancel or the
   thread's closing end a login under way; the backdrop closes it only while there's none. While logged out, the thread's composer is dimmed, says
   "Log in to <agent> to send a message" (or "Your message is sent once you're logged in" when
   one failed for the login), and doesn't send. Once the agent takes messages again, the

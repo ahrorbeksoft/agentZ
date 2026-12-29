@@ -58,6 +58,7 @@ pub(crate) struct ActionButton {
     label: SharedString,
     style: ActionStyle,
     size: ActionSize,
+    start_icon: Option<Icon>,
     end_icon: Option<Icon>,
     key_binding: Option<ui::KeyBinding>,
     disabled: bool,
@@ -71,6 +72,7 @@ impl ActionButton {
             label: label.into(),
             style: ActionStyle::Outline,
             size: ActionSize::Default,
+            start_icon: None,
             end_icon: None,
             key_binding: None,
             disabled: false,
@@ -85,6 +87,11 @@ impl ActionButton {
 
     pub(crate) fn size(mut self, size: ActionSize) -> Self {
         self.size = size;
+        self
+    }
+
+    pub(crate) fn start_icon(mut self, icon: impl Into<Icon>) -> Self {
+        self.start_icon = Some(icon.into());
         self
     }
 
@@ -221,6 +228,7 @@ impl RenderOnce for ActionButton {
                     .on_click(on_click),
                 _ => this,
             })
+            .children(self.start_icon.map(|icon| icon.color(accessory)))
             .child(self.label)
             .children(self.end_icon.map(|icon| icon.color(accessory)))
             .children(

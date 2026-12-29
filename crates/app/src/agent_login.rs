@@ -1,17 +1,18 @@
-//! Logging in to an agent with the methods it offers, alike wherever it shows: each method is
-//! a row (its icon, its name and the agent's description of it) to pick, and the one picked
-//! shows its step in their place, with Back to them: a one-time code to enter, the browser to
+//! Logging in to an agent with the methods it offers, alike wherever it shows: the usual one is
+//! a button ([`ways`]), the others are rows folded under it, and the one picked shows its step
+//! in their place, with Back to them: a one-time code to enter, the browser to
 //! finish in, its terminal on the agent's machine, or the API key or gateway it takes. In an
 //! empty thread the login is a card in the middle; after a message, the thread opens it in a
 //! dialog ([`LoginDialog`]). Add Account's dialog and an account's card on the agent's
-//! settings page show the same rows and steps.
+//! settings page show the same ways and steps.
 
 mod layouts;
 mod login_dialog;
 mod paste_back;
 mod steps;
+mod ways;
 
-pub(crate) use layouts::{method_button_label, method_description};
+pub(crate) use layouts::{PARTS_GAP, back_button, login_foot, login_head, login_line};
 pub use login_dialog::LoginDialog;
 
 #[cfg(not(target_family = "wasm"))]
@@ -38,8 +39,8 @@ const KEY_CONTEXT: &str = "AgentLoginForm";
 const DIALOG_KEY_CONTEXT: &str = "LoginDialog";
 /// Room for a login command's prompts, a URL and a pasted code.
 const LOGIN_TERMINAL_HEIGHT: Pixels = px(240.);
-/// A thread's login card, a little narrower than Add Account's dialog.
-const CARD_WIDTH: Pixels = px(440.);
+/// A thread's login card and the login's dialogs.
+pub(crate) const CARD_WIDTH: Pixels = px(440.);
 
 pub fn init(cx: &mut App) {
     cx.bind_keys([
@@ -51,14 +52,14 @@ pub fn init(cx: &mut App) {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum LoginLayout {
-    /// In an account's card on the agent's settings page, under its status row. A step has
-    /// Back under it.
+    /// In an account's card on the agent's settings page, under its status row, which says
+    /// which way a step is ([`AgentLogin::step_line`]). A step has Back under it.
     Rows,
-    /// A card in the middle of an empty thread, under the agent's icon and "Log in to …". A
-    /// step has Back under it.
+    /// A card in the middle of an empty thread, headed "Log in to …". A step has Back under
+    /// it.
     Card,
-    /// A dialog's body (Add Account's, or a thread's [`LoginDialog`]), which has its own
-    /// buttons for Back and Cancel.
+    /// A dialog's body (Add Account's, or a thread's [`LoginDialog`]), which has its own head,
+    /// and its own buttons for Back and Cancel.
     Dialog,
 }
 
@@ -77,7 +78,7 @@ pub(crate) enum LoginStep {
 pub struct AgentLogin {
     thread: Entity<AgentThread>,
     layout: LoginLayout,
-    /// For the agent's icon on a thread's card.
+    /// For the agent's logo, and the words for its ways.
     agent_id: Option<AgentId>,
     /// The account the login is for, named when the agent says nothing about logging in and
     /// has more than one: else every thread with it shares the login.
@@ -89,6 +90,8 @@ pub struct AgentLogin {
     /// The method last picked, whose step shows until Back, and which Retry tries again
     /// after it fails.
     chosen: Option<acp::AuthMethod>,
+    /// Whether the ways under the usual one are unfolded.
+    shows_other_ways: bool,
     /// Whether a login was under way when the thread last changed, to notice one finishing.
     was_authenticating: bool,
     /// Whether the picked method's login was seen under way, and the failure there was as it
@@ -216,6 +219,7 @@ impl AgentLogin {
             login_terminal: None,
             entering: None,
             chosen: None,
+            shows_other_ways: false,
             was_authenticating: false,
             chosen_started: false,
             failure_when_chosen: None,

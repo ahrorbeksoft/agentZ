@@ -248,9 +248,7 @@ fn a_login_stays_with_its_thread(cx: &mut TestAppContext) {
         thread.update_state_for_test(|state| state.status = ConnectionStatus::AuthRequired, cx)
     });
     let agent = view(&shell, cx);
-    let dialog = cx.update(|_, cx| {
-        cx.new(|cx| LoginDialog::new(thread.clone(), None, "Every thread shares it.".into(), cx))
-    });
+    let dialog = cx.update(|_, cx| cx.new(|cx| LoginDialog::new(thread.clone(), None, None, cx)));
     agent.update(cx, |_, cx| {
         cx.emit(AgentViewEvent::OpenLogin(dialog.clone()))
     });

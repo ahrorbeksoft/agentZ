@@ -25,6 +25,7 @@ use super::accounts_tab::{account_details, logged_in_title};
 use super::agent_panel::AccountState;
 use super::rows::{on_page, render_row};
 use super::{ACCOUNT_RENAME_KEY_CONTEXT, AVATAR_SIZE, MENU_AVATAR_SIZE, SettingsPage};
+use crate::agent_login::{PARTS_GAP, login_line};
 use crate::controls::{
     ACCOUNT_COLORS, ActionButton, ActionStyle, account_badge, account_color, avatar, color_hex,
 };
@@ -66,7 +67,12 @@ impl SettingsPage {
             .auth_status()
             .filter(|status| status.is_logged_in())
             .cloned();
-        let auth_error = connection.auth_error().cloned();
+        // Once a way to log in is picked, its step says how it goes, and why it failed.
+        let login_step = session.login.read(cx).step_line(cx);
+        let auth_error = connection
+            .auth_error()
+            .filter(|_| login_step.is_none())
+            .cloned();
         let failure = match connection.status() {
             ConnectionStatus::Failed(error) => Some(error.clone()),
             _ => None,
@@ -129,8 +135,9 @@ impl SettingsPage {
             && read.is_none()
             && login_method.is_none();
         if let Some(id) = account.filter(|_| is_new) {
-            let subtitle = match (failure.clone(), auth_error) {
-                (Some(error), _) | (None, Some(error)) => (error, Color::Error),
+            let subtitle = match (failure.clone().or(auth_error), login_step) {
+                (Some(error), _) => (error, Color::Error),
+                (None, Some(step)) => (step, Color::Muted),
                 (None, None) if state == AccountState::Connecting => {
                     (format!("Starting {agent_name}…").into(), Color::Muted)
                 }
@@ -230,6 +237,7 @@ impl SettingsPage {
             )),
             AccountState::LoggedOut => match auth_error {
                 Some(error) => Some((error, Color::Error)),
+                None if login_step.is_some() => login_step.map(|step| (step, Color::Muted)),
                 None => name
                     .is_some()
                     .then(|| ("Not logged in".into(), Color::Warning)),
@@ -515,7 +523,7 @@ impl SettingsPage {
     }
 
     /// A new account's "Copy settings from": the other accounts, the default one first, then
-    /// Nothing. In Add Account's dialog, it's under the login methods, in the dialog's margins.
+    /// Nothing. In Add Account's dialog, it's under the ways to log in.
     pub(super) fn render_copy_settings(
         &self,
         account: AccountId,
@@ -621,22 +629,18 @@ impl SettingsPage {
                 .child(render_row("Copy settings from", description, control, cx))
                 .into_any_element(),
             CardPlace::Dialog => h_flex()
-                .mt_2()
-                .pt_2p5()
+                .id("copy-settings-row")
+                .pt(PARTS_GAP)
                 .gap_4()
                 .border_t_1()
                 .border_color(border)
+                .tooltip(Tooltip::text(description))
                 .child(
                     v_flex()
                         .flex_1()
                         .min_w_0()
-                        .gap_px()
-                        .child(Label::new("Copy settings from").size(LabelSize::Small))
-                        .child(
-                            Label::new(description)
-                                .size(LabelSize::XSmall)
-                                .color(Color::Muted),
-                        ),
+                        .child(Label::new("Copy settings from"))
+                        .child(login_line("Its settings, but not its login")),
                 )
                 .child(div().flex_none().child(control))
                 .into_any_element(),

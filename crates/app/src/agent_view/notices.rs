@@ -10,10 +10,10 @@ use agentz_protocol::agents::AgentId;
 use agentz_protocol::thread::{ConnectionStatus, Entry, LostHistory, SessionRestore};
 use gpui::{AnyElement, App, ClickEvent, Context, Focusable, Window};
 use projects::ThreadId;
-use ui::{Callout, CopyButton, Severity, Tooltip, prelude::*};
+use ui::{Callout, CopyButton, Severity, prelude::*};
 use util::ResultExt as _;
 
-use crate::agent_login::{LoginDialog, method_button_label, method_description};
+use crate::agent_login::LoginDialog;
 use crate::mention_menu::Mention;
 use crate::model_picker::model_and_effort;
 use crate::server_client::MachineStatus;
@@ -229,9 +229,8 @@ impl AgentView {
         )
     }
 
-    /// After a message, the agent's login is a notice over the composer offering each of its
-    /// ways to log in, as Zed's "Authentication Required" callout does: the first one at the
-    /// end. Each opens the login dialog on its step.
+    /// After a message, the agent's login is a notice over the composer, whose Log In opens the
+    /// login dialog on its ways to log in.
     fn render_login_notice(
         &self,
         has_rows: bool,
@@ -240,29 +239,19 @@ impl AgentView {
         if !has_rows || !self.needs_login(cx) {
             return None;
         }
-        let agent_name = self.agent_name(cx);
-        let mut notice = ComposerNotice::new(
-            "login-notice",
-            Severity::Info,
-            format!("{agent_name} needs a login to answer"),
-        );
-        let methods = self.thread.read(cx).auth_methods().to_vec();
-        for method in methods.into_iter().rev() {
-            let id = method.id().0.to_string();
-            let description = method_description(&method, &agent_name);
-            let button = Button::new(
-                SharedString::from(format!("login-notice-button-{id}")),
-                method_button_label(&method),
+        Some(
+            ComposerNotice::new(
+                "login-notice",
+                Severity::Info,
+                format!("{} needs a login to answer", self.agent_name(cx)),
             )
-            .when_some(description, |button, description| {
-                button.tooltip(Tooltip::text(description))
-            })
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                this.open_login_dialog(method.clone(), window, cx);
-            }));
-            notice = notice.button(format!("login-notice-method-{id}"), button);
-        }
-        Some(notice)
+            .button(
+                "login-notice-log-in",
+                Button::new("login-notice-log-in", "Log In").on_click(
+                    cx.listener(|this, _, window, cx| this.open_login_dialog(window, cx)),
+                ),
+            ),
+        )
     }
 
     /// The agent couldn't load the thread's conversation, so messages sent here wait ("Not sent
@@ -465,24 +454,12 @@ impl AgentView {
         )
     }
 
-    fn open_login_dialog(
-        &mut self,
-        method: acp::AuthMethod,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let line = self.login_account(cx).unwrap_or_else(|| {
-            format!(
-                "Every thread with {} shares the login.",
-                self.agent_name(cx)
-            )
-            .into()
-        });
+    fn open_login_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let account = self.login_account(cx);
         let thread = self.thread.clone();
         let agent_id = self.agent_id.clone();
-        let dialog = cx.new(|cx| LoginDialog::new(thread, agent_id, line, cx));
+        let dialog = cx.new(|cx| LoginDialog::new(thread, agent_id, account, cx));
         window.focus(&dialog.focus_handle(cx), cx);
-        dialog.update(cx, |dialog, cx| dialog.choose(method, window, cx));
         cx.emit(AgentViewEvent::OpenLogin(dialog));
     }
 
