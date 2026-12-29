@@ -3192,7 +3192,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   and `ps -E` on macOS, `/proc` on Linux), but not an agent or shell itself: the server's
   children, and its agents by their process ids (`AgentThread::agent_pid`), since an agent handed
   over from an older server is launchd's child, and Claude Agent listens on a port of its own
-  (`ProjectsSnapshot::local_servers`). Stop signals the server's process group, its job, unless
+  (`ProjectsSnapshot::local_servers`). Stop first reads again that it's still one a
+  thread started, then signals the server's process group, its job, unless
   that holds the server, an ancestor or a child of it, then the process alone, and kills it after
   3 seconds. Terminals (`thread_panel/terminals.rs`, `agent_view/open_terminal.rs`; the user's ask
   of December 23, 2026, in place of the header's terminal button) has a row for each of the
