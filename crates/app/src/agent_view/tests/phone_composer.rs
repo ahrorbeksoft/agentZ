@@ -33,14 +33,14 @@ fn the_pill_grows_and_the_conversation_collapses_it(cx: &mut TestAppContext) {
     finish_thread(&view, cx);
     phone_size(cx);
 
-    // At rest: the one-line pill, no card (topic 8: 40 px high, the + circle 40×40).
+    // At rest: the one-line pill, no card (44 px high, the + circle 44×44, a finger's size).
     let pill = cx
         .debug_bounds("phone-composer-pill")
         .expect("the pill is shown");
-    assert_eq!(pill.size.height, px(40.));
+    assert_eq!(pill.size.height, px(44.));
     let add = cx.debug_bounds("phone-add").expect("the + circle is shown");
-    assert_eq!(add.size.width, px(40.));
-    assert_eq!(add.size.height, px(40.));
+    assert_eq!(add.size.width, px(44.));
+    assert_eq!(add.size.height, px(44.));
     assert!(cx.debug_bounds("phone-composer-card").is_none());
     assert!(cx.debug_bounds("composer-footer").is_none());
 
@@ -51,9 +51,9 @@ fn the_pill_grows_and_the_conversation_collapses_it(cx: &mut TestAppContext) {
     let chip = cx
         .debug_bounds("phone-model-chip")
         .expect("the model chip is shown");
-    assert_eq!(chip.size.height, px(32.));
+    assert_eq!(chip.size.height, px(40.));
     let add = cx.debug_bounds("phone-add").expect("the + circle is shown");
-    assert_eq!(add.size.height, px(36.));
+    assert_eq!(add.size.height, px(40.));
     // The composer's text input is focused (the keyboard request went with it).
     let focused = cx.update(|window, cx| {
         let handle = view.read(cx).composer.read(cx).focus_handle(cx);

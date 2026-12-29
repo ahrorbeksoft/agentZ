@@ -602,3 +602,60 @@ fn restart_shows_a_shell_that_could_not_start(cx: &mut TestAppContext) {
     terminal.update(cx, |terminal, cx| terminal.restart(cx));
     assert_eq!(state(cx), (true, true));
 }
+
+/// The key bar's Esc presses the key, and its Ctrl lasts for the next letter alone, whether the
+/// keyboard types it or composes it as a word, as Android's do.
+#[gpui::test]
+fn the_key_bar_presses_what_a_phones_keyboard_lacks(cx: &mut TestAppContext) {
+    let (client, terminal) = cx.update(|cx| {
+        crate::init_for_test(cx);
+        ui::utils::set_touch_sizes(true, cx);
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
+        let terminal = Terminal::shared(&client, TerminalKey::Drawer(ThreadId(1)), cx);
+        (client, terminal)
+    });
+    let (view, cx) =
+        cx.add_window_view(|_, cx| TerminalView::new(terminal, TerminalMode::Scrollable, cx));
+    view.update_in(cx, |view, window, cx| {
+        window.focus(&view.focus_handle(cx), cx)
+    });
+    cx.run_until_parked();
+    let press = |selector: &'static str, cx: &mut VisualTestContext| {
+        let key = cx.debug_bounds(selector).expect("a key of the bar");
+        cx.simulate_click(key.center(), Modifiers::none());
+        cx.run_until_parked();
+    };
+    let typed = |cx: &mut VisualTestContext| -> Vec<Vec<u8>> {
+        client.read_with(cx, |client, _| {
+            client
+                .sent_for_test()
+                .iter()
+                .filter_map(|request| match request {
+                    Request::TerminalInput {
+                        input: TerminalInput::Bytes(bytes),
+                        ..
+                    } => Some(bytes.clone()),
+                    _ => None,
+                })
+                .collect()
+        })
+    };
+    press("terminal-key-Escape", cx);
+    assert_eq!(typed(cx), [b"\x1b".to_vec()]);
+    press("terminal-key-Control", cx);
+    view.update(cx, |view, cx| {
+        view.commit_text("r", cx);
+        view.commit_text("r", cx);
+    });
+    assert_eq!(typed(cx)[1..], [vec![0x12], b"r".to_vec()]);
+    press("terminal-key-Control", cx);
+    view.update(cx, |view, cx| view.set_marked_text("c".into(), cx));
+    assert_eq!(typed(cx).last(), Some(&vec![0x03]));
+    view.update_in(cx, |view, window, cx| {
+        assert_eq!(view.marked_text(), None);
+        assert!(
+            view.focus_handle(cx).is_focused(window),
+            "the keyboard stays up"
+        );
+    });
+}

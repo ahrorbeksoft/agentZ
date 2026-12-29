@@ -189,9 +189,9 @@ fn a_terminals_header_names_what_runs_in_it(cx: &mut TestAppContext) {
             shell.thread_subline(key.machine, &thread, cx).to_string()
         })
     };
-    assert_eq!(subline(Vec::new(), cx), "Terminal · demo · This Mac");
+    assert_eq!(subline(Vec::new(), cx), "Terminal · demo");
     assert_eq!(
         subline(vec![(ThreadId(12), "Claude Code".into())], cx),
-        "Claude Code · demo · This Mac"
+        "Claude Code · demo"
     );
 }

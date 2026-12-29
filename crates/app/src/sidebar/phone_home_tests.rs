@@ -5,7 +5,9 @@
 use gpui::{Modifiers, TestAppContext, VisualContext as _, size};
 use projects::ProjectsSnapshot;
 
-use super::view_tests::{bounds, new_sidebar, pinned, show_snapshot, thread};
+use super::view_tests::{
+    archived, bounds, new_sidebar, pinned, show, show_snapshot, snoozed, thread,
+};
 use crate::machines::{MachineId, ThreadKey};
 use projects::ThreadId;
 
@@ -201,4 +203,44 @@ fn a_pinned_thread_leads_recent(cx: &mut TestAppContext) {
     assert!(bounds(cx, "phone-row-local-2").top() < bounds(cx, "phone-row-local-1").top());
     bounds(cx, "phone-pin-2");
     assert!(cx.debug_bounds("phone-pin-1").is_none());
+}
+
+/// Snoozed and Archived end the list, folded with how many they have; opened, their rows show.
+#[gpui::test]
+fn snoozed_and_archived_end_the_list_folded(cx: &mut TestAppContext) {
+    let (_sidebar, store, cx) = new_sidebar(cx);
+    let later = crate::clock::now() + std::time::Duration::from_secs(60 * 60);
+    show(
+        &store,
+        vec![
+            thread(1, false, None),
+            snoozed(thread(2, false, None), later),
+            archived(thread(3, false, None)),
+            archived(thread(4, false, None)),
+        ],
+        cx,
+    );
+    phone(cx);
+
+    let last_card = bounds(cx, "phone-row-local-1");
+    let snoozed_shelf = bounds(cx, "phone-shelf-snoozed");
+    let archived_shelf = bounds(cx, "phone-shelf-archived");
+    assert!(last_card.bottom() <= snoozed_shelf.top());
+    assert!(snoozed_shelf.bottom() <= archived_shelf.top());
+    bounds(cx, "phone-shelf-snoozed-count-1");
+    bounds(cx, "phone-shelf-archived-count-2");
+    for folded in [2, 3, 4] {
+        let selector: &'static str = format!("phone-row-local-{folded}").leak();
+        assert!(cx.debug_bounds(selector).is_none(), "{selector} is folded");
+    }
+
+    cx.simulate_click(archived_shelf.center(), Modifiers::none());
+    cx.run_until_parked();
+    bounds(cx, "phone-row-local-3");
+    bounds(cx, "phone-row-local-4");
+    assert!(cx.debug_bounds("phone-row-local-2").is_none());
+    cx.simulate_click(snoozed_shelf.center(), Modifiers::none());
+    cx.run_until_parked();
+    let snoozed_row = bounds(cx, "phone-row-local-2");
+    assert!(snoozed_row.bottom() <= bounds(cx, "phone-shelf-archived").top());
 }

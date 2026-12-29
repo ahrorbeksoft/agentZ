@@ -78,14 +78,26 @@ fn a_phone_docks_the_approval_once(cx: &mut TestAppContext) {
     pending_approval(&view, plain_options(), cx);
     phone_size(cx);
 
-    // The approval is in the dock, once: no inline buttons, and no composer under it.
+    // The approval is in the dock, once: no inline buttons. The composer rests under it, so the
+    // turn can still be stopped or told something else.
     let approval = cx
         .debug_bounds("phone-approval")
         .expect("the approval is docked");
     let dock = cx.debug_bounds("phone-dock").expect("the dock is shown");
     assert!(approval.top() >= dock.top() && approval.bottom() <= dock.bottom());
     assert!(cx.debug_bounds("permission-buttons-1").is_none());
-    assert!(cx.debug_bounds("phone-composer-pill").is_none());
+    let pill = cx
+        .debug_bounds("phone-composer-pill")
+        .expect("the composer rests");
+    assert!(pill.top() >= dock.bottom());
+    assert!(cx.debug_bounds("phone-composer-card").is_none());
+
+    // Writing a message instead leaves one line of it, which brings it back.
+    click("phone-composer-pill", cx);
+    assert!(cx.debug_bounds("phone-composer-card").is_some());
+    assert!(cx.debug_bounds("phone-dock").is_none());
+    click("phone-dock-line", cx);
+    assert!(cx.debug_bounds("phone-dock").is_some());
     assert!(cx.debug_bounds("phone-composer-card").is_none());
 
     // Three buttons, 44 px high, equally wide, Deny — Always — Allow from the left.

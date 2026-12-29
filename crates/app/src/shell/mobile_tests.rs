@@ -206,14 +206,17 @@ fn phone_header_buttons_stay_in_the_window_at_touch_size(cx: &mut TestAppContext
             .unwrap_or_else(|| panic!("{selector} is shown"))
     };
     let switcher = bounds("mobile-project-switcher", cx);
+    let usage = bounds("mobile-usage", cx);
+    let settings = bounds("mobile-avatar", cx);
     let new = bounds("mobile-new-button", cx);
-    let avatar = bounds("mobile-avatar", cx);
-    for target in [switcher, new, avatar] {
+    for target in [switcher, usage, settings, new] {
         assert!(target.size.width >= px(44.) && target.size.height >= px(44.));
     }
-    assert!(switcher.right() <= new.left());
-    assert!(new.right() <= avatar.left());
-    assert!(avatar.right() <= px(390.));
+    assert!(switcher.right() <= usage.left());
+    assert!(usage.right() <= settings.left());
+    assert!(settings.right() <= px(390.));
+    // New Thread is at the page's end, where the thumb is.
+    assert!(new.top() > px(700.) && new.bottom() <= px(844.) && new.right() <= px(390.));
 }
 
 /// Until its machine answers, the list says it's connecting, or that it can't be reached, in

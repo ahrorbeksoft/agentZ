@@ -28,9 +28,10 @@ use crate::touch_pan::long_press_layer;
 
 /// What the New Thread button over the list's end takes, with its margins.
 const NEW_BUTTON_ROOM: gpui::Pixels = px(88.);
-/// A row in the sections, and one on the Snoozed and Archived shelves.
-const ROW_HEIGHT: gpui::Pixels = px(68.);
-const SHELF_ROW_HEIGHT: gpui::Pixels = px(52.);
+/// A row in the sections, and one on the Snoozed and Archived shelves: 68 and 52 px, and more
+/// with larger text.
+const ROW_HEIGHT: Rems = rems(4.25);
+const SHELF_ROW_HEIGHT: Rems = rems(3.25);
 
 /// The corners of the row a long press raises.
 pub(super) const RAISED_ROW_RADIUS: gpui::Pixels = px(12.);
