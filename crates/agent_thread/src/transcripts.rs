@@ -164,6 +164,10 @@ impl AgentThread {
                 turn.entries_end += offset;
                 turn
             }));
+        // A message sent meanwhile has started its turn already.
+        if self.view.is_working() {
+            self.view.state.turn_started_entries += offset;
+        }
         self.view.state.prompts_from_agents = transcript.prompts_from_agents;
         self.view.state.prompts_from_agents.extend(
             current_prompts

@@ -13,7 +13,7 @@ use agentz_protocol::{Request, Response};
 use anyhow::{Context as _, Result, anyhow, bail};
 use collections::HashMap;
 use futures::channel::oneshot;
-use gpui::{App, AsyncApp, Context, Entity, SharedString, Task, WeakEntity};
+use gpui::{App, AppContext as _, AsyncApp, Context, Entity, SharedString, Task, WeakEntity};
 use projects::{ProjectId, Thread};
 use util::ResultExt as _;
 
@@ -23,6 +23,9 @@ use crate::server_client::{MachineStatus, ServerClient};
 
 /// How long after an answer that didn't come the other machine is asked again.
 const ASK_AGAIN: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// How long after a yes the thread's state may take to say so.
+const ACCEPTED_WITHIN: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// How long after a thread that works without its status saying so is asked again.
 const LOOK_AGAIN: std::time::Duration = std::time::Duration::from_secs(2);
@@ -205,16 +208,26 @@ impl Machines {
             });
             anyhow::Ok(source.read(cx).request(request))
         })();
+        // Not the card's to hold: it folds as its yes arrives, and would take the move along.
+        let (sender, accepted) = oneshot::channel();
         cx.spawn(async move |this, cx| {
-            request?.await?;
-            this.update(cx, |this, cx| {
-                let new = NewMove {
-                    card: Some(card),
-                    ..new
-                };
-                this.run_move(id, new, cx)
-            })
+            let result = async {
+                request?.await?;
+                this.update(cx, |this, cx| {
+                    let new = NewMove {
+                        card: Some(card),
+                        ..new
+                    };
+                    this.run_move(id, new, cx)
+                })
+            }
+            .await;
+            if let Err(Err(error)) = sender.send(result) {
+                log::error!("accepting a move failed: {error:#}");
+            }
         })
+        .detach();
+        cx.background_spawn(async move { accepted.await? })
     }
 
     fn run_move(&mut self, id: MoveId, new: NewMove, cx: &mut Context<Self>) {
@@ -261,7 +274,9 @@ impl Machines {
                         Err(error) => Some(format!("{error:#}")),
                     };
                     if let Some(reason) = reason {
-                        this.tell_accepted_failed(key, &failed_id, &reason, cx);
+                        if is_asked {
+                            this.tell_accepted_failed(key, &failed_id, &reason, cx);
+                        }
                         this.move_failed(key, failed_id, to, reason, has_cloned, cx);
                     }
                     cx.notify();
@@ -290,8 +305,8 @@ impl Machines {
             .is_some_and(|moving| moving.id == *id)
     }
 
-    /// An accepted move that ended before the thread was packed: its server shows why to every
-    /// app.
+    /// An accepted move that ended, maybe before the thread was packed: its server shows why to
+    /// every app then, and knows already otherwise.
     fn tell_accepted_failed(
         &self,
         key: ThreadKey,
@@ -299,14 +314,12 @@ impl Machines {
         reason: &str,
         cx: &mut Context<Self>,
     ) {
-        if self.is_accepted(key, id, cx)
-            && let Some(client) = self.client(key.machine, cx)
-        {
+        if let Some(client) = self.client(key.machine, cx) {
             let request = Request::MoveThread(MoveRequest::Release {
                 id: id.clone(),
                 why: Release::Failed(reason.to_string()),
             });
-            ServerClient::send_change(&client, request, cx);
+            client.read(cx).send(request, cx);
         }
     }
 
@@ -632,6 +645,7 @@ async fn wait_for_turn(
     cx: &mut AsyncApp,
 ) -> Result<bool> {
     let mut was_accepted = false;
+    let mut accepted_by = cx.background_executor().timer(ACCEPTED_WITHIN);
     loop {
         // Before looking, so no change is missed.
         let (sender, changed) = oneshot::channel();
@@ -645,16 +659,15 @@ async fn wait_for_turn(
             (this.is_accepted(key, id, cx), works)
         })?;
         if !is_accepted {
-            // The answer to the yes may be here before what it changed.
-            if !was_accepted {
-                let timer = cx.background_executor().timer(LOOK_AGAIN);
-                futures::future::select(changed, timer).await;
-                was_accepted = this.read_with(cx, |this, cx| this.is_accepted(key, id, cx))?;
-                if was_accepted {
-                    continue;
-                }
+            if was_accepted {
+                return Ok(false);
             }
-            return Ok(false);
+            // The answer to the yes may be here before what it changed, and other changes too.
+            let is_late = futures::future::select(changed, &mut accepted_by).await;
+            if matches!(is_late, futures::future::Either::Right(_)) {
+                bail!("The thread's machine didn't say it accepted the move.");
+            }
+            continue;
         }
         was_accepted = true;
         if works {

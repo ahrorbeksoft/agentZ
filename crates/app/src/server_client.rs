@@ -304,6 +304,10 @@ pub struct ServerClient {
     /// Leaves the requests `answer_for_test` doesn't know unanswered, as a slow server would.
     #[cfg(test)]
     holds_unanswered_for_test: bool,
+    /// Has `answer_for_test`'s answers come after a time, as over a line, which other changes
+    /// come before.
+    #[cfg(test)]
+    answers_after_for_test: Option<(gpui::BackgroundExecutor, std::time::Duration)>,
     /// The features a test client's server says it has, as a connection's welcome would.
     #[cfg(test)]
     capabilities_for_test: Vec<String>,
@@ -398,6 +402,8 @@ impl ServerClient {
                 answer_for_test: None,
                 #[cfg(test)]
                 holds_unanswered_for_test: false,
+                #[cfg(test)]
+                answers_after_for_test: None,
                 #[cfg(test)]
                 capabilities_for_test: Vec::new(),
                 #[cfg(test)]
@@ -842,6 +848,14 @@ impl ServerClient {
             .as_ref()
             .and_then(|answer| answer(&request))
         {
+            if let Some((executor, time)) = &self.answers_after_for_test {
+                let timer = executor.timer(*time);
+                return async move {
+                    timer.await;
+                    Ok(response)
+                }
+                .boxed();
+            }
             return futures::future::ready(Ok(response)).boxed();
         }
         #[cfg(test)]
@@ -991,6 +1005,12 @@ impl ServerClient {
     #[cfg(test)]
     pub fn hold_unanswered_for_test(&mut self) {
         self.holds_unanswered_for_test = true;
+    }
+
+    /// Answers after `time` from now on.
+    #[cfg(test)]
+    pub fn answer_after_for_test(&mut self, time: std::time::Duration, cx: &App) {
+        self.answers_after_for_test = Some((cx.background_executor().clone(), time));
     }
 
     /// Gives a test client's server a feature, as its welcome would.

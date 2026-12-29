@@ -271,6 +271,8 @@ async fn an_accepted_thread_moves_once_its_turn_is_over() {
         shown.prompt_sender(recall),
         Some(ThreadCreator::Thread(moved))
     );
+    // Each is a turn of its own, though sent as the conversation was still read.
+    assert_eq!(shown.steered_messages(), Vec::<usize>::new());
     assert!(
         shown.entries()[recall..]
             .iter()

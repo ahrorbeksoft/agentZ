@@ -229,7 +229,25 @@ fn the_thread_goes_once_the_agent_is_done(cx: &mut TestAppContext) {
     let mut thread = raise(card(Some(moved_machine("devbox")), None), cx);
     let mac = thread.mac.clone();
     thread.set_thread(unmoved(), true);
+    // The card folds before the answer to its yes comes.
+    let line = std::time::Duration::from_millis(100);
+    mac.update(thread.cx, |client, cx| {
+        client.answer_after_for_test(line, cx)
+    });
     click("setup-card-move-7", thread.cx);
+    let conversation = thread
+        .view
+        .read_with(thread.cx, |view, _| view.thread.clone());
+    conversation.update(thread.cx, |thread, cx| {
+        thread.update_state_for_test(
+            |state| state.setup_cards[0].outcome = Some("You accepted the move".into()),
+            cx,
+        )
+    });
+    thread.cx.run_until_parked();
+    assert!(!thread.shows("setup-card-7"));
+    thread.cx.executor().advance_clock(line);
+    thread.cx.run_until_parked();
     let id = asked(&mac, thread.cx)
         .into_iter()
         .find_map(|request| match request {
@@ -237,6 +255,9 @@ fn the_thread_goes_once_the_agent_is_done(cx: &mut TestAppContext) {
             _ => None,
         })
         .expect("a yes");
+    // Something else changes before its machine's list says so.
+    mac.update(thread.cx, |_, cx| cx.notify());
+    thread.set_thread(unmoved(), true);
     let mut accepted = accepted_thread();
     if let Some(moving) = &mut accepted.moving_to {
         moving.id = id.clone();
@@ -259,6 +280,11 @@ fn the_thread_goes_once_the_agent_is_done(cx: &mut TestAppContext) {
         moving.id = id;
     }
     thread.set_thread(accepted, false);
+    // Check, Prepare and the rest, each over the line.
+    for _ in 0..5 {
+        thread.cx.executor().advance_clock(line);
+        thread.cx.run_until_parked();
+    }
     assert!(packs(&thread));
 }
 
