@@ -3682,18 +3682,19 @@ impl Interactivity {
                 style.refine(focus_style);
             }
 
-            if let Some(focus_visible_style) = self.focus_visible_style.as_ref()
-                && focus_handle.is_focused(window)
-                && window.last_input_was_keyboard()
-            {
-                style.refine(focus_visible_style);
-            }
-
             if let Some(scope_style) = self.tab_scope_style.as_ref()
                 && focus_handle.is_focused(window)
                 && window.last_input_was_keyboard()
             {
                 style.refine(scope_style);
+            }
+
+            // Over the scope's, for a control the scope's doesn't show on.
+            if let Some(focus_visible_style) = self.focus_visible_style.as_ref()
+                && focus_handle.is_focused(window)
+                && window.last_input_was_keyboard()
+            {
+                style.refine(focus_visible_style);
             }
         }
 

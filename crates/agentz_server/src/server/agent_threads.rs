@@ -415,7 +415,7 @@ impl Server {
 
     /// Starts the thread's agent again as its account has it now, where the command it was
     /// started with isn't known or no longer holds.
-    fn restart_agent_from_account(&mut self, thread_id: ThreadId) -> Result<()> {
+    pub(super) fn restart_agent_from_account(&mut self, thread_id: ThreadId) -> Result<()> {
         let thread = self.projects.thread(thread_id).context("no such thread")?;
         let account = thread.account;
         let agent_id = thread

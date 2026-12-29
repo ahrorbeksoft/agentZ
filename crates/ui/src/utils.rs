@@ -20,7 +20,7 @@ pub use color_contrast::*;
 pub use constants::*;
 pub use control_characters::*;
 pub use corner_solver::{CornerSolver, inner_corner_radius};
-pub use focus_ring::focus_ring;
+pub use focus_ring::{focus_ring, focus_ring_on_fill};
 pub use format_distance::*;
 pub use retained_focus::*;
 pub use search_input::*;
