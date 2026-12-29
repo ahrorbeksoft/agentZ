@@ -314,6 +314,54 @@ async fn files_stay_when_the_agent_refuses_an_edit() {
     assert_eq!(checkpoint_refs(&worktree).await, refs);
 }
 
+/// Once the agent has rewound, the files go back and the edit is sent. When they can't, it says
+/// so, and the conversation, which can't come back, goes on from there.
+#[tokio::test(flavor = "multi_thread")]
+async fn files_go_back_once_the_agent_has_rewound() {
+    for can_write in [true, false] {
+        let Some(mut command) = mock_agent() else {
+            return;
+        };
+        command.env.insert("MOCK_REWIND".into(), "1".into());
+        command.env.insert("MOCK_ACP_V2".into(), "1".into());
+        let Some((_server, mut client, thread_id)) = thread_in_a_worktree(command, true).await
+        else {
+            return;
+        };
+        client.prompt_and_wait(thread_id, "hello").await;
+        let worktree = worktree_of(&client, thread_id);
+        let smudge = if can_write { "cat" } else { "false" };
+        git(&worktree, &["config", "filter.asset.required", "true"]).await;
+        git(&worktree, &["config", "filter.asset.clean", "cat"]).await;
+        git(&worktree, &["config", "filter.asset.smudge", smudge]).await;
+        std::fs::write(worktree.join(".gitattributes"), "*.asset filter=asset\n").expect("a file");
+        std::fs::write(worktree.join("big.asset"), "big\n").expect("a file");
+        client.prompt_and_wait(thread_id, "delete big.asset").await;
+        assert!(!worktree.join("big.asset").exists());
+
+        let edited = client
+            .request(Request::EditMessage {
+                thread_id,
+                entry: message_at(&client, thread_id, "delete big.asset"),
+                prompt: PromptPart::text("revised"),
+                put_files_back: true,
+            })
+            .await;
+        assert_eq!(worktree.join("big.asset").exists(), can_write);
+        if can_write {
+            edited.expect("edited");
+            client.wait_until_ready(thread_id).await;
+            assert_eq!(client.user_messages(thread_id), ["hello", "revised"]);
+        } else {
+            let error = edited.expect_err("the files can't go back").message;
+            assert!(error.contains("the conversation went back"), "{error}");
+            assert_eq!(client.user_messages(thread_id), ["hello"]);
+            client.prompt_and_wait(thread_id, "revised").await;
+            assert_eq!(client.user_messages(thread_id), ["hello", "revised"]);
+        }
+    }
+}
+
 /// A task works in its parent's folder, so files can't go back there while it runs, though the
 /// parent's own turn is over.
 #[tokio::test(flavor = "multi_thread")]

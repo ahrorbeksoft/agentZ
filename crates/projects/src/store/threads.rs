@@ -244,9 +244,9 @@ impl ProjectStore {
     }
 
     /// The agent threads in the thread list, neither pinned, busy nor waiting for a limit to
-    /// reset, whose last activity was before `cutoff`: the ones auto-archive archives. A snooze counts as activity until it
-    /// ends, as waking a thread does. A thread with no recorded activity or creation time is
-    /// never stale.
+    /// reset, whose last activity was before `cutoff`: the ones auto-archive archives. A snooze
+    /// counts as activity until it ends, as waking a thread does. A thread with no recorded
+    /// activity or creation time is never stale.
     pub fn stale_threads(&self, cutoff: SystemTime) -> Vec<ThreadId> {
         self.threads
             .iter()

@@ -183,6 +183,13 @@ async fn a_failing_hook_or_filter_leaves_nothing_in_the_way() {
     let root = tempfile::tempdir().expect("temp dir");
     let repo = repository(root.path()).await;
     let data_dir = root.path().join("data");
+    // What a pasture brings of the project's own edits doesn't fit its base, so it's switched in
+    // two tries.
+    run(&repo, &["checkout", "-q", "-b", "base"]).await;
+    std::fs::write(repo.join("README.md"), "# Theirs\n").expect("write");
+    run(&repo, &["commit", "-q", "-a", "-m", "theirs"]).await;
+    run(&repo, &["checkout", "-q", "main"]).await;
+    std::fs::write(repo.join("README.md"), "# Mine\n").expect("write");
     let hook = repo.join(".git/hooks/post-checkout");
     std::fs::create_dir_all(repo.join(".git/hooks")).expect("create");
     std::fs::write(&hook, "#!/bin/sh\necho no git-lfs >&2\nexit 2\n").expect("write");
@@ -191,7 +198,7 @@ async fn a_failing_hook_or_filter_leaves_nothing_in_the_way() {
         kind,
         repo: repo.clone(),
         data_dir: data_dir.clone(),
-        base: None,
+        base: Some("base".into()),
         branch: Some(format!("hook/{}", kind.label().to_lowercase())),
         submodules: false,
     };
@@ -201,13 +208,20 @@ async fn a_failing_hook_or_filter_leaves_nothing_in_the_way() {
             current_branch(&workspace.path).await.expect("a branch"),
             workspace.branch
         );
-        assert!(workspace.path.join("README.md").exists());
+        let readme = workspace.path.join("README.md");
+        assert_eq!(
+            std::fs::read_to_string(&readme).expect("read"),
+            "# Theirs\n"
+        );
         let was = CheckedOut::of(&workspace.path).await;
         remove(&repo, &workspace, true).await.expect("removes");
         recreate(&repo, &workspace, &was)
             .await
             .expect("only the hook failed");
-        assert!(workspace.path.join("README.md").exists());
+        assert_eq!(
+            std::fs::read_to_string(&readme).expect("read"),
+            "# Theirs\n"
+        );
     }
 
     std::fs::remove_file(&hook).expect("removed");
@@ -218,6 +232,7 @@ async fn a_failing_hook_or_filter_leaves_nothing_in_the_way() {
     run(&repo, &["config", "filter.broken.required", "true"]).await;
     run(&repo, &["config", "filter.broken.smudge", "false"]).await;
     let branch = || NewWorkspace {
+        base: None,
         branch: Some("filter".into()),
         ..new(WorkspaceKind::Worktree)
     };

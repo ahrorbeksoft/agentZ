@@ -91,6 +91,8 @@ pub(crate) async fn folder_git_since(
     if let Some(last) = last
         && last.0 == head
         && head.follows_the_branch()
+        // A branch git couldn't be asked for then is asked for again.
+        && (last.1.branch.is_some() || !head.head.starts_with("ref:"))
     {
         return Some(last.clone());
     }

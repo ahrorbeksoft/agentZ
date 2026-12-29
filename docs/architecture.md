@@ -4075,7 +4075,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   part. The files go back to the checkpoint the message's turn started from (Diffs, below);
   messages sent before these marks have none, so they offer no box. They go back once the agent
   has agreed to rewind, or before the new session, and again as they were if a turn started
-  meanwhile and the edit can't be made; while a subthread works in the folder it's refused, as
+  meanwhile and the edit can't be made. When they can't go back once the agent has, the composer
+  keeps the text and says so, and sending it goes on from there without them. While a subthread works in the folder it's refused, as
   Revert is.
 - **Subchats** (`Request::ForkSubchat`, `Server::fork_subchat`, `projects::Thread::subchat`,
   `agentz_client::Connection::fork_subchat`; t3code's side chat, `useSideChat.ts` and
@@ -5954,9 +5955,9 @@ t3code's checkpoints (`apps/server/src/checkpointing/`).
   Here): the folder's tree now is compared with the checkpoint's, and only what differs, and
   the turns changed (it differs between the checkpoint and the last turn's end), is deleted or
   written (`git checkout-index` from a private index). Files the turns left alone keep their
-  dates and line endings, and what the user changed since stays. Left alone are files git ignored by the checkpoint's own
-  `.gitignore` files, those above the folder included, however the turn staged or committed them
-  since (t3code's `listIgnoredAtCheckpoint`); submodules' and nested repositories' files, of
+  dates and line endings, and what the user changed since stays. Left alone are files git
+  ignored by the checkpoint's own `.gitignore` files, those above the folder included, however
+  the turn staged or committed them since (t3code's `listIgnoredAtCheckpoint`); submodules' and nested repositories' files, of
   which a checkpoint has only the commit; and what git couldn't add to either tree (a
   repository with no commit yet, a file the server may not read), which a checkpoint's message
   names ("Left out: …") while the rest of the folder still gets one. A file git has come to

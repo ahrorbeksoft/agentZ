@@ -359,6 +359,8 @@ impl Checkpoints {
                     "--others",
                     "--modified",
                     "--directory",
+                    // What a turn makes in an empty folder is the turn's like any other.
+                    "--no-empty-directory",
                     "--exclude-standard",
                     "-z",
                     "--",

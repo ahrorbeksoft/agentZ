@@ -97,13 +97,7 @@ impl Checkpoints {
         only: Option<&HashSet<Vec<u8>>>,
     ) -> Result<Vec<String>> {
         let changes = self.changes(now, target, only).await?;
-        let files: BTreeSet<String> = changes
-            .remove
-            .iter()
-            .chain(&changes.write)
-            .map(|path| String::from_utf8_lossy(path).into_owned())
-            .collect();
-        Ok(files.into_iter().collect())
+        Ok(names(changes.remove.iter().chain(&changes.write)))
     }
 
     async fn change_files(
@@ -305,17 +299,29 @@ fn make_room(folder: &Path, remove: &[Vec<u8>], files: &[Vec<u8>]) -> Result<()>
     }
     for path in files {
         let path = path_of(path);
-        let is_folder = folder
-            .join(&path)
+        let place = folder.join(&path);
+        let is_folder = place
             .symlink_metadata()
             .is_ok_and(|metadata| metadata.is_dir());
         anyhow::ensure!(
-            !is_folder,
+            !is_folder || remove_empty_folders(&place).is_ok(),
             "{} is a folder now, with files no checkpoint has",
             path.display()
         );
     }
     Ok(())
+}
+
+/// Removes the folder with the empty ones in it, which no checkpoint tells of, and fails if it
+/// holds anything else.
+fn remove_empty_folders(folder: &Path) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(folder)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            remove_empty_folders(&entry.path())?;
+        }
+    }
+    std::fs::remove_dir(folder)
 }
 
 fn remove_file(file: &Path) -> std::io::Result<()> {
@@ -357,6 +363,15 @@ pub(super) fn path_of(path: &[u8]) -> PathBuf {
 #[cfg(not(unix))]
 pub(super) fn path_of(path: &[u8]) -> PathBuf {
     PathBuf::from(String::from_utf8_lossy(path).into_owned())
+}
+
+/// Paths to show, by name.
+pub(super) fn names<'a>(paths: impl IntoIterator<Item = &'a Vec<u8>>) -> Vec<String> {
+    let names: BTreeSet<String> = paths
+        .into_iter()
+        .map(|path| String::from_utf8_lossy(path).into_owned())
+        .collect();
+    names.into_iter().collect()
 }
 
 /// Paths as a git command reads them with `-z`, each ended by a zero byte.
@@ -594,6 +609,7 @@ mod tests {
         start(&checkpoints).await;
         std::fs::remove_file(cwd.join("file")).expect("removed");
         write(cwd.join("file/inside"), "new\n");
+        std::fs::create_dir_all(cwd.join("file/empty/too")).expect("folders");
         std::fs::remove_dir_all(cwd.join("folder")).expect("removed");
         write(cwd.join("folder"), "new\n");
         std::fs::remove_file(cwd.join("odd :name*")).expect("removed");
@@ -618,15 +634,18 @@ mod tests {
         let cwd = repository.path();
         write(cwd.join("nested/notes.txt"), "mine\n");
         run(&cwd.join("nested"), &["init", "-q"]).await;
+        std::fs::create_dir(cwd.join("empty")).expect("a folder");
         let checkpoints = checkpoints(cwd);
         start(&checkpoints).await;
         write(cwd.join("new.txt"), "new\n");
+        write(cwd.join("empty/new.txt"), "new\n");
         // Git can add its files now, which the checkpoint before doesn't have.
         std::fs::remove_dir_all(cwd.join("nested/.git")).expect("removed");
         checkpoints.on_turn(TurnPoint::Ended).await;
         assert_eq!(checkpoints.latest().await.expect("the turns"), Some(1));
         put_back(&checkpoints, false).await;
         assert!(!cwd.join("new.txt").exists());
+        assert!(!cwd.join("empty/new.txt").exists(), "an empty folder isn't");
         assert_eq!(read(&cwd.join("nested/notes.txt")), "mine\n");
     }
 

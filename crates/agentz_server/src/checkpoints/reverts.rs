@@ -10,8 +10,9 @@ use agentz_protocol::diff::DiffScope;
 use anyhow::{Context as _, Result};
 use util::ResultExt as _;
 
+use super::Checkpoints;
+use super::put_back::names;
 use super::refs::{CheckpointRef, RefChanges, commit_of};
-use super::{Checkpoints, Snapshot};
 use crate::git::git;
 
 /// What undoing a revert came to.
@@ -234,9 +235,9 @@ impl Checkpoints {
             .await?
             .context("a sparse checkout can't go back to a checkpoint")?;
         if !discard_changes && let Some(reverted) = commit_of(&refs, &self.reverted_ref()) {
-            let changed = self.changed_files(&reverted, &now).await?;
+            let changed = self.differing(&reverted, &now.tree).await?;
             if !changed.is_empty() {
-                return Ok(Undo::ChangedSince(changed));
+                return Ok(Undo::ChangedSince(names(&changed)));
             }
         }
         if let Err(failed) = self.put_back(&now, &target, None).await {
@@ -253,30 +254,6 @@ impl Checkpoints {
         changes.delete_all(&refs.iter().collect::<Vec<_>>());
         self.update_refs(&changes).await?;
         Ok(Undo::Done)
-    }
-
-    /// The files of the folder that differ between a checkpoint and a snapshot.
-    async fn changed_files(&self, from: &str, to: &Snapshot) -> Result<Vec<String>> {
-        let names = git(
-            &self.cwd,
-            &[
-                "-c",
-                "core.quotePath=false",
-                "diff",
-                "--name-only",
-                "--no-renames",
-                "-z",
-                from,
-                &to.tree,
-            ],
-            &[],
-        )
-        .await?;
-        Ok(names
-            .split('\0')
-            .filter(|name| !name.is_empty())
-            .map(str::to_string)
-            .collect())
     }
 
     pub(super) async fn has_revert_undo(&self) -> Result<bool> {

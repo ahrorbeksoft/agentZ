@@ -16,7 +16,7 @@ use super::losses::forget_paused_operations;
 use super::remove_folder;
 #[cfg(target_os = "linux")]
 use super::short_id;
-use crate::git::git;
+use crate::git::{NO_HOOKS, git};
 
 /// Never cloned into pastures (cow): build output the pasture rebuilds itself, whose clone would
 /// go stale as soon as the project rebuilt. Clean Build Output deletes them (cow's `clean`).
@@ -98,24 +98,9 @@ pub(super) enum Switch<'a> {
 /// the base has files, so the switch goes through.
 pub(super) async fn switch_copy(path: &Path, to: Switch<'_>, base: &str) -> Result<()> {
     let base = &super::qualify_branch(path, base).await;
-    let mut switch = vec!["checkout", "-q"];
-    match to {
-        Switch::New(branch) => switch.extend(["--no-track", "-b", branch]),
-        Switch::Reset(branch) => switch.extend(["--no-track", "-B", branch]),
-        Switch::Detach => switch.push("--detach"),
-    }
-    switch.push(base);
-    let Err(error) = git(path, &switch, &[]).await else {
+    let Err(error) = try_switch(path, to, base).await else {
         return Ok(());
     };
-    // git runs the user's `post-checkout` hook once it has switched, and fails if that does.
-    if has_switched(path, to, base).await {
-        log::warn!(
-            "{} was switched, but not all went well: {error:#}",
-            path.display()
-        );
-        return Ok(());
-    }
     let differing = git(
         path,
         &["diff", "--name-only", "--no-renames", "-z", "HEAD", base],
@@ -133,7 +118,9 @@ pub(super) async fn switch_copy(path: &Path, to: Switch<'_>, base: &str) -> Resu
         .filter(|file| !file.is_empty())
         .partition(|file| in_head.contains(*file));
     for files in restored.chunks(PATHS_PER_COMMAND) {
-        let mut args = vec!["checkout", "-q", "HEAD", "--"];
+        // The user's `post-checkout` hook runs with the switch, not for this step to it.
+        let mut args = Vec::from(NO_HOOKS);
+        args.extend(["checkout", "-q", "HEAD", "--"]);
         args.extend(files);
         git(path, &args, &[]).await?;
     }
@@ -150,7 +137,28 @@ pub(super) async fn switch_copy(path: &Path, to: Switch<'_>, base: &str) -> Resu
             }
         }
     }
-    git(path, &switch, &[]).await?;
+    try_switch(path, to, base).await
+}
+
+/// git runs the user's `post-checkout` hook once it has switched, and fails if that does.
+async fn try_switch(path: &Path, to: Switch<'_>, base: &str) -> Result<()> {
+    let mut args = vec!["checkout", "-q"];
+    match to {
+        Switch::New(branch) => args.extend(["--no-track", "-b", branch]),
+        Switch::Reset(branch) => args.extend(["--no-track", "-B", branch]),
+        Switch::Detach => args.push("--detach"),
+    }
+    args.push(base);
+    let Err(error) = git(path, &args, &[]).await else {
+        return Ok(());
+    };
+    if !has_switched(path, to, base).await {
+        return Err(error);
+    }
+    log::warn!(
+        "{} was switched, but not all went well: {error:#}",
+        path.display()
+    );
     Ok(())
 }
 
@@ -255,11 +263,13 @@ fn clone_folder(source: &Path, destination: &Path) -> Result<()> {
             entries.push(entry.path());
         }
     }
+    let mut options: &[&str] = &["--reflink=auto", "-RP"];
     for entries in entries.chunks(PATHS_PER_COMMAND) {
-        let copied = copy_into(destination, &["--reflink=auto", "-RP"], entries);
+        let copied = copy_into(destination, options, entries);
         // A `cp` that doesn't know the option, as a minimal system's, copies nothing.
         if copied.is_err() && std::fs::read_dir(destination)?.next().is_none() {
-            copy_into(destination, &["-RP"], entries)?;
+            options = &["-RP"];
+            copy_into(destination, options, entries)?;
         } else {
             copied?;
         }

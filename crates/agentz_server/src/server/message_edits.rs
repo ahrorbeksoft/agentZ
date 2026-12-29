@@ -247,10 +247,14 @@ impl Server {
             move |server, restored| {
                 let answer = match restored {
                     Ok(()) => server.finish_rewind_edit(edit.thread_id, entry, edit.prompt),
-                    Err(error) => Err(error.context(
-                        "the conversation went back, but the files couldn't. Send the message to \
-                         go on without them",
-                    )),
+                    Err(error) => {
+                        // The next message goes on from there all the same.
+                        server.note_rewind(edit.thread_id, entry).log_err();
+                        Err(error.context(
+                            "the conversation went back, but the files couldn't. Send the \
+                             message to go on without them",
+                        ))
+                    }
                 };
                 server.respond(edit.client, edit.id, answer);
             },
@@ -263,6 +267,12 @@ impl Server {
         entry: usize,
         prompt: Vec<PromptPart>,
     ) -> Result<Response> {
+        self.note_rewind(thread_id, entry)?;
+        self.prompt(ConnectionId::Thread(thread_id), prompt, None, None)
+    }
+
+    /// Notes that the thread's session went back to before the message at `entry`.
+    fn note_rewind(&mut self, thread_id: ThreadId, entry: usize) -> Result<()> {
         let forked_from = self
             .projects
             .thread(thread_id)
@@ -281,7 +291,7 @@ impl Server {
         }
         // Started again, the agent could load the session as it was before the rewind.
         self.agent_connections.forget(thread_id);
-        self.prompt(ConnectionId::Thread(thread_id), prompt, None, None)
+        Ok(())
     }
 
     /// Cuts the conversation before the message at `entry`, opens a new session told what
