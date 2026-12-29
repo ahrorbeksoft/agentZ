@@ -555,9 +555,9 @@ async fn update_machine_agents(
                     ref version,
                     is_updating: false,
                     ..
-                } if is_online && (*seen_updating || waited >= AGENT_SETTLES_WITHIN) => Some(Err(
-                    format!("{version} was installed, not {}", agent.to),
-                )),
+                } if is_online && (*seen_updating || waited >= AGENT_SETTLES_WITHIN) => {
+                    Some(Err(format!("{version} was installed, not {}", agent.to)))
+                }
                 _ if offline >= MACHINE_OFFLINE_TIMEOUT => {
                     Some(Err("the machine went offline".to_string()))
                 }
