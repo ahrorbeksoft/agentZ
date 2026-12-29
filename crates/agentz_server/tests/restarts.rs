@@ -134,6 +134,11 @@ async fn a_turn_a_crash_cut_short_is_continued() {
         assert!(Instant::now() < deadline, "the server didn't die");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+    // Its last threads can hold the socket for a moment more, and `start` would find it there.
+    while connect_app(&socket).await.is_ok() {
+        assert!(Instant::now() < deadline, "the dead server still answers");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     start_server(data_dir.path());
 
     let (connection, mut events) = connect_app(&socket).await.expect("connects again");

@@ -186,6 +186,8 @@ pub(crate) struct Terminal {
     exit: Option<TerminalExit>,
     /// The client's theme colors, to answer programs that ask for a color.
     palette: Option<Vec<[u8; 3]>>,
+    /// How the process ended, while what it printed last is still read.
+    child_exit: Option<TerminalExit>,
     exit_waiters: Vec<oneshot::Sender<TerminalExit>>,
     /// The process the terminal started: the shell, or on macOS `login` running it.
     child_pid: Option<u32>,
@@ -370,6 +372,7 @@ impl Terminal {
             title,
             exit: None,
             palette,
+            child_exit: None,
             exit_waiters: Vec::new(),
             child_pid,
             #[cfg(windows)]
@@ -513,8 +516,11 @@ impl Terminal {
                 false
             }
             AlacEvent::ChildExit(status) => {
-                self.exited(exit_from_status(status));
-                true
+                // Sent before the loop reads what the process printed last: it's over once
+                // that's read, or an agent that waited for the end would miss it.
+                self.child_exit = Some(exit_from_status(status));
+                self.child_pid = None;
+                false
             }
             AlacEvent::Exit => {
                 // The loop has ended; its thread lets the PTY go as it finishes.
@@ -522,10 +528,11 @@ impl Terminal {
                 self.sender.take();
                 free_spare_rows(&self.term);
                 if self.exit.is_none() {
-                    self.exited(TerminalExit {
+                    let exit = self.child_exit.take().unwrap_or(TerminalExit {
                         code: None,
                         signal: None,
                     });
+                    self.exited(exit);
                 }
                 true
             }
@@ -562,10 +569,11 @@ impl Terminal {
         self.end();
         if self.exit.is_none() {
             // The status is the PTY's to collect, and the PTY is gone.
-            self.exited(TerminalExit {
+            let exit = self.child_exit.take().unwrap_or(TerminalExit {
                 code: None,
                 signal: None,
             });
+            self.exited(exit);
         }
     }
 
