@@ -241,7 +241,11 @@ impl AgentView {
             .on_action(cx.listener(Self::send))
             .on_action(cx.listener(Self::stop))
             .on_action(cx.listener(Self::select_next_command))
-            .on_action(cx.listener(Self::accept_slash_command))
+            // Only while there's something for it to take, as the command palette lists what's
+            // handled.
+            .when(self.has_something_to_accept(cx), |this| {
+                this.on_action(cx.listener(Self::accept_slash_command))
+            })
             // → takes the suggestion before the editor's own Right, which has nothing to move
             // past in an empty composer (t3code's ArrowRight).
             .capture_action(cx.listener(|this, _: &text_input::Right, _, cx| {

@@ -1,7 +1,9 @@
 //! The few git reads a folder shown in a terminal thread's header needs, in as few git
-//! commands as they take: they're read again every few seconds.
+//! commands as they take: they're looked at again every few seconds.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+use util::ResultExt as _;
 
 /// Reads every few seconds mustn't take git's index lock from under the user's own commands
 /// (`git status` refreshes the index and writes it back when it can).
@@ -52,6 +54,49 @@ pub(crate) async fn folder_git(folder: &Path) -> Option<FolderGit> {
         repository,
         branch: crate::git::checked_out_branch(folder).await,
     })
+}
+
+/// A folder's git folder and what its `HEAD` says, which are read from two small files.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct GitDirHead {
+    git_dir: PathBuf,
+    head: String,
+}
+
+impl GitDirHead {
+    /// `None` outside git.
+    fn of(folder: &Path) -> Option<Self> {
+        let (git_dir, _) = crate::repositories::find_git_dir(folder)?;
+        let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
+        Some(Self { git_dir, head })
+    }
+
+    /// Whether another branch shows in it: a repository whose refs are in a reftable always
+    /// says the same.
+    fn follows_the_branch(&self) -> bool {
+        !self.head.contains("refs/heads/.invalid")
+    }
+}
+
+/// [`folder_git`], or what it said last if the folder still has the same checked out.
+pub(crate) async fn folder_git_since(
+    folder: &Path,
+    last: Option<&(GitDirHead, FolderGit)>,
+) -> Option<(GitDirHead, FolderGit)> {
+    let path = folder.to_path_buf();
+    let head = tokio::task::spawn_blocking(move || GitDirHead::of(&path))
+        .await
+        .log_err()
+        .flatten()?;
+    if let Some(last) = last
+        && last.0 == head
+        && head.follows_the_branch()
+        // A branch git couldn't be asked for then is asked for again.
+        && (last.1.branch.is_some() || !head.head.starts_with("ref:"))
+    {
+        return Some(last.clone());
+    }
+    Some((head, folder_git(folder).await?))
 }
 
 /// Lines added and removed in `git diff --numstat`; binary files count none.
@@ -133,5 +178,24 @@ mod tests {
                 branch: Some("feature".into()),
             })
         );
+
+        // Looked at again, git is asked only once something else is checked out.
+        assert_eq!(folder_git_since(worktrees.path(), None).await, None);
+        let first = folder_git_since(&worktree, None).await;
+        let asked = crate::git::commands_in(&worktree);
+        assert_eq!(folder_git_since(&worktree, first.as_ref()).await, first);
+        assert_eq!(crate::git::commands_in(&worktree), asked);
+        for (arguments, branch) in [
+            (&["checkout", "-q", "-b", "other"][..], Some("other")),
+            (&["checkout", "-q", "--detach"], None),
+        ] {
+            crate::git::git(&worktree, arguments, &[])
+                .await
+                .expect("git");
+            let (_, git) = folder_git_since(&worktree, first.as_ref())
+                .await
+                .expect("in git");
+            assert_eq!(git.branch.as_deref(), branch);
+        }
     }
 }

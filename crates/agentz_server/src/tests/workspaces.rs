@@ -15,22 +15,11 @@ async fn wait_for_file(path: &std::path::Path) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn threads_work_in_worktrees_and_pastures() {
-    if child_process::output(tokio::process::Command::new("git").arg("--version"))
-        .await
-        .is_err()
-    {
-        return;
-    }
     let Some(server) = TestServer::start() else {
         return;
     };
     let repository = server.project_dir.path();
-    git(repository, &["init", "-q", "-b", "main"]).await;
-    git(repository, &["config", "user.name", "Test"]).await;
-    git(repository, &["config", "user.email", "test@example.com"]).await;
-    std::fs::write(repository.join("README.md"), "one\n").expect("a file");
-    git(repository, &["add", "."]).await;
-    git(repository, &["commit", "-q", "-m", "first"]).await;
+    make_repository(repository, &[("README.md", "one\n")]).await;
 
     let mut client = server.connect().await;
     assert!(
@@ -401,23 +390,11 @@ async fn threads_work_in_worktrees_and_pastures() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn threads_started_in_panes_work_in_any_folder() {
-    if child_process::output(tokio::process::Command::new("git").arg("--version"))
-        .await
-        .is_err()
-    {
-        return;
-    }
     let Some(server) = TestServer::start() else {
         return;
     };
     let repository = dunce::canonicalize(server.project_dir.path()).expect("a resolved path");
-    git(&repository, &["init", "-q", "-b", "main"]).await;
-    git(&repository, &["config", "user.name", "Test"]).await;
-    git(&repository, &["config", "user.email", "test@example.com"]).await;
-    std::fs::create_dir_all(repository.join("src")).expect("a folder");
-    std::fs::write(repository.join("src/main.rs"), "fn main() {}\n").expect("a file");
-    git(&repository, &["add", "."]).await;
-    git(&repository, &["commit", "-q", "-m", "first"]).await;
+    make_repository(&repository, &[("src/main.rs", "fn main() {}\n")]).await;
 
     let mut client = server.connect().await;
     let Response::Session(session) = client.ok(Request::SubscribeSession).await else {
@@ -679,12 +656,7 @@ async fn new_workspaces_are_made_as_the_first_message_is_sent() {
     let upstream = remotes.path().join("upstream");
     let origin = remotes.path().join("origin.git");
     std::fs::create_dir_all(&upstream).expect("a folder");
-    git(&upstream, &["init", "-q", "-b", "main"]).await;
-    git(&upstream, &["config", "user.name", "Test"]).await;
-    git(&upstream, &["config", "user.email", "test@example.com"]).await;
-    std::fs::write(upstream.join("README.md"), "one\n").expect("a file");
-    git(&upstream, &["add", "."]).await;
-    git(&upstream, &["commit", "-q", "-m", "first"]).await;
+    make_repository(&upstream, &[("README.md", "one\n")]).await;
     let origin_path = origin.to_string_lossy().into_owned();
     git(
         remotes.path(),

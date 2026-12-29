@@ -11,6 +11,7 @@ mod app_calls;
 mod asked_secrets;
 mod interactive;
 mod mappings;
+mod reverts;
 
 /// A server whose agents get agentZ's tools: the mock agent and an agent-control descriptor
 /// (its bridge and socket are never used: the calls here run as the session's own).
@@ -670,22 +671,11 @@ async fn prompt_answer(client: &mut TestClient, connection: ConnectionId, prompt
 /// worktree goes and the call says so, rather than failing on the removal's own response.
 #[tokio::test(flavor = "multi_thread")]
 async fn removing_a_workspace_answers_removed() {
-    if child_process::output(tokio::process::Command::new("git").arg("--version"))
-        .await
-        .is_err()
-    {
-        return;
-    }
     let Some(server) = catalog_server() else {
         return;
     };
     let repository = server.project_dir.path();
-    git(repository, &["init", "-q", "-b", "main"]).await;
-    git(repository, &["config", "user.name", "Test"]).await;
-    git(repository, &["config", "user.email", "test@example.com"]).await;
-    std::fs::write(repository.join("README.md"), "one\n").expect("a file");
-    git(repository, &["add", "."]).await;
-    git(repository, &["commit", "-q", "-m", "first"]).await;
+    make_repository(repository, &[("README.md", "one\n")]).await;
     let outside = tempfile::tempdir().expect("tempdir");
     let linked = outside.path().join("linked");
     git(

@@ -212,7 +212,7 @@ impl Server {
             saving_secrets: Default::default(),
             relays: tools::Relays::default(),
             projects_revision_sent: projects.revision(),
-            projects_sent: projects.snapshot().for_clients(),
+            projects_sent: projects.client_snapshot(),
             projects_log: super::session_resume::ProjectsLog::new(projects.revision()),
             kept_copies: Default::default(),
             registry_sent: RegistrySnapshot::default(),
@@ -226,12 +226,14 @@ impl Server {
             projects,
             repository_checks: RepositoryChecks::default(),
             git_head_folders: BTreeSet::new(),
+            git_head_folders_checked: None,
             reading_git_heads: false,
             favicon_projects: BTreeMap::new(),
             reading_favicons: false,
             favicons_asked_again: false,
             reading_copy_statuses: false,
             reading_terminal_folders: false,
+            terminal_folder_gits: BTreeMap::new(),
             storage: Storage {
                 cleanup: WorkspaceCleanup {
                     rules: cleanup_file.rules.clone(),

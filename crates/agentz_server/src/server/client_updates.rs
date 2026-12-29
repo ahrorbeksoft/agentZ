@@ -55,6 +55,7 @@ impl Server {
         // After the waiting tool calls, which may have started an agent to read its thread.
         self.stop_idle_agents();
         self.schedule_transcript_saves();
+        self.projects.save_changes();
         self.refresh_new_git_heads();
         self.refresh_new_favicons();
         // The agent asks for its own subagents in its thread, though it's the subagent that
@@ -214,7 +215,7 @@ impl Server {
             return;
         }
         self.projects_revision_sent = self.projects.revision();
-        let projects = self.projects.snapshot().for_clients();
+        let projects = self.projects.client_snapshot();
         let mut update = self.projects_sent.update_to(&projects);
         self.projects_log
             .note(&mut update, self.projects_revision_sent);
