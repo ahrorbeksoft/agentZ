@@ -17,8 +17,9 @@ use super::{SEARCH_KEY_CONTEXT, Sidebar, SidebarEvent, thread_element_id};
 use crate::NewThread;
 use crate::machines::{MachineId, Machines, ThreadKey};
 use crate::project_store::ThreadStatus;
-use crate::responsive::{SafeAreaInsets, TOUCH_TARGET_MIN};
+use crate::responsive::SafeAreaInsets;
 use crate::status_marks::{CornerMark, render_status_icon};
+use crate::touch_controls::phone_search_field;
 use crate::touch_pan::long_press_layer;
 
 /// What a row needs beyond the thread itself, gathered once so the row draws the same whether
@@ -85,8 +86,8 @@ impl Sidebar {
     /// The search field (`top-nav-B`): 16 px text so iOS doesn't zoom into it, the sidebar's
     /// own input, so the query, its keyboard keys and the results are the desktop's.
     fn render_phone_search_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let colors = cx.theme().colors();
-        let has_query = !self.search_query(cx).is_empty();
+        let clear = (!self.search_query(cx).is_empty())
+            .then(|| cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.clear_search(cx)));
         h_flex()
             .key_context(SEARCH_KEY_CONTEXT)
             .on_action(cx.listener(|this, _: &menu::Confirm, _, cx| this.confirm_search(cx)))
@@ -95,49 +96,12 @@ impl Sidebar {
             .flex_none()
             .px_4()
             .py_2()
-            .child(
-                h_flex()
-                    .id("phone-search-field")
-                    .debug_selector(|| "phone-search".into())
-                    .flex_1()
-                    .min_w_0()
-                    .h(px(38.))
-                    .px_3()
-                    .gap_2()
-                    .items_center()
-                    .rounded(px(10.))
-                    .bg(colors.editor_background)
-                    .child(
-                        Icon::new(IconName::MagnifyingGlass)
-                            .size(IconSize::Small)
-                            .color(Color::Placeholder),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(px(16.))
-                            .child(self.search.clone()),
-                    )
-                    .when(has_query, |field| {
-                        field.child(
-                            div()
-                                .id("phone-search-clear")
-                                .size(TOUCH_TARGET_MIN)
-                                .flex_none()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .cursor_pointer()
-                                .on_click(cx.listener(|this, _, _, cx| this.clear_search(cx)))
-                                .child(
-                                    Icon::new(IconName::Close)
-                                        .size(IconSize::Small)
-                                        .color(Color::Muted),
-                                ),
-                        )
-                    }),
-            )
+            .child(phone_search_field(
+                "phone-search",
+                self.search.clone(),
+                clear,
+                cx,
+            ))
             .into_any_element()
     }
 

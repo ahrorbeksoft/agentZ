@@ -3,7 +3,6 @@
 //! module.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::rc::Rc;
 
 use agentz_protocol::accounts::{AccountChoice, AccountId};
 use agentz_protocol::agents::{AgentId, AgentListing, AgentSessions};
@@ -29,10 +28,11 @@ use super::{
 use crate::agent_icons::agent_logo_or;
 use crate::agent_login::{AgentLogin, LoginLayout};
 use crate::confirm_dialog::ConfirmRequest;
-use crate::controls::{ActionButton, failed_badge, icon_tile, status_badge};
+use crate::controls::{failed_badge, icon_tile, status_badge};
 use crate::elicitation_card::sync_elicitation_cards;
 use crate::server_client::ServerClient;
 use crate::settings_page::rows::SettingsSelect as _;
+use crate::settings_page::rows::row_button;
 use crate::thread_entity::AgentThread;
 
 impl SettingsPage {
@@ -235,8 +235,7 @@ impl SettingsPage {
             )
             .when(update_available, |row| {
                 row.child(
-                    ActionButton::new("agent-update", "Update")
-                        .on_click(self.install_listener(&id, cx)),
+                    row_button("agent-update", "Update").on_click(self.install_listener(&id, cx)),
                 )
             })
             .child(menu)
@@ -396,6 +395,7 @@ impl SettingsPage {
                     div().debug_selector(|| "account-picker".into()).child(
                         DropdownMenu::new_with_element("account-picker", label, menu)
                             .settings_select()
+                            .attach(gpui::Anchor::BottomLeft)
                             .trigger_size(ButtonSize::Compact),
                     ),
                 )
@@ -733,9 +733,7 @@ impl SettingsPage {
             .log_err();
         };
         let request = match account_name {
-            Some(name) => {
-                ConfirmRequest::account_logout(&name, &agent_name, account.is_none(), log_out)
-            }
+            Some(name) => ConfirmRequest::account_logout(&name, log_out),
             None => ConfirmRequest::logout(&agent_name, log_out),
         };
         cx.emit(SettingsPageEvent::Confirm(request));
@@ -764,12 +762,8 @@ impl SettingsPage {
             icon: IconName::Trash,
             title: format!("{verb} {name}?").into(),
             message: format!("Threads that use it can't continue until it's {again} again.").into(),
-            detail: None,
             confirm_label: verb.into(),
-            check: None,
-            cancel_label: "Cancel".into(),
-            is_destructive: false,
-            on_confirm: Rc::new(move |window, cx| {
+            ..ConfirmRequest::question(move |window, cx| {
                 registry.update(cx, |registry, cx| {
                     if is_custom {
                         registry.remove_custom_agent(&id, cx)
@@ -783,7 +777,7 @@ impl SettingsPage {
                     }
                 })
                 .log_err();
-            }),
+            })
         }));
     }
 }

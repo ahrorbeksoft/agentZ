@@ -8,7 +8,7 @@ use agentz_protocol::network::{DeviceRoute, NetworkStatus};
 use gpui::{AnyElement, Context, Entity};
 use ui::{Tooltip, prelude::*};
 
-use super::network_switch;
+use super::{SharingPart, network_switch};
 use crate::server_client::ServerClient;
 use crate::settings_page::SettingsPage;
 use crate::settings_page::rows::render_row_with_details;
@@ -28,7 +28,9 @@ impl SettingsPage {
             "Let my other machines' agents reach Claude, Codex, Devin and Antigravity through \
              {label}."
         );
-        let line = if !can_listen {
+        let line = if let Some(error) = self.sharing_page.error_in(SharingPart::HttpsExit) {
+            Some((error.to_string(), Color::Error))
+        } else if !can_listen {
             Some((
                 "Turn on This network or Tailscale first.".to_string(),
                 Color::Muted,
@@ -54,6 +56,7 @@ impl SettingsPage {
                 &cx.entity().downgrade(),
                 client,
                 settings,
+                SharingPart::HttpsExit,
                 "sharing-https-exit",
                 settings.https_exit,
                 |settings, on| settings.https_exit = on,
@@ -88,11 +91,7 @@ fn listening_line(exit: &ExitStatus) -> String {
             format!("{} ({route})", address.address)
         })
         .collect();
-    let joined = match addresses.split_last() {
-        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
-        _ => addresses.join(""),
-    };
-    format!("On {joined}")
+    format!("On {}", crate::names::join_names(&addresses))
 }
 
 /// The hosts the exit lets through, per agent (topic 9 A).

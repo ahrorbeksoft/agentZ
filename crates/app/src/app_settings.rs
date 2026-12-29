@@ -23,6 +23,7 @@ use crate::theme_colors::{AccentColor, DARK_SURFACES, LIGHT_SURFACES, surface_or
 use crate::usage_view::UsageFilters;
 
 mod dictation;
+mod other_tabs;
 mod panels;
 mod reduce_motion;
 pub use dictation::*;
@@ -86,7 +87,8 @@ pub enum ThreadPanelPart {
     Bottom,
 }
 
-/// Which of an account's usage windows the composer's gauge and the agent pickers show.
+/// Which of an account's usage windows the composer's gauge shows, in a tab of the side panel
+/// and in a phone's Thread settings.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UsageWindow {
@@ -314,7 +316,7 @@ pub struct AppSettings {
     pub download_updates: bool,
     /// When a published artifact's page opens in the browser.
     pub artifact_auto_open: ArtifactAutoOpen,
-    /// Which of an account's windows the composer's usage gauge and its agent picker show.
+    /// Which of an account's windows the composer's usage gauge shows.
     pub usage_window: UsageWindow,
     /// Dictation: its shortcut and mode, languages, finish, sounds, microphone and clean-up.
     pub dictation: DictationSettings,
@@ -497,6 +499,11 @@ pub struct AppSettingsStore {
     path: PathBuf,
     /// Where Shared's skills keep their files.
     shared_skills_folder: PathBuf,
+    /// Another tab of the web app may change the file ([`other_tabs`]).
+    shares_storage: bool,
+    /// Machines another tab removed, found gone as this one made a change of its own: that tab
+    /// tells the account of them ([`Self::take_removed_elsewhere`]).
+    removed_elsewhere: Vec<MachineProfile>,
     writes: projects::OrderedWrites,
     _save: Option<Task<()>>,
 }
@@ -510,11 +517,15 @@ pub fn init(cx: &mut App) {
     let path = paths::settings_file();
     let settings = read_settings(&path).log_err().flatten().unwrap_or_default();
     apply_theme(&settings, cx);
+    #[cfg(target_family = "wasm")]
+    save_web_loading_theme(&settings, cx);
     reduce_motion::init(&settings, cx);
     let store = cx.new(|_| AppSettingsStore {
         settings,
         path,
         shared_skills_folder: paths::data_dir().join("shared-skills"),
+        shares_storage: crate::storage::IS_SHARED,
+        removed_elsewhere: Vec::new(),
         writes: projects::OrderedWrites::default(),
         _save: None,
     });
@@ -537,6 +548,8 @@ pub fn init_for_test(cx: &mut App) {
             "agentz-test-shared-skills-{}-{folder}",
             std::process::id()
         )),
+        shares_storage: false,
+        removed_elsewhere: Vec::new(),
         writes: projects::OrderedWrites::default(),
         _save: None,
     });
@@ -564,38 +577,65 @@ impl AppSettingsStore {
     }
 
     pub fn update(&mut self, change: impl FnOnce(&mut AppSettings), cx: &mut Context<Self>) {
-        let previous = self.settings.clone();
-        change(&mut self.settings);
-        if self.settings == previous {
+        let before = self.newest();
+        self.note_removed_elsewhere(&before);
+        let mut settings = before.clone();
+        change(&mut settings);
+        let has_changed = settings != before;
+        // Another tab's change counts too, though there's nothing to write for it.
+        if !has_changed && settings == self.settings {
             return;
         }
-        apply_theme(&self.settings, cx);
-        reduce_motion::apply(&self.settings, cx);
+        self.settings = settings;
+        self.show(cx);
+        if has_changed {
+            self.save(cx);
+        }
+    }
+
+    fn save(&mut self, cx: &mut Context<Self>) {
+        #[cfg(target_family = "wasm")]
+        save_web_loading_theme(&self.settings, cx);
+        if self.shares_storage {
+            self.save_shared();
+            return;
+        }
         let path = self.path.clone();
         let settings = self.settings.clone();
         let write = self.writes.next();
         self._save = Some(cx.background_spawn(async move {
             write.write(|| write_settings(&path, &settings)).log_err();
         }));
+    }
+
+    /// Puts the settings to use as they are now.
+    fn show(&mut self, cx: &mut Context<Self>) {
+        apply_theme(&self.settings, cx);
+        reduce_motion::apply(&self.settings, cx);
         cx.notify();
     }
 
     /// Re-applies the theme, for when macOS switches between light and dark.
     pub fn reapply_theme(&self, cx: &mut App) {
         apply_theme(&self.settings, cx);
+        #[cfg(target_family = "wasm")]
+        save_web_loading_theme(&self.settings, cx);
     }
 }
 
-fn apply_theme(settings: &AppSettings, cx: &mut App) {
-    let is_dark = match settings.theme_mode {
+fn is_dark(settings: &AppSettings, cx: &App) -> bool {
+    match settings.theme_mode {
         ThemeMode::Light => false,
         ThemeMode::Dark => true,
         ThemeMode::System => matches!(
             cx.window_appearance(),
             WindowAppearance::Dark | WindowAppearance::VibrantDark
         ),
-    };
-    let name = if is_dark {
+    }
+}
+
+fn apply_theme(settings: &AppSettings, cx: &mut App) {
+    let name = if is_dark(settings, cx) {
         surface_or_default(&settings.dark_theme, Appearance::Dark)
     } else {
         surface_or_default(&settings.light_theme, Appearance::Light)
@@ -610,20 +650,30 @@ fn apply_theme(settings: &AppSettings, cx: &mut App) {
                 cx.refresh_windows();
             }
             #[cfg(target_family = "wasm")]
-            save_web_loading_theme(cx, is_dark, settings.is_sidebar_hidden);
+            tint_browser_bar(cx);
         }
         Err(error) => log::error!("{error:#}"),
     }
 }
 
-/// Persists the resolved theme colors and sidebar state to `localStorage` so `index.html`
-/// paints a matching app-shell skeleton before the WebAssembly module finishes starting.
+/// A color's channel as CSS writes it.
 #[cfg(target_family = "wasm")]
-fn save_web_loading_theme(cx: &App, is_dark: bool, sidebar_hidden: bool) {
-    let channel = |value: f32| (value * 255.).round().clamp(0., 255.) as u8;
+fn css_channel(value: f32) -> u8 {
+    (value * 255.).round().clamp(0., 255.) as u8
+}
+
+/// Persists the resolved theme colors and sidebar state to `localStorage` so `index.html`
+/// paints a matching app-shell skeleton before the WebAssembly module finishes starting. Call
+/// it once the theme is applied, and not for another tab's change, which that tab did.
+#[cfg(target_family = "wasm")]
+fn save_web_loading_theme(settings: &AppSettings, cx: &App) {
     let css = |color: gpui::Hsla| {
         let rgba = color.to_rgb();
-        let (r, g, b) = (channel(rgba.r), channel(rgba.g), channel(rgba.b));
+        let (r, g, b) = (
+            css_channel(rgba.r),
+            css_channel(rgba.g),
+            css_channel(rgba.b),
+        );
         if rgba.a >= 0.995 {
             format!("#{r:02x}{g:02x}{b:02x}")
         } else {
@@ -643,12 +693,18 @@ fn save_web_loading_theme(cx: &App, is_dark: bool, sidebar_hidden: bool) {
         "fg": css(colors.text),
         "muted": css(colors.text_muted),
         "accent": css(colors.text_accent),
-        "appearance": if is_dark { "dark" } else { "light" },
-        "sidebarHidden": sidebar_hidden,
+        "appearance": if is_dark(settings, cx) { "dark" } else { "light" },
+        "sidebarHidden": settings.is_sidebar_hidden,
     });
     if let Ok(text) = serde_json::to_string(&payload) {
         crate::web_storage::set("agentZ:web-theme", &text).log_err();
     }
+}
+
+/// Gives the browser's own bar the theme's color.
+#[cfg(target_family = "wasm")]
+fn tint_browser_bar(cx: &App) {
+    let colors = cx.theme().colors();
     if let Some(document) = web_sys::window().and_then(|window| window.document())
         && let Ok(Some(meta)) = document.query_selector("meta[name=\"theme-color\"]")
     {
@@ -667,9 +723,9 @@ fn save_web_loading_theme(cx: &App, is_dark: bool, sidebar_hidden: bool) {
         let rgba = opaque_title.to_rgb();
         let hex = format!(
             "#{:02x}{:02x}{:02x}",
-            channel(rgba.r),
-            channel(rgba.g),
-            channel(rgba.b)
+            css_channel(rgba.r),
+            css_channel(rgba.g),
+            css_channel(rgba.b)
         );
         meta.set_attribute("content", &hex).ok();
     }

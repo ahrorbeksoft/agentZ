@@ -5,6 +5,7 @@
 //! own skill moves there from its ⋯ menu (design/skills-sharing topic 11 A).
 
 mod changes;
+mod checklist;
 mod conflicts;
 mod form;
 mod github;
@@ -27,6 +28,8 @@ use super::sharing::{MachineScope, count_summary};
 use super::{SettingsPage, account_entry, account_tag, on_page, render_section};
 use crate::controls::error_line;
 use crate::machines::MachineId;
+use crate::names::join_names;
+use crate::settings_page::rows::row_button;
 use crate::shared_settings::{self, SharedSection, SharedSkill};
 
 pub(super) use form::SkillForm;
@@ -60,7 +63,7 @@ impl SettingsPage {
             SkillsPage::List => Some(self.render_scope_picker(
                 "skills-machine",
                 self.lists_view(SharedSection::Skills, cx),
-                |this, scope, cx| this.show_lists(scope, cx),
+                |this, scope, cx| this.show_scope(scope, cx),
                 window,
                 cx,
             )),
@@ -188,7 +191,7 @@ impl SettingsPage {
                             .color(Color::Muted)
                             .line_clamp(5),
                     )
-                    .children(self.render_skill_conflicts(index, &skill.name, cx)),
+                    .children(self.render_conflicts(SharedSection::Skills, index, &skill.name, cx)),
             )
             .child(
                 h_flex()
@@ -207,9 +210,7 @@ impl SettingsPage {
                             ),
                     )
                     .child(
-                        Button::new(("skill-open", index), "Open")
-                            .style(ButtonStyle::OutlinedGhost)
-                            .size(ButtonSize::Medium)
+                        row_button(("skill-open", index), "Open")
                             .end_icon(
                                 Icon::new(IconName::ArrowUpRight)
                                     .size(IconSize::Small)
@@ -274,6 +275,12 @@ impl SettingsPage {
             cx,
         );
         let is_given = self.is_given_skill(&skill.name, cx);
+        // Shared's skills aren't updated from their source, so the machine's copy of one says
+        // nothing of an update there's no button for.
+        let update = skill
+            .update
+            .clone()
+            .filter(|_| !is_given && skill.source.is_some());
         // A browser shows any machine's SKILL.md; the desktop app opens This Mac's.
         let is_local = cfg!(target_family = "wasm") || self.agents_machine == MachineId::Local;
         let machine_id = self.agents_machine;
@@ -322,7 +329,7 @@ impl SettingsPage {
                             .color(Color::Muted)
                             .line_clamp(5),
                     )
-                    .when_some(skill.update.clone(), |row, update| {
+                    .when_some(update.clone(), |row, update| {
                         // "since" is the *installed* commit, never the update's head.
                         let text = match update.behind {
                             0 => "Update available".to_string(),
@@ -337,9 +344,13 @@ impl SettingsPage {
                             ),
                         };
                         row.child(
-                            Label::new(text)
-                                .size(LabelSize::XSmall)
-                                .color(Color::Accent),
+                            div()
+                                .debug_selector(move || format!("skill-update-line-{index}"))
+                                .child(
+                                    Label::new(text)
+                                        .size(LabelSize::XSmall)
+                                        .color(Color::Accent),
+                                ),
                         )
                     })
                     .children(reasons.into_iter().map(|reason| {
@@ -353,51 +364,41 @@ impl SettingsPage {
                     .flex_none()
                     .gap_2()
                     .children(accounts_menu)
-                    .when_some(
-                        skill
-                            .update
-                            .clone()
-                            .filter(|_| !is_given && skill.source.is_some()),
-                        |actions, update| {
-                            let name = skill.name.clone();
-                            let is_updating = self
-                                .updating_skills
-                                .contains(&(self.agents_machine, name.clone()));
-                            let page = cx.weak_entity();
-                            actions.child(
-                                div()
-                                    .debug_selector(move || format!("skill-update-{index}"))
-                                    .child(
-                                        Button::new(
-                                            ("skill-update", index),
-                                            if is_updating { "Updating…" } else { "Update" },
-                                        )
-                                        .style(ButtonStyle::Outlined)
-                                        .label_size(LabelSize::Small)
-                                        .disabled(is_updating)
-                                        .on_click(
-                                            move |_, _, cx| {
-                                                page.update(cx, |page, cx| {
-                                                    page.update_repo_skill(
-                                                        name.clone(),
-                                                        update.commit.clone(),
-                                                        cx,
-                                                    )
-                                                })
-                                                .log_err();
-                                            },
-                                        ),
+                    .when_some(update, |actions, update| {
+                        let name = skill.name.clone();
+                        let is_updating = self
+                            .updating_skills
+                            .contains(&(self.agents_machine, name.clone()));
+                        let page = cx.weak_entity();
+                        actions.child(
+                            div()
+                                .debug_selector(move || format!("skill-update-{index}"))
+                                .child(
+                                    row_button(
+                                        ("skill-update", index),
+                                        if is_updating { "Updating…" } else { "Update" },
+                                    )
+                                    .disabled(is_updating)
+                                    .on_click(
+                                        move |_, _, cx| {
+                                            page.update(cx, |page, cx| {
+                                                page.update_repo_skill(
+                                                    name.clone(),
+                                                    update.commit.clone(),
+                                                    cx,
+                                                )
+                                            })
+                                            .log_err();
+                                        },
                                     ),
-                            )
-                        },
-                    )
+                                ),
+                        )
+                    })
                     .when(!is_given, |actions| {
                         actions.child(self.render_skill_menu(skill, index, cx))
                     })
                     .child(
-                        Button::new(("skill-open", index), "Open")
-                            .style(ButtonStyle::OutlinedGhost)
-                            .size(ButtonSize::Medium)
+                        row_button(("skill-open", index), "Open")
                             .end_icon(
                                 Icon::new(IconName::ArrowUpRight)
                                     .size(IconSize::Small)
@@ -578,13 +579,7 @@ fn render_no_skills(message: &'static str, cx: &mut Context<SettingsPage>) -> An
         .child(Label::new(message).color(Color::Muted))
         .child(
             div().debug_selector(|| "skill-create-empty".into()).child(
-                Button::new("skill-create-empty", "Create a Skill")
-                    .style(ButtonStyle::Outlined)
-                    .start_icon(
-                        Icon::new(IconName::Plus)
-                            .size(IconSize::Small)
-                            .color(Color::Muted),
-                    )
+                row_button("skill-create-empty", "Create a Skill")
                     .on_click(cx.listener(|this, _, window, cx| this.open_skill_form(window, cx))),
             ),
         )
@@ -608,17 +603,9 @@ fn skip_reason(
     let who = if names.is_empty() || names.len() == listed.len() {
         agent_name.to_string()
     } else {
-        format!("{agent_name} on {}", join_with_and(names))
+        format!("{agent_name} on {}", join_names(&names))
     };
     format!("{who} has its own skill named {skill_name}, so it keeps that one.")
-}
-
-pub(super) fn join_with_and(mut names: Vec<String>) -> String {
-    match names.pop() {
-        None => String::new(),
-        Some(last) if names.is_empty() => last,
-        Some(last) => format!("{} and {last}", names.join(", ")),
-    }
 }
 
 /// A commit's first seven characters, as the mock shortens it.

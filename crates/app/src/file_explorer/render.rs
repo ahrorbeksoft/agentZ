@@ -15,7 +15,7 @@ use crate::quick_loading::{loading_line, shown_once_slow};
 
 use super::{FileExplorer, FileExplorerEvent, KEY_CONTEXT, Row};
 
-const ROW_HEIGHT: Pixels = px(24.);
+const ROW_HEIGHT: Rems = rems(1.5);
 const INDENT: Pixels = px(20.);
 /// The rows' left padding: the top folder's icon lines up with the panel's other rows.
 const LEFT_PADDING: Pixels = px(10.);

@@ -12,6 +12,7 @@ use ui::{ContextMenu, DropdownMenu, IconPosition, prelude::*};
 use crate::server_client::ServerClient;
 use crate::settings_page::SettingsPage;
 use crate::settings_page::agent_panel::AccountView;
+use crate::settings_page::rows::row_button;
 use crate::settings_page::rows::{SettingsSelect as _, render_row};
 use crate::times::format_ago;
 
@@ -272,13 +273,10 @@ impl SettingsPage {
                     )
                     .child(
                         div().debug_selector(move || selector).child(
-                            Button::new(
+                            row_button(
                                 SharedString::from(format!("forget-sidekick-{button_id}")),
                                 "Forget",
                             )
-                            .style(ButtonStyle::Subtle)
-                            .label_size(LabelSize::Small)
-                            .color(Color::Accent)
                             .on_click({
                                 let lead = lead.clone();
                                 move |_, _, cx| {

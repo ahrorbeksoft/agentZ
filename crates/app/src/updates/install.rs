@@ -2,7 +2,7 @@
 //! and relaunching into what's installed. Downloading, checking and swapping the app are
 //! `releases::app_install`'s, which the server shares to install its machine's app as it
 //! updates. The running app goes on from its renamed copy, which the next launch removes;
-//! Restart to Update only relaunches.
+//! Update then only relaunches.
 
 use std::path::{Path, PathBuf};
 

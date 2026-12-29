@@ -64,6 +64,8 @@ impl Focusable for MachineModal {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         match self.mode {
             AddMode::Pair => self.address_input.focus_handle(cx),
+            // Its name is what there is to change: it needs no SSH target.
+            AddMode::Ssh if self.edits_paired_machine() => self.label_input.focus_handle(cx),
             AddMode::Ssh => self.target_input.focus_handle(cx),
         }
     }
@@ -89,33 +91,14 @@ impl MachineModal {
             AddMode::Ssh
         };
         let mut subscriptions = vec![
-            cx.subscribe(&address_input, |this, input, event: &TextInputEvent, cx| {
-                this.error = None;
-                if matches!(event, TextInputEvent::Changed) {
-                    this.fill_from_paste(&input, cx);
-                }
-                cx.notify();
-            }),
-            cx.subscribe(&code_input, |this, input, event: &TextInputEvent, cx| {
-                this.error = None;
-                if matches!(event, TextInputEvent::Changed) {
-                    this.fill_from_paste(&input, cx);
-                }
-                cx.notify();
-            }),
-            cx.subscribe(&target_input, |this, input, event: &TextInputEvent, cx| {
-                this.error = None;
-                if matches!(event, TextInputEvent::Changed) {
-                    this.fill_from_paste(&input, cx);
-                }
-                cx.notify();
-            }),
+            cx.subscribe_in(&address_input, window, Self::field_changed),
+            cx.subscribe_in(&code_input, window, Self::field_changed),
+            cx.subscribe_in(&target_input, window, Self::field_changed),
             cx.subscribe(&label_input, |_, _, _: &TextInputEvent, cx| cx.notify()),
         ];
         if let Some(machines) = Machines::try_global(cx) {
             subscriptions.push(cx.observe(&machines, |_, _, cx| cx.notify()));
         }
-        window.focus(&target_input.focus_handle(cx), cx);
         let mut modal = Self {
             editing: editing.map(|profile| profile.id),
             mode,
@@ -131,8 +114,31 @@ impl MachineModal {
             pairing: pairing::PairingState::default(),
             _subscriptions: subscriptions,
         };
+        window.focus(&modal.focus_handle(cx), cx);
         modal.change_keep_running(None, cx);
         modal
+    }
+
+    fn field_changed(
+        &mut self,
+        input: &Entity<TextInput>,
+        event: &TextInputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.error = None;
+        if matches!(event, TextInputEvent::Changed) {
+            self.fill_from_paste(input, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Whether it edits a machine added by pairing, which is reached over the network and
+    /// saved with no SSH target.
+    fn edits_paired_machine(&self) -> bool {
+        self.machine
+            .as_ref()
+            .is_some_and(|(_, target)| target.is_empty())
     }
 
     /// Adds `found` by filling the unified Pair tab with its route and focusing Code.
@@ -198,7 +204,11 @@ impl MachineModal {
     }
 
     fn render_keep_running(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (name, _) = self.machine.as_ref()?;
+        // The switch works over SSH, so a machine paired over the network has none.
+        let (name, _) = self
+            .machine
+            .as_ref()
+            .filter(|(_, target)| !target.is_empty())?;
         let keep_running = &self.keep_running;
         let reading = keep_running.status.is_none() && keep_running.task.is_some();
         let (status, color): (Option<SharedString>, Color) = match keep_running.changing_to {
@@ -263,11 +273,7 @@ impl MachineModal {
         let target = self.target_input.read(cx).text().trim().to_string();
         let label = self.label_input.read(cx).text().trim().to_string();
         // A machine added via Pair is reached over the network, and needs no SSH target.
-        let network_only = target.is_empty()
-            && self
-                .machine
-                .as_ref()
-                .is_some_and(|(_, saved)| saved.is_empty());
+        let network_only = target.is_empty() && self.edits_paired_machine();
         if !network_only && let Err(error) = agentz_client::ssh::validate_target(&target) {
             self.error = Some(format!("{error:#}").into());
             cx.notify();
@@ -320,6 +326,7 @@ impl Render for MachineModal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let keep_running = self.render_keep_running(cx);
         let is_editing = self.editing.is_some();
+        let is_paired = self.edits_paired_machine();
         let is_pair = !is_editing && self.mode == AddMode::Pair;
         let is_pairing = self.pairing.task.is_some();
         let can_submit = if is_pair {
@@ -327,17 +334,18 @@ impl Render for MachineModal {
                 && !self.address_input.read(cx).text().trim().is_empty()
                 && !self.code_input.read(cx).text().trim().is_empty()
         } else {
-            !self.target_input.read(cx).text().trim().is_empty()
-                || self
-                    .machine
-                    .as_ref()
-                    .is_some_and(|(_, saved)| saved.is_empty())
+            !self.target_input.read(cx).text().trim().is_empty() || self.edits_paired_machine()
         };
         let note = if is_pair {
-            "Run agentz-server pair --tailscale on the machine and paste the link or code."
+            Some("Run agentz-server pair --tailscale on the machine and paste the link or code.")
+        } else if is_paired {
+            None
+        } else if is_editing {
+            Some("agentZ installs its server in ~/.agentz there.")
         } else {
-            "agentZ installs its server in ~/.agentz there, or paste a pairing link above."
+            Some("agentZ installs its server in ~/.agentz there, or paste a pairing link above.")
         };
+        let note = note.map(footer_note);
         let error = self.error.clone().map(|error| dialog_error(error, window));
 
         let sheet = in_sheet(window);
@@ -375,7 +383,9 @@ impl Render for MachineModal {
         } else {
             "Add Machine"
         };
-        let subtitle = if is_pair {
+        let subtitle = if is_editing {
+            "Its name and how agentZ connects to it."
+        } else if is_pair {
             "Pair directly over Tailscale or your local network with a link or code."
         } else {
             "Connect over SSH, or switch to Pair for a Tailscale / LAN pairing link."
@@ -416,11 +426,13 @@ impl Render for MachineModal {
                 .gap_3()
                 .child(dialog_field(
                     "SSH target",
-                    Some(
+                    Some(if is_paired {
+                        "Optional: also reach it over SSH.".into()
+                    } else {
                         "What you'd give ssh. Your keys, agent and ~/.ssh/config are used; \
                          password prompts aren't."
-                            .into(),
-                    ),
+                            .into()
+                    }),
                     self.target_input.clone(),
                     window,
                     cx,
@@ -484,7 +496,7 @@ impl Render for MachineModal {
                             .overflow_y_scroll()
                             .child(fields.px_4().py_2())
                             .children(error)
-                            .child(div().px_4().pb_4().child(footer_note(note))),
+                            .children(note.map(|note| div().px_4().pb_4().child(note))),
                     )
                 } else {
                     root.child(
@@ -495,7 +507,7 @@ impl Render for MachineModal {
                     )
                     .children(error)
                     .child(dialog_footer(
-                        Some(footer_note(note)),
+                        note,
                         vec![
                             footer_button(
                                 "machine-modal-cancel",
@@ -594,6 +606,17 @@ mod tests {
             );
             assert_eq!(modal.code_input.read(cx).text(), "secret-token-42");
         });
+        // The SSH field that had the keys is gone, so a Pair field has them.
+        modal.update_in(cx, |modal, window, cx| {
+            assert!(modal.code_input.focus_handle(cx).is_focused(window));
+        });
+        let dismissed = std::rc::Rc::new(std::cell::Cell::new(false));
+        let _subscription = cx.update(|_, cx| {
+            let dismissed = dismissed.clone();
+            cx.subscribe(&modal, move |_, _: &DismissEvent, _| dismissed.set(true))
+        });
+        cx.simulate_keystrokes("escape");
+        assert!(dismissed.get());
 
         modal.update_in(cx, |modal, _, cx| {
             modal.save_paired(

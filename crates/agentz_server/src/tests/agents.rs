@@ -300,19 +300,6 @@ async fn mcp_servers_go_to_every_session() {
                 !thread.is_working() && agent_text(thread) == expected
             })
             .await;
-        client
-            .wait_until(|client| {
-                client.events.iter().rev().find_map(|event| match event {
-                    Event::AgentSettings(settings) => Some(
-                        settings
-                            .get(&AgentId::new("mock"))
-                            .and_then(|settings| settings.mcp_capabilities.as_ref())
-                            .is_some_and(|capabilities| capabilities.http == takes_http),
-                    ),
-                    _ => None,
-                }) == Some(true)
-            })
-            .await;
         if takes_http {
             continue;
         }

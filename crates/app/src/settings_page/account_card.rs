@@ -23,7 +23,7 @@ use super::account_entries::{
 use super::account_pause::{PAUSED_OPACITY, paused_tag, render_paused_limits};
 use super::accounts_tab::{account_details, logged_in_title};
 use super::agent_panel::AccountState;
-use super::rows::{on_page, render_row};
+use super::rows::{on_page, render_row, render_row_description, render_row_title};
 use super::{ACCOUNT_RENAME_KEY_CONTEXT, AVATAR_SIZE, MENU_AVATAR_SIZE, SettingsPage};
 use crate::controls::{
     ACCOUNT_COLORS, ActionButton, ActionStyle, account_badge, account_color, avatar, color_hex,
@@ -32,6 +32,22 @@ use crate::machines::MachineId;
 use crate::settings_page::rows::SettingsSelect as _;
 use crate::times::format_ago;
 use crate::usage_limits::{render_extra_usage, render_limit_resets};
+
+/// Where a card's rows start: 16 px in, past its avatar (`AVATAR_SIZE`, 32) and 12 more.
+pub(super) const CARD_INDENT: Pixels = px(60.);
+
+/// A row of the card's settings: what it is, and its control.
+pub(super) fn card_row(title: AnyElement, control: AnyElement) -> AnyElement {
+    h_flex()
+        .pl(CARD_INDENT)
+        .pr_4()
+        .py(px(4.))
+        .gap_6()
+        .justify_between()
+        .child(div().flex_1().min_w_0().child(title))
+        .child(div().flex_none().child(control))
+        .into_any_element()
+}
 
 impl SettingsPage {
     /// An account as today's Account card shows the agent's login: its avatar in its color,
@@ -443,15 +459,9 @@ impl SettingsPage {
         });
         let enabled_row = account.map(|id| self.render_enabled(id, paused, cx));
         // Continuing at the reset needs the reset, from the account's limits.
-        let at_limit = support.reads_usage.then(|| {
-            self.render_at_limit(
-                account,
-                choices.at_limit,
-                "When a limit is reached".to_string(),
-                window,
-                cx,
-            )
-        });
+        let at_limit = support
+            .reads_usage
+            .then(|| self.render_at_limit(account, choices.at_limit, window, cx));
 
         card.child(
             h_flex()
@@ -493,7 +503,7 @@ impl SettingsPage {
                 // Under the name, past the avatar.
                 card.child(
                     v_flex()
-                        .pl(px(16.) + AVATAR_SIZE + px(12.))
+                        .pl(CARD_INDENT)
                         .pr_4()
                         .pb(px(14.))
                         .gap_3()
@@ -611,21 +621,12 @@ impl SettingsPage {
                 }),
             )
         });
-        let what = if support.copies_settings_files {
-            format!(
-                "Its defaults, environment variables and {agent_name}'s own settings, but not \
-                 its login."
-            )
+        // Short, since it stands beside the menu in a narrow dialog.
+        let description = if support.copies_settings_files {
+            format!("Its defaults, variables and {agent_name}'s own settings, not its login.")
         } else {
             "Its defaults and environment variables.".to_string()
         };
-        let mut description = what;
-        if accounts.shared.is_some() {
-            description.push_str(
-                " Where it uses shared settings, this account does too, as it does with Nothing.",
-            );
-        }
-        description.push_str(" Defaults this account doesn't offer are dropped.");
         let control = div()
             .debug_selector(move || format!("copy-settings-{account}"))
             .child(
@@ -654,13 +655,9 @@ impl SettingsPage {
                     v_flex()
                         .flex_1()
                         .min_w_0()
-                        .gap_px()
-                        .child(Label::new("Copy settings from").size(LabelSize::Small))
-                        .child(
-                            Label::new(description)
-                                .size(LabelSize::XSmall)
-                                .color(Color::Muted),
-                        ),
+                        .gap_0p5()
+                        .child(render_row_title("Copy settings from"))
+                        .child(render_row_description(description)),
                 )
                 .child(div().flex_none().child(control))
                 .into_any_element(),

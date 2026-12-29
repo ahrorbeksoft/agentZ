@@ -1,7 +1,7 @@
 //! Settings › Dictation › Languages (`design/dictation-2`, topics 6 A and 7 A, from Ovoz's
 //! picks and Telegram's `SpeechSettingsActivity`): Auto-Detect, then the user's languages
 //! (each ✓ once its pack is here, its writing system as a menu, ⋯ to remove; ticked to hear
-//! with Auto-Detect off), then every language alphabetically, with its pack's size and
+//! with Auto-Detect off), then a row that opens to every other alphabetically, with its pack's size and
 //! Download, or Select when its pack is here already. A download shows a progress bar.
 
 use gpui::{AnyElement, Context, Window, px};
@@ -13,11 +13,14 @@ use ui::{
 
 use super::super::SettingsPage;
 use super::super::rows::{
-    SettingsSelect as _, render_row, render_row_with_note, render_section_with_note,
+    SettingsSelect as _, render_row, render_row_description, render_row_title,
+    render_row_with_note, render_rows, render_section_with_note, row_button,
 };
+use super::super::search::{is_searching, searchable, searched_section, section_rows};
 use crate::app_settings::DictationSettings;
+use crate::controls::fold_arrow;
 use crate::dictation::models::{DictationModels, PackStatus};
-use crate::status_marks::render_failed_icon;
+use crate::machines::LOCAL_MACHINE_IN_SENTENCE;
 
 /// A download's size as Finder writes it.
 fn megabytes(bytes: u64) -> String {
@@ -37,9 +40,9 @@ impl SettingsPage {
         let auto_detect = render_row(
             "Auto-Detect",
             if settings.auto_detect {
-                "Hears which of your languages you speak, and the browser's or keyboard's."
+                "Tells which of your languages you are speaking."
             } else {
-                "Only the ticked languages are heard; with one, every dictation is in it."
+                "Only the languages you ticked are recognized."
             },
             div()
                 .debug_selector(|| "dictation-auto-detect".into())
@@ -88,7 +91,7 @@ impl SettingsPage {
                 || models
                     .as_ref()
                     .is_some_and(|models| models.read(cx).has(pack));
-            others.push(self.render_other_language_row(code, pack, here, cx));
+            others.push((code, pack, here));
         }
 
         let mut sections = vec![render_section_with_note(
@@ -96,10 +99,12 @@ impl SettingsPage {
             vec![auto_detect],
             if cfg!(target_family = "wasm") {
                 "Speech is recognized in this browser with Telegram's tinyasr models, kept by the browser."
-            } else if cfg!(target_os = "macos") {
-                "Speech is recognized on this Mac with Telegram's tinyasr models."
+                    .to_string()
             } else {
-                "Speech is recognized on this computer with Telegram's tinyasr models."
+                format!(
+                    "Speech is recognized on {LOCAL_MACHINE_IN_SENTENCE} with Telegram's tinyasr \
+                     models."
+                )
             },
             cx,
         )];
@@ -111,13 +116,69 @@ impl SettingsPage {
                 cx,
             ));
         }
-        sections.push(render_section_with_note(
-            "All languages",
+        sections.extend(self.render_other_languages(
             others,
-            "The first download also brings 6.5 MB the models share.",
+            models.is_some_and(|models| models.read(cx).has_shared_files()),
             cx,
         ));
         sections
+    }
+
+    /// Every other language, behind one row that opens to them (`design/december-29`, topic
+    /// 6d), or open while the search is on, which then finds one by its name.
+    fn render_other_languages(
+        &self,
+        others: Vec<(&'static str, &'static Pack, bool)>,
+        has_shared_files: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let sizes = others.iter().map(|(_, pack, _)| pack.file.size);
+        let (smallest, largest) = (sizes.clone().min()?, sizes.max()?);
+        let is_searching = is_searching(cx);
+        let is_open = self.shows_all_languages || is_searching;
+        let mut description = format!(
+            "Pick the ones you speak. {} to choose from, {:.0} to {} each.",
+            others.len(),
+            smallest as f64 / 1_000_000.,
+            megabytes(largest),
+        );
+        if is_open && !has_shared_files {
+            description.push_str(" The first also brings 6.5 MB they all share.");
+        }
+        let rows = if is_open {
+            others
+                .into_iter()
+                .map(|(code, pack, here)| self.render_other_language_row(code, pack, here, cx))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        const TITLE: &str = "All languages";
+        let rows = section_rows(&format!("{TITLE} {description}"), rows, cx).map(|rows| {
+            let head = h_flex()
+                .id("dictation-all-languages")
+                .debug_selector(|| "dictation-all-languages".into())
+                .px_4()
+                .py_3()
+                .gap(px(10.))
+                .cursor_pointer()
+                .child(div().flex_none().child(fold_arrow(is_open)))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_0p5()
+                        .child(render_row_title(TITLE))
+                        .child(render_row_description(description.clone())),
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.shows_all_languages = !this.shows_all_languages;
+                    cx.notify();
+                }))
+                .into_any_element();
+            render_rows(std::iter::once(head).chain(rows).collect(), cx)
+        });
+        Some(searched_section(rows, cx))
     }
 
     fn render_language_row(
@@ -146,10 +207,7 @@ impl SettingsPage {
                 ))
                 .into_any_element(),
             PackStatus::Failed(_) => {
-                Button::new(SharedString::from(format!("retry-{code}")), "Retry")
-                    .style(ButtonStyle::Subtle)
-                    .label_size(LabelSize::Small)
-                    .start_icon(render_failed_icon())
+                row_button(SharedString::from(format!("retry-{code}")), "Retry")
                     .on_click(|_, _, cx| {
                         if let Some(models) = DictationModels::global(cx) {
                             models.update(cx, |models, cx| models.retry(cx));
@@ -171,25 +229,22 @@ impl SettingsPage {
         let writing = self.render_writing_system_menu(code, settings, window, cx);
         let app_settings = self.app_settings.clone();
         let tick = (!settings.auto_detect).then(|| {
-            let ticked = settings.ticked.iter().any(|language| language == code);
+            let ticked_languages = settings.ticked_languages();
+            let ticked = ticked_languages.iter().any(|language| language == code);
+            let is_last = ticked && ticked_languages.len() == 1;
             let app_settings = app_settings.clone();
             Checkbox::new(
                 SharedString::from(format!("dictation-tick-{code}")),
                 ToggleState::from(ticked),
             )
+            .disabled(is_last)
+            .when(is_last, |tick| {
+                tick.tooltip(Tooltip::text("At least one language stays ticked"))
+            })
             .on_click(move |state, _, cx| {
                 let on = *state == ToggleState::Selected;
                 app_settings.update(cx, |store, cx| {
-                    store.update(
-                        |settings| {
-                            let ticked = &mut settings.dictation.ticked;
-                            ticked.retain(|language| language != code);
-                            if on {
-                                ticked.push(code.to_string());
-                            }
-                        },
-                        cx,
-                    )
+                    store.update(|settings| settings.dictation.tick(code, on), cx)
                 })
             })
         });
@@ -309,10 +364,8 @@ impl SettingsPage {
         } else {
             format!("Download · {}", megabytes(pack.file.size))
         };
-        let add = Button::new(SharedString::from(format!("dictation-add-{code}")), label)
-            .style(ButtonStyle::Subtle)
-            .label_size(LabelSize::Small)
-            .on_click(move |_, _, cx| {
+        let add = row_button(SharedString::from(format!("dictation-add-{code}")), label).on_click(
+            move |_, _, cx| {
                 app_settings.update(cx, |store, cx| {
                     store.update(
                         |settings| {
@@ -320,24 +373,31 @@ impl SettingsPage {
                             if !dictation.languages.iter().any(|language| language == code) {
                                 dictation.languages.push(code.to_string());
                             }
-                            if !dictation.auto_detect
-                                && !dictation.ticked.iter().any(|language| language == code)
-                            {
-                                dictation.ticked.push(code.to_string());
+                            if !dictation.auto_detect {
+                                dictation.tick(code, true);
                             }
                         },
                         cx,
                     )
                 })
-            });
-        render_row(
-            languages::name(code),
-            "",
-            div()
-                .debug_selector(move || format!("dictation-add-{code}"))
-                .child(add)
-                .into_any_element(),
-            cx,
-        )
+            },
+        );
+        let name = languages::name(code);
+        // Its name in line with the row's that opens them, past its arrow.
+        let row = h_flex()
+            .pl(px(38.))
+            .pr_4()
+            .py(px(9.5))
+            .gap_6()
+            .justify_between()
+            .child(div().min_w_0().child(render_row_title(name).truncate()))
+            .child(
+                div()
+                    .flex_none()
+                    .debug_selector(move || format!("dictation-add-{code}"))
+                    .child(add),
+            )
+            .into_any_element();
+        searchable(&[name], row, cx)
     }
 }

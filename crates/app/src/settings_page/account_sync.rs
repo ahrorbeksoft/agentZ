@@ -15,12 +15,14 @@ use agentz_protocol::terminal::TerminalKey;
 use gpui::{AnyElement, App, AppContext as _, Context, Entity, Window};
 use ui::{PopoverMenu, prelude::*};
 
+use super::SettingsPage;
+use super::account_card::{CARD_INDENT, card_row};
 use super::account_entries::{account_selector, account_tag};
-use super::{AVATAR_SIZE, SettingsPage};
+use super::rows::render_row_title;
 use crate::confirm_dialog::ConfirmRequest;
-use crate::controls::{ActionButton, ActionStyle};
 use crate::machines::Machines;
 use crate::server_client::ServerClient;
+use crate::settings_page::rows::row_button;
 use crate::terminal_element::TerminalMode;
 use crate::terminal_entity::Terminal;
 use crate::terminal_view::TerminalView;
@@ -155,9 +157,7 @@ impl SettingsPage {
         let selector = format!("synced-to-{}", account.id);
         let page = cx.weak_entity();
         card_row(
-            Label::new("Synced to")
-                .size(LabelSize::Small)
-                .into_any_element(),
+            render_row_title("Synced to").into_any_element(),
             div()
                 .debug_selector({
                     let selector = selector.clone();
@@ -223,7 +223,7 @@ impl SettingsPage {
                 Some(
                     v_flex()
                         .debug_selector(move || format!("long-lived-login-{id}"))
-                        .pl(px(16.) + AVATAR_SIZE + px(12.))
+                        .pl(CARD_INDENT)
                         .pr_4()
                         .py_2()
                         .gap_2()
@@ -256,7 +256,7 @@ impl SettingsPage {
                 div()
                     .debug_selector(move || format!("long-lived-login-retry-{id}"))
                     .child(
-                        ActionButton::new(
+                        row_button(
                             SharedString::from(format!("long-lived-login-retry-{id}")),
                             "Retry",
                         )
@@ -310,7 +310,7 @@ impl SettingsPage {
         card_row(
             v_flex()
                 .gap_px()
-                .child(Label::new(format!("Synced from {source}")).size(LabelSize::Small))
+                .child(render_row_title(format!("Synced from {source}")))
                 .when(!state.is_empty(), |column| {
                     column.child(
                         div()
@@ -323,11 +323,9 @@ impl SettingsPage {
                 .debug_selector(move || format!("sync-now-{account}"))
                 .when(!from.stopped, |button| {
                     button.child(
-                        ActionButton::new(SharedString::from(selector), "Sync Now")
-                            .style(ActionStyle::Outline)
-                            .on_click(
-                                cx.listener(move |this, _, _, cx| this.sync_now(account, cx)),
-                            ),
+                        row_button(SharedString::from(selector), "Sync Now").on_click(
+                            cx.listener(move |this, _, _, cx| this.sync_now(account, cx)),
+                        ),
                     )
                 })
                 .into_any_element(),
@@ -443,17 +441,4 @@ fn only_one_through(
                 .map(move |found| (found_agent, found.id))
         });
     through.next() == Some((agent_id, account)) && through.next().is_none()
-}
-
-/// A row of the card's settings, past the avatar: what it is, and its control.
-fn card_row(title: AnyElement, control: AnyElement) -> AnyElement {
-    h_flex()
-        .pl(px(16.) + AVATAR_SIZE + px(12.))
-        .pr_4()
-        .py(px(4.))
-        .gap_6()
-        .justify_between()
-        .child(div().flex_1().min_w_0().child(title))
-        .child(div().flex_none().child(control))
-        .into_any_element()
 }

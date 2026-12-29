@@ -394,7 +394,7 @@ pub(super) fn lineage_heading(label: impl Into<SharedString>) -> Div {
     let selector = format!("inspector-heading-{label}");
     h_flex()
         .debug_selector(move || selector)
-        .h(px(28.))
+        .h(rems(1.75))
         .px(rows::ROW_PADDING)
         .child(
             Label::new(label)

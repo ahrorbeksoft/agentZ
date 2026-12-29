@@ -285,6 +285,18 @@ impl ServerClient {
         }
     }
 
+    /// A server just saved, shown before the machine's list arrives.
+    pub fn show_mcp_server(&mut self, server: McpServer, cx: &mut Context<Self>) {
+        if let Some(listed) = self
+            .mcp_servers
+            .iter_mut()
+            .find(|listed| listed.name == server.name)
+        {
+            *listed = server;
+            cx.notify();
+        }
+    }
+
     /// An accounts menu's change, shown before the server confirms it, so the open menu checks
     /// what was clicked.
     pub fn show_skill_kept_off(

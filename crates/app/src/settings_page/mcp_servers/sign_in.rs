@@ -3,7 +3,6 @@
 //! and Configure's Sign-in section with its client fields. Each machine signs in by
 //! itself; none uses another's sign-in.
 
-use std::rc::Rc;
 use std::time::SystemTime;
 
 use agentz_protocol::Request;
@@ -18,10 +17,12 @@ use super::super::sharing::MachineScope;
 use super::super::{SettingsPage, SettingsPageEvent, account_tag, render_row, render_section};
 use super::{McpServerForm, McpServersPage, ServerRow};
 use crate::confirm_dialog::ConfirmRequest;
-use crate::controls::{ActionButton, ActionStyle, text_field};
+use crate::controls::text_field;
 use crate::machines::Machines;
 use crate::mcp_sign_in::McpSignInDialog;
+use crate::names::join_names;
 use crate::server_client::ServerClient;
+use crate::settings_page::rows::row_button;
 use crate::times::{format_ago, format_moment};
 
 /// What a row's sign-in needs: a small line and a button.
@@ -90,26 +91,26 @@ impl MachineSignIn {
     }
 }
 
+/// The machine's server that a shared one is there, once its list is in. Matching the address
+/// too keeps a re-pointed server out: its save signed it out.
+fn given_server<'a>(client: &'a ServerClient, shared: &McpServer) -> Option<&'a McpServer> {
+    let McpTransport::Remote { url, .. } = &shared.transport else {
+        return None;
+    };
+    if !client.is_session_loaded() {
+        return None;
+    }
+    client.mcp_servers().iter().find(|other| {
+        other.name == shared.name
+            && matches!(&other.transport, McpTransport::Remote { url: other, .. } if other == url)
+    })
+}
+
 /// "Dec 14", as the rows show a sign-in's day.
 fn short_date(at: SystemTime) -> String {
     chrono::DateTime::<chrono::Local>::from(at)
         .format("%b %-d")
         .to_string()
-}
-
-/// Joined as "proton and devbox1", like the mock's lines.
-fn anded(names: &[SharedString]) -> String {
-    match names {
-        [] => String::new(),
-        [one] => one.to_string(),
-        [rest @ .., last] => format!(
-            "{} and {last}",
-            rest.iter()
-                .map(|name| name.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
-    }
 }
 
 impl SettingsPage {
@@ -181,13 +182,9 @@ impl SettingsPage {
             div()
                 .debug_selector(move || format!("mcp-server-sign-out-{server_name}"))
                 .child(
-                    ActionButton::new(format!("mcp-server-sign-out-{}", server.name), "Log Out")
-                        .style(ActionStyle::Outline)
-                        .on_click(
-                            cx.listener(move |this, _, _, cx| {
-                                this.log_out_mcp_server(&clicked, cx)
-                            }),
-                        ),
+                    row_button(format!("mcp-server-sign-out-{}", server.name), "Log Out").on_click(
+                        cx.listener(move |this, _, _, cx| this.log_out_mcp_server(&clicked, cx)),
+                    ),
                 )
                 .into_any_element(),
         );
@@ -209,11 +206,10 @@ impl SettingsPage {
             div()
                 .debug_selector(move || format!("mcp-server-authenticate-{server_name}"))
                 .child(
-                    ActionButton::new(
+                    row_button(
                         format!("mcp-server-authenticate-{}", server.name),
                         "Authenticate",
                     )
-                    .style(ActionStyle::Outline)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.authenticate_mcp_server(&clicked, None, cx)
                     })),
@@ -230,9 +226,6 @@ impl SettingsPage {
         if !server.is_remote() || server.has_static_authorization() {
             return None;
         }
-        let McpTransport::Remote { url, .. } = &server.transport else {
-            return None;
-        };
         let local = Machines::local(cx);
         let mut signed_in_on: Vec<SharedString> = Vec::new();
         let mut authenticate_here = false;
@@ -240,14 +233,7 @@ impl SettingsPage {
         for client in self.machines.read(cx).clients() {
             let is_local = *client == local;
             let client = client.read(cx);
-            if !client.is_online() || !client.is_session_loaded() {
-                continue;
-            }
-            // Matching the address too keeps a re-pointed server out: its save signed it out.
-            let Some(found) = client.mcp_servers().iter().find(|other| {
-                other.name == server.name
-                    && matches!(&other.transport, McpTransport::Remote { url: other_url, .. } if other_url == url)
-            }) else {
+            let Some(found) = given_server(client, server) else {
                 continue;
             };
             let state = MachineSignIn::of(found);
@@ -266,7 +252,7 @@ impl SettingsPage {
             line: if signed_in_on.is_empty() {
                 "Not signed in on any machine".to_string()
             } else {
-                format!("Signed in on {}", anded(&signed_in_on))
+                format!("Signed in on {}", join_names(&signed_in_on))
             },
             tooltip: (!tooltip.is_empty()).then(|| tooltip.join("\n")),
             authenticate_here,
@@ -298,11 +284,10 @@ impl SettingsPage {
                 div()
                     .debug_selector(move || format!("mcp-server-authenticate-{server_name}"))
                     .child(
-                        ActionButton::new(
+                        row_button(
                             format!("mcp-server-authenticate-{}", server.name),
-                            "Authenticate on This Mac",
+                            format!("Authenticate on {}", Machines::local(cx).read(cx).label()),
                         )
-                        .style(ActionStyle::Outline)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.open_mcp_sign_in(Machines::local(cx), &clicked, None, cx)
                         })),
@@ -343,7 +328,7 @@ impl SettingsPage {
         let request = Request::McpSignIn(McpSignInRequest::LogOut {
             server: name.to_string(),
         });
-        self.send_mcp_server_request(request, "Couldn't sign out", cx);
+        self.send_mcp_server_request(request, "Couldn't log out", cx);
     }
 
     /// A save adding a static Authorization header to a server signed in now ends the
@@ -368,15 +353,24 @@ impl SettingsPage {
         let Some(saved) = self.saved_mcp_server(shared, replacing.as_deref(), cx) else {
             return false;
         };
-        let signed_in = saved
-            .sign_in
-            .as_ref()
-            .is_some_and(|status| status.state == McpSignInState::SignedIn);
+        let is_signed_in = |server: &McpServer| {
+            server
+                .sign_in
+                .as_ref()
+                .is_some_and(|status| status.state == McpSignInState::SignedIn)
+        };
+        // Shared holds no sign-in: the header would end each machine's.
+        let signed_in = if shared {
+            self.machines
+                .read(cx)
+                .clients()
+                .iter()
+                .any(|client| given_server(client.read(cx), &saved).is_some_and(is_signed_in))
+        } else {
+            is_signed_in(&saved)
+        };
         if !signed_in || saved.has_static_authorization() {
             return false;
-        }
-        if let McpServersPage::Form(form) = &mut self.mcp_servers_page {
-            form.static_auth_confirmed = true;
         }
         let page = cx.weak_entity();
         let name = server.name.clone();
@@ -384,15 +378,16 @@ impl SettingsPage {
             icon: IconName::Exit,
             title: format!("Log out of {name}?").into(),
             message: "Its header will be used instead.".into(),
-            detail: None,
             confirm_label: "Log Out".into(),
-            cancel_label: "Cancel".into(),
-            is_destructive: false,
-            on_confirm: Rc::new(move |_, cx| {
-                page.update(cx, |page, cx| page.save_mcp_server_form(cx))
-                    .log_err();
-            }),
-            check: None,
+            ..ConfirmRequest::question(move |_, cx| {
+                page.update(cx, |page, cx| {
+                    if let McpServersPage::Form(form) = &mut page.mcp_servers_page {
+                        form.static_auth_confirmed = true;
+                    }
+                    page.save_mcp_server_form(cx)
+                })
+                .log_err();
+            })
         }));
         true
     }
@@ -417,6 +412,53 @@ impl SettingsPage {
             .cloned()
     }
 
+    /// The state of the sign-in the open form's Authenticate starts: the machine's, or for a
+    /// shared server the one on the app's own machine, since Shared itself holds none.
+    fn form_sign_in_state(
+        &self,
+        form: &McpServerForm,
+        saved: &McpServer,
+        cx: &App,
+    ) -> Option<McpSignInState> {
+        let status = if form.scope == MachineScope::Shared {
+            given_server(Machines::local(cx).read(cx), saved)?
+                .sign_in
+                .clone()
+        } else {
+            saved.sign_in.clone()
+        };
+        status.map(|status| status.state)
+    }
+
+    /// Whether the form shows the fields for a client the user registered with the issuer
+    /// themselves (topic 7): once the server asks for one, and while one is kept, to sign in
+    /// again with its secret, which isn't kept, or to correct it. Not while signed in.
+    pub(in super::super) fn mcp_form_asks_for_client(
+        &self,
+        form: &McpServerForm,
+        cx: &App,
+    ) -> bool {
+        if !form.remote {
+            return false;
+        }
+        let is_shared = form.scope == MachineScope::Shared;
+        let Some(saved) = self
+            .saved_mcp_server(is_shared, form.replacing.as_deref(), cx)
+            .filter(|saved| !saved.has_static_authorization())
+        else {
+            return false;
+        };
+        let has_client = matches!(
+            &saved.transport,
+            McpTransport::Remote { oauth: Some(_), .. }
+        );
+        match self.form_sign_in_state(form, &saved, cx) {
+            Some(McpSignInState::ClientNeeded) => true,
+            Some(McpSignInState::SignedIn | McpSignInState::Authenticating) => false,
+            _ => has_client,
+        }
+    }
+
     /// Configure's Sign-in section under Headers (topic 2 C): which machine it's signed
     /// in on, when, the last renewal, the access granted, the issuer and how agentZ
     /// registered — and Log Out, or Authenticate. Only a saved remote server has one,
@@ -438,32 +480,29 @@ impl SettingsPage {
         if saved.has_static_authorization() {
             return None;
         }
-        let status = saved.sign_in.clone();
         let is_shared = form.scope == MachineScope::Shared;
+        let state = self.form_sign_in_state(form, &saved, cx);
+        if is_shared {
+            return self.render_shared_sign_in_section(form, &saved, state, window, cx);
+        }
+        let status = saved.sign_in.clone();
         let empty = || gpui::Empty.into_any_element();
         let mut rows = Vec::new();
-        let state = status.as_ref().map(|status| status.state.clone());
         match &state {
             Some(McpSignInState::SignedIn) => {
                 let Some(status) = &status else {
                     return None;
                 };
-                let where_ = if is_shared {
-                    "on This Mac".to_string()
-                } else {
-                    format!("on {}", self.agents_client(cx).read(cx).label())
-                };
+                let label = self.agents_client(cx).read(cx).label().clone();
                 let server_name = saved.name;
                 let (title, action) = (
-                    format!("Signed in {where_}"),
+                    format!("Signed in on {label}"),
                     div()
                         .debug_selector(|| "mcp-sign-in-log-out".into())
                         .child(
-                            ActionButton::new("mcp-sign-in-log-out", "Log Out")
-                                .style(ActionStyle::Outline)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.log_out_mcp_server(&server_name, cx)
-                                })),
+                            row_button("mcp-sign-in-log-out", "Log Out").on_click(cx.listener(
+                                move |this, _, _, cx| this.log_out_mcp_server(&server_name, cx),
+                            )),
                         )
                         .into_any_element(),
                 );
@@ -514,9 +553,8 @@ impl SettingsPage {
                 let action = div()
                     .debug_selector(|| "mcp-sign-in-cancel".into())
                     .child(
-                        ActionButton::new("mcp-sign-in-cancel", "Cancel")
-                            .style(ActionStyle::Outline)
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                        row_button("mcp-sign-in-cancel", "Cancel").on_click(cx.listener(
+                            move |this, _, _, cx| {
                                 this.send_mcp_server_request(
                                     Request::McpSignIn(McpSignInRequest::Cancel {
                                         server: server_name.clone(),
@@ -524,7 +562,8 @@ impl SettingsPage {
                                     "Couldn't cancel the sign-in",
                                     cx,
                                 )
-                            })),
+                            },
+                        )),
                     )
                     .into_any_element();
                 rows.push(render_row(
@@ -535,68 +574,114 @@ impl SettingsPage {
                 ));
             }
             _ => {
-                let (title, description) = match &state {
-                    Some(McpSignInState::Expired) => (
-                        "Needs sign-in",
-                        "The sign-in ended; sign in again.".to_string(),
-                    ),
-                    Some(McpSignInState::Error(error)) => ("Needs sign-in", error.clone()),
-                    Some(McpSignInState::ClientNeeded) => (
-                        "Needs sign-in",
-                        "It needs a client registered with it by hand — its client ID \
-                         (and secret, if it asks for one) below."
-                            .to_string(),
-                    ),
-                    _ => ("Needs sign-in", "The server asks for one.".to_string()),
-                };
-                let server_name = saved.name;
-                let secret = form.client_secret.clone();
-                let action = div()
-                    .debug_selector(|| "mcp-sign-in-authenticate".into())
-                    .child(
-                        ActionButton::new("mcp-sign-in-authenticate", "Authenticate")
-                            .style(ActionStyle::Primary)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.authenticate_from_form(
-                                    &server_name,
-                                    is_shared,
-                                    secret.clone(),
-                                    cx,
-                                )
-                            })),
-                    )
-                    .into_any_element();
-                rows.push(render_row(title, description, action, cx));
+                let action = self.render_authenticate(form, saved.name, false, cx);
+                rows.push(render_row(
+                    "Needs sign-in",
+                    why_sign_in(state.as_ref()),
+                    action,
+                    cx,
+                ));
             }
         }
-        // topic 7: only `ClientNeeded` exposes a client the user registered with the
-        // issuer themselves — its ID kept with the server, the secret just for Start.
-        if state == Some(McpSignInState::ClientNeeded) {
-            let field = |input: &Entity<TextInput>, window: &mut Window, cx: &App| {
-                div()
-                    .w(px(320.))
-                    .child(text_field(input, false, window, cx))
-                    .into_any_element()
-            };
-            rows.push(render_row(
+        rows.extend(self.render_client_fields(form, window, cx));
+        Some(render_section("Sign-in", rows, cx))
+    }
+
+    /// A shared server's section: each machine signs in by itself, so it says where it is
+    /// signed in, as its row does, and signs in the app's own machine. `None` for a server no
+    /// machine asks a sign-in for.
+    fn render_shared_sign_in_section(
+        &self,
+        form: &McpServerForm,
+        saved: &McpServer,
+        state: Option<McpSignInState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let summary = self.shared_mcp_sign_in(saved, cx)?;
+        let (description, action) = if summary.authenticate_here {
+            (
+                why_sign_in(state.as_ref()),
+                self.render_authenticate(form, saved.name.clone(), true, cx),
+            )
+        } else {
+            (
+                "Each machine signs in by itself.".to_string(),
+                gpui::Empty.into_any_element(),
+            )
+        };
+        let mut rows = vec![render_row(summary.line, description, action, cx)];
+        rows.extend(self.render_client_fields(form, window, cx));
+        Some(render_section("Sign-in", rows, cx))
+    }
+
+    fn render_authenticate(
+        &self,
+        form: &McpServerForm,
+        server_name: String,
+        is_shared: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let secret = form.client_secret.clone();
+        div()
+            .debug_selector(|| "mcp-sign-in-authenticate".into())
+            .child(
+                row_button("mcp-sign-in-authenticate", "Authenticate").on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.authenticate_from_form(&server_name, is_shared, secret.clone(), cx)
+                    },
+                )),
+            )
+            .into_any_element()
+    }
+
+    /// Client ID, kept with the server, and Client Secret, only handed to the sign-in, while
+    /// [`Self::mcp_form_asks_for_client`].
+    fn render_client_fields(
+        &self,
+        form: &McpServerForm,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        if !self.mcp_form_asks_for_client(form, cx) {
+            return Vec::new();
+        }
+        let field = |input: &Entity<TextInput>, window: &mut Window, cx: &App| {
+            div()
+                .debug_selector({
+                    let is_secret = *input == form.client_secret;
+                    move || {
+                        if is_secret {
+                            "mcp-client-secret".into()
+                        } else {
+                            "mcp-client-id".into()
+                        }
+                    }
+                })
+                .w(px(320.))
+                .max_w_full()
+                .child(text_field(input, false, window, cx))
+                .into_any_element()
+        };
+        vec![
+            render_row(
                 "Client ID",
                 "A client you registered with the server's issuer.",
                 field(&form.client_id, window, cx),
                 cx,
-            ));
-            rows.push(render_row(
+            ),
+            render_row(
                 "Client Secret",
                 "If the issuer gave one. It's handed to the sign-in only.",
                 field(&form.client_secret, window, cx),
                 cx,
-            ));
-        }
-        Some(render_section("Sign-in", rows, cx))
+            ),
+        ]
     }
 
-    /// Configure's Authenticate: a client ID the fields take is kept with the server
-    /// first (topic 7), then the dialog starts on it — machine-scoped on the machine
-    /// the form was opened on, shared on This Mac.
+    /// Configure's Authenticate: the client the fields name is kept with the server first
+    /// (topic 7), or taken off it once the ID is emptied, then the dialog starts on it: on the
+    /// machine the form was opened on, or for a shared server on the app's own.
     fn authenticate_from_form(
         &mut self,
         name: &str,
@@ -606,63 +691,67 @@ impl SettingsPage {
     ) {
         let secret = secret_input.read(cx).text().trim().to_string();
         let secret = (!secret.is_empty()).then_some(secret);
-        secret_input.update(cx, |input, cx| input.set_text("", cx));
+        self.mcp_server_error = None;
         let client_id = match &self.mcp_servers_page {
             McpServersPage::Form(form) => form.client_id.read(cx).text().trim().to_string(),
             _ => String::new(),
         };
-        if shared {
-            if !client_id.is_empty() {
-                let name = name.to_string();
-                self.update_shared(
-                    move |shared| {
-                        if let Some(server) = shared
-                            .mcp_servers
-                            .iter_mut()
-                            .find(|server| server.name == name)
-                            && let McpTransport::Remote { oauth, .. } = &mut server.transport
-                        {
-                            *oauth = Some(OAuthClient {
-                                client_id: client_id.clone(),
-                            });
-                        }
-                    },
-                    cx,
-                );
-            }
-            self.open_mcp_sign_in(Machines::local(cx), name, secret, cx);
-            return;
-        }
-        let client = self.agents_client(cx);
-        if client_id.is_empty() {
-            self.open_mcp_sign_in(client, name, secret, cx);
-            return;
-        }
-        // The ID goes in OAuthClient before starting: kept with the server, sent nowhere
-        // but the issuer.
-        let Some(mut saved) = client
+        let oauth_client = (!client_id.is_empty()).then_some(OAuthClient { client_id });
+        let client = if shared {
+            Machines::local(cx)
+        } else {
+            self.agents_client(cx)
+        };
+        let changed = client
             .read(cx)
             .mcp_servers()
             .iter()
             .find(|server| server.name == name)
             .cloned()
-        else {
+            .and_then(|mut server| {
+                let McpTransport::Remote { oauth, .. } = &mut server.transport else {
+                    return None;
+                };
+                if *oauth == oauth_client {
+                    return None;
+                }
+                *oauth = oauth_client.clone();
+                Some(server)
+            });
+        let Some(changed) = changed else {
+            secret_input.update(cx, |input, cx| input.set_text("", cx));
             self.open_mcp_sign_in(client, name, secret, cx);
             return;
         };
-        if let McpTransport::Remote { oauth, .. } = &mut saved.transport {
-            *oauth = Some(OAuthClient { client_id });
-        }
         let request = client.read(cx).request(Request::SaveMcpServer {
             replacing: Some(name.to_string()),
-            server: saved,
+            server: changed.clone(),
         });
         let name = name.to_string();
-        let page = cx.weak_entity();
-        cx.spawn(async move |_, cx| {
+        cx.spawn(async move |page, cx| {
             let saved = request.await;
             page.update(cx, |page, cx| match saved {
-                Ok(_) => page.open_mcp_sign_in(client, &name, secret, cx),
+                Ok(_) => {
+                    // Kept until here, so a failure doesn't lose what was typed.
+                    secret_input.update(cx, |input, cx| input.set_text("", cx));
+                    if shared {
+                        // The machine has it already, and is shown to: giving it Shared's
+                        // again would end the sign-in that starts here.
+                        client.update(cx, |client, cx| client.show_mcp_server(changed, cx));
+                        page.change_shared_mcp_server(
+                            &name,
+                            |servers, index| {
+                                if let McpTransport::Remote { oauth, .. } =
+                                    &mut servers[index].transport
+                                {
+                                    *oauth = oauth_client;
+                                }
+                            },
+                            cx,
+                        );
+                    }
+                    page.open_mcp_sign_in(client, &name, secret, cx)
+                }
                 Err(error) => {
                     page.mcp_server_error =
                         Some(format!("Couldn't save the client: {error:#}").into());
@@ -672,5 +761,19 @@ impl SettingsPage {
             .log_err();
         })
         .detach();
+    }
+}
+
+/// Why a server's sign-in is needed, under Authenticate's title.
+fn why_sign_in(state: Option<&McpSignInState>) -> String {
+    match state {
+        Some(McpSignInState::Expired) => "The sign-in ended; sign in again.".into(),
+        Some(McpSignInState::Error(error)) => error.clone(),
+        Some(McpSignInState::ClientNeeded) => {
+            "It needs a client registered with it by hand — its client ID (and secret, if it \
+             asks for one) below."
+                .into()
+        }
+        _ => "The server asks for one.".into(),
     }
 }

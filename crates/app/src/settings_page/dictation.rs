@@ -20,6 +20,7 @@ use super::defaults::reset_app_setting;
 use super::rows::{SettingsSelect as _, render_row, render_row_with_reset, render_section};
 use crate::app_settings::{DictationFinish, DictationSettings, DictationShortcutMode};
 use crate::dictation::{self, Inventory, PermissionStatus};
+use crate::settings_page::rows::row_button;
 
 fn microphone_settings_url() -> &'static str {
     "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
@@ -94,7 +95,18 @@ fn microphone_name<'a>(inventory: &'a Inventory, uid: &str) -> Option<&'a str> {
 
 fn microphone_label(settings: &DictationSettings, inventory: &Inventory) -> SharedString {
     match &settings.microphone {
-        Some(uid) => microphone_name(inventory, uid).unwrap_or(uid).into(),
+        Some(uid) => match (microphone_name(inventory, uid), &settings.microphone_name) {
+            (Some(name), _) => name.to_string().into(),
+            // Not asked yet which there are.
+            (None, Some(name))
+                if inventory.microphones.is_empty()
+                    && inventory.microphone_permission == PermissionStatus::Unknown =>
+            {
+                name.clone().into()
+            }
+            (None, Some(name)) => format!("{name} · not connected").into(),
+            (None, None) => "Not connected".into(),
+        },
         None => inventory
             .automatic_microphone
             .as_deref()
@@ -136,9 +148,7 @@ fn permission_control(status: PermissionStatus) -> AnyElement {
     div()
         .debug_selector(|| "dictation-microphone-open-settings".into())
         .child(
-            Button::new("microphone", "Open System Settings")
-                .style(ButtonStyle::Outlined)
-                .label_size(LabelSize::Small)
+            row_button("microphone", "Open System Settings")
                 .on_click(move |_, _, cx| cx.open_url(microphone_settings_url())),
         )
         .into_any_element()
@@ -153,22 +163,19 @@ impl SettingsPage {
         dictation::fn_key::read_again(cx);
     }
 
-    /// While the shortcut is recording, the next keystroke with a modifier becomes it;
-    /// Escape only stops recording.
+    /// While the shortcut is recording, the next keystroke with a modifier becomes it. Escape
+    /// is bound, so it's [`super::SettingsPage::escape`] that stops recording.
     pub(super) fn capture_dictation_key(
         &mut self,
         event: &gpui::KeyDownEvent,
+        window: &Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.dictation_key_capture {
+        // A key for a field the user went to instead passes through here too.
+        if !self.dictation_key_capture || !self.focus_handle.is_focused(window) {
             return;
         }
         cx.stop_propagation();
-        if event.keystroke.key == "escape" {
-            self.dictation_key_capture = false;
-            cx.notify();
-            return;
-        }
         if !can_be_shortcut(&event.keystroke) {
             return;
         }
@@ -353,7 +360,7 @@ impl SettingsPage {
         });
         render_row_with_reset(
             "When I finish",
-            "Keep the transcript in the composer to read and edit, or send it as soon as the final words are in.",
+            "Keep the text in the message box to read and edit, or send it right away.",
             div()
                 .debug_selector(|| "dictation-finish".to_string())
                 .child(
@@ -373,7 +380,7 @@ impl SettingsPage {
         let app_settings = self.app_settings.clone();
         render_row_with_reset(
             "Tones",
-            "A soft rising tone when voice input starts listening and a falling one when it finishes; none when it is cancelled.",
+            "A soft tone when it starts listening, and another when it stops.",
             div()
                 .debug_selector(|| "dictation-sounds".to_string())
                 .child(
@@ -419,7 +426,7 @@ impl SettingsPage {
                 menu = menu.separator();
             }
             for device in &devices {
-                let uid = device.uid.clone();
+                let (uid, name) = (device.uid.clone(), device.name.clone());
                 let checked = current.as_ref() == Some(&uid);
                 let app_settings = app_settings.clone();
                 menu = menu.toggleable_entry(
@@ -430,7 +437,10 @@ impl SettingsPage {
                     move |_, cx| {
                         app_settings.update(cx, |store, cx| {
                             store.update(
-                                |settings| settings.dictation.microphone = Some(uid.clone()),
+                                |settings| {
+                                    settings.dictation.microphone = Some(uid.clone());
+                                    settings.dictation.microphone_name = Some(name.clone());
+                                },
                                 cx,
                             )
                         })
@@ -444,7 +454,7 @@ impl SettingsPage {
             if cfg!(target_family = "wasm") {
                 "Automatic uses the browser's default input."
             } else if cfg!(target_os = "macos") {
-                "Automatic follows the system input, avoiding a Bluetooth microphone when another input is there."
+                "Automatic uses the system's input, but not a Bluetooth microphone if there is another."
             } else {
                 "Automatic uses the system's default input."
             },

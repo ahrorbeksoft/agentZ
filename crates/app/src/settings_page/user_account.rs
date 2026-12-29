@@ -9,6 +9,7 @@ use ui::{Switch, ToggleState, prelude::*};
 use super::rows::{render_loading_row, render_row, render_section, render_section_with_actions};
 use super::{SettingsPage, SettingsPageEvent};
 use crate::quick_loading::ask_again_icon;
+use crate::settings_page::rows::row_button;
 use crate::theme_colors::words_on_tint;
 use crate::times::format_ago;
 use crate::user_account::{
@@ -27,7 +28,7 @@ impl SettingsPage {
                 "Account",
                 vec![render_row(
                     "Account sync unavailable",
-                    "Restart agentZ to initialize cloud sync.",
+                    "Restart agentZ to turn on sync.",
                     div().into_any_element(),
                     cx,
                 )],
@@ -39,12 +40,12 @@ impl SettingsPage {
         if !account.is_signed_in() {
             let (title, description) = match account.status() {
                 SyncStatus::SessionExpired(reason) => (
-                    "Session expired — sign in again".to_string(),
-                    format!("{reason} Sign in again to resume cloud sync."),
+                    "Signed out".to_string(),
+                    format!("{reason} Sign in again to go on syncing."),
                 ),
                 _ => (
-                    "End-to-end encrypted cloud sync".to_string(),
-                    "Sign in to sync your saved machines, Tailscale routes, encrypted device tokens, and preferences across every Mac, Linux box, and browser.".to_string(),
+                    "Sync".to_string(),
+                    "Your machines and settings on every device, encrypted before they leave this one.".to_string(),
                 ),
             };
             return vec![render_section(
@@ -55,22 +56,22 @@ impl SettingsPage {
                     h_flex()
                         .gap_2()
                         .child(
-                            Button::new("account-page-create", "Create Account")
-                                .style(ButtonStyle::Subtle)
-                                .on_click(cx.listener(|_, _, _, cx| {
+                            row_button("account-page-create", "Create Account").on_click(
+                                cx.listener(|_, _, _, cx| {
                                     cx.emit(SettingsPageEvent::OpenUserAccount(
                                         UserAccountModalMode::CreateAccount,
                                     ));
-                                })),
+                                }),
+                            ),
                         )
                         .child(
-                            Button::new("account-page-signin", "Sign In")
-                                .style(ButtonStyle::Filled)
-                                .on_click(cx.listener(|_, _, _, cx| {
+                            row_button("account-page-signin", "Sign In").on_click(cx.listener(
+                                |_, _, _, cx| {
                                     cx.emit(SettingsPageEvent::OpenUserAccount(
                                         UserAccountModalMode::SignIn,
                                     ));
-                                })),
+                                },
+                            )),
                         )
                         .into_any_element(),
                     cx,
@@ -97,8 +98,9 @@ impl SettingsPage {
         // First-sign-in Merge / Replace prompt if still undecided.
         if let SyncStatus::NeedsFirstSyncChoice(pending) = &status {
             let desc = format!(
-                "This device has {} machine(s) and your cloud vault has {}. Pick how to combine them:",
-                pending.local_machines, pending.cloud_machines
+                "This device has {} and your account has {}. Pick how to combine them.",
+                machine_count(pending.local_machines),
+                machine_count(pending.cloud_machines)
             );
             let merge_store = store.clone();
             let cloud_store = store.clone();
@@ -109,37 +111,31 @@ impl SettingsPage {
                     "Combine local and cloud setup",
                     desc,
                     h_flex()
-                        .gap_1p5()
+                        .flex_wrap()
+                        .gap_2()
                         .child(
-                            Button::new("account-first-merge", "Merge (Recommended)")
-                                .style(ButtonStyle::Filled)
-                                .size(ButtonSize::Compact)
-                                .on_click(move |_, _, cx| {
+                            row_button("account-first-merge", "Merge (Recommended)").on_click(
+                                move |_, _, cx| {
                                     merge_store.update(cx, |s, cx| {
                                         s.resolve_first_sync(FirstSyncChoice::Merge, cx)
                                     });
-                                }),
+                                },
+                            ),
                         )
-                        .child(
-                            Button::new("account-first-cloud", "Use Cloud")
-                                .style(ButtonStyle::Subtle)
-                                .size(ButtonSize::Compact)
-                                .on_click(move |_, _, cx| {
-                                    cloud_store.update(cx, |s, cx| {
-                                        s.resolve_first_sync(FirstSyncChoice::UseCloud, cx)
-                                    });
-                                }),
-                        )
-                        .child(
-                            Button::new("account-first-local", "Keep Local")
-                                .style(ButtonStyle::Subtle)
-                                .size(ButtonSize::Compact)
-                                .on_click(move |_, _, cx| {
-                                    local_store.update(cx, |s, cx| {
-                                        s.resolve_first_sync(FirstSyncChoice::PushLocal, cx)
-                                    });
-                                }),
-                        )
+                        .child(row_button("account-first-cloud", "Use Cloud").on_click(
+                            move |_, _, cx| {
+                                cloud_store.update(cx, |s, cx| {
+                                    s.resolve_first_sync(FirstSyncChoice::UseCloud, cx)
+                                });
+                            },
+                        ))
+                        .child(row_button("account-first-local", "Keep Local").on_click(
+                            move |_, _, cx| {
+                                local_store.update(cx, |s, cx| {
+                                    s.resolve_first_sync(FirstSyncChoice::PushLocal, cx)
+                                });
+                            },
+                        ))
                         .into_any_element(),
                     cx,
                 )],
@@ -152,6 +148,7 @@ impl SettingsPage {
         let accent = cx.theme().colors().border_focused;
         let profile_row = h_flex()
             .w_full()
+            .flex_wrap()
             .justify_between()
             .items_center()
             .px_4()
@@ -180,33 +177,29 @@ impl SettingsPage {
                         v_flex()
                             .gap_0p5()
                             .child(Label::new(format!("@{username}")))
-                            .child(
-                                Label::new(format!("End-to-end encrypted vault · {host}"))
-                                    .size(LabelSize::Small)
-                                    .color(Color::Muted),
-                            ),
+                            .child(Label::new(host).size(LabelSize::Small).color(Color::Muted)),
                     ),
             )
             .child(
                 h_flex()
                     .gap_2()
                     .child(
-                        Button::new("account-change-password", "Change Password…")
-                            .style(ButtonStyle::Subtle)
-                            .on_click(cx.listener(|_, _, _, cx| {
+                        row_button("account-change-password", "Change Password…").on_click(
+                            cx.listener(|_, _, _, cx| {
                                 cx.emit(SettingsPageEvent::OpenUserAccount(
                                     UserAccountModalMode::ChangePassword,
                                 ));
-                            })),
+                            }),
+                        ),
                     )
                     .child(
-                        Button::new("account-sign-out", "Sign Out")
-                            .style(ButtonStyle::Subtle)
-                            .on_click(cx.listener(move |_, _, _, cx| {
+                        row_button("account-sign-out", "Sign Out").on_click(cx.listener(
+                            move |_, _, _, cx| {
                                 if let Some(request) = sign_out_or_confirm(&sign_out_store, cx) {
                                     cx.emit(SettingsPageEvent::Confirm(request));
                                 }
-                            })),
+                            },
+                        )),
                     ),
             )
             .into_any_element();
@@ -262,7 +255,7 @@ impl SettingsPage {
             switch_row(
                 "sync-cat-machines",
                 "Machines, routes & tokens",
-                "Saved machines, Tailscale & LAN addresses, pinned certificate fingerprints, and encrypted device tokens.",
+                "The machines you saved and how to reach them.",
                 categories.machines,
                 Box::new(move |val, cx| {
                     s_machines.update(cx, |s, cx| s.set_category(|c| c.machines = val, cx));
@@ -272,7 +265,7 @@ impl SettingsPage {
             switch_row(
                 "sync-cat-preferences",
                 "Appearance & preferences",
-                "Theme, accent color, text size, sidebar grouping, layouts, favorite models, sounds, and notifications.",
+                "Theme, accent color, text size, sidebar, layouts, favorite models, sounds and notifications.",
                 categories.preferences,
                 Box::new(move |val, cx| {
                     s_prefs.update(cx, |s, cx| s.set_category(|c| c.preferences = val, cx));
@@ -282,7 +275,7 @@ impl SettingsPage {
             switch_row(
                 "sync-cat-agent-defaults",
                 "Default agent behavior",
-                "Model preferences, ACP v2, prompt suggestions, subthread limits, and auto-archive defaults for new machines.",
+                "What new machines start with: models, ACP v2, prompt suggestions, subthreads and auto-archive.",
                 categories.agent_defaults,
                 Box::new(move |val, cx| {
                     s_defaults.update(cx, |s, cx| s.set_category(|c| c.agent_defaults = val, cx));
@@ -292,7 +285,7 @@ impl SettingsPage {
             switch_row(
                 "sync-cat-shared-setup",
                 "Skills, instructions & MCP",
-                "Shared skills, instruction files, and MCP server list synced across your machines.",
+                "The skills, instructions and MCP servers your machines share.",
                 categories.shared_setup,
                 Box::new(move |val, cx| {
                     s_shared.update(cx, |s, cx| s.set_category(|c| c.shared_setup = val, cx));
@@ -301,7 +294,7 @@ impl SettingsPage {
             ),
         ];
         sections.push(render_section_with_actions(
-            "Cloud Sync",
+            "Sync",
             sync_rows,
             sync_action,
             cx,
@@ -346,16 +339,13 @@ impl SettingsPage {
                         // what it kept of the account.
                         div()
                             .debug_selector(move || format!("end-session-{index}"))
-                            .child(
-                                Button::new(("end-session", index), "End")
-                                    .style(ButtonStyle::Subtle)
-                                    .size(ButtonSize::Compact)
-                                    .on_click(move |_, _, cx| {
-                                        revoke_store.update(cx, |s, cx| {
-                                            s.revoke_session(session_id.clone(), cx)
-                                        });
-                                    }),
-                            )
+                            .child(row_button(("end-session", index), "End").on_click(
+                                move |_, _, cx| {
+                                    revoke_store.update(cx, |s, cx| {
+                                        s.revoke_session(session_id.clone(), cx)
+                                    });
+                                },
+                            ))
                             .into_any_element()
                     };
                     render_row(session.device_name, detail, control, cx)
@@ -407,30 +397,37 @@ pub(crate) fn sync_status_short(status: &SyncStatus, last_synced: Option<i64>) -
     }
 }
 
+fn machine_count(count: usize) -> String {
+    match count {
+        1 => "1 machine".into(),
+        count => format!("{count} machines"),
+    }
+}
+
 fn sync_status_copy(status: &SyncStatus, last_synced: Option<i64>) -> (String, String) {
     match status {
         SyncStatus::Syncing => (
-            "Syncing encrypted vault…".into(),
-            "Uploading and merging encrypted changes with agent.1lc.uz.".into(),
+            "Syncing…".into(),
+            "Your changes are encrypted before they leave this device.".into(),
         ),
         SyncStatus::SessionExpired(reason) => {
-            ("Session expired — sign in again".into(), reason.clone())
+            ("Sign in again to go on syncing.".into(), reason.clone())
         }
-        SyncStatus::Error(err) => ("Sync paused — error".into(), err.clone()),
+        SyncStatus::Error(err) => ("Sync paused".into(), err.clone()),
         SyncStatus::NeedsFirstSyncChoice(_) => (
-            "Waiting for first-sync choice".into(),
-            "Choose Merge, Use Cloud, or Keep Local above to resume automatic sync.".into(),
+            "Waiting for your choice".into(),
+            "Pick Merge, Use Cloud or Keep Local above to go on syncing.".into(),
         ),
         SyncStatus::Synced { at } => (
             format!("Synced {}", unix_seconds_ago(*at)),
-            "Changes sync automatically in the background across your devices.".into(),
+            "Changes go to your other devices by themselves.".into(),
         ),
         SyncStatus::Idle | SyncStatus::SignedOut => (
             match last_synced {
                 Some(at) => format!("Last synced {}", unix_seconds_ago(at)),
-                None => "Automatic sync enabled".into(),
+                None => "Sync is on".into(),
             },
-            "Your vault is encrypted on this device before leaving for agent.1lc.uz.".into(),
+            "Your changes are encrypted before they leave this device.".into(),
         ),
     }
 }

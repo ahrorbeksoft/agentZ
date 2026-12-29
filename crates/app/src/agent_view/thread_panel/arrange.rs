@@ -32,7 +32,7 @@ const GUTTER: Pixels = px(10.);
 /// after: what drags the block from there.
 const ICON_HANDLE_WIDTH: Pixels = px(31.);
 /// The meters' rows, where a grip centers on a meter's first.
-const METER_ROW_HEIGHT: Pixels = px(28.);
+const METER_ROW_HEIGHT: Rems = rems(1.75);
 /// Between the menu and the panel's left edge, beside which it opens.
 const MENU_GAP: Pixels = px(4.);
 /// What the blocks that take the room left keep of it in a docked panel: a heading and two rows.

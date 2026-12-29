@@ -17,7 +17,7 @@ use crate::settings_page::SETTINGS_CORNER_RADIUS;
 use crate::stats_view::{StatsView, StatsViewEvent};
 use crate::usage_view::{UsageView, UsageViewEvent};
 use crate::window_decorations::{self, RoundedTopCorners as _};
-use crate::{OpenStats, OpenUsage};
+use crate::{NewThread, OpenStats, OpenUsage};
 
 /// The least a sheet keeps from the window's edges (and from the title bar).
 pub(super) const SHEET_INSET: Pixels = px(24.);
@@ -243,6 +243,12 @@ impl Shell {
                 UsageViewEvent::OpenAccount { machine, agent_id } => {
                     this.open_agent_accounts(*machine, agent_id, window, cx)
                 }
+                UsageViewEvent::InstallAgent { machine } => {
+                    this.open_agent_registry(*machine, window, cx)
+                }
+                UsageViewEvent::AddAccount { machine, agent_id } => {
+                    this.open_add_account(*machine, agent_id.as_ref(), window, cx)
+                }
             });
         self.show_usage_sheet(UsageSheet::Usage(view), subscription, window, cx);
     }
@@ -262,6 +268,10 @@ impl Shell {
             cx.subscribe_in(&view, window, |this, _, event, window, cx| match event {
                 StatsViewEvent::Close => this.close_usage_sheet(window, cx),
                 StatsViewEvent::OpenUsage => this.open_usage(&OpenUsage, window, cx),
+                StatsViewEvent::NewThread => {
+                    this.close_usage_sheet(window, cx);
+                    this.new_thread(&NewThread, window, cx)
+                }
             });
         self.show_usage_sheet(UsageSheet::Stats(view), subscription, window, cx);
     }

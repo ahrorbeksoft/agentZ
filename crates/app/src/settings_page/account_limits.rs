@@ -10,11 +10,13 @@ use gpui::{AnyElement, Context, Window};
 use ui::{ContextMenu, DropdownMenu, ToggleButtonSimple, prelude::*};
 use util::ResultExt as _;
 
+use super::account_card::card_row;
 use super::account_card::render_check_entry;
 use super::account_entries::account_selector;
 use super::agent_panel::AgentPanel;
 use super::rows::on_page;
-use super::{AVATAR_SIZE, SettingsPage, SettingsPageEvent};
+use super::rows::render_row_title;
+use super::{SettingsPage, SettingsPageEvent};
 use crate::confirm_dialog::ConfirmRequest;
 use crate::controls::choice_switch;
 use crate::settings_page::rows::SettingsSelect as _;
@@ -143,7 +145,6 @@ impl SettingsPage {
         &self,
         account: Option<AccountId>,
         current: AtLimit,
-        title: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -189,8 +190,8 @@ impl SettingsPage {
             }
         });
         let id = format!("at-limit-{selector}");
-        render_card_setting(
-            title,
+        card_row(
+            render_row_title("When a limit is reached").into_any_element(),
             div()
                 .debug_selector({
                     let id = id.clone();
@@ -229,23 +230,4 @@ fn render_limit_tabs(
         4 => Some(group::<4>(id, buttons.try_into().ok()?, selected)),
         _ => None,
     }
-}
-
-/// A setting under an account card's hairline, in the body's size so it doesn't read as a
-/// heading: its name, and its menu at the right. It lines up with the limits, past the avatar.
-fn render_card_setting(title: impl Into<SharedString>, control: AnyElement) -> AnyElement {
-    h_flex()
-        .pl(px(16.) + AVATAR_SIZE + px(12.))
-        .pr_4()
-        .py(px(4.))
-        .gap_6()
-        .justify_between()
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(Label::new(title.into()).size(LabelSize::Small)),
-        )
-        .child(div().flex_none().child(control))
-        .into_any_element()
 }

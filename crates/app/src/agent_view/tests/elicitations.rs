@@ -239,7 +239,10 @@ fn a_forms_text_field_grows_to_two_rows(cx: &mut TestAppContext) {
             .height
     };
     let one_row = height("elicitation-field-1-title", cx);
-    assert_eq!(one_row, crate::controls::FIELD_HEIGHT);
+    assert_eq!(
+        one_row,
+        crate::controls::FIELD_HEIGHT.to_pixels(cx.update(|window, _| window.rem_size()))
+    );
     assert_eq!(height("elicitation-field-1-estimate", cx), one_row);
 
     click("elicitation-field-1-title", cx);

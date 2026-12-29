@@ -10,6 +10,7 @@ use util::ResultExt as _;
 
 use super::super::SettingsPage;
 use super::super::rows::render_row_with_status;
+use super::SharingPart;
 use crate::server_client::ServerClient;
 use crate::user_account::{UserAccountStore, enable_cloud_relay};
 
@@ -71,6 +72,15 @@ impl SettingsPage {
             }
         };
 
+        // What the server says of its relay counts for more than a change that failed.
+        let badge = match &relay.error {
+            Some(_) => badge,
+            None => self
+                .sharing_page
+                .error_in(SharingPart::CloudRelay)
+                .map(|error| (error, Color::Error))
+                .or(badge),
+        };
         let enabled = relay.enabled;
         let hostname = relay.hostname.clone();
         let machine_id = client.read(cx).machine_id();
@@ -112,14 +122,15 @@ impl SettingsPage {
         hostname: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        self.sharing_page.error = None;
+        self.sharing_page.clear_error();
         if turn_on {
             let enable = enable_cloud_relay(&client, false, cx);
             cx.spawn(async move |this, cx| {
                 let result = enable.await;
                 this.update(cx, |this, cx| {
                     if let Err(error) = result {
-                        this.sharing_page.error = Some(format!("{error:#}").into());
+                        this.sharing_page
+                            .finished(SharingPart::CloudRelay, Some(error));
                     }
                     cx.notify();
                 })
@@ -149,7 +160,8 @@ impl SettingsPage {
                             }
                         }
                         Err(error) => {
-                            this.sharing_page.error = Some(format!("{error:#}").into());
+                            this.sharing_page
+                                .finished(SharingPart::CloudRelay, Some(error));
                         }
                     }
                     cx.notify();

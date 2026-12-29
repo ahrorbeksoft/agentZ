@@ -3,7 +3,8 @@
 //! the whole width with the agents as its legend (`chart.rs`), the cost or tokens by type, the
 //! Breakdown (`breakdown.rs`), and the note at the foot. It asks [`UsageStatsStore`] as the
 //! sheet opens, as the range or "Include work outside agentZ" change, and on ↻, and adds up
-//! its answers as the header's machines and the toolbar's agents pick. Its boxes, text and
+//! its answers as the header's machines and the toolbar's agents pick. With no usage at all it
+//! gives its place to `nothing_yet.rs`' message. Its boxes, text and
 //! insets are the Limits tab's (`design/usage-3` topics 1 A, 2 B, 4 A).
 
 use std::collections::BTreeSet;
@@ -23,9 +24,11 @@ use super::external::external_agents;
 use super::figures::{render_share, render_tiles, type_segments};
 use super::filters::{StatsFilters, StatsMetric, StatsRange};
 use super::format::Names;
+use super::nothing_yet::LongestRange;
 use crate::machines::{MachineId, Machines};
+use crate::names::join_names;
 use crate::settings_page::render_row_description;
-use crate::sheet_header::{Reach, join_names, machine_filter, machine_reach};
+use crate::sheet_header::{Reach, machine_filter, machine_reach};
 use crate::usage_stats::{MachineState, MergedStats, StatsFilter, UsageStatsStore};
 
 pub(crate) struct StatsBody {
@@ -33,6 +36,8 @@ pub(crate) struct StatsBody {
     /// The range and the agents whose own homes were last asked for, to ask again when they
     /// change.
     asked: Option<(StatsRange, BTreeSet<AgentId>)>,
+    /// Asked once the range has no usage, to tell whether there's been any at all.
+    pub(super) longest: Option<LongestRange>,
     pub(super) hovered_bar: Option<usize>,
     pub(super) details: Option<Details>,
     /// The answers added up as last drawn, until something they're made of changes: the sheet
@@ -46,6 +51,7 @@ impl StatsBody {
         Self {
             store: UsageStatsStore::new(cx),
             asked: None,
+            longest: None,
             hovered_bar: None,
             details: None,
             merged: None,
@@ -78,6 +84,7 @@ impl StatsBody {
     pub(crate) fn refresh(&mut self, filters: &StatsFilters, cx: &mut App) {
         let (range, external) = (filters.range, external_agents(filters.include_external, cx));
         self.asked = Some((range, external.clone()));
+        self.longest = None;
         self.store
             .update(cx, |store, cx| store.ask(range, external, true, cx));
     }
@@ -235,13 +242,15 @@ impl StatsBody {
         })
     }
 
-    /// The machines shown whose figures are still coming.
+    /// Whether figures are still coming: a shown machine's, or those that tell whether there's
+    /// been any usage at all.
     fn pending(&self, cx: &App) -> bool {
         let shown_machines = machine_filter(cx);
         self.store
             .read(cx)
             .partial()
             .any(|stats| shown_machines.shows(&stats.machine) && still_coming(&stats.state))
+            || self.is_asking_longest(cx)
     }
 
     /// The note at the foot (topic 16 C), with the prices' date, the agents whose history isn't
@@ -372,7 +381,7 @@ impl StatsBody {
     }
 }
 
-fn still_coming(state: &MachineState) -> bool {
+pub(super) fn still_coming(state: &MachineState) -> bool {
     matches!(state, MachineState::Asking | MachineState::Scanning(_))
 }
 

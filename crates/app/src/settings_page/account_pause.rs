@@ -7,8 +7,10 @@ use gpui::{AnyElement, App, Context};
 use ui::{Switch, ToggleState, prelude::*};
 use util::ResultExt as _;
 
+use super::SettingsPage;
+use super::account_card::{CARD_INDENT, card_row};
 use super::account_entries::account_selector;
-use super::{AVATAR_SIZE, SettingsPage};
+use super::rows::{render_row_description, render_row_title};
 
 /// How faint a paused account's avatar and name are.
 pub(super) const PAUSED_OPACITY: f32 = 0.55;
@@ -23,51 +25,37 @@ impl SettingsPage {
     ) -> AnyElement {
         let id = format!("account-enabled-{}", account_selector(Some(account)));
         let page = cx.weak_entity();
-        h_flex()
-            .pl(px(16.) + AVATAR_SIZE + px(12.))
-            .pr_4()
-            .py(px(4.))
-            .gap_6()
-            .justify_between()
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_0p5()
-                    .child(Label::new("Enabled").size(LabelSize::Small))
-                    .child(
-                        Label::new(
-                            "Off: its login and settings are kept, its usage isn't read, and new \
-                             threads don't use it.",
-                        )
-                        .size(LabelSize::XSmall)
-                        .color(Color::Muted),
+        card_row(
+            v_flex()
+                .gap_0p5()
+                .child(render_row_title("Enabled"))
+                .child(render_row_description(
+                    "Off: its login and settings are kept, its usage isn't read, and new threads \
+                     don't use it.",
+                ))
+                .into_any_element(),
+            div()
+                .debug_selector({
+                    let id = id.clone();
+                    move || id
+                })
+                .child(
+                    Switch::new(SharedString::from(id), (!paused).into()).on_click(
+                        move |state, _, cx| {
+                            let paused = *state != ToggleState::Selected;
+                            page.update(cx, |page, cx| {
+                                page.update_account(
+                                    Some(account),
+                                    AccountChange::SetPaused(paused),
+                                    cx,
+                                )
+                            })
+                            .log_err();
+                        },
                     ),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .debug_selector({
-                        let id = id.clone();
-                        move || id
-                    })
-                    .child(
-                        Switch::new(SharedString::from(id), (!paused).into()).on_click(
-                            move |state, _, cx| {
-                                let paused = *state != ToggleState::Selected;
-                                page.update(cx, |page, cx| {
-                                    page.update_account(
-                                        Some(account),
-                                        AccountChange::SetPaused(paused),
-                                        cx,
-                                    )
-                                })
-                                .log_err();
-                            },
-                        ),
-                    ),
-            )
-            .into_any_element()
+                )
+                .into_any_element(),
+        )
     }
 }
 
@@ -99,7 +87,7 @@ pub(super) fn render_paused_limits(selector: &str) -> AnyElement {
     let selector = format!("account-paused-{selector}");
     div()
         .debug_selector(move || selector)
-        .pl(px(16.) + AVATAR_SIZE + px(12.))
+        .pl(CARD_INDENT)
         .pr_4()
         .pb(px(14.))
         .child(

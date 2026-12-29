@@ -23,6 +23,7 @@ mod agent_threads;
 mod agents_list;
 mod appearance;
 mod artifacts;
+mod cli_rows;
 mod custom_agent;
 mod defaults;
 mod dictation;
@@ -33,6 +34,7 @@ mod keep_running;
 mod machine_routes;
 mod machines_page;
 mod mcp_servers;
+mod mistakes;
 mod nav;
 mod network_access;
 mod network_exit;
@@ -54,7 +56,7 @@ mod updates;
 mod user_account;
 
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use agentz_protocol::agents::AgentId;
@@ -66,7 +68,7 @@ use gpui::{
 use text_input::{TextInput, TextInputEvent};
 use ui::{ScrollableHandle as _, WithScrollbar as _, prelude::*};
 
-use crate::app_settings::{AppSettingsStore, MachineProfile};
+use crate::app_settings::{AppSettingsStore, MachineProfile, SavedRoute};
 use crate::confirm_dialog::ConfirmRequest;
 use crate::edge_swipe::EdgeSwipe;
 use crate::form_fields::{FocusNextField, FocusPreviousField};
@@ -87,6 +89,7 @@ use agent_defaults::with_offers;
 use agent_env::{EnvRow, new_text_input, new_variable_row};
 use agent_panel::{AccountView, AgentPanel, AgentTab};
 pub(crate) use agents_list::counts_as_installed;
+pub(crate) use appearance::shortcut_text;
 use custom_agent::CustomAgentForm;
 use header::PageHeader;
 pub(crate) use header::{render_crumb_separator, render_first_crumb, render_header_bar};
@@ -102,8 +105,12 @@ pub(crate) use skills::ImportSkillsDialog;
 pub(crate) use user_account::sync_status_short;
 
 const KEY_CONTEXT: &str = "SettingsPage";
+/// Around a field of several lines, where Enter is a new line.
+const MULTILINE_BODY_KEY_CONTEXT: &str = "MultilineBody";
 const ACCOUNT_RENAME_KEY_CONTEXT: &str = "AccountRename";
 const ACCOUNT_DIALOG_KEY_CONTEXT: &str = "AccountDialog";
+/// Import from Agents and Add from GitHub, where Enter is the main button.
+const SKILLS_DIALOG_KEY_CONTEXT: &str = "SkillsDialog";
 /// An account card's avatar, which its limits line up after.
 const AVATAR_SIZE: Pixels = px(32.);
 /// A window's column in an agent's table of account lines, and the gap between columns.
@@ -149,7 +156,13 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("enter", menu::Confirm, Some(ACCOUNT_RENAME_KEY_CONTEXT)),
         KeyBinding::new("escape", menu::Cancel, Some(ACCOUNT_RENAME_KEY_CONTEXT)),
         KeyBinding::new("escape", menu::Cancel, Some(ACCOUNT_DIALOG_KEY_CONTEXT)),
-        KeyBinding::new("enter", text_input::Newline, Some("SkillBody > TextInput")),
+        KeyBinding::new("enter", menu::Confirm, Some(SKILLS_DIALOG_KEY_CONTEXT)),
+        KeyBinding::new("escape", menu::Cancel, Some(SKILLS_DIALOG_KEY_CONTEXT)),
+        KeyBinding::new(
+            "enter",
+            text_input::Newline,
+            Some("MultilineBody > TextInput"),
+        ),
     ]);
     crate::form_fields::bind_keys(KEY_CONTEXT, cx);
 }
@@ -236,29 +249,29 @@ pub struct SettingsPage {
     /// The open project's copies as last seen, so removing the one shown shows the next.
     project_copies: Vec<ProjectKey>,
     name_input: Entity<TextInput>,
-    /// The machine whose agents Settings › Agents shows.
+    /// The machine last picked, whose agents Settings › Agents shows.
     agents_machine: MachineId,
-    /// What Settings › Thread titles shows: Shared, or a machine's own.
-    titles_scope: sharing::MachineScope,
-    /// What Settings › General, Threads, Subthreads and Artifacts show for server-side
-    /// settings: Shared, or one machine's own.
-    behavior_scope: sharing::MachineScope,
-    /// Skills and MCP Servers show Shared rather than `agents_machine`'s.
-    lists_shared: bool,
+    /// The pages with settings machines can share show Shared's rather than `agents_machine`'s
+    /// (`settings_page/sharing.rs`).
+    shows_shared: bool,
     /// Settings › Instructions' editor, its text saved a moment after the last change.
     instructions_input: Entity<TextInput>,
     /// Saves waiting out their debounce, the scope and text captured as typed.
     instructions_pending: Vec<instructions::PendingInstructions>,
     /// Which change scheduled the newest save, so an older keystroke's doesn't fire over it.
     instructions_rev: usize,
-    /// While the editor's text is being set to the scope's own, so it saves nothing back.
-    instructions_setting: bool,
+    /// What the editor was filled from, which tells a change made elsewhere from this page's.
+    instructions_known: Option<instructions::KnownInstructions>,
     /// The open project copy's skills, as its Skills section lists them.
     project_skills: agentz_protocol::skills::ProjectSkills,
     /// Which copy `project_skills` is for, `None` while they're being asked for.
     project_skills_for: Option<ProjectKey>,
+    /// Why they couldn't be read.
+    project_skills_error: Option<project_skills::SkillsError>,
     /// Storage shows Shared's cleanup rules rather than `agents_machine`.
     storage_shared: bool,
+    /// Dictation's All languages is open, while Settings is.
+    shows_all_languages: bool,
     /// The next keystroke becomes Dictation's custom push-to-talk key.
     dictation_key_capture: bool,
     /// Clean-up's custom instructions (`settings_page/dictation/cleanup.rs`).
@@ -276,6 +289,8 @@ pub struct SettingsPage {
     open_routes: HashSet<MachineId>,
     /// Machines whose route changes show under their routes.
     open_route_logs: HashSet<MachineId>,
+    /// Pair on a machine's route, while it runs and where it failed.
+    route_pairings: HashMap<(u64, SavedRoute), machine_routes::RoutePairing>,
     /// This Mac's boot service, General's Keep running.
     keep_running: crate::boot_service::KeepRunning,
     /// This computer's terminals' shell, General's Shell (on Windows).
@@ -297,6 +312,8 @@ pub struct SettingsPage {
     permissions: permissions::PermissionsState,
     activity: activity::ActivityPage,
     nav_scroll: ScrollHandle,
+    /// Scrolls the sections list to the open page's row, which a link from elsewhere opened.
+    reveals_nav_row: bool,
     /// The open section's rows, a list as Zed's settings pages are: laying out a page whole
     /// made each frame of a scroll slow (taffy measures every row again at each level of
     /// nesting), so a frame lays out the rows in view, each on its own.
@@ -304,6 +321,8 @@ pub struct SettingsPage {
     /// How far the content was scrolled when it was last drawn, which tells a scroll's frames
     /// from changes to its rows.
     content_scroll_top: ListOffset,
+    /// The text size the list was last laid out at.
+    content_rem_size: Pixels,
     registry_scroll: UniformListScrollHandle,
     /// Phone layout (`< 640px`): whether a settings section is pushed over the root nav list
     /// (`design/mobile-view`, topic 12 A).
@@ -354,14 +373,19 @@ impl SettingsPage {
                     .client(this.agents_machine, cx)
                     .is_none()
                 {
-                    this.agents_machine = MachineId::Local;
+                    this.agents_machine = Machines::local(cx).read(cx).machine();
+                    this.shows_shared = true;
                 }
                 this.sync_storage_watch(cx);
                 this.sync_network_watch(cx);
+                this.follow_activity(cx);
+                this.follow_instructions(cx);
+                this.retry_project_skills(cx);
                 cx.notify();
             }),
             cx.observe(&app_settings, |this, _, cx| {
                 this.search.pages_changed();
+                this.follow_instructions(cx);
                 cx.notify();
             }),
             cx.observe(&crate::updates::Updates::global(cx), |_, _, cx| cx.notify()),
@@ -446,16 +470,16 @@ impl SettingsPage {
             name_input,
             // A browser has no machine of its own: it opens on the first it paired with.
             agents_machine: Machines::local(cx).read(cx).machine(),
-            titles_scope: sharing::MachineScope::Shared,
-            behavior_scope: sharing::MachineScope::Shared,
-            lists_shared: true,
+            shows_shared: true,
             instructions_input,
             instructions_pending: Vec::new(),
             instructions_rev: 0,
-            instructions_setting: false,
+            instructions_known: None,
             project_skills: Default::default(),
             project_skills_for: None,
+            project_skills_error: None,
             storage_shared: false,
+            shows_all_languages: false,
             dictation_key_capture: false,
             cleanup_instructions_input,
             cleanup_try: Default::default(),
@@ -466,6 +490,7 @@ impl SettingsPage {
             updating: Default::default(),
             open_routes: Default::default(),
             open_route_logs: Default::default(),
+            route_pairings: Default::default(),
             keep_running: Default::default(),
             shell: Default::default(),
             agents_page: AgentsPage::Installed,
@@ -481,9 +506,11 @@ impl SettingsPage {
             permissions: permissions::PermissionsState::default(),
             activity: activity::ActivityPage::default(),
             nav_scroll: ScrollHandle::new(),
+            reveals_nav_row: false,
             _project_skills_load: None,
             content_list: ListState::new(0, ListAlignment::Top, px(0.)).measure_all(),
             content_scroll_top: ListOffset::default(),
+            content_rem_size: Pixels::ZERO,
             registry_scroll: UniformListScrollHandle::new(),
             mobile_detail_open: false,
             edge_swipe: EdgeSwipe::default(),
@@ -498,19 +525,19 @@ impl SettingsPage {
     }
 
     pub fn show_agents(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.select(Section::Agents, window, cx);
+        self.show_section(Section::Agents, window, cx);
     }
 
     pub fn show_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.select(Section::Account, window, cx);
+        self.show_section(Section::Account, window, cx);
     }
 
     pub fn show_machines(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.select(Section::Machines, window, cx);
+        self.show_section(Section::Machines, window, cx);
     }
 
     pub fn show_project(&mut self, key: ProjectKey, window: &mut Window, cx: &mut Context<Self>) {
-        self.select(Section::Project(key), window, cx);
+        self.show_section(Section::Project(key), window, cx);
     }
 
     /// The agent's Account tab on `machine`. An agent page already open stays, with its login
@@ -523,6 +550,40 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) {
         self.show_agent_tab(machine, agent_id, AgentTab::Account, window, cx);
+    }
+
+    /// The agents installed on `machine`.
+    pub fn show_machine_agents(
+        &mut self,
+        machine: MachineId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_section(Section::Agents, window, cx);
+        self.set_agents_machine(machine, cx);
+    }
+
+    /// The registry, to install an agent on `machine`.
+    pub fn show_agent_registry(
+        &mut self,
+        machine: MachineId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_machine_agents(machine, window, cx);
+        self.show_agents_page(AgentsPage::Registry, window, cx);
+    }
+
+    /// The agent's Account tab on `machine`, with Add Account's dialog open.
+    pub fn show_add_account(
+        &mut self,
+        machine: MachineId,
+        agent_id: &AgentId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_agent_accounts(machine, agent_id, window, cx);
+        self.add_account(window, cx);
     }
 
     /// The agent's Models tab on `machine`, from the model picker's Manage Models….
@@ -550,7 +611,7 @@ impl SettingsPage {
                 .agent_panel()
                 .is_some_and(|panel| panel.agent_id == *agent_id);
         if !is_open {
-            self.select(Section::Agents, window, cx);
+            self.show_section(Section::Agents, window, cx);
             self.set_agents_machine(machine, cx);
             let name = self
                 .registry(cx)
@@ -596,6 +657,7 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) {
         self.select(section, window, cx);
+        self.reveals_nav_row = true;
     }
 
     fn select(&mut self, section: Section, window: &mut Window, cx: &mut Context<Self>) {
@@ -613,9 +675,9 @@ impl SettingsPage {
         self.mcp_servers_page = mcp_servers::McpServersPage::List;
         self.mcp_server_error = None;
         self.storage_page.error = None;
-        self.sharing_page.error = None;
+        self.sharing_page.clear_error();
         if section == Section::Activity {
-            self.open_activity(cx);
+            self.follow_activity(cx);
         } else {
             self.close_activity();
         }
@@ -674,13 +736,15 @@ impl SettingsPage {
         self.page_title(self.section, cx)
     }
 
-    /// The open page's header, and the rows under it the search keeps.
+    /// The open page's header, and the rows under it the search keeps. `only_matching` has the
+    /// page's title when it's only asked whether the search matches it.
     fn render_content(
         &self,
+        only_matching: Option<&str>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (PageHeader, Vec<ContentRow>) {
-        self.begin_search_scope(cx);
+        self.begin_search_scope(only_matching, cx);
         let (header, mut rows) = self.render_page(window, cx);
         rows.retain_mut(|row| row.is_kept(cx));
         Self::end_search_scope(cx);
@@ -748,10 +812,9 @@ impl SettingsPage {
                 self.mcp_servers_header(window, cx),
                 self.render_mcp_servers(window, cx),
             ),
-            Section::Activity => (
-                PageHeader::new("Activity"),
-                self.render_activity(window, cx),
-            ),
+            Section::Activity => {
+                return (PageHeader::new("Activity"), self.render_activity(cx));
+            }
             Section::Machines => (self.machines_header(cx), self.render_machines(cx)),
             Section::Sharing => (
                 self.sharing_header(window, cx),
@@ -794,7 +857,13 @@ impl SettingsPage {
         let scrolled = scroll_top.item_ix != self.content_scroll_top.item_ix
             || scroll_top.offset_in_item != self.content_scroll_top.offset_in_item;
         self.content_scroll_top = scroll_top;
-        if !scrolled {
+        // Activity can list thousands of changes, all as tall as each other, so its rows out of
+        // view are measured again only as rows come or go, or the text size changes.
+        let has_resized_text =
+            std::mem::replace(&mut self.content_rem_size, window.rem_size()) != window.rem_size();
+        let keeps_heights =
+            self.section == Section::Activity && count == listed && !has_resized_text;
+        if has_resized_text || (!scrolled && !keeps_heights) {
             // The list lays out the rows in view each frame, but keeps the height a row out of
             // view had when it was last laid out, and anything but a scroll may have changed it
             // (a usage read, a login).
@@ -816,7 +885,7 @@ impl SettingsPage {
             let mut items = items.borrow_mut();
             // The list can lay out a row more than once in a frame, after it was taken.
             if items.get(index).is_none_or(Option::is_none) {
-                let (_, rows) = this.render_content(window, cx);
+                let (_, rows) = this.render_content(None, window, cx);
                 *items = content_list_items(rows);
             }
             items
@@ -842,7 +911,9 @@ impl SettingsPage {
         let fields: Vec<&Entity<TextInput>> = match (self.section, &self.agents_page) {
             (Section::Agents, AgentsPage::CustomAgent(form)) => form.fields(),
             (Section::McpServers, _) => match &self.mcp_servers_page {
-                mcp_servers::McpServersPage::Form(form) => form.fields(),
+                mcp_servers::McpServersPage::Form(form) => {
+                    form.fields(self.mcp_form_asks_for_client(form, cx))
+                }
                 mcp_servers::McpServersPage::List => Vec::new(),
             },
             (Section::Skills, _) => match &self.skills_page {
@@ -862,12 +933,16 @@ impl SettingsPage {
 impl Render for SettingsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors().clone();
+        // The recorder gives the page the keys; going to a field instead ends the recording.
+        if self.dictation_key_capture && !self.focus_handle.is_focused(window) {
+            self.dictation_key_capture = false;
+        }
         self.update_search(window, cx);
         let (header, content) = if self.shows_no_results() {
             // No page shows, so the bar names none, as t3code's breadcrumb off a section.
             (PageHeader::default(), self.render_no_results())
         } else {
-            let (header, rows) = self.render_content(window, cx);
+            let (header, rows) = self.render_content(None, window, cx);
             let content = if self.section == Section::Agents
                 && matches!(self.agents_page, AgentsPage::Registry)
             {
@@ -878,18 +953,19 @@ impl Render for SettingsPage {
             (header, content)
         };
         let is_phone = crate::responsive::is_phone(window);
+        let reveals_nav_row = std::mem::take(&mut self.reveals_nav_row);
         let page = h_flex()
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus_handle)
-            .on_action(cx.listener(|_, _: &CloseSettings, _, cx| cx.emit(SettingsPageEvent::Close)))
+            .on_action(cx.listener(|this, _: &CloseSettings, window, cx| this.escape(window, cx)))
             .on_action(cx.listener(|this, _: &FocusNextField, window, cx| {
                 this.focus_next_field(true, window, cx)
             }))
             .on_action(cx.listener(|this, _: &FocusPreviousField, window, cx| {
                 this.focus_next_field(false, window, cx)
             }))
-            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
-                this.capture_dictation_key(event, cx)
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                this.capture_dictation_key(event, window, cx)
             }))
             .relative()
             .size_full()
@@ -907,7 +983,7 @@ impl Render for SettingsPage {
             })
         } else {
             page.when(!is_phone || !self.mobile_detail_open, |el| {
-                el.child(self.render_nav(window, cx))
+                el.child(self.render_nav(reveals_nav_row, window, cx))
             })
             .when(!is_phone || self.mobile_detail_open, |el| {
                 el.child(

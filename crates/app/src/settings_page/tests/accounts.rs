@@ -294,7 +294,7 @@ fn several_accounts_are_lines_whose_cards_open_in_a_dialog(cx: &mut TestAppConte
     let pooled = AccountStatus {
         email: Some("alex@hey.com".into()),
         plan: Some("Max 5x".into()),
-        windows: vec![limit("5-hour", 38., 2 * hour, 5 * hour)],
+        windows: vec![limit("5-hour", 70., 2 * hour, 5 * hour)],
         pool: Some("Gemini Models".into()),
         other_pools: vec![LimitPool {
             label: "Claude Models".into(),
@@ -415,7 +415,8 @@ fn several_accounts_are_lines_whose_cards_open_in_a_dialog(cx: &mut TestAppConte
         .expect("the dialog has ×");
     assert!(read.right() <= menu.left() && menu.right() <= close.left());
 
-    // A row per window, with a line where even spending would be: 2 hours of 5 are left.
+    // A meter per window. It runs out before its reset, so its bar has the mark where even
+    // spending would be: 2 hours of 5 are left.
     assert!(cx.debug_bounds("limit-3-window-0").is_some());
     assert!(cx.debug_bounds("limit-3-window-1").is_none());
     let bar = cx

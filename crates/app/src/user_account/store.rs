@@ -286,6 +286,11 @@ impl UserAccountStore {
     ) {
         let local_id = local_machine_id(cx);
         let self_key = local_id.as_deref().map(|id| format!("id:{id}"));
+        let removed_elsewhere: HashSet<String> = settings_store
+            .update(cx, |settings, _| settings.take_removed_elsewhere())
+            .iter()
+            .map(machine_sync_key)
+            .collect();
         let current_keys: HashSet<String> = settings_store
             .read(cx)
             .settings()
@@ -312,7 +317,9 @@ impl UserAccountStore {
                 removed_any = true;
             }
             for old_key in &self.known_machine_keys {
-                if self_key.as_deref() == Some(old_key.as_str()) {
+                if self_key.as_deref() == Some(old_key.as_str())
+                    || removed_elsewhere.contains(old_key)
+                {
                     continue;
                 }
                 if !current_keys.contains(old_key) {

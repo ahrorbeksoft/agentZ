@@ -12,6 +12,8 @@ This file is for any agent continuing the work. Read it before changing anything
 - **Zed** (`references/zed`, a read-only clone, gitignored) is the source for the `ui`
   components, themes, and the agent thread UI (`crates/agent_ui` there). Agent behavior should
   match Zed's: read Zed's code first and copy its behavior and wording.
+  Settings' descriptions are the exception: they have one plain voice of their own (the rule
+  is over `render_row_description` in `settings_page/rows.rs`).
 - **GPUI** (`references/gpui`, a read-only clone of `zed-industries/gpui`, gitignored,
   Apache-2.0) is where GPUI lives now: it moved out of Zed into its own repository, and Zed
   depends on it by git revision (`gpui = { git = …, rev = … }` in Zed's `Cargo.toml`), so

@@ -52,8 +52,17 @@ fn folders_note(store: &UsageStatsStore) -> String {
         .collect();
     format!(
         "Reads {} on every machine, for numbers only.",
-        crate::sheet_header::join_names(&names)
+        crate::names::join_names(&names)
     )
+}
+
+/// What the switch includes, in its tooltip and that of the empty page's button for it.
+pub(super) fn external_note(store: &UsageStatsStore) -> SharedString {
+    format!(
+        "Your agents' use outside agentZ, and threads from before agentZ kept their logins. {}",
+        folders_note(store)
+    )
+    .into()
 }
 
 pub(super) fn render_external_switch(
@@ -61,11 +70,7 @@ pub(super) fn render_external_switch(
     include: bool,
     cx: &App,
 ) -> AnyElement {
-    let note: SharedString = format!(
-        "Your agents' use outside agentZ, and threads from before agentZ kept their logins. {}",
-        folders_note(store.read(cx))
-    )
-    .into();
+    let note = external_note(store.read(cx));
     div()
         .id("stats-external")
         .debug_selector(|| "stats-external".into())

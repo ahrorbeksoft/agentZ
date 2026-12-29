@@ -97,6 +97,8 @@ pub struct ProjectStore {
     /// in the app's own file rather than on the server (herdr).
     viewed: BTreeMap<u64, SystemTime>,
     viewed_path: Option<PathBuf>,
+    /// Another tab of the web app may change `viewed`'s file.
+    shares_viewed: bool,
     viewed_writes: projects::OrderedWrites,
     _save_viewed: Option<Task<()>>,
     /// Notifies as the soonest snooze ends ([`Self::schedule_wake`]).
@@ -119,7 +121,7 @@ impl ProjectStore {
         let viewed_path = viewed::viewed_path(machine);
         let viewed = viewed_path
             .as_deref()
-            .and_then(|path| viewed::read_viewed(path).log_err())
+            .and_then(|path| viewed::read_viewed(path).log_err().flatten())
             .unwrap_or_default();
         Self {
             machine,
@@ -128,6 +130,7 @@ impl ProjectStore {
             has_snapshot: false,
             viewed,
             viewed_path,
+            shares_viewed: crate::storage::IS_SHARED,
             viewed_writes: projects::OrderedWrites::default(),
             _save_viewed: None,
             _wake_timer: None,

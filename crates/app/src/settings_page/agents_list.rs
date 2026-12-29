@@ -12,14 +12,23 @@ use ui::{
 use util::ResultExt as _;
 
 use super::header::PageHeader;
-use super::rows::{ContentRow, render_loading_row, render_section};
+use super::rows::{ContentRow, render_loading_row, render_rows, render_section};
 use super::search::searchable;
+use super::sharing::MachineScope;
 use super::{AgentsPage, CONTENT_WIDTH, RegistryFilter, SettingsPage};
 use crate::agent_icons::agent_logo_or;
 use crate::controls::{choice_switch, search_field};
 use crate::machines::MachineId;
 use crate::settings_page::rows::SettingsSelect as _;
+use crate::settings_page::rows::row_button;
 use search_folding::{SearchText as _, fold_search_text};
+
+/// A registry row and the line over it.
+const REGISTRY_ROW_HEIGHT: Rems = rems(63. / 16.);
+
+/// What an agent's tabs hold, for the settings search.
+const AGENT_PAGE_WORDS: &str =
+    "accounts login usage limits network exit proxy defaults models environment variables threads";
 
 impl SettingsPage {
     /// Settings › Agents: the installed agents, the ACP Registry, or one agent's page.
@@ -78,7 +87,7 @@ impl SettingsPage {
                 ),
             },
         };
-        let machine = if !self.machines.read(cx).has_remotes() {
+        let machine = if !self.has_multiple_machines(cx) {
             None
         } else if let AgentsPage::Agent(_) | AgentsPage::CustomAgent(_) = self.agents_page {
             // An agent's page, or its form, belongs to the machine it was opened on.
@@ -139,7 +148,8 @@ impl SettingsPage {
             .enumerate()
             .map(|(index, agent)| {
                 let row = self.render_installed_agent(agent, index == 0, index + 1 == count, cx);
-                searchable(&[agent.name()], row, cx)
+                // What's on the agent's own page, so a search for it shows the way there.
+                searchable(&[agent.name(), AGENT_PAGE_WORDS], row, cx)
             })
             .collect();
         if rows.is_empty() {
@@ -240,12 +250,10 @@ impl SettingsPage {
             )
             .when(has_update, |row| {
                 row.child(
-                    Button::new(
+                    row_button(
                         SharedString::from(format!("agent-update-{}", id.0)),
                         "Update",
                     )
-                    .style(ButtonStyle::Filled)
-                    .label_size(LabelSize::Small)
                     .on_click(self.install_listener(&id, cx)),
                 )
             })
@@ -273,7 +281,6 @@ impl SettingsPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let colors = cx.theme().colors().clone();
         let query = fold_search_text(self.agent_search.read(cx).text().trim());
         let filter = self.registry_filter;
         let registry = self.registry(cx);
@@ -346,39 +353,37 @@ impl SettingsPage {
                 .min_h_0()
                 .items_start()
                 .justify_center()
-                .child(
-                    column().child(
-                        div()
-                            .rounded_md()
-                            .border_1()
-                            .border_dashed()
-                            .border_color(colors.border)
-                            .child(self.render_agents_message(empty, cx)),
-                    ),
-                )
+                .child(column().child(render_rows(vec![self.render_agents_message(empty, cx)], cx)))
                 .into_any_element()
         } else {
             let count = matches.len();
-            let render_cards = move |this: &mut Self,
+            let render_range = move |this: &mut Self,
                                      range: Range<usize>,
-                                     _: &mut Window,
+                                     window: &mut Window,
                                      cx: &mut Context<Self>| {
+                let is_phone = crate::responsive::is_phone(window);
                 let registry = this.registry(cx);
-                let agents: Vec<AgentListing> = matches
-                    .get(range)
-                    .unwrap_or_default()
-                    .iter()
-                    .filter_map(|index| registry.read(cx).agents().get(*index).cloned())
+                let agents: Vec<(usize, AgentListing)> = range
+                    .filter_map(|row| {
+                        let index = *matches.get(row)?;
+                        Some((row, registry.read(cx).agents().get(index)?.clone()))
+                    })
                     .collect();
                 agents
                     .iter()
-                    .map(|agent| {
+                    .map(|(row, agent)| {
                         // Each row spans the list, so its scrollbar sits at the window's edge
                         // as on the other pages.
                         h_flex()
                             .w_full()
                             .justify_center()
-                            .child(column().pb_2().child(this.render_registry_card(agent, cx)))
+                            .child(column().child(this.render_registry_row(
+                                agent,
+                                *row == 0,
+                                row + 1 == count,
+                                is_phone,
+                                cx,
+                            )))
                             .into_any_element()
                     })
                     .collect::<Vec<_>>()
@@ -388,7 +393,7 @@ impl SettingsPage {
                 .flex_1()
                 .min_h_0()
                 .child(
-                    uniform_list("registry-cards", count, cx.processor(render_cards))
+                    uniform_list("registry-cards", count, cx.processor(render_range))
                         .size_full()
                         .pb_4()
                         .track_scroll(&self.registry_scroll),
@@ -420,28 +425,29 @@ impl SettingsPage {
         cx.notify();
     }
 
-    /// Zed's registry card: the agent's icon, name, version and description, links to its
-    /// repository, website and license, and what can be done with it.
-    fn render_registry_card(&self, agent: &AgentListing, cx: &mut Context<Self>) -> AnyElement {
+    /// An agent of the registry, as the installed ones one page back: its icon, name, version
+    /// and description, links to its repository, website and license, and what can be done with
+    /// it. The rows draw the frame around them, since the list only has those in view.
+    fn render_registry_row(
+        &self,
+        agent: &AgentListing,
+        is_first: bool,
+        is_last: bool,
+        is_phone: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let colors = cx.theme().colors().clone();
         let id = agent.id().clone();
         let element_id = |action: &str| SharedString::from(format!("registry-{action}-{}", id.0));
         let mut actions: Vec<AnyElement> = Vec::new();
         match &agent.install_state {
             InstallState::NotInstalled => actions.push(
-                Button::new(element_id("install"), "Install")
-                    .style(ButtonStyle::Filled)
-                    .start_icon(
-                        Icon::new(IconName::Download)
-                            .size(IconSize::Small)
-                            .color(Color::Muted),
-                    )
+                row_button(element_id("install"), "Install")
                     .on_click(self.install_listener(&id, cx))
                     .into_any_element(),
             ),
             InstallState::Installing => actions.push(
-                Button::new(element_id("installing"), "Installing…")
-                    .style(ButtonStyle::OutlinedGhost)
+                row_button(element_id("installing"), "Installing…")
                     .disabled(true)
                     .into_any_element(),
             ),
@@ -450,8 +456,7 @@ impl SettingsPage {
             } => {
                 if *update_available {
                     actions.push(
-                        Button::new(element_id("update"), "Update")
-                            .style(ButtonStyle::Filled)
+                        row_button(element_id("update"), "Update")
                             .on_click(self.install_listener(&id, cx))
                             .into_any_element(),
                     );
@@ -464,16 +469,13 @@ impl SettingsPage {
                     })
                 };
                 actions.push(
-                    Button::new(element_id("uninstall"), "Uninstall")
-                        .style(ButtonStyle::OutlinedGhost)
+                    row_button(element_id("uninstall"), "Uninstall")
                         .on_click(uninstall)
                         .into_any_element(),
                 );
             }
             InstallState::Failed(error) => actions.push(
-                Button::new(element_id("retry"), "Retry")
-                    .style(ButtonStyle::Outlined)
-                    .color(Color::Error)
+                row_button(element_id("retry"), "Retry")
                     .tooltip(Tooltip::text(error.clone()))
                     .on_click(self.install_listener(&id, cx))
                     .into_any_element(),
@@ -482,12 +484,17 @@ impl SettingsPage {
         let card_id = format!("registry-card-{}", id.0);
         h_flex()
             .debug_selector(move || card_id)
-            .p_3()
+            // The list gives each row the first one's height, so all have a line over them.
+            .min_h(REGISTRY_ROW_HEIGHT)
+            .px_4()
+            .py_2p5()
             .gap_3()
-            .rounded_md()
-            .border_1()
+            .border_t_1()
+            .border_x_1()
             .border_color(colors.border)
-            .bg(colors.elevated_surface_background.opacity(0.5))
+            .bg(colors.panel_background)
+            .when(is_first, |row| row.rounded_t_lg())
+            .when(is_last, |row| row.border_b_1().rounded_b_lg())
             .child(render_agent_tile(agent.id(), px(32.), cx))
             .child(
                 v_flex()
@@ -514,8 +521,12 @@ impl SettingsPage {
             .child(
                 h_flex()
                     .flex_none()
-                    .gap_1()
-                    .children(render_agent_links(agent))
+                    .gap_2()
+                    // On a phone they'd leave the name no room beside Update and Uninstall, and
+                    // the agent's page has them.
+                    .when(!is_phone || actions.len() < 2, |row| {
+                        row.child(h_flex().gap_1().children(render_agent_links(agent)))
+                    })
                     .children(actions),
             )
             .into_any_element()
@@ -543,14 +554,12 @@ impl SettingsPage {
             .justify_between()
             .child(Label::new(message).color(Color::Muted))
             .when(fetch_error.is_some(), |row| {
-                row.child(
-                    Button::new("retry-registry", "Retry")
-                        .style(ButtonStyle::Outlined)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.registry(cx)
-                                .update(cx, |registry, cx| registry.refresh(cx))
-                        })),
-                )
+                row.child(row_button("retry-registry", "Retry").on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.registry(cx)
+                            .update(cx, |registry, cx| registry.refresh(cx))
+                    },
+                )))
             })
             .into_any_element()
     }
@@ -609,8 +618,10 @@ impl SettingsPage {
                     IconPosition::End,
                     None,
                     move |_, cx| {
-                        this.update(cx, |this, cx| this.set_agents_machine(machine, cx))
-                            .ok();
+                        this.update(cx, |this, cx| {
+                            this.show_scope(MachineScope::Machine(machine), cx)
+                        })
+                        .ok();
                     },
                 );
             }

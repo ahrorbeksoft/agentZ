@@ -9,13 +9,14 @@
 //! rendering each once per query.
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Display, Element, ElementId, Global, GlobalElementId,
-    InspectorElementId, LayoutId, Pixels, Style, Window,
+    AnyElement, App, Bounds, ClickEvent, Context, Display, Element, ElementId, Focusable as _,
+    Global, GlobalElementId, InspectorElementId, LayoutId, Pixels, Style, Window,
 };
 use ui::{Tooltip, prelude::*};
 
-use super::{AgentsPage, Section, SettingsPage, mcp_servers, skills};
+use super::{AgentsPage, Section, SettingsPage, SettingsPageEvent, mcp_servers, skills};
 use crate::controls::search_field;
+use crate::touch_controls::phone_search_field;
 
 /// One bit for each of the query's words.
 type WordSet = u64;
@@ -27,6 +28,8 @@ pub(super) struct SearchScope {
     words: Vec<String>,
     /// The words the page's title matched.
     page: WordSet,
+    /// The page is only built to know whether it matches, and isn't drawn.
+    is_only_matching: bool,
 }
 
 impl Global for SearchScope {}
@@ -37,7 +40,11 @@ impl SearchScope {
         if words.is_empty() {
             return None;
         }
-        let mut scope = Self { words, page: 0 };
+        let mut scope = Self {
+            words,
+            page: 0,
+            is_only_matching: false,
+        };
         scope.page = scope.matched(&[page_title]);
         Some(scope)
     }
@@ -248,6 +255,37 @@ pub(super) fn wrap_row(
     }
 }
 
+/// A row the search also finds by `words` that it shows other than in its title and
+/// description, such as the names on its cards.
+pub(super) fn also_found_by(mut row: AnyElement, words: &[&str], cx: &App) -> AnyElement {
+    if let Some(scope) = cx.try_global::<SearchScope>()
+        && let Some(SearchHit {
+            hit: Hit::Row(matched),
+            ..
+        }) = row.downcast_mut::<SearchHit>()
+    {
+        *matched |= scope.matched(words);
+    }
+    row
+}
+
+/// Whether the page renders under a search.
+pub(super) fn is_searching(cx: &App) -> bool {
+    cx.has_global::<SearchScope>()
+}
+
+/// Whether a page is built only to know whether the search matches it, so what a machine hasn't
+/// said yet can stand in as its default.
+pub(super) fn is_only_matching(cx: &App) -> bool {
+    cx.try_global::<SearchScope>()
+        .is_some_and(|scope| scope.is_only_matching)
+}
+
+/// An element the page keeps under any search, as the line that stands for rows still loading.
+pub(super) fn always_kept(element: AnyElement, cx: &App) -> AnyElement {
+    searched_section(Some(element), cx)
+}
+
 /// Whether the page keeps one of its elements: under a search whose words its title doesn't
 /// all match, only the sections that matched.
 pub(super) fn is_kept(element: &mut AnyElement, cx: &App) -> bool {
@@ -293,10 +331,15 @@ impl SearchState {
 
 impl SettingsPage {
     /// Puts the page under a search while it renders, as `render` takes it back.
-    pub(super) fn begin_search_scope(&self, cx: &mut App) {
-        if let Some(scope) =
-            SearchScope::new(&self.search.query, &self.page_title(self.section, cx))
-        {
+    /// `only_matching` as `render_content` takes it, so the title of each project's page isn't
+    /// looked up among all of them.
+    pub(super) fn begin_search_scope(&self, only_matching: Option<&str>, cx: &mut App) {
+        let title = match only_matching {
+            Some(title) => title.to_string().into(),
+            None => self.page_title(self.section, cx),
+        };
+        if let Some(mut scope) = SearchScope::new(&self.search.query, &title) {
+            scope.is_only_matching = only_matching.is_some();
             cx.set_global(scope);
         }
     }
@@ -329,11 +372,11 @@ impl SettingsPage {
         let pages: Vec<Section> = self
             .pages(cx)
             .into_iter()
-            .map(|(_, section)| section)
-            .filter(|section| {
+            .filter(|(title, section)| {
                 self.section = *section;
-                self.page_matches(window, cx)
+                self.page_matches(title, window, cx)
             })
+            .map(|(_, section)| section)
             .collect();
         self.section = shown;
         if is_new {
@@ -370,15 +413,19 @@ impl SettingsPage {
             if let Some(best) = best
                 && best != self.section
             {
+                // On a phone the search is on the root list, which a match opened over it would
+                // take away after the first letter: it stays, and a tap opens a page.
+                let is_page_open = self.mobile_detail_open;
                 self.select(best, window, cx);
+                self.mobile_detail_open = is_page_open;
             }
         }
         self.search.pages = Some(pages);
     }
 
     /// Whether the open page has anything the search keeps.
-    fn page_matches(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let (_, rows) = self.render_content(window, cx);
+    fn page_matches(&self, title: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let (_, rows) = self.render_content(Some(title), window, cx);
         !rows.is_empty()
     }
 
@@ -420,6 +467,42 @@ impl SettingsPage {
             })
     }
 
+    /// Escape goes back one step: it ends the recording of a shortcut, then clears what's
+    /// searched, as t3code's settings do, and then closes Settings.
+    pub(super) fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.dictation_key_capture) {
+            cx.notify();
+            return;
+        }
+        let filter = match &self.agents_page {
+            AgentsPage::Agent(panel) => Some(&panel.models_filter),
+            AgentsPage::Registry => Some(&self.agent_search),
+            AgentsPage::Installed | AgentsPage::CustomAgent(_) => None,
+        }
+        .filter(|filter| filter.focus_handle(cx).is_focused(window));
+        let searched = filter
+            .into_iter()
+            .chain([&self.search_input])
+            .find(|input| !input.read(cx).text().is_empty())
+            .cloned();
+        match searched {
+            Some(input) => input.update(cx, |input, cx| input.set_text("", cx)),
+            None => cx.emit(SettingsPageEvent::Close),
+        }
+    }
+
+    /// The search field atop the phone's root list, as the thread list's.
+    pub(super) fn render_phone_search_box(&self, cx: &mut Context<Self>) -> AnyElement {
+        let clear = (!self.search_input.read(cx).text().is_empty()).then(|| {
+            cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.search_input
+                    .update(cx, |input, cx| input.set_text("", cx));
+            })
+        });
+        phone_search_field("settings-search", self.search_input.clone(), clear, cx)
+            .into_any_element()
+    }
+
     /// Zed's page for a search that matches nothing.
     pub(super) fn render_no_results(&self) -> AnyElement {
         v_flex()
@@ -431,7 +514,7 @@ impl SettingsPage {
             .gap_1()
             .child(Label::new("No Results"))
             .child(
-                Label::new(format!("No settings match \"{}\"", self.search.query))
+                Label::new(format!("No settings match “{}”", self.search.query))
                     .size(LabelSize::Small)
                     .color(Color::Muted),
             )

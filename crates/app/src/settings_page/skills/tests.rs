@@ -169,9 +169,9 @@ fn skills_are_listed_created_and_deleted(cx: &mut TestAppContext) {
     assert_eq!(
         errors(cx),
         (
-            Some("Skill name cannot be empty"),
-            Some("Skill description cannot be empty"),
-            Some("Body is required."),
+            Some("Give it a name."),
+            Some("Say when to use it."),
+            Some("Write what the agent should do."),
         )
     );
     page.update_in(cx, |page, window, cx| {
@@ -182,7 +182,7 @@ fn skills_are_listed_created_and_deleted(cx: &mut TestAppContext) {
     cx.simulate_input("Review");
     assert_eq!(
         errors(cx).0,
-        Some("Skill name must contain only lowercase letters, numbers, and hyphens")
+        Some("Use only lowercase letters, numbers and hyphens.")
     );
     page.update(cx, |page, cx| {
         if let SkillsPage::Create(form) = &page.skills_page {
@@ -268,7 +268,7 @@ fn skills_are_listed_created_and_deleted(cx: &mut TestAppContext) {
     click("MENU_ITEM-Delete review…", cx);
     assert!(!sent(&Request::DeleteSkill("review".into())));
     let confirm = confirms.borrow_mut().pop().expect("deleting asks first");
-    assert_eq!(confirm.title.as_ref(), "Delete the skill \"review\"?");
+    assert_eq!(confirm.title.as_ref(), "Delete the skill “review”?");
     assert!(confirm.message.contains("/tmp/agentz-test/skills/review "));
     cx.update(|window, cx| (confirm.on_confirm)(window, cx));
     cx.run_until_parked();
@@ -367,14 +367,14 @@ fn shared_skills_are_kept_by_the_app_and_marked_on_a_machine(cx: &mut TestAppCon
         )
     });
     page.update(cx, |page, cx| {
-        page.show_lists(MachineScope::Machine(DEVBOX), cx)
+        page.show_scope(MachineScope::Machine(DEVBOX), cx)
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("use-shared-skills").is_some());
     assert!(cx.debug_bounds("skill-review").is_some());
     assert!(cx.debug_bounds("skill-delete-0").is_none());
 
-    page.update(cx, |page, cx| page.show_lists(MachineScope::Shared, cx));
+    page.update(cx, |page, cx| page.show_scope(MachineScope::Shared, cx));
     cx.run_until_parked();
     click("skill-delete-0", cx);
     let confirm = confirms.borrow_mut().pop().expect("deleting asks first");
@@ -535,9 +535,119 @@ fn importing_skills_from_the_agents(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("import-skills-dialog").is_none());
 }
 
+/// A scan that fails shows why with Retry in place of its loading line, and Retry looks again.
+/// A failed import has no Retry of its own: Enter, or the button, tries it again. An account's
+/// skills and its commands are told apart by their headings.
+#[gpui::test]
+fn a_failed_look_for_skills_is_tried_again(cx: &mut TestAppContext) {
+    let mock = AgentId::new("mock");
+    let in_account = |name: &str, path: &str, kind: FoundKind| FoundSkill {
+        name: name.into(),
+        description: "Does it.".into(),
+        path: format!("/tmp/agentz-test/accounts/mock/1/.mock/{path}").into(),
+        agents: vec![mock.clone()],
+        account: Some(AccountId(1)),
+        kind,
+        already_added: false,
+    };
+    let found = vec![
+        in_account("pdf", "skills/pdf", FoundKind::Skill),
+        in_account("ship", "commands/ship.md", FoundKind::Command),
+    ];
+    // Unanswered requests fail, as they do while the machine isn't connected.
+    let is_connected = Rc::new(std::cell::Cell::new(false));
+    let adopts = Rc::new(std::cell::Cell::new(0));
+    cx.update(|cx| {
+        crate::init_for_test(cx);
+        super::super::init(cx);
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
+        let is_connected = is_connected.clone();
+        let adopts = adopts.clone();
+        client.update(cx, |client, cx| {
+            client.answer_for_test(move |request| match request {
+                Request::FindSkills if is_connected.get() => {
+                    Some(Response::FoundSkills(found.clone()))
+                }
+                Request::AdoptSkill { .. } => {
+                    adopts.set(adopts.get() + 1);
+                    is_connected.get().then_some(Response::Ok)
+                }
+                _ => None,
+            });
+            client.set_accounts_for_test([(mock.clone(), accounts())].into(), cx);
+        });
+        crate::machines::init_for_test(vec![client], cx);
+    });
+    let (page, cx) = open_page_with_dialogs(cx);
+    page.update_in(cx, |page, window, cx| {
+        page.select(Section::Skills, window, cx);
+        page.open_import_skills(window, cx);
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("import-skills-error").is_some());
+    assert!(cx.debug_bounds("import-skills-scanning").is_none());
+
+    is_connected.set(true);
+    let retry = cx
+        .debug_bounds("import-skills-retry")
+        .expect("a failed scan offers Retry");
+    cx.simulate_click(retry.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("import-skills-error").is_none());
+    for heading in [
+        "import-skills-group-mock on Work · its own folder",
+        "import-skills-group-mock on Work · its own commands",
+    ] {
+        assert!(cx.debug_bounds(heading).is_some(), "{heading} is shown");
+    }
+
+    is_connected.set(false);
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(adopts.get(), 1);
+    assert!(cx.debug_bounds("import-skills-error").is_some());
+    assert!(cx.debug_bounds("import-skills-retry").is_none());
+
+    is_connected.set(true);
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(adopts.get(), 3);
+    assert!(cx.debug_bounds("import-skills-dialog").is_none());
+}
+
+#[test]
+fn the_add_dialogs_count_their_skills() {
+    use super::checklist::button_label;
+
+    assert_eq!(button_label("Import", 0), "Import Skills");
+    assert_eq!(button_label("Add", 1), "Add 1 Skill");
+    assert_eq!(button_label("Add", 3), "Add 3 Skills");
+
+    let skill = RepoSkill {
+        path: "skills/pdf".into(),
+        name: "pdf".into(),
+        description: "Make PDFs.".into(),
+    };
+    let mut listing = RepoSkills {
+        repo: "anthropics/skills".into(),
+        ref_name: "main".into(),
+        commit: "abc1234def".into(),
+        skills: vec![skill.clone()],
+    };
+    assert_eq!(
+        super::github::listing_status(&listing),
+        "1 skill in anthropics/skills at main · abc1234"
+    );
+    listing.skills.push(skill);
+    assert_eq!(
+        super::github::listing_status(&listing),
+        "2 skills in anthropics/skills at main · abc1234"
+    );
+}
+
 /// Add Skill's Add from GitHub… (design/skills-sharing topic 8 A): Repository lists the
-/// repository's skills on Enter or a pause, what agentZ already has stays greyed, and Add
-/// sends the checked folders at the commit they were listed at.
+/// repository's skills on Enter or a pause, what agentZ already has stays greyed, and Add, or
+/// Enter again, sends the checked folders at the commit they were listed at.
 #[gpui::test]
 fn github_skill_adds_the_checked_ones(cx: &mut TestAppContext) {
     let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
@@ -625,22 +735,43 @@ fn github_skill_adds_the_checked_ones(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("github-skills-dialog").is_some());
     click("github-repo-field", cx);
     cx.simulate_input("anthropics/skills");
+    // Enter lists it at once, and the pause that was running doesn't list it again.
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("github-skill-deploy").is_some());
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(700));
     cx.run_until_parked();
-    assert!(requests.borrow().iter().any(|request| matches!(
-        request,
-        Request::RepoSkills {
-            action: RepoRequest::List { repository },
-        } if repository == "anthropics/skills"
-    )));
+    let listed = || -> Vec<String> {
+        requests
+            .borrow()
+            .iter()
+            .filter_map(|request| match request {
+                Request::RepoSkills {
+                    action: RepoRequest::List { repository },
+                } => Some(repository.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(listed(), ["anthropics/skills"]);
 
     // pdf is agentZ's already; deploy and the root skill come checked.
     assert!(cx.debug_bounds("github-skill-pdf").is_some());
     assert!(cx.debug_bounds("github-skill-deploy").is_some());
     assert!(cx.debug_bounds("github-skill-rooted").is_some());
     click("github-skill-check-1", cx);
-    click("github-skills-add", cx);
+    // With none checked Enter does nothing: listing it again would check them all.
+    click("github-skill-check-2", cx);
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(listed(), ["anthropics/skills"]);
+    assert!(cx.debug_bounds("github-skills-dialog").is_some());
+    // From the field, Enter adds what's checked.
+    click("github-skill-check-2", cx);
+    click("github-repo-field", cx);
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
     let added: Vec<Vec<String>> = requests
         .borrow()
         .iter()
@@ -749,6 +880,61 @@ fn github_skill_update_replaces_it(cx: &mut TestAppContext) {
         cx.run_until_parked();
     }
     assert_eq!(updates().len(), 2);
+}
+
+/// A skill from GitHub that Shared gave the machine has no Update, so its row doesn't say one
+/// is available either.
+#[gpui::test]
+fn a_shared_skill_says_nothing_of_an_update(cx: &mut TestAppContext) {
+    use super::super::sharing::tests::{DEVBOX, update_shared};
+
+    let (_, devbox) = super::super::tests::machines_with_copies(cx);
+    cx.update(|cx| super::super::init(cx));
+    devbox.update(cx, |client, cx| {
+        client.set_skills_for_test(
+            vec![Skill {
+                name: "pdf".into(),
+                description: "Make PDFs.".into(),
+                path: "/root/.agentz/skills/pdf/SKILL.md".into(),
+                skipped: Vec::new(),
+                kept_off: Vec::new(),
+                source: Some(SkillSource {
+                    repo: "anthropics/skills".into(),
+                    path: "skills/pdf".into(),
+                    ref_name: "main".into(),
+                    commit: "old-sha-0".into(),
+                    tree_sha: "tree-0".into(),
+                }),
+                update: Some(SkillUpdate {
+                    commit: "new-sha-1".into(),
+                    behind: 3,
+                }),
+            }],
+            cx,
+        )
+    });
+    let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
+    page.update_in(cx, |page, window, cx| {
+        page.select(Section::Skills, window, cx);
+        page.show_scope(MachineScope::Machine(DEVBOX), cx);
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("skill-update-line-0").is_some());
+    assert!(cx.debug_bounds("skill-update-0").is_some());
+
+    update_shared(
+        |shared| {
+            shared
+                .sharing_mut(DEVBOX)
+                .skills_given
+                .insert("pdf".into(), 1);
+        },
+        cx,
+    );
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("skill-pdf").is_some());
+    assert!(cx.debug_bounds("skill-update-line-0").is_none());
+    assert!(cx.debug_bounds("skill-update-0").is_none());
 }
 
 /// What Add names as its repository is the string that produced the listing — a tree

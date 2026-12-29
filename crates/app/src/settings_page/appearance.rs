@@ -11,6 +11,7 @@ use super::defaults::reset_app_setting;
 use super::rows::{
     StepperButton, render_row_with_reset, render_section, render_stacked_row, render_stepper,
 };
+use super::search::also_found_by;
 use crate::app_settings::{ReduceMotion, ThemeMode};
 use crate::settings_page::rows::SettingsSelect as _;
 use crate::text_size;
@@ -18,24 +19,34 @@ use crate::theme_colors::{
     AccentColor, DARK_SURFACES, LIGHT_SURFACES, surface_or_default, surfaces,
 };
 
+/// A key with the platform's main modifier, in a sentence: "⌘Z", or "Ctrl+Z" elsewhere. The
+/// host, not the build, decides `is_mac` (`cx.platform_info()`): one web build serves both.
+pub(crate) fn shortcut_text(key: &str, is_mac: bool) -> String {
+    if is_mac {
+        format!("⌘{key}")
+    } else {
+        format!("Ctrl+{key}")
+    }
+}
+
 /// Text size's description, with its shortcuts written as the app's key bindings show them:
 /// ⌘ and the key on a Mac (`ui::KeyBinding`'s label style), Ctrl and the key elsewhere. The
 /// host, not the build, decides: one web build serves Macs and PCs.
 pub(super) fn text_size_description(is_mac: bool) -> String {
     let [larger, smaller, reset] = if is_mac {
-        ["⌘+", "⌘−", "⌘0"]
+        ["+", "−", "0"]
     } else {
-        ["Ctrl+Plus", "Ctrl+Minus", "Ctrl+0"]
-    };
+        ["Plus", "Minus", "0"]
+    }
+    .map(|key| shortcut_text(key, is_mac));
     format!(
-        "The size of every text in agentZ, code and terminals in step. {larger} and {smaller} \
-         change it too, and {reset} resets it."
+        "The size of all text, code and terminals too. {larger} and {smaller} change it, {reset} resets it."
     )
 }
 
 /// The most surfaces a row holds, the least a card takes, and the space around it.
 const SURFACE_COLUMNS: usize = 5;
-const SURFACE_MIN_WIDTH: Pixels = px(116.);
+const SURFACE_MIN_WIDTH: Rems = rems(7.25);
 const SURFACE_GAP: Pixels = px(8.);
 const ACCENT_DOT: Pixels = px(11.);
 
@@ -123,9 +134,9 @@ impl SettingsPage {
                 render_row_with_reset(
                     "Mode",
                     if cx.platform_info().is_mac() {
-                        "Follow macOS, or always use the light or dark surface."
+                        "Light, dark, or the same as macOS."
                     } else {
-                        "Follow the system, or always use the light or dark surface."
+                        "Light, dark, or the same as your system."
                     },
                     DropdownMenu::new("theme-mode", mode_label, mode_menu)
                         .settings_select()
@@ -151,7 +162,7 @@ impl SettingsPage {
                 ),
                 render_stacked_row(
                     "Accent color",
-                    "Personalize active indicators and buttons without changing surface contrast.",
+                    "The color of buttons, links and what is selected.",
                     &AccentColor::ALL.map(AccentColor::label).join(" "),
                     accents,
                     reset_app_setting!(self, cx, accent_color),
@@ -218,7 +229,7 @@ impl SettingsPage {
         let id = SharedString::from(format!("surface-{}", name.to_lowercase().replace(' ', "-")));
         let swatch = |color: Hsla| {
             div()
-                .size(px(14.))
+                .size(rems_from_px(14_f32))
                 .flex_none()
                 .rounded_sm()
                 .bg(color)
@@ -259,7 +270,13 @@ impl SettingsPage {
                     .gap_1p5()
                     .child(swatch(colors.panel_background))
                     .child(swatch(colors.elevated_surface_background))
-                    .child(div().size(px(14.)).flex_none().rounded_sm().bg(accent))
+                    .child(
+                        div()
+                            .size(rems_from_px(14_f32))
+                            .flex_none()
+                            .rounded_sm()
+                            .bg(accent),
+                    )
                     .child(div().flex_1())
                     .when(is_picked, |row| {
                         row.child(
@@ -271,7 +288,7 @@ impl SettingsPage {
             )
             .child(
                 div()
-                    .text_size(px(12.5))
+                    .text_size(rems_from_px(12.5_f32))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(text)
                     // The longest name just fits a card of the narrowest five.
@@ -366,11 +383,15 @@ impl SettingsPage {
             ),
             cx,
         );
-        render_row_with_reset(
-            "Text size",
-            text_size_description(cx.platform_info().is_mac()),
-            stepper,
-            reset_app_setting!(self, cx, text_size),
+        also_found_by(
+            render_row_with_reset(
+                "Text size",
+                text_size_description(cx.platform_info().is_mac()),
+                stepper,
+                reset_app_setting!(self, cx, text_size),
+                cx,
+            ),
+            &["Font zoom"],
             cx,
         )
     }
