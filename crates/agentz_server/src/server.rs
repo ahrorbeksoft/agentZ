@@ -451,8 +451,8 @@ pub(crate) struct Server {
     /// How threads are titled, and the CLIs found to do it.
     title_generation: TitleGenerationState,
     title_generation_path: Option<std::ffi::OsString>,
-    /// Threads a title was generated for, or is being: once each, and then the agent's own
-    /// titles don't replace it.
+    /// Threads a title is being generated for, or was since the server started, whatever came
+    /// of it. Those that got one say so themselves ([`projects::Thread::has_generated_title`]).
     generated_titles: HashSet<ThreadId>,
     /// Days of inactivity after which threads are archived ([`Self::archive_stale_threads`]).
     auto_archive_days: Option<u32>,

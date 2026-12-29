@@ -36,6 +36,10 @@ impl Server {
     /// Whether the agent's own title for the thread should show: not once one was generated.
     pub(super) fn takes_agents_title(&self, thread_id: ThreadId) -> bool {
         !self.generated_titles.contains(&thread_id)
+            && self
+                .projects
+                .thread(thread_id)
+                .is_none_or(|thread| !thread.has_generated_title)
     }
 
     /// Asks the chosen CLI for a title, from the thread's first message, once its first turn
@@ -47,7 +51,7 @@ impl Server {
             || self
                 .projects
                 .thread(thread_id)
-                .is_none_or(|thread| thread.has_custom_title)
+                .is_none_or(|thread| thread.has_custom_title || thread.has_generated_title)
         {
             return;
         }
@@ -75,7 +79,7 @@ impl Server {
             move |server, result| match result {
                 Ok(title) => {
                     // Kept as the automatic title, so it never replaces the user's own.
-                    server.projects.rename_thread(thread_id, title);
+                    server.projects.set_generated_title(thread_id, title);
                     server.name_branch_after_title(thread_id);
                 }
                 Err(error) => {
@@ -134,7 +138,7 @@ impl Server {
             },
             move |server, result| {
                 let result = result.map(|title| {
-                    server.projects.rename_thread(thread_id, title);
+                    server.projects.set_generated_title(thread_id, title);
                     // Asked for, the new title shows even over a name the user gave.
                     if server
                         .projects

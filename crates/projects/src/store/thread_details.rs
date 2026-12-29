@@ -238,6 +238,17 @@ impl ProjectStore {
         }
     }
 
+    /// [`Self::rename_thread`] with a title a CLI wrote, noting that it did.
+    pub fn set_generated_title(&mut self, id: ThreadId, title: String) {
+        if let Some(thread) = self.threads.iter_mut().find(|thread| thread.id == id)
+            && !thread.has_generated_title
+        {
+            thread.has_generated_title = true;
+            self.changed();
+        }
+        self.rename_thread(id, title);
+    }
+
     /// Sets a title chosen by the user. An empty one goes back to the automatic title.
     pub fn set_custom_title(&mut self, id: ThreadId, title: String) {
         let Some(thread) = self.threads.iter_mut().find(|thread| thread.id == id) else {

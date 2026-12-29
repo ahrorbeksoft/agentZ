@@ -292,6 +292,67 @@ async fn titles_threads_once_their_first_turn_ends() {
     );
 }
 
+/// A title is generated once a thread: after a restart or an update, each thread's next turn
+/// asked the CLI for its title again, and the agent's own title could take its place.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_generated_title_stays_after_a_restart() {
+    use agentz_protocol::title_generation::TitleGeneration;
+
+    let Some(mut command) = mock_agent() else {
+        return;
+    };
+    // Its session loads after the restart.
+    let history = tempfile::tempdir().expect("temp dir");
+    let history = history.path().join("history.json");
+    command.args.push(history.to_string_lossy().into_owned());
+    let (clis, search_path) = fake_title_clis("Login Redirect Fix");
+    let start = |data_dir, project_dir| {
+        let search_path = search_path.clone();
+        TestServer::start_with_config(
+            data_dir,
+            project_dir,
+            command.clone(),
+            mock_accounts(),
+            None,
+            move |config| config.title_generation_path = Some(search_path),
+        )
+        .expect("the server starts")
+    };
+    let server = start(
+        tempfile::tempdir().expect("temp dir"),
+        tempfile::tempdir().expect("temp dir"),
+    );
+    let mut client = server.connect().await;
+    client.ok(Request::SubscribeSession).await;
+    let settings = TitleGeneration {
+        enabled: true,
+        ..TitleGeneration::default()
+    };
+    client.ok(Request::SetTitleGeneration(settings)).await;
+    let thread_id = client.create_thread(&server).await;
+    prompt_and_wait(&mut client, thread_id, "fix the login redirect").await;
+    let is_titled = |client: &TestClient| {
+        thread_title(client, thread_id).as_deref() == Some("Login Redirect Fix")
+    };
+    client.wait_until(is_titled).await;
+
+    client.ok(Request::Shutdown).await;
+    tokio::time::timeout(TIMEOUT, server.handle.stopped())
+        .await
+        .expect("the server stops");
+    let server = start(server.data_dir, server.project_dir);
+    let mut client = server.connect().await;
+    let Response::Session(session) = client.ok(Request::SubscribeSession).await else {
+        panic!("expected a session snapshot");
+    };
+    client.projects = Some(session.projects);
+    // Its agent names the thread after this one.
+    prompt_and_wait(&mut client, thread_id, "demo").await;
+    prompt_and_wait(&mut client, thread_id, "hello again").await;
+    assert!(is_titled(&client), "{:?}", thread_title(&client, thread_id));
+    assert_eq!(title_cli_calls(clis.path()).len(), 1);
+}
+
 /// The app's dictation clean-up runs the CLI it names, as titles do, with the instructions
 /// and the words in its prompt, whether or not title generation is on.
 #[tokio::test(flavor = "multi_thread")]

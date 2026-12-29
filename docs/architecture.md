@@ -1088,9 +1088,10 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   agent's threads the user didn't rename get one, once each, as their automatic title, from
   their first non-empty message (one queued as the first turn ended counts too); it replaces a
   title the agent set (ACP's `session_info_update`, which Factory Droid sends), and the
-  agent's later titles don't replace it (`Server::takes_agents_title`). The server looks for the CLIs at
-  start and whenever the setting changes, with Codex's models from `codex debug models` and
-  the others' from t3code's lists; the page picks the provider, model and reasoning effort.
+  agent's later titles don't replace it (`Server::takes_agents_title`), after a restart
+  too (`Thread::has_generated_title`). The server looks for the CLIs at start and whenever
+  the setting changes, with Codex's models from `codex debug models` and the others' from
+  t3code's lists; the page picks the provider, model and reasoning effort.
   While it's on, Regenerate Title (t3code's Regenerate title, after Rename in a card's menu
   and the title menu; not on drafts or terminal threads) titles the thread again
   (`Request::RegenerateTitle`) with t3code's regeneration prompt, which names the previous
