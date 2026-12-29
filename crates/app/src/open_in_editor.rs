@@ -294,7 +294,8 @@ pub fn render_panel_row(
                     .child(
                         h_flex()
                             .size_full()
-                            .justify_center()
+                            .justify_end()
+                            .pr(rows::ROW_PADDING)
                             .child(rows::row_chevron(IconName::ChevronDown)),
                     ),
                 Tooltip::text("Open In…"),

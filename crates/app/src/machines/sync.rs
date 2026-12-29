@@ -183,11 +183,12 @@ impl Machines {
                         .own
                         .insert(SharedSection::ThreadTitles, own);
                 }
-                Some(false) => {
-                    if let Some(titles) = &shared.title_generation {
+                Some(false) => match &shared.title_generation {
+                    Some(titles) => {
                         client.update(cx, |client, cx| client.follow_shared_titles(titles, cx));
                     }
-                }
+                    None => shared.title_generation = Some(titles),
+                },
                 Some(true) => {}
             }
 
@@ -206,11 +207,12 @@ impl Machines {
                         .own
                         .insert(SharedSection::CleanupRules, own);
                 }
-                Some(false) => {
-                    if let Some(rules) = &shared.cleanup_rules {
+                Some(false) => match &shared.cleanup_rules {
+                    Some(rules) => {
                         client.update(cx, |client, cx| client.follow_shared_cleanup(rules, cx));
                     }
-                }
+                    None => shared.cleanup_rules = Some(rules),
+                },
                 Some(true) => {}
             }
 
@@ -229,13 +231,14 @@ impl Machines {
                         .own
                         .insert(SharedSection::Instructions, own);
                 }
-                Some(false) => {
-                    if let Some(instructions) = &shared.instructions {
+                Some(false) => match &shared.instructions {
+                    Some(instructions) => {
                         client.update(cx, |client, cx| {
                             client.follow_shared_instructions(instructions, cx)
                         });
                     }
-                }
+                    None => shared.instructions = Some(instructions),
+                },
                 Some(true) => {}
             }
 

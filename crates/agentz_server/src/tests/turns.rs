@@ -153,8 +153,21 @@ async fn mentions_go_to_the_agent() {
         panic!("expected the thread's files");
     };
     assert!(listing.entries.iter().any(|entry| entry.path == "notes.md"));
-    // An explorer lists a folder of its own, with no thread in it.
+    // Of those a message names, the ones that are there.
     let folder = listing.root.clone();
+    let there = folder.join("notes.md");
+    let Response::ExistingFiles(files) = client
+        .ok(Request::ExistingFiles(vec![
+            there.clone(),
+            folder.join("gone.md"),
+            folder.clone(),
+        ]))
+        .await
+    else {
+        panic!("expected the files that are there");
+    };
+    assert_eq!(files, [there]);
+    // An explorer lists a folder of its own, with no thread in it.
     let Response::Files(same) = client.ok(Request::ListFiles(FilesOf::Folder(folder))).await else {
         panic!("expected the folder's files");
     };

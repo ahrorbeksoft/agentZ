@@ -8,8 +8,8 @@ use std::rc::Rc;
 
 use anyhow::{Context as _, Result, anyhow};
 use futures::channel::oneshot;
+use wasm_bindgen::JsCast as _;
 use wasm_bindgen::closure::Closure;
-use wasm_bindgen::{JsCast as _, JsValue};
 
 use crate::web_storage::js_error;
 

@@ -194,7 +194,12 @@ pub(crate) fn init(http_client: Arc<dyn HttpClient>, cx: &mut App) {
             }));
         }
         let updates_dir = install::updates_dir();
-        carried_drafts::restore(carried_drafts::take(&updates_dir), updates_dir, cx);
+        carried_drafts::restore(
+            carried_drafts::take(&updates_dir),
+            #[cfg(not(target_family = "wasm"))]
+            updates_dir,
+            cx,
+        );
         #[cfg(not(target_family = "wasm"))]
         if let Some(machines) = crate::machines::Machines::try_global(cx) {
             let local = machines.read(cx).local_client().clone();

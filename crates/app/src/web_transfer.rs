@@ -8,7 +8,7 @@
 //! by a drop, so a dropped folder is refused, as t3code's web app refuses one.
 
 use agentz_protocol::attachments::MAX_ATTACHMENT_SIZE;
-use anyhow::{Context as _, Result, anyhow};
+use anyhow::{Context as _, Result};
 use futures::StreamExt as _;
 use futures::channel::mpsc;
 use gpui::{App, AsyncApp, WeakEntity};

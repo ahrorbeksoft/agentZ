@@ -58,6 +58,7 @@ mod messages;
 mod model_picker_targets;
 mod model_settings;
 mod motion;
+mod named_files;
 mod new_thread;
 mod new_thread_choices;
 mod notices;
@@ -430,6 +431,7 @@ pub struct AgentView {
     _inspector_events: Vec<Subscription>,
     /// The panel's file explorer, while it's been opened.
     file_explorer: files::FilesState,
+    named_files: named_files::NamedFiles,
     /// Whether the panel shows beside the conversation, which the header's button toggles.
     is_inspector_open: bool,
     /// Where the view is too narrow for the panel beside the conversation, whether it floats
@@ -678,6 +680,7 @@ impl AgentView {
                 }
                 this.remember_non_plan_mode(cx);
                 this.sync_entries(cx);
+                this.recheck_named_files(cx);
                 this.load_waiting_reads(cx);
                 sync_elicitation_cards(&mut this.elicitation_cards, &thread, None, cx);
                 this.sync_setup_cards(cx);
@@ -867,6 +870,7 @@ impl AgentView {
             mention_menu_scroll: Default::default(),
             mention_dismissed_at: None,
             files: None,
+            named_files: Default::default(),
             files_loading: false,
             files_changed: false,
             _files_load: Task::ready(()),

@@ -8,7 +8,7 @@
 
 use std::time::{Duration, Instant};
 
-use agentz_protocol::setup::{AppCall, ToolOrigin};
+use agentz_protocol::setup::{AppCall, MachineCall, ToolOrigin};
 use agentz_protocol::{Event, ServerMessage, ToolResult};
 use collections::HashMap;
 use serde_json::Value;
@@ -71,16 +71,27 @@ impl Server {
             finish(self, Err(failure("machine_unavailable", NO_APP)));
             return;
         };
-        let remote = matches!(call, AppCall::Remote { .. });
+        // What waits for another machine: its login stored, its server updated.
+        let reaches_out = matches!(
+            call,
+            AppCall::Remote { .. }
+                | AppCall::Sync(_)
+                | AppCall::Machine(
+                    MachineCall::KeepRunning { .. }
+                        | MachineCall::UpdateServer { .. }
+                        | MachineCall::UpdateAll
+                )
+        );
         let timeout = match &call {
             AppCall::Remote { machine, .. } => {
                 format!("The call to {machine} went unanswered.")
             }
+            _ if reaches_out => "The app is still at it, and didn't say how it went yet.".into(),
             _ => NO_APP.to_string(),
         };
         let call_id = self.app_calls.next_id;
         self.app_calls.next_id += 1;
-        let wait = if remote {
+        let wait = if reaches_out {
             self.app_calls.remote_wait
         } else {
             self.app_calls.app_wait

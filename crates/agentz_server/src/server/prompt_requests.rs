@@ -362,6 +362,22 @@ impl Server {
         }
     }
 
+    /// Which of the files a message names are there. Off the server's task: a folder can be on
+    /// a disk that takes its time.
+    pub(super) fn existing_files(&mut self, client: ClientId, id: u64, paths: Vec<PathBuf>) {
+        self.spawn_then(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    let there = paths.into_iter().filter(|path| path.is_file());
+                    there.collect()
+                })
+                .await
+                .context("looking for the files")
+            },
+            move |server, there| server.respond(client, id, there.map(Response::ExistingFiles)),
+        );
+    }
+
     /// The files and folders @ can mention, in the folder the thread works in, or a folder's.
     pub(super) fn list_files(&mut self, client: ClientId, id: u64, of: FilesOf) {
         let root = match self.files_root(&of) {

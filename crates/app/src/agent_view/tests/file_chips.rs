@@ -105,3 +105,67 @@ fn a_file_chip_copies_as_written(cx: &mut TestAppContext) {
         "{copied}"
     );
 }
+
+/// A file named in backticks opens as a chip does once its machine says it's there, and one
+/// that isn't there yet is asked for again as the turn ends.
+#[gpui::test]
+fn a_file_in_backticks_opens_once_it_is_there(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let (thread, client) = view.read_with(cx, |view, _| (view.thread.clone(), view.client.clone()));
+    let is_written = Rc::new(std::cell::Cell::new(false));
+    client.update(cx, |client, _| {
+        let is_written = is_written.clone();
+        client.answer_for_test(move |request| {
+            let Request::ExistingFiles(paths) = request else {
+                return None;
+            };
+            Some(Response::ExistingFiles(if is_written.get() {
+                paths.clone()
+            } else {
+                Vec::new()
+            }))
+        })
+    });
+    let opened = Rc::new(RefCell::new(Vec::new()));
+    cx.update(|_, cx| {
+        let opened = opened.clone();
+        cx.subscribe(&view, move |_, event: &AgentViewEvent, _| {
+            if let AgentViewEvent::OpenFile { path, line } = event {
+                opened.borrow_mut().push((path.clone(), *line));
+            }
+        })
+        .detach();
+    });
+    let set_working = |is_working: bool, cx: &mut VisualTestContext| {
+        thread.update(cx, |thread, cx| thread.set_working_for_test(is_working, cx));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(300));
+        cx.run_until_parked();
+    };
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![Entry::AgentMessage(
+                "`src/lib/pay.ts:8` is where the request will be.".into(),
+            )],
+            cx,
+        )
+    });
+    set_working(true, cx);
+    let on_the_name = |cx: &mut VisualTestContext| {
+        let message = cx.debug_bounds("agent-message-0").expect("the message");
+        gpui::point(message.left() + px(60.), message.top() + px(16.))
+    };
+    let place = on_the_name(cx);
+    cx.simulate_click(place, gpui::Modifiers::none());
+    assert!(opened.borrow().is_empty(), "it isn't there yet");
+
+    is_written.set(true);
+    set_working(false, cx);
+    let place = on_the_name(cx);
+    cx.simulate_click(place, gpui::Modifiers::none());
+    cx.run_until_parked();
+    let opened = opened.borrow();
+    assert_eq!(opened.len(), 1);
+    assert!(opened[0].0.ends_with("src/lib/pay.ts"));
+    assert_eq!(opened[0].1, Some(8));
+}

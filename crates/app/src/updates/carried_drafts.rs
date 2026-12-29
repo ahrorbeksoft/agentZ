@@ -5,7 +5,9 @@
 //! to `updates/carried-drafts.json`, and the next launch puts it back in the composers it
 //! opens and on each machine once it connects.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(not(target_family = "wasm"))]
+use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
 use gpui::{App, Entity, Global, Subscription, WeakEntity};
@@ -51,6 +53,7 @@ impl Global for OpenComposers {}
 /// What the app before carried here, until each machine takes its drafts.
 #[derive(Default)]
 struct Carried {
+    #[cfg(not(target_family = "wasm"))]
     updates_dir: PathBuf,
     drafts: Vec<CarriedDraft>,
     _watches: Vec<Subscription>,
@@ -150,7 +153,11 @@ pub(crate) fn take(updates_dir: &Path) -> Vec<CarriedDraft> {
 
 /// Puts the carried drafts back: composers opening their threads start with them, and each
 /// machine is given its threads' once it's connected, as typing there would have.
-pub(crate) fn restore(drafts: Vec<CarriedDraft>, updates_dir: PathBuf, cx: &mut App) {
+pub(crate) fn restore(
+    drafts: Vec<CarriedDraft>,
+    #[cfg(not(target_family = "wasm"))] updates_dir: PathBuf,
+    cx: &mut App,
+) {
     if drafts.is_empty() {
         return;
     }
@@ -169,6 +176,7 @@ pub(crate) fn restore(drafts: Vec<CarriedDraft>, updates_dir: PathBuf, cx: &mut 
         }
     }
     cx.set_global(Carried {
+        #[cfg(not(target_family = "wasm"))]
         updates_dir,
         drafts,
         _watches: watches,

@@ -518,7 +518,9 @@ impl Machines {
                                     source.read(cx).machine_id(),
                                     this.machine_named(&machine, cx),
                                 ) {
-                                    this.push_login_now(&source_id, &agent_id, account, target, cx);
+                                    drop(this.push_login_now(
+                                        &source_id, &agent_id, account, target, cx,
+                                    ));
                                 }
                             })
                             .log_err();
@@ -596,32 +598,73 @@ impl Machines {
                     let Some(source_id) = source.read(cx).machine_id() else {
                         bail!("the account's machine isn't connected");
                     };
-                    let targets: Vec<MachineId> = match &machine {
-                        Some(machine) => {
-                            vec![
-                                self.machine_named(machine, cx)
-                                    .ok_or_else(|| anyhow!("there's no machine {machine}"))?,
-                            ]
+                    let accounts = source.read(cx).agent_accounts(&agent_id);
+                    let targets = accounts
+                        .and_then(|accounts| accounts.account(account))
+                        .map(|found| found.sync_targets.clone())
+                        .ok_or_else(|| anyhow!("there's no such account"))?;
+                    let only = match &machine {
+                        Some(name) => Some(self.machine_id_named(name, cx)?.0),
+                        None => None,
+                    };
+                    if let Some(only) = &only
+                        && !targets.iter().any(|target| target.machine_id == *only)
+                    {
+                        let name = machine.as_deref().unwrap_or_default();
+                        bail!("the account doesn't sync to {name}");
+                    }
+                    let mut pushes = Vec::new();
+                    let mut away = Vec::new();
+                    for target in targets {
+                        if only.as_ref().is_some_and(|only| target.machine_id != *only) {
+                            continue;
                         }
-                        None => self
+                        let connected = self
                             .clients()
                             .iter()
-                            .filter(|client| client.read(cx).machine() != source.read(cx).machine())
-                            .map(|client| client.read(cx).machine())
-                            .collect(),
-                    };
-                    let mut pushed = Vec::new();
-                    for target in targets {
-                        if self.push_login_now(&source_id, &agent_id, account, target, cx) {
-                            pushed.push(self.label(target, cx).to_string());
+                            .map(|client| client.read(cx))
+                            .find(|client| {
+                                client.is_online()
+                                    && client.machine_id().as_deref() == Some(&target.machine_id)
+                            })
+                            .map(|client| client.machine());
+                        let push = connected.and_then(|machine| {
+                            self.push_login_now(&source_id, &agent_id, account, machine, cx)
+                        });
+                        match push {
+                            Some(push) => pushes.push((target.machine_name, push)),
+                            None => away.push(target.machine_name),
                         }
                     }
-                    if pushed.is_empty() {
-                        bail!("nothing pushed: the machines aren't connected");
-                    }
-                    Ok(json!({"synced": pushed}))
+                    Ok((pushes, away))
                 })();
-                answer(source, call_id, result, cx);
+                let (pushes, away) = match result {
+                    Ok(started) => started,
+                    Err(error) => return answer(source, call_id, Err(error), cx),
+                };
+                let source = source.clone();
+                cx.spawn(async move |_, cx| {
+                    let mut synced = Vec::new();
+                    let mut failed: Vec<String> = away
+                        .into_iter()
+                        .map(|name| format!("{name} isn't connected"))
+                        .collect();
+                    for (name, push) in pushes {
+                        match push.await {
+                            Ok(Ok(())) => synced.push(name),
+                            Ok(Err(error)) => failed.push(format!("{name}: {error}")),
+                            // Another push of the login took its place.
+                            Err(_) => failed.push(format!("{name}: it was sent again meanwhile")),
+                        }
+                    }
+                    let result = if synced.is_empty() && !failed.is_empty() {
+                        Err(anyhow!("{}", failed.join("; ")))
+                    } else {
+                        Ok(json!({"synced": synced, "notSynced": failed}))
+                    };
+                    answer_task(&source, call_id, result, cx);
+                })
+                .detach();
             }
             SyncCall::SetExit {
                 agent_id,

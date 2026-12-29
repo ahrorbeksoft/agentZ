@@ -2555,7 +2555,11 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   (`LinkChipLook::Filled`): the file's icon, its name, and its line dim if the link has one.
   It lights up under the mouse, its folder shows once the mouse has rested on it, a click opens
   it (`AgentView::open_link`), and it copies as it was written. A link with other words keeps
-  them, and a folder's stays a link.
+  them, and a folder's stays a link. A file named in backticks (`src/cart.ts:12`), as agents
+  mostly name one, stays code in a link's color and opens the same way
+  (`agent_view/named_files.rs`; Zed's code span links): the thread's machine says which of a
+  message's paths are files there (`Request::ExistingFiles`), and is asked again about the rest
+  as each turn ends.
 - **Scrollbars** (`agent_view.rs`'s `with_scrollbar`; Zed's `vertical_scrollbar_for` on its
   thread's list): the conversation has Zed's scrollbar, and so does every area in the thread
   that scrolls: a tool call's output (an edit's long lines sideways in their card), the Agents, Plan and
