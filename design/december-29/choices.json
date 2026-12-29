@@ -279,7 +279,39 @@
       "comments": {},
       "note": "",
       "also": []
+    },
+    "move-start": {
+      "pick": "A",
+      "picks": [],
+      "none": false,
+      "comments": {},
+      "note": "",
+      "also": []
+    },
+    "move-arrive": {
+      "pick": "A",
+      "picks": [],
+      "none": false,
+      "comments": {},
+      "note": "",
+      "also": []
+    },
+    "move-rest": {
+      "pick": "A",
+      "picks": [],
+      "none": false,
+      "comments": {},
+      "note": "",
+      "also": []
+    },
+    "move-by-agent": {
+      "pick": "A",
+      "picks": [],
+      "none": false,
+      "comments": {},
+      "note": "",
+      "also": []
     }
   },
-  "updated": "2026-12-29T15:25:05.958Z"
+  "updated": "2026-12-29T16:50:42.128Z"
 }

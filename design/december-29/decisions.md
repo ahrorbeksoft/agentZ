@@ -2,7 +2,7 @@
 
 Picked on the design board (`design/december-29/`, served by `design-board`). Each section is the spec for that part: build the picked option as described, with the comments applied. Generated from `choices.json`; don't edit by hand.
 
-**Status: open.** 32 of 33 topics settled; still open: 11.1 The last line of a card.
+**Status: open.** 36 of 37 topics settled; still open: 11.1 The last line of a card.
 
 ## 1. 1. The sign-in dialog: A. One column
 
@@ -283,3 +283,35 @@ Picked on the design board (`design/december-29/`, served by `design-board`). Ea
 **J. Right-click menus in terminals and files**: Copy, Paste and so on. Today a right click does nothing there.
 
 **I. Reduce motion follows the system**: System, On or Off, starting at System.
+
+## 34. 14.1 Where it starts, and what it asks: A. A dialog
+
+*Move a thread to another machine*
+
+**Today:** You picked this feature. Today a thread stays on the machine it began on.
+
+**A. A dialog**: From the thread’s menu, or its machine in the panel. You pick the machine and see what goes along, what stays and what stops, before anything happens.
+
+## 35. 14.2 When it’s there: A. It waits for you
+
+*Move a thread to another machine*
+
+**Today:** The thread opens on the other machine by itself, under a line that says it moved.
+
+**A. It waits for you**: As when you switch agents. Nothing is spent until you write.
+
+## 36. 14.3 The rest: A. As drawn
+
+*Move a thread to another machine*
+
+**Today:** It goes with any pick above. The thread only lets go here once everything is safely there, and nothing is deleted on the old machine.
+
+**A. As drawn**: Cloning a project that isn’t there yet, while it moves, when it can’t, the old copy, and bringing it back.
+
+## 37. 14.4 May an agent ask for it?: A. Yes, with a card I accept
+
+*Move a thread to another machine*
+
+**Today:** In t3code you can write “move this to my server” and the agent shows a card you accept. Choose None if you only want the menu.
+
+**A. Yes, with a card I accept**: It never moves by itself: nothing happens until you accept the card. Built after the rest.
