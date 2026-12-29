@@ -357,6 +357,8 @@ fn mcp_server_save(
     let previous = mcp_server(&replacing.clone().unwrap_or_else(|| name.clone()), server);
     let merged = edit.merged(previous.as_ref()).map_err(invalid)?;
     let updating = previous.is_some();
+    // Its own name edits the server too, which saving refuses as a second one of that name.
+    let replacing = replacing.or(previous.map(|server| server.name));
     let action = bare(
         format!("Save the MCP server {name}"),
         vec![if updating {
