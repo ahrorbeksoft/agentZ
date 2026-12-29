@@ -572,3 +572,46 @@ mod pages;
 mod relay;
 mod routes;
 mod tailscale;
+
+/// A server that stopped keeps its clients, on its socket and over the network, connected until
+/// whoever listens for them lets go: one cut off sooner connects again to the server that's
+/// going. What was asked last is answered all the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_servers_clients_stay_until_let_go() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let port = listen(&server, &mut client, THIS_NETWORK).await;
+    let offer = create_pairing(&mut client).await;
+    let paired = connect_app(port, None, pair(&offer.code))
+        .await
+        .expect("the code lets it in");
+    let (device, mut events) = take_events(paired);
+
+    let held = server.handle.hold_clients().expect("held");
+    let stopped = device.request(Request::Shutdown).await;
+    assert_eq!(stopped.expect("answered"), Response::Ok);
+    tokio::time::timeout(TIMEOUT, server.handle.stopped())
+        .await
+        .expect("the server stops");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!events.is_finished());
+    let mut rest = Vec::new();
+    let local = tokio::io::AsyncReadExt::read_to_end(&mut client.reader, &mut rest);
+    let mut local = std::pin::pin!(local);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), &mut local)
+            .await
+            .is_err(),
+        "the socket's client was cut off"
+    );
+
+    drop(held);
+    tokio::time::timeout(TIMEOUT, async {
+        local.await.expect("reads to the end");
+        (&mut events).await.expect("the device's events end");
+    })
+    .await
+    .expect("both are let go");
+}

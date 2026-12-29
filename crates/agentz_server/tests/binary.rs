@@ -543,6 +543,52 @@ fn stale_socket(data_dir: &Path) {
     assert_eq!(stale["problems"][0]["name"], "socket-stale");
 }
 
+/// Of servers started at once over the socket of one that died, as an app, an SSH proxy and the
+/// launcher do after a crash, one runs: two would load and save the same data.
+#[cfg(unix)]
+#[test]
+fn of_servers_started_at_once_only_one_runs() {
+    for _ in 0..5 {
+        let data_dir = tempfile::tempdir().expect("temp dir");
+        drop(
+            std::os::unix::net::UnixListener::bind(data_dir.path().join("server.sock"))
+                .expect("binds"),
+        );
+        let mut started: Vec<_> = (0..4)
+            .map(|_| {
+                server(data_dir.path(), "run")
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .expect("run")
+            })
+            .collect();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let running = loop {
+            let mut running = Vec::new();
+            for server in &mut started {
+                if server.try_wait().expect("waits").is_none() {
+                    running.push(server.id().to_string());
+                }
+            }
+            if running.len() <= 1 || Instant::now() > deadline {
+                break running;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let named = std::fs::read_to_string(data_dir.path().join("server.pid"));
+        for mut server in started {
+            server.kill().expect("kills");
+            server.wait().expect("ends");
+        }
+        assert_eq!(running.len(), 1, "{running:?} run on the same data");
+        assert_eq!(
+            named.ok().as_ref(),
+            running.first(),
+            "the pid file names it"
+        );
+    }
+}
+
 /// The boot service's launcher (`service run`) adopts the server that's running, follows it
 /// as it hands off rather than starting another, starts it again after a crash, and exits once
 /// a stop is asked for.

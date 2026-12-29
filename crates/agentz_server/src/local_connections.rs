@@ -13,7 +13,9 @@ use tokio::sync::watch;
 use tokio::task::JoinSet;
 
 /// How long the clients have to hang up once they've heard that the server stops or restarts.
-const HANG_UP_GRACE: Duration = Duration::from_secs(1);
+pub(crate) const HANG_UP_GRACE: Duration = Duration::from_secs(1);
+/// How long the connections of a server that stops for good have to write what they still had.
+pub(crate) const LAST_ANSWERS: Duration = Duration::from_millis(200);
 /// How long closing the rest may take.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long a server that handed off waits for its connections to write their last answers.
@@ -65,11 +67,11 @@ impl LocalConnections {
     }
 
     /// Closes every connection of a server that stops or restarts, once each has written its
-    /// last answer and the clients had a moment to hang up themselves, and waits until each
-    /// has let go of its end.
-    pub(crate) async fn close_all(mut self) {
+    /// last answer and the clients had `grace` to hang up themselves, and waits until each has
+    /// let go of its end.
+    pub(crate) async fn close_all(mut self, grace: Duration) {
         let hung_up = async { while self.tasks.join_next().await.is_some() {} };
-        if tokio::time::timeout(HANG_UP_GRACE, hung_up).await.is_ok() {
+        if tokio::time::timeout(grace, hung_up).await.is_ok() {
             return;
         }
         log::info!("closing the {} connections left", self.tasks.len());
