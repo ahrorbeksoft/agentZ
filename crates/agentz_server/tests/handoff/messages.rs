@@ -88,5 +88,4 @@ async fn a_message_sent_during_a_handoff_isnt_lost() {
         .map(|message| message.prompt.clone())
         .collect();
     assert_eq!(queued, [PromptPart::text("one")]);
-    shut_down(connection, &socket).await;
 }

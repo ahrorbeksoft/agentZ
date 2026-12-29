@@ -57,5 +57,4 @@ async fn a_failed_handoff_keeps_agents_queued_messages() {
         !view.is_working() && agent_text(view).ends_with("Echo: after the turn")
     })
     .await;
-    shut_down(connection, &socket).await;
 }

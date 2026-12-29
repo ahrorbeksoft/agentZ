@@ -942,7 +942,6 @@ async fn a_settings_secret_card_is_answered_in_the_new_server() {
             })
     })
     .await;
-    shut_down(connection, &socket).await;
 }
 
 fn git(folder: &Path, args: &[&str]) {
