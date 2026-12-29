@@ -620,6 +620,19 @@ fn a_tool_call_without_output_doesnt_open(cx: &mut TestAppContext) {
         acp::ToolCallStatus::Completed,
     );
     search.raw_input = Some("```json\n{\"query\": \"foo\", \"path\": \"crates/app\"}\n```".into());
+    let outcome = |search: &ToolCall, cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, cx| {
+            let (kind, sentence) = view.tool_call_kind(search, cx);
+            view.tool_call_line(search, &kind, sentence.as_ref(), cx)
+                .outcome
+        })
+    };
+    assert_eq!(outcome(&search, cx).as_deref(), Some("results not sent"));
+    // Cut off with its turn, it has none to send.
+    let mut stopped = search.clone();
+    stopped.status = acp::ToolCallStatus::InProgress;
+    stopped.stopped = true;
+    assert_eq!(outcome(&stopped, cx), None);
     thread.update(cx, |thread, cx| {
         thread.set_entries_for_test(
             vec![

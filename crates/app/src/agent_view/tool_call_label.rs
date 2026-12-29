@@ -281,11 +281,12 @@ impl AgentView {
                 }
             }
         };
-        // A search whose results the agent didn't send says so (design/tool-calls-4, topic 7).
+        // A search whose results the agent didn't send says so (design/tool-calls-4, topic 7),
+        // not one that was denied, failed or cut off.
         let mut line = line;
         if matches!(tool_call.kind, acp::ToolKind::Search)
-            && !tool_call.is_running()
-            && tool_call.text.is_empty()
+            && CallState::of_call(tool_call) == CallState::Done
+            && tool_call.text.iter().all(|text| text.trim().is_empty())
             && tool_call.locations.len() <= 1
         {
             line.outcome = Some("results not sent".to_string());
