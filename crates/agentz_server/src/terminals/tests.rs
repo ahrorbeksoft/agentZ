@@ -421,13 +421,9 @@ fn closing_a_terminal_that_is_still_written_to_neither_waits_nor_leaves_it_runni
     );
     let child = terminal.child_pid.expect("the terminal's process");
 
-    let closing = std::time::Instant::now();
     drop(terminal);
-    assert!(
-        closing.elapsed() < Duration::from_millis(250),
-        "closing waited {:?} for the program",
-        closing.elapsed()
-    );
+    // It ignores the first two signals, so it's still there unless closing waited for its end.
+    assert!(process_exists(child), "closing waited for the program");
     wait_until(&|| !process_exists(child), "the program never ended");
 }
 

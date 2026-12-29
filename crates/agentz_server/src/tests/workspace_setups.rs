@@ -24,7 +24,7 @@ async fn connect_with_session(server: &TestServer) -> TestClient {
     client
 }
 
-async fn restart(server: TestServer, mut client: TestClient) -> TestServer {
+pub(super) async fn restart(server: TestServer, mut client: TestClient) -> TestServer {
     client.ok(Request::Shutdown).await;
     tokio::time::timeout(TIMEOUT, server.handle.stopped())
         .await

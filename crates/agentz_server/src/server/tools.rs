@@ -226,8 +226,8 @@ impl Caller {
     }
 }
 
-/// What a chat may call: reading every project's threads, diffs and workspaces, and delegated
-/// tasks, terminals and commands in its own folder. Nothing that starts or changes a thread.
+/// What a chat, its tasks and its subchats may call: reading every project's threads, diffs and
+/// workspaces, and delegated tasks, terminals and commands in its own folder.
 const CHAT_TOOLS: [&str; 24] = [
     "orchestrator_capabilities",
     "agentz_usage",
@@ -255,7 +255,20 @@ const CHAT_TOOLS: [&str; 24] = [
     "agentz_project_list",
 ];
 
-/// What a chat may call on other machines, which have no folder of its own.
+/// What only the chat itself may call besides [`CHAT_TOOLS`], as only top-level threads and
+/// chats change agentZ (`design/agent-control-everything`, topic 12): starting threads in the
+/// project it names, and changing any project's threads, or its own title and place.
+const CHAT_THREAD_TOOLS: [&str; 5] = [
+    "agentz_thread_launch",
+    "create_threads",
+    "agentz_thread_send",
+    "agentz_thread_update",
+    "agentz_thread_organize",
+];
+
+/// What a chat may call on other machines, which have no folder of its own. Only what reads:
+/// a change to another machine takes the user's yes (the same topic), and these tools have no
+/// card to ask with.
 pub(super) const CHAT_RELAYED_TOOLS: [&str; 8] = [
     "orchestrator_capabilities",
     "agentz_usage",
@@ -639,24 +652,25 @@ impl Server {
             Value::Null => &empty,
             _ => return Err(invalid("The arguments must be an object.")),
         });
-        let allowed = if caller.relayed {
-            CHAT_RELAYED_TOOLS.as_slice()
-        } else {
-            CHAT_TOOLS.as_slice()
-        };
         if caller.is_chat()
-            && !allowed.contains(&name)
+            && !self.chat_may_call(caller, name)
             && name != TASK_WAIT
             && name != secret_requests::SECRET_WAIT
         {
-            return Err(failure(
-                "capability_denied",
+            let refusal = if CHAT_THREAD_TOOLS.contains(&name) && !caller.relayed {
                 format!(
-                    "A chat reads the threads, diffs and workspaces of every project, and runs \
-                     delegated tasks, terminals and commands in its own folder; {name} isn't \
-                     open to it."
-                ),
-            ));
+                    "Only the chat itself starts or changes threads, not its tasks or subchats; \
+                     tell the parent chat what's needed. {name} isn't open to this thread."
+                )
+            } else {
+                format!(
+                    "A chat reads the threads, diffs and workspaces of every project, starts, \
+                     messages, renames and organizes projects' threads on its own machine, and \
+                     runs delegated tasks, terminals and commands in its own folder; {name} \
+                     isn't open to it."
+                )
+            };
+            return Err(failure("capability_denied", refusal));
         }
         let caller = self.scoped_to_project(caller, name, &arguments)?;
         if !caller.relayed
@@ -746,6 +760,20 @@ impl Server {
         })
     }
 
+    /// Whether a chat's call may use the tool. Its tool list has only these
+    /// ([`Self::tool_definitions`]).
+    fn chat_may_call(&self, caller: Caller, name: &str) -> bool {
+        if caller.relayed {
+            return CHAT_RELAYED_TOOLS.contains(&name);
+        }
+        CHAT_TOOLS.contains(&name)
+            || (CHAT_THREAD_TOOLS.contains(&name)
+                && caller
+                    .thread_id
+                    .and_then(|thread_id| self.projects.thread(thread_id))
+                    .is_some_and(|chat| chat.task.is_none() && !chat.is_subchat()))
+    }
+
     /// The project a chat's call names with `project`, which `required` calls must.
     fn chat_project(
         &self,
@@ -760,20 +788,20 @@ impl Server {
         }
     }
 
-    /// Whether the chat making the call started the thread: itself, its tasks, and the
-    /// terminals it opened.
+    /// Whether the thread is the chat's that makes the call: itself, its tasks, and the
+    /// terminals it opened. The threads it launched are their projects', drawers included.
     fn chat_owns(&self, caller: Caller, thread: &Thread) -> bool {
         let Some(chat) = caller.thread_id else {
             return false;
         };
         thread.id == chat
             || thread.parent() == Some(chat)
-            || thread.created_by == Some(ThreadCreator::Thread(chat))
+            || (thread.terminal.is_some() && thread.created_by == Some(ThreadCreator::Thread(chat)))
     }
 
     /// A thread the caller may manage: a thread id alone reaches its thread in any project,
-    /// unless the call named the project or came from another machine for one. A chat reads
-    /// any project's, and manages its own tasks.
+    /// unless the call named the project or came from another machine for one. A chat reaches
+    /// any project's, itself and its own tasks.
     fn target(&self, caller: Caller, thread_id: Option<ThreadId>) -> Result<ThreadId, Failure> {
         let any_project = !caller.named_project && (!caller.relayed || caller.app.is_some());
         self.thread_in_reach(caller, thread_id, any_project)
@@ -1126,7 +1154,8 @@ fn timestamp(time: SystemTime) -> String {
 impl Server {
     /// The tools for `tools/list`, the design tool's description ending with the caller's
     /// project's design defaults. A Claude caller is given the catalog's actions as ordinary
-    /// tools too; every other agent finds them through `agentz_tool_search`.
+    /// tools too; every other agent finds them through `agentz_tool_search`. A chat is given
+    /// only the tools it may call.
     pub(super) fn tool_definitions(&self, caller: Option<ToolCaller>) -> Value {
         let caller = caller.and_then(|caller| self.resolve_caller(&caller).ok());
         let project_id = caller.and_then(|caller| caller.project_id);
@@ -1140,6 +1169,19 @@ impl Server {
             .is_some_and(|thread| thread.agent_id.as_deref() == Some("claude-acp"));
         if is_claude && let Some(list) = tools.as_array_mut() {
             list.extend(catalog::catalog_definitions());
+        }
+        if let Some(chat) = caller.filter(|caller| caller.is_chat())
+            && let Some(list) = tools.as_array_mut()
+        {
+            list.retain_mut(|tool| {
+                let Some(name) = tool["name"].as_str().map(String::from) else {
+                    return false;
+                };
+                if CHAT_THREAD_TOOLS.contains(&name.as_str()) {
+                    project_tools::declare_for_chat(&name, &mut tool["inputSchema"]);
+                }
+                catalog::is_catalog_tool(&name) || self.chat_may_call(chat, &name)
+            });
         }
         tools
     }
