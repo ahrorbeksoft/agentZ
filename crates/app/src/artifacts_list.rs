@@ -597,7 +597,13 @@ fn confirm_delete(
 impl Render for ArtifactsList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let divider = cx.theme().colors().border;
-        let has_artifacts = !self.machines.read(cx).scoped_artifacts(cx).is_empty();
+        // Asked only with nothing to list: whether the search is why.
+        let has_artifacts = self.rows.is_empty()
+            && self
+                .machines
+                .read(cx)
+                .scoped_artifact_count(cx)
+                .is_some_and(|count| count > 0);
         let mut items = Vec::with_capacity(self.rows.len() + self.groups.len());
         for (index, row) in self.rows.iter().enumerate() {
             if self.starts_group(index) {

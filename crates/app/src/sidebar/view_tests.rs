@@ -459,6 +459,47 @@ fn working_threads_group_under_working_when_asked(cx: &mut TestAppContext) {
     assert!(shown("thread-card-2", cx));
 }
 
+/// What the browser tab's red number counts and a phone's banner names: every thread waiting on
+/// the user, one whose turn stopped at a block too, though the sidebar shows another project's.
+#[gpui::test]
+fn threads_waiting_on_the_user_count_whatever_the_sidebar_shows(cx: &mut TestAppContext) {
+    let (_sidebar, store, cx) = new_sidebar(cx);
+    let mut archived = thread(4, false, None);
+    archived.archived_at = Some(crate::clock::now());
+    let mut stopped = thread(2, false, None);
+    let snapshot = |stopped: &Thread| ProjectsSnapshot {
+        threads: vec![
+            thread(1, false, None),
+            stopped.clone(),
+            chat(3, 5),
+            archived.clone(),
+            thread(5, false, None),
+        ],
+        blocked_threads: vec![ThreadId(1), ThreadId(4)],
+        awaiting_input_threads: vec![ThreadId(3)],
+        ..ProjectsSnapshot::default()
+    };
+    show_snapshot(&store, snapshot(&stopped), cx);
+    stopped.completed_at = Some(crate::clock::now());
+    stopped.stopped_at_block = true;
+    show_snapshot(&store, snapshot(&stopped), cx);
+    let waiting = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let machines = Machines::global(cx).read(cx);
+            let mut waiting: Vec<u64> = machines
+                .waiting_threads(cx)
+                .map(|(_, _, thread)| thread.id.0)
+                .collect();
+            waiting.sort();
+            waiting
+        })
+    };
+    assert_eq!(waiting(cx), [1, 2, 3]);
+    cx.update(|_, cx| Machines::set_scope(Scope::Chats, cx));
+    cx.run_until_parked();
+    assert_eq!(waiting(cx), [1, 2, 3]);
+}
+
 /// Chats are cards among the threads, by when they were last active, archived and snoozed
 /// as threads are. Picking Chats shows only them; turned off, they're hidden everywhere and
 /// kept.

@@ -8,10 +8,9 @@ use ui::{Tooltip, prelude::*, right_click_menu};
 use super::details::render_details_popover;
 use super::drag::DropVerb;
 use super::held_thread::{DraggedThread, render_drop_badge};
-use super::parts::{
-    folder_branch_label, format_relative_time, is_listed_in_sidebar, render_folder_icon,
-};
+use super::parts::{folder_branch_label, format_relative_time, render_folder_icon};
 use super::thread_card::render_checkout_marker;
+use super::thread_list_rows::card_key;
 use super::{
     ARCHIVED_PAGE_COUNT, ARCHIVED_ROW_HEIGHT, Shelf, Sidebar, ThreadCheckout, thread_element_id,
 };
@@ -375,33 +374,17 @@ impl Sidebar {
         .into_any_element()
     }
 
-    /// t3code's Snoozed shelf entries: the snoozed threads in the list, the soonest to wake
-    /// first. Returns the total count and the rows currently shown (all while expanded, or
-    /// only the active thread while folded).
+    /// Of the snoozed threads, those t3code's Snoozed shelf shows: all while it's expanded, or
+    /// only the active thread while folded.
     pub(super) fn snoozed_shelf_entries(
         &self,
+        mut snoozed: Vec<(Entity<ProjectStore>, Thread)>,
         cx: &App,
-    ) -> (usize, Vec<(Entity<ProjectStore>, Thread)>) {
-        let mut snoozed = self.machines.read(cx).snoozed_threads(cx);
-        snoozed.retain(|(_, thread)| is_listed_in_sidebar(thread));
-        let count = snoozed.len();
-        if count == 0 {
-            return (0, Vec::new());
-        }
-        let mut shown = Vec::new();
-        for (machine, thread) in snoozed {
-            let is_active = self.active_thread
-                == Some(ThreadKey {
-                    machine,
-                    thread: thread.id,
-                });
-            if (self.snoozed_expanded || is_active)
-                && let Some(store) = self.store(machine, cx)
-            {
-                shown.push((store, thread));
-            }
-        }
-        (count, shown)
+    ) -> Vec<(Entity<ProjectStore>, Thread)> {
+        snoozed.retain(|(store, thread)| {
+            self.snoozed_expanded || self.active_thread == Some(card_key(store, thread, cx))
+        });
+        snoozed
     }
 
     pub(super) fn render_show_more_archived(

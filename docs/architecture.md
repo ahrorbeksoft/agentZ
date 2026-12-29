@@ -6896,8 +6896,8 @@ leaves out): what works, how each was tried, and what's left out and why.
   GPUI's system notifications, shown only while the page isn't the focused, visible one, as
   t3code's are. Settings › Notifications' switch asks for the permission, says how to allow a
   refused one (t3code's words), and a click on a notification brings the tab forward and opens
-  its thread. The favicon carries a red badge with the number of threads waiting
-  (`Shell::sync_badge`), as t3code's does.
+  its thread. The favicon carries a red badge with the number of threads waiting, in any
+  project (`Shell::sync_badge`, `Machines::waiting_threads`), as t3code's does.
 - **Keys**: one build serves Macs and PCs, so the web platform tells GPUI the host
   (`Keystroke::set_static_bindings_host_os`) and `secondary!` is GPUI's `secondary-` there,
   ⌘ in a Mac's browser and Ctrl elsewhere; bindings and hints that differ by platform ask
