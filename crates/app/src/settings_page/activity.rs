@@ -298,6 +298,7 @@ impl SettingsPage {
         let slug = machine.slug();
         let machines = self.machines.read(cx);
         let details = activity_details(machines, machine, activity, label, now, cx);
+        let summary = crate::privacy::mask_emails_in(&activity.summary, cx);
         // The setting is the changed machine's, which may not be the one that logged it.
         let changed = changed_client(machines, machine, activity, cx)
             .map_or(machine, |client| client.read(cx).machine());
@@ -315,7 +316,7 @@ impl SettingsPage {
                     .flex_1()
                     .min_w_0()
                     .gap_0p5()
-                    .child(Label::new(activity.summary.clone()).truncate())
+                    .child(Label::new(summary).truncate())
                     .child(
                         Label::new(details)
                             .size(LabelSize::Small)

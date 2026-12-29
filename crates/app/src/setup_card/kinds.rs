@@ -10,14 +10,15 @@ use crate::agent_view::{AllowAlways, AllowOnce, RejectOnce};
 use crate::controls::{
     ActionButton, ActionStyle, CONTROL_TEXT_SIZE, code_boxes, fold_arrow, link_host, text_field,
 };
+use crate::privacy::mask_emails_in;
 use crate::quick_loading::loading_line;
 use crate::status_marks::render_failed_icon;
 
 use super::SetupCardView;
 
-/// The card's title.
-pub(super) fn heading(card: &SetupCard) -> String {
-    match &card.kind {
+/// The card's title. The server names an account by its email, which privacy mode hides.
+pub(super) fn heading(card: &SetupCard, cx: &App) -> String {
+    let heading = match &card.kind {
         SetupKind::Confirm { title, .. } => title.clone(),
         SetupKind::Login {
             name,
@@ -31,11 +32,12 @@ pub(super) fn heading(card: &SetupCard) -> String {
             if *browsers { "a browser" } else { "a device" },
             card.machine
         ),
-    }
+    };
+    mask_emails_in(&heading, cx)
 }
 
-fn line(text: impl Into<SharedString>) -> Label {
-    Label::new(text).size(LabelSize::Custom(rems_from_px(CONTROL_TEXT_SIZE)))
+fn line(text: &str, cx: &App) -> Label {
+    Label::new(mask_emails_in(text, cx)).size(LabelSize::Custom(rems_from_px(CONTROL_TEXT_SIZE)))
 }
 
 fn error_line(id: u64, error: SharedString) -> AnyElement {
@@ -58,16 +60,19 @@ impl SetupCardView {
         let body = v_flex().px(px(14.)).pb(px(14.)).gap_2();
         let body = match self.card.kind.clone() {
             SetupKind::Confirm { lines, .. } => {
-                body.children(lines.into_iter().map(|text| line(text).into_any_element()))
+                body.children(lines.iter().map(|text| line(text, cx).into_any_element()))
             }
             SetupKind::Login {
                 account_name,
                 session: None,
                 ..
-            } => body.child(line(format!(
-                "The account {account_name} logs in on {}; agents never see the login.",
-                self.card.machine
-            ))),
+            } => {
+                let text = format!(
+                    "The account {account_name} logs in on {}; agents never see the login.",
+                    self.card.machine
+                );
+                body.child(line(&text, cx))
+            }
             SetupKind::Login { error, .. } => body
                 .children(
                     self.login
@@ -83,6 +88,7 @@ impl SetupCardView {
                 .child(line(
                     "A device with its code can use this machine's agents, threads and \
                      terminals until you revoke it in Settings › Sharing.",
+                    cx,
                 ))
                 .children(self.offer.as_ref().map(|offer| {
                     v_flex()

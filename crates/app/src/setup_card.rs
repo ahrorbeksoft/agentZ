@@ -274,7 +274,7 @@ impl Render for SetupCardView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors();
         let id = self.card.id;
-        let heading = kinds::heading(&self.card);
+        let heading = kinds::heading(&self.card, cx);
         // Who asks heads a card outside its thread, with what it asks under it.
         let (title, heading) = match &self.asker {
             Some(asker) => (format!("{asker} asks"), Some(heading)),
@@ -329,12 +329,14 @@ impl Render for SetupCardView {
 pub(crate) fn render_setup_outcome(card: &SetupCard, cx: &App) -> Option<AnyElement> {
     let outcome = card.outcome.clone()?;
     let id = card.id;
+    let mark = outcome_mark(&outcome);
+    let outcome = crate::privacy::mask_emails_in(&outcome, cx);
     Some(
         // As far in as the row, whose own answers have the same line.
         div()
             .mx_5()
             .child(
-                answer_line(outcome_mark(&outcome), outcome, None, cx)
+                answer_line(mark, outcome, None, cx)
                     .debug_selector(move || format!("setup-card-outcome-{id}")),
             )
             .into_any_element(),
@@ -354,7 +356,38 @@ fn outcome_mark(outcome: &str) -> AnswerMark {
 
 #[cfg(test)]
 mod tests {
-    use super::{AnswerMark, outcome_mark};
+    use agentz_protocol::thread::{SetupCard, SetupKind};
+
+    use super::{AnswerMark, kinds, outcome_mark};
+    use crate::app_settings::AppSettingsStore;
+
+    /// The server names an account by its email: a card, on the screen for a while, hides it
+    /// as every other place does.
+    #[gpui::test]
+    fn privacy_mode_hides_a_cards_emails(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            crate::init_for_test(cx);
+            AppSettingsStore::global(cx).update(cx, |store, cx| {
+                store.update(|settings| settings.privacy_mode = true, cx)
+            });
+            let card = SetupCard {
+                id: 1,
+                after_entry: 0,
+                machine: String::new(),
+                because: String::new(),
+                kind: SetupKind::Confirm {
+                    title: "Log Codex's account sam@example.com out".into(),
+                    lines: Vec::new(),
+                    can_always_allow: true,
+                },
+                outcome: None,
+            };
+            assert_eq!(
+                kinds::heading(&card, cx),
+                "Log Codex's account s•m@example.com out"
+            );
+        });
+    }
 
     /// Every outcome the server gives a card, in its words (`server/tools/setup.rs`).
     #[test]
