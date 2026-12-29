@@ -6,7 +6,7 @@ use gpui::{Context, Entity};
 use ui::SharedString;
 
 use crate::app_settings::{AppSettingsStore, MachineProfile};
-use crate::server_client::ServerClient;
+use crate::server_client::{ServerClient, local_copy};
 use crate::shared_settings::{self, ListStep, SharedMachineSettings, SharedSection, list_steps};
 
 use super::project_groups::peer_checkouts;
@@ -39,7 +39,13 @@ impl Machines {
             )
             .collect();
         if saved != self.saved {
-            crate::server_client::local_copy::forget_removed_machines(&saved, cx);
+            local_copy::forget_removed_machines(&saved, cx);
+            let is_on = |machine: &MachineId| match machine {
+                MachineId::Local => true,
+                MachineId::Remote(id) => profiles.iter().any(|profile| profile.id == *id),
+            };
+            let switched_off = saved.iter().copied().filter(|machine| !is_on(machine));
+            local_copy::clean_unread_copies(switched_off.collect(), cx);
             self.saved = saved;
         }
         let mut changed = false;

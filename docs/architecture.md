@@ -3544,7 +3544,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   its copy, and a machine removed from the app loses it (`forget_removed_machines`: the next
   one added gets its id). A copy of an older `COPY_VERSION`, or one that can't be read, is
   written again as soon as it's read, so what a copy shouldn't hold leaves the disk even while
-  its machine is offline: 0.8.3's held each thread's start command, API keys included. That
+  its machine is offline: 0.8.3's held each thread's start command, API keys included. A
+  machine that's switched off has its copy read for that alone (`clean_unread_copies`). That
   command (`AgentThread::command`) is the server's alone, never in `ThreadState`.
 - **Steer** (`server/queue_requests.rs`, `AgentThread::steer_message`, `claude_steering.rs`,
   picked in `design/thread/`): a queued message has Steer beside Send Now (`SteerQueuedMessage`), and
@@ -5109,6 +5110,8 @@ Claude Code's artifacts, kept on each machine, as picked in `design/artifacts/` 
     each stream holds one. Shown again, or with the server back, a page reads again what it
     missed. A read that failed keeps what the page shows under a line that says why, and is
     tried again (`showFailure`); only a deleted artifact (`ArtifactReply::Gone`, a 404) ends it.
+    What the user picked or typed that couldn't be saved stays on a design's page and is saved
+    again then (`unsaved`).
 - **Another machine's artifacts** are served by this Mac's pages server too, through the app:
   the server asks for them by machine name (`Event::RelayArtifact`), the app asks that
   machine (`Request::Artifact`, `Machines::relay_artifact`) and answers
@@ -5948,7 +5951,8 @@ t3code's checkpoints (`apps/server/src/checkpointing/`).
   t3code's 5-second staleness, with the version of the ones it has (`ThreadDiff::version`: the
   two sides' ids and what else shows): the same are answered `ThreadDiffUnchanged`, without a
   diff (`checkpoints/comparisons.rs`). A folder's snapshot made only to compare it is written to
-  an object folder of its own, deleted after, so nothing piles up in `.git/objects`. Before the first answer, up to four 32-pixel file-header
+  an object folder of its own, uncompressed and deleted after, so nothing piles up in
+  `.git/objects`. Before the first answer, up to four 32-pixel file-header
   placeholders pulse in t3code's stepped 2.4-second cycle (`diff_panel/loading.rs`). Files and
   hunks, Viewed (a file reopens when it changes). With the panel focused, ⌥↓ marks the current
   file Viewed, collapses it and puts the next unviewed file at the top, ⇧⌥↓ only moves on, and

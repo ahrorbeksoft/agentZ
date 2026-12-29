@@ -21,7 +21,6 @@ use std::time::Duration;
 use agentz_protocol::thread::{ElidedBody, ThreadView, TurnOutline};
 use agentz_protocol::{ConnectionId, ProjectsRevision, SessionSnapshot};
 use anyhow::{Context as _, Result};
-#[cfg(not(target_family = "wasm"))]
 use gpui::AppContext as _;
 use gpui::{App, AsyncApp, Context, Task, WeakEntity};
 use serde::{Deserialize, Serialize};
@@ -247,6 +246,32 @@ pub(crate) fn forget_removed_machines(saved: &[MachineId], cx: &mut App) {
         cx.spawn(async move |_| indexed_db::keep_only(&kept).await.log_err())
             .detach();
     }
+}
+
+/// Writes again the copies of machines that are switched off, where one is from before
+/// [`COPY_VERSION`]: nothing else reads them until they're on, which may be never.
+pub(crate) fn clean_unread_copies(switched_off: Vec<MachineId>, cx: &mut App) {
+    if cfg!(test) {
+        return;
+    }
+    cx.spawn(async move |cx| {
+        for machine in switched_off {
+            if !keeps_on_disk(machine) {
+                continue;
+            }
+            let Some(json) = read(machine, cx).await.log_err().flatten() else {
+                continue;
+            };
+            let cleaned = cx.background_spawn(async move {
+                let (copy, write_again) = MachineCopy::from_json(&json);
+                write_again.then(|| copy.to_json())
+            });
+            if let Some(json) = cleaned.await.and_then(|json| json.log_err()) {
+                write(machine, json, cx).await.log_err();
+            }
+        }
+    })
+    .detach();
 }
 
 /// Removes the copies in `folder` of any machine but `kept`'s.
