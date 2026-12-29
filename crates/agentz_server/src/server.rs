@@ -363,6 +363,8 @@ pub(crate) struct Server {
     /// The secret requests by `clientRequestId` (keyed with their thread), so a retry waits
     /// on the same card or gets the same file.
     secret_calls: HashMap<String, (ThreadId, u64)>,
+    /// The secret requests whose answer is being saved into a setting, which can take a while.
+    saving_secrets: collections::HashSet<(ThreadId, u64)>,
     /// Tool calls for other machines, relayed through app clients.
     relays: tools::Relays,
     projects: ProjectStore,

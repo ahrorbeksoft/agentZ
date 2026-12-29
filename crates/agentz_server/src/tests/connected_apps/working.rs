@@ -221,6 +221,11 @@ async fn what_asks_the_user_is_refused_before_a_card() {
         let why = app.is_refused("agentz_tool_call", call).await;
         assert!(why.contains(instead), "{tool}: {why}");
     }
+    // The user types a secret in a thread's card, which an app's call has none of.
+    let save = json!({"name": "docs", "command": "docs", "env": {"TOKEN": {"ask": true}}});
+    let call = json!({"name": "agentz_mcp_server_save", "arguments": save});
+    let why = app.is_refused("agentz_tool_call", call).await;
+    assert!(why.contains("Settings › MCP Servers"), "{why}");
     let asked = json!({"name": "agentz_thread_order", "arguments": {"order": "last_activity"}});
     app.does("agentz_tool_call", asked).await;
 }

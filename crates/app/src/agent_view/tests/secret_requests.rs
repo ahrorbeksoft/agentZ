@@ -36,6 +36,7 @@ fn request(status: SecretStatus) -> SecretRequest {
         asked_at: SystemTime::UNIX_EPOCH,
         answered_at: None,
         files: Vec::new(),
+        setting: None,
     }
 }
 
@@ -142,6 +143,7 @@ fn a_secret_card_stands_for_its_row_until_answered(cx: &mut TestAppContext) {
     assert_eq!(deletes, 1);
 
     for status in [
+        SecretStatus::Set,
         SecretStatus::Declined,
         SecretStatus::Cancelled,
         SecretStatus::Deleted,
@@ -156,6 +158,49 @@ fn a_secret_card_stands_for_its_row_until_answered(cx: &mut TestAppContext) {
             "nothing is kept to delete"
         );
     }
+}
+
+/// A setup tool that asked for a setting's secret says under its own row how that ended, with
+/// no file to delete.
+#[gpui::test]
+fn a_settings_secret_shows_under_the_tool_that_asked(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let call = acp::ToolCallId::new("setting-1");
+    let mut asked = request(SecretStatus::Set);
+    asked.tool_call_id = Some(call.clone());
+    asked.setting = Some(agentz_protocol::thread::SecretSetting {
+        tool: "agentz_mcp_server_save".into(),
+        arguments: serde_json::json!({"name": "docs"}),
+        changes_existing: false,
+        kept_in: "Settings › MCP Servers".into(),
+        failed: false,
+        result: None,
+    });
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![
+                Entry::UserMessage("Add the docs server".into()),
+                Entry::ToolCall(ToolCall {
+                    raw_input: Some(
+                        "```json\n{\"name\": \"docs\", \"command\": \"docs-server\"}\n```".into(),
+                    ),
+                    ..ToolCall::new(
+                        call,
+                        "mcp__agentz__agentz_mcp_server_save".into(),
+                        acp::ToolKind::Other,
+                        acp::ToolCallStatus::Completed,
+                    )
+                }),
+            ],
+            cx,
+        );
+        thread.update_state_for_test(|state| state.secret_requests = vec![asked], cx);
+    });
+    cx.run_until_parked();
+    open_work(&view, cx);
+    hover("secret-outcome-1", cx);
+    assert!(cx.debug_bounds("secret-delete-1").is_none());
 }
 
 /// A subthread's secret request shows in its parent too, headed by the subthread, and is

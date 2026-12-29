@@ -30,6 +30,14 @@ enum SaverMessage<T> {
 
 impl<T: Serialize + Send + 'static> Saver<T> {
     pub fn new(state_path: PathBuf, thread_name: &str) -> Self {
+        Self::with_debounce(state_path, thread_name, SAVE_DEBOUNCE)
+    }
+
+    pub(super) fn with_debounce(
+        state_path: PathBuf,
+        thread_name: &str,
+        debounce: Duration,
+    ) -> Self {
         let (sender, receiver) = mpsc::channel::<SaverMessage<T>>();
         let thread = std::thread::Builder::new()
             .name(thread_name.into())
@@ -44,7 +52,7 @@ impl<T: Serialize + Send + 'static> Saver<T> {
                 };
                 loop {
                     let message = if pending.is_some() {
-                        receiver.recv_timeout(SAVE_DEBOUNCE)
+                        receiver.recv_timeout(debounce)
                     } else {
                         receiver
                             .recv()
