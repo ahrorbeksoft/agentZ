@@ -19,6 +19,7 @@ mod accounts;
 mod agents;
 mod arguments;
 mod definitions;
+mod for_apps;
 mod machines;
 mod remote_card;
 mod settings;
@@ -31,7 +32,7 @@ use std::sync::atomic::Ordering;
 use anyhow::anyhow;
 use futures::StreamExt as _;
 use futures::channel::mpsc;
-use projects::ThreadId;
+use projects::{ConnectedAppId, ThreadId};
 use serde_json::{Map, Value, json};
 
 use agentz_protocol::agents::AgentId;
@@ -39,12 +40,14 @@ use agentz_protocol::setup::{APP_SETTING_KEYS, AppCall, SettingsPlace, settings_
 use agentz_protocol::{ClientKind, Request, Response, ServerMessage};
 
 use self::definitions::{Tier, Tool};
+use self::for_apps::{asks_in_a_card, is_for_app, only_the_open_app, refuse_app, without_title};
 use self::remote_card::remote_card;
 use super::super::Client;
 use super::activity::Change;
 use super::setup::{Finish, Start};
 use super::{
-    Caller, ClientId, Failure, Input, Server, failure, invalid, invalid_with_schema, tool_result,
+    AppLevel, Caller, ClientId, Failure, Input, Server, failure, invalid, invalid_with_schema,
+    tool_result,
 };
 
 use self::arguments::{
@@ -52,13 +55,14 @@ use self::arguments::{
 };
 
 pub(super) use self::arguments::arg;
+pub(super) use self::for_apps::app_level_needed;
 
 /// The most a search query or tool name may be long, as their schemas say.
 const NAME_LIMIT: usize = 256;
 
 /// The catalog's wrappers, which name the actions rather than act themselves.
 pub(super) const SEARCH_TOOL: &str = "agentz_tool_search";
-pub(super) const CALL_TOOL: &str = "agentz_tool_call";
+pub(in crate::server) const CALL_TOOL: &str = "agentz_tool_call";
 
 /// The most a `tools/call` result carries: the bridge's bound on tool answers.
 const RESULT_LIMIT: usize = 8_000;
@@ -185,8 +189,27 @@ pub(super) struct CatalogAction {
     /// Asks even where its tier wouldn't: a push, a removal's restore, an update reaching
     /// other machines — the policy the tool's own row can't spell.
     pub must_ask: bool,
+    /// The thread a connected app does it to, for the log.
+    pub about: Option<ThreadId>,
     /// The action's start.
     pub start: Start,
+}
+
+/// Who makes a change, once they may.
+#[derive(Clone, Copy)]
+enum ChangedBy {
+    Thread(ThreadId),
+    /// A connected app at full access, which no card can ask.
+    App(ConnectedAppId),
+}
+
+impl ChangedBy {
+    fn thread(self) -> Option<ThreadId> {
+        match self {
+            Self::Thread(thread_id) => Some(thread_id),
+            Self::App(_) => None,
+        }
+    }
 }
 
 /// An action the server's own dispatch runs.
@@ -202,6 +225,7 @@ pub(super) fn bare(
         target,
         via_app: false,
         must_ask: false,
+        about: None,
         start,
     }
 }
@@ -219,6 +243,7 @@ pub(super) fn via_app(
         target,
         via_app: true,
         must_ask: false,
+        about: None,
         start: app_call(call),
     }
 }
@@ -293,7 +318,7 @@ impl Server {
         arguments: &Value,
     ) {
         let result = match name {
-            SEARCH_TOOL => Some(self.catalog_search(arguments)),
+            SEARCH_TOOL => Some(self.catalog_search(caller, arguments)),
             CALL_TOOL => self.catalog_call(caller, authenticated, arguments, (client, id)),
             _ => self.catalog_run(caller, authenticated, name, arguments, (client, id)),
         };
@@ -307,7 +332,7 @@ impl Server {
     /// ranking: the name itself, then a query token in the name or description), at most
     /// [`SEARCH_LIMIT`] of them and the whole `{"tools": …}` answer [`RESULT_LIMIT`] bytes,
     /// dropping the least-matching schema as needed.
-    fn catalog_search(&self, arguments: &Value) -> Result<Value, Failure> {
+    fn catalog_search(&self, caller: Caller, arguments: &Value) -> Result<Value, Failure> {
         let Some(arguments) = arguments.as_object() else {
             return Err(invalid("The arguments must be an object."));
         };
@@ -341,6 +366,7 @@ impl Server {
             .collect();
         let mut found: Vec<(u32, &'static Tool)> = definitions::tools()
             .iter()
+            .filter(|tool| caller.app.is_none_or(|app| is_for_app(tool, app.level)))
             .filter_map(|tool| {
                 // The name itself counts most, as t3code's McpToolExposure ranks.
                 if tool.name.eq_ignore_ascii_case(&query) {
@@ -368,6 +394,14 @@ impl Server {
         });
         found.truncate(SEARCH_LIMIT);
         let mut tools: Vec<Value> = found.iter().map(|(_, tool)| tool.definition()).collect();
+        // An app names the machine beside the tool's name, not among its arguments.
+        if caller.app.is_some() {
+            for tool in &mut tools {
+                if let Some(properties) = tool["inputSchema"]["properties"].as_object_mut() {
+                    properties.remove("machine");
+                }
+            }
+        }
         // The least-matching tools' schemas are the first bytes to go; the answer's own
         // envelope counts toward the budget.
         loop {
@@ -445,6 +479,11 @@ impl Server {
         let Some(arguments) = arguments.as_object() else {
             return Some(Err(invalid("The arguments must be an object.")));
         };
+        if let Some(app) = caller.app
+            && let Err(failure) = refuse_app(app, tool, arguments)
+        {
+            return Some(Err(failure));
+        }
         if let Err(failure) = reject_secrets(arguments) {
             return Some(Err(failure));
         }
@@ -466,12 +505,12 @@ impl Server {
         let changed_by = match tool.tier {
             Tier::Read => None,
             _ => match self.catalog_caller(&caller, authenticated, tool.name) {
-                Ok(thread_id) => Some(thread_id),
+                Ok(changed_by) => Some(changed_by),
                 Err(failure) => return Some(Err(failure)),
             },
         };
         if tool.tier == Tier::Card
-            && let Some(thread_id) = changed_by
+            && let Some(thread_id) = changed_by.and_then(ChangedBy::thread)
         {
             return self.raise_interactive(thread_id, tool.name, arguments, waiting);
         }
@@ -488,20 +527,55 @@ impl Server {
                     tool.name
                 ))));
             }
+            // Refused already with the `machine` it names: an app's call never leaves this one.
+            if caller.app.is_some() {
+                return Some(Err(only_the_open_app(tool.name)));
+            }
             let machine = machine.to_string();
             return self.catalog_remote(changed_by, tool, arguments, machine, waiting);
         }
-        let action = match self.catalog_request(tool, arguments, changed_by) {
+        let calling_thread = changed_by.and_then(ChangedBy::thread);
+        let mut action = match self.catalog_request(tool, arguments, calling_thread) {
             Ok(action) => action,
             Err(failure) => return Some(Err(failure)),
         };
+        // Before anything raises a card, which takes a thread an app's call doesn't have.
+        if caller.app.is_some() {
+            if action.via_app {
+                return Some(Err(only_the_open_app(tool.name)));
+            }
+            if action.must_ask {
+                return Some(Err(asks_in_a_card(&action.summary)));
+            }
+            action.about = without_title(self.projects.threads(), arguments, &mut action.summary);
+        }
         let place = settings_place(tool.name, arguments);
         self.run_catalog_action(changed_by, tool, action, None, place, waiting)
     }
 
-    /// The credential checks every change passes: the session's own credential and a
-    /// top-level thread — never a task, a subchat or a native subagent's.
+    /// Who changes agentZ: a connected app at full access, which has no thread, or a thread that
+    /// passes [`Self::catalog_thread`].
     fn catalog_caller(
+        &self,
+        caller: &Caller,
+        authenticated: bool,
+        name: &str,
+    ) -> Result<ChangedBy, Failure> {
+        match caller.app {
+            Some(app) if app.level >= AppLevel::Full => Ok(ChangedBy::App(app.id)),
+            Some(_) => Err(failure(
+                "capability_denied",
+                format!("{name} takes Full access."),
+            )),
+            None => self
+                .catalog_thread(caller, authenticated, name)
+                .map(ChangedBy::Thread),
+        }
+    }
+
+    /// The credential checks every thread's change passes: the session's own credential and a
+    /// top-level thread — never a task, a subchat or a native subagent's.
+    fn catalog_thread(
         &self,
         caller: &Caller,
         authenticated: bool,
@@ -542,7 +616,7 @@ impl Server {
     /// there ([`remote_card`]).
     fn catalog_remote(
         &mut self,
-        changed_by: Option<ThreadId>,
+        changed_by: Option<ChangedBy>,
         tool: &'static Tool,
         arguments: &Map<String, Value>,
         machine: String,
@@ -604,13 +678,13 @@ impl Server {
     }
 
     /// Runs a checked action by its tier — a read or `Runs` at once, `Asks` behind a card —
-    /// and logs the change it makes. `changed_by` is the thread making it, `None` for a read.
+    /// and logs the change it makes. `changed_by` is who makes it, `None` for a read.
     /// `remote_machine` is the machine a call was relayed to: every such change asks, whatever
     /// its tier, and the log records that machine. `place` is where in Settings the change
     /// shows, which the log and the result name.
     fn run_catalog_action(
         &mut self,
-        changed_by: Option<ThreadId>,
+        changed_by: Option<ChangedBy>,
         tool: &'static Tool,
         action: CatalogAction,
         remote_machine: Option<String>,
@@ -629,7 +703,13 @@ impl Server {
                     .latest_peers()
                     .is_some_and(|peers| peers.is_remote));
         let asks = (tool.tier == Tier::Asks && !self.always_allows(tool.name)) || always_asks;
-        let asking_thread = changed_by.filter(|_| asks);
+        let asking_thread = match changed_by {
+            Some(ChangedBy::Thread(thread_id)) if asks => Some(thread_id),
+            Some(ChangedBy::App(_)) if asks => {
+                return Some(Err(asks_in_a_card(&action.summary)));
+            }
+            _ => None,
+        };
         // Always Allow keeps a tool that asks from asking here; it can't stop a change that
         // asks every time.
         let can_always_allow = tool.tier == Tier::Asks
@@ -651,6 +731,7 @@ impl Server {
         }
         let name = tool.name;
         let machine = remote_machine.unwrap_or_else(|| self.machine.hostname.clone());
+        let about = action.about;
         let start = action.start;
         let start: Start = Box::new({
             let summary = action.summary.clone();
@@ -659,10 +740,14 @@ impl Server {
                 let finish: Finish = Box::new(move |server, result| {
                     let result = result.map(|mut value| {
                         // Only changes log; a read leaves no trace.
-                        if let Some(thread_id) = changed_by {
+                        if let Some(changed_by) = changed_by {
                             let setting = place.as_ref().map(SettingsPlace::label);
                             let activity_id = server.log_activity(Change {
-                                thread_id,
+                                thread_id: changed_by.thread().or(about),
+                                app: match changed_by {
+                                    ChangedBy::App(app) => Some(app),
+                                    ChangedBy::Thread(_) => None,
+                                },
                                 tool: name,
                                 summary,
                                 allowed: asking_thread.is_some(),

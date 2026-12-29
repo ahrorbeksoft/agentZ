@@ -3,10 +3,12 @@
 //! - Working: soft-red 30 px circular ■ Stop button while the composer is empty; once
 //!   something's typed it's the same ↑ Send, which queues (Enter again steers). A subthread
 //!   that only waits for what its agent left running has it too.
+//!   So does a thread whose worktree or pasture is being made for its message.
 //! - Dictating: ↑ Send even while the composer is empty, which stops and sends what was heard.
 //! On a phone they're bigger (32 px at rest, 36 expanded) and accent-filled
 //! (`design/mobile-view`, topic 8), without the tooltips a touch screen can't show.
 
+use agentz_protocol::workspace::WorkspaceSetup;
 use gpui::{AnyElement, Context, Pixels, Window};
 use ui::{Tooltip, prelude::*};
 
@@ -51,7 +53,11 @@ impl AgentView {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let thread = self.thread.read(cx);
-        let is_generating = thread.is_working() || self.is_opening_at_work(cx);
+        let is_generating = thread.is_working()
+            || self.is_opening_at_work(cx)
+            || thread
+                .workspace_setup()
+                .is_some_and(WorkspaceSetup::is_being_made);
         // While dictating, words may still come: Send waits for them and sends them.
         let has_nothing_to_send = self.composer.read(cx).text().trim().is_empty()
             && !DictationSession::global(cx)

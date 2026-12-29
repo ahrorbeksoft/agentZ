@@ -85,18 +85,12 @@ async fn wait_until_answered(client: &mut TestClient, thread_id: ThreadId) {
         .await;
 }
 
-/// The server stops while one thread's worktree is checked out and another's couldn't be
-/// fetched: both messages wait in the next one, whole, for Retry and Use Local.
+/// Has every checkout in the repository wait, once its files are there, for
+/// `.git/go-on`.
 #[cfg(unix)]
-#[tokio::test(flavor = "multi_thread")]
-async fn messages_waiting_for_their_worktree_outlive_the_server() {
+fn hold_checkouts(folder: &Path) {
     use std::os::unix::fs::PermissionsExt as _;
 
-    let Some(server) = TestServer::start() else {
-        return;
-    };
-    let folder = server.project_dir.path().to_path_buf();
-    repository(&folder).await;
     let hook = folder.join(".git/hooks/post-checkout");
     std::fs::create_dir_all(folder.join(".git/hooks")).expect("a folder");
     let git_folder = folder.join(".git").display().to_string();
@@ -110,6 +104,41 @@ async fn messages_waiting_for_their_worktree_outlive_the_server() {
     )
     .expect("a hook");
     std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).expect("runs");
+}
+
+#[cfg(unix)]
+async fn wait_for_checkout(folder: &Path) {
+    tokio::time::timeout(TIMEOUT, async {
+        while !folder.join(".git/checking-out").exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the checkout starts");
+}
+
+fn made_worktrees(server: &TestServer) -> usize {
+    std::fs::read_dir(server.data_dir.path().join("worktrees"))
+        .expect("the worktrees")
+        .map(|repository| {
+            std::fs::read_dir(repository.expect("a repository's").path())
+                .expect("its worktrees")
+                .count()
+        })
+        .sum()
+}
+
+/// The server stops while one thread's worktree is checked out and another's couldn't be
+/// fetched: both messages wait in the next one, whole, for Retry and Use Local.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn messages_waiting_for_their_worktree_outlive_the_server() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let folder = server.project_dir.path().to_path_buf();
+    repository(&folder).await;
+    hold_checkouts(&folder);
 
     let mut client = connect_with_session(&server).await;
     let project_id = client.add_project(&folder).await;
@@ -142,13 +171,7 @@ async fn messages_waiting_for_their_worktree_outlive_the_server() {
     let mut mentions = PromptPart::text("hello");
     mentions.push(PromptPart::Path(folder.join("src")));
     send(&mut client, failing, mentions).await;
-    tokio::time::timeout(TIMEOUT, async {
-        while !folder.join(".git/checking-out").exists() {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .expect("the checkout starts");
+    wait_for_checkout(&folder).await;
     client
         .wait_until(|client| {
             has_failed(client, failing)
@@ -266,15 +289,7 @@ async fn a_message_that_cant_be_sent_waits_beside_its_worktree() {
         .wait_until(|client| has_failed(client, thread_id))
         .await;
     is_whole(&client);
-    let worktrees: usize = std::fs::read_dir(server.data_dir.path().join("worktrees"))
-        .expect("the worktrees")
-        .map(|repository| {
-            std::fs::read_dir(repository.expect("a repository's").path())
-                .expect("its worktrees")
-                .count()
-        })
-        .sum();
-    assert_eq!(worktrees, 1);
+    assert_eq!(made_worktrees(&server), 1);
     assert!(client.request(Request::UseLocal(thread_id)).await.is_err());
     client
         .wait_until(|client| has_failed(client, thread_id))
@@ -291,4 +306,106 @@ async fn a_message_that_cant_be_sent_waits_beside_its_worktree() {
     })
     .await
     .expect("its message goes with the thread");
+}
+
+/// Stop while a worktree is checked out leaves the message waiting, and the checkout runs to
+/// its end. Retry meanwhile waits for it rather than making a second worktree, and after Use
+/// Local the worktree is the project's, where it can be removed.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_worktree_waits_for_retry_or_use_local() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let folder = server.project_dir.path().to_path_buf();
+    repository(&folder).await;
+    let mut client = connect_with_session(&server).await;
+    let project_id = client.add_project(&folder).await;
+    let is_stopped = |client: &TestClient, thread_id| {
+        setup(client, thread_id).is_some_and(WorkspaceSetup::is_stopped)
+    };
+
+    for (made, uses_local) in [(1, false), (2, true)] {
+        for file in ["checking-out", "go-on"] {
+            std::fs::remove_file(folder.join(".git").join(file)).ok();
+        }
+        hold_checkouts(&folder);
+        let thread_id = worktree_draft(&mut client, project_id, "main").await;
+        let connection = ConnectionId::Thread(thread_id);
+        send(&mut client, thread_id, PromptPart::text("hello")).await;
+        wait_for_checkout(&folder).await;
+        client.ok(Request::Cancel(connection)).await;
+        client
+            .wait_until(|client| is_stopped(client, thread_id))
+            .await;
+        assert_eq!(
+            setup(&client, thread_id).expect("the setup").steps[0].state,
+            SetupStepState::Waiting,
+            "it didn't fail"
+        );
+        assert!(client.user_messages(thread_id).is_empty());
+
+        if uses_local {
+            client.ok(Request::UseLocal(thread_id)).await;
+        } else {
+            client.ok(Request::RetryWorkspaceSetup(thread_id)).await;
+            client
+                .wait_until(|client| {
+                    setup(client, thread_id)
+                        .is_some_and(|setup| setup.steps[0].state == SetupStepState::Running)
+                })
+                .await;
+        }
+        std::fs::write(folder.join(".git/go-on"), "").expect("lets it go on");
+        wait_until_answered(&mut client, thread_id).await;
+        client
+            .wait_until(|client| {
+                client.projects.as_ref().is_some_and(|projects| {
+                    projects
+                        .projects
+                        .iter()
+                        .any(|project| project.workspaces.len() == made)
+                })
+            })
+            .await;
+        assert_eq!(made_worktrees(&server), made);
+        let works_in = client
+            .project_thread(thread_id)
+            .expect("the thread")
+            .workspace
+            .clone();
+        assert_eq!(works_in.is_none(), uses_local);
+    }
+}
+
+/// A step that ends after Stop starts nothing more: its worktree waits with the message.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_worktree_goes_no_further_by_itself() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let folder = server.project_dir.path().to_path_buf();
+    repository(&folder).await;
+    hold_checkouts(&folder);
+    let mut client = connect_with_session(&server).await;
+    let project_id = client.add_project(&folder).await;
+    let thread_id = worktree_draft(&mut client, project_id, "main").await;
+    send(&mut client, thread_id, PromptPart::text("hello")).await;
+    wait_for_checkout(&folder).await;
+    client
+        .ok(Request::Cancel(ConnectionId::Thread(thread_id)))
+        .await;
+    std::fs::write(folder.join(".git/go-on"), "").expect("lets it go on");
+    client
+        .wait_until(|client| {
+            setup(client, thread_id)
+                .is_some_and(|setup| setup.steps[0].state == SetupStepState::Done)
+        })
+        .await;
+    assert!(setup(&client, thread_id).is_some_and(WorkspaceSetup::is_stopped));
+
+    client.ok(Request::RetryWorkspaceSetup(thread_id)).await;
+    wait_until_answered(&mut client, thread_id).await;
+    assert_eq!(made_worktrees(&server), 1);
 }

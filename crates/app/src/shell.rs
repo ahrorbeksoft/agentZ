@@ -28,6 +28,7 @@ use crate::settings_page::{AccountDialog, ImportSkillsDialog, SettingsPage};
 use crate::sidebar::{Sidebar, SidebarEvent, UndoThreadAction};
 use crate::terminal_thread_view::TerminalThreadView;
 use crate::text_size;
+use crate::user_account::UserAccountStore;
 use crate::welcome::{Section, SectionButton, render_welcome};
 use crate::window_decorations::{self, RoundedTopCorners as _};
 use crate::{AddProject, NewThread, OpenSettings};
@@ -39,6 +40,8 @@ mod back_stack;
 #[cfg(target_family = "wasm")]
 mod browser;
 mod changes_panel;
+#[cfg(test)]
+mod connect_app_tests;
 #[cfg(test)]
 mod dialog_fit_tests;
 mod dictation;
@@ -226,6 +229,8 @@ enum OverlayKind {
     UpdateDialog,
     /// Sign In / Create Account / Change Password / first-sync Merge modal.
     UserAccount,
+    /// Connect an App, from Settings › Account or the palette.
+    ConnectApp,
 }
 
 struct Overlay {
@@ -815,6 +820,12 @@ impl Render for Shell {
             .on_action(cx.listener(Self::under_dialogs(Self::open_dictation_settings)))
             .on_action(cx.listener(Self::under_dialogs(Self::open_usage)))
             .on_action(cx.listener(Self::under_dialogs(Self::open_stats)))
+            // Once the account's server lets apps in.
+            .when(
+                UserAccountStore::try_global(cx)
+                    .is_some_and(|account| account.read(cx).may_offer_apps()),
+                |shell| shell.on_action(cx.listener(Self::under_dialogs(Self::connect_app))),
+            )
             .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(|_: &crate::ResetLayout, _, cx| PanelLayouts::reset_sizes(cx))
             // A phone has no side panel.

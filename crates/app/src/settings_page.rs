@@ -178,6 +178,8 @@ pub enum SettingsPageEvent {
     ChooseIconFile(Entity<ProjectImagePicker>),
     /// Open the agentZ user account modal (Sign In / Create Account / Change Password).
     OpenUserAccount(crate::user_account_modal::UserAccountModalMode),
+    /// Connect an App….
+    ConnectApp,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

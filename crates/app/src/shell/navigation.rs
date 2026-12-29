@@ -229,7 +229,10 @@ impl Shell {
                             cx,
                         ),
                         SettingsPageEvent::OpenUserAccount(mode) => {
-                            this.open_user_account_modal(*mode, window, cx)
+                            this.open_user_account_modal(*mode, window, cx);
+                        }
+                        SettingsPageEvent::ConnectApp => {
+                            this.connect_app(&crate::ConnectApp, window, cx)
                         }
                     });
                 // From Usage or Stats, focus goes back where it would have from them.

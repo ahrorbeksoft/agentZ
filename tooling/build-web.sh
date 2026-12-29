@@ -256,6 +256,10 @@ cp assets/fonts/ibm-plex-sans/license.txt "$out/fonts/IBMPlexSans-LICENSE.txt"
 cp assets/fonts/lilex/OFL.txt "$out/fonts/Lilex-LICENSE.txt"
 mkdir -p "$out/sounds"
 cp assets/sounds/*.wav "$out/sounds/"
-# agentZ's OAuth client metadata document (design/mcp-auth topic 7).
+# agentZ's OAuth client metadata document (design/mcp-auth topic 7), and the page that lets a
+# connected app in with its faces.
 cp -R site/web/oauth "$out/oauth"
+rm "$out"/oauth/*.test.mjs
+cp assets/fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf \
+    assets/fonts/ibm-plex-sans/IBMPlexSans-SemiBold.ttf "$out/fonts/"
 echo "Built $out ($hash, $(du -sh "$out" | cut -f1))"
