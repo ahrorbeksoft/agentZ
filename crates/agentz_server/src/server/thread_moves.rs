@@ -25,7 +25,7 @@ use agentz_protocol::thread_move::{
 use agentz_protocol::{ConnectionId, PromptPart, Response};
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use collections::{HashMap, HashSet};
-use projects::{Mentioned, ProjectId, ThreadId, UnsentMention};
+use projects::{Mentioned, ProjectId, ThreadId, TurnFailure, UnsentMention};
 
 use super::{ClientId, Server};
 use crate::moves;
@@ -301,6 +301,7 @@ impl Server {
             None => false,
         };
         self.moves.outgoing.insert(id.clone(), outgoing);
+        self.forget_move_failure(thread_id);
         self.projects.set_moving_to(
             thread_id,
             Some(ThreadMove {
@@ -369,6 +370,12 @@ impl Server {
     }
 
     fn release_move(&mut self, client: ClientId, id: &MoveId, why: Release) -> Result<()> {
+        // The notice over a thread that arrived, or one another app closed just before.
+        if why == Release::Dismissed
+            && (self.projects.forget_move_notes(id) || self.projects.thread_moved_by(id).is_none())
+        {
+            return Ok(());
+        }
         let thread = self
             .projects
             .thread_moved_by(id)
@@ -420,6 +427,42 @@ impl Server {
         Ok(())
     }
 
+    /// The list says it too, as nobody may be looking at the thread.
+    fn show_failed_move(&mut self, thread_id: ThreadId) {
+        let has_failure = self
+            .projects
+            .thread(thread_id)
+            .is_some_and(|thread| thread.failure.is_some());
+        // A turn that failed before is still what the user has to see to.
+        if !has_failure {
+            self.projects
+                .set_thread_failure(thread_id, Some(TurnFailure::CouldNotMove));
+        }
+    }
+
+    fn forget_move_failure(&mut self, thread_id: ThreadId) {
+        let is_shown = self
+            .projects
+            .thread(thread_id)
+            .is_some_and(|thread| thread.failure == Some(TurnFailure::CouldNotMove));
+        if is_shown {
+            self.projects.set_thread_failure(thread_id, None);
+        }
+    }
+
+    /// The user goes on here after a move that failed: why it did needn't show any more, and
+    /// what was queued goes to the agent here.
+    pub(super) fn forget_failed_move(&mut self, thread_id: ThreadId) {
+        if self
+            .projects
+            .thread(thread_id)
+            .is_some_and(|thread| thread.could_not_move())
+        {
+            self.projects.set_moving_to(thread_id, None);
+            self.forget_move_failure(thread_id);
+        }
+    }
+
     /// The move ended without the other machine: the thread goes on here, saying why.
     fn move_failed(&mut self, id: &MoveId, reason: &str) {
         let Some(thread_id) = self.projects.thread_moved_by(id).map(|thread| thread.id) else {
@@ -450,10 +493,15 @@ impl Server {
             self.forget_packed(&id);
         }
         match failed {
-            Some(reason) => self
-                .projects
-                .set_move_state(thread_id, MoveState::Failed { reason }),
-            None => self.projects.set_moving_to(thread_id, None),
+            Some(reason) => {
+                self.projects
+                    .set_move_state(thread_id, MoveState::Failed { reason });
+                self.show_failed_move(thread_id);
+            }
+            None => {
+                self.projects.set_moving_to(thread_id, None);
+                self.forget_move_failure(thread_id);
+            }
         }
         if self.moves.stand_ins.remove(&thread_id) {
             self.threads.remove(&thread_id);
@@ -660,6 +708,7 @@ impl Server {
                     reason: "The server restarted.".into(),
                 },
             );
+            self.show_failed_move(thread_id);
         }
     }
 

@@ -23,6 +23,8 @@ pub enum TurnFailure {
     CouldNotStart,
     /// The message waits for the user: its session has lost the conversation.
     NotSent,
+    /// The thread couldn't go to another machine, and is still here.
+    CouldNotMove,
     /// An error agentZ has no words for.
     Other,
 }
@@ -39,6 +41,7 @@ impl TurnFailure {
             Self::AgentStopped => "Agent stopped",
             Self::CouldNotStart => "Couldn't start",
             Self::NotSent => "Not sent",
+            Self::CouldNotMove => "Couldn't move",
             Self::Other => "Turn failed",
         }
     }

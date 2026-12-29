@@ -126,6 +126,13 @@ pub enum BranchTaken {
 }
 
 impl Thread {
+    /// Its last move failed, and the user hasn't seen why yet.
+    pub fn could_not_move(&self) -> bool {
+        self.moving_to
+            .as_ref()
+            .is_some_and(|moving| matches!(moving.state, MoveState::Failed { .. }))
+    }
+
     /// It's on its way to another machine: it takes no messages, and nothing may change it or
     /// its folder.
     pub fn is_moving(&self) -> bool {

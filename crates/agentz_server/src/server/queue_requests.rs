@@ -280,6 +280,7 @@ impl Server {
             }
             Request::SendQueuedMessageNow { connection, id } => {
                 let thread_id = self.queue_thread(connection)?;
+                self.forget_failed_move(thread_id);
                 let (queue, index) = self.queued_message(thread_id, id)?;
                 let message = queue.messages.remove(index);
                 queue.messages.insert(0, message);
@@ -485,7 +486,12 @@ impl Server {
             // only to fail it, for the user's Resend with Context. One moving to another machine
             // takes its queue along.
             let is_put_away = self.projects.thread(thread_id).is_some_and(|thread| {
-                thread.archived_at.is_some() || thread.is_moving() || thread.has_moved()
+                thread.archived_at.is_some()
+                    || thread.is_moving()
+                    || thread.has_moved()
+                    // Written for the other machine, maybe: it waits for Try Again, or for the
+                    // user to go on here.
+                    || thread.could_not_move()
             });
             if is_put_away
                 || thread.is_paused()

@@ -41,6 +41,11 @@ pub fn boxed(
     answer.boxed()
 }
 
+/// An id for a new move, which nothing else has.
+pub fn new_move_id() -> MoveId {
+    MoveId(uuid::Uuid::new_v4().simple().to_string())
+}
+
 /// What to move, and where to.
 #[derive(Clone, Debug)]
 pub struct MovePlan {

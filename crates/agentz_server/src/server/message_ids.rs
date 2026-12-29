@@ -52,6 +52,8 @@ impl Server {
         {
             return Ok(Response::Ok);
         }
+        self.ensure_takes_messages(thread_id)?;
+        self.forget_failed_move(thread_id);
         let response = if queue || self.message_waits(thread_id) {
             self.queue_thread(connection)?;
             self.queue_message(connection, thread_id, prompt, message_id)?;

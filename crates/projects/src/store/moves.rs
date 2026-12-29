@@ -39,6 +39,21 @@ impl ProjectStore {
         Some(copy)
     }
 
+    /// The user closed the notice of how the move brought the thread. Whether there's one.
+    pub fn forget_move_notes(&mut self, id: &MoveId) -> bool {
+        let moved = self
+            .threads
+            .iter_mut()
+            .flat_map(|thread| &mut thread.moves)
+            .find(|moved| moved.id == *id && !moved.notes.is_empty());
+        let Some(moved) = moved else {
+            return false;
+        };
+        moved.notes.clear();
+        self.changed();
+        true
+    }
+
     /// Notes what was sent of the folder of a thread that moves.
     pub fn set_left_folder(&mut self, id: ThreadId, left: Option<LeftFolder>) {
         if let Some(moving) = self

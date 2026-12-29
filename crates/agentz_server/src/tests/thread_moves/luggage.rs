@@ -284,6 +284,14 @@ async fn a_queue_goes_on_and_later_changes_are_named() {
     );
     assert!(there.client.queued_texts(moved).is_empty());
     assert!(!there.folder(moved).join("late.txt").exists());
+    // Closing the notice is for good.
+    let id = there.thread(moved).moves[0].id.clone();
+    there
+        .client
+        .release(&id, Release::Dismissed)
+        .await
+        .expect("closes it");
+    assert!(there.thread(moved).moves[0].notes.is_empty());
 }
 
 /// A thread that waits for its account's limit to reset waits on there on the same login, and

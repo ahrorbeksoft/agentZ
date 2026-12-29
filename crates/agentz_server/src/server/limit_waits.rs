@@ -38,6 +38,7 @@ impl Server {
             return;
         }
         self.failed_turns.remove(&thread_id);
+        self.forget_failed_move(thread_id);
         self.projects.set_continues_at(thread_id, None);
         self.projects.set_thread_failure(thread_id, None);
     }

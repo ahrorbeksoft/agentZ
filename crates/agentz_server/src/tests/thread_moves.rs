@@ -9,6 +9,7 @@ use super::*;
 use agentz_protocol::thread_move::{
     MoveCheck, MoveId, MoveRequest, MoveResponse, MoveState, MovedMachine, Release,
 };
+use projects::TurnFailure;
 
 fn move_id(number: u8) -> MoveId {
     MoveId(format!("{number:032x}"))
@@ -277,11 +278,12 @@ async fn an_app_that_goes_gives_back_only_what_it_was_sending() {
         })
         .await;
     watching.prompt_and_wait(thread_id, "again").await;
+    // The user went on here, so why it failed is gone already.
+    assert_eq!(watching.move_state(thread_id), None);
     watching
         .release(&id, Release::Dismissed)
         .await
         .expect("dismisses");
-    assert_eq!(watching.move_state(thread_id), None);
 
     let mut moving = server.connect().await;
     let id = move_id(2);
@@ -323,6 +325,81 @@ async fn an_app_that_goes_gives_back_only_what_it_was_sending() {
         .await
         .expect("keeps it");
     watching.prompt_and_wait(thread_id, "kept").await;
+}
+
+/// A failed move shows in the list, and what was queued, which may be meant for the other
+/// machine, waits until the user goes on here: by closing the error or by writing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_move_holds_the_queue_until_the_user_goes_on() {
+    let Some(server) = start_with_repository().await else {
+        return;
+    };
+    let mut client = server.connect().await;
+    client.watch_session().await;
+    let thread_id = client.create_thread(&server).await;
+    client.prompt_ready(thread_id, "hello").await;
+    let failure = |client: &TestClient| {
+        client
+            .project_thread(thread_id)
+            .and_then(|thread| thread.failure)
+    };
+
+    for (number, queued) in [(1, "first"), (2, "second")] {
+        let id = move_id(number);
+        client.pack(&id, thread_id).await.expect("packs");
+        server
+            .handle
+            .on_server(move |server| {
+                server.queue_for_test(thread_id, PromptPart::text(queued));
+                server.let_queue_go_for_test(thread_id);
+            })
+            .await;
+        client
+            .release(&id, Release::Failed("The line dropped.".into()))
+            .await
+            .expect("fails");
+        assert_eq!(failure(&client), Some(TurnFailure::CouldNotMove));
+        // The queue is looked at after each request.
+        client.wait_until_ready(thread_id).await;
+        client.ok(Request::Ping).await;
+        client.ok(Request::Ping).await;
+        assert_eq!(client.queued_texts(thread_id), [queued]);
+        assert!(
+            !client
+                .user_messages(thread_id)
+                .contains(&queued.to_string())
+        );
+
+        if number == 1 {
+            client
+                .release(&id, Release::Dismissed)
+                .await
+                .expect("closes it");
+        } else {
+            client
+                .ok(Request::Prompt {
+                    connection: ConnectionId::Thread(thread_id),
+                    prompt: PromptPart::text("last"),
+                    message_id: None,
+                })
+                .await;
+        }
+        assert_eq!(client.move_state(thread_id), None);
+        assert_eq!(failure(&client), None);
+        client
+            .wait_until(|client| {
+                client.queued_texts(thread_id).is_empty()
+                    && client
+                        .user_messages(thread_id)
+                        .contains(&queued.to_string())
+                    && !client.thread(ConnectionId::Thread(thread_id)).is_working()
+            })
+            .await;
+    }
+    assert_eq!(
+        client.user_messages(thread_id),
+        ["hello", "first", "second", "last"]
+    );
 }
 
 async fn eventually_async(
