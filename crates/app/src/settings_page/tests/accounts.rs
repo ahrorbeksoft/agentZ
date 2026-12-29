@@ -10,14 +10,7 @@ use super::*;
 fn adding_an_account_is_a_dialog_from_login_to_result(cx: &mut TestAppContext) {
     let hour = Duration::from_secs(3600);
     let mock = AgentId::new("mock");
-    let mut mock_listing = listing(
-        "mock",
-        "Mock",
-        InstallState::Installed {
-            version: "2.0.0".into(),
-            update_available: false,
-        },
-    );
+    let mut mock_listing = listing("mock", "Mock", InstallState::installed("2.0.0"));
     mock_listing.accounts = Some(AccountSupport {
         folder: "/tmp/agentz-test/accounts/mock".into(),
         reads_usage: true,
@@ -256,14 +249,7 @@ fn adding_an_account_is_a_dialog_from_login_to_result(cx: &mut TestAppContext) {
 fn several_accounts_are_lines_whose_cards_open_in_a_dialog(cx: &mut TestAppContext) {
     let hour = Duration::from_secs(3600);
     let mock = AgentId::new("mock");
-    let mut mock_listing = listing(
-        "mock",
-        "Mock",
-        InstallState::Installed {
-            version: "2.0.0".into(),
-            update_available: false,
-        },
-    );
+    let mut mock_listing = listing("mock", "Mock", InstallState::installed("2.0.0"));
     mock_listing.accounts = Some(AccountSupport {
         folder: "/tmp/agentz-test/accounts/mock".into(),
         reads_usage: true,
@@ -599,14 +585,7 @@ fn several_accounts_are_lines_whose_cards_open_in_a_dialog(cx: &mut TestAppConte
 /// offers Add Account, though the server refuses to run it on its own login.
 #[gpui::test]
 fn an_agent_without_accounts_asks_for_one(cx: &mut TestAppContext) {
-    let mut mock_listing = listing(
-        "mock",
-        "Mock",
-        InstallState::Installed {
-            version: "2.0.0".into(),
-            update_available: false,
-        },
-    );
+    let mut mock_listing = listing("mock", "Mock", InstallState::installed("2.0.0"));
     mock_listing.accounts = Some(AccountSupport {
         folder: "/tmp/agentz-test/accounts/mock".into(),
         ..AccountSupport::default()
@@ -648,14 +627,7 @@ fn an_agent_without_accounts_asks_for_one(cx: &mut TestAppContext) {
 /// scroll lag.
 #[gpui::test]
 fn an_agents_page_lays_out_only_the_account_lines_in_view(cx: &mut TestAppContext) {
-    let mut mock_listing = listing(
-        "mock",
-        "Mock",
-        InstallState::Installed {
-            version: "2.0.0".into(),
-            update_available: false,
-        },
-    );
+    let mut mock_listing = listing("mock", "Mock", InstallState::installed("2.0.0"));
     mock_listing.accounts = Some(AccountSupport {
         folder: "/tmp/agentz-test/accounts/mock".into(),
         reads_usage: true,

@@ -6,14 +6,7 @@ use super::*;
 #[gpui::test]
 fn the_tabs_show_the_picked_accounts_settings(cx: &mut TestAppContext) {
     let mock = AgentId::new("mock");
-    let mut mock_listing = listing(
-        "mock",
-        "Mock",
-        InstallState::Installed {
-            version: "2.0.0".into(),
-            update_available: false,
-        },
-    );
+    let mut mock_listing = listing("mock", "Mock", InstallState::installed("2.0.0"));
     mock_listing.accounts = Some(AccountSupport {
         folder: "/tmp/agentz-test/accounts/mock".into(),
         copies_settings_files: true,
@@ -260,14 +253,7 @@ fn the_tabs_show_the_picked_accounts_settings(cx: &mut TestAppContext) {
 #[gpui::test]
 fn accounts_use_shared_settings_unless_they_set_their_own(cx: &mut TestAppContext) {
     let mock = AgentId::new("mock");
-    let mut mock_listing = listing(
-        "mock",
-        "Mock",
-        InstallState::Installed {
-            version: "2.0.0".into(),
-            update_available: false,
-        },
-    );
+    let mut mock_listing = listing("mock", "Mock", InstallState::installed("2.0.0"));
     mock_listing.accounts = Some(AccountSupport {
         folder: "/tmp/agentz-test/accounts/mock".into(),
         ..AccountSupport::default()
@@ -533,14 +519,7 @@ fn the_models_tab_stars_hides_orders_and_filters_the_agents_models(cx: &mut Test
         registry.update(cx, |registry, cx| {
             registry.set_snapshot(
                 RegistrySnapshot {
-                    agents: vec![listing(
-                        "mock",
-                        "Mock",
-                        InstallState::Installed {
-                            version: "2.0.0".into(),
-                            update_available: false,
-                        },
-                    )],
+                    agents: vec![listing("mock", "Mock", InstallState::installed("2.0.0"))],
                     is_fetching: false,
                     fetch_error: None,
                 },
@@ -641,14 +620,7 @@ fn the_models_tab_stars_hides_orders_and_filters_the_agents_models(cx: &mut Test
 #[gpui::test]
 fn an_account_can_keep_its_own_models(cx: &mut TestAppContext) {
     let mock = AgentId::new("mock");
-    let mut mock_listing = listing(
-        "mock",
-        "Mock",
-        InstallState::Installed {
-            version: "2.0.0".into(),
-            update_available: false,
-        },
-    );
+    let mut mock_listing = listing("mock", "Mock", InstallState::installed("2.0.0"));
     mock_listing.accounts = Some(AccountSupport {
         folder: "/tmp/agentz-test/accounts/mock".into(),
         ..AccountSupport::default()

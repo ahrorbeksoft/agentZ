@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use agentz_protocol::ConnectionId;
-use agentz_protocol::agents::{AgentId, InstallState};
+use agentz_protocol::agents::AgentId;
 use agentz_protocol::diff::{DiffScope, DiffStatus, FileChange};
 use agentz_protocol::thread::{ConnectionStatus, Entry};
 use futures::FutureExt as _;
@@ -68,7 +68,7 @@ impl Server {
             .registry_snapshot()
             .agents
             .iter()
-            .filter(|agent| matches!(agent.install_state, InstallState::Installed { .. }))
+            .filter(|agent| agent.install_state.is_installed())
             // Only those agentZ runs: on an account it keeps.
             .filter_map(|agent| {
                 let default_account = self.accounts.get(agent.id()).new_thread_account();

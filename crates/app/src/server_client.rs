@@ -11,7 +11,7 @@ use agentz_client::Connection;
 #[cfg(not(target_family = "wasm"))]
 use agentz_client::ssh::{Ssh, UploadProgress};
 use agentz_protocol::accounts::{AgentAccount, AgentAccounts};
-use agentz_protocol::agents::{AgentId, AgentSettings, InstallState};
+use agentz_protocol::agents::{AgentId, AgentSettings};
 use agentz_protocol::artifacts::{
     Artifact, ArtifactRequest, Artifacts, DesignDefaults, DesignSettings, PageTheme,
 };
@@ -458,10 +458,10 @@ impl ServerClient {
     }
 
     pub fn is_installed(&self, agent_id: &AgentId, cx: &App) -> bool {
-        matches!(
-            self.registry.read(cx).install_state(agent_id),
-            InstallState::Installed { .. }
-        )
+        self.registry
+            .read(cx)
+            .install_state(agent_id)
+            .is_installed()
     }
 
     /// The agent a new draft on this machine starts with: that of its newest thread, as t3code

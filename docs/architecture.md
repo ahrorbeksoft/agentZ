@@ -350,7 +350,7 @@ list, most of them unused (`unused_workspace_dependencies` is allowed).
 | `code_highlight` | An opened file's code in the theme's colors, as Zed gives them: tree-sitter grammars with Zed's `highlights.scm` and `injections.scm` queries (`queries/`, their provenance in `LICENSES.md` there), a file's language by its name or first line (`languages.rs`), and `highlight`, which gives up on a file over 8 MB or after 10 seconds. Native only: the web app builds without it. |
 | `agent_thread` | One ACP connection and session: process, protocol, entries, permissions, requests for input (elicitations), config options, login (with an API key, a gateway, a browser or a terminal), the reported account, logout, reload, the per-turn hook; where a thread's images and uploaded files are kept (`attachments.rs`); ACP v2 under the SDK's v1 connection (`acp_v2.rs` with `acp_v2/`), on `agent-client-protocol` 5.10.0 (ACP schema 1.26.1) as Zed (`Client.v1()`, `v1::schema`). Each feature is a module beside the crate root: connecting (`connection.rs`), the process (`process.rs`), sessions (`sessions.rs`, `interrupted_sessions.rs`, `session_listing.rs`), turns (`turns.rs`, `steering.rs`, `own_work.rs`, `antigravity_outcome.rs`), what the agent streams (`updates.rs`, `tool_calls.rs`), permissions and elicitations (`permissions.rs`), logins (`logins.rs`), modes (`modes.rs`), subagents (`subagents.rs`), transcripts (`transcripts.rs`) and handing off (`hand_off.rs`); the tests are in `tests/`. `test_support/mock_agent.py` is the scripted test agent. |
 | `projects` | `ProjectStore` (`store.rs`, its methods for threads in `store/`): projects, threads (`thread.rs`, and subthread tasks, `task.rs`), workspaces, scope, order, pins; `saving.rs` writes state files; `order_key.rs` is t3code's fractional order keys; `state.json`. |
-| `registry` | `AgentRegistryStore`: the ACP Registry (`index.rs`), installs (binary archives, or npm) and launch commands (`install.rs`); `node_runtime.rs` finds or downloads Node.js. |
+| `registry` | `AgentRegistryStore`: the ACP Registry (`index.rs`), installs (binary archives, or npm) and launch commands (`install.rs`), from what each was installed as until it's updated (`install_record.rs`); an agent stays installed while it updates and when that fails, with the reason; `node_runtime.rs` finds or downloads Node.js. |
 | `paths` | Data locations (`AGENTZ_DATA_DIR` overrides). |
 | `window_pictures` | Copying a picture for behind the window into `backgrounds/`: turned, scaled down and once more softened (HEIC through `sips`). The app copies the desktop's; the server, a browser's. |
 | `text_input` | The text field: one line that scrolls sideways to keep the cursor in view, or several that wrap and grow from a resting height (`min_lines`) to a limit, then scroll (`multi_line` with line breaks, as the composer's; `wrapping` without, as a form's text field's). The composer's chips, and the copy that takes them along (`CopiedChip`). Its text and undo (the latest 200 edits, within 16 MB of text) are in `content.rs`, layout and painting in `element.rs` (the text is shaped once a frame, its measured lines kept for the layout, and only the lines in view are painted), keys and the mouse in `actions.rs`, the input method in `input_handler.rs`, and the edit menu in `edit_menu.rs`: every input asks for the software keyboard when it's tapped (`Window::request_virtual_keyboard`, a no-op off touch web), and a right-click or a long press opens the one menu every input shares (Cut, Copy, Paste, Paste as Plain Text where the owner pastes, Select All). A long press first selects the word under the finger, and on a touch screen the input keeps focus while the menu is up, the rows finger-sized without key hints. |
@@ -555,8 +555,8 @@ for the server's designated requirement, so it survives updates as the app's doe
   one Update in the title bar covers outdated installed registry agents on every connected
   machine, the app's installed update, and every outdated or
   too-old server, which lose their own machine marks (offline and attention marks stay).
-  Updates run in order: agents first (per machine, showing `"updating <name> (1/n)"` progress;
-  running turns finish on their current agent and switch when idle via `server/agent_updates.rs`),
+  Updates run in order: agents first (every machine's at once, showing
+  `"updating 3 agents (1/3)"` progress; a machine gone for 30 seconds fails; running turns finish on their current agent and switch when idle via `server/agent_updates.rs`),
   then servers, then the app last; failures stay in the list with Retry. The button shows
   `"Updating i/n…"` while multiple rows run, and a manual Check for Updates… refreshes every
   connected machine's registry. In the browser, `web_check.rs` compares
@@ -584,8 +584,8 @@ for the server's designated requirement, so it survives updates as the app's doe
   "Updating…" and the list each one's step ("downloading 42%", "handing off", "done").
   Download, checksum, install and not-back failures, the app's own download included, turn
   it red ("devbox1 failed", "2 failed") with each reason in the list and Retry, which runs
-  the Update again for what's still out of date; the app waits ("ready, restarts last"). A
-  failed hand-off still asks at once in today's dialog (`restart_after_failed_handoff`).
+  the Update again for what's still out of date; while a server failed the app waits ("ready,
+  restarts last"), but a failed agent doesn't keep it from restarting. A failed hand-off still asks at once in today's dialog (`restart_after_failed_handoff`).
 - **Website** (`site/`, `.github/workflows/pages.yml`): the landing page on GitHub Pages,
   published when `site/` changes: the hero with the agents' icons from the ACP Registry
   (`site/images/agents/`), then a section per feature, each with a window and a detail cut out

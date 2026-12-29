@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 use agentz_protocol::accounts::{AccountChoice, AccountId};
-use agentz_protocol::agents::{AgentId, AgentListing, AgentSessions};
+use agentz_protocol::agents::{AgentId, AgentListing, AgentSessions, InstallState};
 use gpui::{AnyElement, App, Context, Entity, Focusable, Window};
 use text_input::{TextInput, TextInputEvent};
 use ui::{ContextMenu, DropdownMenu, PopoverMenu, ScrollableHandle as _, Tooltip, prelude::*};
@@ -123,6 +123,10 @@ impl SettingsPage {
             .map_or((None, false), |(version, update_available)| {
                 (Some(version), update_available)
             });
+        let update_error = listing.and_then(|agent| match &agent.install_state {
+            InstallState::Installed { update_error, .. } => update_error.clone(),
+            _ => None,
+        });
         let description = listing
             .map(|agent| agent.description().clone())
             .filter(|description| !description.trim().is_empty());
@@ -234,8 +238,14 @@ impl SettingsPage {
                     ),
             )
             .when(update_available, |row| {
-                row.child(
-                    ActionButton::new("agent-update", "Update")
+                let install = self.install_listener(&id, cx);
+                row.child(match update_error {
+                    Some(error) => div()
+                        .id("agent-update-error")
+                        .tooltip(Tooltip::text(error))
+                        .child(ActionButton::new("agent-update", "Retry").on_click(install))
+                        .into_any_element(),
+                    None => ActionButton::new("agent-update", "Update")
                         .style(ActionStyle::Primary)
                         .on_click(self.install_listener(&id, cx)),
                 )

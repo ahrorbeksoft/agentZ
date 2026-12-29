@@ -211,10 +211,10 @@ impl SettingsPage {
         let colors = cx.theme().colors().clone();
         let id = agent.id().clone();
         let name = agent.name().clone();
+        // Its files are being replaced, so it can't be started to show its page.
+        let is_installing = agent.install_state.is_installing();
         let (detail, has_update) =
             installed_version(agent).unwrap_or_else(|| ("Installing…".into(), false));
-        // Its files are being replaced, so it can't be started to show its page.
-        let is_installing = matches!(agent.install_state, InstallState::Installing);
         let row_id = format!("agent-row-{}", id.0);
         h_flex()
             .id(SharedString::from(row_id.clone()))
@@ -240,11 +240,10 @@ impl SettingsPage {
             )
             .when(has_update, |row| {
                 row.child(
-                    Button::new(
+                    update_button(
                         SharedString::from(format!("agent-update-{}", id.0)),
-                        "Update",
+                        &agent.install_state,
                     )
-                    .style(ButtonStyle::Tinted(TintColor::Accent))
                     .label_size(LabelSize::Small)
                     .on_click(self.install_listener(&id, cx)),
                 )
@@ -458,7 +457,7 @@ impl SettingsPage {
                     .on_click(self.install_listener(&id, cx))
                     .into_any_element(),
             ),
-            InstallState::Installing => actions.push(
+            state if state.is_installing() => actions.push(
                 Button::new(element_id("installing"), "Installing…")
                     .style(ButtonStyle::OutlinedGhost)
                     .disabled(true)
@@ -469,8 +468,7 @@ impl SettingsPage {
             } => {
                 if *update_available {
                     actions.push(
-                        Button::new(element_id("update"), "Update")
-                            .style(ButtonStyle::Tinted(TintColor::Accent))
+                        update_button(element_id("update"), &agent.install_state)
                             .on_click(self.install_listener(&id, cx))
                             .into_any_element(),
                     );
@@ -489,11 +487,9 @@ impl SettingsPage {
                         .into_any_element(),
                 );
             }
+            InstallState::Installing => {}
             InstallState::Failed(error) => actions.push(
-                Button::new(element_id("retry"), "Retry")
-                    .style(ButtonStyle::Outlined)
-                    .color(Color::Error)
-                    .tooltip(Tooltip::text(error.clone()))
+                retry_button(element_id("retry"), error.clone())
                     .on_click(self.install_listener(&id, cx))
                     .into_any_element(),
             ),
@@ -681,11 +677,13 @@ fn version_label(version: &str) -> String {
 }
 
 /// The installed version, with the registry's newer one when there is one, and whether there
-/// is.
+/// is. None while it installs or updates.
 pub(super) fn installed_version(agent: &AgentListing) -> Option<(SharedString, bool)> {
     let InstallState::Installed {
         version,
         update_available,
+        is_updating: false,
+        ..
     } = &agent.install_state
     else {
         return None;
@@ -702,13 +700,28 @@ pub(super) fn installed_version(agent: &AgentListing) -> Option<(SharedString, b
     Some((label.into(), *update_available))
 }
 
-/// Whether an agent belongs with the installed ones. An agent being updated reports
-/// Installing, so an agent being installed for the first time joins them a little early.
+/// Update, or Retry once updating failed, which says why.
+pub(super) fn update_button(id: impl Into<ElementId>, state: &InstallState) -> Button {
+    match state {
+        InstallState::Installed {
+            update_error: Some(error),
+            ..
+        } => retry_button(id, error.clone()),
+        _ => Button::new(id, "Update").style(ButtonStyle::Tinted(TintColor::Accent)),
+    }
+}
+
+fn retry_button(id: impl Into<ElementId>, error: SharedString) -> Button {
+    Button::new(id, "Retry")
+        .style(ButtonStyle::Outlined)
+        .color(Color::Error)
+        .tooltip(Tooltip::text(error))
+}
+
+/// Whether an agent belongs with the installed ones. One being installed for the first time
+/// joins them a little early, so its row shows how it goes.
 pub(crate) fn counts_as_installed(state: &InstallState) -> bool {
-    matches!(
-        state,
-        InstallState::Installed { .. } | InstallState::Installing
-    )
+    state.is_installed() || state.is_installing()
 }
 
 /// An agent's logo on a neutral tile, in its own color or else at full contrast: the ACP

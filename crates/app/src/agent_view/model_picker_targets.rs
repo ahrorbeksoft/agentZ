@@ -4,7 +4,7 @@
 
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::accounts::{AccountChoice, AccountId, AgentAccounts};
-use agentz_protocol::agents::{AgentId, InstallState};
+use agentz_protocol::agents::AgentId;
 use gpui::{App, Context, Window};
 
 use crate::app_settings::AppSettingsStore;
@@ -67,11 +67,7 @@ impl AgentView {
                 .agents()
                 .iter()
                 .filter(|agent| {
-                    agent.supports_current_platform()
-                        && matches!(
-                            registry.install_state(agent.id()),
-                            InstallState::Installed { .. }
-                        )
+                    agent.supports_current_platform() && agent.install_state.is_installed()
                 })
                 .map(|agent| (agent.id().clone(), agent.name().clone()))
                 .collect()

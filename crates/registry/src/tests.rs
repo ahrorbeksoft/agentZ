@@ -2,6 +2,7 @@ use std::path::Path;
 
 use super::*;
 use crate::download::AssetKind;
+use crate::download::tests::StaticResponseClient;
 use crate::index::registry_agents_from_index;
 use crate::install::{
     RegistryArchiveKind, binary_command_path, bounded_npm_package_spec, read_package_executable,
@@ -271,10 +272,7 @@ async fn store_loads_the_cache_and_keeps_it_when_a_refresh_fails() {
     );
     assert_eq!(
         store.install_state(&binary_agent),
-        InstallState::Installed {
-            version: "0.9.0".into(),
-            update_available: false,
-        }
+        InstallState::installed("0.9.0")
     );
     let command = command.await.expect("command");
     assert!(command.path.starts_with(dir.path().join("binary-agent")));
@@ -312,5 +310,186 @@ fn scans_installed_versions() {
     assert_eq!(
         installed.get(&AgentId::new("npx-agent")),
         Some(&SharedString::from("1.2.1"))
+    );
+}
+
+/// An update runs on an installed agent: it stays installed while the update runs and when it
+/// fails, and says why it failed until it's up to date.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_stays_installed_while_its_update_runs_and_fails() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    std::fs::write(dir.path().join("registry.json"), SAMPLE_INDEX).expect("write");
+    std::fs::create_dir_all(dir.path().join("binary-agent").join("0.8.0")).expect("mkdir");
+    let (mut store, mut inbox) = AgentRegistryStore::new(
+        tokio::runtime::Handle::current(),
+        Arc::new(http_client::BlockedHttpClient),
+        futures::future::ready(()).boxed().shared(),
+        dir.path().to_path_buf(),
+        dir.path().join("node"),
+    );
+    store.handle(inbox.next().await.expect("cache message"));
+    let id = AgentId::new("binary-agent");
+    assert_eq!(store.install_state(&id), InstallState::outdated("0.8.0"));
+
+    store.install(&id);
+    let state = store.install_state(&id);
+    assert!(state.is_installed() && state.is_installing(), "{state:?}");
+
+    store.handle(inbox.next().await.expect("install message"));
+    let update_error = |store: &AgentRegistryStore| match store.install_state(&id) {
+        InstallState::Installed {
+            is_updating: false,
+            update_error,
+            ..
+        } => update_error,
+        state => panic!("expected an installed agent, got {state:?}"),
+    };
+    assert!(update_error(&store).is_some());
+
+    // Reading the registry again finds the old version, which says nothing about the error.
+    store.refresh();
+    store.handle(inbox.next().await.expect("refresh message"));
+    assert!(update_error(&store).is_some());
+
+    std::fs::remove_dir_all(dir.path().join("binary-agent")).expect("remove");
+    std::fs::create_dir_all(dir.path().join("binary-agent").join("0.9.0")).expect("mkdir");
+    store.refresh();
+    store.handle(inbox.next().await.expect("refresh message"));
+    assert_eq!(store.install_state(&id), InstallState::installed("0.9.0"));
+}
+
+fn one_agent(distribution: &str, version: &str) -> RegistryAgent {
+    let index: RegistryIndex = serde_json::from_str(&format!(
+        r#"{{"version": "1.0.0", "extensions": [], "agents": [{{
+            "id": "agent", "name": "Agent", "version": "{version}", "description": "",
+            "distribution": {distribution}
+        }}]}}"#
+    ))
+    .expect("valid index");
+    registry_agents_from_index(index, vec![None]).remove(0)
+}
+
+fn binary_agent(archive: &str, version: &str) -> RegistryAgent {
+    let platform = crate::index::current_platform_key().expect("a platform");
+    one_agent(
+        &format!(
+            r#"{{"binary": {{"{platform}": {{
+                "archive": "https://example.com/{archive}", "cmd": "./agent", "args": ["serve"]
+            }}}}}}"#
+        ),
+        version,
+    )
+}
+
+/// An agent the registry moved to another npm package, or from npm to a binary, starts as it
+/// was installed until it's updated, and only what the update installed is there after it.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_agent_starts_as_installed_after_the_registry_moves_it() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = tempfile::tempdir().expect("temp dir");
+    let registry_dir = dir.path().join("registry");
+    // Installs as npm does: the package beside those there, and named in the manifest.
+    let fake_npm = dir.path().join("npm");
+    std::fs::write(
+        &fake_npm,
+        r#"#!/bin/sh
+name="${2%@*}"; version="${2##*@}"
+mkdir -p "node_modules/$name"
+echo '#!/usr/bin/env node' > "node_modules/$name/cli.js"
+echo "{\"version\": \"$version\", \"bin\": \"cli.js\"}" > "node_modules/$name/package.json"
+echo "\"$name\": \"$version\"" >> dependencies
+echo "{\"dependencies\": {$(paste -sd, dependencies)}}" > package.json
+"#,
+    )
+    .expect("write");
+    std::fs::set_permissions(&fake_npm, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let node_runtime = NodeRuntime::with_node_for_test(
+        dir.path().join("node"),
+        Node::System {
+            node: "/usr/bin/false".into(),
+            npm: fake_npm,
+        },
+    );
+    let client = StaticResponseClient {
+        status: 200,
+        body: b"#!/bin/sh\n".to_vec(),
+    };
+    let id = AgentId::new("agent");
+    let install = async |agent: &RegistryAgent| {
+        install_agent(agent, &registry_dir, &client, &node_runtime)
+            .await
+            .expect("install");
+        let installed = scan_installed_versions(&registry_dir);
+        installed.get(&id).cloned().expect("installed")
+    };
+    let command = async |agent: &RegistryAgent, version: &str| {
+        agent_command(agent, version, &registry_dir, &node_runtime)
+            .await
+            .expect("command")
+    };
+
+    let first = one_agent(
+        r#"{"npx": {"package": "a-package@1.0.0", "args": ["acp"]}}"#,
+        "1.0.0",
+    );
+    let moved = one_agent(
+        r#"{"npx": {"package": "b-package@2.0.0", "args": ["--acp"]}}"#,
+        "2.0.0",
+    );
+    let binary = binary_agent("agent", "3.0.0");
+    let modules = registry_dir.join("npx/agent/node_modules");
+
+    assert_eq!(install(&first).await, "1.0.0");
+    for registry_now in [&first, &moved, &binary] {
+        let command = command(registry_now, "1.0.0").await;
+        let script = modules.join("a-package/cli.js");
+        assert_eq!(command.args, [script.to_string_lossy().as_ref(), "acp"]);
+    }
+    assert_eq!(install(&moved).await, "2.0.0");
+    let updated = command(&moved, "2.0.0").await;
+    let script = modules.join("b-package/cli.js");
+    assert_eq!(updated.args, [script.to_string_lossy().as_ref(), "--acp"]);
+
+    assert_eq!(install(&binary).await, "3.0.0");
+    let updated = command(&binary, "3.0.0").await;
+    assert_eq!(updated.path, registry_dir.join("agent/3.0.0/agent"));
+    assert_eq!(updated.args, ["serve"]);
+    assert!(!registry_dir.join("npx/agent").exists());
+}
+
+/// A download without the command the registry names doesn't read as installed, so the version
+/// before it goes on and installing again tries again.
+#[tokio::test]
+async fn a_download_without_its_command_isnt_installed() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let node_runtime = NodeRuntime::new(
+        dir.path().join("node"),
+        Arc::new(http_client::BlockedHttpClient),
+    );
+    let registry_dir = dir.path().join("registry");
+    let client = StaticResponseClient {
+        status: 200,
+        body: b"#!/bin/sh\n".to_vec(),
+    };
+    let id = AgentId::new("agent");
+    let install = async |agent: RegistryAgent| {
+        let result = install_agent(&agent, &registry_dir, &client, &node_runtime).await;
+        let version = scan_installed_versions(&registry_dir).get(&id).cloned();
+        (result.is_ok(), version)
+    };
+
+    assert_eq!(
+        install(binary_agent("agent", "1.0.0")).await,
+        (true, Some("1.0.0".into()))
+    );
+    assert_eq!(
+        install(binary_agent("something-else", "2.0.0")).await,
+        (false, Some("1.0.0".into()))
+    );
+    assert_eq!(
+        install(binary_agent("agent", "2.0.0")).await,
+        (true, Some("2.0.0".into()))
     );
 }

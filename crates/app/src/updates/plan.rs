@@ -203,6 +203,7 @@ fn machine_agents_row(client: &Entity<ServerClient>, cx: &App) -> Option<Machine
             InstallState::Installed {
                 version,
                 update_available: true,
+                ..
             } => Some(AgentUpdateRow {
                 id: listing.metadata.id.clone(),
                 name: listing.metadata.name.clone(),

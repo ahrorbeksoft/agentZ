@@ -8,7 +8,7 @@ use agentz_protocol::agents::{
     AgentCommand, AgentId, AgentListing, InstallState, RegistryAgentMetadata, RegistrySnapshot,
 };
 use agentz_protocol::{CAPABILITY_HAND_OFF, Request, Response};
-use gpui::{App, Entity, TestAppContext};
+use gpui::{App, Entity, TestAppContext, VisualTestContext};
 
 use super::button::{ButtonState, button_state};
 use super::plan::UpdatePlan;
@@ -76,30 +76,21 @@ fn one_update_runs_agents_before_servers(cx: &mut TestAppContext) {
                     "claude",
                     "Claude Agent",
                     "0.119.0",
-                    InstallState::Installed {
-                        version: "0.118.1".into(),
-                        update_available: true,
-                    },
+                    InstallState::outdated("0.118.1"),
                     false,
                 ),
                 listing(
                     "codex",
                     "Codex",
                     "2.16.1",
-                    InstallState::Installed {
-                        version: "2.16.1".into(),
-                        update_available: false,
-                    },
+                    InstallState::installed("2.16.1"),
                     false,
                 ),
                 listing(
                     "custom",
                     "Custom",
                     "1.0.0",
-                    InstallState::Installed {
-                        version: "0.9.0".into(),
-                        update_available: true,
-                    },
+                    InstallState::outdated("0.9.0"),
                     true,
                 ),
             ],
@@ -151,10 +142,7 @@ fn one_update_runs_agents_before_servers(cx: &mut TestAppContext) {
                 "claude",
                 "Claude Agent",
                 "0.119.0",
-                InstallState::Installed {
-                    version: "0.119.0".into(),
-                    update_available: false,
-                },
+                InstallState::installed("0.119.0"),
                 false,
             )],
             cx,
@@ -166,72 +154,166 @@ fn one_update_runs_agents_before_servers(cx: &mut TestAppContext) {
     assert_eq!(*order.borrow(), ["agent:claude", "server"]);
 }
 
-/// An agent update failure shows up in `failures()` and blocks restarting the app.
-#[gpui::test]
-fn failed_agent_update_surfaces_with_retry(cx: &mut TestAppContext) {
-    let client_slot: Rc<RefCell<Option<Entity<ServerClient>>>> = Rc::default();
-    cx.update(|cx| {
+/// This Mac's server on 0.7.1, with Claude Agent and Codex outdated, in an open window.
+fn open_with_outdated_agents(
+    cx: &mut TestAppContext,
+) -> (
+    Entity<ServerClient>,
+    Rc<RefCell<Vec<String>>>,
+    &mut VisualTestContext,
+) {
+    let asked: Rc<RefCell<Vec<String>>> = Rc::default();
+    let client = cx.update(|cx| {
         crate::init_for_test(cx);
         crate::sidebar::init(cx);
         init_for_test(cx);
         let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
-        set_registry(
-            &client,
-            vec![listing(
-                "claude",
-                "Claude Agent",
-                "0.119.0",
-                InstallState::Installed {
-                    version: "0.118.1".into(),
-                    update_available: true,
-                },
-                false,
-            )],
-            cx,
-        );
+        let outdated = || InstallState::outdated("1.0.0");
+        set_agents(&client, outdated(), outdated(), cx);
         client.update(cx, |client, cx| {
             client.set_online_for_test(cx);
             client.set_server_version_for_test("0.7.1");
-            client.answer_for_test(|request| match request {
-                Request::InstallAgent(_) => Some(Response::Ok),
+            client.add_capability_for_test(CAPABILITY_HAND_OFF);
+            let asked = asked.clone();
+            client.answer_for_test(move |request| match request {
+                Request::InstallAgent(id) => {
+                    asked.borrow_mut().push(id.to_string());
+                    Some(Response::Ok)
+                }
+                Request::HandOff { .. } => Some(Response::Ok),
                 _ => None,
             });
         });
-        *client_slot.borrow_mut() = Some(client.clone());
-        crate::machines::init_for_test(vec![client], cx);
+        crate::machines::init_for_test(vec![client.clone()], cx);
+        client
     });
     let (_shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
     cx.run_until_parked();
+    (client, asked, cx)
+}
 
+fn set_agents(
+    client: &Entity<ServerClient>,
+    claude: InstallState,
+    codex: InstallState,
+    cx: &mut App,
+) {
+    set_registry(
+        client,
+        vec![
+            listing("claude", "Claude Agent", "2.0.0", claude, false),
+            listing("codex", "Codex", "2.0.0", codex, false),
+        ],
+        cx,
+    );
+}
+
+/// Claude Agent as the server has it after an update that failed: installed still.
+fn failed_update() -> InstallState {
+    InstallState::Installed {
+        version: "1.0.0".into(),
+        update_available: true,
+        is_updating: false,
+        update_error: Some("network error".into()),
+    }
+}
+
+/// A machine's agents update at once, and one that fails says why as soon as the server does,
+/// with Retry.
+#[gpui::test]
+fn failed_agent_update_surfaces_with_retry(cx: &mut TestAppContext) {
+    let (client, asked, cx) = open_with_outdated_agents(cx);
     click(cx, "update-button");
     click(cx, "update-dialog-update");
-    cx.run_until_parked();
+    assert_eq!(*asked.borrow(), ["claude", "codex"]);
 
-    let client = client_slot.borrow().clone().expect("client");
     cx.update(|_, cx| {
-        set_registry(
-            &client,
-            vec![listing(
-                "claude",
-                "Claude Agent",
-                "0.119.0",
-                InstallState::Failed("network error".into()),
-                false,
-            )],
-            cx,
-        );
+        let updating = InstallState::Installed {
+            version: "1.0.0".into(),
+            update_available: true,
+            is_updating: true,
+            update_error: None,
+        };
+        set_agents(&client, failed_update(), updating, cx)
     });
     cx.executor().advance_clock(Duration::from_secs(1));
     cx.run_until_parked();
+    let rows = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let updates = Updates::global(cx);
+            let run = updates.read(cx).run().expect("run");
+            (run.finished, run.rows[0].state.clone())
+        })
+    };
+    assert_eq!(
+        rows(cx),
+        (false, RowState::Working("updating 2 agents (1/2)".into()))
+    );
 
     cx.update(|_, cx| {
-        let updates = Updates::global(cx);
-        let updates = updates.read(cx);
-        let run = updates.run().expect("run");
-        assert!(run.finished);
-        assert!(matches!(run.rows[0].state, RowState::Failed(_)));
-        assert_eq!(updates.failures().len(), 1);
+        set_agents(
+            &client,
+            failed_update(),
+            InstallState::installed("2.0.0"),
+            cx,
+        )
     });
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert_eq!(
+        rows(cx),
+        (true, RowState::Failed("Claude Agent: network error".into()))
+    );
+    assert_eq!(
+        cx.update(|_, cx| Updates::global(cx).read(cx).failures().len()),
+        1
+    );
+
+    asked.borrow_mut().clear();
+    cx.update(|window, cx| {
+        let window = window.window_handle();
+        Updates::global(cx).update(cx, |updates, cx| updates.retry(window, cx))
+    });
+    cx.run_until_parked();
+    assert_eq!(*asked.borrow(), ["claude"]);
+}
+
+/// An agent that can't be updated doesn't keep the app from the update installed in its place.
+#[gpui::test]
+fn the_app_restarts_though_an_agent_failed(cx: &mut TestAppContext) {
+    let (client, _, cx) = open_with_outdated_agents(cx);
+    cx.update(|_, cx| {
+        Updates::global(cx).update(cx, |updates, cx| {
+            updates.set_app_for_test(
+                super::AppUpdate::Ready {
+                    version: "9.9.9".into(),
+                },
+                cx,
+            )
+        })
+    });
+    cx.run_until_parked();
+    click(cx, "update-button");
+    click(cx, "update-dialog-update");
+    cx.update(|_, cx| {
+        set_agents(
+            &client,
+            failed_update(),
+            InstallState::installed("2.0.0"),
+            cx,
+        )
+    });
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    let restarted = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| Updates::global(cx).read(cx).restarted_for_test())
+    };
+    assert!(!restarted(cx), "the server moves first");
+
+    client.update(cx, |client, _| client.set_server_version_for_test("9.9.9"));
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(restarted(cx));
 }
 
 /// When a newer web deploy is detected, `can_update()` is false and the button switches to
