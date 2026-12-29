@@ -115,7 +115,7 @@ impl AgentThread {
         if self.view.state.authenticating.is_none() {
             return;
         }
-        self.restart_keeping_prompts();
+        self.reload();
     }
 
     /// Zed's "Reauthenticate": shows the agent's login methods again.
@@ -266,7 +266,7 @@ impl AgentThread {
         if self.waits_for_login || self.view.state.command.is_none() {
             return;
         }
-        self.restart_keeping_prompts();
+        self.reload();
         self.waits_for_login = true;
     }
 

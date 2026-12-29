@@ -70,13 +70,6 @@ impl AgentThread {
                 self.agent_state = None;
                 // What the agent before it left running ended with it.
                 self.clear_background();
-                for prompt in std::mem::take(&mut self.steered_prompts) {
-                    if !prompt.taken
-                        && let Some(id) = prompt.steering
-                    {
-                        self.steering_ended(id);
-                    }
-                }
                 self.view.state.auth_methods = connected.auth_methods;
                 self.mark_key_method();
                 self.merge_terminal_login();
@@ -95,7 +88,7 @@ impl AgentThread {
                 }
                 if std::mem::take(&mut self.waits_for_login) {
                     self.view.state.status = ConnectionStatus::AuthRequired;
-                    self.fail_queued_prompts(FailedMessage::NeedsLogin);
+                    self.fail_waiting_prompt(FailedMessage::NeedsLogin);
                     return;
                 }
                 // A login session opens an empty session too: it is how the login
@@ -114,7 +107,10 @@ impl AgentThread {
                     guard.exited();
                 }
                 self.cancel_pending_rewind("the agent exited");
-                self.fail(message)
+                self.fail(message);
+                // Nothing it's asked now is ever answered, its quota say: the SDK doesn't hear
+                // that it's gone.
+                self.connection = None;
             }
             MessageKind::PauseMarker => {
                 let parked = self

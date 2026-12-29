@@ -287,7 +287,7 @@ impl Server {
         }
         let connection = ConnectionId::Thread(thread_id);
         self.update_thread(connection, |thread| thread.set_workspace_setup(None))?;
-        self.prompt(connection, run.prompt, None, run.setup.message_id)
+        self.send_after_setup(thread_id, run.prompt, run.setup.message_id)
     }
 
     /// Runs the next step, or starts the agent in the workspace once they're all done.
@@ -475,13 +475,8 @@ impl Server {
             self.forget_removed_workspace(&workspace.path);
             // The agent starts there now, and goes on in its session.
             self.stop_agent(thread_id);
-            self.prompt(
-                ConnectionId::Thread(thread_id),
-                run.prompt,
-                None,
-                run.setup.message_id,
-            )
-            .log_err();
+            self.send_after_setup(thread_id, run.prompt, run.setup.message_id)
+                .log_err();
             return;
         }
         let (Some((repo, _)), Some(workspace)) = (run.resolved, run.made) else {
@@ -516,13 +511,8 @@ impl Server {
         self.mcp_proxy.remove_thread(thread_id);
         // Its session was opened in the old folder, and never had a message.
         self.projects.forget_thread_session(thread_id);
-        self.prompt(
-            ConnectionId::Thread(thread_id),
-            run.prompt,
-            None,
-            run.setup.message_id,
-        )
-        .log_err();
+        self.send_after_setup(thread_id, run.prompt, run.setup.message_id)
+            .log_err();
     }
 
     /// Puts the setup in the thread's state, which its clients get.

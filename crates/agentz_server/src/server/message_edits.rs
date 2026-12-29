@@ -226,7 +226,7 @@ impl Server {
         }
         // Started again, the agent could load the session as it was before the rewind.
         self.agent_connections.forget(thread_id);
-        self.prompt(ConnectionId::Thread(thread_id), prompt, None, None)
+        self.send_user_message(thread_id, prompt, None)
     }
 
     /// Cuts the conversation before the message at `entry`, opens a new session told what
@@ -254,7 +254,12 @@ impl Server {
         let before = ThreadView {
             entries: running.entries[..entry].to_vec(),
             state: ThreadState {
-                plan: state.plan.clone(),
+                // One made since the edited message goes with it.
+                plan: if running.entries[..entry].contains(&Entry::Plan) {
+                    state.plan.clone()
+                } else {
+                    Vec::new()
+                },
                 finished_turns: state
                     .finished_turns
                     .iter()
@@ -308,6 +313,6 @@ impl Server {
             });
         }
         // Starts the agent in a new session, which takes the handoff from its file.
-        self.prompt(connection, prompt, None, None)
+        self.send_user_message(thread_id, prompt, None)
     }
 }

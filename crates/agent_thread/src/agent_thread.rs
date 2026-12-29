@@ -21,6 +21,7 @@ mod hand_off;
 mod inbox;
 mod instructions;
 mod interrupted_sessions;
+mod last_message;
 #[cfg(unix)]
 mod left_running;
 #[cfg(windows)]
@@ -51,6 +52,7 @@ pub use attachments::{AttachmentWriter, Attachments};
 pub use background_work::BackgroundWait;
 pub use client_handlers::without_terminal_escapes;
 pub use instructions::DeliveredInstructions;
+pub use last_message::{LastMessage, ReturnedMessage};
 #[cfg(unix)]
 pub use left_running::end_left_running;
 pub use message_parts::MessagePart;
@@ -189,6 +191,9 @@ pub enum AgentThreadEvent {
     },
     /// The agent pushed a snapshot of its account's quota (`quota/status_update`).
     QuotaUpdated(Vec<acp::QuotaPool>),
+    /// The agent went away before it took in these messages sent into its turn, oldest first:
+    /// they're the owner's to send again.
+    MessagesReturned(Vec<ReturnedMessage>),
 }
 
 /// Work the owner does around every turn, such as taking checkpoints. The turn waits for it:
@@ -460,10 +465,6 @@ struct Session {
     session_id: acp::SessionId,
 }
 
-struct SentMessage {
-    parts: Vec<MessagePart>,
-}
-
 /// Each thread's connections are counted from a number of their own, so what a stopped
 /// thread's agent sent can't pass for a message to the thread that took its place.
 fn next_generation() -> u64 {
@@ -491,7 +492,9 @@ pub struct AgentThread {
     session_login: Option<LoginIdentity>,
     session: Option<Session>,
     pending_title: Option<String>,
-    queued_prompts: Vec<Vec<MessagePart>>,
+    /// The message, shown in the conversation, that waits for the session to open or to take
+    /// the thread's settings.
+    waiting_prompt: Option<Vec<MessagePart>>,
     /// Messages sent into a turn that the agent didn't take, sent one a turn as turns end.
     after_turn: VecDeque<AfterTurn>,
     /// Messages sent into the turn before the agent worked on its prompt, which go once it
@@ -525,7 +528,13 @@ pub struct AgentThread {
     pending_rewind: Option<PendingRewind>,
     /// The user's last message, as it went to the agent, to send again if it doesn't get
     /// through ([`ThreadState::failed_message`]).
-    last_message: Option<SentMessage>,
+    last_message: Option<LastMessage>,
+    /// The last message kept unsent goes once the conversation is read
+    /// ([`Self::resend_kept_message`]).
+    resends_kept_message: bool,
+    /// The first message sent while the server reads the conversation, which may have earlier
+    /// ones ([`AgentThreadEvent::FirstPrompt`]).
+    first_prompt: Option<String>,
     /// Given to the agent with every session it opens.
     mcp_servers: Vec<acp::McpServer>,
     /// What each session is told with its first prompt ([`Self::set_instructions`]).
@@ -870,6 +879,12 @@ pub struct AgentSnapshot {
     /// The agent works without a prompt ([`AgentThread::working_on_its_own`]).
     #[serde(default)]
     working_on_its_own: bool,
+    /// [`AgentThread::quiet_since`].
+    #[serde(default)]
+    quiet_since: Option<usize>,
+    /// [`AgentThread::reopened_turn`].
+    #[serde(default)]
+    reopened_turn: Option<TurnTime>,
     /// [`AgentThread::subagent_sessions`].
     #[serde(default)]
     subagent_sessions: HashMap<String, bool>,
@@ -879,6 +894,9 @@ pub struct AgentSnapshot {
     /// [`AgentThread::handoff_in_flight`].
     #[serde(default)]
     handoff_in_flight: Vec<PendingHandoff>,
+    /// [`AgentThread::last_message`].
+    #[serde(default)]
+    last_message: Option<LastMessage>,
     /// [`AgentThread::instructions_delivered`].
     #[serde(default)]
     instructions_delivered: Option<DeliveredInstructions>,
@@ -981,7 +999,7 @@ impl AgentThread {
             session_login: None,
             session: None,
             pending_title: None,
-            queued_prompts: Vec::new(),
+            waiting_prompt: None,
             after_turn: VecDeque::new(),
             steers_before_prompt: Vec::new(),
             prompt_started: true,
@@ -996,6 +1014,8 @@ impl AgentThread {
             cursors: SessionCursors::default(),
             pending_rewind: None,
             last_message: None,
+            resends_kept_message: false,
+            first_prompt: None,
             mcp_servers: Vec::new(),
             instructions: None,
             instructions_delivered: None,

@@ -56,6 +56,12 @@ impl AgentThread {
         }
     }
 
+    /// The message shown as steering ([`Self::show_steering`]) goes back to its owner's queue
+    /// before it was sent.
+    pub fn stop_showing_steering(&mut self, id: u64) {
+        self.steering_ended(id);
+    }
+
     /// Whether a message sent into the turn waits for the agent to take it in, which it does
     /// only once the calls its step runs return.
     pub fn has_message_to_take(&self) -> bool {
@@ -146,7 +152,7 @@ impl AgentThread {
             return;
         }
         // The turn's own prompt goes first, and the agent works on it before it takes this one.
-        if !self.queued_prompts.is_empty() || !self.prompt_started {
+        if self.waiting_prompt.is_some() || !self.prompt_started {
             self.steers_before_prompt.push(message);
             return;
         }

@@ -81,6 +81,7 @@ impl Server {
         };
         if let (ConnectionId::Thread(thread_id), None) = (connection, steer) {
             self.leave_dead_connection(thread_id);
+            self.start_agent_for_message(thread_id)?;
         }
         let steering = steer.map(|id| QueuedMessage {
             id,
@@ -314,14 +315,60 @@ impl Server {
                 {
                     server.reading_prompts.remove(index);
                 }
-                server
-                    .update_thread(connection, |thread| match steer {
-                        Some(id) => thread.steer_message(id, parts),
-                        None => thread.send_after_turn_as(parts, message_id),
-                    })
-                    .log_err();
+                server.send_read_prompt(connection, parts, steer, message_id);
             },
         );
+    }
+
+    /// Sends a message once what it mentions is read. In the meantime its thread may have
+    /// started another turn, lost its agent or become the next server's: then it waits in the
+    /// queue ([`Self::return_to_queue`]).
+    fn send_read_prompt(
+        &mut self,
+        connection: ConnectionId,
+        parts: Vec<MessagePart>,
+        steer: Option<u64>,
+        message_id: Option<u64>,
+    ) {
+        let waits = match connection {
+            ConnectionId::Thread(thread_id) => self.threads.get(&thread_id).is_some_and(|thread| {
+                thread.is_paused()
+                    || match steer {
+                        Some(_) => thread.has_failed(),
+                        None => thread.is_working(),
+                    }
+            }),
+            ConnectionId::LoginSession(_) => false,
+        };
+        let sent = !waits
+            && self
+                .update_thread(connection, |thread| match steer {
+                    Some(id) => thread.steer_message(id, parts),
+                    None => thread.send_message_as(parts, message_id),
+                })
+                .log_err()
+                .is_some();
+        if sent {
+            return;
+        }
+        let ConnectionId::Thread(thread_id) = connection else {
+            return;
+        };
+        let steering: Vec<u64> = self
+            .threads
+            .get_mut(&thread_id)
+            .map(|thread| {
+                if let Some(id) = steer {
+                    thread.stop_showing_steering(id);
+                }
+                let steering = &thread.state.steering_messages;
+                steering.iter().map(|message| message.id).collect()
+            })
+            .unwrap_or_default();
+        self.return_to_queue(thread_id, |sending| match steer {
+            Some(id) => sending.id == id,
+            None => !steering.contains(&sending.id),
+        });
     }
 
     fn mentioned_thread(&self, thread_id: ThreadId) -> MessagePart {

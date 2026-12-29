@@ -173,7 +173,7 @@ impl AgentThread {
                     if self.view.state.failed_message.is_some() {
                         self.view.state.failed_message = Some(FailedMessage::LostHistory);
                     }
-                    self.fail_queued_prompts(FailedMessage::LostHistory);
+                    self.fail_waiting_prompt(FailedMessage::LostHistory);
                     self.set_working(false);
                     return;
                 }
@@ -198,9 +198,7 @@ impl AgentThread {
                     None => {}
                 }
                 self.show_waiting_requests();
-                for prompt in std::mem::take(&mut self.queued_prompts) {
-                    self.send_to_agent(prompt);
-                }
+                self.send_waiting_prompt();
                 self.send_message_that_needed_login();
             }
             Err(error) if is_auth_required(&error) => {
@@ -230,7 +228,7 @@ impl AgentThread {
         if self.interrupted_session.is_some() && !self.turn_waits_for_session {
             return;
         }
-        self.fail_queued_prompts(FailedMessage::NeedsLogin);
+        self.fail_waiting_prompt(FailedMessage::NeedsLogin);
         self.set_working(false);
     }
 

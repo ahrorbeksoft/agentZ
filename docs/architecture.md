@@ -605,7 +605,7 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 |---|---|---|
 | `state.json` | server | Projects, threads, workspaces |
 | `spaces.json` | server | From 0.8 and before, when agentZ had workspaces: the server makes its shells terminal threads as it starts, and removes it (Shells from a workspace, under Terminals) |
-| `queues.json` | server | Each thread's queued messages, and whether the first one steers |
+| `queues.json` | server | Each thread's queued messages, whether the first one steers, and those being sent that its conversation doesn't show yet |
 | `terminal-agents.json` | server | The agent CLI each terminal thread runs, with its folder and session, to resume it after a restart |
 | `transcripts/<thread id>.json` | server | Each thread's conversation as last seen: entries, plan, turns (when, how long, who answered with which model and effort, how they ended), where handoffs went, the session's settings and its context's last fill |
 | `attachments/<thread id>/` | server | Images in the thread's messages (named by their hash), their thumbnails, and files uploaded from another machine (`files/`) |
@@ -634,7 +634,7 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 | `acp-v2.json` | server | Whether agents are asked for ACP v2 (Settings › General › Experimental › ACP v2), true or false |
 | `continue-after-restarts.json` | server | Whether threads a restart cut short are continued (Settings › General › Server › Continue threads after restarts), true or false |
 | `approve-in-bypass.json` | server | Whether what agents still ask for in a mode that approves everything is allowed without the user (Settings › General › Server › Approve everything in Bypass permissions), true or false; Claude Code's proxy reads it too |
-| `unfinished-work.json` | server | Each thread's work a restart would cut short (its turn, what its agent left in the background, whether it waits on the user or was asked to stop, the restarts that continued it), and agents' messages queued for threads |
+| `unfinished-work.json` | server | Each thread's work a restart would cut short (its turn, what its agent left in the background, whether it waits on the user or was asked to stop, the restarts that continued it, whether its message waits for the agent still), turns a restart cut short that their conversations don't say yet, and agents' messages queued for threads |
 | `workspace-cleanup.json` | server | The cleanup rules (Settings › Storage › Cleaning up), the last run's report, deleted threads' workspaces still there, and the workspaces a cleanup removed with the commit each was at |
 | `worktrees/`, `pastures/` | server | Threads' workspaces, `<repo>/<branch>` |
 | `chats/<date>-<first words>-<id>/` | server | Each chat's folder, made with its first message and removed with the chat |
@@ -3521,6 +3521,15 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   (`Queues::waited_too_long`, `QUEUED_MESSAGE_STEER_WINDOW`, t3code's #58381): they wait
   for the turn to end, behind the queue, which goes first. The times messages joined are
   kept in `queues.json`.
+  A message taken out to be sent stays there too (`Queue::sending`), as does one that never
+  had to wait, until the conversation shows it: while the agent has yet to take a steer in,
+  while what a message mentions is read, and while the thread's workspace is made. It goes back
+  to the front of the queue when its agent goes away first
+  (`AgentThreadEvent::MessagesReturned`; another agent's message goes back to `follow_ups`), when the
+  server stops, and when it can't be sent (`send_from_queue`: a folder that's gone, a workspace
+  being removed, a drive that isn't connected), which is tried again a minute later or as the
+  user does something with the queue. A mention of a thread deleted meanwhile goes as a note that
+  it was.
 - **Sent messages show at once** (`app/src/thread_entity/pending.rs`,
   `agent_view/delivery.rs`, `server/message_ids.rs`, `agent_thread/src/message_marks.rs`):
   a message showed only once the server sent it back, a round trip later (300 ms or more
@@ -3665,10 +3674,17 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   (`FailedMessage::TurnFailed`) has the mark too if the message got no reply at all; one that
   got any has its Retry in the box ending it instead (Failed turns). Claude Agent and Codex
   retry a lost connection themselves, and the prompt fails once they
-  give up. An agent that stopped in the middle of the turn is started again by Retry, which
-  then sends it the message. The failed message stays across a reload of the agent, but not its error, which
+  give up. An agent that stopped in the middle of the turn, or couldn't start, is started again by Retry, which
+  then sends it the message, and so does a new message sent in its place; one that couldn't start
+  gets its command from the account again (`Server::reload_agent`, Reload Agent's too). A message
+  that waited for an agent that couldn't start fails (`agent_thread/src/last_message.rs`), as does
+  one whose turn is stopped before the agent has it, and the next message to an agent that can
+  start brings the one no agent ever saw, unless the user stopped it: the conversation shows both.
+  The failed message stays across a reload of the agent, but not its error, which
   was the old agent's (Zed's reload starts the thread view over), and a new message takes its
-  place. The retried reply starts a message of its own. A message that would
+  place. It's kept with the transcript (`Transcript::last_message`), which is written at once as a
+  message goes, and handed over with the agent, so Retry is there after a restart or an update too.
+  The retried reply starts a message of its own. A message that would
   go to a session without the conversation fails too, with Resend with Context (see Lost
   conversations).
 - **Failed turns** (`agent_view/failed_turns.rs`, `agent_thread/src/failures.rs`;
@@ -3686,7 +3702,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   no box: a usage limit while its notice stands (the box waits up to 5 seconds for the read of
   the account that brings it, and shows once the notice is closed or the limit has reset), and
   a login or an agent that didn't start before any reply. After a restart of the server the
-  box stays, without Retry: the message isn't kept.
+  box stays, with its Retry.
 - **Errors** (`agent_view/notices.rs`'s `render_errors` and `render_error_text`,
   `notices/error_text.rs`; Zed's error `Callout`, t3code's `ThreadErrorBanner` and
   `ExpandableText`; design round `design/next-ideas/`, 11 A): the thread's error (the agent
@@ -6463,7 +6479,13 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   last message got no answer adds its own (Claude Code's "No response requested."). A
   continued task stays open and reports
   to its parent; agents' queued messages are sent again (word of tasks' ends and questions is
-  made again from the tasks). Off in Settings, cut-short turns stay ended and unfinished tasks
+  made again from the tasks). A turn whose message still waited for its agent has nothing to
+  continue: the message goes itself (`UnfinishedWork::unsent`,
+  `AgentThread::resend_kept_message`). A turn that isn't continued fails as "Agent stopped":
+  its card says so at once, and its conversation once it's opened and read
+  (`UnfinishedWork::cut`, `Transcript::cut_last_turn`), or as stopped if it had been asked to
+  stop. What ran in a conversation as it was kept is over as it's read again. Off in Settings,
+  cut-short turns stay ended and unfinished tasks
   end as Interrupted.
 - **Offline machines** stay visible, dimmed, with input disabled.
 - **Remote projects**: a path field completed from that machine (`directories.rs`, t3code's

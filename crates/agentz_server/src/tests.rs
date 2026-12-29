@@ -34,7 +34,8 @@ use agentz_protocol::{
 };
 use futures::FutureExt as _;
 use projects::{
-    ProjectId, ProjectsSnapshot, RemoteThread, TaskEnd, ThreadCreator, ThreadId, WorkspaceKind,
+    ProjectId, ProjectsSnapshot, RemoteThread, TaskEnd, ThreadCreator, ThreadId, TurnFailure,
+    WorkspaceKind,
 };
 use registry::AgentCommand;
 use serde_json::{Value, json};

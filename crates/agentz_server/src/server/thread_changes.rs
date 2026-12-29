@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::time::SystemTime;
 
 use agent_client_protocol::v1::schema as acp;
-use agent_thread::AgentThreadEvent;
+use agent_thread::{AgentThreadEvent, ReturnedMessage};
 use agentz_protocol::ConnectionId;
 use agentz_protocol::accounts::AccountId;
 use agentz_protocol::agents::{AgentId, AgentSettings, RememberedSidekick};
@@ -20,7 +20,7 @@ use crate::agent_settings::AgentSettingsStore;
 use crate::continuations;
 use crate::skills;
 
-use super::{Server, thread_title_from_prompt};
+use super::{FollowUp, Server, thread_title_from_prompt};
 
 /// The skills an account's folders held when a thread's turn began, so its end can tell the
 /// skills the turn made (design/skills-sharing topic 2 B).
@@ -217,12 +217,15 @@ impl Server {
         // sidekicks are learned from confirmed reports only.
         let mut model_report = None;
         let mut quota = None;
+        let mut returned = Vec::new();
+        let mut message_sent = false;
 
         for event in events {
             match (connection, event) {
                 (_, AgentThreadEvent::QuotaUpdated(pools)) => quota = Some(pools),
                 (ConnectionId::Thread(thread_id), AgentThreadEvent::WorkingChanged(working)) => {
                     self.projects.set_thread_working(thread_id, working);
+                    message_sent |= working;
                     if working {
                         self.turn_started(thread_id);
                         self.skill_baseline(thread_id, agent_id.as_ref(), account);
@@ -243,6 +246,10 @@ impl Server {
                 }
                 (ConnectionId::Thread(thread_id), AgentThreadEvent::MessageFailed) => {
                     self.projects.set_thread_failure(thread_id, failure);
+                    message_sent = true;
+                }
+                (ConnectionId::Thread(_), AgentThreadEvent::MessagesReturned(messages)) => {
+                    returned.extend(messages)
                 }
                 (ConnectionId::Thread(thread_id), AgentThreadEvent::SessionStarted(session)) => {
                     self.projects
@@ -258,12 +265,9 @@ impl Server {
                         self.name_branch_after_title(thread_id);
                     }
                 }
-                // Its first message, sent or queued, makes a draft a thread.
                 (ConnectionId::Thread(thread_id), AgentThreadEvent::FirstPrompt(title)) => {
                     self.projects
                         .rename_thread(thread_id, thread_title_from_prompt(&title));
-                    self.projects.set_draft(thread_id, false);
-                    self.draft_due.remove(&thread_id);
                 }
                 // As in Zed, the user's last choice becomes the default, here the account's,
                 // but only where Settings doesn't set one ([`AgentSettings::last_mode`]).
@@ -401,6 +405,16 @@ impl Server {
             }
         }
         if let ConnectionId::Thread(thread_id) = connection {
+            if message_sent {
+                // A message, whether it got through or not, makes a draft a thread.
+                self.projects.set_draft(thread_id, false);
+                self.draft_due.remove(&thread_id);
+                // Kept at once: the app that sent it keeps no copy once the thread shows it.
+                self.save_transcript(thread_id);
+            }
+            if !returned.is_empty() {
+                self.queue_returned_messages(thread_id, returned);
+            }
             for event in subagent_events {
                 self.subagent_event(thread_id, event);
             }
@@ -470,6 +484,29 @@ impl Server {
                 self.read_usage(agent_id, account);
             }
         }
+    }
+
+    /// Queues again the messages sent into the thread's turn whose agent went away before it
+    /// took them in, before those that came since.
+    fn queue_returned_messages(&mut self, thread_id: ThreadId, returned: Vec<ReturnedMessage>) {
+        let mut queued = Vec::new();
+        for message in returned.into_iter().rev() {
+            match message {
+                ReturnedMessage::Queued(id) => queued.push(id),
+                ReturnedMessage::FromAgent { text, from, notice } => self
+                    .follow_ups
+                    .entry(thread_id)
+                    .or_default()
+                    .push_front(FollowUp {
+                        text,
+                        from,
+                        task: None,
+                        question: None,
+                        mcp_notice: notice,
+                    }),
+            }
+        }
+        self.return_to_queue(thread_id, |sending| queued.contains(&sending.id));
     }
 
     /// The skills folders of the account's home, none of the agent's outside ones: where a

@@ -128,13 +128,25 @@ async fn a_transcript_load_keeps_what_was_added_while_reading() {
         thread.expect_transcript();
         thread.mark_agent_updated("mock", "Mock", "2.0.0");
         assert!(thread.state.agent_updates.is_empty());
-        thread.send("new".into());
+        thread.send_as("new".into(), Some(7));
         thread.transcript_loaded(Some(Transcript {
             entries: vec![Entry::UserMessage("old".into())],
             sent_times: vec![(0, std::time::SystemTime::UNIX_EPOCH)],
             ..Transcript::default()
         }));
     });
+    // The thread is titled already, by its first message.
+    let titled = |thread: &TestThread| {
+        thread
+            .events
+            .iter()
+            .any(|event| matches!(event, AgentThreadEvent::FirstPrompt(_)))
+    };
+    assert!(!titled(&thread));
+    // The turn is the new message's, not one that began before it.
+    assert_eq!(thread.thread.state.turn_started_entries, 2);
+    assert!(thread.thread.steered_messages().is_empty());
+    assert_eq!(thread.thread.state.message_marks[0].entry, Some(1));
 
     assert_eq!(user_messages(&thread.thread), ["old", "new"]);
     assert_eq!(
@@ -156,6 +168,83 @@ async fn a_transcript_load_keeps_what_was_added_while_reading() {
             version: "2.0.0".into(),
         }]
     );
+    thread.wait_until(|thread| !thread.is_working()).await;
+    let turn = thread.thread.state.finished_turns.last().expect("the turn");
+    assert_eq!(turn.entries_start, 2);
+    assert!(thread.thread.steered_messages().is_empty());
+
+    // With nothing kept, the message is the conversation's first.
+    let Some(command) = mock_agent(&[]) else {
+        return;
+    };
+    let mut thread = start(command, None);
+    thread.update(|thread| {
+        thread.expect_transcript();
+        thread.send("new".into());
+    });
+    assert!(!titled(&thread));
+    thread.update(|thread| thread.transcript_loaded(None));
+    assert!(titled(&thread));
+}
+
+/// What ran as the conversation was kept ended with its agent: a command, and a compaction. A
+/// subagent's card ends with its subthread. A turn the server's stop cut for good says so.
+#[test]
+fn a_kept_turn_that_still_ran_is_over() {
+    let sent_at = std::time::SystemTime::UNIX_EPOCH;
+    let running = |id: &str, subthread| ToolCall {
+        started_at: Some(sent_at + Duration::from_secs(20)),
+        subthread,
+        ..ToolCall::new(
+            acp::ToolCallId::new(id),
+            "npm test".into(),
+            acp::ToolKind::Execute,
+            acp::ToolCallStatus::InProgress,
+        )
+    };
+    let kept = || Transcript {
+        entries: vec![
+            Entry::UserMessage("test it".into()),
+            Entry::ToolCall(running("run", None)),
+            Entry::ToolCall(running("card", Some(projects::ThreadId(4)))),
+        ],
+        sent_times: vec![(0, sent_at)],
+        ..Transcript::default()
+    };
+    let restored = |transcript: Transcript| {
+        let mut thread = AgentThread::without_agent("Mock".into(), std::env::temp_dir());
+        thread.restore_transcript(transcript);
+        thread
+    };
+    let thread = restored(kept());
+    let runs: Vec<bool> = thread
+        .entries()
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::ToolCall(tool_call) => Some(tool_call.is_running()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(runs, [false, true]);
+    assert_eq!(thread.failure(), None);
+
+    let mut cut = kept();
+    cut.cut_last_turn(false);
+    let thread = restored(cut);
+    assert_eq!(thread.failure(), Some(projects::TurnFailure::AgentStopped));
+    let turn = &thread.state.finished_turns[0];
+    assert_eq!((turn.entries_start, turn.entries_end), (1, 3));
+    assert_eq!(turn.duration, Duration::from_secs(20));
+
+    let mut stopped = kept();
+    stopped.cut_last_turn(true);
+    let thread = restored(stopped);
+    assert_eq!(thread.failure(), None);
+    assert_eq!(thread.state.finished_turns[0].outcome, TurnOutcome::Stopped);
+    // Its turn is recorded already.
+    let mut ended = Transcript::from(thread.transcript().expect("the conversation"));
+    ended.cut_last_turn(false);
+    assert_eq!(ended.finished_turns.len(), 1);
 }
 
 /// Stop ends the turn even when the agent never answers its prompt once asked to: after

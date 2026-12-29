@@ -480,6 +480,14 @@ impl Server {
                 continuations::save(&self.data_dir, thread_id, &handoffs).log_err();
             }
         }
+        if let ConnectionId::Thread(thread_id) = connection
+            && let Some(running) = self.threads.get(&thread_id)
+            && running.has_failed()
+            && !running.can_reload()
+        {
+            self.reload_agent(thread_id)?;
+            return self.update_thread(connection, agent_thread::AgentThread::resend_kept_message);
+        }
         self.update_thread(connection, agent_thread::AgentThread::retry_message)
     }
 
@@ -653,6 +661,7 @@ impl Server {
             instructions: None,
             // Its secrets' files are the source thread's.
             secret_requests: &[],
+            last_message: None,
         };
         self.transcript_saver.save(fork, transcript).log_err();
         continuations::save(&self.data_dir, fork, &handoffs).log_err();

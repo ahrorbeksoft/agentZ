@@ -57,7 +57,7 @@ impl Server {
             self.queue_message(connection, thread_id, prompt, message_id)?;
             Response::Ok
         } else {
-            self.prompt(connection, prompt, None, message_id)?
+            self.send_user_message(thread_id, prompt, message_id)?
         };
         if let Some(id) = message_id {
             self.message_ids.remember(thread_id, id);
@@ -66,10 +66,10 @@ impl Server {
     }
 
     /// Whether a message sent to the thread now would wait: its agent works or others wait
-    /// before it. A new workspace being made holds its first message and refuses others, as
-    /// clients queue while it's made.
+    /// before it, one whose mentions are still read or whose workspace is made among them.
     fn message_waits(&self, thread_id: ThreadId) -> bool {
         self.queues.has_messages(thread_id)
+            || self.has_waiting_prompt(thread_id)
             || self.threads.get(&thread_id).is_some_and(|thread| {
                 thread.is_working() || !thread.state.steering_messages.is_empty()
             })

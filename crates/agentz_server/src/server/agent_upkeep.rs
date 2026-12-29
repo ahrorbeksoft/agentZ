@@ -124,7 +124,7 @@ impl Server {
     }
 
     /// Keeps the thread's conversation in its transcript, if it changed since.
-    fn save_transcript(&mut self, thread_id: ThreadId) {
+    pub(super) fn save_transcript(&mut self, thread_id: ThreadId) {
         let Some(thread) = self.threads.get(&thread_id) else {
             return;
         };

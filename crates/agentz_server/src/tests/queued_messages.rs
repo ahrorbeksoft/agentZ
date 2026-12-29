@@ -624,3 +624,181 @@ async fn agents_stop_steering_past_a_message_queued_too_long() {
         })
         .await;
 }
+
+/// A command of the mock's whose agent exits in the middle of its first `crash` turn, and loads
+/// its session when it starts again.
+fn crashing_mock(dir: &tempfile::TempDir) -> Option<AgentCommand> {
+    let path = |name: &str| dir.path().join(name).to_string_lossy().into_owned();
+    let mut command = mock_agent()?;
+    command.args.push(path("history.json"));
+    command
+        .env
+        .insert("MOCK_CRASH_FILE".into(), path("crashed"));
+    Some(command)
+}
+
+/// Ends the thread's agent as a crash does.
+#[cfg(unix)]
+async fn kill_agent(server: &TestServer, thread_id: ThreadId) {
+    let pid = server
+        .handle
+        .on_server(move |server| server.agent_pid(thread_id))
+        .await
+        .expect("the agent runs");
+    // SAFETY: only sends a signal to the mock agent.
+    assert_eq!(unsafe { libc::kill(pid as i32, libc::SIGKILL) }, 0);
+}
+
+/// A message steered into a turn whose agent stops before it takes it in goes back to the
+/// queue. The next message starts the agent again, and both go, once each and in order. A
+/// server that stops while the agent still has one to take in finds it queued, too.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_steered_message_comes_back_when_its_agent_stops() {
+    let history = tempfile::tempdir().expect("temp dir");
+    let Some(mut command) = crashing_mock(&history) else {
+        return;
+    };
+    command.env.insert("MOCK_ACP_V2".into(), "1".into());
+    let Some(server) = TestServer::start_with_agent(
+        tempfile::tempdir().expect("temp dir"),
+        tempfile::tempdir().expect("temp dir"),
+        command.clone(),
+    ) else {
+        return;
+    };
+    let mut client = server.connect().await;
+    client.ok(Request::SetAcpV2(true)).await;
+    let project_id = client.add_project(server.project_dir.path()).await;
+    let thread_id = client.create_thread_in(project_id).await;
+    let connection = ConnectionId::Thread(thread_id);
+    client.wait_until_ready(thread_id).await;
+    let steer = async |client: &mut TestClient, text: &str| {
+        client.start_waiting_turn(thread_id).await;
+        client.queue(thread_id, text).await;
+        client
+            .wait_until(|client| client.queued_texts(thread_id) == [text])
+            .await;
+        let id = client.thread(connection).state.queued_messages[0].id;
+        client
+            .ok(Request::SteerQueuedMessage { connection, id })
+            .await;
+        client
+            .wait_until(|client| {
+                client.queued_texts(thread_id).is_empty()
+                    && client.thread(connection).state.steering_messages.len() == 1
+            })
+            .await;
+    };
+    steer(&mut client, "use tabs").await;
+    kill_agent(&server, thread_id).await;
+    client
+        .wait_until(|client| {
+            client.queued_texts(thread_id) == ["use tabs"]
+                && client.thread(connection).state.steering_messages.is_empty()
+        })
+        .await;
+    assert_eq!(client.user_messages(thread_id), ["permission"]);
+
+    client.queue(thread_id, "are you there").await;
+    client
+        .wait_until(|client| {
+            client.user_messages(thread_id) == ["permission", "use tabs", "are you there"]
+                && !client.thread(connection).is_working()
+        })
+        .await;
+    let text = agent_text(client.thread(connection));
+    assert_eq!(text.matches("Echo: use tabs").count(), 1, "{text}");
+    assert!(text.ends_with("Echo: are you there"), "{text}");
+
+    steer(&mut client, "and spaces").await;
+    client.ok(Request::Shutdown).await;
+    tokio::time::timeout(TIMEOUT, server.handle.stopped())
+        .await
+        .expect("the server stops");
+    drop(client);
+    let Some(server) = TestServer::start_with_agent(server.data_dir, server.project_dir, command)
+    else {
+        return;
+    };
+    let mut client = server.connect().await;
+    client.subscribe_thread(connection).await;
+    client
+        .wait_until(|client| {
+            client
+                .user_messages(thread_id)
+                .ends_with(&["and spaces".to_string()])
+                && !client.thread(connection).is_working()
+        })
+        .await;
+}
+
+/// A queued message that can't be sent when its turn comes stays in the queue, and goes once it
+/// can. One that mentions a thread deleted meanwhile goes with a note in its place.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_queued_message_that_cant_be_sent_stays_queued() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let project_id = client.add_project(server.project_dir.path()).await;
+    let folder = server.project_dir.path().join("elsewhere");
+    std::fs::create_dir(&folder).expect("a folder");
+    let thread_id = client.create_thread_in(project_id).await;
+    let mentioned = client.create_thread_in(project_id).await;
+    let connection = ConnectionId::Thread(thread_id);
+    client.wait_until_ready(thread_id).await;
+    client.start_waiting_turn(thread_id).await;
+    client
+        .ok(Request::QueueMessage {
+            connection,
+            prompt: vec![
+                PromptPart::Text("as in ".into()),
+                PromptPart::Thread(mentioned),
+            ],
+            message_id: None,
+        })
+        .await;
+    client
+        .wait_until(|client| client.queued_texts(thread_id).len() == 1)
+        .await;
+    client.ok(Request::DeleteThread(mentioned)).await;
+
+    // The folder it works in is gone as the turn ends.
+    let gone = folder.clone();
+    server
+        .handle
+        .on_server(move |server| {
+            server.work_in(thread_id, gone.clone());
+            std::fs::remove_dir(&gone).expect("removed");
+        })
+        .await;
+    client.answer_permission(thread_id).await;
+    client
+        .wait_until(|client| !client.thread(connection).is_working())
+        .await;
+    server
+        .handle
+        .on_server(move |server| assert!(server.has_refused_message(thread_id)))
+        .await;
+    assert_eq!(client.queued_texts(thread_id), ["as in "]);
+    assert_eq!(client.user_messages(thread_id), ["permission"]);
+
+    std::fs::create_dir(&folder).expect("it's back");
+    let id = client.thread(connection).state.queued_messages[0].id;
+    client
+        .ok(Request::SendQueuedMessageNow { connection, id })
+        .await;
+    client
+        .wait_until(|client| {
+            client.user_messages(thread_id).len() == 2
+                && client.queued_texts(thread_id).is_empty()
+                && !client.thread(connection).is_working()
+        })
+        .await;
+    assert!(
+        client.user_messages(thread_id)[1].starts_with("as in [@Deleted thread]("),
+        "{:?}",
+        client.user_messages(thread_id)
+    );
+}

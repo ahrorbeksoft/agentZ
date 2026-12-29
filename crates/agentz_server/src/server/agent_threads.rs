@@ -5,9 +5,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use agent_client_protocol::v1::schema as acp;
-use agent_thread::{AgentThread, Attachments};
+use agent_thread::{AgentThread, Attachments, CommandFuture};
 use agentz_protocol::ConnectionId;
-use agentz_protocol::accounts::AgentAccount;
+use agentz_protocol::accounts::{AccountId, AgentAccount};
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::mcp_servers::AGENTZ_SERVER_NAME;
 use agentz_protocol::thread::ThreadAgent;
@@ -190,17 +190,6 @@ impl Server {
             let agent_thread = AgentThread::without_agent(self.agent_name(&agent_id), cwd);
             return Ok(self.restored_thread(thread_id, &agent_id, account, agent_thread));
         }
-        // The folder's shared skills are linked and its excludes rewritten before the
-        // agent starts in it.
-        let skills_ready = self.sync_thread_skills(thread_id);
-        let command = self.agent_command(&agent_id, account, true);
-        let mut command = async move {
-            if let Some(ready) = skills_ready {
-                ready.await;
-            }
-            command.await
-        }
-        .boxed();
         let session_account = AgentAccount {
             agent_id: agent_id.clone(),
             account,
@@ -265,32 +254,8 @@ impl Server {
                     .and_then(|port| port.parse().ok());
                 relay_executable = Some(control.executable.clone());
             }
-            // For agents without MCP, which can still run the CLI from their shell tool, as
-            // herdr's `HERDR_*` variables allow.
-            command = async move {
-                let mut command = command.await?;
-                command.env.extend([
-                    (
-                        "AGENTZ_BIN_PATH".to_string(),
-                        control.executable.to_string_lossy().into_owned(),
-                    ),
-                    (
-                        "AGENTZ_SOCKET".to_string(),
-                        control.socket.to_string_lossy().into_owned(),
-                    ),
-                    ("AGENTZ_THREAD_ID".to_string(), thread_id.0.to_string()),
-                ]);
-                // The same credential for `agentz-server call` from the agent's shell.
-                if let Some(token) = tool_token {
-                    command
-                        .env
-                        .insert(agentz_protocol::TOOL_TOKEN_VARIABLE.to_string(), token);
-                }
-                Ok(command)
-            }
-            .boxed();
         }
-        let command = self.with_browser_programs(command, ConnectionId::Thread(thread_id));
+        let command = self.thread_command(thread_id, &agent_id, account, tool_token);
         let (mut agent_thread, inbox) = AgentThread::start(
             self.runtime.clone(),
             self.agent_name(&agent_id),
@@ -357,6 +322,123 @@ impl Server {
         Ok(agent_thread)
     }
 
+    /// The command the thread's agent starts with: its account's, with what its shell finds
+    /// agentZ by, the tool credential `tool_token` among it when it's given agentZ's tools.
+    fn thread_command(
+        &mut self,
+        thread_id: ThreadId,
+        agent_id: &AgentId,
+        account: Option<AccountId>,
+        tool_token: Option<String>,
+    ) -> CommandFuture {
+        // The folder's shared skills are linked and its excludes rewritten before the
+        // agent starts in it.
+        let skills_ready = self.sync_thread_skills(thread_id);
+        let command = self.agent_command(agent_id, account, true);
+        let control = self.agent_control.clone();
+        let command = async move {
+            if let Some(ready) = skills_ready {
+                ready.await;
+            }
+            let mut command = command.await?;
+            if let Some(control) = control {
+                // For agents without MCP, which can still run the CLI from their shell tool, as
+                // herdr's `HERDR_*` variables allow.
+                command.env.extend([
+                    (
+                        "AGENTZ_BIN_PATH".to_string(),
+                        control.executable.to_string_lossy().into_owned(),
+                    ),
+                    (
+                        "AGENTZ_SOCKET".to_string(),
+                        control.socket.to_string_lossy().into_owned(),
+                    ),
+                    ("AGENTZ_THREAD_ID".to_string(), thread_id.0.to_string()),
+                ]);
+                // The same credential for `agentz-server call` from the agent's shell.
+                if let Some(token) = tool_token {
+                    command
+                        .env
+                        .insert(agentz_protocol::TOOL_TOKEN_VARIABLE.to_string(), token);
+                }
+            }
+            Ok(command)
+        }
+        .boxed();
+        self.with_browser_programs(command, ConnectionId::Thread(thread_id))
+    }
+
+    /// Reload Agent: starts the thread's agent again, as its account has it now when it has no
+    /// command to start again with (it couldn't start, or is still starting). The thread keeps
+    /// its conversation and what waits in it.
+    pub(super) fn reload_agent(&mut self, thread_id: ThreadId) -> Result<()> {
+        let connection = ConnectionId::Thread(thread_id);
+        match self.threads.get(&thread_id) {
+            // It runs in its parent's agent.
+            Some(thread) if thread.runs_in_parent() => Ok(()),
+            Some(thread) if thread.can_reload() => {
+                self.update_thread(connection, AgentThread::reload)
+            }
+            // It was made to show its conversation only, for a reason that may be gone: its
+            // account or folder is back.
+            Some(thread) if thread.has_no_agent() => {
+                self.stop_agent(thread_id);
+                self.update_thread(connection, |_| ())
+            }
+            Some(_) => self.restart_agent_from_account(thread_id),
+            None => self.update_thread(connection, |_| ()),
+        }
+    }
+
+    /// Starts the thread's agent again as its account has it now, where the command it was
+    /// started with isn't known or no longer holds.
+    fn restart_agent_from_account(&mut self, thread_id: ThreadId) -> Result<()> {
+        let thread = self.projects.thread(thread_id).context("no such thread")?;
+        let account = thread.account;
+        let agent_id = thread
+            .agent_id
+            .clone()
+            .map(AgentId::new)
+            .context("the thread has no agent")?;
+        let tool_token = self
+            .tool_sessions
+            .iter()
+            .find(|(_, session_thread)| **session_thread == thread_id)
+            .map(|(token, _)| token.clone());
+        let command = self.thread_command(thread_id, &agent_id, account, tool_token);
+        let version = self.agent_version(&agent_id);
+        self.update_thread(ConnectionId::Thread(thread_id), |thread| {
+            thread.set_agent_version(version);
+            thread.restart_on(command);
+        })
+    }
+
+    /// Starts the agent again of a thread whose agent stopped or couldn't start, as a message
+    /// waits for it.
+    pub(super) fn start_failed_agent(&mut self, thread_id: ThreadId) -> Result<()> {
+        let has_failed = self
+            .threads
+            .get(&thread_id)
+            .is_some_and(AgentThread::has_failed);
+        if has_failed {
+            self.reload_agent(thread_id)?;
+        }
+        Ok(())
+    }
+
+    /// [`Self::start_failed_agent`], for a message about to go to the thread, which one made
+    /// without an agent, while its folder was gone, can't take either.
+    pub(super) fn start_agent_for_message(&mut self, thread_id: ThreadId) -> Result<()> {
+        let has_no_agent = self
+            .threads
+            .get(&thread_id)
+            .is_some_and(|thread| thread.has_no_agent() && !thread.runs_in_parent());
+        if has_no_agent {
+            return self.reload_agent(thread_id);
+        }
+        self.start_failed_agent(thread_id)
+    }
+
     /// Reads the transcript the server kept for a thread off the event loop, after any write of
     /// it still queued, and puts it in the thread. Until then the session waits to open: an
     /// agent's replay added first would be replaced by what the read then returned.
@@ -380,7 +462,7 @@ impl Server {
                     }
                 }
             },
-            move |server, transcript| {
+            move |server, mut transcript| {
                 let connection = ConnectionId::Thread(thread_id);
                 // Ended subagents' cards go over what was kept: added before it, the restore
                 // would replace them.
@@ -389,14 +471,20 @@ impl Server {
                     let Some(thread) = server.threads.get_mut(&thread_id) else {
                         return;
                     };
-                    let file_is_current =
-                        transcript.is_some() && thread.entries.is_empty() && cards.is_empty();
+                    let settled = transcript.as_mut().is_some_and(|transcript| {
+                        server.restarts.settle_transcript(thread_id, transcript)
+                    });
+                    let file_is_current = transcript.is_some()
+                        && thread.entries.is_empty()
+                        && cards.is_empty()
+                        && !settled;
                     thread.transcript_loaded(transcript);
                     for (subthread, end, report) in cards {
                         thread.end_subagent_card(subthread, end, report);
                     }
                     (thread.conversation_revision(), file_is_current)
                 };
+                server.send_unsent_instead(thread_id);
                 // The file's cards meet the grants the machine has: a sign-in that
                 // finished while the thread was away settles its card (and delivers a
                 // promised message); a server's end takes its cards with it.
@@ -406,6 +494,8 @@ impl Server {
                     server.saved_transcripts.insert(thread_id, revision);
                 }
                 server.thread_changed(connection);
+                // With a message sent while it was read, which the app keeps no copy of.
+                server.save_transcript(thread_id);
             },
         );
     }

@@ -822,9 +822,12 @@ impl Server {
                 Ok(Response::Ok)
             }
             Request::Reload(connection) => {
-                self.update_thread(connection, |thread| thread.reload())?;
-                if let ConnectionId::LoginSession(login_session_id) = connection {
-                    self.check_login_session_with_command(login_session_id);
+                match connection {
+                    ConnectionId::Thread(thread_id) => self.reload_agent(thread_id)?,
+                    ConnectionId::LoginSession(login_session_id) => {
+                        self.update_thread(connection, |thread| thread.reload())?;
+                        self.check_login_session_with_command(login_session_id);
+                    }
                 }
                 Ok(Response::Ok)
             }

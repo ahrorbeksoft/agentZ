@@ -141,12 +141,15 @@ async fn a_delegated_task_is_continued_and_reports_to_its_parent() {
             .tool(parent, "delegate_task", json!({"task": "running"}))
             .await,
     );
+    // Its agent has the task: one still to be sent goes itself, in place of a continuation.
+    client.subscribe_thread(ConnectionId::Thread(child)).await;
     client
         .wait_until(|client| {
             client
-                .projects
-                .as_ref()
-                .is_some_and(|projects| projects.working_threads.contains(&child))
+                .thread(ConnectionId::Thread(child))
+                .entries()
+                .iter()
+                .any(|entry| matches!(entry, Entry::ToolCall(_)))
         })
         .await;
 
@@ -271,8 +274,32 @@ async fn turns_waiting_on_the_user_or_with_the_setting_off_are_not_continued() {
 
     let server = restart(server, client, command.clone()).await;
     let mut client = connect_with_session(&server).await;
+    // Its card says so before it's opened, and still does after another restart.
+    let is_marked = |client: &TestClient, thread_id| {
+        client
+            .project_thread(thread_id)
+            .is_some_and(|thread| thread.failure == Some(TurnFailure::AgentStopped))
+    };
+    client.wait_until(|client| is_marked(client, asking)).await;
+    let server = restart(server, client, command.clone()).await;
+    let mut client = connect_with_session(&server).await;
     client.wait_until_ready(asking).await;
     assert!(continuations(&client, asking).is_empty());
+    assert!(is_marked(&client, asking));
+    // The conversation says the turn was cut, and nothing in it still runs.
+    let assert_cut = |client: &TestClient, thread_id| {
+        let thread = client.thread(ConnectionId::Thread(thread_id));
+        assert!(thread.entries().iter().all(|entry| {
+            !matches!(entry, Entry::ToolCall(tool_call) if tool_call.is_running())
+        }));
+        let turn = thread.state.finished_turns.last().expect("the cut turn");
+        assert_eq!(turn.entries_end, thread.entries().len());
+        assert_eq!(
+            turn.failure.as_ref().map(|failure| failure.kind),
+            Some(TurnFailure::AgentStopped)
+        );
+    };
+    assert_cut(&client, asking);
 
     // Switched off, a running turn stays cut short.
     client.ok(Request::SetContinueAfterRestarts(false)).await;
@@ -294,6 +321,51 @@ async fn turns_waiting_on_the_user_or_with_the_setting_off_are_not_continued() {
     client.wait_until_ready(running).await;
     assert!(continuations(&client, running).is_empty());
     assert!(!client.thread(connection).is_working());
+    assert_cut(&client, running);
+}
+
+/// A message that still waited for its agent as the server stopped goes itself once the server
+/// is back: no agent has it, so there's nothing to continue.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_no_agent_had_goes_after_a_restart() {
+    let history = tempfile::tempdir().expect("temp dir");
+    let Some(command) = remembering_mock(&history) else {
+        return;
+    };
+    // It never answers the first start.
+    let stuck = AgentCommand {
+        path: "/bin/sleep".into(),
+        args: vec!["600".into()],
+        ..command.clone()
+    };
+    let server = start(&stuck);
+    let mut client = server.connect().await;
+    let project_id = client.add_project(server.project_dir.path()).await;
+    let thread_id = client.create_thread_in(project_id).await;
+    let connection = ConnectionId::Thread(thread_id);
+    client.subscribe_thread(connection).await;
+    client
+        .ok(Request::Prompt {
+            connection,
+            prompt: PromptPart::text("hello"),
+            message_id: None,
+        })
+        .await;
+    client
+        .wait_until(|client| client.thread(connection).is_working())
+        .await;
+
+    let server = restart(server, client, command).await;
+    let mut client = connect_with_session(&server).await;
+    client.subscribe_thread(connection).await;
+    client
+        .wait_until(|client| {
+            agent_text(client.thread(connection)) == "Echo: hello"
+                && !client.thread(connection).is_working()
+        })
+        .await;
+    assert_eq!(client.user_messages(thread_id), ["hello"]);
+    assert_eq!(client.thread(connection).failed_message(), None);
 }
 
 /// The threads the server before saw at work, as it saved them, for threads made here.
@@ -397,7 +469,9 @@ async fn guards_keep_threads_from_going_on_by_themselves() {
     while !crate::server::restarts::load(server.data_dir.path())
         .expect("reads the file")
         .threads
-        .is_empty()
+        .iter()
+        // Those cut short for good wait to be opened, to say so.
+        .all(|work| work.cut)
     {
         assert!(Instant::now() < deadline, "the file still lists work");
         tokio::time::sleep(Duration::from_millis(50)).await;

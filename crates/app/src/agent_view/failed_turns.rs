@@ -123,15 +123,14 @@ impl AgentView {
     }
 
     /// Whether the agent takes the failed message again: it's ready, or a Retry starts it, as
-    /// it stopped in the middle of the turn.
+    /// it stopped or couldn't start.
     pub(super) fn can_retry_message(&self, cx: &App) -> bool {
         let thread = self.thread.read(cx);
         !thread.is_working()
-            && match thread.status() {
-                ConnectionStatus::Ready => true,
-                ConnectionStatus::Failed(_) => self.agent_stopped_mid_turn(cx),
-                _ => false,
-            }
+            && matches!(
+                thread.status(),
+                ConnectionStatus::Ready | ConnectionStatus::Failed(_)
+            )
     }
 
     /// Whether the agent isn't running because it stopped in the middle of the last turn,

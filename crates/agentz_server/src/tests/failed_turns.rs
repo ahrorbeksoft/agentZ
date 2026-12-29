@@ -1,8 +1,6 @@
 //! Tests of what a failed turn leaves its thread saying: what went wrong, until the user
 //! sends or retries.
 
-use projects::TurnFailure;
-
 use super::usage::add_an_account_before_start;
 use super::*;
 

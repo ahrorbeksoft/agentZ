@@ -121,9 +121,7 @@ impl AgentThread {
             return;
         }
         self.finish_choices();
-        for prompt in std::mem::take(&mut self.queued_prompts) {
-            self.send_to_agent(prompt);
-        }
+        self.send_waiting_prompt();
     }
 
     /// The effort a launch asked for, as the user named it: it must be the session's once its
@@ -233,9 +231,7 @@ impl AgentThread {
         self.required_effort = None;
         self.view.state.opening_choices = None;
         if self.choices_run.take().is_some() {
-            for prompt in std::mem::take(&mut self.queued_prompts) {
-                self.send_to_agent(prompt);
-            }
+            self.send_waiting_prompt();
         }
     }
 
