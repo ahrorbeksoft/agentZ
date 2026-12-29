@@ -293,7 +293,7 @@ fn the_same_changes_stay_shown(cx: &mut gpui::TestAppContext) {
     assert_eq!(known.borrow().last(), Some(&None), "another scope's");
     let rows = panel.read_with(cx, |panel, _| panel.rows.clone());
     assert!(!rows.is_empty());
-    let mut refresh = |fail: bool| {
+    let refresh = |fail: bool| {
         fails.set(fail);
         cx.executor().advance_clock(LIVE_REFRESH_INTERVAL);
         cx.run_until_parked();

@@ -36,11 +36,6 @@ pub(super) async fn page_request(
         .expect("an answer in time")
         .expect("read");
     let response = String::from_utf8_lossy(&response).into_owned();
-    // What an agent made is framed in these pages, whose addresses hold the token.
-    assert!(
-        response.contains("\r\nreferrer-policy: no-referrer\r\n"),
-        "{response}"
-    );
     let status = response
         .split_whitespace()
         .nth(1)
@@ -137,10 +132,10 @@ async fn open_pages_hear_of_other_machines() {
     assert_eq!(page_request(address, "GET", &ask(""), "").await.0, 404);
 }
 
-/// What an agent made runs in an origin of its own, which picks and submits nothing even with
-/// the token.
+/// What an agent made is framed in pages whose address holds the token: they don't send it as
+/// a referrer, and its origin, which is its own, picks and submits nothing even with it.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_framed_page_cant_post() {
+async fn a_framed_page_gets_no_token_and_cant_post() {
     let Some(server) = TestServer::start() else {
         return;
     };
@@ -150,6 +145,20 @@ async fn a_framed_page_cant_post() {
     };
     let pages = session.artifacts.pages.clone().expect("a pages server");
     let (address, token) = (pages.address.as_str(), &pages.token);
+    let page = format!("GET /?t={token} HTTP/1.1\r\nhost: {address}\r\n\r\n");
+    let mut lines = page_lines(address, &page).await;
+    let mut head = Vec::new();
+    while let Some(line) = lines.next_line().await.expect("reads") {
+        if line.is_empty() {
+            break;
+        }
+        head.push(line);
+    }
+    assert!(
+        head.contains(&"referrer-policy: no-referrer".to_string()),
+        "{head:?}"
+    );
+
     let post = async |origin: &str| {
         let request = format!(
             "POST /api/show-thread?t={token} HTTP/1.1\r\nhost: {address}\r\norigin: {origin}\r\n\
