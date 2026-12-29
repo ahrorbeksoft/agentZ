@@ -845,7 +845,6 @@ fn the_chip_label_splits_a_pairing() {
         &options,
         ModelGrammar::Devin,
     );
-    assert!(label.fusion);
     assert_eq!(label.model_name.as_ref(), "Claude Opus 5.5");
     assert_eq!(label.rest.as_deref(), Some("+ SWE-2 High · High"));
 
@@ -857,7 +856,6 @@ fn the_chip_label_splits_a_pairing() {
         &options,
         ModelGrammar::Devin,
     );
-    assert!(!label.fusion);
     assert_eq!(label.model_name.as_ref(), "SWE-2");
     assert_eq!(label.rest.as_deref(), Some("· High"));
 
@@ -867,6 +865,5 @@ fn the_chip_label_splits_a_pairing() {
         &options,
         ModelGrammar::Plain,
     );
-    assert!(!label.fusion);
     assert_eq!(label.model_name.as_ref(), "SWE-2 High");
 }

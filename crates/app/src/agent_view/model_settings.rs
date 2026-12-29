@@ -491,13 +491,11 @@ fn approves_everything(id: &str) -> bool {
 /// The who-answers chip's model label: a bolt while Fast mode is on (the user's pick over
 /// its name), the model, then "· High" and any other of the model's settings that are on,
 /// which show nowhere else once they're in its menu. A Devin pairing splits to its lead
-/// with "+ sidekick" as a muted rest (`fusion` styles it, 6 B).
+/// with "+ sidekick" in the rest (6 B). The chip mutes the rest, never the name.
 pub(super) struct ModelChipLabel {
     pub(super) model_name: SharedString,
     pub(super) fast: bool,
     pub(super) rest: Option<SharedString>,
-    /// The model is a Devin fusion pairing: the chip mutes `rest` but not `model_name`.
-    pub(super) fusion: bool,
 }
 
 pub(super) fn model_chip_label(
@@ -528,7 +526,6 @@ pub(super) fn model_chip_label(
         model_name: current_choice_name(model).unwrap_or_default(),
         fast: switched_on.iter().any(|option| is_fast_mode(option)),
         rest,
-        fusion: false,
     };
     if grammar == agentz_protocol::models::ModelGrammar::Devin
         && let acp::SessionConfigKind::Select(select) = &model.kind
@@ -550,7 +547,6 @@ pub(super) fn model_chip_label(
                         )
                         .into(),
                     );
-                    label.fusion = true;
                 }
             }
             agentz_protocol::models::devin::DevinModel::Plain { .. } => {

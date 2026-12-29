@@ -20,7 +20,7 @@ use crate::model_picker::{
 };
 
 use super::agent_picker::PickerFor;
-use super::composer::{ComposerStyle, control_label};
+use super::composer::ComposerStyle;
 use super::model_settings::{ModelChipLabel, model_chip_label};
 use super::{AgentView, AgentViewEvent};
 
@@ -122,13 +122,11 @@ impl AgentView {
                 model_name: name.clone(),
                 fast: false,
                 rest: None,
-                fusion: false,
             },
             (None, None) => ModelChipLabel {
                 model_name: self.agent_name(cx),
                 fast: false,
                 rest: None,
-                fusion: false,
             },
         }
     }
@@ -234,7 +232,7 @@ impl AgentView {
     }
 
     /// The chip (`design/model-picker-3`, topic 6 B): 28 px height, agent icon, bolt while
-    /// Fast mode is on, model name in crisp text + quiet muted "· High" rest, and chevron.
+    /// Fast mode is on, model name in full text color + quiet muted "· High" rest, and chevron.
     fn render_who_answers_chip(
         &self,
         label: ModelChipLabel,
@@ -245,13 +243,21 @@ impl AgentView {
             model_name,
             fast,
             rest,
-            fusion,
         } = label;
         let colors = cx.theme().colors();
         let text: SharedString = match &rest {
             Some(rest) => format!("{model_name} {rest}").into(),
             None => model_name.clone(),
         };
+        let rest_highlight = rest.map(|_| {
+            (
+                model_name.len() + 1..text.len(),
+                gpui::HighlightStyle {
+                    color: Some(colors.text_muted),
+                    ..Default::default()
+                },
+            )
+        });
         // The button draws no background of its own: its hover, a smaller rounding than the
         // chip's, showed around the chip's corners. The chip itself takes the hover, and keeps
         // it while its menu is open.
@@ -297,32 +303,18 @@ impl AgentView {
                         )
                     })
                     .child(
-                        // A fusion lead stays full-bright with its " + sidekick · effort"
-                        // muted after it, as one truncating label (6 B).
-                        if fusion && rest.is_some() {
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .text_ui_sm(cx)
-                                .text_color(if disabled {
-                                    colors.text_muted
-                                } else {
-                                    colors.text
-                                })
-                                .child(gpui::StyledText::new(text.clone()).with_highlights([(
-                                    model_name.len() + 1..text.len(),
-                                    gpui::HighlightStyle {
-                                        color: Some(colors.text_muted),
-                                        ..Default::default()
-                                    },
-                                )]))
-                                .debug_selector(|| "who-answers-label".into())
-                                .into_any_element()
-                        } else {
-                            control_label(text, !disabled, cx)
-                                .debug_selector(|| "who-answers-label".into())
-                                .into_any_element()
-                        },
+                        // The name and what follows it are one label, truncating from its end.
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_ui_sm(cx)
+                            .text_color(if disabled {
+                                colors.text_muted
+                            } else {
+                                colors.text
+                            })
+                            .child(gpui::StyledText::new(text).with_highlights(rest_highlight))
+                            .debug_selector(|| "who-answers-label".into()),
                     )
                     .child(
                         div().flex_none().child(
