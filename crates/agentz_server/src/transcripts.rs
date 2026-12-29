@@ -94,7 +94,8 @@ enum TranscriptMessage {
     },
     /// The thread's file couldn't be read, nor set aside: it's set aside before its next write.
     SetAside(ThreadId),
-    Flush(mpsc::Sender<()>),
+    /// Write every thread's now, and answer whether they're all on disk.
+    Flush(mpsc::Sender<bool>),
     #[cfg(unix)]
     Discard,
 }
@@ -178,19 +179,18 @@ impl TranscriptSaver {
         }
     }
 
-    /// Waits until every queued save and removal has landed on disk, or failed to once more.
-    pub(crate) fn flush(&self) {
+    /// Waits until every queued save and removal has landed on disk, or failed to once more:
+    /// whether every save has.
+    pub(crate) fn flush(&self) -> bool {
         let Some(sender) = &self.sender else {
-            return;
+            return false;
         };
         let (done, written) = mpsc::channel();
-        if sender
+        sender
             .send(TranscriptMessage::Flush(done))
             .log_err()
             .is_some()
-        {
-            written.recv().log_err();
-        }
+            && written.recv().log_err().unwrap_or_default()
     }
 
     /// Stops writing, dropping what's pending: a newer server owns the files now.
@@ -315,7 +315,7 @@ impl Writer {
             }
             TranscriptMessage::Flush(done) => {
                 self.write_all();
-                done.send(()).ok();
+                done.send(self.queued.is_empty()).ok();
             }
             #[cfg(unix)]
             TranscriptMessage::Discard => return false,
@@ -328,15 +328,17 @@ impl Writer {
         let Some(queued) = self.queued.get_mut(&thread_id) else {
             return;
         };
-        let written = if self.unreadable.contains(&thread_id) {
-            set_aside(&self.data_dir, thread_id).map(drop)
-        } else {
-            Ok(())
-        }
-        .and_then(|()| {
-            self.unreadable.remove(&thread_id);
-            save_bytes(&self.data_dir, thread_id, &queued.json)
-        });
+        // Unless someone took the file away meanwhile: there's nothing left to keep then.
+        let written =
+            if self.unreadable.contains(&thread_id) && path(&self.data_dir, thread_id).exists() {
+                set_aside(&self.data_dir, thread_id).map(drop)
+            } else {
+                Ok(())
+            }
+            .and_then(|()| {
+                self.unreadable.remove(&thread_id);
+                save_bytes(&self.data_dir, thread_id, &queued.json)
+            });
         match written {
             Ok(()) => {
                 clear_pending(&self.pending, thread_id, queued.generation);
@@ -730,7 +732,7 @@ mod tests {
         std::fs::rename(&folder, &older).expect("renames");
         std::fs::write(&folder, "").expect("writes");
         save("second");
-        saver.flush();
+        assert!(!saver.flush(), "it says so");
         let newest = save("third");
         let kept = open(data_dir.path(), Some(&handle), thread_id);
         assert_eq!(kept.transcript.as_ref(), Some(&newest));
@@ -743,6 +745,7 @@ mod tests {
             assert!(Instant::now() < deadline, "tried again by itself");
             std::thread::sleep(RETRY_AFTER);
         }
+        assert!(saver.flush());
 
         // A deleted thread's conversation doesn't come back.
         std::fs::rename(&folder, &older).expect("renames");
@@ -838,6 +841,22 @@ mod tests {
         assert_eq!(
             load(data_dir.path(), thread_id).expect("readable"),
             Some(newer)
+        );
+
+        // Moved away by hand instead, as the thread says where it is, nothing's in the way.
+        std::fs::write(&file, "{").expect("writes");
+        std::fs::remove_file(&kept_as).expect("removes");
+        std::fs::create_dir_all(kept_as.join("in the way")).expect("creates");
+        open(data_dir.path(), Some(&handle), thread_id);
+        std::fs::remove_file(&file).expect("removes");
+        let newest = conversation("newest");
+        saver
+            .save(thread_id, transcript_ref(&newest))
+            .expect("queued");
+        assert_eq!(handle.flush_thread(thread_id), None);
+        assert_eq!(
+            load(data_dir.path(), thread_id).expect("readable"),
+            Some(newest)
         );
     }
 

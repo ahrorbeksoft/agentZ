@@ -107,15 +107,11 @@ impl Server {
         running
     }
 
-    fn hand_off_sockets(&self, executable: Option<PathBuf>) -> Result<Sockets> {
+    fn hand_off_sockets(&mut self, executable: Option<PathBuf>) -> Result<Sockets> {
         if self.handing_off {
             return Err(anyhow!("the server is already being updated"));
         }
-        // The new server reads them from disk, and would take a thread it doesn't find there
-        // for deleted.
-        if !self.projects.flush_saves() {
-            return Err(anyhow!("the threads couldn't be saved (is the disk full?)"));
-        }
+        self.save_for_the_next_server()?;
         let own = self
             .agent_control
             .as_ref()

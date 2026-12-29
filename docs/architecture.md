@@ -667,7 +667,8 @@ saver threads too, so their `fsync`s don't stall its one state task; they're flu
 exits or hands off, and a handoff then stops them before the new server owns the files. What
 couldn't be written, as on a full disk, is kept and tried again every 10 seconds, and at once by
 a flush or as the saver ends (`projects::Saver`, `TranscriptSaver`): a thread opened meanwhile
-gets the conversation still waiting, not the older file.
+gets the conversation still waiting, not the older file, and Update Server is refused while the
+threads or a conversation can't be saved.
 
 A file that's there but can't be read (`projects::load_state`, `projects/src/unreadable.rs`;
 the app's through `storage::load_state`, in a browser too) leaves what can be read of it: a
@@ -679,8 +680,9 @@ out, by its path in the JSON and never its value, and where the file is
 (`shell/unreadable_files.rs`): the app of its own as its window opens, and of a server's as it
 connects (`SessionSnapshot::unreadable_files`, until `UnreadableFilesSeen`). While some MCP
 server couldn't be read its sign-in is kept, a new account never gets the number of one whose
-folder is still there, and settings that weren't read whole don't go to the agentZ account over
-its own. Files that hold a single switch just fall back. A transcript is set aside at once, and
+folder is still there, an account whose Network exit couldn't be read has one that isn't
+reachable until it's chosen again, never Direct, and settings that weren't read whole don't go
+to the agentZ account over its own (`NOT_READ_WHOLE`). Files that hold a single switch just fall back. A transcript is set aside at once, and
 its thread says so in a notice; an entry that can't be read keeps its place, since turns and
 times are kept by it. A `state.json` that can't be read stops the server from starting, since a
 store without some thread would take it for deleted and remove its files.

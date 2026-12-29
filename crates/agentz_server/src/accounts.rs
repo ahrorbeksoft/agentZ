@@ -19,8 +19,11 @@ use std::path::{Component, Path, PathBuf};
 
 use agentz_protocol::accounts::{AccountId, AgentAccounts};
 use agentz_protocol::agents::AgentId;
+use agentz_protocol::https_exit::NetworkExit;
 use anyhow::{Context as _, Result};
-use projects::{Saver, load_state};
+use projects::{LoadedState, Saver, load_state};
+use serde_json::Value;
+use util::ResultExt as _;
 
 pub use antigravity::{
     GOOGLE_LOGIN as ANTIGRAVITY_GOOGLE_LOGIN, STAND_IN_SSH_CONNECTION,
@@ -57,10 +60,16 @@ impl AccountStore {
     /// Accounts kept from before agentZ gave them colors get them here, and are saved so.
     /// `homes` is the folder of the accounts' home folders (`accounts`).
     pub fn load(path: Option<PathBuf>, homes: &Path) -> Self {
-        let mut accounts: SavedAccounts = path
+        let LoadedState {
+            state: mut accounts,
+            is_whole,
+        } = path
             .as_deref()
-            .map(|path| load_state(path).state)
+            .map(load_state::<SavedAccounts>)
             .unwrap_or_default();
+        if !is_whole && let Some(path) = &path {
+            keep_exits(&mut accounts, path);
+        }
         count_homes(&mut accounts, homes);
         let mut colors_given = false;
         for agent_accounts in accounts.values_mut() {
@@ -124,6 +133,46 @@ impl AccountStore {
     pub fn stop_saving(&mut self) {
         if let Some(saver) = self.saver.take() {
             saver.discard();
+        }
+    }
+}
+
+/// Gives an account whose Network exit couldn't be read one in its place, by what's left of it:
+/// going Direct instead, its agent and its usage reads would show the vendor this machine's
+/// address. Its requests fail, and say so on its card, until the exit is chosen again.
+fn keep_exits(accounts: &mut SavedAccounts, path: &Path) {
+    let Some(written) = projects::read_file(path)
+        .log_err()
+        .flatten()
+        .and_then(|json| serde_json::from_slice::<Value>(&json).ok())
+    else {
+        return;
+    };
+    for (agent_id, agent_accounts) in accounts {
+        let Some(written) = written
+            .get(agent_id.0.as_ref())
+            .and_then(|agent| agent.get("accounts"))
+            .and_then(Value::as_array)
+        else {
+            continue;
+        };
+        for account in &mut agent_accounts.accounts {
+            if account.choices.network_exit.is_some() {
+                continue;
+            }
+            let exit = written
+                .iter()
+                .find(|written| written.get("id").and_then(Value::as_u64) == Some(account.id.0))
+                .and_then(|written| written.get("network_exit"))
+                .filter(|exit| !exit.is_null());
+            account.choices.network_exit = exit.map(|exit| {
+                let text = |key: &str| exit.get(key).and_then(Value::as_str).map(str::to_string);
+                NetworkExit {
+                    machine_id: text("machine_id").unwrap_or_default(),
+                    machine_name: text("machine_name")
+                        .unwrap_or_else(|| "The other machine".to_string()),
+                }
+            });
         }
     }
 }
@@ -293,6 +342,7 @@ mod tests {
             r#"{
                 "mock": {"accounts": [
                     {"id": 1, "label": "Work", "at_limit": "from-the-future"},
+                    {"id": 2, "network_exit": {"machine_id": "proton-id", "through": 7}},
                     {"id": "three"}
                 ]},
                 "other": 7
@@ -302,12 +352,20 @@ mod tests {
 
         let mut store = AccountStore::load(Some(path.clone()), &homes);
         let accounts = store.get(&mock);
-        assert_eq!(accounts.accounts.len(), 1);
+        assert_eq!(accounts.accounts.len(), 2);
+        let choices = |id: u64| {
+            let account = accounts.account(AccountId(id)).expect("still there");
+            &account.choices
+        };
+        assert_eq!(choices(1).label.as_deref(), Some("Work"));
+        assert_eq!(choices(1).network_exit, None);
         assert_eq!(
-            accounts
-                .account(AccountId(1))
-                .and_then(|account| account.choices.label.as_deref()),
-            Some("Work")
+            choices(2)
+                .network_exit
+                .as_ref()
+                .map(|exit| exit.machine_id.as_str()),
+            Some("proton-id"),
+            "never Direct in place of an exit that can't be read"
         );
         assert_eq!(store.update(&mock, AgentAccounts::add), AccountId(4));
 
