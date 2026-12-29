@@ -9,6 +9,7 @@ use agentz_protocol::agents::AgentId;
 use agentz_protocol::models::ModelPreferences;
 use agentz_protocol::network::RelayLinkGrant;
 use gpui::{Entity, TestAppContext};
+use serde_json::Value;
 
 use crate::app_settings::{AppSettings, AppSettingsStore, MachineProfile, ThemeMode};
 use crate::machines::MachineId;
@@ -81,12 +82,28 @@ fn restart(
     store: Entity<UserAccountStore>,
     cx: &mut TestAppContext,
 ) -> Entity<UserAccountStore> {
+    let saved = settings_file(cx).to_string();
+    restart_with(account, store, &saved, cx)
+}
+
+/// What the settings' file holds.
+fn settings_file(cx: &mut TestAppContext) -> Value {
+    serde_json::to_value(settings(cx)).expect("the settings' file")
+}
+
+/// As [`restart`], the settings' file having become `saved`.
+fn restart_with(
+    account: &FakeAccount,
+    store: Entity<UserAccountStore>,
+    saved: &str,
+    cx: &mut TestAppContext,
+) -> Entity<UserAccountStore> {
     let session = store.read_with(cx, |store, _| store.kept_session_for_test());
-    let saved = serde_json::to_string(&settings(cx)).expect("the settings' file");
-    let read: AppSettings = serde_json::from_str(&saved).expect("read again");
     drop(store);
     let store = account.connect(cx);
-    change(cx, |settings| *settings = read);
+    cx.update(|cx| {
+        AppSettingsStore::global(cx).update(cx, |store, cx| store.read_for_test(saved, cx))
+    });
     store.update(cx, |store, cx| store.start_with_for_test(session, cx));
     store
 }
@@ -244,6 +261,68 @@ async fn a_change_that_never_went_up_survives_a_restart(
     a_minute_later(mac);
     assert!(labels(mac).is_empty());
     assert!(labels(laptop).is_empty());
+}
+
+/// Settings that couldn't be read whole, as after going back a release, start with defaults and
+/// a machine missing: none of it goes up as changed or removed here, not even by an app that's
+/// started again before it could sync, and the account's come back.
+#[gpui::test]
+async fn settings_that_couldnt_be_read_come_back_from_the_account(
+    mac: &mut TestAppContext,
+    laptop: &mut TestAppContext,
+) {
+    let account = FakeAccount::default();
+    let mut mac_store = account.device(mac);
+    change(mac, |settings| {
+        settings.theme_mode = ThemeMode::Light;
+        settings.machines = vec![machine(1, "devbox"), machine(2, "proton")];
+    });
+    sign_up(&mac_store, mac).await;
+    let laptop_store = account.device(laptop);
+    sign_in(&laptop_store, laptop).await;
+
+    let mut expected = vec!["devbox".to_string(), "proton".into()];
+    for (added, text_size, starts_again) in [("nas", 18., false), ("pi", 20., true)] {
+        mac_store.update(mac, |store, cx| store.close_for_test(cx));
+        // Another device goes on meanwhile, and this one's file has a machine that's only here.
+        change(laptop, |settings| settings.text_size = text_size);
+        a_minute_later(laptop);
+        change(mac, |settings| settings.machines.push(machine(9, added)));
+        expected.push(added.into());
+        expected.sort();
+        // What it last had from the account, beside them, is as unreadable.
+        let mut saved = settings_file(mac);
+        saved["theme_mode"] = "from-the-future".into();
+        saved["machines"][1] = "a later build's".into();
+        let base = &mut saved["account"]["base"];
+        base["preferences"]["theme_mode"] = "from-the-future".into();
+        base["machines"]["profiles"][1] = "a later build's".into();
+        account.lock().unreachable = starts_again;
+        mac_store = restart_with(&account, mac_store, &saved.to_string(), mac);
+        // Something fills in for what's missing, as a machine's own settings do.
+        change(mac, |settings| {
+            assert_eq!(settings.theme_mode, ThemeMode::default());
+            assert_eq!(settings.machines.len(), expected.len() - 1);
+            settings.theme_mode = ThemeMode::Dark;
+        });
+        a_minute_later(mac);
+        if starts_again {
+            mac_store.update(mac, |store, cx| store.close_for_test(cx));
+            account.lock().unreachable = false;
+            mac_store = restart(&account, mac_store, mac);
+        }
+        for _ in 0..3 {
+            a_minute_later(mac);
+        }
+
+        for device in [&mut *mac, &mut *laptop] {
+            assert_eq!(settings(device).theme_mode, ThemeMode::Light);
+            assert_eq!(settings(device).text_size, text_size);
+            let mut names: Vec<String> = labels(device).into_iter().map(|(_, name)| name).collect();
+            names.sort();
+            assert_eq!(names, expected);
+        }
+    }
 }
 
 /// Putting off how to combine the two setups changes neither, after a restart too, which asks

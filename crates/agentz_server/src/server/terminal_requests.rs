@@ -631,7 +631,7 @@ impl Server {
                 _ => None,
             };
             if let Some(thread_id) = active_thread {
-                self.projects.record_thread_activity(thread_id);
+                self.projects.record_terminal_activity(thread_id);
             }
             self.terminal_changed(key);
             // Whichever clients show it: it's listed only while it runs, as herdr closes a pane

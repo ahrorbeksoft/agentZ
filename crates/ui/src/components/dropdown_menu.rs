@@ -1,3 +1,6 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use gpui::{Anchor, AnyView, Axis, Entity, Pixels, Point, Role};
 
 use crate::{ButtonLike, ContextMenu, PopoverMenu, prelude::*};
@@ -21,6 +24,8 @@ enum LabelKind {
     Element(AnyElement),
 }
 
+type MenuBuilder = Rc<dyn Fn(&mut Window, &mut App) -> Entity<ContextMenu>>;
+
 #[derive(IntoElement, RegisterComponent)]
 pub struct DropdownMenu {
     id: ElementId,
@@ -29,7 +34,7 @@ pub struct DropdownMenu {
     trigger_tooltip: Option<Box<dyn Fn(&mut Window, &mut App) -> AnyView + 'static>>,
     trigger_icon: Option<IconName>,
     style: DropdownStyle,
-    menu: Entity<ContextMenu>,
+    menu: MenuBuilder,
     full_width: bool,
     disabled: bool,
     handle: Option<PopoverMenuHandle<ContextMenu>>,
@@ -47,6 +52,16 @@ impl DropdownMenu {
         label: impl Into<SharedString>,
         menu: Entity<ContextMenu>,
     ) -> Self {
+        Self::lazy(id, label, move |_, _| menu.clone())
+    }
+
+    /// A dropdown whose menu is made as it opens, for a long menu in each row of a list: they
+    /// stay shut on nearly every frame.
+    pub fn lazy(
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        menu: impl Fn(&mut Window, &mut App) -> Entity<ContextMenu> + 'static,
+    ) -> Self {
         Self {
             id: id.into(),
             label: LabelKind::Text(label.into()),
@@ -54,7 +69,7 @@ impl DropdownMenu {
             trigger_tooltip: None,
             trigger_icon: Some(IconName::ChevronUpDown),
             style: DropdownStyle::default(),
-            menu,
+            menu: Rc::new(menu),
             full_width: false,
             disabled: false,
             handle: None,
@@ -79,7 +94,7 @@ impl DropdownMenu {
             trigger_tooltip: None,
             trigger_icon: Some(IconName::ChevronUpDown),
             style: DropdownStyle::default(),
-            menu,
+            menu: Rc::new(move |_, _| menu.clone()),
             full_width: false,
             disabled: false,
             handle: None,
@@ -276,16 +291,24 @@ impl RenderOnce for DropdownMenu {
         // first item) so assistive technology announces a meaningful item
         // immediately, instead of focusing the bare menu container and
         // announcing only "menu". See the ARIA menu button pattern.
-        let menu_for_open = self.menu.clone();
+        let opened: Rc<RefCell<Option<Entity<ContextMenu>>>> = Rc::default();
+        let menu_for_open = opened.clone();
         let mut popover = PopoverMenu::new((self.id.clone(), "popover"))
             .full_width(self.full_width)
             .with_handle(handle)
-            .on_open(std::rc::Rc::new(move |window, cx| {
-                menu_for_open.update(cx, |menu, cx| {
+            .on_open(Rc::new(move |window, cx| {
+                let Some(menu) = menu_for_open.borrow().clone() else {
+                    return;
+                };
+                menu.update(cx, |menu, cx| {
                     menu.select_toggled_or_first(window, cx);
                 });
             }))
-            .menu(move |_window, _cx| Some(self.menu.clone()));
+            .menu(move |window, cx| {
+                let menu = (self.menu)(window, cx);
+                *opened.borrow_mut() = Some(menu.clone());
+                Some(menu)
+            });
 
         popover = match (text_button, element_button, self.trigger_tooltip) {
             (Some(text_button), None, Some(tooltip)) => {

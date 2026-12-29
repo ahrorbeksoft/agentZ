@@ -179,7 +179,7 @@ impl UserAccountStore {
             None
         };
 
-        Self {
+        let mut this = Self {
             api,
             persist,
             session,
@@ -198,7 +198,9 @@ impl UserAccountStore {
             #[cfg(target_family = "wasm")]
             _storage_task: storage_task,
             _settings_subscription: settings_subscription,
-        }
+        };
+        this.settle_unread_settings(cx);
+        this
     }
 
     pub(crate) fn base_url(&self) -> &str {
@@ -521,6 +523,7 @@ impl UserAccountStore {
         self.session = serde_json::from_str(&session).expect("the session's file");
         self.status = status_of(self.session.as_ref());
         self.reset_sync();
+        self.settle_unread_settings(cx);
         cx.notify();
     }
 

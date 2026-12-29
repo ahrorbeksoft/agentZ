@@ -522,7 +522,7 @@ fn the_pace_is_not_cut_off_three_across(cx: &mut TestAppContext) {
             length: Some(length),
         };
     sam.status.as_mut().expect("a read").status.windows = vec![
-        window("Session", 70., 2 * hour, 5 * hour),
+        window("5-hour", 70., 2 * hour, 5 * hour),
         window("Weekly", 72., 51 * hour, 168 * hour),
         window("Fable", 7., 51 * hour, 168 * hour),
     ];
@@ -539,7 +539,7 @@ fn the_pace_is_not_cut_off_three_across(cx: &mut TestAppContext) {
         let text = cx.update(|window, cx| {
             let pace = crate::usage_limits::pace(
                 &LimitWindow {
-                    label: "Session".into(),
+                    label: "5-hour".into(),
                     used_percent: 70.,
                     resets_at: Some(crate::clock::now() + 2 * hour),
                     length: Some(5 * hour),

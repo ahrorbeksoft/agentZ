@@ -273,6 +273,7 @@ fn several_accounts_are_lines_whose_cards_open_in_a_dialog(cx: &mut TestAppConte
         extra_usage: Some(ExtraUsage {
             label: "Credits".into(),
             summary: "1,240 left".into(),
+            note: None,
         }),
         ..AccountStatus::default()
     };

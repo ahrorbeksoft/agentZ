@@ -241,26 +241,13 @@ fn update_tokens_in(
     write_tokens(path, &tokens)
 }
 
-/// A file that's there and can't be read is an error, so it's never written over with the
-/// tokens it holds missing. One that isn't tokens (cut short) has lost them already: it's put
-/// aside, or no machine could be paired again.
+/// A file that's there and can't be opened is an error, so it's never written over with the
+/// tokens it holds missing. Of one that can't be read whole the other tokens are used, and it's
+/// kept aside, or no machine could be paired again.
 fn read_tokens(path: &Path) -> Result<BTreeMap<String, KeptToken>> {
-    let bytes = match std::fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
-        Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
-    };
-    serde_json::from_slice(&bytes).or_else(|error| {
-        let aside = path.with_extension("json.unreadable");
-        log::error!(
-            "{} isn't the machines' tokens ({error}); it's kept as {}",
-            path.display(),
-            aside.display()
-        );
-        std::fs::rename(path, &aside)
-            .with_context(|| format!("putting {} aside", path.display()))?;
-        Ok(BTreeMap::new())
-    })
+    let tokens =
+        projects::try_load_state(path).with_context(|| format!("reading {}", path.display()))?;
+    Ok(tokens.state)
 }
 
 /// Replaces the tokens' file, whole or not at all.
@@ -329,7 +316,8 @@ mod tests {
     }
 
     /// Tokens that can't be read this once stay as they are, two machines giving theirs at
-    /// once both keep them, and a file cut short is put aside so pairing works again.
+    /// once both keep them, and of a file that can't be read whole, what can be is used and
+    /// the rest put aside, so pairing works again.
     #[test]
     fn the_tokens_survive_each_others_writes_and_a_failed_read() {
         let folder = tempfile::tempdir().expect("a folder");
@@ -354,7 +342,28 @@ mod tests {
         assert!(update_tokens_in(&blocked, |_| changed = true).is_err());
         assert!(!changed, "nothing is changed from an empty start");
 
-        std::fs::write(&path, "{\"one\": {\"dev").expect("a file cut short");
+        // One that isn't a token takes no other with it, and the file is kept as it was.
+        let kept_as = folder.path().join("machine-tokens.json.unreadable");
+        let mut written = serde_json::to_value(read_tokens(&path).expect("the tokens"))
+            .expect("the tokens as JSON");
+        written["one"]["token"] = 7.into();
+        std::fs::write(&path, written.to_string()).expect("writes");
+        update_tokens_in(&path, |tokens| {
+            tokens.insert("five".into(), token("five"));
+        })
+        .expect("a token kept");
+        assert_eq!(
+            read_tokens(&path)
+                .expect("the tokens")
+                .into_keys()
+                .collect::<Vec<_>>(),
+            ["five", "four", "three", "two"]
+        );
+        let kept = std::fs::read(&kept_as).expect("the file as it was");
+        assert_eq!(kept, written.to_string().as_bytes());
+
+        let cut_short = "{\"one\": {\"dev";
+        std::fs::write(&path, cut_short).expect("a file cut short");
         update_tokens_in(&path, |tokens| {
             tokens.insert("five".into(), token("five"));
         })
@@ -366,11 +375,8 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["five"]
         );
-        assert!(
-            folder
-                .path()
-                .join("machine-tokens.json.unreadable")
-                .exists()
-        );
+        let kept = std::fs::read(&kept_as).expect("the file as it was");
+        assert_eq!(kept, cut_short.as_bytes());
+        assert_eq!(projects::take_unreadable(folder.path()).len(), 2);
     }
 }

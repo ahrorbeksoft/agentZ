@@ -3,7 +3,6 @@
 
 use gpui::{App, Entity};
 use projects::Thread;
-use ui::prelude::*;
 
 use super::Sidebar;
 use super::parts::is_listed_in_sidebar;
@@ -40,24 +39,28 @@ impl Sidebar {
 
     /// The thread cards, the pinned ones first. Snoozed threads wait on their shelf.
     pub(super) fn shown_cards(&self, cx: &App) -> Vec<(Entity<ProjectStore>, Thread)> {
+        self.cards_and_snoozed(cx).0
+    }
+
+    /// The thread cards, and the snoozed threads, the soonest to wake first: one pass over the
+    /// active threads for both, as the list asks for them on every frame.
+    pub(super) fn cards_and_snoozed(
+        &self,
+        cx: &App,
+    ) -> (
+        Vec<(Entity<ProjectStore>, Thread)>,
+        Vec<(Entity<ProjectStore>, Thread)>,
+    ) {
         let now = crate::clock::now();
-        self.machines
+        let (mut snoozed, cards): (Vec<_>, Vec<_>) = self
+            .machines
             .read(cx)
             .active_threads(cx)
             .into_iter()
             .filter(|(_, thread)| is_listed_in_sidebar(thread))
             .filter_map(|(machine, thread)| Some((self.store(machine, cx)?, thread)))
-            .filter(|(store, thread)| !store.read(cx).is_thread_snoozed(thread.id, now))
-            .collect()
-    }
-
-    /// Only says so: the main area's Welcome page has Add Project….
-    pub(super) fn render_empty_state(&self) -> impl IntoElement {
-        v_flex()
-            .flex_1()
-            .items_center()
-            .justify_center()
-            .p_4()
-            .child(Label::new("No projects yet").color(Color::Muted))
+            .partition(|(store, thread)| store.read(cx).is_thread_snoozed(thread.id, now));
+        snoozed.sort_by_key(|(_, thread)| thread.snoozed_until);
+        (cards, snoozed)
     }
 }

@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 
 use agentz_protocol::{ErrorResponse, Response, ServerMessage};
+use anyhow::{Result, ensure};
 
 use super::client_updates::send_to;
 use super::{ClientId, Server};
@@ -101,6 +102,18 @@ impl Server {
         (turns, u32::try_from(terminals).unwrap_or(u32::MAX))
     }
 
+    /// Writes the threads and their conversations, or says why there's no updating: the new
+    /// server reads them from disk, where it would take a thread it doesn't find for deleted,
+    /// and show a conversation as it was last written.
+    pub(super) fn save_for_the_next_server(&mut self) -> Result<()> {
+        self.save_transcripts();
+        ensure!(
+            self.projects.flush_saves() && self.transcript_saver.flush(),
+            "the threads couldn't be saved (is the disk full?)"
+        );
+        Ok(())
+    }
+
     /// Stops the server to restart it into `executable` (else the binary at its own path),
     /// unless that would stop turns or terminals and `stop_running_turns` isn't set. `reply`
     /// hears once the server has stopped and starts the new one, or why it won't.
@@ -116,6 +129,10 @@ impl Server {
                 reply(RestartAnswer::WouldRestart { turns, terminals });
                 return;
             }
+        }
+        if let Err(error) = self.save_for_the_next_server() {
+            reply(RestartAnswer::Failed(format!("{error:#}")));
+            return;
         }
         let Some(own) = self
             .agent_control

@@ -118,6 +118,7 @@ mod threads;
 #[cfg(unix)]
 mod titles;
 mod turns;
+mod unreadable_files;
 #[cfg(unix)]
 mod updates;
 // The apps' stand-in servers are shell scripts.

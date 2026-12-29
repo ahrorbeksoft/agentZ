@@ -263,7 +263,7 @@ impl AgentView {
                                                 .size(LabelSize::XSmall)
                                                 .color(Color::Muted)
                                         }))
-                                        .when(self.can_edit_message(index, cx), |row| {
+                                        .when_some(self.edit_label(index, cx), |row, label| {
                                             row.child(
                                                 div()
                                                     .debug_selector(move || {
@@ -275,7 +275,7 @@ impl AgentView {
                                                             IconName::Pencil,
                                                         )
                                                         .icon_size(IconSize::XSmall)
-                                                        .tooltip(Tooltip::text("Edit from Here"))
+                                                        .tooltip(Tooltip::text(label))
                                                         .on_click(cx.listener(
                                                             move |this, _, window, cx| {
                                                                 this.edit_message(index, window, cx)

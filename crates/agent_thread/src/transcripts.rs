@@ -102,7 +102,8 @@ impl AgentThread {
     }
 
     /// Puts in what the server read, and opens the session if the agent connected meanwhile.
-    /// `None` is a thread with nothing kept (or a read that failed, logged by the server).
+    /// `None` is a thread with nothing kept, or nothing that could be read, which the server
+    /// says in a notice ([`Self::add_notice`]).
     pub fn transcript_loaded(&mut self, transcript: Option<Transcript>) {
         if !self.transcript_pending {
             return;
@@ -273,6 +274,12 @@ impl AgentThread {
     /// Changes whenever [`Self::transcript`] does, and is `None` while that is.
     pub fn conversation_revision(&self) -> Option<u64> {
         self.has_conversation.then_some(self.conversation_revision)
+    }
+
+    /// Whether something changed since `saved`, a [`Self::conversation_revision`], that can't
+    /// wait for a turn's work to pile up: a message of the user's, or the turn's end.
+    pub fn saves_soon(&self, saved: Option<u64>) -> bool {
+        !self.is_working() || saved.is_none_or(|saved| saved < self.user_message_revision)
     }
 
     /// The conversation for the server to keep, once the thread has all of it: not while its

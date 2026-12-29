@@ -88,6 +88,11 @@ pub fn remove(key: &str) -> Result<()> {
     DATA.with_borrow_mut(|data| data.remove(key))
 }
 
+/// The keys kept.
+pub fn keys() -> Result<Vec<String>> {
+    DATA.with_borrow(|data| data.keys())
+}
+
 /// Signing in without Remember me: nothing written from now on outlives the tab.
 pub fn keep_in_memory() -> Result<()> {
     DATA.with_borrow_mut(|data| data.keep_in_memory())

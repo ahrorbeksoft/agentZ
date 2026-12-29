@@ -770,3 +770,75 @@ async fn long_messages_are_read_over_more_pages() {
     assert_eq!(texts.len(), sent.len());
     assert!(texts == sent, "the messages, whole and in order");
 }
+
+/// Reading, waiting for or mentioning a thread whose agent isn't running takes what's kept of
+/// it: each started the agent and waited for its session, and left it running for half an hour.
+/// The helper that has its agent idle that long is built only where this runs.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_is_read_without_starting_its_agent() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    client.ok(Request::SubscribeSession).await;
+    let idle = client.create_thread(&server).await;
+    prompt_and_wait(&mut client, idle, "max-tokens").await;
+    prompt_and_wait(&mut client, idle, "hello").await;
+    let reader = client.create_thread(&server).await;
+    client
+        .ok(Request::UnsubscribeThread(ConnectionId::Thread(idle)))
+        .await;
+    let is_running = async || {
+        let agent = server
+            .handle
+            .on_server(move |server| server.agent_pid(idle));
+        agent.await.is_some()
+    };
+    server
+        .handle
+        .on_server(move |server| server.idle_for(idle, Duration::from_secs(31 * 60)))
+        .await;
+    let deadline = tokio::time::Instant::now() + TIMEOUT;
+    while is_running().await {
+        assert!(tokio::time::Instant::now() < deadline, "its agent stops");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let read = client
+        .tool(reader, "agentz_thread_read", json!({"threadId": idle.0}))
+        .await;
+    assert_eq!(read["items"][0]["createdBy"], json!("user"));
+    assert_eq!(read["items"][3]["text"], json!("Echo: hello"));
+    assert_eq!(read["thread"]["itemCount"], json!(5));
+    let waited = client
+        .tool(reader, "agentz_thread_wait", json!({"threadId": idle.0}))
+        .await;
+    assert_eq!(waited["lastAgentMessage"], json!("Echo: hello"));
+    assert_eq!(waited["timedOut"], json!(false));
+
+    let Response::Conversation { text, .. } = client.ok(Request::MentionedThread(idle)).await
+    else {
+        panic!("expected the conversation");
+    };
+    assert!(text.contains("Echo: hello"), "{text}");
+    // How each turn ended is told too, as of a running thread.
+    assert!(text.contains("status=\"truncated\""), "{text}");
+    let connection = ConnectionId::Thread(reader);
+    client.subscribe_thread(connection).await;
+    client
+        .ok(Request::Prompt {
+            connection,
+            prompt: vec![PromptPart::Text("next".into()), PromptPart::Thread(idle)],
+            message_id: None,
+        })
+        .await;
+    let mention = format!("[with agentz://thread/{}]", idle.0);
+    client
+        .wait_until(|client| {
+            let thread = client.thread(connection);
+            !thread.is_working() && agent_text(thread).contains(&mention)
+        })
+        .await;
+    assert!(!is_running().await, "its agent wasn't started");
+}

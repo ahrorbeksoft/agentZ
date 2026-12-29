@@ -30,8 +30,8 @@ impl TestClient {
             .unwrap_or_default()
     }
 
-    async fn delegate_task_description(&mut self, thread_id: ThreadId) -> String {
-        let Response::Tools(tools) = self
+    async fn offered_tools(&mut self, thread_id: ThreadId) -> Vec<Value> {
+        let Response::Tools(Value::Array(tools)) = self
             .ok(Request::ListTools {
                 caller: Some(ToolCaller::Thread(thread_id)),
             })
@@ -40,9 +40,12 @@ impl TestClient {
             panic!("expected the tools");
         };
         tools
-            .as_array()
-            .into_iter()
-            .flatten()
+    }
+
+    async fn delegate_task_description(&mut self, thread_id: ThreadId) -> String {
+        self.offered_tools(thread_id)
+            .await
+            .iter()
             .find(|tool| tool["name"] == "delegate_task")
             .and_then(|tool| tool["description"].as_str())
             .unwrap_or_default()
@@ -133,6 +136,57 @@ async fn sessions_are_told_how_to_use_agentz_tools() {
             "mcp-instructions"
         ]
     );
+}
+
+/// An agent is offered only tools it may call: a chat's was given those that manage threads,
+/// and a subthread's those that delegate, about 10,000 characters in each request.
+#[tokio::test(flavor = "multi_thread")]
+async fn threads_are_offered_the_tools_open_to_them() {
+    let Some(server) = server_with_tools() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    client.ok(Request::SubscribeSession).await;
+    let thread = client.create_thread(&server).await;
+    client.wait_until_ready(thread).await;
+    let task = async |client: &mut TestClient, can_delegate: bool| {
+        let arguments = json!({"task": "hello", "canDelegate": can_delegate});
+        let started = client.tool(thread, "delegate_task", arguments).await;
+        ThreadId(started["childThreadId"].as_u64().expect("its thread"))
+    };
+    let subthread = task(&mut client, false).await;
+    let delegating = task(&mut client, true).await;
+    let chat = client.create_thread_in(ProjectId::CHATS).await;
+
+    let mut offered = async |thread_id: ThreadId| -> Vec<String> {
+        let tools = client.offered_tools(thread_id).await;
+        let names = tools.iter().filter_map(|tool| tool["name"].as_str());
+        names.map(str::to_string).collect()
+    };
+    let all = offered(thread).await;
+    let lacks = |offered: &[String]| -> Vec<String> {
+        let lacking = all.iter().filter(|name| !offered.contains(name));
+        lacking.cloned().collect()
+    };
+    assert_eq!(
+        lacks(&offered(subthread).await),
+        ["delegate_task", "delegate_tasks"]
+    );
+    assert!(lacks(&offered(delegating).await).is_empty());
+    let chats = offered(chat).await;
+    for refused in [
+        "agentz_thread_launch",
+        "agentz_thread_send",
+        "agentz_workspace_sync",
+    ] {
+        assert!(
+            lacks(&chats).iter().any(|name| name == refused),
+            "{refused}"
+        );
+    }
+    for open in ["delegate_task", "agentz_tool_search", "agentz_tool_call"] {
+        assert!(chats.iter().any(|name| name == open), "{open}");
+    }
 }
 
 /// A subagent an agent runs itself takes no messages: a send to it is refused as t3code
