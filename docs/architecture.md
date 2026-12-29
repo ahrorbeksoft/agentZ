@@ -2343,7 +2343,10 @@ another keystroke (🌐↵, ⌘⇧↵): the composer has the key context `dictat
   (`dictation/insertion.rs`), each guess replacing the last in one undo step and leaving a cursor
   the user moved elsewhere where it is (`TextInput::replace_guess`); the session edits the
   composer directly, never through its view,
-  which is often mid-update when it calls. A failure keeps the audio for Retry.
+  which is often mid-update when it calls. A failure keeps the audio for Retry. A new thread
+  made again for another agent, project, machine or account takes the dictation with its draft
+  (`session/handover.rs`): the microphone stays on, and the words go on where the draft put
+  them. One replaced by a terminal thread, which has no composer, ends it.
 - **Model packs** (`dictation/models.rs`, with `models/native.rs` on disk and `models/web.rs`
   in the worker; `speech/src/packs.rs`, `speech/src/store.rs`): Settings › Dictation lists
   Auto-Detect, Your languages and All languages, one row per language (`languages.rs`, with

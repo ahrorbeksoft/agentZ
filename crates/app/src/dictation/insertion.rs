@@ -186,6 +186,16 @@ impl Placement {
         self.range = start..(start + edit.text.len()).min(text_after.len());
     }
 
+    /// Goes on in another composer, which holds `text` with the words at `range`.
+    pub fn move_to(&mut self, text: &str, range: Range<usize>) {
+        if !self.has_edited {
+            // Its mentions can read differently there.
+            self.original = text.get(range.clone()).unwrap_or_default().to_string();
+        }
+        self.text = text.to_string();
+        self.range = range;
+    }
+
     /// Moves the words' range along with what the user typed since the last edit.
     fn follow(&mut self, current: &str) -> Result<(), DraftChanged> {
         if current == self.text {

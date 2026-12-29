@@ -23,13 +23,6 @@ Latin letters. `dom_key_to_gpui_key` (`gpui_web/src/events.rs`) goes by the char
 (`event.key`), so with a Russian layout Ctrl-, and every letter shortcut, a terminal's Ctrl-C too,
 matches nothing. The other platforms fall back to the physical key; there it would be `event.code`.
 
-### A dictation is lost when the new thread's agent, project, machine or account changes
-
-On the new thread's page, picking another agent, project, machine or account while dictating makes
-the thread again, and the dictation stays with the one that's gone: the microphone goes on listening
-for it, and Send in the new composer sends only the words heard until then. Found by a review on
-December 27, 2026.
-
 ## Features
 
 ### Artifacts move with their thread to another machine

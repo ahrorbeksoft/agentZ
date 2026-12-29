@@ -11,7 +11,7 @@ use crate::dictation::session::SHORTCUT_HOLD;
 /// A recognizer whose final words come when the test says them, so a test acts while they're
 /// surely still coming.
 #[derive(Clone, Default)]
-struct HeldRecognizer {
+pub(super) struct HeldRecognizer {
     on_update: Arc<Mutex<Option<Box<dyn Fn(Update) + Send + Sync>>>>,
 }
 
@@ -35,8 +35,18 @@ impl Recognition for HeldRecognition {
 }
 
 impl HeldRecognizer {
+    /// The last dictation's words so far, still a guess.
+    pub(super) fn guess(&self, text: &str) {
+        let on_update = self.on_update.lock().expect("no test panicked with it");
+        on_update.as_ref().expect("it dictated")(Update::Text {
+            committed: String::new(),
+            tentative: text.into(),
+            language: "en".into(),
+        });
+    }
+
     /// The final words of the last dictation come.
-    fn finish(&self, text: &str) {
+    pub(super) fn finish(&self, text: &str) {
         let on_update = self.on_update.lock().expect("no test panicked with it");
         on_update.as_ref().expect("it dictated")(Update::Done {
             text: text.into(),
@@ -46,7 +56,7 @@ impl HeldRecognizer {
 }
 
 /// A thread's composer holding `draft`, focused, whose dictations hear what the test says.
-fn open_dictating<'a>(
+pub(super) fn open_dictating<'a>(
     directory: &Path,
     draft: &str,
     cx: &'a mut TestAppContext,
