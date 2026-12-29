@@ -64,6 +64,7 @@ pub(crate) struct ActionButton {
     size: ActionSize,
     end_icon: Option<Icon>,
     key_binding: Option<ui::KeyBinding>,
+    label_color: Option<Hsla>,
     disabled: bool,
     label_color: Option<Color>,
     tooltip: Option<TooltipBuilder>,
@@ -80,6 +81,7 @@ impl ActionButton {
             size: ActionSize::Default,
             end_icon: None,
             key_binding: None,
+            label_color: None,
             disabled: false,
             label_color: None,
             tooltip: None,
@@ -106,6 +108,13 @@ impl ActionButton {
     /// The key that does the same, small and dim after the label.
     pub(crate) fn key_binding(mut self, key_binding: Option<ui::KeyBinding>) -> Self {
         self.key_binding = key_binding.map(|key_binding| key_binding.size(rems_from_px(10_f32)));
+        self
+    }
+
+    /// The label's color in place of the style's: red where a click takes something away that
+    /// doesn't come back by itself.
+    pub(crate) fn label_color(mut self, color: Hsla) -> Self {
+        self.label_color = Some(color);
         self
     }
 
@@ -201,6 +210,9 @@ impl RenderOnce for ActionButton {
         }
         let colors = cx.theme().colors();
         let mut look = self.style.look(cx);
+        if let Some(color) = self.label_color {
+            look.text = color;
+        }
         let mut accessory = if self.style.is_filled() {
             Color::Custom(look.text)
         } else {

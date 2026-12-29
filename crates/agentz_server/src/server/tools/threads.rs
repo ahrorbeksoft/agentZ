@@ -17,14 +17,17 @@ use super::{
     Arguments, Caller, DEFAULT_CHARS_PER_ITEM, DEFAULT_LIST_LIMIT, DEFAULT_PATCH_CHARS,
     DEFAULT_READ_LIMIT, DEFAULT_WAIT, END_TURN_NOTE, Failure, FollowUp, LOAD_WAIT, MAX_BATCH_TASKS,
     MAX_BATCH_THREADS, MAX_CHARS_PER_ITEM, MAX_LAST_MESSAGE_CHARS, MAX_PATCH_CHARS,
-    MAX_PROMPT_CHARS, MAX_TITLE_CHARS, MAX_WAIT, Outcome, Server, Step, account_key, failure,
-    fusion, invalid, last_agent_message, plan_status, text_item, truncate,
+    MAX_PROMPT_CHARS, MAX_TITLE_CHARS, MAX_WAIT, Outcome, Server, Step, account_key, created_by,
+    failure, fusion, invalid, last_agent_message, plan_status, text_item, truncate,
 };
 
 /// The most a `agentz_thread_list` page shows, as t3code's: Claude Code saves an MCP result
 /// over about 25,000 tokens to a file instead of showing it. Bytes, not characters, since CJK
 /// text runs near a token a character.
 const MAX_LIST_RESULT_BYTES: usize = 30_000;
+/// The longest text of a thread an app is given: with the rest of the answer around it, it
+/// stays under what apps show (`crate::server::MAX_APP_ANSWER_CHARS`).
+const MAX_APP_TEXT_CHARS: u64 = 40_000;
 /// The most the items of an `agentz_thread_read` page hold together, for the same limit. More
 /// than a list's, as a thread takes many pages and each costs the agent a request; even all
 /// CJK text (3 bytes a character) stays under it.
@@ -32,6 +35,13 @@ const MAX_READ_RESULT_BYTES: usize = 60_000;
 
 impl Server {
     pub(super) fn capabilities(&mut self, caller: Caller) -> Outcome {
+        if caller.app.is_some() {
+            return Ok(Step::Done(json!({
+                "machine": self.machine_details(),
+                "agents": self.advertised_agents(),
+                "maxBatchThreads": crate::server::MAX_APP_THREADS,
+            })));
+        }
         let caller_project = caller.project()?;
         // A thread may belong to no project, and works in its folder then.
         let (project_id, project_name, project_path) = match self.projects.project(caller_project) {
@@ -68,8 +78,68 @@ impl Server {
         let caller_agent_name = caller_agent
             .as_ref()
             .map(|id| self.agent_name(&AgentId::new(id.clone())).to_string());
-        let agents: Vec<Value> = self
-            .registry_snapshot()
+        let agents = self.advertised_agents();
+        let chat = caller.is_chat().then(|| {
+            let projects: Vec<Value> = self
+                .projects
+                .projects()
+                .iter()
+                .map(|project| {
+                    json!({
+                        "projectId": project.id.0,
+                        "name": project.name().to_string(),
+                        "path": project.path,
+                    })
+                })
+                .collect();
+            json!({
+                "note": "This thread is a chat, outside every project, working in a folder of \
+                         its own. It can list and read the threads, diffs and workspaces of \
+                         every project (pass project to agentz_thread_list and \
+                         agentz_workspace_list; pass machine for another machine's), delegate \
+                         tasks, and run terminals and commands in its folder. It can't start, \
+                         message or change other threads.",
+                "projects": projects,
+            })
+        });
+        Ok(Step::Done(json!({
+            "currentThreadId": caller.thread_id.map(|thread_id| thread_id.0),
+            "projectId": project_id,
+            "projectName": project_name,
+            "projectPath": project_path,
+            "chat": chat,
+            "agentId": caller_agent,
+            "agentName": caller_agent_name,
+            "model": caller_thread.and_then(|thread| thread.model.clone()),
+            "machine": self.machine_details(),
+            "agents": agents,
+            "features": {
+                "threadManagement": true,
+                "batchThreadCreation": true,
+                "maxBatchThreads": MAX_BATCH_THREADS,
+                "maxBatchTasks": MAX_BATCH_TASKS,
+                "incrementalThreadRead": true,
+                "appOwnedSubagents": true,
+                "diffs": true,
+                "workspaces": true,
+                "terminals": true,
+            },
+        })))
+    }
+
+    fn machine_details(&self) -> Value {
+        json!({
+            "id": self.machine.id,
+            "hostname": self.machine.hostname,
+            "os": self.machine.os,
+            "arch": self.machine.arch,
+            "status": "connected",
+        })
+    }
+
+    /// The agents installed here that agentZ runs, with what each and its accounts offer.
+    fn advertised_agents(&self) -> Vec<Value> {
+        self.registry_snapshot()
             .agents
             .iter()
             .filter(|agent| agent.install_state.is_installed())
@@ -125,65 +195,16 @@ impl Server {
                 }
                 entry
             })
-            .collect();
-        let chat = caller.is_chat().then(|| {
-            let projects: Vec<Value> = self
-                .projects
-                .projects()
-                .iter()
-                .map(|project| {
-                    json!({
-                        "projectId": project.id.0,
-                        "name": project.name().to_string(),
-                        "path": project.path,
-                    })
-                })
-                .collect();
-            json!({
-                "note": "This thread is a chat, outside every project, working in a folder of \
-                         its own. It can list and read the threads, diffs and workspaces of \
-                         every project (pass project to agentz_thread_list and \
-                         agentz_workspace_list; pass machine for another machine's), delegate \
-                         tasks, and run terminals and commands in its folder. It can't start, \
-                         message or change other threads.",
-                "projects": projects,
-            })
-        });
-        Ok(Step::Done(json!({
-            "currentThreadId": caller.thread_id.map(|thread_id| thread_id.0),
-            "projectId": project_id,
-            "projectName": project_name,
-            "projectPath": project_path,
-            "chat": chat,
-            "agentId": caller_agent,
-            "agentName": caller_agent_name,
-            "model": caller_thread.and_then(|thread| thread.model.clone()),
-            "machine": {
-                "id": self.machine.id,
-                "hostname": self.machine.hostname,
-                "os": self.machine.os,
-                "arch": self.machine.arch,
-                "status": "connected",
-            },
-            "agents": agents,
-            "features": {
-                "threadManagement": true,
-                "batchThreadCreation": true,
-                "maxBatchThreads": MAX_BATCH_THREADS,
-                "maxBatchTasks": MAX_BATCH_TASKS,
-                "incrementalThreadRead": true,
-                "appOwnedSubagents": true,
-                "diffs": true,
-                "workspaces": true,
-                "terminals": true,
-            },
-        })))
+            .collect()
     }
 
     pub(super) fn thread_list(&self, caller: Caller, arguments: &Arguments) -> Outcome {
         // A chat lists every project's threads, or one project's.
         let project_id = if caller.is_chat() {
             self.chat_project(arguments, false)?
+        } else if caller.app.is_some() {
+            // Every project's, unless the call named one.
+            caller.project_id
         } else {
             Some(caller.project()?)
         };
@@ -280,7 +301,13 @@ impl Server {
         let max_chars = arguments
             .number("maxCharsPerItem")?
             .unwrap_or(DEFAULT_CHARS_PER_ITEM)
-            .clamp(1, MAX_CHARS_PER_ITEM) as usize;
+            .clamp(
+                1,
+                match caller.app {
+                    Some(_) => MAX_APP_TEXT_CHARS,
+                    None => MAX_CHARS_PER_ITEM,
+                },
+            ) as usize;
 
         // The conversation lives with the agent, so a thread that isn't running is started
         // and read once its session has loaded, as opening it in the app would.
@@ -330,7 +357,10 @@ impl Server {
                 Entry::UserMessage(text) => {
                     let from = agent_thread.prompt_sender(position);
                     let mut item = text_item(position, "user_message", text, max_chars);
-                    item["createdBy"] = json!(if from.is_some() { "agent" } else { "user" });
+                    item["createdBy"] = json!(created_by(from));
+                    if let Some(app) = self.creating_app(from) {
+                        item["createdByApp"] = json!(app);
+                    }
                     if let Some(ThreadCreator::Thread(thread_id)) = from {
                         item["createdByThreadId"] = json!(thread_id.0);
                     }
@@ -349,8 +379,13 @@ impl Server {
                     text_item(position, "thought", text, max_chars)
                 }
                 Entry::ToolCall(tool_call) if activity => {
-                    let mut item =
-                        text_item(position, "tool_call", &tool_call.text.join("\n"), max_chars);
+                    // What commands print is where keys and tokens end up.
+                    let mut item = match caller.only_reads() {
+                        true => json!({"position": position, "type": "tool_call"}),
+                        false => {
+                            text_item(position, "tool_call", &tool_call.text.join("\n"), max_chars)
+                        }
+                    };
                     item["title"] = json!(tool_call.title);
                     item["status"] = serde_json::to_value(&tool_call.status).unwrap_or_default();
                     item["kind"] = serde_json::to_value(&tool_call.kind).unwrap_or_default();
@@ -374,6 +409,11 @@ impl Server {
                 break;
             }
             items.push(item);
+        }
+        if caller.app.is_some() {
+            let fitting = rows_within_budget(shown_bytes(&detail), &items);
+            has_more |= fitting < items.len();
+            items.truncate(fitting);
         }
         let next_position = items.last().and_then(|item| item["position"].as_u64());
         detail["itemCount"] = json!(agent_thread.entries().len());
@@ -661,7 +701,13 @@ impl Server {
         let max_chars = arguments
             .number("maxChars")?
             .unwrap_or(DEFAULT_PATCH_CHARS)
-            .clamp(1, MAX_PATCH_CHARS) as usize;
+            .clamp(
+                1,
+                match caller.app {
+                    Some(_) => MAX_APP_TEXT_CHARS,
+                    None => MAX_PATCH_CHARS,
+                },
+            ) as usize;
         let checkpoints = self
             .checkpoints(thread_id)
             .ok_or_else(|| failure("thread_not_found", "The thread was deleted."))?;

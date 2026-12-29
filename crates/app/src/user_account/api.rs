@@ -101,6 +101,31 @@ impl AccountApi {
             .map(|_: IgnoredAny| ())
     }
 
+    /// The apps let in to the account, or `None` while its server lets none in.
+    pub(crate) async fn list_connected_apps(&self, token: &str) -> Result<Option<ConnectedApps>> {
+        match self
+            .json_request(Method::GET, "/api/apps", Some(token), None::<&()>)
+            .await
+        {
+            Ok(apps) => Ok(Some(apps)),
+            Err(error)
+                if error
+                    .downcast_ref::<ApiError>()
+                    .is_some_and(|error| error.status == StatusCode::NOT_FOUND) =>
+            {
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    pub(crate) async fn remove_connected_app(&self, token: &str, id: &str) -> Result<()> {
+        let path = format!("/api/apps/{id}");
+        self.json_request(Method::DELETE, &path, Some(token), None::<&()>)
+            .await
+            .map(|_: IgnoredAny| ())
+    }
+
     pub(crate) async fn change_password(
         &self,
         token: &str,
@@ -337,6 +362,32 @@ pub(crate) struct DeviceSession {
     pub created_at: i64,
     pub last_seen_at: i64,
     pub current: bool,
+}
+
+/// The account's connected apps, and the address apps are given.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub(crate) struct ConnectedApps {
+    pub address: String,
+    /// How many machines an app could reach now or once they're awake.
+    pub machines: usize,
+    pub apps: Vec<ConnectedApp>,
+}
+
+/// An app the user let use agentZ through the account.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub(crate) struct ConnectedApp {
+    pub id: String,
+    /// The name it gave itself.
+    pub name: String,
+    /// The website access goes to, or `localhost` for an app on a computer.
+    pub goes_to: String,
+    /// What it may do, in words.
+    pub access: String,
+    /// The browser it was allowed from.
+    pub allowed_on: String,
+    pub created_at: i64,
+    pub last_used_at: Option<i64>,
+    pub last_machine: Option<String>,
 }
 
 #[derive(Deserialize)]

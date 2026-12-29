@@ -28,6 +28,7 @@ use crate::quick_loading::loading_line;
 use crate::server_client::ServerClient;
 use crate::settings_page::rows::row_button;
 use crate::times::format_ago;
+use crate::user_account::UserAccountStore;
 
 /// The QR code's side, with its quiet zone.
 const QR_SIZE: Pixels = px(112.);
@@ -98,6 +99,12 @@ impl SettingsPage {
         }
         self.sharing_page.paired = None;
         self.sharing_page.error = None;
+        // Whether there's a switch for connected apps, which the account's server says.
+        if shown.is_some()
+            && let Some(account) = UserAccountStore::try_global(cx)
+        {
+            account.update(cx, |account, cx| account.learn_connected_apps(cx));
+        }
         if let Some(client) = shown.and_then(|machine| self.machines.read(cx).client(machine, cx)) {
             client.update(cx, |client, cx| client.watch_network(true, cx));
         }
@@ -195,24 +202,28 @@ impl SettingsPage {
             .map(|error| (SharedString::from(error), Color::Error));
         render_section(
             "Connect to this machine",
-            vec![
-                render_row_with_status(
+            [
+                Some(render_row_with_status(
                     "This network",
                     this_network,
                     error,
                     gpui::Empty.into_any_element(),
                     cx,
-                ),
-                render_row_with_details(
+                )),
+                Some(render_row_with_details(
                     "Tailscale",
                     tailscale,
                     Some(tailscale_details),
                     gpui::Empty.into_any_element(),
                     cx,
-                ),
-                self.render_cloud_relay_row(client, status, cx),
-                self.render_https_exit_row(client, status, cx),
-            ],
+                )),
+                Some(self.render_cloud_relay_row(client, status, cx)),
+                self.render_connected_apps_row(client, status, cx),
+                Some(self.render_https_exit_row(client, status, cx)),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
             cx,
         )
     }
@@ -685,6 +696,7 @@ fn render_qr_code(text: &str) -> AnyElement {
         .into_any_element()
 }
 
+mod connected_apps;
 mod https_exit;
 mod machines_using;
 mod relay;
