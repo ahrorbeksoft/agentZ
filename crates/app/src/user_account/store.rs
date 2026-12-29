@@ -9,7 +9,7 @@ use std::time::Duration;
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::models::ModelPreferences;
 use anyhow::{Context as _, Result, anyhow};
-use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Global, Subscription, Task};
+use gpui::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
 use http_client::HttpClient;
 use serde::{Deserialize, Serialize};
 use util::ResultExt as _;
@@ -19,8 +19,8 @@ use super::api::{
     PutVaultResult, RegisterRequest, RemoteVault, is_unauthorized,
 };
 use super::crypto::{
-    DEFAULT_KDF_ITERATIONS, DerivedKeys, decode_vault_key, decrypt_vault, derive_keys,
-    encode_vault_key, encrypt_vault, random_salt_b64,
+    DEFAULT_KDF_ITERATIONS, decode_vault_key, decrypt_vault, derive_keys_aside, encode_vault_key,
+    encrypt_vault, random_salt_b64,
 };
 use super::model_defaults::ModelDefaults;
 use super::vault::{
@@ -1110,26 +1110,6 @@ impl UserAccountStore {
 
 fn local_machine_id(cx: &App) -> Option<String> {
     Machines::try_global(cx).and_then(|machines| machines.read(cx).local_machine_id(cx))
-}
-
-/// Derives the password's keys on a thread of its own: its 200,000 rounds take the UI's long
-/// enough to see. A browser derives them outside the page's thread itself.
-async fn derive_keys_aside(
-    password: String,
-    client_salt: String,
-    iterations: u32,
-    cx: &AsyncApp,
-) -> Result<DerivedKeys> {
-    #[cfg(not(target_family = "wasm"))]
-    {
-        cx.background_spawn(derive_keys(password, client_salt, iterations))
-            .await
-    }
-    #[cfg(target_family = "wasm")]
-    {
-        let _ = cx;
-        derive_keys(password, client_salt, iterations).await
-    }
 }
 
 async fn decrypt_remote_vault(

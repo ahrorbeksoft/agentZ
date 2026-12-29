@@ -26,6 +26,26 @@ pub(crate) struct DerivedKeys {
     pub vault_key: [u8; KEY_LEN],
 }
 
+/// Derives the password's keys on a thread of its own: its 200,000 rounds take the UI's long
+/// enough to see. A browser derives them outside the page's thread itself.
+pub(crate) async fn derive_keys_aside(
+    password: String,
+    client_salt: String,
+    iterations: u32,
+    #[cfg_attr(target_family = "wasm", allow(unused_variables))] cx: &gpui::AsyncApp,
+) -> Result<DerivedKeys> {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        use gpui::AppContext as _;
+        cx.background_spawn(derive_keys(password, client_salt, iterations))
+            .await
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        derive_keys(password, client_salt, iterations).await
+    }
+}
+
 fn split_master_key(master_key: &[u8; KEY_LEN]) -> DerivedKeys {
     let mut auth = Sha256::new();
     auth.update(b"agentz-auth-v1:");
