@@ -185,7 +185,7 @@ impl AgentView {
 
     /// What's typed: the text with each chip as what copying it gives, and what the chips
     /// mention.
-    fn typed_draft(&self, cx: &App) -> UnsentDraft {
+    pub(super) fn typed_draft(&self, cx: &App) -> UnsentDraft {
         let composer = self.composer.read(cx);
         let content = composer.text();
         let mut text = String::new();

@@ -32,7 +32,9 @@ impl Sound {
             | ThreadStatus::AwaitingInput
             | ThreadStatus::Failed(_) => Self::NeedsInput,
             ThreadStatus::Waiting => Self::Waiting,
-            ThreadStatus::Working | ThreadStatus::Completed => Self::Finished,
+            ThreadStatus::Working | ThreadStatus::Moving | ThreadStatus::Completed => {
+                Self::Finished
+            }
         }
     }
 

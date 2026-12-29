@@ -14,6 +14,7 @@ use crate::project_store::ThreadStatus;
 use crate::sheet_header::MachineFilter;
 
 use super::project_groups::CachedProjectGroups;
+use super::thread_moves::CopyPlace;
 use super::{MachineId, Machines, ProjectGroup, ProjectKey, Scope, ThreadKey};
 
 impl Machines {
@@ -527,6 +528,7 @@ impl Machines {
         let cached = self.cached_project_groups(cx);
         let shows_chats = Self::shows_chats(&scope, cx);
         let filter = Self::thread_machine_filter(cx);
+        let copies = self.moved_copies(cx);
         let mut threads: Vec<(MachineId, &Thread)> = Vec::new();
         for client in &self.clients {
             let client = client.read(cx);
@@ -541,7 +543,15 @@ impl Machines {
                     .threads()
                     .iter()
                     .filter(|thread| {
-                        thread.archived_at.is_some()
+                        let is_archived = match copies.get(&ThreadKey {
+                            machine,
+                            thread: thread.id,
+                        }) {
+                            Some(CopyPlace::Nowhere) => false,
+                            Some(CopyPlace::Archived) => true,
+                            Some(CopyPlace::Itself) | None => thread.archived_at.is_some(),
+                        };
+                        is_archived
                             && thread.task.is_none()
                             && (with_subchats || !thread.is_subchat())
                             && if thread.is_chat() {
@@ -577,12 +587,22 @@ impl Machines {
         cx: &App,
         filter: impl Fn(MachineId, &Thread) -> bool,
     ) -> Vec<(MachineId, Thread)> {
+        // Of a thread that moved from one machine to another only one is listed.
+        let copies = self.moved_copies(cx);
         let mut threads = Vec::new();
         for client in &self.clients {
             let client = client.read(cx);
             let machine = client.machine();
             for thread in client.projects().read(cx).threads() {
-                if filter(machine, thread) {
+                let key = ThreadKey {
+                    machine,
+                    thread: thread.id,
+                };
+                let is_put_away = matches!(
+                    copies.get(&key),
+                    Some(CopyPlace::Nowhere | CopyPlace::Archived)
+                );
+                if !is_put_away && filter(machine, thread) {
                     threads.push((machine, thread.clone()));
                 }
             }

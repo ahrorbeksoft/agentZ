@@ -10,15 +10,20 @@ use crate::agent_view::header::{
     archive_or_unarchive_thread, confirm_delete_thread, pin_or_unpin_thread,
 };
 use crate::agent_view::phone_sheet::{sheet_action, sheet_divider};
+use crate::machines::{Machines, ThreadKey};
 use crate::thread_markdown::copy_as_markdown;
 
-use super::super::AgentView;
+use super::super::{AgentView, AgentViewEvent};
 
 impl AgentView {
     /// The rows of the Thread sheet, in the title menu's order. A row closes the sheet,
     /// then acts.
     pub(super) fn render_thread_menu_sheet(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let (client, thread_id) = self.header_thread(cx);
+        let key = ThreadKey {
+            machine: client.read(cx).machine(),
+            thread: thread_id,
+        };
         let store = client.read(cx).projects().clone();
         let thread = store.read(cx).thread(thread_id).cloned();
         let is_pinned = thread
@@ -156,6 +161,29 @@ impl AgentView {
                     this.close_phone_sheet(cx);
                     copy_as_markdown(&client, thread_id, cx);
                 }))
+                .into_any_element(),
+            );
+        }
+        if let Some(can_move) =
+            Machines::try_global(cx).and_then(|machines| machines.read(cx).offers_move(key, cx))
+        {
+            rows.push(
+                sheet_action(
+                    "thread-menu-move",
+                    IconName::ArrowRightLeft,
+                    "Move to Another Machine…",
+                    false,
+                    cx,
+                )
+                .map(|row| {
+                    if !can_move {
+                        return row.opacity(0.5);
+                    }
+                    row.on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                        this.close_phone_sheet(cx);
+                        cx.emit(AgentViewEvent::MoveToMachine { to: None });
+                    }))
+                })
                 .into_any_element(),
             );
         }

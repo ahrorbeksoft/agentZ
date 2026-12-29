@@ -25,6 +25,7 @@ use agentz_protocol::artifacts::{Artifact, PageTheme};
 mod app_calls;
 mod found;
 mod login_pushes;
+pub(crate) mod move_places;
 #[cfg(not(target_family = "wasm"))]
 mod network_change;
 pub(crate) mod network_exits;
@@ -34,6 +35,7 @@ mod removed;
 mod sync;
 mod thread_filter;
 mod thread_lists;
+pub(crate) mod thread_moves;
 
 pub use thread_lists::by_latest_activity;
 
@@ -200,6 +202,8 @@ pub enum MachinesEvent {
     Undoable(ThreadKey, ThreadUndo),
     /// The user changed something of a machine that isn't connected, which was left as it was.
     Refused(MachineId),
+    /// A thread this app moved goes on on the other machine.
+    ThreadMoved { from: ThreadKey, to: ThreadKey },
     /// A page asks agentZ to show its thread.
     ShowThread(ThreadKey),
     /// A machine's agent published an artifact, or a new version of one.
@@ -230,6 +234,8 @@ pub struct Machines {
     /// In a browser, what [`Machines::local`] gives before any machine is paired.
     #[cfg(target_family = "wasm")]
     no_machine: Entity<ServerClient>,
+    /// The threads that move between them (`thread_moves.rs`).
+    thread_moves: thread_moves::ThreadMoves,
     /// Servers found on this network or the tailnet that aren't added.
     found: Vec<crate::discovery::FoundMachine>,
     _settings_subscription: Subscription,
@@ -281,6 +287,7 @@ pub fn init(cx: &mut App) {
             project_groups_cache: RefCell::new(None),
             #[cfg(target_family = "wasm")]
             no_machine: ServerClient::new_unconnected(LOCAL_MACHINE_NAME.into(), cx),
+            thread_moves: Default::default(),
             found: Vec::new(),
             _settings_subscription: cx
                 .observe(&settings, |this: &mut Machines, _, cx| this.sync(cx)),
@@ -325,6 +332,7 @@ pub fn init_for_test(clients: Vec<Entity<ServerClient>>, cx: &mut App) {
             relayed_commands: HashMap::default(),
             page_theme: None,
             project_groups_cache: RefCell::new(None),
+            thread_moves: Default::default(),
             found: Vec::new(),
             _settings_subscription: cx.observe(&settings, |this: &mut Machines, _, cx| {
                 this.sync_servers(cx)
@@ -548,10 +556,13 @@ impl Machines {
                     this.sync_servers(cx);
                     this.sync_machine_ids(cx);
                     this.sync_found(cx);
+                    this.settle_moves(cx);
                     cx.notify()
                 }),
                 cx.observe(&projects, |this, _, cx| {
                     this.sync_servers(cx);
+                    this.settle_moves(cx);
+                    this.tell_arrivals(cx);
                     cx.notify()
                 }),
                 cx.subscribe(&client, move |this, client, event, cx| match event {

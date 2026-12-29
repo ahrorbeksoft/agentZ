@@ -90,6 +90,7 @@ impl AgentView {
     /// and has the list redo only the rows that changed: those between the rows that stayed,
     /// and those drawing the `changed` entries.
     pub(super) fn lay_out_rows(&mut self, changed: &[usize], cx: &mut Context<Self>) {
+        self.synced_moves = self.moved_marks(cx);
         let timeline = self.timeline(&self.opened_turns, cx);
         self.laid_out_thinking = self.thinks(cx);
         self.note_shown_failure(cx);
@@ -227,6 +228,7 @@ impl AgentView {
             failed_turns: &self.shown_failures(app),
             agent_updates: &agent_updates,
             made_skill_marks: &made_skill_marks,
+            moves: &self.synced_moves,
             mcp_sign_ins: &mcp_sign_ins,
             steers: &steers,
             model_changes: &model_changes,

@@ -18,7 +18,7 @@ use crate::project_switcher::compact_path;
 use crate::server_client::ServerClient;
 use crate::snooze;
 use crate::thread_menu_entries::{
-    FirstEntries, archive_entry, change_entry, with_delete_entry, with_first_entries,
+    FirstEntries, archive_entry, change_entry, move_entry, with_delete_entry, with_first_entries,
 };
 
 #[derive(Clone, Copy)]
@@ -250,6 +250,7 @@ impl Sidebar {
                 machine,
                 project: thread.project_id,
             },
+            can_move: machines.offers_move(key, cx),
             in_workspaces: thread.in_workspaces_section(),
             is_chat: thread.is_chat(),
             is_terminal,
@@ -426,6 +427,8 @@ impl Sidebar {
 /// What a thread's menu offers, as it opens.
 struct MenuState {
     project: ProjectKey,
+    /// Whether it can go to another machine now; `None` where that isn't offered.
+    can_move: Option<bool>,
     title: SharedString,
     in_workspaces: bool,
     is_chat: bool,
@@ -496,6 +499,14 @@ impl MenuState {
             });
             return with_delete_entry(menu, is_offline, delete);
         }
+        let menu = menu.when_some(self.can_move, |menu, can_move| {
+            menu.item(move_entry(
+                can_move,
+                on_sidebar(sidebar, move |_, _, cx| {
+                    cx.emit(SidebarEvent::MoveToMachine(key))
+                }),
+            ))
+        });
         let menu = match self.snooze {
             Some(SnoozeItem::Snooze(_)) if is_offline => menu.item(change_entry(
                 "Snooze",

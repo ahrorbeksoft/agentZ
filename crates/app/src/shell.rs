@@ -103,6 +103,7 @@ mod terminals;
 mod tests;
 #[cfg(test)]
 mod thread_drop_tests;
+mod thread_moves;
 mod thread_places;
 mod title_bar;
 mod updates;
@@ -218,6 +219,7 @@ enum OverlayKind {
     GitHubSkills,
     /// Custom… in a snooze menu, which asks for how long.
     CustomSnooze,
+    MoveThread,
     /// The title bar's Update, listing what it reaches.
     UpdateDialog,
     /// Sign In / Create Account / Change Password / first-sync Merge modal.
@@ -465,6 +467,9 @@ impl Shell {
                     }
                     // The sidebar offers to undo it, or says it was refused.
                     MachinesEvent::Undoable(..) | MachinesEvent::Refused(_) => {}
+                    MachinesEvent::ThreadMoved { from, to } => {
+                        this.follow_moved_thread(*from, *to, window, cx)
+                    }
                     // A page asked for its thread, as clicking a notification does.
                     MachinesEvent::ShowThread(thread) => {
                         window.activate_window();
@@ -508,6 +513,9 @@ impl Shell {
                 }
                 SidebarEvent::CustomSnooze(threads) => {
                     this.open_custom_snooze(threads.clone(), window, cx)
+                }
+                SidebarEvent::MoveToMachine(thread) => {
+                    this.open_move_dialog(*thread, None, window, cx)
                 }
                 SidebarEvent::FocusMain => this.focus_main(window, cx),
                 SidebarEvent::Refresh => this.mobile_refresh_all(cx),

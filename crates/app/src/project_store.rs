@@ -13,6 +13,7 @@ use agentz_protocol::terminal::TerminalCommand;
 use agentz_protocol::workspace::{ProjectGit, WorkspaceChoice, WorkspaceRemoval};
 use agentz_protocol::{Request, Response};
 use anyhow::{Result, anyhow, bail};
+use collections::HashMap;
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
 use gpui::{App, AppContext as _, Context, EventEmitter, Task, WeakEntity};
@@ -46,6 +47,8 @@ pub enum ThreadStatus {
     /// t3code shows as Waiting in place of Completed.
     Waiting,
     Working,
+    /// It goes to another machine.
+    Moving,
     /// The last turn failed, which shows until the user retries it or sends something: seen
     /// or not, it waits for them (`design/small-and-wide`, topic 36 D).
     Failed(TurnFailure),
@@ -104,6 +107,16 @@ pub struct ProjectStore {
     /// Notifies as the soonest snooze ends ([`Self::schedule_wake`]).
     _wake_timer: Option<Task<()>>,
     last_read: repositories::LastRead,
+    /// Moves this app makes that the thread's server doesn't know of ([`LocalMove`]).
+    local_moves: HashMap<ThreadId, LocalMove>,
+}
+
+/// A move of a thread to another machine as this app has it, before the thread's own server
+/// hears of it: while its project is cloned there, or as it ends over that.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LocalMove {
+    Going,
+    Failed,
 }
 
 impl EventEmitter<ProjectStoreEvent> for ProjectStore {}
@@ -134,6 +147,7 @@ impl ProjectStore {
             _save_viewed: None,
             _wake_timer: None,
             last_read: Default::default(),
+            local_moves: HashMap::default(),
         }
     }
 
@@ -177,6 +191,18 @@ impl ProjectStore {
     /// A thread's status counts its subthreads': it's where their requests are answered, and
     /// it works while they do.
     pub fn thread_status(&self, id: ThreadId) -> Option<ThreadStatus> {
+        let thread = self.store.thread(id)?;
+        if thread.is_moving() {
+            return Some(ThreadStatus::Moving);
+        }
+        // What happened to it since, it says on the other machine.
+        if thread.has_moved() {
+            return None;
+        }
+        let local_move = self.local_moves.get(&id);
+        if local_move == Some(&LocalMove::Going) {
+            return Some(ThreadStatus::Moving);
+        }
         if self.store.is_thread_or_subthread_blocked(id) {
             return Some(ThreadStatus::PendingApproval);
         }
@@ -195,6 +221,9 @@ impl ProjectStore {
         if let Some(failure) = self.store.thread(id)?.failure {
             return Some(ThreadStatus::Failed(failure));
         }
+        if local_move == Some(&LocalMove::Failed) {
+            return Some(ThreadStatus::Failed(TurnFailure::CouldNotMove));
+        }
         let thread = self.store.thread(id)?;
         let finished = thread
             .completed_at
@@ -205,6 +234,29 @@ impl ProjectStore {
             return Some(ThreadStatus::Waiting);
         }
         finished
+    }
+
+    /// Shows a move the thread's server doesn't know of, or that there's none any more.
+    pub(crate) fn set_local_move(
+        &mut self,
+        id: ThreadId,
+        local_move: Option<LocalMove>,
+        cx: &mut Context<Self>,
+    ) {
+        let before = match local_move {
+            Some(local_move) => self.local_moves.insert(id, local_move),
+            None => self.local_moves.remove(&id),
+        };
+        if before == local_move {
+            return;
+        }
+        if local_move == Some(LocalMove::Failed) {
+            cx.emit(ProjectStoreEvent::NeedsAttention(
+                id,
+                ThreadStatus::Failed(TurnFailure::CouldNotMove),
+            ));
+        }
+        cx.notify();
     }
 
     /// Who an agent-started thread or agent-sent message came from, to follow "Started by" or

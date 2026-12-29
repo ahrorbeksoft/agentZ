@@ -371,7 +371,7 @@ fn logical_key(project: &Project, mode: ProjectGroupingMode) -> Option<GroupKey>
 }
 
 /// The project's folder inside its repository, with `/` separators; empty at the top.
-fn path_in_repository(path: &std::path::Path, root: &std::path::Path) -> Option<String> {
+pub(super) fn path_in_repository(path: &std::path::Path, root: &std::path::Path) -> Option<String> {
     let relative = path.strip_prefix(root).ok()?;
     Some(
         relative

@@ -19,7 +19,7 @@ use crate::project_info::{render_project_icon, workspace_icon};
 use crate::project_store::{ProjectStore, RenameStart};
 use crate::server_client::ServerClient;
 use crate::thread_menu_entries::{
-    FirstEntries, archive_entry, change_entry, with_delete_entry, with_first_entries,
+    FirstEntries, archive_entry, change_entry, move_entry, with_delete_entry, with_first_entries,
 };
 
 use super::checkout_pickers::render_folder_crumb;
@@ -230,6 +230,10 @@ impl AgentView {
             && self.thread.read(cx).status() != &ConnectionStatus::Connecting)
             .then(|| self.thread.clone());
         let title = self.header_title(cx);
+        let move_key = crate::machines::ThreadKey {
+            machine: client.read(cx).machine(),
+            thread: thread_id,
+        };
         move |menu, cx| {
             // Drafts, Workspaces threads and agents' subthreads aren't pinned.
             let is_pinned = store
@@ -265,6 +269,19 @@ impl AgentView {
                         move |_, cx| thread.update(cx, |thread, cx| thread.reload(cx)),
                     ))
                 })
+                .when_some(
+                    crate::machines::Machines::try_global(cx)
+                        .and_then(|machines| machines.read(cx).offers_move(move_key, cx)),
+                    |menu, can_move| {
+                        let view = view.clone();
+                        menu.item(move_entry(can_move, move |_, cx| {
+                            view.update(cx, |_, cx| {
+                                cx.emit(AgentViewEvent::MoveToMachine { to: None })
+                            })
+                            .log_err();
+                        }))
+                    },
+                )
                 .when(can_archive, |menu| {
                     let store = store.clone();
                     menu.item(archive_entry(is_archived, is_offline, move |_, cx| {

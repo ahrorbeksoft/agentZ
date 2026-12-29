@@ -145,6 +145,8 @@ pub enum SidebarEvent {
     OpenProjectSettings(ProjectKey),
     /// The snooze menu's Custom…, which asks for how long, for one thread or those selected.
     CustomSnooze(Vec<ThreadKey>),
+    /// Move to Another Machine… from a thread's menu.
+    MoveToMachine(ThreadKey),
     /// The keys go back to what the main area shows, as a rename ends or Escape leaves an
     /// empty search: nothing focused, no shortcut would work.
     FocusMain,

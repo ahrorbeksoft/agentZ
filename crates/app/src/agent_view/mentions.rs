@@ -221,6 +221,7 @@ impl AgentView {
                     && thread.terminal.is_none()
                     && !thread.is_draft
                     && thread.archived_at.is_none()
+                    && !thread.has_moved()
             })
             .collect();
         threads.sort_by_key(|thread| std::cmp::Reverse(thread.last_activity_at));
@@ -257,7 +258,8 @@ impl AgentView {
                 let listed = thread.terminal.is_none()
                     && !thread.is_draft
                     && thread.task.is_none()
-                    && thread.archived_at.is_none();
+                    && thread.archived_at.is_none()
+                    && !thread.has_moved();
                 let Some(project) = store.project(thread.project_id).filter(|_| listed) else {
                     continue;
                 };

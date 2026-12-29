@@ -67,7 +67,7 @@ impl Shell {
 
     /// Whether an overlay of `kind` may open. Its key closes it when it's open, and it takes
     /// another overlay's place, focus given back first, as Zed's modals replace each other.
-    fn make_room_for(
+    pub(super) fn make_room_for(
         &mut self,
         kind: OverlayKind,
         window: &mut Window,
@@ -94,7 +94,7 @@ impl Shell {
         }
     }
 
-    fn open_overlay<V: Render + EventEmitter<DismissEvent>>(
+    pub(super) fn open_overlay<V: Render + EventEmitter<DismissEvent>>(
         &mut self,
         kind: OverlayKind,
         view: Entity<V>,

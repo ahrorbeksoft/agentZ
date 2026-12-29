@@ -41,6 +41,8 @@ pub(super) enum Row {
     /// A skill the agent left in its account's folder during the turn, by its notice in
     /// `made_skills` (design/skills-sharing topic 2 B): a card offering Add to agentZ.
     MadeSkill(usize),
+    /// Where the thread came from another machine, by its index in the thread's moves.
+    Moved(usize),
     /// A server's sign-in card, by its index in `mcp_sign_in_cards`, after the row its
     /// entry draws in.
     McpSignIn(usize),
@@ -114,6 +116,8 @@ pub(super) struct Inputs<'a> {
     pub agent_updates: &'a [usize],
     /// The entries each made-skill notice anchors after, by its index in `made_skills`.
     pub made_skill_marks: &'a [usize],
+    /// How many entries the thread had at each of its moves.
+    pub moves: &'a [usize],
     /// The entry each sign-in card in `mcp_sign_in_cards` follows, in card order.
     pub mcp_sign_ins: &'a [usize],
     /// The user messages sent into a turn while it ran, in order: they don't start a turn.
@@ -490,6 +494,15 @@ impl Layout<'_> {
             .filter(|(_, entry)| span.contains(entry))
         {
             self.rows.push(Row::MadeSkill(mark));
+        }
+        for (index, _) in self
+            .inputs
+            .moves
+            .iter()
+            .enumerate()
+            .filter(|(_, entries)| span.contains(entries))
+        {
+            self.rows.push(Row::Moved(index));
         }
     }
 

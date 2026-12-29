@@ -99,14 +99,14 @@ pub async fn drive(
     if let Err(error) = send(source, target, plan, &mut on_step).await {
         let reason = format!("{error:#}");
         // Nothing was asked of the other machine, so the thread goes on here whatever it says.
-        target(MoveRequest::Drop { id: id.clone() }).await.ok();
         // Gone with its connection, its server gives the thread back by itself.
         source(MoveRequest::Release {
-            id,
+            id: id.clone(),
             why: Release::Failed(reason.clone()),
         })
         .await
         .ok();
+        target(MoveRequest::Drop { id }).await.ok();
         return MoveOutcome::Stayed(reason);
     }
     on_step(MoveStep::SettingUp);

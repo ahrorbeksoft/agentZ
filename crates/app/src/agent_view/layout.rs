@@ -11,9 +11,9 @@ use crate::thread_inspector::INSPECTOR_GAP;
 
 use super::thread_panel::PanelPlacement;
 use super::{
-    AgentView, AllowAlways, AllowOnce, MAX_CONTENT_WIDTH, OpenParentThread, RejectOnce,
-    StartSubchat, THREAD_KEY_CONTEXT, TOOLBAR_HEIGHT, ToggleCaseSensitive, ToggleRegex,
-    ToggleThreadDetails, ToggleWholeWord,
+    AgentView, AgentViewEvent, AllowAlways, AllowOnce, MAX_CONTENT_WIDTH, MoveToAnotherMachine,
+    OpenParentThread, RejectOnce, StartSubchat, THREAD_KEY_CONTEXT, TOOLBAR_HEIGHT,
+    ToggleCaseSensitive, ToggleRegex, ToggleThreadDetails, ToggleWholeWord,
 };
 
 /// Narrower than this, the thread's header moves its artifacts into a ⋯ menu
@@ -241,6 +241,8 @@ impl AgentView {
                                 self.render_read_only_bar(cx)
                             } else if self.is_archived {
                                 Some(self.render_archived_bar(cx))
+                            } else if let Some(bar) = self.render_move_bar(cx) {
+                                Some(bar)
                             } else if self.client.read(cx).shows_offline() {
                                 // Quiet for five seconds while another route is tried
                                 // (`design/connections`, topic 6 A).
@@ -519,6 +521,12 @@ impl Render for AgentView {
                     }))
                 },
             )
+            // Only where it can go: the command palette lists what's handled.
+            .when(self.can_move_to_another_machine(cx), |this| {
+                this.on_action(cx.listener(|_, _: &MoveToAnotherMachine, _, cx| {
+                    cx.emit(AgentViewEvent::MoveToMachine { to: None })
+                }))
+            })
             // Each only while a request takes it, as the command palette lists what's handled.
             .when(
                 self.can_answer_first_request(acp::PermissionOptionKind::AllowOnce, cx),
