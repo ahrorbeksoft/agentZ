@@ -7489,7 +7489,8 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
     what the level may call (`TOOLS`), whatever the Worker let by. Setup tools go by their
     catalog tier: `Read` at both levels, `Runs` at Full access, and what asks the user in a card
     never; so does making an agent's mode the default of the user's next threads
-    (`agentz_account_defaults`, and what copies or shares an account's settings), for agents too.
+    (`agentz_account_defaults`, what copies or shares an account's
+    settings, and picking an account whose new threads would never ask), for agents too.
     No tool has an app speak in the user's own name (`agentz_thread_edit`,
     `agentz_thread_continue_at_reset`). `delegate_task` and the others of a calling thread aren't there, as an app has none.
     An app's call has the limits of one: 8 at once, 10 threads working, answers of 50,000
