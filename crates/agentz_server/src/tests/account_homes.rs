@@ -475,9 +475,7 @@ async fn assert_ended(client: &mut TestClient, connection: ConnectionId, reason:
     let turns = &client.thread(connection).state.finished_turns;
     let failure = turns.last().and_then(|turn| turn.failure.clone());
     assert_eq!(
-        failure
-            .map(|failure| failure.message.to_string())
-            .as_deref(),
+        failure.map(|failure| failure.message).as_deref(),
         Some(reason)
     );
 }

@@ -4902,7 +4902,8 @@ as `npx ccusage`: every machine's server reads its own disk, with no Node needed
   filled from the known model numbers, and output the larger of its own count and reasoning
   plus thoughts. Stores without generation or step metadata (an index's, for instance) read
   as empty. No message text leaves a parser, and nothing is ever written, copied or run in
-  an agent's folder.
+  an agent's folder: a database with nothing in its WAL is opened as unchanging
+  (`files::open_database`), as SQLite would leave its own files beside it.
 - **Scanning** (`scan.rs`, `files.rs`, `server/usage_stats_requests.rs`): only when asked. A
   request is answered from the last scan if it's under a minute old and for the same
   `external`, else after a scan; one that waits over 2 seconds is answered with what's read so
@@ -4916,7 +4917,8 @@ as `npx ccusage`: every machine's server reads its own disk, with no Node needed
   new rows can live only in the WAL, so one is read again when the size or time of either
   file changes. What it read is kept in `usage-history.json` (records, not daily totals, in
   t3code's compact arrays, its dedupe keys as 64-bit hashes), saved after a scan that changed
-  it; a cache of another version is dropped. Calls are kept 92 days, after their files are
+  it; a cache of another version is dropped. A parser's fix that finds calls it missed has its
+  own number instead (`codex::PARSER`): its files are read again and the rest is kept. Calls are kept 92 days, after their files are
   deleted too (Claude Code's 30-day cleanup).
 - **External** (round topics 11–13): an agent's own home (its `CLAUDE_CONFIG_DIR`-style
   variable in the server's environment, else `normal_home`; `ServerConfig::agent_cli_home`
