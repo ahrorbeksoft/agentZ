@@ -1094,6 +1094,13 @@ impl ServerClient {
         cx.notify();
     }
 
+    /// Reads as disconnected, for the reason given.
+    #[cfg(test)]
+    pub fn set_offline_for_test(&mut self, reason: &str, cx: &mut Context<Self>) {
+        self.status = MachineStatus::Reconnecting(reason.to_string().into());
+        cx.notify();
+    }
+
     /// Reads as connected with the server's session, as Shared's settings wait for.
     #[cfg(test)]
     pub fn set_session_loaded_for_test(&mut self, cx: &mut Context<Self>) {
