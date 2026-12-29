@@ -192,17 +192,7 @@ impl Machines {
                 let result = self.profile_id_named(&machine, cx).map(|id| {
                     AppSettingsStore::global(cx).update(cx, |store, cx| {
                         store.update(
-                            |settings| {
-                                #[cfg(target_family = "wasm")]
-                                if let Some(profile) =
-                                    settings.machines.iter().find(|profile| profile.id == id)
-                                {
-                                    for address in &profile.addresses {
-                                        crate::web_storage::forget_token(address).log_err();
-                                    }
-                                }
-                                settings.machines.retain(|profile| profile.id != id)
-                            },
+                            |settings| settings.machines.retain(|profile| profile.id != id),
                             cx,
                         )
                     });

@@ -181,6 +181,113 @@ fn machines_that_use_shared_settings_are_given_them(cx: &mut gpui::TestAppContex
     std::fs::remove_dir_all(folder).ok();
 }
 
+/// A shared skill that came with the account has no files on this device. A machine that was
+/// given it hands them over; with none that can, a machine keeps the earlier one it has.
+#[gpui::test]
+fn a_shared_skill_from_the_account_is_taken_from_a_machine_that_has_it(
+    cx: &mut gpui::TestAppContext,
+) {
+    use agentz_protocol::skills::{Skill, SkillFile};
+    use agentz_protocol::{Request, Response};
+
+    use crate::app_settings::AppSettingsStore;
+    use crate::server_client::{MachineStatus, ServerClient};
+    use crate::shared_settings::{MachineSharing, SharedSkill};
+
+    let (has_it, needs_it) = (MachineId::Local, MachineId::Remote(1));
+    let files = vec![SkillFile {
+        path: "SKILL.md".into(),
+        data: "LS0tCm5hbWU6IHJldmlldwpkZXNjcmlwdGlvbjogUmV2aWV3cyBhIGNoYW5nZS4KLS0tClJlYWQgaXQu"
+            .into(),
+        executable: false,
+    }];
+    let clients = cx.update(|cx| {
+        crate::init_for_test(cx);
+        let clients: Vec<_> = [has_it, needs_it]
+            .into_iter()
+            .map(|machine| {
+                let client = ServerClient::new_for_test(machine, machine.slug().into(), cx);
+                client.update(cx, |client, cx| {
+                    let files = files.clone();
+                    client.answer_for_test(move |request| match request {
+                        Request::ReadSkill(_) => Some(Response::SkillFiles(files.clone())),
+                        Request::AddSkill(_) | Request::DeleteSkill(_) => Some(Response::Ok),
+                        _ => None,
+                    });
+                    client.set_skills_for_test(
+                        vec![Skill {
+                            name: "review".into(),
+                            description: String::new(),
+                            path: "/skills/review/SKILL.md".into(),
+                            skipped: Vec::new(),
+                            kept_off: Vec::new(),
+                            source: None,
+                            update: None,
+                        }],
+                        cx,
+                    );
+                    client.set_session_loaded_for_test(cx);
+                });
+                client
+            })
+            .collect();
+        AppSettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(
+                |settings| {
+                    settings.shared.put_skill(SharedSkill {
+                        name: "review".into(),
+                        description: String::new(),
+                        revision: 2,
+                    });
+                    for (machine, given) in [(has_it, 2), (needs_it, 1)] {
+                        *settings.shared.sharing_mut(machine) = MachineSharing {
+                            skills_given: BTreeMap::from([("review".into(), given)]),
+                            ..MachineSharing::following()
+                        };
+                    }
+                },
+                cx,
+            )
+        });
+        clients[0].update(cx, |client, cx| {
+            client.set_status_for_test(MachineStatus::Connecting, cx)
+        });
+        super::init_for_test(clients.clone(), cx);
+        clients
+    });
+    let sent = |cx: &mut gpui::TestAppContext| -> Vec<Request> {
+        clients[1].read_with(cx, |client, _| {
+            client
+                .sent_for_test()
+                .into_iter()
+                .filter(|request| matches!(request, Request::AddSkill(_) | Request::DeleteSkill(_)))
+                .collect()
+        })
+    };
+    clients[1].update(cx, |client, cx| client.set_session_loaded_for_test(cx));
+    cx.run_until_parked();
+    assert_eq!(sent(cx), [], "nothing can give it yet");
+
+    clients[0].update(cx, |client, cx| client.set_online_for_test(cx));
+    cx.run_until_parked();
+    assert_eq!(
+        sent(cx),
+        [
+            Request::DeleteSkill("review".into()),
+            Request::AddSkill(files.clone())
+        ]
+    );
+    // Kept here too, for the next machine.
+    let folder = cx.update(|cx| {
+        AppSettingsStore::global(cx)
+            .read(cx)
+            .shared_skills_folder()
+            .clone()
+    });
+    assert!(folder.join("review/SKILL.md").exists());
+    std::fs::remove_dir_all(folder).ok();
+}
+
 fn identity() -> RepositoryIdentity {
     RepositoryIdentity {
         canonical_key: "github.com/t3tools/t3code".into(),

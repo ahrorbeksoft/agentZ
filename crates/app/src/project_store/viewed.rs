@@ -73,7 +73,7 @@ impl ProjectStore {
 
 /// Where the machine's read state is kept. Tests keep theirs in memory: the data directory is
 /// the user's own unless `AGENTZ_DATA_DIR` says otherwise.
-pub(super) fn viewed_path(machine: MachineId) -> Option<PathBuf> {
+pub(crate) fn viewed_path(machine: MachineId) -> Option<PathBuf> {
     if cfg!(test) {
         return None;
     }

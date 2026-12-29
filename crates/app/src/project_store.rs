@@ -33,6 +33,8 @@ mod viewed;
 
 pub use rename::RenameStart;
 pub(crate) use repositories::BaseChanges;
+#[cfg(any(target_family = "wasm", not(test)))]
+pub(crate) use viewed::viewed_path;
 
 /// What a thread needs from the user, as t3code's sidebar shows it. Ordered by priority, so a
 /// project shows the most pressing status of its threads.
