@@ -8,6 +8,7 @@ use serde_json::{Map, Value, json};
 use agentz_protocol::artifacts::DesignDefaults;
 
 use super::{ONCE, REQUEST_ID, TOOLS};
+use crate::server::MAX_APP_THREADS;
 use crate::server::tools::{catalog, definitions};
 
 /// Answered by the Worker. The catalog's own of that name lists the open app's machines.
@@ -269,6 +270,9 @@ fn for_apps(schema: &mut Value, tool: &AppTool) {
     }
     if let Some(timeout) = properties.get_mut("timeoutMs") {
         timeout["maximum"] = json!(45_000);
+    }
+    if let Some(threads) = properties.get_mut("threads") {
+        threads["maxItems"] = json!(MAX_APP_THREADS);
     }
     if let Some(items) = properties
         .get_mut("threads")

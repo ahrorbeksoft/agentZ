@@ -146,6 +146,7 @@ test("the page is told an app's name without what could change how it reads", as
   const named = async (name) => (await registerApp(env, { client_name: name })).json.client_name;
   assert.equal(await named("Claude\u202e edoC\u0000\n\n x"), "Claude edoC x");
   assert.equal(await named("a".repeat(80)), "a".repeat(60));
+  assert.equal(await named("Claude Code (agentz)"), "Claude Code");
   assert.equal(await named("\u200b"), "An app without a name");
   assert.equal(await named(undefined), "An app without a name");
 });

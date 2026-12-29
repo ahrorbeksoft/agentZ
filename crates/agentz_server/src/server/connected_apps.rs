@@ -36,7 +36,7 @@ pub(crate) const MAX_APP_WAIT: Duration =
 const MAX_APP_ANSWER_CHARS: usize = 50_000;
 /// What an app may have at once here: a brake for one gone wrong, not a wall.
 const MAX_CALLS: usize = 8;
-const MAX_WORKING_THREADS: usize = 10;
+pub(crate) const MAX_APP_THREADS: usize = 10;
 const MAX_REQUESTS_KEPT: usize = 1_000;
 const MAX_REQUEST_ID_CHARS: usize = 256;
 
@@ -400,13 +400,13 @@ impl Server {
             })
             .count()
             + self.connected_apps.starting(call.app);
-        if working + more <= MAX_WORKING_THREADS {
+        if working + more <= MAX_APP_THREADS {
             return Ok(());
         }
         Err(failure(
             "too_many_threads",
             format!(
-                "{} has {working} threads working on {}, of {MAX_WORKING_THREADS} at most. Wait \
+                "{} has {working} threads working on {}, of {MAX_APP_THREADS} at most. Wait \
                  for one, or ask the user.",
                 call.name, self.machine.hostname
             ),

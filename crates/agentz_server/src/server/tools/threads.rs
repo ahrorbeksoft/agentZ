@@ -35,7 +35,7 @@ impl Server {
             return Ok(Step::Done(json!({
                 "machine": self.machine_details(),
                 "agents": self.advertised_agents(),
-                "maxBatchThreads": MAX_BATCH_THREADS,
+                "maxBatchThreads": crate::server::MAX_APP_THREADS,
             })));
         }
         let caller_project = caller.project()?;

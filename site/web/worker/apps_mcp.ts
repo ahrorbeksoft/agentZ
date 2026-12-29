@@ -95,16 +95,17 @@ export async function handleMcp(request: Request, env: Env): Promise<Response> {
     console.warn(`refused /mcp for a page at ${page.slice(0, 200)}`);
     return errorResponse(403, "This page can't use agentZ.");
   }
+  const token = request.headers.get("Authorization")?.match(/^Bearer +(\S+)$/i)?.[1];
+  const now = nowSecs();
+  const id = await appOfAccessToken(env, token, now);
+  const found = id ? await appAndMachines(env, id, now) : null;
+  // Also for GET, by which some apps look for where to sign in.
+  if (!found) return signIn(request, token !== undefined);
   if (request.method !== "POST") {
     const response = errorResponse(405, "Use POST.");
     response.headers.set("Allow", "POST");
     return response;
   }
-  const token = request.headers.get("Authorization")?.match(/^Bearer +(\S+)$/i)?.[1];
-  const now = nowSecs();
-  const id = await appOfAccessToken(env, token, now);
-  const found = id ? await appAndMachines(env, id, now) : null;
-  if (!found) return signIn(request, token !== undefined);
 
   const text = await bodyWithin(request, MAX_BODY_BYTES);
   if (text === null) return errorResponse(413, "That's over 1 MB.");

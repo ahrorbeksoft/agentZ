@@ -59,6 +59,8 @@ export function cleanName(raw: unknown): string {
   const cleaned = text
     .replace(/[\p{Zs}\p{Zl}\p{Zp}\t\r\n]+/gu, " ")
     .replace(/\p{C}/gu, "")
+    // Claude Code adds what the user called the server it signs in to.
+    .replace(/ \(agentz\)\s*$/i, "")
     .trim();
   return Array.from(cleaned).slice(0, MAX_NAME_CHARS).join("").trim() || "An app without a name";
 }
