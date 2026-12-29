@@ -205,7 +205,7 @@ impl TerminalThreadView {
             return;
         };
         let answer = window.prompt(
-            PromptLevel::Warning,
+            PromptLevel::Info,
             &format!("Close “{program}”?"),
             Some("It's still running, and closing the terminal ends it."),
             &["Close", "Cancel"],

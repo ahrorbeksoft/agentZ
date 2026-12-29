@@ -10,13 +10,15 @@ use gpui::{
     KeyBinding,
 };
 use text_input::{TextInput, TextInputEvent};
-use ui::{Switch, ToggleButtonGroup, ToggleButtonGroupStyle, ToggleButtonSimple, prelude::*};
+use ui::{Switch, ToggleButtonSimple, prelude::*};
 
 use crate::app_settings::{AppSettingsStore, MachineProfile};
 use crate::boot_service::{self, KeepRunning, ServiceHost};
+use crate::controls::wide_choice_switch;
 use crate::dialog_layout::{
-    DialogFrame, FooterRole, dialog_body, dialog_field, dialog_footer, dialog_heading, dialog_line,
-    dialog_surface, footer_button, footer_note, in_sheet, sheet_header, sheet_header_action,
+    DialogFrame, FooterRole, dialog_body, dialog_error, dialog_field, dialog_footer,
+    dialog_heading, dialog_line, dialog_surface, footer_button, footer_note, in_sheet,
+    sheet_header, sheet_header_action,
 };
 use crate::form_fields::{self, FocusNextField, FocusPreviousField};
 use crate::machines::Machines;
@@ -317,7 +319,6 @@ impl MachineModal {
 impl Render for MachineModal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let keep_running = self.render_keep_running(cx);
-        let divider = cx.theme().colors().border;
         let is_editing = self.editing.is_some();
         let is_pair = !is_editing && self.mode == AddMode::Pair;
         let is_pairing = self.pairing.task.is_some();
@@ -332,19 +333,12 @@ impl Render for MachineModal {
                     .as_ref()
                     .is_some_and(|(_, saved)| saved.is_empty())
         };
-        let (note, note_color): (SharedString, Color) = match &self.error {
-            Some(error) => (error.clone(), Color::Error),
-            None if is_pair => (
-                "Run agentz-server pair --tailscale on the machine and paste the link or code."
-                    .into(),
-                Color::Muted,
-            ),
-            None => (
-                "agentZ installs its server in ~/.agentz there, or paste a pairing link above."
-                    .into(),
-                Color::Muted,
-            ),
+        let note = if is_pair {
+            "Run agentz-server pair --tailscale on the machine and paste the link or code."
+        } else {
+            "agentZ installs its server in ~/.agentz there, or paste a pairing link above."
         };
+        let error = self.error.clone().map(|error| dialog_error(error, window));
 
         let sheet = in_sheet(window);
         let modal_weak = cx.entity().downgrade();
@@ -357,20 +351,17 @@ impl Render for MachineModal {
                         .ok();
                 })
             };
-            div().rounded_md().border_1().border_color(divider).child(
-                ToggleButtonGroup::single_row(
-                    "machine-add-mode",
-                    [
-                        tab("SSH", AddMode::Ssh),
-                        tab("Pair (Tailscale / LAN)", AddMode::Pair),
-                    ],
-                )
-                .style(ToggleButtonGroupStyle::Filled)
-                .when(sheet, |group| group.full_width())
-                .selected_index(match self.mode {
+            wide_choice_switch(
+                "machine-add-mode",
+                [
+                    tab("SSH", AddMode::Ssh),
+                    tab("Pair (Tailscale / LAN)", AddMode::Pair),
+                ],
+                match self.mode {
                     AddMode::Ssh => 0,
                     AddMode::Pair => 1,
-                }),
+                },
+                sheet,
             )
         });
 
@@ -492,7 +483,8 @@ impl Render for MachineModal {
                             .min_h_0()
                             .overflow_y_scroll()
                             .child(fields.px_4().py_2())
-                            .child(div().px_4().pb_4().child(footer_note(note, note_color))),
+                            .children(error)
+                            .child(div().px_4().pb_4().child(footer_note(note))),
                     )
                 } else {
                     root.child(
@@ -501,8 +493,9 @@ impl Render for MachineModal {
                             .children(mode_tabs)
                             .child(fields),
                     )
+                    .children(error)
                     .child(dialog_footer(
-                        Some(footer_note(note, note_color)),
+                        Some(footer_note(note)),
                         vec![
                             footer_button(
                                 "machine-modal-cancel",

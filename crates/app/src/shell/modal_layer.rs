@@ -8,7 +8,9 @@ use gpui::{AnyElement, AnyView, Context, MouseButton, Window, div, px};
 use ui::prelude::*;
 
 use super::{OverlayKind, Shell};
-use crate::dialog_layout::{DIALOG_MARGIN, PhoneDialog, SHEET_TOP_GAP, render_phone_dialog};
+use crate::dialog_layout::{
+    DIALOG_DIM, DIALOG_MARGIN, PHONE_SHEET_DIM, PhoneDialog, SHEET_TOP_GAP, render_phone_dialog,
+};
 use crate::responsive::SafeAreaInsets;
 
 /// The modal on screen (first of: New Thread, Add Project, Worktree, machine, confirmation,
@@ -105,7 +107,11 @@ impl Shell {
                         backdrop.pt(px(96.))
                     }
                 })
-                .bg(gpui::black().opacity(if is_phone { 0.45 } else { 0.25 }))
+                .bg(gpui::black().opacity(if is_phone {
+                    PHONE_SHEET_DIM
+                } else {
+                    DIALOG_DIM
+                }))
                 // As Zed's modal layer: nothing under the backdrop gets the mouse
                 // (the title bar would start a window drag and swallow the click),
                 // and pressing on it dismisses at once.

@@ -9,6 +9,7 @@ use ui::{Switch, ToggleState, prelude::*};
 use super::rows::{render_loading_row, render_row, render_section, render_section_with_actions};
 use super::{SettingsPage, SettingsPageEvent};
 use crate::quick_loading::ask_again_icon;
+use crate::theme_colors::words_on_tint;
 use crate::times::format_ago;
 use crate::user_account::{
     DeviceSession, FirstSyncChoice, SyncStatus, UserAccountStore, sign_out_or_confirm,
@@ -148,7 +149,7 @@ impl SettingsPage {
 
         // Profile section.
         let sign_out_store = store.clone();
-        let accent = cx.theme().status().info;
+        let accent = cx.theme().colors().border_focused;
         let profile_row = h_flex()
             .w_full()
             .justify_between()
@@ -164,13 +165,16 @@ impl SettingsPage {
                         div()
                             .size(px(34.))
                             .rounded_full()
-                            .bg(accent.opacity(0.18))
+                            .bg(accent.opacity(0.2))
                             .border_1()
                             .border_color(accent.opacity(0.45))
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(Label::new(initial).color(Color::Accent)),
+                            .child(
+                                Label::new(initial)
+                                    .color(Color::Custom(words_on_tint(accent, 0.2, cx))),
+                            ),
                     )
                     .child(
                         v_flex()

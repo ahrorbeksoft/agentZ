@@ -16,17 +16,19 @@ use text_input::TextInput;
 use ui::prelude::*;
 
 use crate::controls::{
-    ActionButton, ActionSize, ActionStyle, CARD_CORNER_RADIUS, card_frame_style, field_label,
+    ActionButton, ActionSize, ActionStyle, TOUCH_RADIUS, card_frame_style, error_line, field_label,
     text_field,
 };
 use crate::responsive::SafeAreaInsets;
-use crate::theme_colors::dialog_footer_fill;
 
 /// The gap a dialog keeps from the window's edges when the window is narrower than it.
 pub(crate) const DIALOG_MARGIN: Pixels = px(12.);
 /// The dimmed app left showing above a sheet.
 pub(crate) const SHEET_TOP_GAP: Pixels = px(24.);
 pub(crate) const SHEET_CORNER_RADIUS: Pixels = px(18.);
+/// How much the app dims under a dialog, and under a phone's sheet.
+pub(crate) const DIALOG_DIM: f32 = 0.25;
+pub(crate) const PHONE_SHEET_DIM: f32 = 0.45;
 /// The grabber's block: 7 px above, a 5 px bar, 2 px below.
 pub(crate) const GRABBER_HEIGHT: Pixels = px(14.);
 /// A dialog's title, in pixels at the default text size.
@@ -159,7 +161,7 @@ pub(crate) fn sheet_input_frame(cx: &App) -> gpui::Div {
     div()
         .h(px(44.))
         .px_3()
-        .rounded(px(10.))
+        .rounded(TOUCH_RADIUS)
         .text_size(px(16.))
         .flex()
         .items_center()
@@ -337,8 +339,8 @@ pub(crate) fn dialog_line(line: impl Into<SharedString>) -> Label {
 }
 
 /// A dialog's foot, the confirms' for every dialog: its note at the left, if it has one, and
-/// its buttons at the right, on a faint fill under a line. In a sheet the note goes over the
-/// buttons, which share the row.
+/// its buttons at the right, under a line. In a sheet the note goes over the buttons, which
+/// share the row. What went wrong goes over it, in [`dialog_error`].
 pub(crate) fn dialog_footer(
     note: Option<AnyElement>,
     buttons: Vec<AnyElement>,
@@ -360,21 +362,32 @@ pub(crate) fn dialog_footer(
             .gap_2()
             .border_t_1()
             .border_color(cx.theme().colors().border)
-            .bg(dialog_footer_fill(cx))
-            // The frame clips to a square: unrounded, the fill showed past its corners.
-            .rounded_b(CARD_CORNER_RADIUS - px(1.))
             .child(div().flex_1().min_w_0().children(note))
             .children(buttons)
     };
     foot.debug_selector(|| "dialog-foot".into())
 }
 
-/// A foot's note: what the dialog's main button does or needs, or in red why it failed.
-pub(crate) fn footer_note(note: impl Into<SharedString>, color: Color) -> AnyElement {
+/// A foot's note: what the dialog's main button does or needs.
+pub(crate) fn footer_note(note: impl Into<SharedString>) -> AnyElement {
     Label::new(note)
         .size(LabelSize::Small)
-        .color(color)
+        .color(Color::Muted)
         .into_any_element()
+}
+
+/// Why what the dialog was for didn't happen, over its foot, where a long reason has the
+/// dialog's whole width.
+pub(crate) fn dialog_error(error: impl Into<SharedString>, window: &Window) -> gpui::Div {
+    error_line(error)
+        .debug_selector(|| "dialog-error".into())
+        .map(|line| {
+            if in_sheet(window) {
+                line.px_4().pb_2()
+            } else {
+                line.px_5().pb_3()
+            }
+        })
 }
 
 /// What a button in a dialog's foot does.
@@ -382,9 +395,9 @@ pub(crate) fn footer_note(note: impl Into<SharedString>, color: Color) -> AnyEle
 pub(crate) enum FooterRole {
     /// Leaves without doing it, as Cancel and Back do: plain, or outlined in a sheet.
     Cancel,
-    /// What the dialog is for, in the accent's tint.
+    /// What the dialog is for, in the accent.
     Primary,
-    /// As [`Self::Primary`], in red where it deletes or stops something.
+    /// As [`Self::Primary`], in red where it deletes something for good.
     Danger,
 }
 
