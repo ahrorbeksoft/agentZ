@@ -15,9 +15,9 @@
 
 mod colors;
 mod context_menu;
-mod find;
+pub(crate) mod find;
 mod lines;
-mod media;
+pub(crate) mod media;
 #[cfg(test)]
 mod page_tests;
 mod render;

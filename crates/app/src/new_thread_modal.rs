@@ -12,7 +12,7 @@ use ui::{HighlightedLabel, ListItem, ListItemSpacing, WithScrollbar as _, prelud
 
 use crate::controls::{nothing_listed, picker_note};
 use crate::dialog_layout::{
-    DialogFrame, PICKER_LIST_HEIGHT, PICKER_WIDTH, dialog_surface, in_sheet, picker_head,
+    DialogFrame, PICKER_LIST_HEIGHT, PICKER_WIDTH, dialog_surface, in_sheet, picker_search_row,
     sheet_header, sheet_search_field,
 };
 use crate::project_info::render_project_icon;
@@ -168,6 +168,7 @@ impl NewThreadModal {
             .spacing(ListItemSpacing::Sparse)
             .toggle_state(index == self.selected_index)
             .when(sheet, |item| item.height(px(44.)))
+            // As wide as the projects' icons, so the names start at one place.
             .start_slot(
                 Icon::new(IconName::Chat)
                     .size(IconSize::Small)
@@ -239,16 +240,22 @@ impl NewThreadModal {
             .start_slot(render_project_icon(machine, project, px(14.), cx))
             .child(
                 h_flex()
+                    .w_full()
                     .min_w_0()
                     .gap_2()
                     .child(
-                        div().flex_none().child(
-                            HighlightedLabel::new(name, positions)
-                                .when(is_offline, |label| label.color(Color::Disabled)),
-                        ),
+                        div()
+                            .debug_selector(move || format!("new-thread-name-{index}"))
+                            .min_w_0()
+                            .child(
+                                HighlightedLabel::new(name, positions)
+                                    .when(is_offline, |label| label.color(Color::Disabled))
+                                    .truncate(),
+                            ),
                     )
                     .child(
-                        div().min_w_0().child(
+                        // The room a long name leaves the folder; a short one leaves it more.
+                        div().flex_1().min_w(relative(0.45)).child(
                             Label::new(detail)
                                 .size(LabelSize::Small)
                                 .color(Color::Muted)
@@ -281,9 +288,10 @@ impl Render for NewThreadModal {
         });
 
         // The scrollbar sits on this non-scrolling wrapper so it stays put, as in Zed.
-        let rows_list = div()
+        let rows_list = v_flex()
             .id("new-thread-rows-scroll")
-            .when(sheet, |wrapper| wrapper.flex_1().min_h_0())
+            .min_h_0()
+            .when(sheet, |wrapper| wrapper.flex_1())
             .child(
                 v_flex()
                     .id("new-thread-rows")
@@ -291,7 +299,7 @@ impl Render for NewThreadModal {
                         if sheet {
                             list.size_full()
                         } else {
-                            list.max_h(PICKER_LIST_HEIGHT)
+                            list.min_h_0().max_h(PICKER_LIST_HEIGHT)
                         }
                     })
                     .overflow_y_scroll()
@@ -331,7 +339,8 @@ impl Render for NewThreadModal {
                     )))
                     .child(rows_list)
                 } else {
-                    root.child(picker_head(&self.search, cx)).child(rows_list)
+                    root.child(picker_search_row(&self.search, cx))
+                        .child(rows_list)
                 }
             })
     }

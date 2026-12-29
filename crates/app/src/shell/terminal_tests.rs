@@ -131,7 +131,7 @@ fn each_terminal_is_a_tab(cx: &mut TestAppContext) {
     let names = shell.read_with(cx, |shell, cx| {
         [1, 2].map(|n| shell.panel_tab_label(&terminal(5, n), cx).title.to_string())
     });
-    assert_eq!(names, ["Shell", "npm run dev"]);
+    assert_eq!(names, ["Terminal", "npm run dev"]);
     assert!(is_shown("panel-tab-terminal-5-2-state", cx));
     assert!(!is_shown("panel-tab-terminal-5-1-state", cx));
     // No drawer under the conversation, and no strip of tabs in the tab.

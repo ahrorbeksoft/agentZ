@@ -151,9 +151,10 @@ impl AgentView {
             .debug_selector(|| "terminal-menu".into())
             .child(
                 PopoverMenu::new("terminal-menu")
-                    .trigger(
+                    .trigger_with_tooltip(
                         IconButton::new("terminal-menu-button", IconName::Ellipsis)
                             .icon_size(IconSize::Small),
+                        Tooltip::text("More"),
                     )
                     .anchor(gpui::Anchor::TopRight)
                     .menu(move |window, cx| {

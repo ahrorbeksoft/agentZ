@@ -13,10 +13,9 @@ use util::ResultExt as _;
 
 use super::commits::head_commit;
 use super::plural;
+use crate::folder_git::NO_LOCKS;
 use crate::git::{command, git};
 
-/// Reads mustn't take git's index lock from under the user's own commands.
-const NO_LOCKS: [(&str, &str); 1] = [("GIT_OPTIONAL_LOCKS", "0")];
 /// Commits given to one git command at a time, well within the system's argument limit.
 const COMMITS_PER_COMMAND: usize = 200;
 /// Branches named at most, before "and 2 more".

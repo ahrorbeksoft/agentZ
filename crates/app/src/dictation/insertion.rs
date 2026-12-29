@@ -80,6 +80,8 @@ pub struct Placement {
     range: Range<usize>,
     /// What the selection was, put back if no words come.
     original: String,
+    /// Whether an edit was made for the dictation yet.
+    has_edited: bool,
 }
 
 impl Placement {
@@ -90,6 +92,7 @@ impl Placement {
             original: text.get(selection.clone()).unwrap_or_default().to_string(),
             text: text.to_string(),
             range: selection,
+            has_edited: false,
         }
     }
 
@@ -151,6 +154,12 @@ impl Placement {
         Ok(Shown { edit, volatile })
     }
 
+    /// Whether the message was edited for this dictation, so its next words replace a guess of
+    /// its own.
+    pub fn has_edited(&self) -> bool {
+        self.has_edited
+    }
+
     /// Where the dictation range starts in the message, for a volatile range that needed no
     /// edit.
     pub fn start(&self) -> usize {
@@ -172,6 +181,7 @@ impl Placement {
     /// Notes the message's text after `edit` was made in it, with the dictation's words at
     /// `start`, where the input put them (a mention it touched widens the range).
     pub fn applied(&mut self, text_after: &str, start: usize, edit: &Edit) {
+        self.has_edited = true;
         self.text = text_after.to_string();
         self.range = start..(start + edit.text.len()).min(text_after.len());
     }

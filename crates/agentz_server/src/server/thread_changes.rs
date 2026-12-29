@@ -252,7 +252,7 @@ impl Server {
                     self.projects.set_session_login(thread_id, login)
                 }
                 (ConnectionId::Thread(thread_id), AgentThreadEvent::TitleChanged(title)) => {
-                    if self.takes_agents_title(thread_id) {
+                    if self.takes_agents_title(thread_id, &title) {
                         self.projects
                             .rename_thread(thread_id, thread_title_from_prompt(&title));
                         self.name_branch_after_title(thread_id);

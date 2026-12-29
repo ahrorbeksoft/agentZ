@@ -148,6 +148,31 @@ impl Shell {
         !self.is_phone && !is_sidebar_hidden(cx) && !crate::responsive::sidebar_is_drawer(window)
     }
 
+    /// That a change was refused as its machine is offline, at the bottom of the window while
+    /// the sidebar, which says it above its foot, is out of sight.
+    pub(super) fn render_refusal_notice(&self, window: &Window, cx: &App) -> Option<AnyElement> {
+        let shows_sidebar = if self.is_phone {
+            !self.mobile_showing_thread
+        } else {
+            self.shows_inline_sidebar(window, cx) || self.tablet_drawer_open
+        };
+        if shows_sidebar {
+            return None;
+        }
+        let notice = self.sidebar.read(cx).render_refusal_notice(cx)?;
+        let insets = crate::responsive::SafeAreaInsets::current();
+        Some(
+            h_flex()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(insets.bottom + px(8.))
+                .justify_center()
+                .child(notice)
+                .into_any_element(),
+        )
+    }
+
     pub(super) fn set_widths(&self, window: &Window, cx: &App) -> SetWidths {
         let panel = self.side_panel(cx);
         SetWidths {

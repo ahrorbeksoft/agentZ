@@ -63,8 +63,8 @@ pub use prompts::{
 };
 pub use request::{AgentSettingsChange, FilesOf, Request};
 pub use tool_calls::{
-    PeerCheckout, PeerCheckouts, PeerMachine, Peers, RelayToolCall, TOOL_TOKEN_VARIABLE,
-    ToolCaller, ToolResult,
+    PeerCheckout, PeerCheckouts, PeerMachine, Peers, RELAYED_COMMAND, RelayToolCall,
+    TOOL_TOKEN_VARIABLE, ToolCaller, ToolResult,
 };
 
 /// Threads are named by it throughout the protocol, so clients that don't otherwise use

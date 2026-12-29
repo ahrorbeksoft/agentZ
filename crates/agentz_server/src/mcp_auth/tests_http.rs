@@ -62,8 +62,6 @@ fn test_fetch_protected_resource_metadata() {
         let www_auth = WwwAuthenticate {
             resource_metadata: None,
             scope: None,
-            error: None,
-            error_description: None,
         };
 
         let metadata = fetch_protected_resource_metadata(&client, &server_url, &www_auth)
@@ -110,8 +108,6 @@ fn test_fetch_protected_resource_metadata_prefers_www_authenticate_url() {
                     .expect("the URL to parse"),
             ),
             scope: None,
-            error: None,
-            error_description: None,
         };
 
         let metadata = fetch_protected_resource_metadata(&client, &server_url, &www_auth)
@@ -167,8 +163,6 @@ fn test_fetch_protected_resource_metadata_falls_back_when_header_url_fails() {
                 .expect("the URL to parse"),
             ),
             scope: None,
-            error: None,
-            error_description: None,
         };
 
         let metadata = fetch_protected_resource_metadata(&client, &server_url, &www_auth)
@@ -216,8 +210,6 @@ fn test_fetch_protected_resource_metadata_rejects_cross_origin_url() {
                 Url::parse("https://attacker.example.com/fake-metadata").expect("the URL to parse"),
             ),
             scope: None,
-            error: None,
-            error_description: None,
         };
 
         let metadata = fetch_protected_resource_metadata(&client, &server_url, &www_auth)
@@ -378,6 +370,45 @@ fn test_fetch_auth_server_metadata_missing_issuer() {
     });
 }
 
+/// A document that can't be had says why, without a word of what the server sent.
+#[test]
+fn test_metadata_errors_say_why_and_never_reflect_the_response() {
+    futures::executor::block_on(async {
+        let issuer = Url::parse("https://auth.example.com").expect("the URL to parse");
+        for (status, body, cause) in [
+            (503, "{}", "answered 503"),
+            (200, r#"{"issuer": ["shh"]}"#, "isn't valid JSON"),
+            (200, r#"{"issuer": "shh"}"#, "isn't valid JSON"),
+        ] {
+            let client = make_fake_http_client(move |_req| {
+                Box::pin(async move { json_response(status, body) })
+            });
+            let error = fetch_auth_server_metadata(&client, &issuer)
+                .await
+                .expect_err("an error");
+            let rendered = format!("{error:#}");
+            assert!(rendered.contains(cause), "unexpected error: {rendered}");
+            assert!(!rendered.contains("shh"), "the response leaked: {rendered}");
+        }
+
+        let client = make_fake_http_client(|_req| {
+            Box::pin(
+                async move { json_response(201, r#"{"client_id": 1, "client_secret": "shh"}"#) },
+            )
+        });
+        let endpoint = Url::parse("https://auth.example.com/register").expect("the URL to parse");
+        let error = perform_dcr(&client, &endpoint, "http://127.0.0.1:1/callback", None, &[])
+            .await
+            .expect_err("an error");
+        let rendered = format!("{error:#}");
+        assert!(
+            rendered.contains("isn't valid JSON"),
+            "unexpected error: {rendered}"
+        );
+        assert!(!rendered.contains("shh"), "the response leaked: {rendered}");
+    });
+}
+
 #[test]
 fn test_fetch_auth_server_metadata_unsafe_authorization_endpoint() {
     futures::executor::block_on(async {
@@ -450,8 +481,6 @@ fn test_full_discover_with_cimd() {
         let www_auth = WwwAuthenticate {
             resource_metadata: None,
             scope: None,
-            error: None,
-            error_description: None,
         };
 
         let discovery = discover(&client, &server_url, &www_auth)
@@ -519,8 +548,6 @@ fn test_full_discover_with_dcr_fallback() {
         let www_auth = WwwAuthenticate {
             resource_metadata: None,
             scope: Some(vec!["files:read".into()]),
-            error: None,
-            error_description: None,
         };
 
         let discovery = discover(&client, &server_url, &www_auth)
@@ -580,8 +607,6 @@ fn test_discover_fails_without_pkce_support() {
         let www_auth = WwwAuthenticate {
             resource_metadata: None,
             scope: None,
-            error: None,
-            error_description: None,
         };
 
         let result = discover(&client, &server_url, &www_auth).await;
@@ -626,7 +651,6 @@ fn test_exchange_code_success() {
             token_endpoint: Url::parse("https://auth.example.com/token").expect("the URL to parse"),
             revocation_endpoint: None,
             registration_endpoint: None,
-            scopes_supported: None,
             code_challenge_methods_supported: Some(vec!["S256".into()]),
             client_id_metadata_document_supported: true,
             grant_types_supported: None,
@@ -706,7 +730,6 @@ fn test_exchange_code_failure() {
             token_endpoint: Url::parse("https://auth.example.com/token").expect("the URL to parse"),
             revocation_endpoint: None,
             registration_endpoint: None,
-            scopes_supported: None,
             code_challenge_methods_supported: Some(vec!["S256".into()]),
             client_id_metadata_document_supported: true,
             grant_types_supported: None,
@@ -732,7 +755,6 @@ fn test_exchange_code_failure() {
             *token_error,
             OAuthTokenError {
                 error: "invalid_grant".into(),
-                error_description: None,
             }
         );
         assert!(token_error.is_invalid_grant());
@@ -749,14 +771,13 @@ fn test_token_error_never_reflects_the_response() {
             token_endpoint: Url::parse("https://auth.example.com/token").expect("the URL to parse"),
             revocation_endpoint: None,
             registration_endpoint: None,
-            scopes_supported: None,
             code_challenge_methods_supported: Some(vec!["S256".into()]),
             client_id_metadata_document_supported: true,
             grant_types_supported: None,
         };
 
-        // `error_description` is reflected text: it stays in the error value but is
-        // never shown. `invalid_grant` (a safe fixed code) still comes through.
+        // `error_description` is reflected text, never shown. `invalid_grant` (a safe fixed
+        // code) still comes through.
         let client = make_fake_http_client(|_req| {
             Box::pin(async move {
                 json_response(

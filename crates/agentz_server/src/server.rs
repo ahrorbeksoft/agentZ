@@ -219,6 +219,9 @@ struct Client {
     thread_frames: thread_frames::ThreadFrames,
     /// Each copy in `threads`' id and revision, to resume from (`Request::ResumeThread`).
     copies: HashMap<ConnectionId, thread_copies::CopyLog>,
+    /// Its tool calls whose work ends with the call (`agentz_command_run`): dropped with the
+    /// client, they stop.
+    ending_with_it: Vec<futures::channel::oneshot::Sender<()>>,
 }
 
 impl Client {
@@ -239,6 +242,7 @@ impl Client {
             machine_load: false,
             thread_frames: Default::default(),
             copies: Default::default(),
+            ending_with_it: Vec::new(),
         }
     }
 
@@ -452,6 +456,8 @@ pub(crate) struct Server {
     /// Threads a title was generated for, or is being: once each, and then the agent's own
     /// titles don't replace it.
     generated_titles: HashSet<ThreadId>,
+    /// The titles being asked for, and the threads whose title couldn't be generated.
+    title_tries: HashMap<ThreadId, title_requests::TitleTry>,
     /// Days of inactivity after which threads are archived ([`Self::archive_stale_threads`]).
     auto_archive_days: Option<u32>,
     /// How many delegated tasks a thread runs at once ([`Self::place_under_limit`]); `None`
@@ -531,11 +537,16 @@ pub(crate) struct Server {
     /// The project-skills reconcile each next one is queued behind, so two never write the
     /// same `info/exclude` at once ([`Self::sync_checkout_skills`]).
     project_skills_tail: Option<futures::future::Shared<futures::future::BoxFuture<'static, ()>>>,
-    /// The repository work each RepoSkills request is queued behind
-    /// ([`repo_skill_requests`]), so applies land on the skills in request order.
+    /// Why each checkout's last reconcile failed, for the project's page to say.
+    project_skills_failures: Arc<parking_lot::Mutex<BTreeMap<PathBuf, String>>>,
+    /// The repository work each Add from GitHub… and skill's Update is queued behind
+    /// ([`repo_skill_requests`]), so they land on the skills in request order.
     repo_skills_tail: Option<futures::channel::oneshot::Receiver<()>>,
     /// When the daily repository check last started, beside `skills-check.json`.
     repo_skills_checked_at: Option<Instant>,
+    /// The commit each skill's source was last found at, with the source then, by the skill's
+    /// name: a check with the source still there has nothing to fetch.
+    repo_skills_looked_at: BTreeMap<String, (agentz_protocol::skills::SkillSource, String)>,
     /// When each draft no client has open is removed, unless something is typed in it (see
     /// [`Self::sweep_drafts`]).
     draft_due: HashMap<ThreadId, Instant>,

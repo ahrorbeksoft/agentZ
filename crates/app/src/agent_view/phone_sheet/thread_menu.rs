@@ -31,6 +31,8 @@ impl AgentView {
         let can_archive = self.can_archive(cx);
         let can_delete = self.can_delete(cx);
         let is_draft = self.is_draft(cx);
+        // Its machine isn't there to take what these change.
+        let is_offline = client.read(cx).shows_offline();
         let title = self.header_title(cx);
         let is_regenerating = client.read(cx).is_regenerating_title(thread_id);
         let can_regenerate = client.read(cx).can_regenerate_titles() && !is_draft;
@@ -85,22 +87,32 @@ impl AgentView {
                     false,
                     cx,
                 )
-                .on_click(cx.listener({
-                    let store = store.clone();
-                    move |this, _: &gpui::ClickEvent, _, cx| {
-                        this.close_phone_sheet(cx);
-                        pin_or_unpin_thread(&store, thread_id, is_pinned, cx);
+                .map(|row| {
+                    if is_offline {
+                        return row.opacity(0.5);
                     }
-                }))
+                    row.on_click(cx.listener({
+                        let store = store.clone();
+                        move |this, _: &gpui::ClickEvent, _, cx| {
+                            this.close_phone_sheet(cx);
+                            pin_or_unpin_thread(&store, thread_id, is_pinned, cx);
+                        }
+                    }))
+                })
                 .into_any_element(),
             );
         }
         rows.push(
             sheet_action("thread-menu-rename", IconName::Pencil, "Rename", false, cx)
-                .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
-                    this.close_phone_sheet(cx);
-                    this.start_rename(window, cx);
-                }))
+                .map(|row| {
+                    if is_offline {
+                        return row.opacity(0.5);
+                    }
+                    row.on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+                        this.close_phone_sheet(cx);
+                        this.start_rename(window, cx);
+                    }))
+                })
                 .into_any_element(),
         );
         if can_regenerate {
@@ -146,9 +158,6 @@ impl AgentView {
                 .into_any_element(),
             );
         }
-        if can_archive || can_delete {
-            rows.push(sheet_divider(cx).into_any_element());
-        }
         if can_archive {
             rows.push(
                 sheet_action(
@@ -162,23 +171,34 @@ impl AgentView {
                     false,
                     cx,
                 )
-                .on_click(cx.listener({
-                    let store = store.clone();
-                    move |this, _: &gpui::ClickEvent, _, cx| {
-                        this.close_phone_sheet(cx);
-                        archive_or_unarchive_thread(&store, thread_id, is_archived, cx);
+                .map(|row| {
+                    if is_offline {
+                        return row.opacity(0.5);
                     }
-                }))
+                    row.on_click(cx.listener({
+                        let store = store.clone();
+                        move |this, _: &gpui::ClickEvent, _, cx| {
+                            this.close_phone_sheet(cx);
+                            archive_or_unarchive_thread(&store, thread_id, is_archived, cx);
+                        }
+                    }))
+                })
                 .into_any_element(),
             );
         }
         if can_delete {
+            rows.push(sheet_divider(cx).into_any_element());
             rows.push(
                 sheet_action("thread-menu-delete", IconName::Trash, "Delete…", true, cx)
-                    .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
-                        this.close_phone_sheet(cx);
-                        confirm_delete_thread(&store, thread_id, title.as_ref(), window, cx);
-                    }))
+                    .map(|row| {
+                        if is_offline {
+                            return row.opacity(0.5);
+                        }
+                        row.on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                            this.close_phone_sheet(cx);
+                            confirm_delete_thread(&store, thread_id, title.as_ref(), window, cx);
+                        }))
+                    })
                     .into_any_element(),
             );
         }

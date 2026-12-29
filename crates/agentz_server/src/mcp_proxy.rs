@@ -9,7 +9,7 @@
 
 mod serve;
 
-use std::collections::HashSet;
+use std::collections::VecDeque;
 
 use agentz_protocol::accounts::AgentAccount;
 use agentz_protocol::mcp_servers::{McpServer, McpTransport};
@@ -18,6 +18,10 @@ use projects::ThreadId;
 use tokio::sync::watch;
 
 pub(crate) use serve::{Access, Routed, serve};
+
+/// How many `Mcp-Session-Id`s a route keeps. An agent whose sessions expire opens another each
+/// time and never says which ended.
+const MAX_UPSTREAM_SESSIONS: usize = 16;
 
 /// The sessions' relay routes, by bearer token. Registered when a thread starts (its
 /// session credential, independent of agentZ's tool credential), removed on every place
@@ -45,8 +49,9 @@ pub(crate) struct Route {
     pub headers: Vec<(String, String)>,
     /// A configured `Authorization` value, sent only on the last hop.
     pub authorization: Option<String>,
-    /// `Mcp-Session-Id`s the upstream issued to this credential on this route.
-    pub upstream_sessions: HashSet<String>,
+    /// `Mcp-Session-Id`s the upstream issued to this credential on this route, the least
+    /// recently used first.
+    upstream_sessions: VecDeque<String>,
     /// Bumped to end the route's open streams (a sign-in change, a rejected token,
     /// end of the sign-in); a dropped route drops the sender, ending them too.
     pub streams: watch::Sender<u64>,
@@ -58,10 +63,31 @@ impl Route {
             url,
             headers,
             authorization,
-            upstream_sessions: HashSet::new(),
+            upstream_sessions: VecDeque::new(),
             streams: watch::channel(0).0,
         }
     }
+
+    /// `session_id` was just issued or used. The one unused the longest makes room for it, not
+    /// the oldest: an upstream may name a new one on every answer while its client keeps to the
+    /// first.
+    fn keep_upstream_session(&mut self, session_id: String) {
+        self.upstream_sessions.retain(|kept| *kept != session_id);
+        self.upstream_sessions.push_back(session_id);
+        while self.upstream_sessions.len() > MAX_UPSTREAM_SESSIONS {
+            self.upstream_sessions.pop_front();
+        }
+    }
+}
+
+/// The upstream sessions of a route handed to a new server with its agent, which goes on
+/// using them.
+#[cfg(unix)]
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct HandedOffRoute {
+    pub server: String,
+    pub url: String,
+    pub upstream_sessions: Vec<String>,
 }
 
 impl Sessions {
@@ -76,16 +102,34 @@ impl Sessions {
         self.sessions.get(token)
     }
 
-    /// `session_id` joins the route's owned set (bounded — the upstream won't issue many).
+    /// `session_id` joins the route's owned set.
     pub(crate) fn claim(&mut self, token: &str, name: &str, session_id: String) {
         if let Some(route) = self
             .sessions
             .get_mut(token)
             .and_then(|session| session.routes.get_mut(name))
-            && route.upstream_sessions.len() < 16
         {
-            route.upstream_sessions.insert(session_id);
+            route.keep_upstream_session(session_id);
         }
+    }
+
+    /// Whether the route owns `session_id`, which a request on it uses.
+    pub(crate) fn uses(&mut self, token: &str, name: &str, session_id: &str) -> bool {
+        let Some(route) = self
+            .sessions
+            .get_mut(token)
+            .and_then(|session| session.routes.get_mut(name))
+            .filter(|route| {
+                route
+                    .upstream_sessions
+                    .iter()
+                    .any(|kept| kept == session_id)
+            })
+        else {
+            return false;
+        };
+        route.keep_upstream_session(session_id.to_string());
+        true
     }
 
     /// `session_id` leaves the route's owned set (a successful DELETE).
@@ -95,7 +139,7 @@ impl Sessions {
             .get_mut(token)
             .and_then(|session| session.routes.get_mut(name))
         {
-            route.upstream_sessions.remove(session_id);
+            route.upstream_sessions.retain(|kept| kept != session_id);
         }
     }
 
@@ -125,6 +169,41 @@ impl Sessions {
             .iter()
             .find(|(_, session)| session.thread_id == thread_id)
             .map(|(token, _)| token.clone())
+    }
+
+    /// The upstream sessions of `token`'s routes, for the server that takes its agent over.
+    #[cfg(unix)]
+    pub(crate) fn hand_off_routes(&self, token: &str) -> Vec<HandedOffRoute> {
+        self.session(token)
+            .into_iter()
+            .flat_map(|session| &session.routes)
+            .filter(|(_, route)| !route.upstream_sessions.is_empty())
+            .map(|(name, route)| HandedOffRoute {
+                server: name.clone(),
+                url: route.url.clone(),
+                upstream_sessions: route.upstream_sessions.iter().cloned().collect(),
+            })
+            .collect()
+    }
+
+    /// Gives `token`'s routes back the upstream sessions they had in the server before, those
+    /// that still go to the same address.
+    #[cfg(unix)]
+    pub(crate) fn adopt_routes(&mut self, token: &str, routes: Vec<HandedOffRoute>) {
+        let Some(session) = self.sessions.get_mut(token) else {
+            return;
+        };
+        for handed in routes {
+            if let Some(route) = session
+                .routes
+                .get_mut(&handed.server)
+                .filter(|route| route.url == handed.url)
+            {
+                for session_id in handed.upstream_sessions {
+                    route.keep_upstream_session(session_id);
+                }
+            }
+        }
     }
 
     /// The server's config changed: each session's route for it stays only while the
@@ -212,4 +291,62 @@ pub(crate) fn plan_routes(servers: &[McpServer], account: &AgentAccount) -> Hash
             _ => None,
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use agentz_protocol::accounts::AccountId;
+    use agentz_protocol::agents::AgentId;
+
+    use super::*;
+
+    /// A session of thread 1 with one route, `fake`, to `url`.
+    fn sessions(url: &str) -> Sessions {
+        let mut sessions = Sessions::default();
+        let route = Route::new(url.into(), Vec::new(), None);
+        sessions.register(
+            "token".into(),
+            Session {
+                thread_id: ThreadId(1),
+                account: AgentAccount {
+                    agent_id: AgentId::new("mock"),
+                    account: Some(AccountId(1)),
+                },
+                routes: [("fake".to_string(), route)].into_iter().collect(),
+            },
+        );
+        sessions
+    }
+
+    #[test]
+    fn a_route_forgets_the_session_unused_the_longest() {
+        let mut sessions = sessions("https://fake.test/mcp");
+        for id in ["used", "left"] {
+            sessions.claim("token", "fake", id.into());
+        }
+        // An upstream that names a new session on every answer, to a client that keeps to one.
+        for answer in 0..MAX_UPSTREAM_SESSIONS {
+            assert!(sessions.uses("token", "fake", "used"));
+            sessions.claim("token", "fake", format!("session-{answer}"));
+        }
+        assert!(sessions.uses("token", "fake", "used"));
+        let newest = format!("session-{}", MAX_UPSTREAM_SESSIONS - 1);
+        assert!(sessions.uses("token", "fake", &newest));
+        assert!(!sessions.uses("token", "fake", "left"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_route_handed_off_keeps_its_sessions_at_the_same_address_only() {
+        let mut before = sessions("https://fake.test/mcp");
+        before.claim("token", "fake", "open".into());
+        for (url, kept) in [
+            ("https://fake.test/mcp", true),
+            ("https://moved.test/mcp", false),
+        ] {
+            let mut after = sessions(url);
+            after.adopt_routes("token", before.hand_off_routes("token"));
+            assert_eq!(after.uses("token", "fake", "open"), kept, "{url}");
+        }
+    }
 }

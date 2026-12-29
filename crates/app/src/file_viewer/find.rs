@@ -13,7 +13,7 @@ use super::text::FileText;
 use super::{FileViewer, Find, GoToLine, LineSelection};
 use crate::thread_find::{FindOptions, find_query};
 
-pub(super) const FIND_KEY_CONTEXT: &str = "FileViewerFind";
+pub(crate) const FIND_KEY_CONTEXT: &str = "FileViewerFind";
 
 gpui::actions!(
     file_viewer,

@@ -12,7 +12,7 @@ use ui::{HighlightedLabel, ListItem, ListItemSpacing, WithScrollbar as _, prelud
 
 use crate::controls::{nothing_listed, picker_note};
 use crate::dialog_layout::{
-    DialogFrame, PICKER_LIST_HEIGHT, PICKER_WIDTH, dialog_surface, picker_head,
+    DialogFrame, PICKER_LIST_HEIGHT, PICKER_WIDTH, dialog_surface, picker_search_row,
 };
 
 const KEY_CONTEXT: &str = "CommandPalette";
@@ -23,10 +23,14 @@ const HIDDEN_NAMESPACES: &[&str] = &["menu", "text_input"];
 
 /// t3code's search terms: words that find a command besides its name, as "messages" finds
 /// t3code's "Find in current thread".
-const SEARCH_TERMS: &[(&str, &[&str])] = &[(
-    "agent::FindInThread",
-    &["find", "search", "messages", "plans"],
-)];
+const SEARCH_TERMS: &[(&str, &[&str])] = &[
+    (
+        "agent::FindInThread",
+        &["find", "search", "messages", "plans"],
+    ),
+    // What it was called before.
+    ("agentz::AddProject", &["open folder"]),
+];
 
 pub fn init(cx: &mut App) {
     cx.bind_keys([
@@ -206,14 +210,16 @@ impl Render for CommandPalette {
             .on_action(cx.listener(Self::select_previous))
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(Self::cancel))
-            .child(picker_head(&self.search, cx))
+            .child(picker_search_row(&self.search, cx))
             .child(
                 // The scrollbar sits on this non-scrolling wrapper so it stays put, as in Zed.
-                div()
+                v_flex()
                     .id("command-palette-scroll")
+                    .min_h_0()
                     .child(
                         v_flex()
                             .id("command-palette-entries")
+                            .min_h_0()
                             .max_h(PICKER_LIST_HEIGHT)
                             .overflow_y_scroll()
                             .track_scroll(&self.scroll_handle)

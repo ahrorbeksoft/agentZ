@@ -247,6 +247,7 @@ pub(super) fn init_places(cx: &mut TestAppContext) {
     cx.update(|cx| {
         crate::init_for_test(cx);
         let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
+        client.update(cx, |client, cx| client.set_online_for_test(cx));
         let projects = client.read(cx).projects().clone();
         let thread: projects::Thread = serde_json::from_value(serde_json::json!({
             "id": 5,
@@ -667,7 +668,7 @@ fn a_picked_folder_that_cannot_be_added_says_why(cx: &mut TestAppContext) {
         })
     });
     shell.update_in(cx, |shell, window, cx| {
-        shell.open_folder(&OpenFolder, window, cx)
+        shell.open_folder(&crate::AddProject, window, cx)
     });
     cx.simulate_path_prompt_response(|_| Some(vec!["/tmp/gone".into(), "/tmp/demo".into()]));
     cx.run_until_parked();

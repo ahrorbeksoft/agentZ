@@ -21,7 +21,7 @@ use agentz_protocol::{ConnectionId, PromptPart, Response, prompt_markdown};
 use anyhow::{Context as _, Result, anyhow};
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
-use projects::{PlannedWorkspace, ThreadId, Workspace};
+use projects::{PlannedWorkspace, ThreadCreator, ThreadId, Workspace};
 use serde::{Deserialize, Serialize};
 use util::ResultExt as _;
 
@@ -40,6 +40,8 @@ pub(super) struct SetupRun {
     folder: PathBuf,
     plan: PlannedWorkspace,
     prompt: Vec<PromptPart>,
+    /// The agent that wrote the message, when not the user.
+    from: Option<ThreadCreator>,
     setup: WorkspaceSetup,
     /// The repository to make it in and what its branch starts from, once known.
     resolved: Option<(PathBuf, String)>,
@@ -114,6 +116,7 @@ impl Server {
                 folder,
                 plan,
                 prompt,
+                from: None,
                 setup,
                 resolved: None,
                 made: None,
@@ -197,6 +200,7 @@ impl Server {
         thread_id: ThreadId,
         prompt: Vec<PromptPart>,
         message_id: Option<u64>,
+        from: Option<ThreadCreator>,
     ) -> Result<Option<Vec<PromptPart>>> {
         if !self.workspace_is_gone(thread_id) {
             return Ok(Some(prompt));
@@ -254,6 +258,7 @@ impl Server {
                     branch: workspace.branch.clone(),
                 },
                 prompt,
+                from,
                 setup,
                 resolved: Some((repo, workspace.base.clone().unwrap_or_default())),
                 made: None,
@@ -323,7 +328,13 @@ impl Server {
     /// Sends the message to the thread's agent, now that the thread is where it works.
     fn send_setup_message(&mut self, thread_id: ThreadId, run: &SetupRun) -> Result<()> {
         let connection = ConnectionId::Thread(thread_id);
-        self.prompt(connection, run.prompt.clone(), None, run.setup.message_id)?;
+        self.prompt_from(
+            connection,
+            run.prompt.clone(),
+            None,
+            run.setup.message_id,
+            run.from,
+        )?;
         self.save_workspace_setups();
         // Its workspace went meanwhile, and is made again with the message.
         if self.workspace_setups.contains_key(&thread_id) {

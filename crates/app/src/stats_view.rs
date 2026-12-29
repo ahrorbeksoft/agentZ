@@ -71,12 +71,19 @@ impl StatsView {
         let mut body = StatsBody::new(cx);
         body.sync(&Self::filters(cx), cx);
         let subscriptions = vec![
-            cx.observe(&Machines::global(cx), |_, _, cx| cx.notify()),
+            cx.observe(&Machines::global(cx), |view, _, cx| {
+                view.body.machines_changed(&Self::filters(cx), cx);
+                cx.notify()
+            }),
             cx.observe(&AppSettingsStore::global(cx), |view, _, cx| {
+                view.body.forget_merged();
                 view.body.sync(&Self::filters(cx), cx);
                 cx.notify()
             }),
-            cx.observe(&body.store, |_, _, cx| cx.notify()),
+            cx.observe(&body.store, |view, _, cx| {
+                view.body.forget_merged();
+                cx.notify()
+            }),
         ];
         Self {
             focus_handle: cx.focus_handle(),
@@ -246,9 +253,13 @@ impl Render for StatsView {
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|_, _: &CloseSheet, _, cx| cx.emit(StatsViewEvent::Close)))
             .size_full()
-            .rounded(SETTINGS_CORNER_RADIUS)
-            .border_1()
-            .border_color(colors.border)
+            // A narrow window is all the sheet's, as Settings fills it.
+            .when(!crate::responsive::is_phone(window), |sheet| {
+                sheet
+                    .rounded(SETTINGS_CORNER_RADIUS)
+                    .border_1()
+                    .border_color(colors.border)
+            })
             .bg(colors.editor_background)
             .overflow_hidden()
             .child(header)

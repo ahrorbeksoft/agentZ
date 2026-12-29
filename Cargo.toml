@@ -368,6 +368,7 @@ objc2-ui-kit = { version = "0.3.2", default-features = false, features = [
     "UIWindowScene",
 ] }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "NSAccessibility",
     "NSAlert",
     "NSAppearance",
     "NSApplication",

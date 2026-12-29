@@ -22,6 +22,20 @@ impl Server {
         id: u64,
         change: CustomAgentChange,
     ) {
+        self.check_and_keep_agent(change, false, move |server, saved| {
+            server.respond(client, id, saved.map(Response::CustomAgentSaved));
+        });
+    }
+
+    /// Saves as [`Self::save_custom_agent`] does and hands `done` the agent's id. With
+    /// `keeps_env_on_command` the variables stay on its command, which every session starts
+    /// from; but for one that logs the agent in, which would log every account in as one.
+    pub(super) fn check_and_keep_agent(
+        &mut self,
+        change: CustomAgentChange,
+        keeps_env_on_command: bool,
+        done: impl FnOnce(&mut Server, Result<AgentId>) + Send + 'static,
+    ) {
         let CustomAgentChange {
             agent_id,
             name,
@@ -31,26 +45,41 @@ impl Server {
             && !self.custom_agents.contains_key(agent_id)
         {
             let error = anyhow!("there's no custom agent {agent_id}");
-            return self.respond(client, id, Err(error));
+            return done(self, Err(error));
         }
         if command.path.as_os_str().is_empty() {
-            return self.respond(
-                client,
-                id,
-                Err(anyhow!("Enter the command that starts it.")),
-            );
+            return done(self, Err(anyhow!("Enter the command that starts it.")));
         }
         command.path = expand_home(&command.path);
         let probe = command.clone();
         // The environment is the agent's settings', which its Environment tab edits too.
-        let env: BTreeMap<String, String> = std::mem::take(&mut command.env).into_iter().collect();
+        let mut env: BTreeMap<String, String> =
+            std::mem::take(&mut command.env).into_iter().collect();
+        if keeps_env_on_command {
+            let stored = agent_id
+                .as_ref()
+                .and_then(|agent_id| self.custom_agents.get(agent_id));
+            let login_variables = stored
+                .and_then(|agent| agent.accounts.as_ref())
+                .map(|accounts| accounts.login_variables.as_slice())
+                .unwrap_or_default();
+            for (variable, value) in std::mem::take(&mut env) {
+                let logs_in = login_variables.contains(&variable)
+                    && !stored.is_some_and(|agent| agent.command.env.contains_key(&variable));
+                if logs_in {
+                    env.insert(variable, value);
+                } else {
+                    command.env.insert(variable, value);
+                }
+            }
+        }
         self.spawn_then(
             agent_thread::agent_info(probe, self.acp_v2),
             move |server, info| {
                 let saved = info
                     .context("It didn't start")
                     .and_then(|info| server.keep_custom_agent(agent_id, &name, command, env, info));
-                server.respond(client, id, saved.map(Response::CustomAgentSaved));
+                done(server, saved);
             },
         );
     }

@@ -324,6 +324,8 @@ impl Server {
     pub(crate) fn continue_after_restart(&mut self) {
         self.finish_keeping_shells();
         self.take_over_workspace_setups();
+        #[cfg(unix)]
+        self.tell_of_unanswered_cards();
         self.restarts.active = true;
         let Some(pending) = self.restarts.pending.take() else {
             return;

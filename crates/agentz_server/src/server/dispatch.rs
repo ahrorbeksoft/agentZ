@@ -89,6 +89,7 @@ impl Server {
                         machine_load: false,
                         thread_frames: Default::default(),
                         copies: HashMap::default(),
+                        ending_with_it: Vec::new(),
                     },
                 );
             }
@@ -151,7 +152,7 @@ impl Server {
                         prompt,
                         put_files_back,
                     },
-            } => self.edit_message(client, id, thread_id, entry, prompt, put_files_back),
+            } => self.edit_message(client, id, thread_id, entry, prompt, put_files_back, None),
             Input::Request {
                 client,
                 id,
@@ -347,18 +348,18 @@ impl Server {
             Input::Request {
                 client,
                 id,
-                request:
-                    Request::RunApprovedTool {
-                        from,
-                        name,
-                        arguments,
-                    },
-            } => self.run_approved_tool(client, id, from, name, arguments),
+                request: Request::RunApprovedTool { name, arguments },
+            } => self.run_approved_tool(client, id, name, arguments),
             Input::Request {
                 client,
                 id,
                 request: Request::RepoSkills { action },
             } => self.repo_skill_request(client, id, action),
+            Input::Request {
+                client,
+                id,
+                request: Request::ProjectSkills(project_id),
+            } => self.project_skills_request(client, id, project_id),
             Input::Request {
                 client,
                 id,
@@ -941,11 +942,10 @@ impl Server {
             | Request::FindSkills
             | Request::AdoptSkill { .. }
             | Request::DismissSkill { .. }) => self.skill_request(request),
-            request @ (Request::ProjectSkills(_)
-            | Request::SetProjectSkills { .. }
+            request @ (Request::SetProjectSkills { .. }
             | Request::SetProjectSkillKeptOff { .. }) => self.project_skill_request(request),
-            Request::RepoSkills { .. } => {
-                Err(anyhow!("repository requests are handled separately"))
+            Request::RepoSkills { .. } | Request::ProjectSkills(_) => {
+                Err(anyhow!("skills' slow requests are handled separately"))
             }
             Request::SetInstructions(settings) => {
                 self.set_instructions(settings)?;
@@ -1032,6 +1032,10 @@ impl Server {
             }
             Request::RelayToolResult { relay_id, result } => {
                 self.relays.finish(relay_id, result);
+                Ok(Response::Ok)
+            }
+            Request::StopRelayedCommand { command } => {
+                self.relays.stop_command(&command);
                 Ok(Response::Ok)
             }
             // Handled by `call_tool`, `thread_diff` and `workspace_request`, since they may answer

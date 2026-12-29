@@ -143,7 +143,7 @@ fn machine_items(
             MenuItem {
                 item: machine,
                 name: client.read(cx).label().clone(),
-                icon: Some(Icon::new(machines.machine_icon(machine, cx)).color(Color::Muted)),
+                icon: Some(Icon::new(machines.machine_mark(machine, cx)).color(Color::Muted)),
                 state: states.get(&machine).cloned(),
             }
         })

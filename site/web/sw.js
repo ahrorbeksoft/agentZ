@@ -77,6 +77,25 @@ self.addEventListener("message", (event) => {
   }
 });
 
+// A notification the page had this worker show (`gpui_web/src/notifications.rs`): its click
+// brings the app forward, which opens what the tag names.
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil(
+    (async () => {
+      const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      // The one used last comes first.
+      const app = windows.find((client) => isAppPage(new URL(client.url)));
+      if (!app) {
+        await self.clients.openWindow(PAGE);
+        return;
+      }
+      app.postMessage({ type: "NOTIFICATION_CLICKED", tag: event.notification.tag });
+      await app.focus();
+    })(),
+  );
+});
+
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     (async () => {

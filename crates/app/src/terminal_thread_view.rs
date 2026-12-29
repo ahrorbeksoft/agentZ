@@ -340,6 +340,10 @@ impl TerminalThreadView {
     fn start_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // The double-click's first click opened the menu.
         self.title_menu.hide(cx);
+        let store = self.client.read(cx).projects().clone();
+        if !store.update(cx, |store, cx| store.take_change(cx)) {
+            return;
+        }
         // Cleared while the text is set, so that change doesn't count as a rename.
         self.is_renaming = false;
         let title = self.title.clone();
@@ -348,8 +352,7 @@ impl TerminalThreadView {
             input.select_all_text(cx);
         });
         self.is_renaming = true;
-        let store = self.client.read(cx).projects().read(cx);
-        self.rename_start = store.thread(self.thread_id).map(RenameStart::new);
+        self.rename_start = store.read(cx).thread(self.thread_id).map(RenameStart::new);
         cx.emit(TerminalThreadEvent::Renaming);
         cx.notify();
         let view = cx.weak_entity();
@@ -379,15 +382,8 @@ impl TerminalThreadView {
         let title = self.rename_input.read(cx).text().trim().to_string();
         let thread_id = self.thread_id;
         let store = self.client.read(cx).projects().clone();
-        let is_unchanged = store
-            .read(cx)
-            .thread(thread_id)
-            .is_none_or(|thread| thread.title == title);
-        if !is_unchanged {
-            if let Some(start) = &mut self.rename_start {
-                start.note_renamed();
-            }
-            store.update(cx, |store, cx| store.set_custom_title(thread_id, title, cx));
+        if let Some(start) = &mut self.rename_start {
+            start.rename(title, &store, thread_id, cx);
         }
     }
 
@@ -544,7 +540,7 @@ impl TerminalThreadView {
                         .label_size(LabelSize::Small)
                         .start_icon(Icon::new(IconName::RotateCw).size(IconSize::XSmall))
                         .style(ButtonStyle::Outlined)
-                        .tooltip(Tooltip::text("Run the command again"))
+                        .tooltip(Tooltip::text("Run Again"))
                         .on_click(cx.listener(|this, _, window, cx| this.restart(window, cx))),
                 )
                 .into_any_element()
@@ -685,7 +681,9 @@ mod tests {
     fn cmd_w_closes_the_terminal_thread(cx: &mut TestAppContext) {
         let client = cx.update(|cx| {
             crate::init_for_test(cx);
-            ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx)
+            let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
+            client.update(cx, |client, cx| client.set_online_for_test(cx));
+            client
         });
         let thread: projects::Thread = serde_json::from_value(serde_json::json!({
             "id": 1,
@@ -871,6 +869,8 @@ mod tests {
         // Nothing has changed or ended.
         assert!(cx.debug_bounds("header-changes").is_none());
         assert!(cx.debug_bounds("restart-terminal").is_none());
+        // Only a machine that's there can rename it.
+        client.update(cx, |client, cx| client.set_online_for_test(cx));
 
         view.update_in(cx, |view, window, cx| {
             view.start_rename(window, cx);

@@ -10,10 +10,9 @@ use agentz_protocol::terminal::{
 use agentz_protocol::{Request, Response};
 use anyhow::{Result, anyhow};
 use collections::{HashMap, HashSet};
-use gpui::{
-    App, AppContext as _, ClipboardItem, Context, Entity, EntityId, SharedString, Subscription,
-    Task,
-};
+#[cfg(not(target_family = "wasm"))]
+use gpui::ClipboardItem;
+use gpui::{App, AppContext as _, Context, Entity, EntityId, SharedString, Subscription, Task};
 use theme::GlobalTheme;
 
 use crate::server_client::ServerClient;
@@ -368,6 +367,15 @@ impl Terminal {
             .client
             .read(cx)
             .request(Request::TerminalSelectionText(self.key.clone()));
+        // Safari takes a copy only as its key is handled, before the server's answer.
+        #[cfg(target_family = "wasm")]
+        gpui_web::write_text_when_ready(async move {
+            match response.await? {
+                Response::Message(text) => Ok(text),
+                response => Err(anyhow!("expected the selection's text, got {response:?}")),
+            }
+        });
+        #[cfg(not(target_family = "wasm"))]
         cx.spawn(async move |_, cx| match response.await {
             Ok(Response::Message(text)) if !text.is_empty() => {
                 cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(text)));
