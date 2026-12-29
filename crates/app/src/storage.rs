@@ -7,6 +7,11 @@ use std::path::Path;
 
 use anyhow::{Context as _, Result};
 
+/// Whether others write these files too: a browser's tabs share one `localStorage`, while the
+/// desktop app is one process. What's kept here is then read again before it's changed, or a
+/// tab would write back the copy it started with over what another saved since.
+pub const IS_SHARED: bool = cfg!(target_family = "wasm");
+
 /// The file's bytes, `None` when there's none yet.
 pub fn read(path: &Path) -> Result<Option<Vec<u8>>> {
     #[cfg(not(target_family = "wasm"))]
