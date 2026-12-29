@@ -5347,7 +5347,10 @@ for `t3_`.
   dispatch, so there is no second implementation), Deny or Not Now folds the card and
   refuses the same tool for the same target until the user's next real message, 50
   unanswered seconds reply `waiting_for_user` and a card that sits 24 hours folds as
-  Not answered, and a duplicate ask reuses its open card. Always Allow (Zed's Allow
+  Not answered, and a duplicate ask reuses its open card. A card the user can't see any more is
+  dropped, and nothing of it runs or wakes its thread (`drop_hidden_setup_cards`): its thread was
+  archived or deleted, or its conversation started over without it (an edited message, another
+  agent, a move). Always Allow (Zed's Allow
   Always key too; the user's word of December 16, 2026, in place of topic 13 A's none)
   runs it as Allow does and lets the tool change without asking on that machine from
   then on (`server/always_allowed.rs`, `always-allowed-tools.json`,

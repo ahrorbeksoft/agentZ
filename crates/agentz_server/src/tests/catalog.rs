@@ -566,6 +566,81 @@ async fn an_unanswered_card_times_the_call_out_then_wakes_the_thread() {
     assert_eq!(skills.value["skills"], json!([]));
 }
 
+/// A card its thread's user can't see any more is dropped, and its action never runs: the same
+/// ask gets a card they see, rather than being told to wait for that one. The conversation
+/// started over without it (an edited message), or the thread was archived, which hears nothing
+/// of it either: that would start a turn in a thread put away.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_card_nobody_sees_any_more_is_dropped() {
+    let Some(server) = catalog_server() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let thread_id = client.create_thread(&server).await;
+    let connection = ConnectionId::Thread(thread_id);
+    let mut user = server.connect().await;
+    user.subscribe_thread(connection).await;
+    user.wait_until_ready(thread_id).await;
+    user.prompt_and_wait(thread_id, "hello").await;
+    let ask = async |client: &mut TestClient, user: &mut TestClient| {
+        let caller = tool_token(&server, thread_id).await;
+        client
+            .call_tool(
+                caller.clone(),
+                "agentz_skill_create",
+                json!({"name": "the-skill", "description": "d", "body": "b"}),
+            )
+            .await;
+        let id = call_started(
+            client,
+            caller,
+            "agentz_skill_delete",
+            json!({"name": "the-skill"}),
+        )
+        .await;
+        (id, wait_for_card(user, connection).await)
+    };
+    let (call, first) = ask(&mut client, &mut user).await;
+    user.ok(Request::EditMessage {
+        thread_id,
+        entry: 0,
+        prompt: PromptPart::text("hello again"),
+        put_files_back: false,
+    })
+    .await;
+    user.wait_until(|user| {
+        user.user_messages(thread_id) == ["hello again"] && !user.thread(connection).is_working()
+    })
+    .await;
+    assert!(user.thread(connection).state.setup_cards.is_empty());
+    let result = call_answered(&mut client, call).await;
+    assert!(result.is_error, "{}", result.value);
+    user.request(Request::AnswerSetupCard {
+        thread_id,
+        id: first,
+        answer: SetupAnswer::Allow,
+    })
+    .await
+    .expect_err("the card is gone");
+
+    let (call, second) = ask(&mut client, &mut user).await;
+    assert_ne!(first, second);
+    user.ok(Request::ArchiveThread(thread_id)).await;
+    let result = call_answered(&mut client, call).await;
+    assert!(result.is_error, "{}", result.value);
+    user.wait_until(|user| {
+        let cards = &user.thread(connection).state.setup_cards;
+        cards[0].outcome.as_deref() == Some("Not answered")
+    })
+    .await;
+    assert_eq!(user.user_messages(thread_id), ["hello again"]);
+    let caller = tool_token(&server, thread_id).await;
+    let skills = client
+        .call_tool(caller, "agentz_skill_list", json!({}))
+        .await;
+    assert_eq!(skills.value["skills"].as_array().map(Vec::len), Some(1));
+}
+
 /// The catalog's callers resolve to the session's thread: the mock agent's calls on its
 /// MCP-over-ACP connection hold the credential and change agentZ.
 #[tokio::test(flavor = "multi_thread")]
