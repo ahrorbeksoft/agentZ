@@ -333,11 +333,7 @@ impl SettingsPage {
         error: &anyhow::Error,
         cx: &mut Context<Self>,
     ) {
-        if let Some(panel) = self.agent_panel_mut() {
-            panel.account_error =
-                Some(format!("Couldn't change the Network exit: {error:#}").into());
-            cx.notify();
-        }
+        self.show_account_error("Couldn't change the Network exit", error, cx);
     }
 }
 

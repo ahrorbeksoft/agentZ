@@ -184,11 +184,9 @@ impl SettingsPage {
                         menu
                     };
                     let verb = if is_custom { "Remove" } else { "Uninstall" };
-                    menu.entry(format!("{verb} {name}…"), None, move |window, cx| {
-                        page.update(cx, |page, cx| {
-                            page.confirm_uninstall(&id, &name, window, cx)
-                        })
-                        .log_err();
+                    menu.entry(format!("{verb} {name}…"), None, move |_, cx| {
+                        page.update(cx, |page, cx| page.confirm_uninstall(&id, &name, cx))
+                            .log_err();
                     })
                 }))
             })
@@ -295,9 +293,11 @@ impl SettingsPage {
                         } else {
                             colors.text_muted
                         })
+                        // On the open tab too, whose words have that color already: taken away
+                        // with the click, the one left kept looking pointed at.
+                        .hover(|style| style.text_color(colors.text))
                         .when(!is_current, |this| {
                             this.cursor_pointer()
-                                .hover(|style| style.text_color(colors.text))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.select_agent_tab(tab, cx);
                                     this.scroll_content_to_top();
@@ -818,7 +818,6 @@ impl SettingsPage {
         &mut self,
         id: &AgentId,
         name: &SharedString,
-        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let registry = self.registry(cx);

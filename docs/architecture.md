@@ -1467,8 +1467,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   default, tooltip "Reset to Default", which puts the default back. agentZ knows the default of
   the settings in its own settings file (`reset_app_setting!`, against `AppSettings::default()`:
   General, Threads, Subthreads, Appearance, Notifications, Artifacts' auto-open and design
-  defaults) and of Thread order (`ThreadOrder::default()`, on the server); Keep running, the
-  picture, Thread titles, Storage's rules, a project's own design defaults and the pages built
+  defaults) and of Thread order (`ThreadOrder::default()`, on the server); Keep running,
+  Thread titles, Storage's rules, a project's own design defaults and the pages built
   from data show none.
 - **Settings** (`settings_page.rs`, `settings_page/nav.rs`, `settings_page/header.rs`,
   `settings_page/rows.rs`, a module per page beside them, t3code's layout; `design/settings-2`
@@ -1498,7 +1498,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   obscuring email addresses behind a click-to-toggle blur of made-up letters, never the email's
   own, and masking tooltips as `a•••••b@domain` — combining repositories, Keep running,
   Experimental), Appearance (Zed's theme modes, the
-  text size, a picture behind the window, and Zed's Reduce motion), Notifications (sounds and
+  text size, and Zed's Reduce motion), Notifications (sounds and
   system notifications, see Attention states), Permissions (macOS only, below). Threads:
   Threads (order, sending, thinking, the Working group, auto-archive, the composer's usage
   window, and Chats), Subthreads (Agents use their own subagents and
@@ -7166,14 +7166,15 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
   `crates/app/src/shell/title_bar.rs`, `crates/app/src/shell.rs`): Sign In / Create Account /
   Change Password modal matching `PairModal`, Welcome screen Sign In row, title bar avatar menu
   with sync status and quick actions, and Settings › Account with profile, per-category sync
-  switches, and Signed-in Devices: each session's name, kind, when it signed in and was last
-  seen, or This device, with Sign Out on the others. What's wrong with the form is said under
+  switches, and Signed-in devices: each session's name, kind, when it signed in and was last
+  seen, or This device, with Sign Out on the others, and under them why they couldn't be loaded
+  or one signed out. What's wrong with the form is said under
   the field it's about, which takes the keys; what the account server says is in the foot.
-- **Public computers** (the user's decision of December 16, 2026; `crates/app/src/browser_data.rs`,
   While a new account or password is on its way (`UserAccountStore::is_committing`) the dialog
   doesn't close, as the server may have it already, and it's seen through should another dialog
   take its place: the key that opens the vault from then on comes with it. A vault this
   device's key doesn't open any more says that the password was changed and to sign in again.
+- **Public computers** (the user's decision of December 16, 2026; `crates/app/src/browser_data.rs`,
   `crates/app/src/web_storage.rs`, `crates/app/src/user_account/store/browser.rs`): the web's
   sign-in form has **Remember me**, unticked to start with (the desktop app always remembers).
   Unticked, the tab keeps every `agentZ:*` key in memory from then on, starting from a copy of

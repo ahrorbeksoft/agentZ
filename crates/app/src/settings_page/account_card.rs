@@ -908,7 +908,7 @@ fn build_account_menu(
     if menu.can_log_out {
         let name = menu.name.clone();
         context_menu = context_menu.item(
-            ContextMenuEntry::new("Log Out")
+            ContextMenuEntry::new("Log Out…")
                 .icon(IconName::Exit)
                 .icon_color(Color::Muted)
                 .handler(on_page(page, move |page, _, cx| {

@@ -17,6 +17,7 @@ use projects::ProjectId;
 use ui::{Tooltip, prelude::*};
 
 use super::header::PageHeader;
+use super::rows::not_connected_line;
 use super::sharing::MachineScope;
 use super::skills::render_error;
 use super::{Section, SettingsPage, render_rows};
@@ -176,9 +177,7 @@ impl SettingsPage {
                     .label_size(LabelSize::Default)
                     .into_any_element()
             } else {
-                Label::new(format!("{label} isn't connected."))
-                    .color(Color::Muted)
-                    .into_any_element()
+                not_connected_line(client.read(cx), &label)
             };
             return vec![render_unmeasured(line, cx)];
         };

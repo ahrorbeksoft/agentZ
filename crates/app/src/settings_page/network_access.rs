@@ -20,7 +20,7 @@ use ui::{Switch, ToggleState, Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use super::header::PageHeader;
-use super::rows::{render_row_with_details, render_row_with_status};
+use super::rows::{not_connected_line, render_row_with_details, render_row_with_status};
 use super::{SettingsPage, render_section, render_section_with_actions};
 use crate::machines::MachineId;
 use crate::quick_loading::loading_line;
@@ -106,9 +106,7 @@ impl SettingsPage {
                     .label_size(LabelSize::Default)
                     .into_any_element()
             } else {
-                Label::new(format!("{label} isn't connected."))
-                    .color(Color::Muted)
-                    .into_any_element()
+                not_connected_line(client.read(cx), &label)
             };
             return vec![
                 div()
@@ -196,7 +194,7 @@ impl SettingsPage {
         // Use the browser-reachable Tailscale HTTPS or Cloud Relay hostname whenever active
         // so the agent.1lc.uz link and QR code work in both apps and browsers.
         let browsers = status.tailscale.serve_url.is_some() || status.relay.hostname.is_some();
-        let pair_button = Button::new("sharing-pair", "Pair a Device…")
+        let pair_button = Button::new("sharing-pair", "Pair a Device")
             .style(ButtonStyle::Subtle)
             .label_size(LabelSize::Small)
             .color(Color::Muted)

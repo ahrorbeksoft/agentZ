@@ -233,7 +233,7 @@ impl SettingsPage {
             None if providers.is_empty() => "Looking for the CLIs installed…".into(),
             Some(info) if !info.installed => format!(
                 "{} isn't installed on {}, so threads keep their first message as their title.",
-                settings.provider.program().unwrap_or("Its CLI"),
+                settings.provider.label(),
                 if on_shared {
                     "any machine"
                 } else {

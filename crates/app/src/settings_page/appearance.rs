@@ -1,5 +1,4 @@
-//! Settings › Appearance: the theme, the panels (`panels.rs`), the text size, reduced motion, and the window's
-//! background and picture.
+//! Settings › Appearance: the theme, the panels (`panels.rs`), the text size and reduced motion.
 
 use gpui::{AnyElement, Context, FontWeight, Window};
 use theme::Appearance;

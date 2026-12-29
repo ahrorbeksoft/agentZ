@@ -12,6 +12,7 @@ use util::ResultExt as _;
 use super::search::{is_kept, searchable, searched_section, section_rows, wrap_section};
 use super::{CONTENT_WIDTH, SECTION_SPACING, SettingsPage};
 use crate::quick_loading::loading_line;
+use crate::server_client::{MachineStatus, ServerClient};
 
 /// Zed's Reset to Default: puts a setting back, offered while it differs from its default.
 pub(super) type ResetToDefault = Box<dyn Fn(&mut Window, &mut App)>;
@@ -35,6 +36,27 @@ pub(super) fn render_loading_row(words: impl Into<SharedString>) -> AnyElement {
         .py_3()
         .child(loading_line(words).label_size(LabelSize::Default))
         .into_any_element()
+}
+
+/// What a list with nothing in it says.
+pub(super) fn render_empty_row(words: impl Into<SharedString>) -> AnyElement {
+    div()
+        .px_4()
+        .py_3()
+        .child(Label::new(words).size(LabelSize::Small).color(Color::Muted))
+        .into_any_element()
+}
+
+/// In place of what a machine would tell, while it can't be asked.
+pub(super) fn not_connected_line(client: &ServerClient, label: &str) -> AnyElement {
+    match client.status() {
+        MachineStatus::Connecting => loading_line(format!("Connecting to {label}…"))
+            .label_size(LabelSize::Default)
+            .into_any_element(),
+        _ => Label::new(format!("{label} isn't connected."))
+            .color(Color::Muted)
+            .into_any_element(),
+    }
 }
 
 /// The account card's first row: a status dot or what failed's icon, what it means and why, and

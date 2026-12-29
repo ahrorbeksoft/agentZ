@@ -12,8 +12,10 @@ use ui::{ContextMenu, DropdownMenu, IconPosition, Switch, prelude::*};
 
 use super::account_entries::account_entry;
 use super::agent_panel::{AccountView, offers_shared};
-use super::rows::{render_loading_row, render_row, render_section, render_section_with_note};
-use super::{SettingsPage, skills};
+use super::rows::{
+    render_empty_row, render_loading_row, render_row, render_section, render_section_with_note,
+};
+use super::{SettingsPage, sharing};
 use crate::server_client::ServerClient;
 use crate::settings_page::rows::SettingsSelect as _;
 
@@ -27,7 +29,7 @@ impl SettingsPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        const TITLE: &str = "Defaults for New Threads";
+        const TITLE: &str = "Defaults for new threads";
         let Some(panel) = self.agent_panel() else {
             return div().into_any_element();
         };
@@ -322,21 +324,14 @@ impl SettingsPage {
             };
             let session = panel.session(account).unwrap_or(&panel.external);
             let connection = session.connection.read(cx);
-            let message = |text: String| {
-                div()
-                    .px_4()
-                    .py_3()
-                    .child(Label::new(text).color(Color::Muted))
-                    .into_any_element()
-            };
             rows.push(match (connection.status(), connection.logged_in()) {
                 (_, Some(false)) => {
-                    message(format!("Log in to {agent_name} to see its settings here."))
+                    render_empty_row(format!("Log in to {agent_name} to see its settings here."))
                 }
                 (ConnectionStatus::Connecting, _) => {
                     render_loading_row(format!("Loading {agent_name}'s settings…"))
                 }
-                _ => message(format!("{agent_name} doesn't offer any settings.")),
+                _ => render_empty_row(format!("{agent_name} doesn't offer any settings.")),
             });
             return render_section(TITLE, rows, cx);
         }
@@ -398,11 +393,7 @@ pub(super) fn accounts_own_note(
         .filter(|&account| accounts.sets_own(account, section))
         .map(|account| account_entry(accounts, account).name.to_string())
         .collect();
-    match names.len() {
-        0 => None,
-        1 => Some(format!("{} sets its own.", skills::join_with_and(names))),
-        _ => Some(format!("{} set their own.", skills::join_with_and(names))),
-    }
+    sharing::sets_own_sentence(names)
 }
 
 /// The values a config option's menu offers, `None` for a kind the Defaults tab doesn't show.

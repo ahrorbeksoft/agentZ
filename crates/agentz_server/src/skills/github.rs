@@ -152,9 +152,17 @@ pub(crate) async fn fetch(data_dir: &Path, spec: &RepoSpec) -> Result<Fetch> {
         ])
         .arg(&remote)
         .arg(&bare);
-    run(&mut command, MAX_REPLY, CLONE_TIMEOUT)
+    let output = spawn_limited(&mut command, MAX_REPLY, CLONE_TIMEOUT)
         .await
         .with_context(|| format!("Couldn't fetch {}", spec.name))?;
+    if !output.status.is_some_and(|status| status.success()) {
+        // Git's own words may name a login, and its exit code says nothing.
+        log::warn!("cloning {}: git ended with {:?}", spec.name, output.status);
+        bail!(
+            "Couldn't fetch {}. Check its name, and that this machine can read it.",
+            spec.name
+        );
+    }
     Ok(Fetch { _dir: dir, bare })
 }
 

@@ -218,6 +218,16 @@ pub async fn identify(
     }
 }
 
+/// Nothing took a connection to the address: what [`connect_tls`] failed on, over its reason.
+#[derive(Debug)]
+pub struct Unreachable(String);
+
+impl std::fmt::Display for Unreachable {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(formatter, "connecting to {}", self.0)
+    }
+}
+
 /// A TLS stream to the listener, and the fingerprint of the certificate it showed.
 pub async fn connect_tls(
     address: &str,
@@ -247,7 +257,7 @@ pub async fn connect_tls(
     let connected = async {
         let tcp = TcpStream::connect(address)
             .await
-            .with_context(|| format!("connecting to {address}"))?;
+            .with_context(|| Unreachable(address.to_string()))?;
         tcp.set_nodelay(true).ok();
         tokio_rustls::TlsConnector::from(Arc::new(config))
             .connect(server_name, tcp)

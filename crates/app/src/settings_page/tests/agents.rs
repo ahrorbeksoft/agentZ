@@ -477,3 +477,26 @@ fn the_threads_tab_shows_a_projects_sessions_to_import_or_open(cx: &mut TestAppC
     cx.run_until_parked();
     assert!(cx.debug_bounds("agent-session-s-00").is_none());
 }
+
+/// A machine that hasn't connected yet hasn't told what it has, so its page doesn't say it has
+/// no agents, nor offer the registry's as if it had none.
+#[gpui::test]
+fn a_machine_that_isnt_connected_isnt_said_to_have_no_agents(cx: &mut TestAppContext) {
+    let client = cx.update(|cx| {
+        crate::init_for_test(cx);
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
+        crate::machines::init_for_test(vec![client.clone()], cx);
+        client
+    });
+    let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
+    page.update_in(cx, |page, window, cx| page.show_agents(window, cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("agents-not-connected").is_some());
+
+    client.update(cx, |client, cx| {
+        client.set_online_for_test(cx);
+        client.set_session_loaded_for_test(cx);
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("agents-not-connected").is_none());
+}

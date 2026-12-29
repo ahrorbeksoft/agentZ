@@ -206,6 +206,12 @@ fn a_local_accounts_card_picks_the_machines_it_syncs_to(cx: &mut TestAppContext)
                 route_through_source: false,
             }))
     );
+    assert!(cx.debug_bounds("account-dialog-error").is_none());
+
+    // Refused, the box stays as it was, and the account says why.
+    mac.update(cx, |client, _| client.fail_requests_for_test());
+    click("sync-target-0", cx);
+    assert!(cx.debug_bounds("account-dialog-error").is_some());
 }
 
 #[gpui::test]

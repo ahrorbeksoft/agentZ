@@ -231,7 +231,7 @@ impl SettingsPage {
         let environment = v_flex()
             .gap_2()
             .child(render_section_with_actions(
-                "Environment Variables",
+                "Environment variables",
                 variables,
                 add_variable.into_any_element(),
                 cx,

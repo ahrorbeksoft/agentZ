@@ -727,6 +727,21 @@ pub(super) struct AddingAccount {
     pub(super) has_logged_in: bool,
 }
 
+impl SettingsPage {
+    /// Says what a change to an account failed with, by its card or in its dialog.
+    pub(super) fn show_account_error(
+        &mut self,
+        failure: &str,
+        error: &anyhow::Error,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(panel) = self.agent_panel_mut() {
+            panel.account_error = Some(format!("{failure}: {error:#}").into());
+            cx.notify();
+        }
+    }
+}
+
 /// Why the last change to an account failed.
 pub(super) fn render_account_error(error: SharedString) -> Label {
     Label::new(error).size(LabelSize::Small).color(Color::Error)

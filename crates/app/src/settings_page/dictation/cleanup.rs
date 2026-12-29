@@ -216,7 +216,7 @@ impl SettingsPage {
             None if providers.is_empty() => "Looking for the CLIs installed…".into(),
             Some(info) if !info.installed => format!(
                 "{} isn't installed on this machine, so dictations go in as heard.",
-                generation.provider.program().unwrap_or("Its CLI"),
+                generation.provider.label(),
             )
             .into(),
             _ => "The CLI that cleans up.".into(),

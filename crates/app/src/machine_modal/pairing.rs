@@ -319,6 +319,12 @@ async fn pair_over_addresses(
         match attempt {
             Ok(paired) => return Ok(paired),
             Err(error) if format!("{error:#}").contains("code") => return Err(error),
+            Err(error) if error.is::<agentz_client::network::Unreachable>() => {
+                log::warn!("pairing: {error:#}");
+                last_error = Some(anyhow::anyhow!(
+                    "Couldn't reach {address}. Check the address, and that agentZ runs there."
+                ));
+            }
             Err(error) => last_error = Some(error),
         }
     }

@@ -332,11 +332,7 @@ impl SettingsPage {
             })
             .map(|client| client.label().to_string())
             .collect();
-        match names.len() {
-            0 => None,
-            1 => Some(format!("{} sets its own.", join_with_and(names))),
-            _ => Some(format!("{} set their own.", join_with_and(names))),
-        }
+        sets_own_sentence(names)
     }
 
     /// Each machine's line for a row on Shared: its value where it sets its own.
@@ -482,6 +478,15 @@ fn overrides(
             client.design_settings().general != *shared.design_defaults.as_ref().unwrap_or(&default)
         }
         SharedSection::Skills | SharedSection::McpServers => true,
+    }
+}
+
+/// "Work sets its own.", of the machines or accounts named; nothing with none.
+pub(super) fn sets_own_sentence(names: Vec<String>) -> Option<String> {
+    match names.len() {
+        0 => None,
+        1 => Some(format!("{} sets its own.", join_with_and(names))),
+        _ => Some(format!("{} set their own.", join_with_and(names))),
     }
 }
 

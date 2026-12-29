@@ -11,7 +11,7 @@ use ui::{Tooltip, prelude::*};
 
 use super::agent_defaults::accounts_own_note;
 use super::agent_panel::{AccountView, env_follows, offers_shared};
-use super::rows::{render_section, render_section_with_actions};
+use super::rows::{render_empty_row, render_section, render_section_with_actions};
 use super::{SettingsPage, sharing};
 use crate::controls::text_field;
 use crate::server_client::ServerClient;
@@ -97,7 +97,7 @@ impl SettingsPage {
 
     /// The variables the agent starts with, one row each.
     pub(super) fn render_agent_env(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        const TITLE: &str = "Environment Variables";
+        const TITLE: &str = "Environment variables";
         let Some(panel) = self.agent_panel() else {
             return div().into_any_element();
         };
@@ -234,13 +234,7 @@ pub(super) fn render_variable_rows(
     cx: &mut Context<SettingsPage>,
 ) -> Vec<AnyElement> {
     if rows.is_empty() {
-        return vec![
-            div()
-                .px_4()
-                .py_3()
-                .child(Label::new("No variables.").color(Color::Muted))
-                .into_any_element(),
-        ];
+        return vec![render_empty_row("No variables.")];
     }
     let field = |input: &Entity<TextInput>, is_invalid: bool, cx: &App| {
         text_field(input, is_invalid, window, cx)
