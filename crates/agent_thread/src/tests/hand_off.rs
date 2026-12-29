@@ -270,6 +270,43 @@ async fn notices_keep_their_own_ids_after_a_hand_off() {
     assert_eq!(ids.len(), 2 * shown);
 }
 
+/// The wait of a call for a sign-in stays with the server that held it: its card holds nothing
+/// in the new one, which gets the call again and asks on one card, not two.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sign_in_a_call_waits_for_is_asked_once_after_a_hand_off() {
+    let Some(command) = mock_agent(&[]) else {
+        return;
+    };
+    let ask = |thread: &mut AgentThread, call: &str| {
+        thread.add_mcp_sign_in_card(
+            "linear",
+            "https://mcp.linear.app/mcp".into(),
+            String::new(),
+            Some(call.into()),
+            true,
+        )
+    };
+    let mut thread = start(command, None);
+    thread
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    thread.update(|thread| {
+        thread.send("slow".into());
+        ask(thread, "sign-in-1-1");
+    });
+    thread
+        .wait_until(|thread| agent_text(thread).contains("One"))
+        .await;
+
+    let mut thread = hand_to_new_thread(thread).await;
+    let card = thread.thread.state.mcp_sign_in_cards[0].clone();
+    assert!(!card.waiting && card.notify_on_sign_in);
+    thread.update(|thread| ask(thread, "sign-in-2-1"));
+    let cards = &thread.thread.state.mcp_sign_in_cards;
+    assert_eq!(cards.len(), 1);
+    assert!(cards[0].waiting);
+}
+
 /// A pause that's called off loses nothing.
 #[tokio::test(flavor = "multi_thread")]
 async fn resumes_after_a_pause() {

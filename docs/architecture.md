@@ -2071,7 +2071,9 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
     while a card waits raises no other, one after that moves the card down, as a thread shows
     one unanswered card for a server, and after Not Now it's refused until the user's next
     message. A call whose agent is gone (the turn was stopped) ends unheard: only the sign-in
-    itself starts a turn then.
+    itself starts a turn then. The server that hands over keeps the wait, so the card holds
+    nothing in the new one (`AgentThread::adopt`), where the call, received again, asks on one
+    in its place.
   - *`${NAME}`*: a local server's variables and a remote one's headers may name the machine's
     environment (the server's login shell's), filled when a session starts; a row names what
     isn't set ("GITHUB_TOKEN isn't set on proton.").

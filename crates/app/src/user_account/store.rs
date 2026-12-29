@@ -272,6 +272,12 @@ impl UserAccountStore {
 
     fn set_committing(&mut self, committing: bool, cx: &mut Context<Self>) {
         self.committing = committing;
+        if committing {
+            // One that started while the keys were derived still has the old one, and would say
+            // that the password was changed elsewhere.
+            self.running_sync = None;
+            self.next_sync = None;
+        }
         cx.notify();
     }
 
@@ -587,6 +593,7 @@ impl UserAccountStore {
         self.reset_sync();
         self._poll_task = Task::ready(());
         self._settings_subscription = None;
+        self._models_subscription = None;
     }
 
     #[cfg(test)]
