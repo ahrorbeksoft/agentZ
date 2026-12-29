@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use agentz_protocol::network::{
-    NetworkRequest, NetworkResponse, NetworkStatus, RelayLinkGrant, RelayState,
+    NetworkRequest, NetworkResponse, NetworkStatus, RelayLinkGrant, RelayPreparation, RelayState,
 };
 use anyhow::{Result, anyhow};
 use gpui::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
@@ -34,30 +34,52 @@ pub(crate) fn enable_cloud_relay(
     let Some(account_store) = UserAccountStore::try_global(cx) else {
         return Task::ready(Err(anyhow!("Account service is not initialized.")));
     };
-    let Some((base_url, session_token, account_username)) =
-        account_store.read(cx).session_credentials()
+    let account = account_store.read(cx);
+    let (Some((api, session_token)), Some(username)) = (account.relay_access(), account.username())
     else {
         return Task::ready(Err(anyhow!("Sign in to your agentZ account first.")));
     };
+    // The machine the app is connected to, whatever it says later: the tunnel's credentials
+    // are that machine's.
+    let Some(machine_id) = client.read(cx).machine_id() else {
+        return Task::ready(Err(anyhow!("The machine isn't connected.")));
+    };
     let request = client.read(cx).network_request(
-        NetworkRequest::EnableRelay {
-            base_url,
-            session_token,
-            account_username,
+        NetworkRequest::PrepareRelay {
+            base_url: api.base_url().to_string(),
+            account_username: username.to_string(),
             automatic,
         },
         cx,
     );
-    cx.spawn(async move |cx| match request.await? {
-        NetworkResponse::RelayLinked(grant) => {
-            cx.update(|cx| {
-                account_store.update(cx, |store, cx| {
-                    store.publish_relay_machine(grant.clone(), cx)
-                })
-            });
-            Ok(grant)
-        }
-        response => Err(anyhow!("unexpected response: {response:?}")),
+    let client = client.clone();
+    cx.spawn(async move |cx| {
+        let grant = match request.await? {
+            NetworkResponse::RelayPrepared(RelayPreparation::Linked(grant)) => grant,
+            NetworkResponse::RelayPrepared(RelayPreparation::NeedsTunnel { link, name, port }) => {
+                // Asked here: the session opens every machine of the account, so none gets it.
+                let tunnel = api
+                    .ensure_relay_tunnel(&session_token, &machine_id, &name, port)
+                    .await
+                    .map_err(|error| format!("{error:#}"));
+                let request = cx.update(|cx| {
+                    client
+                        .read(cx)
+                        .network_request(NetworkRequest::LinkRelay { link, tunnel }, cx)
+                });
+                match request.await? {
+                    NetworkResponse::RelayLinked(grant) => grant,
+                    response => return Err(anyhow!("unexpected response: {response:?}")),
+                }
+            }
+            response => return Err(anyhow!("unexpected response: {response:?}")),
+        };
+        cx.update(|cx| {
+            account_store.update(cx, |store, cx| {
+                store.publish_relay_machine(grant.clone(), cx)
+            })
+        });
+        Ok(grant)
     })
 }
 

@@ -1,5 +1,5 @@
-//! Cloud Relay helpers for [`UserAccountStore`]: exposes account credentials when enabling
-//! Cloud Relay on a machine and for the relay's short-lived access, and publishes/removes that
+//! Cloud Relay helpers for [`UserAccountStore`]: what links a machine to the account and asks
+//! for the relay's short-lived access, and publishes/removes that
 //! machine's relay route in the user's E2E-encrypted vault.
 
 use agentz_protocol::network::RelayLinkGrant;
@@ -15,16 +15,6 @@ use super::{
 };
 
 impl UserAccountStore {
-    /// `(base_url, session_token, username)` for linking a machine's `agentz-server` to Cloud Relay.
-    pub(crate) fn session_credentials(&self) -> Option<(String, String, String)> {
-        let session = self.session.as_ref()?;
-        Some((
-            self.api.base_url().to_string(),
-            session.session_token.clone(),
-            session.username.clone(),
-        ))
-    }
-
     /// The vault as this device last had it, for the tests.
     #[cfg(test)]
     pub(crate) fn last_remote_vault_for_test(&self) -> Option<&VaultPayload> {
@@ -52,8 +42,9 @@ impl UserAccountStore {
         cx.notify();
     }
 
-    /// What signs this device's access to the account's machines over Cloud Relay: the API
-    /// and this device's session (`server_client/relay_access.rs`).
+    /// What asks the account for a machine's Cloud Relay tunnel, and for this device's access
+    /// to it: the API and this device's session, which is given to no machine
+    /// (`cloud_relay.rs`, `server_client/relay_access.rs`).
     pub(crate) fn relay_access(&self) -> Option<(AccountApi, String)> {
         let session = self.session.as_ref()?;
         Some((self.api.clone(), session.session_token.clone()))

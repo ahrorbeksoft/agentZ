@@ -201,7 +201,7 @@ pub struct RelayStatus {
     /// Whether `cloudflared` is already installed on this machine.
     pub cloudflared_installed: bool,
     /// Someone turned Cloud Relay off here in Settings › Sharing: no app turns it on again
-    /// by itself ([`NetworkRequest::EnableRelay`]'s `automatic`), until the switch is turned
+    /// by itself ([`NetworkRequest::PrepareRelay`]'s `automatic`), until the switch is turned
     /// on.
     #[serde(default)]
     pub turned_off_by_user: bool,
@@ -215,6 +215,40 @@ pub struct RelayLinkGrant {
     pub machine_id: String,
     pub name: String,
     pub hostname: String,
+}
+
+/// Where linking a machine to Cloud Relay stands ([`NetworkRequest::PrepareRelay`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RelayPreparation {
+    /// It's linked to the account already, with this grant.
+    Linked(RelayLinkGrant),
+    /// Its tunnel is to lead to `port` on it, by the name `name`.
+    NeedsTunnel { link: u64, name: String, port: u16 },
+}
+
+/// A machine's tunnel, as the account's Worker answers for it, and what the machine checks
+/// devices' access with. The credentials work for this machine's tunnel alone.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RelayTunnel {
+    pub hostname: String,
+    pub tunnel_token: String,
+    /// The machine's own relay credential, given when it's linked with a session.
+    #[serde(default)]
+    pub relay_token: Option<String>,
+    #[serde(default)]
+    pub account_id: Option<String>,
+    /// The Worker's public key, which access credentials are checked with.
+    #[serde(default)]
+    pub access_key: Option<String>,
+}
+
+/// Without its credentials: requests are logged as they fail.
+impl std::fmt::Debug for RelayTunnel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RelayTunnel")
+            .field("hostname", &self.hostname)
+            .finish_non_exhaustive()
+    }
 }
 
 /// How long before an account access credential expires a device renews it
@@ -349,18 +383,24 @@ pub enum NetworkRequest {
     GrantExit { machine_id: String, name: String },
     /// Withdraws the machine's credential for the exit and closes its tunnels.
     RevokeExit(String),
-    /// Links this machine to the user's Cloud Relay account and starts its managed
-    /// `cloudflared` tunnel, returning [`NetworkResponse::RelayLinked`]. Already linked to
-    /// the same account, it answers with the grant it gave, so the token apps hold stays
-    /// good.
-    EnableRelay {
+    /// The first step of linking this machine to the user's Cloud Relay account:
+    /// [`NetworkResponse::RelayPrepared`]. The app then asks the account for the machine's
+    /// tunnel with its own session, which reaches every machine of the account and so never
+    /// goes to one, and brings it in [`Self::LinkRelay`]. One app at a time: another's waits
+    /// for the link, or a while.
+    PrepareRelay {
         base_url: String,
-        session_token: String,
         account_username: String,
         /// A signed-in app turning it on by itself, not the switch: refused where someone
         /// turned it off, or where it's linked to another account.
         #[serde(default)]
         automatic: bool,
+    },
+    /// Links it with the tunnel the account gave for the preparation `link`, or says why it
+    /// gave none, and starts its managed `cloudflared`: [`NetworkResponse::RelayLinked`].
+    LinkRelay {
+        link: u64,
+        tunnel: Result<RelayTunnel, String>,
     },
     /// Stops this machine's managed `cloudflared` tunnel and deletes its relay allocation,
     /// and keeps it off: apps no longer turn it on by themselves.
@@ -379,6 +419,7 @@ pub enum NetworkResponse {
     Granted(DeviceGrant),
     BrowserServers(Vec<BrowserServer>),
     ExitGrant(crate::https_exit::ExitGrant),
+    RelayPrepared(RelayPreparation),
     RelayLinked(RelayLinkGrant),
 }
 

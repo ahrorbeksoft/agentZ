@@ -4858,8 +4858,8 @@ view; the sheet is in Window, sidebar and settings › The Stats sheet). Ported 
 t3code's `apps/server/src/usage/` (readers, scan cache, pricing, aggregation) rather than run
 as `npx ccusage`: every machine's server reads its own disk, with no Node needed there.
 
-- **Request** (`agentz_protocol/src/usage_stats.rs`, `Request::UsageStats`):
-  the app asks every machine for a range (`UsageRange::Days`
+- **Request** (`agentz_protocol/src/usage_stats.rs`, `Request::UsageStats`): the
+  app asks every machine for a range (`UsageRange::Days`
   `since`–`until` in its time zone, or `Hours(24)` for Past 24h), its IANA time zone, the
   agents whose own homes to read (`external`: every installed agent while Stats' "Include
   work outside agentZ" is on, else none; a server reads every built-in agent's existing
@@ -4951,7 +4951,8 @@ as `npx ccusage`: every machine's server reads its own disk, with no Node needed
   `model-prices.json`. Unpriced tokens add no cost and are counted apart.
 - **The app** (`app/src/usage_stats.rs`): `UsageStatsStore` asks every machine at once
   (`ServerClient::usage_stats`) and keeps each machine's answer with its state: Asking,
-  Scanning, Answered, Can't be reached or Failed, for the menu's states and the partial line. `merge` (`usage_stats/merge.rs`) adds
+  Scanning, Answered, Can't be reached or Failed, for the menu's states and the partial line.
+  `merge` (`usage_stats/merge.rs`) adds
   the answers up as the machine and agent menus pick (`StatsFilter`): one machine added twice
   counts once (its sources by `machine-id`), one login's accounts on several machines are one
   Account row (agent, email in lower case and plan, named by the first machine's Rename),
@@ -6331,7 +6332,8 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   the app's own for This Mac) as `run --handoff` with a socket pair
   as its stdin, flushes `state.json`, pauses every terminal's event loop and
   sends a JSON manifest (each terminal's key, spawn, size, title and its screen and scrollback
-  as escape sequences, links and the cursor's shape too, `screen_replay`), then the listening socket, the pages server's
+  as escape sequences, links and the cursor's shape too, `screen_replay`),
+  then the listening socket, the pages server's
   listening socket (`pages.rs`: the old server holds its kept port until it exits, so the new
   one couldn't bind it, and links would break), the Agent HTTPS exit's listening sockets and
   its loopback route's (the same reason) and the PTYs over `SCM_RIGHTS`. The new server
@@ -7046,8 +7048,10 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
   16, 2026, after a review found every browser held the same long-lived token for each machine
   and each machine kept a user's login session):
   - *The machine's own* (`azrelay_<random>`, kept in `network/relay.json`, owner-only; the
-    Worker keeps its SHA-256 in `relay_tunnels.machine_token_hash`): linking hands the server
-    an app's session once, and `ensure` answers with it. It works on that machine's
+    Worker keeps its SHA-256 in `relay_tunnels.machine_token_hash`): an app links the
+    machine in two steps, as its session opens every machine of the account and so goes to
+    none: the server says where the tunnel is to lead (`PrepareRelay`), and is brought what
+    `ensure` answered the app (`LinkRelay`), this credential with it. It works on that machine's
     `ensure`, `heartbeat` and `DELETE` alone (`handleMachineRelayApi`), every other API
     answering 401 or 403, is independent of every login session (signing out or a password
     change leaves it), is replaced by linking again, and goes with the row when Cloud Relay
@@ -7089,15 +7093,17 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
   (This Mac, SSH, Tailscale or network ones) is asked its `NetworkStatus` once a connection
   (`ServerClient::connection_number`; the one answer learning its routes reads too,
   `ServerClient::status_this_connection`), and one whose relay is off and wasn't turned off gets
-  `EnableRelay { automatic: true }` through the switch's own path (`enable_cloud_relay`, which
-  publishes the machine's route), tried again with doubling waits (5 s to 5 min) while it fails
+  `PrepareRelay { automatic: true }` through the switch's own path (`enable_cloud_relay`, which
+  links it and publishes the machine's route), tried again with doubling waits (5 s to 5 min)
+  while it fails
   and the machine stays connected, the status asked again before each try; signing in, out or
   as someone else looks at every machine again. A relay that's on, connecting or failing is
   left alone. The switch turning it off keeps `turned_off_by_user` in `network/relay.json`
   (reported in `RelayStatus`), so no app turns it on again by itself; turning the switch on
   clears it. The server refuses an automatic enable where it's turned off or linked to another
-  account, links one at a time (`relay_linking`), and answers an enable for the account it's
-  already linked to with the link it has. A failed link is kept as the status's `error`, shown
+  account, links one at a time (`relay_linking`, held for the app that prepared a link until
+  it brings the tunnel, 30 s at most), and answers an app of the account it's already linked
+  to with the link it has. A failed link is kept as the status's `error`, shown
   on the switch's row while it stays off.
 - **Client-side E2E vault** (`crates/app/src/user_account/{crypto,vault,api,store}.rs`): derives
   a 32-byte master key via PBKDF2-HMAC-SHA256 (`ring` on native, Web Crypto `SubtleCrypto` on

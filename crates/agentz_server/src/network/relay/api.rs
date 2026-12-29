@@ -1,9 +1,10 @@
-//! Cloud Relay's calls to the account's Worker (`site/web/worker/relay.ts`): linking with
-//! an app's session, then ensuring the tunnel, heartbeats and unlinking with the machine's
-//! own relay credential. Each sends its credential as a bearer token.
+//! Cloud Relay's calls to the account's Worker (`site/web/worker/relay.ts`): ensuring the
+//! tunnel, heartbeats and unlinking with the machine's own relay credential, sent as a bearer
+//! token.
 
 use std::time::Duration;
 
+use agentz_protocol::network::RelayTunnel;
 use anyhow::{Context as _, Result, anyhow, bail};
 use futures::AsyncReadExt as _;
 use http_client::{AsyncBody, HttpClient as _, HttpRequestExt as _, Method, Request, StatusCode};
@@ -11,21 +12,6 @@ use reqwest_client::ReqwestClient;
 use serde::Deserialize;
 
 const HTTP_TIMEOUT: Duration = Duration::from_secs(25);
-
-/// What ensuring a tunnel answers: the tunnel, and what the machine checks access with.
-#[derive(Deserialize)]
-pub(super) struct Ensured {
-    pub(super) hostname: String,
-    pub(super) tunnel_token: String,
-    /// The machine's own relay credential, given when it's linked with a session.
-    #[serde(default)]
-    pub(super) relay_token: Option<String>,
-    #[serde(default)]
-    pub(super) account_id: Option<String>,
-    /// The Worker's public key, which access credentials are checked with.
-    #[serde(default)]
-    pub(super) access_key: Option<String>,
-}
 
 /// What a heartbeat answers: the account and key access is checked with, current.
 #[derive(Default, Deserialize)]
@@ -71,7 +57,7 @@ pub(super) async fn ensure_tunnel(
     machine_id: &str,
     name: &str,
     port: u16,
-) -> std::result::Result<Ensured, RelayApiError> {
+) -> std::result::Result<RelayTunnel, RelayApiError> {
     let client = relay_http_client();
     let url = format!("{base_url}/api/relay/tunnels/ensure");
     let body = serde_json::to_vec(&serde_json::json!({

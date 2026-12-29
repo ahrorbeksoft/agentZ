@@ -2,10 +2,11 @@
 //! outbound Cloudflare Tunnel to `http://127.0.0.1:<port>` so any browser or desktop app signed
 //! into the user's agentZ account can reach it without Tailscale or port forwarding.
 //!
-//! Linking uses an app's session once: the Worker answers with a relay credential of the
-//! machine's own, which keeps its tunnel up from then on ([`api`]) and works on nothing else
-//! of the account's, and with the account and key that devices' access credentials are
-//! checked against ([`super::account_access`]). No device token is made for it: devices
+//! An app links it with its session, which stays with the app: that opens every machine of
+//! the account, and the server only needs what the Worker answered it with, a relay credential
+//! of the machine's own, which keeps its tunnel up from then on ([`api`]) and works on nothing
+//! else of the account's, and the account and key that devices' access credentials are checked
+//! against ([`super::account_access`]). No device token is made for it: devices
 //! reach a relay only with short-lived access from the account. A link made before kept the
 //! linking session and a device token every device held; its server swaps the session for a
 //! credential as it starts, and revokes the token ([`StoredRelay::session_token`]).
@@ -16,7 +17,10 @@ mod cloudflared;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use agentz_protocol::network::{DeviceId, RelayLinkGrant, RelayState, RelayStatus, ServerIdentity};
+use agentz_protocol::network::{
+    DeviceId, RelayLinkGrant, RelayPreparation, RelayState, RelayStatus, RelayTunnel,
+    ServerIdentity,
+};
 use anyhow::{Context as _, Result, anyhow, bail};
 use parking_lot::MutexGuard;
 use serde::{Deserialize, Serialize};
@@ -24,13 +28,16 @@ use tokio::process::Command;
 
 use super::Network;
 use super::account_access::AccessKey;
-use api::{Ensured, HeartbeatError, RelayApiError, delete_tunnel, ensure_tunnel, send_heartbeat};
+use api::{HeartbeatError, RelayApiError, delete_tunnel, ensure_tunnel, send_heartbeat};
 
 const RELAY_FILE: &str = "relay.json";
 /// A second in tests, which watch heartbeats go.
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 60 });
 const STABLE_UPTIME: Duration = Duration::from_secs(30);
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
+/// How long an app has to bring the tunnel it asked the account for: more than its request
+/// waits. Another app's link, or turning the relay off, waits as long at most.
+const LINK_WAIT: Duration = Duration::from_secs(30);
 /// Shown once the Worker no longer knows this machine's relay credential: Cloud Relay was
 /// unlinked elsewhere (the account deleted, say). A signed-in app links it again.
 const LINK_REMOVED: &str = "Cloud Relay's link to this machine was removed. Turn it on again \
@@ -86,6 +93,15 @@ impl StoredRelay {
     }
 }
 
+/// A link prepared for an app, which nothing else changes meanwhile: each link replaces the
+/// machine's relay credential, so of two at once one would be left with a dead one.
+struct PendingLink {
+    link: u64,
+    base_url: String,
+    account_username: String,
+    _linking: tokio::sync::OwnedMutexGuard<()>,
+}
+
 /// Live Cloud Relay runtime held inside [`super::Network`].
 pub(super) struct RelayRuntime {
     stored: Option<StoredRelay>,
@@ -93,6 +109,9 @@ pub(super) struct RelayRuntime {
     error: Option<String>,
     cloudflared_installed: bool,
     task: Option<tokio::task::JoinHandle<()>>,
+    /// The link an app is asking the account for, and the number of the last one.
+    pending_link: Option<PendingLink>,
+    last_link: u64,
     /// Which supervisor is the one that runs, raised as each stops. Aborting a task stops it
     /// only at its next await, so one stopped while it's in the middle of a step on another
     /// thread finishes that step: it checks it's still the one before it changes anything,
@@ -122,6 +141,8 @@ impl RelayRuntime {
             error: None,
             cloudflared_installed,
             task: None,
+            pending_link: None,
+            last_link: 0,
             supervisor: 0,
             #[cfg(test)]
             cloudflared_for_test: None,
@@ -192,25 +213,21 @@ impl Network {
         self.spawn_relay_supervisor(None);
     }
 
-    /// Links this machine to the user's Cloud Relay account with an app's session, which it
-    /// uses once and doesn't keep, provisions its Cloudflare Tunnel, starts `cloudflared`,
-    /// and returns the relay hostname for the account's vault.
-    ///
-    /// One at a time, and already linked to the same account it answers as it did, without
-    /// linking again: each link replaces the machine's relay credential. `automatic` is a
-    /// signed-in app turning it on by itself, refused where someone turned it off or where
-    /// another account linked it.
-    pub(crate) async fn enable_relay(
+    /// Gets ready for an app to link this machine to the user's Cloud Relay account: where
+    /// its tunnel is to lead, or, already linked to the same account, the grant it gave,
+    /// without linking again. [`Self::link_relay`] goes on with what the account answers.
+    /// `automatic` is a signed-in app turning it on by itself, refused where someone turned
+    /// it off or where another account linked it.
+    pub(crate) async fn prepare_relay(
         &self,
         base_url: String,
-        session_token: String,
         account_username: String,
         automatic: bool,
-    ) -> Result<RelayLinkGrant> {
-        let _linking = self.inner.relay_linking.lock().await;
+    ) -> Result<RelayPreparation> {
+        let linking = self.inner.relay_linking.clone().lock_owned().await;
         let base_url = base_url.trim().trim_end_matches('/').to_string();
         let account_username = account_username.trim().to_string();
-        if base_url.is_empty() || session_token.trim().is_empty() {
+        if base_url.is_empty() {
             bail!("Sign in to your agentZ account first.");
         }
         let identity = self.server_identity().context("server is still starting")?;
@@ -230,24 +247,77 @@ impl Network {
             }
         }
         if let Some(grant) = self.current_grant(&identity, &base_url, &account_username) {
-            return Ok(grant);
+            return Ok(RelayPreparation::Linked(grant));
         }
-        match self
-            .link_relay(identity, base_url, session_token, account_username)
-            .await
+        // The local HTTP/WS listener has to run for `cloudflared` to have a port to target.
+        if self.port().is_none() {
+            self.apply(false).await;
+        }
+        let Some(port) = self.port() else {
+            return Err(self.link_failed(anyhow!(
+                "network listener is not running; cannot start Cloud Relay"
+            )));
+        };
+        let link = {
+            let mut relay = self.inner.relay.lock();
+            relay.last_link += 1;
+            let link = relay.last_link;
+            relay.pending_link = Some(PendingLink {
+                link,
+                base_url,
+                account_username,
+                _linking: linking,
+            });
+            link
+        };
+        let network = self.clone();
+        self.inner.runtime.spawn(async move {
+            tokio::time::sleep(LINK_WAIT).await;
+            // An app that went away meanwhile keeps no other from linking it.
+            network.take_pending_link(link);
+        });
+        Ok(RelayPreparation::NeedsTunnel {
+            link,
+            name: identity.name,
+            port,
+        })
+    }
+
+    fn take_pending_link(&self, link: u64) -> Option<PendingLink> {
+        self.inner
+            .relay
+            .lock()
+            .pending_link
+            .take_if(|pending| pending.link == link)
+    }
+
+    /// Links the machine as prepared, with the tunnel the account gave the app for it, and
+    /// starts `cloudflared`. Returns the relay's hostname for the account's vault.
+    pub(crate) fn link_relay(
+        &self,
+        link: u64,
+        tunnel: Result<RelayTunnel, String>,
+    ) -> Result<RelayLinkGrant> {
+        let linked = self
+            .take_pending_link(link)
+            .context("linking took too long; try again")
+            .and_then(|pending| {
+                let tunnel = tunnel.map_err(|error| anyhow!("{error}"))?;
+                self.linked_with_tunnel(pending, tunnel)
+            });
+        linked.map_err(|error| self.link_failed(error))
+    }
+
+    /// Shows why the link failed where the switch is, on every app, while it stays off.
+    fn link_failed(&self, error: anyhow::Error) -> anyhow::Error {
         {
-            Ok(grant) => Ok(grant),
-            Err(error) => {
-                // Shown where the switch is, on every app, while it stays off.
-                let mut relay = self.inner.relay.lock();
-                if relay.linked().is_none() {
-                    relay.error = Some(format!("{error:#}"));
-                }
-                drop(relay);
-                self.poke();
-                Err(error)
+            let mut relay = self.inner.relay.lock();
+            if relay.linked().is_none() {
+                relay.error = Some(format!("{error:#}"));
             }
         }
+        self.poke();
+        error
     }
 
     /// The grant given when it was linked, while it's linked to this account with a relay
@@ -286,35 +356,20 @@ impl Network {
         })
     }
 
-    async fn link_relay(
+    fn linked_with_tunnel(
         &self,
-        identity: ServerIdentity,
-        base_url: String,
-        session_token: String,
-        account_username: String,
+        pending: PendingLink,
+        tunnel: RelayTunnel,
     ) -> Result<RelayLinkGrant> {
-        // Make sure the local HTTP/WS listener is running so `cloudflared` has a port to target.
-        if self.port().is_none() {
-            self.apply(false).await;
-        }
-        let port = self
-            .port()
-            .context("network listener is not running; cannot start Cloud Relay")?;
-
-        let ensured = ensure_tunnel(
-            &base_url,
-            &session_token,
-            &identity.machine_id,
-            &identity.name,
-            port,
-        )
-        .await
-        .map_err(|error| match error {
-            RelayApiError::Unauthorized(msg) => anyhow!("{msg}"),
-            RelayApiError::Other(err) => err,
-        })?;
-        let hostname = ensured.hostname.clone();
-        let (stored, tunnel_token) = linked_with(ensured, base_url, account_username)?;
+        let identity = self.server_identity().context("server is still starting")?;
+        let hostname = tunnel.hostname.clone();
+        let PendingLink {
+            base_url,
+            account_username,
+            _linking,
+            ..
+        } = pending;
+        let (stored, tunnel_token) = linked_with(tunnel, base_url, account_username)?;
         let previous = self.inner.relay.lock().stored.clone();
         save_stored(&self.inner.folder, &stored)?;
         if previous
@@ -665,7 +720,12 @@ impl Network {
     }
 
     /// Keeps the hostname and access key a re-provisioned tunnel answered with; its token.
-    fn note_ensured(&self, supervisor: u64, mut stored: StoredRelay, ensured: Ensured) -> String {
+    fn note_ensured(
+        &self,
+        supervisor: u64,
+        mut stored: StoredRelay,
+        ensured: RelayTunnel,
+    ) -> String {
         let mut changed = stored.learn_access(ensured.account_id, ensured.access_key);
         if stored.hostname.as_deref() != Some(ensured.hostname.as_str()) {
             stored.hostname = Some(ensured.hostname);
@@ -728,8 +788,25 @@ impl Network {
 
 /// The link a session's ensure answered with: the machine's credential, the account and
 /// key access is checked with, and the tunnel's token.
+/// What the account answers an app linking the machine, for the tests that stand for one.
+#[cfg(test)]
+pub(crate) async fn tunnel_for_an_app(
+    base_url: &str,
+    session_token: &str,
+    machine_id: &str,
+    name: &str,
+    port: u16,
+) -> Result<RelayTunnel, String> {
+    ensure_tunnel(base_url, session_token, machine_id, name, port)
+        .await
+        .map_err(|error| match error {
+            RelayApiError::Unauthorized(message) => message,
+            RelayApiError::Other(error) => format!("{error:#}"),
+        })
+}
+
 fn linked_with(
-    ensured: Ensured,
+    ensured: RelayTunnel,
     base_url: String,
     account_username: String,
 ) -> Result<(StoredRelay, String)> {
