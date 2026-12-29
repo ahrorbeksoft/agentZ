@@ -153,7 +153,7 @@ impl Server {
             .chain(login_sessions.into_iter().map(ConnectionId::LoginSession));
         for connection in connections {
             let restarted = self.update_thread(connection, |thread| {
-                let Some(command) = thread.state.command.clone() else {
+                let Some(command) = thread.command().cloned() else {
                     return false;
                 };
                 thread.restart_with(with_proxy(command, url.as_deref(), &own_env), None);

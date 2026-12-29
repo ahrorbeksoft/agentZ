@@ -60,7 +60,7 @@ impl Server {
             let reader = key_login.reader.clone()?;
             let (agent_id, account) = on_account.as_ref()?;
             let folder = accounts::reader_folder(&self.data_dir, agent_id);
-            let command = self.connection_thread(connection)?.state.command.clone()?;
+            let command = self.connection_thread(connection)?.command().cloned()?;
             let command = with_key(command, &key_login.variable, Some(key.clone()));
             let http = self.account_http_client(agent_id, *account);
             Some(async move { reader.read(command, http?, &folder?).await })
@@ -89,7 +89,7 @@ impl Server {
     ) -> Result<()> {
         self.update_thread(connection, |thread| {
             let started_with = started_key(thread, key_login);
-            match thread.state.command.clone() {
+            match thread.command().cloned() {
                 Some(command) if started_with != key => thread
                     .restart_with(with_key(command, &key_login.variable, key), Some(method_id)),
                 // The key reaches the agent through its environment, not `authenticate`.
@@ -125,7 +125,7 @@ impl Server {
             }
         });
         self.update_thread(connection, |thread| {
-            if let Some(command) = thread.state.command.clone() {
+            if let Some(command) = thread.command().cloned() {
                 thread.restart_with(with_key(command, &key_login.variable, None), None);
             }
         })?;
@@ -209,9 +209,7 @@ fn entered_key(meta: Option<&acp::Meta>) -> Result<String> {
 /// The key the thread's agent was started with, if it's running.
 fn started_key(thread: &AgentThread, key_login: &KeyLogin) -> Option<String> {
     thread
-        .state
-        .command
-        .as_ref()
+        .command()
         .and_then(|command| command.env.get(&key_login.variable))
         .cloned()
 }

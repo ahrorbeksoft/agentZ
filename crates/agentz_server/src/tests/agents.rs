@@ -43,14 +43,7 @@ async fn custom_agents_are_saved_after_they_start() {
     assert_eq!(listing.version().as_ref(), "1.2.3");
     let command = listing.custom_command.clone().expect("a custom agent");
     assert_eq!(command.path, mock.path);
-    assert!(
-        command.env.is_empty(),
-        "the environment is the agent's settings'"
-    );
-    assert_eq!(
-        snapshot.agent_settings[&agent_id].env.get("TOKEN"),
-        Some(&"secret".to_string())
-    );
+    assert_eq!(command.env, mock.env);
     let stored = crate::load_custom_agents(server.data_dir.path()).expect("custom.json");
     assert_eq!(stored[&agent_id].name.as_ref(), "Mock Agent");
 
@@ -115,6 +108,68 @@ async fn custom_agents_are_saved_after_they_start() {
     assert!(registry.agent(&AgentId::new("mock")).is_some());
     let stored = crate::load_custom_agents(server.data_dir.path()).expect("custom.json");
     assert!(!stored.contains_key(&agent_id));
+}
+
+/// The form's variables are kept on the agent's command with its own, so its sessions get
+/// both; one an earlier save left in the agent's settings moves there, and a removed one goes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_custom_agents_form_variables_reach_its_sessions() {
+    let Some(mut command) = mock_agent() else {
+        return;
+    };
+    command
+        .env
+        .insert("http_proxy".into(), "http://127.0.0.1:9".into());
+    let Some(server) = TestServer::start_with_control(
+        tempfile::tempdir().expect("temp dir"),
+        tempfile::tempdir().expect("temp dir"),
+        command.clone(),
+        mock_accounts(),
+        None,
+    ) else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let agent_id = AgentId::new("mock");
+    let settings_env =
+        async |client: &mut TestClient| match client.ok(Request::SubscribeSession).await {
+            Response::Session(session) => session
+                .agent_settings
+                .get(&agent_id)
+                .map(|settings| settings.env.clone())
+                .unwrap_or_default(),
+            response => panic!("unexpected response: {response:?}"),
+        };
+    let left = BTreeMap::from([("HTTP_PROXY".to_string(), "http://127.0.0.1:8".to_string())]);
+    client
+        .ok(Request::UpdateAgentSettings {
+            agent_id: agent_id.clone(),
+            account: None,
+            change: AgentSettingsChange::SetEnv(left.clone()),
+        })
+        .await;
+    assert_eq!(settings_env(&mut client).await, left);
+
+    // The form sends the variables of both places, on every save.
+    let mut with_both = command.clone();
+    with_both.env.extend(left);
+    for (saved, has_added) in [(&with_both, true), (&with_both, true), (&command, false)] {
+        client
+            .ok(Request::SaveCustomAgent(CustomAgentChange {
+                agent_id: Some(agent_id.clone()),
+                name: "Mock".into(),
+                command: saved.clone(),
+            }))
+            .await;
+        assert!(settings_env(&mut client).await.is_empty());
+        let thread_id = client.create_thread(&server).await;
+        let connection = ConnectionId::Thread(thread_id);
+        client.subscribe_thread(connection).await;
+        client.prompt_and_wait(thread_id, "proxy").await;
+        let answer = agent_text(client.thread(connection));
+        assert!(answer.contains("http://127.0.0.1:9"), "{answer}");
+        assert_eq!(answer.contains("http://127.0.0.1:8"), has_added, "{answer}");
+    }
 }
 
 /// agentZ's skills are linked into every account's skills folder, the External one's included,

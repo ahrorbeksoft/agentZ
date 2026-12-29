@@ -10,14 +10,16 @@
 //! persistence stay shared — or the [`AppCall`] the app answers
 //! ([`Server::send_app_call`]). A `machine` naming another machine makes the call
 //! [`AppCall::Remote`] through the app, after a card for every change; the target's server
-//! runs it via [`Request::RunApprovedTool`]. Every successful change lands in the activity
-//! log (`tools/activity.rs`) with `activityId` and `setting` — where in Settings it shows —
-//! on the result. Logins, sign-ins and pairing are their own cards
+//! runs it via [`Request::RunApprovedTool`]. A secret is never a call's own: the user types it
+//! in a card the call raises (`catalog/asked_secrets.rs`). Every successful change lands in
+//! the activity log (`tools/activity.rs`) with `activityId` and `setting` — where in Settings
+//! it shows — on the result. Logins, sign-ins and pairing are their own cards
 //! (`tools/setup/interactive.rs`).
 
 mod accounts;
 mod agents;
 mod arguments;
+mod asked_secrets;
 mod definitions;
 mod for_apps;
 mod machines;
@@ -51,7 +53,7 @@ use super::{
 };
 
 use self::arguments::{
-    check_arguments, is_secret_named, reject_secrets, secret_refused, shown_args,
+    asked_secrets, check_arguments, is_secret_named, reject_secrets, shown_args,
 };
 
 pub(super) use self::arguments::arg;
@@ -514,6 +516,7 @@ impl Server {
         {
             return self.raise_interactive(thread_id, tool.name, arguments, waiting);
         }
+        let asked = asked_secrets(arguments);
         // A `machine` naming another machine sends the call through the app — except on the
         // tools whose `machine` names what they act on, and `"shared"`, an area's scope.
         if let Some(machine) = arguments.get("machine").and_then(Value::as_str)
@@ -531,10 +534,22 @@ impl Server {
             if caller.app.is_some() {
                 return Some(Err(only_the_open_app(tool.name)));
             }
+            if let Some(secret) = asked.first() {
+                return Some(Err(asked_secrets::asked_elsewhere(
+                    tool, arguments, secret, machine,
+                )));
+            }
             let machine = machine.to_string();
             return self.catalog_remote(changed_by, tool, arguments, machine, waiting);
         }
         let calling_thread = changed_by.and_then(ChangedBy::thread);
+        if let Some(secret) = asked.first() {
+            // A card takes a thread to show on, which an app's call doesn't have.
+            let Some(thread_id) = calling_thread else {
+                return Some(Err(asked_secrets::asked_by_an_app(tool, arguments, secret)));
+            };
+            return self.ask_for_setting(caller, thread_id, tool, arguments, &asked, waiting);
+        }
         let mut action = match self.catalog_request(tool, arguments, calling_thread) {
             Ok(action) => action,
             Err(failure) => return Some(Err(failure)),
@@ -837,6 +852,14 @@ impl Server {
             }
             if let Err(message) = check_arguments(&tool.schema, arguments) {
                 return Err(invalid_with_schema(message, tool.schema.clone()));
+            }
+            // The asking server refuses these before it relays anything: there's no thread
+            // here to ask on.
+            if let Some(secret) = asked_secrets(arguments).first() {
+                return Err(failure(
+                    "capability_denied",
+                    format!("{} can't be asked for from another machine.", secret.name),
+                ));
             }
             Ok((tool, arguments.clone()))
         })();

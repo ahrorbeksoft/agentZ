@@ -18,6 +18,9 @@
   "triggers": {
     "crons": ["*/15 * * * *"]
   },
+  // Lets other apps use agentZ through the account (`worker/apps_oauth.ts`): without it, every
+  // one of their paths answers 404 and the app shows none of it.
+  "vars": { "CONNECTED_APPS": "on" },
   "d1_databases": [
     {
       "binding": "DB",

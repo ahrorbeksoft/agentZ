@@ -18,7 +18,7 @@ use agentz_protocol::{ConnectionId, Request, Response};
 
 use super::{
     CatalogAction, Failure, Finish, Server, Start, Tool, agent, answered, arg, bare, failure,
-    invalid, is_secret_named, request, request_then, secret_refused,
+    invalid, is_secret_named, request, request_then,
 };
 
 /// The accounts tools' [`CatalogAction`], or `None` for another area's.
@@ -645,12 +645,16 @@ fn account_env(server: &Server, arguments: &Map<String, Value>) -> Result<Catalo
     if add.is_empty() && remove.is_empty() {
         return Err(invalid("Nothing changes: give add or remove."));
     }
-    // What looks like a secret's name is neither written nor taken away in place: the user
-    // sets those in Settings.
-    for key in add.keys().chain(remove.iter()) {
-        if is_secret_named(key) {
-            return Err(secret_refused(key));
-        }
+    // A secret isn't an agent's to take away. Added ones are the user's own answers, a literal
+    // having been refused before (`reject_secrets`).
+    if let Some(key) = remove.iter().find(|key| is_secret_named(key)) {
+        return Err(failure(
+            "capability_denied",
+            format!(
+                "{key} looks like a secret's name, which these tools don't take away. Ask the \
+                 user to remove it in Settings, in the agent's Environment."
+            ),
+        ));
     }
     let added: Vec<&String> = add.keys().collect();
     let changes: Vec<String> = added
