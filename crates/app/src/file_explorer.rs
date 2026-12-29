@@ -81,6 +81,11 @@ pub struct FileExplorer {
     client: Entity<ServerClient>,
     files: FilesOf,
     query: Entity<TextInput>,
+    /// The focus while the search waits to be pressed.
+    browse_focus: FocusHandle,
+    /// On a phone the search would bring its keyboard up over the files, most often opened to
+    /// look through.
+    search_waits: bool,
     root: Option<PathBuf>,
     tree: FileTree,
     statuses: HashMap<String, GitFileStatus>,
@@ -117,7 +122,11 @@ impl EventEmitter<FileExplorerEvent> for FileExplorer {}
 
 impl Focusable for FileExplorer {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
-        self.query.focus_handle(cx)
+        if self.search_waits {
+            self.browse_focus.clone()
+        } else {
+            self.query.focus_handle(cx)
+        }
     }
 }
 
@@ -152,6 +161,8 @@ impl FileExplorer {
             client,
             files,
             query,
+            browse_focus: cx.focus_handle(),
+            search_waits: false,
             root: None,
             tree: FileTree::default(),
             statuses: HashMap::default(),
@@ -179,6 +190,10 @@ impl FileExplorer {
     pub fn set_way_back(&mut self, has_way_back: bool, cx: &mut Context<Self>) {
         self.has_way_back = has_way_back;
         cx.notify();
+    }
+
+    pub fn set_search_waits(&mut self, search_waits: bool) {
+        self.search_waits = search_waits;
     }
 
     pub fn is_shown(&self) -> bool {

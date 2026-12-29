@@ -121,6 +121,12 @@ impl AgentView {
         self.find.is_some()
     }
 
+    /// Whether it has a phone's page: with the keyboard up, what's found would have a line or
+    /// two between the bar and the message box.
+    pub(super) fn finds_on_phone(&self) -> bool {
+        self.is_phone() && self.is_finding()
+    }
+
     /// Closes find, clearing its matches, and puts the cursor back in the composer. Whether it
     /// was open.
     pub(crate) fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {

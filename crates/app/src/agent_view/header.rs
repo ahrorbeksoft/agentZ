@@ -382,8 +382,12 @@ impl AgentView {
         }
     }
 
+    pub(crate) fn is_renaming(&self) -> bool {
+        self.renaming
+    }
+
     /// Escape: the title goes back to what it was.
-    fn cancel_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn cancel_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(start) = self.rename_start.take() {
             start.restore(&self.store, self.thread_id, cx);
         }

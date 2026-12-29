@@ -24,6 +24,10 @@ use super::{AgentView, MAX_CONTENT_WIDTH};
 /// A thread lower than this has the keyboard, or the phone's own low side, under it.
 const KEYBOARD_VIEW_HEIGHT: Pixels = px(480.);
 
+/// Under this a page has no room for the conversation beside a request, as on a phone held
+/// sideways: the request takes what the message box leaves.
+const SHORT_VIEW: gpui::Pixels = px(420.);
+
 impl AgentView {
     /// Whether something on a phone's dock waits for the user.
     pub(super) fn has_phone_dock(&self, cx: &App) -> bool {
@@ -135,6 +139,8 @@ impl AgentView {
         }
         let max_part = if self.is_typing_in_dock(window, cx) {
             0.9
+        } else if self.view_height < SHORT_VIEW {
+            0.8
         } else {
             0.65
         };
@@ -155,6 +161,8 @@ impl AgentView {
         });
         let notices = self.render_place_card(std::mem::take(notices), None, window, cx);
         let insets = crate::responsive::SafeAreaInsets::current();
+        // Offline, the bar that says so is under it.
+        let is_lowest = is_last && (self.is_archived || !self.client.read(cx).shows_offline());
         let colors = cx.theme().colors();
         Some(
             div()
@@ -163,7 +171,7 @@ impl AgentView {
                 .w_full()
                 .px(px(10.))
                 .pt(px(8.))
-                .when(is_last, |dock| dock.pb(px(8.) + insets.bottom))
+                .when(is_lowest, |dock| dock.pb(px(8.) + insets.bottom))
                 .border_t_1()
                 .border_color(colors.border)
                 .bg(colors.editor_background)

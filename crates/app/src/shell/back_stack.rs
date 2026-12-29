@@ -130,6 +130,11 @@ impl Shell {
             }
             if self.mobile_file().is_some() {
                 stack.push(BackEntry::Layer(Layer::File));
+            } else if self
+                .phone_thread_view()
+                .is_some_and(|view| view.read(cx).is_renaming())
+            {
+                stack.push(BackEntry::Layer(Layer::Rename));
             } else if self.mobile_layer(cx).is_none()
                 && self
                     .phone_thread_view()
@@ -217,8 +222,13 @@ impl Shell {
             }
             Some(BackEntry::Layer(Layer::Scope)) => Machines::set_scope(Scope::All, cx),
             Some(BackEntry::Layer(Layer::Rename)) => {
-                self.sidebar
-                    .update(cx, |sidebar, cx| sidebar.leave_phone_rename(window, cx));
+                if let Some(view) = self.phone_thread_view() {
+                    view.update(cx, |view, cx| view.cancel_rename(window, cx));
+                    window.dismiss_virtual_keyboard();
+                } else {
+                    self.sidebar
+                        .update(cx, |sidebar, cx| sidebar.leave_phone_rename(window, cx));
+                }
             }
             Some(BackEntry::Layer(Layer::Find)) => {
                 if let Some(view) = self.phone_thread_view() {
