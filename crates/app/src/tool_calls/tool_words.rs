@@ -5,6 +5,7 @@ use super::row_parts::{CallState, capitalized};
 
 /// Verbs that don't follow the rules, as an order, while it runs and once it's done.
 const IRREGULAR: &[(&str, &str, &str, &str)] = &[
+    ("backup", "Back up", "Backing up", "Backed up"),
     ("begin", "Begin", "Beginning", "Began"),
     ("build", "Build", "Building", "Built"),
     ("cancel", "Cancel", "Cancelling", "Cancelled"),
@@ -15,6 +16,7 @@ const IRREGULAR: &[(&str, &str, &str, &str)] = &[
     ("exec", "Run", "Running", "Ran"),
     ("execute", "Run", "Running", "Ran"),
     ("find", "Find", "Finding", "Found"),
+    ("format", "Format", "Formatting", "Formatted"),
     ("get", "Get", "Getting", "Got"),
     ("give", "Give", "Giving", "Gave"),
     ("grep", "Grep", "Grepping", "Grepped"),
@@ -36,6 +38,7 @@ const IRREGULAR: &[(&str, &str, &str, &str)] = &[
     ("sync", "Sync", "Syncing", "Synced"),
     ("tag", "Tag", "Tagging", "Tagged"),
     ("take", "Take", "Taking", "Took"),
+    ("transfer", "Transfer", "Transferring", "Transferred"),
     ("undo", "Undo", "Undoing", "Undid"),
     ("write", "Write", "Writing", "Wrote"),
 ];
@@ -55,7 +58,6 @@ const REGULAR: &[&str] = &[
     "attach",
     "authenticate",
     "authorize",
-    "backup",
     "batch",
     "block",
     "call",
@@ -103,7 +105,6 @@ const REGULAR: &[&str] = &[
     "filter",
     "finish",
     "fork",
-    "format",
     "generate",
     "handle",
     "hover",
@@ -188,7 +189,6 @@ const REGULAR: &[&str] = &[
     "test",
     "toggle",
     "track",
-    "transfer",
     "transform",
     "transition",
     "translate",
@@ -298,13 +298,17 @@ impl ToolPhrase {
     /// What it lists, when it names things ("issues" of `list_issues`).
     pub(super) fn plural(&self) -> Option<&str> {
         let last = self.rest.rsplit(' ').next()?;
-        (last.len() > 3 && last.ends_with('s') && !last.ends_with("ss") && !last.ends_with("us"))
-            .then_some(last)
+        (last.len() > 3 && is_plural(last)).then_some(last)
     }
 
     pub(super) fn searches(&self) -> bool {
         self.searches
     }
+}
+
+/// Whether a word names several things: "issues", but not "status" or "access".
+pub(super) fn is_plural(word: &str) -> bool {
+    word.ends_with('s') && !word.ends_with("ss") && !word.ends_with("us")
 }
 
 /// A name's words, lowercase: `create_issue`, `create-issue` and `CreateIssue` are all
@@ -404,6 +408,9 @@ mod tests {
             ("d1_studio", "cloudflare-mcp", "Used D1 studio"),
             ("docs", "cloudflare-mcp", "Used docs"),
             ("list_PRs", "github", "Listed PRs"),
+            ("transfer_issue", "github", "Transferred issue"),
+            ("format_code", "", "Formatted code"),
+            ("backup_database", "", "Backed up database"),
         ] {
             assert_eq!(done(tool, server), words, "{tool}");
         }

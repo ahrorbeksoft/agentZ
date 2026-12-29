@@ -225,6 +225,21 @@ fn a_tool_nobody_knows_reads_as_its_name() {
         facts,
         ["Delay seconds: 1200", "Reason: Waiting for the CI run"]
     );
+    // As Claude Agent titles it.
+    let titled = ToolCall {
+        title: "Wake up in 1200s: Waiting for the CI run".to_string(),
+        tool_name: Some("ScheduleWakeup".to_string()),
+        ..wakeup.clone()
+    };
+    let (words, is_quiet, _) = told(&titled, &Referred::default());
+    assert!(words.starts_with("Scheduled wakeup"), "{words}");
+    assert!(is_quiet);
+    let stopped = ToolCall {
+        title: "Stop the scheduled wakeups".to_string(),
+        tool_name: Some("ScheduleWakeup".to_string()),
+        ..call("", json!({"stop": true}), "")
+    };
+    assert_eq!(describe(&stopped, &Referred::default()), None);
     // A title that's a sentence is the agent's own, and stays.
     let sentence = call("Workflow: Verify the release", json!({}), "");
     assert_eq!(describe(&sentence, &Referred::default()), None);
