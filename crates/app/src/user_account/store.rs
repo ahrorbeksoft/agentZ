@@ -612,9 +612,8 @@ impl UserAccountStore {
             FirstSyncChoice::PushLocal => {
                 if let Some(session) = &mut self.session {
                     session.last_revision = pending.remote_revision;
-                    // All of this device's is a change to the account's.
-                    session.model_defaults.sent = Some(BTreeMap::new());
                 }
+                self.send_all_models(cx);
                 self.persist_session();
                 self.status = SyncStatus::Idle;
                 cx.notify();

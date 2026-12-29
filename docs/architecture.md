@@ -7143,8 +7143,8 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
   default nor the cloud's (`needs_first_sync_choice`). Decided later, Settings › Account's
   Choose… opens the same question. **Model preferences** (`user_account/model_defaults.rs`, topic
   4 D): the models the user hid and their order are each machine's own; the vault holds this
-  computer's machine's, changed one agent at a time as they change here, and a machine reached
-  for the first time that has none is given them once, never over its own. Neither side counts
+  computer's machine's (in a browser the first one paired), changed one agent at a time as they
+  change there, and a machine reached for the first time that has none is given them once, never over its own. Neither side counts
   as having none before it's known: a machine's session has to have loaded, and the vault to
   have been read since the app started. Explicit web sign-out clears synced browser
   machines/tokens; `401` expiry clears

@@ -28,7 +28,23 @@ pub(super) struct ModelDefaults {
     /// account's once, as it's first reached. One emptied later is the user's doing.
     given: BTreeSet<String>,
     /// This computer's machine's, as they last went up.
-    pub(super) sent: Option<AgentModels>,
+    sent: Option<Sent>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Sent {
+    /// Whose they were, by its server's id: in a browser the first machine paired can become
+    /// another, which has changed nothing by having others.
+    machine: Option<String>,
+    models: AgentModels,
+}
+
+impl ModelDefaults {
+    /// What last went up of `client`'s.
+    fn sent_by(&self, client: &ServerClient) -> Option<&AgentModels> {
+        let sent = self.sent.as_ref()?;
+        (sent.machine == client.machine_id()).then_some(&sent.models)
+    }
 }
 
 impl UserAccountStore {
@@ -56,10 +72,14 @@ impl UserAccountStore {
         let Some(client) = source(cx).filter(|client| client.read(cx).is_session_loaded()) else {
             return;
         };
+        let client = client.read(cx);
         let account = models_of(vault);
-        let ours = client.read(cx).model_preferences();
         if self.categories().agent_defaults
-            && with_changes(account.clone(), kept.sent.as_ref(), ours) != account
+            && with_changes(
+                account.clone(),
+                kept.sent_by(client),
+                client.model_preferences(),
+            ) != account
         {
             self.schedule_push(cx);
         }
@@ -99,7 +119,10 @@ impl UserAccountStore {
                 if let Some(kept) = self.model_defaults_mut()
                     && source.as_ref() == Some(&client)
                 {
-                    kept.sent = Some(preferences.clone());
+                    kept.sent = Some(Sent {
+                        machine: Some(id.clone()),
+                        models: preferences.clone(),
+                    });
                 }
             }
             if let Some(kept) = self.model_defaults_mut() {
@@ -134,7 +157,7 @@ impl UserAccountStore {
             .as_ref()
             .map(|account| account.model_preferences.clone())
             .unwrap_or_default();
-        let sent = self.model_defaults().and_then(|kept| kept.sent.as_ref());
+        let sent = self.model_defaults().and_then(|kept| kept.sent_by(client));
         let next = with_changes(theirs, sent, &ours);
         self.captured_models = Some(ours);
         match account {
@@ -148,18 +171,33 @@ impl UserAccountStore {
 
     /// A sync ended with the account at `vault`: what was captured for it is sent once it's in
     /// there. A sync that found nothing to write left a change behind.
-    pub(super) fn models_went_up(&mut self, vault: Option<&VaultPayload>) {
-        let Some(captured) = self.captured_models.take() else {
+    pub(super) fn models_went_up(&mut self, vault: Option<&VaultPayload>, cx: &App) {
+        let (Some(captured), Some(client)) = (self.captured_models.take(), source(cx)) else {
             return;
         };
+        let client = client.read(cx);
         let account = vault
             .or(self.last_remote_vault.as_ref())
             .map(models_of)
             .unwrap_or_default();
         if let Some(kept) = self.model_defaults_mut()
-            && with_changes(account.clone(), kept.sent.as_ref(), &captured) == account
+            && with_changes(account.clone(), kept.sent_by(client), &captured) == account
         {
-            kept.sent = Some(captured);
+            kept.sent = Some(Sent {
+                machine: client.machine_id(),
+                models: captured,
+            });
+        }
+    }
+
+    /// Has all of this computer's machine's replace the account's as they next go up.
+    pub(super) fn send_all_models(&mut self, cx: &App) {
+        let machine = source(cx).and_then(|client| client.read(cx).machine_id());
+        if let Some(kept) = self.model_defaults_mut() {
+            kept.sent = Some(Sent {
+                machine,
+                models: AgentModels::new(),
+            });
         }
     }
 }
@@ -398,5 +436,17 @@ mod tests {
         assert_eq!(given(&devbox, cx), []);
         set(&studio, models(&[]), cx);
         assert_eq!(given(&studio, cx), [ours]);
+
+        // In a browser another machine may come first: its models are no change to these.
+        cx.update(|cx| crate::machines::init_for_test(vec![studio.clone()], cx));
+        set(&studio, models(&[("devin", "swe")]), cx);
+        store.update(cx, |store, cx| store.sync_now(cx));
+        cx.run_until_parked();
+        cx.executor().advance_clock(debounce);
+        cx.run_until_parked();
+        assert_eq!(
+            account(cx),
+            models(&[("claude", "haiku"), ("codex", "mini"), ("devin", "swe")])
+        );
     }
 }

@@ -32,7 +32,7 @@ impl UserAccountStore {
         }
         match outcome {
             Ok((revision, updated_at, maybe_vault)) => {
-                self.models_went_up(maybe_vault.as_ref());
+                self.models_went_up(maybe_vault.as_ref(), cx);
                 if let Some(vault) = maybe_vault {
                     let edited_since =
                         edits_at_start.is_some_and(|edits| edits != self.local_edits);
