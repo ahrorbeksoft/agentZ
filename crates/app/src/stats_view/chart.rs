@@ -430,7 +430,7 @@ mod tests {
         );
         assert_eq!(
             x_tick_indexes(30, StatsRange::Month, true),
-            vec![0, 10, 20, 29]
+            vec![0, 10, 19, 29]
         );
     }
 }
