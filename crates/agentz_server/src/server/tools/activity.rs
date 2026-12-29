@@ -27,23 +27,10 @@ pub(in crate::server) struct Activities {
 }
 
 impl Activities {
-    /// Reads `path`, dropping what's unreadable and everything over [`CAP`].
+    /// Reads `path`, dropping what's unreadable, which is kept beside it, and everything over
+    /// [`CAP`].
     pub(in crate::server) fn load(path: PathBuf) -> Self {
-        let bytes = match std::fs::read(&path) {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                if error.kind() != std::io::ErrorKind::NotFound {
-                    log::error!("reading {}: {error}", path.display());
-                }
-                Vec::new()
-            }
-        };
-        // Each line on its own, so one that's damaged doesn't take the rest with it.
-        let mut entries: Vec<Activity> = bytes
-            .split(|byte| *byte == b'\n')
-            .filter(|line| !line.is_empty())
-            .filter_map(|line| serde_json::from_slice(line).log_err())
-            .collect();
+        let mut entries: Vec<Activity> = projects::load_state_lines(&path);
         if entries.len() > CAP {
             entries.drain(..entries.len() - CAP);
         }
@@ -190,5 +177,9 @@ mod tests {
         let ids: Vec<u64> = activities.entries.iter().map(|entry| entry.id).collect();
         assert_eq!(ids, [1, 3]);
         assert_eq!(activities.next_id, 4);
+        assert_eq!(
+            projects::take_unreadable(temp.path())[0].what,
+            projects::Unreadable::Parts(vec!["line 2".to_string()])
+        );
     }
 }

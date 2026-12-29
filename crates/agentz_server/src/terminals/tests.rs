@@ -273,6 +273,25 @@ async fn ended_terminals_let_go_of_their_event_loops() {
     assert!(killed.event_loop.is_none());
 }
 
+/// An ended terminal closed with its thread, long after: its process's number may be another
+/// terminal's by then, whose session mustn't end with it.
+#[cfg(unix)]
+#[tokio::test]
+async fn closing_an_ended_terminal_leaves_the_process_with_its_number_alone() {
+    let (mut ended, mut inbox) = start_sh(TerminalSize::default());
+    ended.input(TerminalInput::Bytes(b"exit\n".to_vec()));
+    wait_for(&mut ended, &mut inbox, |terminal| terminal.exit().is_some()).await;
+    let (other, _inbox) = start_sh(TerminalSize::default());
+    let number = other.child_pid.expect("the other terminal's process");
+    ended.child_pid = Some(number);
+    assert_eq!(ended.foreground_process_group_id(), None);
+    assert_eq!(ended.session_processes(), Vec::<u32>::new());
+    drop(ended);
+    // `end_processes` signals at once, and harder every 250 ms.
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(process_exists(number));
+}
+
 /// A killed terminal stays for its output, but its PTY must go: until it does, the PTY's
 /// SIGCHLD handler writes to a socket nothing reads anymore, and once that's full every
 /// thread that takes a SIGCHLD blocks in the handler, which stopped the whole server.

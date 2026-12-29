@@ -17,11 +17,7 @@ on X11 and on Wayland (sway), with IBus and Fcitx5, with US, Russian and Uzbek l
 Russian with the second one active. Every xkb layout gives the shortcut its comma by the way agentZ
 reads keys (`gpui_linux/src/linux/platform.rs`).
 
-Left to try: a full GNOME or KDE session, where the desktop could take Ctrl-, itself. **Ask the user
-whether they saw it in the browser:** in the web app, shortcuts can't work with a layout that has no
-Latin letters. `dom_key_to_gpui_key` (`gpui_web/src/events.rs`) goes by the character alone
-(`event.key`), so with a Russian layout Ctrl-, and every letter shortcut, a terminal's Ctrl-C too,
-matches nothing. The other platforms fall back to the physical key; there it would be `event.code`.
+Left to try: a full GNOME or KDE session, where the desktop could take Ctrl-, itself.
 
 ## Features
 
