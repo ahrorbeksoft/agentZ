@@ -13,11 +13,28 @@ use super::{Entry, ThreadView};
 pub struct EditMark {
     pub entry: usize,
     /// The user's messages and the agents' replies it replaced, as the divider counts them.
+    /// None in a fork, which has no copy of them, and so no divider ([`Self::for_a_fork`]).
     pub messages: usize,
     pub made_at: SystemTime,
     /// An agent rewrote the user's message (`agentz_thread_edit`), rather than the user.
     #[serde(default)]
     pub by_agent: bool,
+}
+
+impl EditMark {
+    /// What a fork keeps of the mark: that an agent rewrote the message, so it's the user's
+    /// to edit there too. What it replaced stays with the thread forked from.
+    pub fn for_a_fork(&self) -> Option<Self> {
+        self.by_agent.then_some(Self {
+            messages: 0,
+            ..*self
+        })
+    }
+
+    /// Whether what it replaced can be read under a divider.
+    pub fn has_divider(&self) -> bool {
+        self.messages > 0
+    }
 }
 
 /// What an edit replaced, kept with the thread's transcript, apart from its state: clients

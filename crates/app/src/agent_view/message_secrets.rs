@@ -17,6 +17,8 @@ impl AgentView {
     /// The secret goes to a file on the thread's machine, so it takes a thread whose server
     /// is there and that takes messages.
     pub(super) fn can_add_secret(&self, cx: &App) -> bool {
+        // The server deletes an archived thread's secrets, so one added before the message that
+        // brings it back could be gone by then.
         !self.is_archived && self.thread.read(cx).connection().is_some()
     }
 
