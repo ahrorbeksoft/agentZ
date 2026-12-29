@@ -285,7 +285,9 @@ as it presents the last frame again, with no render (`quick_loading::tests`), an
 `LoadingLabel` render only when their glyph or dots change.
 `gpui`'s cached views (`Entity::cached`) are drawn again once any entity they read as they were
 drawn is notified, in their rows and menus too, and at another rem size; in Zed only the view's
-own notify counts, so what one showed of another entity it didn't observe stayed old. So a parsed
+own notify counts, so what one showed of another entity it didn't observe stayed old. What the
+views around it notify as they render counts for that frame too, and so does focus they move
+then (`Window::moved_focus_while_drawing`): neither has another frame drawn. So a parsed
 `Markdown` only notifies, where Zed's also draws every window again for the views that read it
 without showing it (`App::is_read_without_view`, left out here). While a screen reader is on,
 nothing is drawn from a cache, as in GPUI's own repository now. For tests,
@@ -3854,7 +3856,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   while its machine was offline is fetched again once it's back. Decoded thread, file, web and
   remote-icon images loaded through custom sources are counted in a 128 MiB least-recently-used
   cache (`image_assets.rs`), whose deferred end-of-frame evictions remove inactive entries from
-  GPUI's global asset cache without evicting images drawn in the current frame. Picked in
+  GPUI's global asset cache without evicting images drawn in the current frame, or shown in a
+  part that stayed as it was drawn (`Window::painted_images`). Picked in
   `design/tool-calls/` (topics 4–6): an agent's images (`message_pieces`) show as 100 × 75
   thumbnails cropped to fill, two to a row, where they are in its reply. The user's show in
   their message where they were written ("in this [image] it looks like that"), as the

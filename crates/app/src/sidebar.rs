@@ -93,7 +93,6 @@ use thread_list_rows::ThreadListRowKey;
 pub(crate) use thread_menu::delete_thread_detail;
 use undo::UndoNotice;
 
-/// How often relative activity times ("5m") are re-rendered.
 /// A card's height, and a slim row's below, in rems so they grow with Settings › Appearance ›
 /// Text size as the text in them does: 78 px and 36 px at the default size. In pixels, a
 /// larger text ran each card into the next.

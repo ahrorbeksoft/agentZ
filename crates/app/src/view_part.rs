@@ -7,11 +7,14 @@
 //! - it's notified, or anything it read while it drew: GPUI keeps the entities a view read, in
 //!   its rows and menus too. So what a part shows must come from an entity that's notified as
 //!   it changes: a time label's part needs a timer, a field set without `cx.notify()` isn't
-//!   seen.
+//!   seen. What the shell notifies as it renders is drawn in the same frame.
 //! - it's given other bounds, another text size, style or opacity, or another
 //!   [`ViewPart`] input.
 //! - the whole window is refreshed: another theme, setting, focus, window size, or active
 //!   window, a drag, a menu or a tooltip opening.
+//!
+//! A part that stays doesn't use what it shows again, so what's kept by its last use has to ask
+//! the window what shows (`image_assets.rs`).
 
 use gpui::{AnyElement, App, Context, Entity, Render, StyleRefinement, WeakEntity, Window};
 use ui::prelude::*;

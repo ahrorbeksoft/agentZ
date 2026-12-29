@@ -576,6 +576,7 @@ fn prepaint_view(
                     && element_state.cache_key.opacity.to_bits() == opacity.to_bits()
                     && !window.dirty_views.contains(&entity_id)
                     && !window.refreshing
+                    && !window.moved_focus_while_drawing()
                     // What a screen reader is told is built as elements are prepainted.
                     && !window.is_a11y_active()
                     && !window.read_notified_entity(

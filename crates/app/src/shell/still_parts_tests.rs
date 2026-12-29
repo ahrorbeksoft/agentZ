@@ -5,14 +5,18 @@
 use std::collections::BTreeMap;
 
 use agentz_protocol::Request;
+use agentz_protocol::terminal::TerminalInput;
 use agentz_protocol::thread::Entry;
 use gpui::{EntityId, Modifiers, MouseButton, TestAppContext, VisualTestContext, point};
 
 use super::frame_cost_tests::{open_full, views};
-use super::full_place::tests::{bounds, click, view};
+use super::full_place::tests::{bounds, click, key, open_file, open_five, view};
+use super::panel_tests::set_panel;
+use super::terminal_tests::list;
 use super::*;
 use crate::app_settings::ThemeMode;
 use crate::server_client::MachineStatus;
+use crate::tabbed_panel::PanelState;
 
 /// All of the window's parts, with Changes beside the thread.
 struct Drawn {
@@ -80,18 +84,23 @@ impl Drawn {
             .map(|((name, _), _)| name)
             .filter(|name| !["shell", "thread", "composer"].contains(name))
             .collect();
-        let shown = cx.update(|window, _| window.painted_frame());
-        cx.update(|window, _| window.refresh());
-        cx.run_until_parked();
-        let fresh = cx.update(|window, _| window.painted_frame());
-        let old: Vec<_> = shown.iter().filter(|item| !fresh.contains(item)).collect();
-        let missing: Vec<_> = fresh.iter().filter(|item| !shown.contains(item)).collect();
-        assert!(
-            old.is_empty() && missing.is_empty(),
-            "after {what}, shown: {old:#?}\nin place of: {missing:#?}"
-        );
+        assert_nothing_old_shows(what, cx);
         drawn
     }
+}
+
+/// What shows is what drawing everything shows.
+fn assert_nothing_old_shows(what: &str, cx: &mut VisualTestContext) {
+    let shown = cx.update(|window, _| window.painted_frame());
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    let fresh = cx.update(|window, _| window.painted_frame());
+    let old: Vec<_> = shown.iter().filter(|item| !fresh.contains(item)).collect();
+    let missing: Vec<_> = fresh.iter().filter(|item| !shown.contains(item)).collect();
+    assert!(
+        old.is_empty() && missing.is_empty(),
+        "after {what}, shown: {old:#?}\nin place of: {missing:#?}"
+    );
 }
 
 const ALL: [&str; 6] = [
@@ -283,4 +292,53 @@ fn menus_and_drags_over_a_still_part_work(cx: &mut TestAppContext) {
         cx.simulate_mouse_up(conversation, MouseButton::Left, Modifiers::none());
         blink(cx);
     });
+}
+
+/// What the shell tells a part as it draws shows in that frame, though nothing may draw
+/// another: the explorer beside a file opens to the one that takes its place.
+#[gpui::test]
+fn what_a_part_is_told_as_it_draws_shows(cx: &mut TestAppContext) {
+    let (shell, cx) = open_five(cx);
+    cx.simulate_resize(gpui::size(px(2000.), px(900.)));
+    open_file(&shell, "/tmp/demo/README.md", cx);
+    let pay = "file-row-src/pay.ts";
+    assert!(cx.debug_bounds(pay).is_none(), "its folder is folded");
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            let pay = std::path::Path::new("/tmp/demo/src/pay.ts");
+            shell.open_file_in_panel(MachineId::Local, pay, None, window, cx)
+        });
+        // Before the file is there, which draws another.
+        window.draw(cx).clear(cx);
+    });
+    assert!(cx.debug_bounds(pay).is_some());
+}
+
+/// So does the focus the shell moves as it draws: a terminal beside the thread that's given the
+/// keys while the message box has them takes what's typed next.
+#[gpui::test]
+fn focus_moved_as_the_window_is_drawn_shows(cx: &mut TestAppContext) {
+    let (shell, cx) = open_five(cx);
+    cx.simulate_resize(gpui::size(px(2000.), px(900.)));
+    list(5, &[(1, None)], cx);
+    set_panel(&shell, PanelState::Open, cx);
+    click("panel-terminal-1", cx);
+    click("composer", cx);
+    // The first key after the mouse draws everything again.
+    cx.simulate_input("a");
+    shell.update(cx, |shell, cx| shell.open_terminal(key(5), Some(1), cx));
+    cx.run_until_parked();
+    cx.simulate_input("l");
+    let sent = cx.update(|_, cx| Machines::local(cx).read(cx).sent_for_test());
+    let typed: Vec<_> = sent
+        .into_iter()
+        .filter_map(|request| match request {
+            Request::TerminalInput {
+                input: TerminalInput::Bytes(bytes),
+                ..
+            } => Some(bytes),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(typed, [b"l".to_vec()]);
 }

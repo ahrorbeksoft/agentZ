@@ -271,6 +271,12 @@ impl WindowInvalidator {
         mem::take(&mut self.inner.borrow_mut().frame_dirty)
     }
 
+    /// Whether any of `entities` was notified since the draw in progress began, or since the last
+    /// one while there's none.
+    fn notified_any(&self, entities: &FxHashSet<EntityId>) -> bool {
+        !self.inner.borrow().dirty_views.is_disjoint(entities)
+    }
+
     pub fn take_views(&self) -> FxHashSet<EntityId> {
         mem::take(&mut self.inner.borrow_mut().dirty_views)
     }
@@ -1470,6 +1476,7 @@ pub struct Window {
     /// Incremented every time focus moves. Used to invalidate a
     /// pending keyboard activation state when focus changes.
     pub(crate) focus_generation: u64,
+    focus_generation_before_draw: u64,
     pending_input: Option<PendingInput>,
     pending_modifier: ModifierState,
     pub(crate) pending_input_observers: SingleSubscriberSet<AnyObserver>,
@@ -2686,6 +2693,7 @@ impl Window {
             focus: None,
             focus_enabled: true,
             focus_generation: 0,
+            focus_generation_before_draw: 0,
             pending_input: None,
             pending_modifier: ModifierState::default(),
             pending_input_observers: SingleSubscriberSet::new(),
@@ -4176,6 +4184,7 @@ impl Window {
         if self.platform_window.prepare_frame() {
             self.refresh();
         }
+        self.focus_generation_before_draw = self.focus_generation;
         self.invalidate_entities();
         cx.entities.clear_accessed();
         debug_assert!(self.rendered_entity_stack.is_empty());
@@ -4816,17 +4825,16 @@ impl Window {
     }
 
     /// Whether an entity read while a cached view was last drawn was notified since, so its
-    /// drawing shows something old. Its menus and popovers are drawn after it, each with what
-    /// it read of its own.
+    /// drawing shows something old. That counts what the views around it notified as they
+    /// rendered in this draw, which schedules no other. Its menus and popovers are drawn after
+    /// it, each with what it read of its own.
     pub(crate) fn read_notified_entity(
         &self,
         accessed_entities: &FxHashSet<EntityId>,
         prepaint_range: &Range<PrepaintStateIndex>,
     ) -> bool {
-        if self.notified_entities.is_empty() {
-            return false;
-        }
         !accessed_entities.is_disjoint(&self.notified_entities)
+            || self.invalidator.notified_any(accessed_entities)
             || self
                 .rendered_frame
                 .deferred_draws
@@ -4842,6 +4850,12 @@ impl Window {
                         &deferred_draw.prepaint_range,
                     )
                 })
+    }
+
+    /// Whether the focus moved since the draw in progress began, as a view around the cached
+    /// ones rendered: too late for the refresh that asks for, so they're drawn again.
+    pub(crate) fn moved_focus_while_drawing(&self) -> bool {
+        self.focus_generation != self.focus_generation_before_draw
     }
 
     /// How many times a view was rendered in this window, rather than drawn from its cache.
