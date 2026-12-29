@@ -859,7 +859,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   `shell/mobile_home.rs`, `sidebar/phone_home.rs`, `sidebar/phone_gestures.rs`, `touch_pan.rs`,
   `edge_swipe.rs`, `settings_page/phone.rs`; `design/mobile-view`): the web app under 640 px
   shows one phone page at a time. The Threads home is the sidebar drawn as Needs you / Working /
-  Recent, then its Shells and Workspaces shelves, behind the phone search; opening a thread
+  Recent, then its Shells and Workspaces shelves, behind the phone search, only the rows in view
+  made (`fixed_rows.rs`); opening a thread
   pushes it under its own back header. The list is the route `/` and a
   pushed thread its own (`shell/routes.rs`), so going back (the header's chevron, the edge
   swipe, the browser's Back) closes the thread and the URL and title follow; no draft opens
@@ -1510,7 +1511,9 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   are rows of their own: a frame lays out only the rows in view, each on its own. Laid out whole, a page of
   nested flex columns took taffy a measure of each label twice per column around it, and an
   agent with seven accounts scrolled at 20 to 30 fps. The rows out of view are measured again
-  on each frame that isn't a scroll, since anything else may have changed their height.
+  on each frame that isn't a scroll, since anything else may have changed their height, except
+  those of one height whatever is in them (`RowHeight`). A card that can have hundreds of those,
+  as Storage's do, makes each only as it's laid out (`CardRow::lazy`).
 - **Shared** (`shared_settings.rs`, `settings_page/sharing.rs`, `Machines::sync_shared_settings`;
   `design/settings-2` topic 2, t3code's scope menu): the machine picker of General (server &
   experimental switches), Threads (auto-archive), Subthreads (native subagents & limit),
@@ -3284,7 +3287,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   thoughts between two messages as one line in t3code's words ("Read 2 files, ran 1 command,
   and performed 1 other action", `summarize_work`) with the icon of what it mostly did
   (`group_icon`), opening to its steps, which scroll past 18 rem with a scrollbar
-  (`render_group_steps`, t3code's `ExpandedWorkGroupEntries`): while they show their end, a
+  (`render_group_steps`, t3code's `ExpandedWorkGroupEntries`; of the closed ones whose height was
+  measured only those in view are made, `known_row`): while they show their end, a
   step coming scrolls into view (`shouldFollowWorkGroupAppend`), and scrolled up they stay
   put; a step opened among them opens under its row and the box grows by it
   (`expandedContentHeight`: a spacer after the rows takes back what they overflow 18 rem by
@@ -3444,7 +3448,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   the agent's terminals and images. A call that's no file or command opens to its answer in
   words instead (`tool_calls/answer.rs`, `agent_view/tool_call_body.rs`; `design/small-and-wide`
   topics 10, 32 and 35): an object's fields as lines of a dim name and its value, a list one
-  item a line (only those in view are drawn, `fixed_rows.rs`), text as Markdown when it's
+  item a line (only those in view are drawn, `fixed_rows.rs`, as an edit's lines are,
+  `agent_view/diff_lines.rs`), text as Markdown when it's
   written in it (up to 40 KB, then Show All), a search's results a line each with a globe,
   the title and the site, which open in the browser, and what an MCP call asked for folded
   under Request at the foot. No site's icon is fetched, which would tell the site or someone
@@ -5951,7 +5956,9 @@ t3code's checkpoints (`apps/server/src/checkpointing/`).
   (`base...HEAD`, the base being the branch's `gh-merge-base`, the remote's default branch, or
   `main`/`master`, as t3code finds it), Latest turn, and Turn ▸ any finished turn with when it
   finished. The working tree and branch changes are fetched again every 5 seconds while shown,
-  t3code's 5-second staleness. Before the first answer, up to four 32-pixel file-header
+  t3code's 5-second staleness. Behind another tab or under Settings nothing is asked for
+  (`DiffPanel::set_shown`): in front again it loads what may have changed, which a finished
+  turn's changes can't have. A line past 2,000 characters is drawn cut. Before the first answer, up to four 32-pixel file-header
   placeholders pulse in t3code's stepped 2.4-second cycle (`diff_panel/loading.rs`). Files and
   hunks, Viewed (a file reopens when it changes). With the panel focused, ⌥↓ marks the current
   file Viewed, collapses it and puts the next unviewed file at the top, ⇧⌥↓ only moves on, and
@@ -6101,7 +6108,8 @@ Zed's `terminal` and `terminal_view`, t3code's drawer, herdr's surface interest.
   client keeps one frame, changed rows replaced in place (`TerminalFrame::apply`), which the
   element shares (`Terminal::shared_frame`) rather than copies. The element works out a
   style once per run of cells and each contrast once (Zed's contrast cache), and merges
-  backgrounds into rectangles in one pass, in the order Zed's merge gives. The
+  backgrounds into rectangles in one pass, in the order Zed's merge gives, and block characters
+  in one pass too, where Zed compares each pair: a picture made of them has thousands. The
   font size follows the app's text size (Text size, under Window, sidebar and settings).
   A terminal is subscribed only while one of its views may
   be on screen: the shell hides the terminal threads kept open but not shown, and the threads'

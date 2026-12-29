@@ -5,8 +5,8 @@ use agentz_protocol::terminal::{
 
 use super::colors::{is_app_chosen_exact_color, rgb_for_index};
 use super::grid_layout::{
-    BackgroundRegion, LayoutPoint, collect_block_element_regions, merge_background_regions,
-    merge_background_rows, run_cells, sextant_char_to_filled_bits,
+    BackgroundRegion, LayoutPoint, collect_block_element_regions, merge_background_rows,
+    merge_block_regions, run_cells, sextant_char_to_filled_bits,
 };
 use super::overlays::{character_at, match_rects, selection_rects};
 use super::*;
@@ -36,10 +36,82 @@ fn test_block_element_rects_merge_across_adjacent_full_blocks() {
             &mut regions,
         ));
     }
-    let merged = merge_background_regions(regions);
+    let merged = merge_block_regions(regions);
     assert_eq!(
         merged,
         vec![BackgroundRegion::with_extents(0, 0, 23, 23, color)]
+    );
+}
+
+/// A screenful of block characters in many colors, as a picture in a terminal is, is painted as
+/// it was given, in fewer rectangles than cells and as soon as a frame needs it: comparing each
+/// rectangle with every other took this one a quarter of a second in a release build.
+#[test]
+fn a_picture_of_block_characters_is_merged_in_one_pass() {
+    const COLUMNS: i32 = 200;
+    const LINES: i32 = 60;
+    let mut seed = 7u32;
+    let mut random = move |range: usize| {
+        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        (seed >> 16) as usize % range
+    };
+    let mut regions = Vec::new();
+    for line in 0..LINES {
+        for column in 0..COLUMNS {
+            // Half blocks, a quadrant and sextants, which are several rectangles a cell.
+            let character = ['▀', '▄', '█', '▚', '\u{1FB13}', '\u{1FB0B}'][random(6)];
+            let color = gpui::hsla(random(6) as f32 / 6., 0.5, 0.5, 1.);
+            let point = LayoutPoint::new(line, column);
+            assert!(collect_block_element_regions(
+                point,
+                character,
+                color,
+                &mut regions
+            ));
+        }
+    }
+    let paint = |regions: &[BackgroundRegion]| {
+        let (width, height) = (COLUMNS as usize * 8, LINES as usize * 24);
+        let mut picture = vec![None; width * height];
+        for region in regions {
+            for line in region.start_line..=region.end_line {
+                for column in region.start_col..=region.end_col {
+                    let painted = &mut picture[line as usize * width + column as usize];
+                    assert_eq!(*painted, None, "no part is painted twice");
+                    *painted = Some(region.color);
+                }
+            }
+        }
+        picture
+    };
+    let given = paint(&regions);
+    let count = regions.len();
+    let start = std::time::Instant::now();
+    let merged = merge_block_regions(regions);
+    // Some 20 ms unoptimized, where the pairs took over 10 seconds.
+    assert!(start.elapsed() < std::time::Duration::from_secs(2));
+    assert!(merged.len() < count, "{} of {count}", merged.len());
+    assert!(paint(&merged) == given, "the same picture");
+}
+
+/// Sextants are pushed line by line within a cell, so a row of them is joined by the merge
+/// alone.
+#[test]
+fn sextants_side_by_side_are_one_rectangle() {
+    let color = gpui::red();
+    let mut regions = Vec::new();
+    for column in 0..3 {
+        // All but the last line of the cell, which are the two upper thirds.
+        assert!(collect_block_element_regions(
+            LayoutPoint::new(0, column),
+            '\u{1FB0E}',
+            color,
+            &mut regions,
+        ));
+    }
+    assert_eq!(
+        merge_block_regions(regions),
+        vec![BackgroundRegion::with_extents(0, 0, 15, 23, color)]
     );
 }
 
@@ -53,9 +125,47 @@ fn test_background_region_merge() {
         BackgroundRegion::new(1, 1, color),
     ];
     assert_eq!(
-        merge_background_regions(regions),
+        merge_block_regions(regions),
         vec![BackgroundRegion::with_extents(0, 0, 1, 1, color)]
     );
+}
+
+/// Zed's `merge_background_regions`, which compares each region with every other.
+fn zeds_merge(mut merged: Vec<BackgroundRegion>) -> Vec<BackgroundRegion> {
+    let can_merge = |one: &BackgroundRegion, other: &BackgroundRegion| {
+        if one.color != other.color {
+            return false;
+        }
+        if one.start_line == other.start_line && one.end_line == other.end_line {
+            return one.end_col + 1 == other.start_col || other.end_col + 1 == one.start_col;
+        }
+        one.start_col == other.start_col
+            && one.end_col == other.end_col
+            && (one.end_line + 1 == other.start_line || other.end_line + 1 == one.start_line)
+    };
+    let mut changed = true;
+    while changed {
+        changed = false;
+        let mut i = 0;
+        while i < merged.len() {
+            let mut j = i + 1;
+            while j < merged.len() {
+                if can_merge(&merged[i], &merged[j]) {
+                    let other = merged.remove(j);
+                    let region = &mut merged[i];
+                    region.start_line = region.start_line.min(other.start_line);
+                    region.start_col = region.start_col.min(other.start_col);
+                    region.end_line = region.end_line.max(other.end_line);
+                    region.end_col = region.end_col.max(other.end_col);
+                    changed = true;
+                } else {
+                    j += 1;
+                }
+            }
+            i += 1;
+        }
+    }
+    merged
 }
 
 /// The one-pass merge of background rows gives what Zed's merge gives, in the same order, for
@@ -97,10 +207,7 @@ fn background_rows_merge_as_zeds_merge_does() {
                 column += width;
             }
         }
-        assert_eq!(
-            merge_background_rows(spans.clone()),
-            merge_background_regions(spans)
-        );
+        assert_eq!(merge_background_rows(spans.clone()), zeds_merge(spans));
     }
 }
 

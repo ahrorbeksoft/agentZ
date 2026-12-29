@@ -17,7 +17,7 @@ use agentz_protocol::thread::ConnectionStatus;
 use gpui::{AnyElement, App, Context, Entity, Window};
 use ui::{Switch, Tooltip, prelude::*};
 
-use super::rows::render_loading_row;
+use super::rows::{framed_rows, render_loading_row};
 use super::{
     AccountView, AgentPanel, ContentRow, SettingsPage, account_entry, render_row, render_section,
     skills, with_offers,
@@ -629,18 +629,7 @@ impl SettingsPage {
                     .into_any_element(),
             );
         }
-        let last = pieces.len() - 1;
-        rows.extend(pieces.into_iter().enumerate().map(|(index, piece)| {
-            let card = div()
-                .border_x_1()
-                .border_color(colors.border)
-                .bg(colors.panel_background)
-                .when(index == 0, |card| card.border_t_1().rounded_t_lg())
-                .when(index == last, |card| card.border_b_1().rounded_b_lg())
-                .child(piece)
-                .into_any_element();
-            ContentRow::new(card, if index == 0 { rems(0.625) } else { rems(0.) })
-        }));
+        rows.extend(framed_rows(pieces, rems(0.625), cx));
         rows
     }
 

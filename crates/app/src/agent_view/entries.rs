@@ -64,6 +64,7 @@ impl AgentView {
                 continue;
             };
             changed.push(index);
+            self.forget_step_height(index);
             self.sync_entry(index, &entry, cx);
         }
         let live_markdowns: HashSet<MarkdownKey> = self

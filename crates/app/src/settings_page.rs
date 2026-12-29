@@ -94,7 +94,7 @@ pub(crate) use machines_page::handoff_failed_message;
 use project_page::next_copy;
 pub(crate) use restart_updates::{RestartStops, restart_update_message, stops_phrase};
 use rows::{
-    ContentRow, content_list_items, on_page, render_row, render_row_with_note, render_rows,
+    ContentRow, RowHeight, content_list_items, on_page, render_row, render_row_with_note,
     render_section, render_section_with_actions, render_section_with_note,
 };
 pub(crate) use rows::{render_row_description, render_row_title, render_section_title};
@@ -299,6 +299,9 @@ pub struct SettingsPage {
     /// made each frame of a scroll slow (taffy measures every row again at each level of
     /// nesting), so a frame lays out the rows in view, each on its own.
     content_list: ListState,
+    /// The rows' heights that don't change with what's in them, and the text size they were
+    /// measured at.
+    content_heights: (Vec<Option<RowHeight>>, Pixels),
     /// How far the content was scrolled when it was last drawn, which tells a scroll's frames
     /// from changes to its rows.
     content_scroll_top: ListOffset,
@@ -480,6 +483,7 @@ impl SettingsPage {
             nav_scroll: ScrollHandle::new(),
             _project_skills_load: None,
             content_list: ListState::new(0, ListAlignment::Top, px(0.)).measure_all(),
+            content_heights: (Vec::new(), px(0.)),
             content_scroll_top: ListOffset::default(),
             registry_scroll: UniformListScrollHandle::new(),
             mobile_detail_open: false,
@@ -754,10 +758,12 @@ impl SettingsPage {
                 self.sharing_header(window, cx),
                 self.render_sharing(window, cx),
             ),
-            Section::Storage => (
-                self.storage_header(window, cx),
-                self.render_storage(window, cx),
-            ),
+            Section::Storage => {
+                return (
+                    self.storage_header(window, cx),
+                    self.render_storage(window, cx),
+                );
+            }
             Section::Project(key) => match self.project(key, cx) {
                 Some(project) => (
                     self.project_header(key, window, cx),
@@ -780,6 +786,11 @@ impl SettingsPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let mut heights: Vec<Option<RowHeight>> = rows.iter().map(ContentRow::height).collect();
+        // The last row has the page's margin under it.
+        if let Some(last) = heights.last_mut() {
+            *last = None;
+        }
         let items = content_list_items(rows);
         let count = items.len();
         let listed = self.content_list.item_count();
@@ -804,8 +815,32 @@ impl SettingsPage {
                         .is_none_or(|bounds| bounds.top() >= viewport_bottom)
                 })
                 .unwrap_or(count);
-            self.content_list.remeasure_items(0..first_in_view);
-            self.content_list.remeasure_items(after_view..count);
+            let rem = window.rem_size();
+            let (measured, measured_rem) =
+                std::mem::replace(&mut self.content_heights, (heights.clone(), rem));
+            // One as tall as what was there before keeps its height: a card can have a
+            // thousand of them.
+            let keeps_height = |index: usize| {
+                let height = heights.get(index).copied().flatten();
+                height.is_some()
+                    && measured_rem == rem
+                    && measured.get(index).copied().flatten() == height
+            };
+            for out_of_view in [0..first_in_view, after_view..count] {
+                let mut start = None;
+                for index in out_of_view.clone() {
+                    if keeps_height(index) {
+                        if let Some(start) = start.take() {
+                            self.content_list.remeasure_items(start..index);
+                        }
+                    } else {
+                        start.get_or_insert(index);
+                    }
+                }
+                if let Some(start) = start {
+                    self.content_list.remeasure_items(start..out_of_view.end);
+                }
+            }
         }
 
         let items = Rc::new(RefCell::new(items));

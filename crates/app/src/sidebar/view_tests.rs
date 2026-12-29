@@ -902,6 +902,40 @@ fn snoozed_threads_wait_on_their_shelf_until_woken(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("woke-mark-2").is_none());
 }
 
+/// The shelves stay at the bottom in the first frame after one opens: its new rows were taken
+/// for cards, too tall to fit, so all the shelves were drawn right under the cards once.
+#[gpui::test]
+fn a_shelf_opens_at_the_bottom_at_once(cx: &mut TestAppContext) {
+    let (sidebar, store, cx) = new_sidebar(cx);
+    let later = crate::clock::now() + Duration::from_secs(60 * 60);
+    let mut threads: Vec<Thread> = (1..=5)
+        .map(|id| snoozed(thread(id, false, None), later))
+        .collect();
+    threads.push(thread(6, false, None));
+    show(&store, threads, cx);
+    let row_tops = |sidebar: &Sidebar| {
+        (0..sidebar.thread_list.item_count())
+            .map(|row| {
+                let bounds = sidebar.thread_list.bounds_for_item(row);
+                bounds.map(|bounds| f32::from(bounds.top()).round())
+            })
+            .collect::<Vec<_>>()
+    };
+    for _ in 0..2 {
+        // Drawn once, before what that frame asks for can correct it.
+        let first = cx.update(|window, cx| {
+            sidebar.update(cx, |sidebar, cx| {
+                sidebar.snoozed_expanded = !sidebar.snoozed_expanded;
+                cx.notify();
+            });
+            window.draw(cx).clear(cx);
+            row_tops(sidebar.read(cx))
+        });
+        cx.run_until_parked();
+        assert_eq!(first, sidebar.read_with(cx, |sidebar, _| row_tops(sidebar)));
+    }
+}
+
 /// A thread back from its snooze, on time or early because a turn finished, is on the
 /// cards marked Woke until the mark is clicked, which stays among the buttons under the
 /// mouse.

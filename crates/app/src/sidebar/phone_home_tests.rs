@@ -118,6 +118,48 @@ fn phone_search_leaves_only_matching_rows(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("phone-row-local-1").is_none());
 }
 
+/// Only the rows in view are made, in the sections and in the search, which a letter fills with
+/// most of the archive; the rest come as they're scrolled to.
+#[gpui::test]
+fn only_the_rows_in_view_are_made(cx: &mut TestAppContext) {
+    let (sidebar, store, cx) = new_sidebar(cx);
+    show_snapshot(
+        &store,
+        ProjectsSnapshot {
+            threads: (1..=200).map(|id| thread(id, false, None)).collect(),
+            ..Default::default()
+        },
+        cx,
+    );
+    phone(cx);
+    let drawn = |cx: &mut gpui::VisualTestContext| {
+        (1..=200)
+            .filter_map(|id| cx.debug_bounds(format!("phone-row-local-{id}").leak()))
+            .collect::<Vec<_>>()
+    };
+    for query in ["", "thread"] {
+        sidebar.update(cx, |sidebar, cx| {
+            sidebar.phone_home_scroll.set_offset(Default::default());
+            sidebar
+                .search
+                .update(cx, |search, cx| search.set_text(query, cx));
+        });
+        cx.run_until_parked();
+        let rows = drawn(cx);
+        assert!((8..=14).contains(&rows.len()), "{} rows", rows.len());
+        assert!(rows.iter().all(|row| row.size == size(px(390.), px(68.))));
+
+        sidebar.update(cx, |sidebar, cx| {
+            sidebar.phone_home_scroll.scroll_to_bottom();
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let rows = drawn(cx);
+        assert!((8..=14).contains(&rows.len()), "{} rows", rows.len());
+        assert!(rows.iter().any(|row| row.bottom() <= px(844.)));
+    }
+}
+
 #[gpui::test]
 fn desktop_width_has_no_phone_home(cx: &mut TestAppContext) {
     let (_sidebar, store, cx) = new_sidebar(cx);

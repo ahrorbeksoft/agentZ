@@ -34,6 +34,7 @@ mod delegation;
 mod delivery;
 mod described_calls;
 mod dictation;
+mod diff_lines;
 mod drafts;
 mod entries;
 mod failed_turns;

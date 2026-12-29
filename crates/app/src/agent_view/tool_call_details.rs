@@ -2,20 +2,18 @@
 
 use std::path::Path;
 
-use agentz_protocol::thread::{DiffLineKind, FileDiff, ToolCall};
+use agentz_protocol::thread::{FileDiff, ToolCall};
 use gpui::{AnyElement, Context, Pixels, Window};
 use markdown::MarkdownElement;
 use ui::{ScrollAxes, prelude::*};
 
 use crate::tool_calls;
 
+use super::diff_lines::{DiffLines, render_diff_lines};
 use super::format::diff_stat;
 use super::rendered_markdown::prose_style;
 use super::work_groups::work_row_color;
 use super::{AgentView, with_scrollbar};
-
-/// Unchanged lines shown around an edit, like a diff editor's context.
-const DIFF_CONTEXT_LINES: usize = 3;
 
 impl AgentView {
     /// One file's change in an edit: a header with its icon, its path, the lines it added and
@@ -31,16 +29,8 @@ impl AgentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let colors = cx.theme().colors();
         let border = Self::tool_card_border_color(cx);
-        let hunk = diff.numbered_hunk(DIFF_CONTEXT_LINES);
-        let (added, removed) =
-            hunk.iter()
-                .fold((0, 0), |(added, removed), (kind, _, _)| match kind {
-                    DiffLineKind::Added => (added + 1, removed),
-                    DiffLineKind::Removed => (added, removed + 1),
-                    DiffLineKind::Context => (added, removed),
-                });
+        let lines = DiffLines::kept(format!("tool-diff-lines-{entry}-{part}"), diff, window, cx);
         let icon = match tool_calls::file_icon(&diff.path, cx) {
             Some(icon_path) => Icon::from_path(icon_path),
             None => Icon::new(IconName::File),
@@ -65,77 +55,19 @@ impl AgentView {
                     .truncate()
                     .font_buffer(cx)
                     .text_size(rems_from_px(12_f32))
-                    .text_color(colors.text)
+                    .text_color(cx.theme().colors().text)
                     .child(tool_calls::display_path(
                         &diff.path.to_string_lossy(),
                         folder,
                     )),
             )
-            .child(div().flex_none().child(diff_stat(added, removed)));
-        let widest = hunk
-            .iter()
-            .filter_map(|(_, number, _)| *number)
-            .max()
-            .map(|number| number.to_string().len());
-        let lines =
-            v_flex()
-                .debug_selector(move || format!("tool-diff-lines-{entry}-{part}"))
-                .flex_none()
-                .min_w_full()
-                .children(hunk.into_iter().enumerate().map(
-                    |(line_index, (kind, number, line))| {
-                        let (marker, background) = match kind {
-                            DiffLineKind::Context => ("", None),
-                            DiffLineKind::Removed => {
-                                ("−", Some(colors.editor_diff_hunk_deleted_background))
-                            }
-                            DiffLineKind::Added => {
-                                ("+", Some(colors.editor_diff_hunk_added_background))
-                            }
-                        };
-                        h_flex()
-                            .min_w_full()
-                            .pl_1()
-                            .whitespace_nowrap()
-                            .when_some(background, |this, background| this.bg(background))
-                            .when(kind == DiffLineKind::Context, |this| {
-                                this.text_color(colors.text_muted)
-                            })
-                            .when_some(widest, |this, widest| {
-                                this.child(
-                                    div()
-                                        .w(gutter_width(widest))
-                                        .flex_none()
-                                        .pr(GUTTER_PADDING)
-                                        .text_right()
-                                        .text_color(colors.editor_line_number)
-                                        .child(
-                                            number
-                                                .map(|number| number.to_string())
-                                                .unwrap_or_default(),
-                                        ),
-                                )
-                            })
-                            .child(
-                                div()
-                                    .w(px(14.))
-                                    .flex_none()
-                                    .text_center()
-                                    .text_color(colors.text_muted)
-                                    .child(marker),
-                            )
-                            .child(
-                                div()
-                                    .when(line_index == 0, |this| {
-                                        this.debug_selector(move || {
-                                            format!("tool-diff-line-{entry}-{part}")
-                                        })
-                                    })
-                                    .pr(px(10.))
-                                    .child(line.to_string()),
-                            )
-                    },
-                ));
+            .child(
+                div()
+                    .flex_none()
+                    .child(diff_stat(lines.added, lines.removed)),
+            );
+        let line_height = rems_from_px(if self.is_phone() { 19_f32 } else { 18_f32 });
+        let row_height = line_height.to_pixels(window.rem_size());
         let scroller = div()
             .id(ElementId::Name(format!("tool-diff-{entry}-{part}").into()))
             .debug_selector(move || format!("tool-diff-{entry}-{part}"))
@@ -146,8 +78,8 @@ impl AgentView {
             .py_1()
             .font_buffer(cx)
             .text_size(rems_from_px(12_f32))
-            .line_height(rems_from_px(if self.is_phone() { 19_f32 } else { 18_f32 }))
-            .child(lines);
+            .line_height(line_height)
+            .child(render_diff_lines(&lines, (entry, part), row_height, cx));
         v_flex()
             .when(with_header, |this| this.child(header))
             .child(with_scrollbar(

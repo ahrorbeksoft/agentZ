@@ -234,6 +234,31 @@ fn long_line_numbers_do_not_wrap(cx: &mut gpui::TestAppContext) {
     }
 }
 
+/// A line of a million characters, as a minified script is, is drawn cut: whole, each frame
+/// with its row in it would lay every one of them out.
+#[gpui::test]
+fn a_very_long_line_is_drawn_cut(cx: &mut gpui::TestAppContext) {
+    let patch = format!(
+        "diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -1 +1,2 @@\n+{}\n+last\n",
+        "let a=1;".repeat(125_000)
+    );
+    let diff = ready_diff(&patch, false);
+    let client = test_client(cx);
+    client.update(cx, |client, _| {
+        client.answer_for_test(move |request| match request {
+            Request::ThreadDiff { .. } => Some(Response::ThreadDiff(diff.clone())),
+            _ => None,
+        });
+    });
+    let (panel, cx) = cx.add_window_view(|_, cx| DiffPanel::new(client.clone(), ThreadId(2), cx));
+    cx.simulate_resize(gpui::size(px(900.), px(800.)));
+    cx.run_until_parked();
+    // The file's header, its hunk's and the two lines.
+    let last = panel.read_with(cx, |panel, _| panel.list_state.bounds_for_item(3));
+    let last = last.expect("the line after it is in view");
+    assert!(last.top() < px(800.), "{last:?}");
+}
+
 /// A load fails while the machine is away, so Changes loads again once it's back.
 #[gpui::test]
 fn changes_load_again_once_the_machine_is_back(cx: &mut gpui::TestAppContext) {

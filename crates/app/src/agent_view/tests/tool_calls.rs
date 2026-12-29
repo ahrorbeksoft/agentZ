@@ -602,6 +602,59 @@ fn a_tool_call_without_output_doesnt_open(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("tool-call-card-1").is_none());
 }
 
+/// A written file of thousands of lines makes only the lines in view: all of them were compared
+/// and laid out on every frame its card was near the view.
+#[gpui::test]
+fn an_opened_edit_makes_only_the_lines_in_view(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let mut edit = completed_call("write", "Write", acp::ToolKind::Edit, None);
+    edit.diffs = vec![FileDiff {
+        path: "/tmp/demo/long.ts".into(),
+        old_text: None,
+        new_text: "const line = 1;\n".repeat(3_000),
+        start_line: Some(1),
+    }];
+    let entries = |edit: &ToolCall| {
+        vec![
+            Entry::UserMessage("Write it".into()),
+            Entry::ToolCall(edit.clone()),
+            Entry::AgentMessage("Done.".into()),
+        ]
+    };
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(entries(&edit), cx)
+    });
+    cx.run_until_parked();
+    open_work(&view, cx);
+    click("tool-call-row-1", cx);
+
+    let lines = |cx: &mut VisualTestContext| {
+        cx.debug_bounds("tool-diff-lines-1-0")
+            .expect("the diff's lines")
+            .size
+            .height
+    };
+    let drawn = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            let added = cx.theme().colors().editor_diff_hunk_added_background;
+            let added = gpui::solid_background(added);
+            let quads = window.painted_quads();
+            quads.iter().filter(|quad| quad.background == added).count()
+        })
+    };
+    assert_eq!(lines(cx), px(3_000. * 18.));
+    assert!((15..40).contains(&drawn(cx)), "{} lines", drawn(cx));
+    // The card shows the edit as it is now.
+    edit.diffs[0].new_text = "const line = 2;\n".repeat(4);
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(entries(&edit), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(lines(cx), px(4. * 18.));
+    assert_eq!(drawn(cx), 4);
+}
+
 /// A long diff line is wider than its card and scrolls sideways inside it, while a vertical
 /// wheel keeps scrolling the conversation (`design/mobile-view`, topic 7 A).
 #[gpui::test]

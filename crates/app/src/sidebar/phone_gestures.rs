@@ -478,7 +478,7 @@ impl Sidebar {
                                         .rounded(px(12.))
                                         .bg(colors.elevated_surface_background)
                                         .overflow_hidden()
-                                        .child(self.render_phone_row_content(row, true, cx)),
+                                        .child(self.render_phone_row_content(&row, true, cx)),
                                 ),
                         )
                         .child(
