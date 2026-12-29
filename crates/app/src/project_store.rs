@@ -66,6 +66,8 @@ pub enum ProjectStoreEvent {
     /// The user snoozed, archived or unpinned the thread from this app, which offers to undo
     /// it for a moment.
     Undoable(ThreadId, ThreadUndo),
+    /// The thread is deleted from this app, rather than by its server or another app.
+    Deleting(ThreadId),
     /// The user discarded a thread's draft from this app, with what its composer typed last and
     /// hasn't saved yet.
     DraftDiscarded(ThreadId),
@@ -851,6 +853,8 @@ impl ProjectStore {
             return;
         }
         self.store.delete_thread(id);
+        // Before its views see that it's gone, which would make a draft again (`rescue_draft`).
+        cx.emit(ProjectStoreEvent::Deleting(id));
         cx.notify();
         self.send_change(Request::DeleteThread(id), cx)
     }

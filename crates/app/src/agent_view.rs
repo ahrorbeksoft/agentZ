@@ -734,11 +734,18 @@ impl AgentView {
                 this.schedule_find_rescan(cx);
                 cx.notify();
             }),
-            cx.subscribe(&store, |this, _, event: &ProjectStoreEvent, cx| {
-                if matches!(event, ProjectStoreEvent::DraftDiscarded(id) if *id == this.thread_id) {
-                    this.discard_unsent_text(cx);
-                }
-            }),
+            cx.subscribe(
+                &store,
+                |this, _, event: &ProjectStoreEvent, cx| match event {
+                    ProjectStoreEvent::DraftDiscarded(id) if *id == this.thread_id => {
+                        this.discard_unsent_text(cx)
+                    }
+                    ProjectStoreEvent::Deleting(id) if *id == this.thread_id => {
+                        this.forget_draft_record()
+                    }
+                    _ => {}
+                },
+            ),
             // The agent's display name and icon come from the registry, which may load later.
             cx.observe(&registry, |_, _, cx| cx.notify()),
             cx.observe(&store, |this, _, cx| {

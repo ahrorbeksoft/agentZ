@@ -76,6 +76,12 @@ impl AgentView {
         }
     }
 
+    /// The draft is being deleted here, so it isn't made again. Back, as when that fails, it's
+    /// noted again.
+    pub(super) fn forget_draft_record(&mut self) {
+        self.draft_record = None;
+    }
+
     /// Whether the view has a draft's text its server doesn't, so it outlives the thread.
     pub(crate) fn outlives_thread(&self, cx: &App) -> bool {
         self.draft_record.is_some() && self.has_unkept_text(cx)

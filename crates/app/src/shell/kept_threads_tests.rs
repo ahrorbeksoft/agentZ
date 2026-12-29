@@ -373,6 +373,46 @@ fn a_draft_made_again_behind_another_thread_stays_there(cx: &mut TestAppContext)
     )));
 }
 
+/// A draft the user deletes stays deleted, though what was typed last wasn't saved yet.
+#[gpui::test]
+fn a_deleted_draft_is_not_made_again(cx: &mut TestAppContext) {
+    let (store, _) = init_for_drafts(cx);
+    cx.update(install_mock_agent);
+    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
+    store.update(cx, |store, cx| {
+        store.set_snapshot(
+            ProjectsSnapshot {
+                projects: vec![demo_project(1, "/tmp/demo")],
+                threads: vec![thread_record(8, true, None), thread_record(10, true, None)],
+                ..Default::default()
+            },
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    let client = cx.update(|_, cx| Machines::local(cx));
+    answer_subscriptions(&client, Rc::new(Cell::new(true)), Rc::default(), cx);
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open_thread(local_thread(8), window, cx)
+    });
+    cx.run_until_parked();
+    cx.simulate_input("fix the header");
+    store.update(cx, |store, cx| store.delete_thread(ThreadId(8), cx));
+    cx.run_until_parked();
+    assert!(sent(cx).contains(&Request::DeleteThread(ThreadId(8))));
+    // The new draft the shell shows in its place is an empty one.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    cx.run_until_parked();
+    shell.read_with(cx, |shell, _| {
+        assert!(shell.agent_view(local_thread(8)).is_none(), "its view goes")
+    });
+    assert!(!sent(cx).iter().any(|request| matches!(
+        request,
+        Request::SetUnsentText { thread_id, text: Some(_), .. } if *thread_id != ThreadId(8)
+    )));
+}
+
 /// A draft its server removed while the machine was away, typed in meanwhile, is made again
 /// there with the text, in its place.
 #[gpui::test]
