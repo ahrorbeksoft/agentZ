@@ -610,7 +610,8 @@ impl AgentAccounts {
         self.choices(account)?.color.as_deref()
     }
 
-    /// Rename's name for the account, else the email or name its last read found.
+    /// Rename's name for the account, else the email or name its last read found, or for one
+    /// agentZ reads nothing of, the email the agent said it logged in to.
     pub fn name(&self, account: Option<AccountId>) -> Option<String> {
         let label = self.choices(account)?.label.clone();
         label
@@ -621,6 +622,11 @@ impl AgentAccounts {
             .or_else(|| {
                 let identity = &self.account(account?)?.synced_from.as_ref()?.identity;
                 identity.email.clone().or_else(|| identity.name.clone())
+            })
+            .or_else(|| {
+                let identity = self.account(account?)?.settings.login_identity.as_ref()?;
+                // An API key's says where the key came from, which is no name.
+                (identity.kind == "account").then(|| identity.key.clone())?
             })
     }
 
@@ -1084,6 +1090,21 @@ mod tests {
             },
             read_at: SystemTime::UNIX_EPOCH,
         };
+        // What the agent said as it logged in names an account nothing was read of yet.
+        let logged_in_as = |kind: &str, key: &str| projects::LoginIdentity {
+            kind: kind.into(),
+            key: Some(key.into()),
+        };
+        let mut identify = |identity| {
+            let account = accounts.account_mut(id).expect("the account");
+            account.settings.login_identity = Some(identity);
+            accounts.name(Some(id))
+        };
+        assert_eq!(identify(logged_in_as("api_key", "$AGENT_API_KEY")), None);
+        assert_eq!(
+            identify(logged_in_as("account", "new@example.com")).as_deref(),
+            Some("new@example.com")
+        );
         accounts.set_status(Some(id), read("work@example.com"));
         assert_eq!(accounts.name(Some(id)).as_deref(), Some("work@example.com"));
         accounts
