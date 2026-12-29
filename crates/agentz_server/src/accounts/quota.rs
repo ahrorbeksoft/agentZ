@@ -1,6 +1,6 @@
 //! An account's limits from the quota its agent reports over ACP (`quota/status` and its
 //! updates): pools of meters, mapped onto the windows the readers give. Each meter with a
-//! percentage is a window, named by its length as the readers name theirs ("Session",
+//! percentage is a window, named by its length as the readers name theirs ("5-hour",
 //! "Weekly"), and one of a later pool after that pool ("Weekly · Opus", as Claude's reader
 //! names a model's week). A pool of money (Claude's extra usage, Codex's credits) is the
 //! account's extra usage, in the readers' words. The snapshot leaves what the reader found of the login (email,
@@ -17,7 +17,7 @@ use agent_client_protocol::v1::schema as acp;
 use agent_thread::parse_quota_time;
 use agentz_protocol::accounts::{AccountStatus, ExtraUsage, LimitWindow};
 
-use super::claude::{format_money, is_personal_plan, usage_credits_line};
+use super::claude::{format_money, is_personal_plan, usage_credits_line, usage_credits_off};
 use super::codex::credits_left;
 
 /// The pool Claude Agent reports its usage credits in, and Codex its credits.
@@ -151,7 +151,6 @@ fn window(pool: &acp::QuotaPool, meter: &acp::QuotaMeter, first_pool: bool) -> O
     let length = meter.window.as_deref().and_then(parse_duration);
     let base = length
         .and_then(length_name)
-        .map(str::to_string)
         .or_else(|| meter.label.clone())
         .or_else(|| pool.label.clone())
         .unwrap_or_else(|| meter.meter_id.0.to_string());
@@ -168,14 +167,20 @@ fn window(pool: &acp::QuotaPool, meter: &acp::QuotaMeter, first_pool: bool) -> O
 }
 
 /// The readers' names for windows by their length.
-fn length_name(length: Duration) -> Option<&'static str> {
+fn length_name(length: Duration) -> Option<String> {
     match length.as_secs() {
-        secs if secs > 0 && secs <= 12 * HOUR => Some("Session"),
-        DAY => Some("Daily"),
-        secs if secs == 7 * DAY => Some("Weekly"),
-        secs if (28 * DAY..=31 * DAY).contains(&secs) => Some("Monthly"),
+        secs if secs > 0 && secs <= 12 * HOUR => Some(hours_name(length)),
+        DAY => Some("Daily".into()),
+        secs if secs == 7 * DAY => Some("Weekly".into()),
+        secs if (28 * DAY..=31 * DAY).contains(&secs) => Some("Monthly".into()),
         _ => None,
     }
+}
+
+/// A short window's name, "5-hour": the one name for it whichever agent has it, and whether
+/// its reader or the running agent reported it.
+pub(super) fn hours_name(length: Duration) -> String {
+    format!("{}-hour", length.as_secs().div_ceil(HOUR))
 }
 
 /// A later pool's label without the words its window's name already says: Claude's
@@ -210,7 +215,7 @@ fn extra_usage_of(pool: &acp::QuotaPool, plan: Option<&str>) -> Option<ExtraUsag
             let is_on = !matches!(pool.state, Some(acp::QuotaPoolState::Unavailable));
             let line = match pool.meters.first() {
                 None if is_on => return None,
-                None => usage_credits_line(is_personal, false, None, None, ""),
+                None => usage_credits_off(is_personal, pool.description.clone()),
                 Some(meter) => usage_credits_line(
                     is_personal,
                     is_on,
@@ -252,6 +257,7 @@ fn money_of(pool: &acp::QuotaPool) -> Option<ExtraUsage> {
         return off.then(|| ExtraUsage {
             label,
             summary: pool.description.clone().unwrap_or_else(|| "Off".into()),
+            note: None,
         });
     }
     let meter = pool
@@ -261,7 +267,7 @@ fn money_of(pool: &acp::QuotaPool) -> Option<ExtraUsage> {
     let currency = meter.unit.as_deref().unwrap_or("USD");
     let money = |amount: f64| format_money(amount, currency);
     let period = match meter.window.as_deref().and_then(parse_duration) {
-        Some(length) if length_name(length) == Some("Monthly") => " this month",
+        Some(length) if length_name(length).as_deref() == Some("Monthly") => " this month",
         _ => "",
     };
     let left = meter.remaining.or_else(|| Some(meter.limit? - meter.used?));
@@ -273,7 +279,11 @@ fn money_of(pool: &acp::QuotaPool) -> Option<ExtraUsage> {
         (None, _, Some(used)) => format!("{} spent", money(used)),
         _ => return None,
     };
-    Some(ExtraUsage { label, summary })
+    Some(ExtraUsage {
+        label,
+        summary,
+        note: None,
+    })
 }
 
 /// Whether the meter runs over a time and starts again, as a plan's limits do and a balance
@@ -367,7 +377,7 @@ mod tests {
         assert_eq!(
             windows,
             [
-                ("Session", 42.5, Some(5 * HOUR)),
+                ("5-hour", 42.5, Some(5 * HOUR)),
                 // Exceeded is used up, whatever the percentage says.
                 ("Weekly", 100., Some(7 * DAY)),
                 ("Weekly · Opus", 10., Some(7 * DAY)),
@@ -382,6 +392,7 @@ mod tests {
             Some(ExtraUsage {
                 label: "Usage credits".into(),
                 summary: "$300.00 of $500.00 left this month".into(),
+                note: None,
             })
         );
         assert_eq!(status.email.as_deref(), Some("me@example.com"));
@@ -392,7 +403,7 @@ mod tests {
     fn an_empty_snapshot_keeps_what_was_read() {
         let mut status = AccountStatus {
             windows: vec![LimitWindow {
-                label: "Session".into(),
+                label: "5-hour".into(),
                 used_percent: 20.,
                 resets_at: None,
                 length: None,
@@ -437,16 +448,16 @@ mod tests {
         let mut status = AccountStatus::default();
         apply_quota_at(&mut status, &session_pools(80., resets_at), now);
         apply_quota_at(&mut status, &session_pools(60., resets_at), now);
-        assert_eq!(used(&status), [("Session", 80.)]);
+        assert_eq!(used(&status), [("5-hour", 80.)]);
         // The vendor rounds its reset a little differently from the agent's events.
         apply_quota_at(
             &mut status,
             &session_pools(70., "2026-12-17T15:00:30Z"),
             now,
         );
-        assert_eq!(used(&status), [("Session", 80.)]);
+        assert_eq!(used(&status), [("5-hour", 80.)]);
         apply_quota_at(&mut status, &session_pools(85., resets_at), now);
-        assert_eq!(used(&status), [("Session", 85.)]);
+        assert_eq!(used(&status), [("5-hour", 85.)]);
     }
 
     #[test]
@@ -454,20 +465,20 @@ mod tests {
         let now = parse_quota_time("2026-12-17T16:00:00Z").expect("a time");
         let mut status = AccountStatus {
             windows: vec![window(
-                "Session",
+                "5-hour",
                 90.,
                 parse_quota_time("2026-12-17T15:00:00Z"),
             )],
             ..AccountStatus::default()
         };
         apply_quota_at(&mut status, &session_pools(5., "2026-12-17T20:00:00Z"), now);
-        assert_eq!(used(&status), [("Session", 5.)]);
+        assert_eq!(used(&status), [("5-hour", 5.)]);
 
         // An agent that still has the ended window's reset doesn't bring it back.
         let earlier = parse_quota_time("2026-12-17T12:00:00Z").expect("a time");
         let mut status = AccountStatus {
             windows: vec![window(
-                "Session",
+                "5-hour",
                 5.,
                 parse_quota_time("2026-12-17T20:00:00Z"),
             )],
@@ -478,7 +489,7 @@ mod tests {
             &session_pools(90., "2026-12-17T15:00:00Z"),
             earlier,
         );
-        assert_eq!(used(&status), [("Session", 5.)]);
+        assert_eq!(used(&status), [("5-hour", 5.)]);
     }
 
     #[test]
@@ -486,7 +497,7 @@ mod tests {
         let now = parse_quota_time("2026-12-17T12:00:00Z").expect("a time");
         let mut status = AccountStatus {
             windows: vec![
-                window("Session", 10., parse_quota_time("2026-12-17T15:00:00Z")),
+                window("5-hour", 10., parse_quota_time("2026-12-17T15:00:00Z")),
                 window("Weekly", 40., parse_quota_time("2026-12-20T09:00:00Z")),
                 window(
                     "Weekly · Opus",
@@ -501,7 +512,7 @@ mod tests {
             &session_pools(12., "2026-12-17T15:00:00Z"),
             now,
         );
-        assert_eq!(used(&status), [("Session", 12.), ("Weekly", 40.)]);
+        assert_eq!(used(&status), [("5-hour", 12.), ("Weekly", 40.)]);
     }
 
     /// The account's extra usage after a snapshot of `pool`, over a line read before.
@@ -511,6 +522,7 @@ mod tests {
             extra_usage: Some(ExtraUsage {
                 label: "Read before".into(),
                 summary: String::new(),
+                note: None,
             }),
             ..AccountStatus::default()
         };
@@ -522,10 +534,11 @@ mod tests {
                 pool,
             ])),
         );
-        assert_eq!(used(&status), [("Session", 5.)]);
-        status
-            .extra_usage
-            .map(|extra| format!("{} · {}", extra.label, extra.summary))
+        assert_eq!(used(&status), [("5-hour", 5.)]);
+        status.extra_usage.map(|extra| match extra.note {
+            Some(note) => format!("{} · {} · {note}", extra.label, extra.summary),
+            None => format!("{} · {}", extra.label, extra.summary),
+        })
     }
 
     /// Claude Agent's extra usage pool says what its reader says, in the same words
@@ -544,9 +557,15 @@ mod tests {
             "state": "unavailable", "description": "Extra usage is not set up", "meters": []});
         assert_eq!(
             extra_usage_after("Ultra", off.clone()).as_deref(),
-            Some("Usage credits · Off")
+            Some("Usage credits · Off · Extra usage is not set up")
         );
-        assert_eq!(extra_usage_after("Team Premium", off), None);
+        assert_eq!(extra_usage_after("Team Premium", off.clone()), None);
+        let mut disabled = off;
+        disabled["description"] = "Disabled by your organization".into();
+        assert_eq!(
+            extra_usage_after("Team Premium", disabled).as_deref(),
+            Some("Usage credits · Off · Disabled by your organization")
+        );
         assert_eq!(
             extra_usage_after("Pro", on(serde_json::json!({"used": 12, "unit": "USD"}))).as_deref(),
             Some("Usage credits · Unlimited")
@@ -619,7 +638,7 @@ mod tests {
                 ]},
             ])),
         );
-        assert_eq!(used(&status), [("Session", 5.), ("Monthly · Credits", 25.)]);
+        assert_eq!(used(&status), [("5-hour", 5.), ("Monthly · Credits", 25.)]);
         assert!(status.extra_usage.is_some());
     }
 

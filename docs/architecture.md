@@ -1719,7 +1719,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   An account that may spend past its limits (`AccountStatus::extra_usage`: Claude's usage
   credits, Codex's credits; accounts topic 10) has a line there too, "Usage credits · $228.60
   of $500.00 left this month" (`usage_limits::render_extra_usage`), whose Manage ↗ opens the
-  description's usage page. agentZ never turns paid usage on itself.
+  description's usage page. One that's off says why in a tooltip on "Off" where the agent does
+  (`ExtraUsage::note`: "Disabled by your organization"). agentZ never turns paid usage on itself.
   An account can be paused (design/upstream-features topic 10, from OpenUsage's Enabled
   switch, 235cdf5): the card's Enabled row (`settings_page/account_pause.rs`), first under its
   hairline, sends `AccountChange::SetPaused`. Off, the account keeps its login, name, color
@@ -4360,7 +4361,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   or less and red when used up, with the window's name in its tooltip ("Weekly: 3% left").
   Which window is Settings › Threads › Usage shown in the composer
   (`AppSettings::usage_window`, `usage_limits::shown_window`), which the agent picker's rows
-  follow too: the current session, the account's shortest window (the 5-hour one), unless a
+  follow too: "5-hour", the account's shortest window, unless a
   longer window is used up (then the one that resets last, since nothing works until it does),
   or the lowest of them all. It shows once the account has a
   read, and not while it's found logged out. A click opens that account's windows, as
@@ -4692,13 +4693,13 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   the profile in the home's `.claude.json`, as the status says "max" for Max and Ultra alike,
   `claude::plan_name`), then sends Claude Code, started
   with no prompt, its `get_usage` control request, with no session kept, no MCP servers and
-  the user's hooks off. Its windows are t3code's: Session, Weekly, and a week per model;
+  the user's hooks off. Its windows are t3code's: 5-hour, Weekly, and a week per model;
   the outputs it's tested on are in `accounts/claude_reads/`. Codex's description
   (`accounts/codex.rs`) moves its home, login (`auth.json`) included, with `CODEX_HOME`. Its
   login check is a session, which the adapter opens only once Codex has an account, and its
   reader (`Reader::CodexAppServer`, t3code's provider probe) runs Codex's app-server through
   the adapter's `cli` and asks it `account/read` (never refreshing the login) and
-  `account/rateLimits/read`. Its windows are t3code's: the main limit's two, named Session,
+  `account/rateLimits/read`. Its windows are t3code's: the main limit's two, named 5-hour,
   Weekly or Monthly by their length, and it counts the limit resets Codex granted
   (`rateLimitResetCredits`). Use Reset (`Reader::use_limit_reset`, `codex::use_limit_reset`)
   sends `account/rateLimitResetCredit/consume`, then reads again in the same app-server. Its

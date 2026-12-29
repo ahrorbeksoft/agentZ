@@ -304,7 +304,7 @@ mod tests {
     fn a_models_own_window_limits_only_that_model() {
         let status = AccountStatus {
             windows: vec![
-                window("Session", 37.),
+                window("5-hour", 37.),
                 window("Weekly", 72.),
                 window("Weekly · Fable", 7.),
             ],
