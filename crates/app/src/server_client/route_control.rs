@@ -109,6 +109,17 @@ impl ServerClient {
         }
     }
 
+    /// Settings shows the machine's routes: each is timed now, as those that take a whole
+    /// connection to ask aren't again while the machine stays connected (`ProbeDepth`), and one
+    /// that didn't answer as it connected would say so for days.
+    pub fn time_routes(&self) {
+        if self.is_online()
+            && let Some(probe_now) = &self.routes.probe_now
+        {
+            probe_now.unbounded_send(false).ok();
+        }
+    }
+
     /// Whether Check Now is trying the routes: each of them while connected, else to connect.
     /// Not while a machine that's away is tried again by itself.
     pub fn is_checking_routes(&self) -> bool {

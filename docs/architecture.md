@@ -6698,7 +6698,8 @@ picks); t3code's remote access is the model for pairing, routes and discovery. T
   one in use and moves up by itself; the move reconnects as Reconnecting does (subscriptions
   made again) without showing it. The routes below are timed too, those that take a whole
   connection to ask (Cloud Relay, a `tailscale serve` name) only once connected, as the
-  routes change and on Check Now, and SSH only on Check Now (`ProbeDepth`). A machine that's
+  routes change, as Settings opens the machine's routes (`ServerClient::time_routes`) and on
+  Check Now, and SSH only on Check Now (`ProbeDepth`). A machine that's
   away is tried at once as a way to it is found (`set_found_routes`). A probe
   asked for while one runs replaces it, so a route switched on is tried with the routes as
   they are now. A route switched off (or another held) while in use is left once the probe

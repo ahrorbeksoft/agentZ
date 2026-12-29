@@ -364,9 +364,9 @@ const PROBE_INTERVAL: Duration = Duration::from_secs(30);
 pub(super) enum ProbeDepth {
     /// Every [`PROBE_INTERVAL`]: those that say who answers there without being connected to.
     Regular,
-    /// Once connected and as the routes change, for how each stands: also those that take a
-    /// whole connection to ask, a Cloud Relay's, which goes through the user's account and is
-    /// one more client on the machine's server each time.
+    /// Once connected, as the routes change and as Settings shows them, for how each stands:
+    /// also those that take a whole connection to ask, a Cloud Relay's, which goes through the
+    /// user's account and is one more client on the machine's server each time.
     Network,
     /// Check Now: SSH too.
     Full,

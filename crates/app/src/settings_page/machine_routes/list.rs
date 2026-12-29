@@ -98,6 +98,9 @@ impl SettingsPage {
             .on_click(cx.listener(move |this, _, _, cx| {
                 if !this.open_routes.remove(&machine) {
                     this.open_routes.insert(machine);
+                    if let Some(client) = this.machines.read(cx).client(machine, cx) {
+                        client.read(cx).time_routes();
+                    }
                 }
                 cx.notify();
             }));
