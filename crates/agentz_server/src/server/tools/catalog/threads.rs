@@ -77,17 +77,32 @@ fn thread_snooze(
 ) -> Result<CatalogAction, Failure> {
     let thread_id = thread(server, arguments)?;
     let title = thread_title(server, thread_id);
-    let until_text = arg::text(arguments, "until");
-    let until: jiff::Timestamp = until_text
-        .parse()
-        .map_err(|_| invalid("until must be RFC 3339, such as \"2026-03-01T09:00:00Z\"."))?;
-    let until: std::time::SystemTime = until.into();
-    if until <= std::time::SystemTime::now() {
-        return Err(invalid("until is in the past."));
-    }
+    let (until, summary, detail) = match arguments.get("until") {
+        // As t3code's `thread_organize` without `snoozedUntil`.
+        None | Some(Value::Null) => (
+            projects::indefinitely(),
+            format!("Snooze the thread \"{title}\" indefinitely"),
+            "It leaves the list until you wake it, or it needs you.",
+        ),
+        Some(_) => {
+            let until_text = arg::text(arguments, "until");
+            let until: jiff::Timestamp = until_text.parse().map_err(|_| {
+                invalid("until must be RFC 3339, such as \"2026-03-01T09:00:00Z\".")
+            })?;
+            let until: std::time::SystemTime = until.into();
+            if until <= std::time::SystemTime::now() {
+                return Err(invalid("until is in the past."));
+            }
+            (
+                until,
+                format!("Snooze the thread \"{title}\" until {until_text}"),
+                "It leaves the list until then.",
+            )
+        }
+    };
     Ok(bare(
-        format!("Snooze the thread \"{title}\" until {until_text}"),
-        vec!["It leaves the list until then.".to_string()],
+        summary,
+        vec![detail.to_string()],
         format!("agentz_thread_snooze:{thread_id:?}"),
         request(
             Request::SnoozeThread { thread_id, until },

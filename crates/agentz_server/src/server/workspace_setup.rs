@@ -474,6 +474,8 @@ impl Server {
             step.state = SetupStepState::Failed;
         }
         run.setup.error = Some(format!("{error:#}"));
+        // The message didn't go, which needs the user, even with the thread left snoozed over it.
+        self.projects.wake_thread(thread_id);
         self.projects.set_thread_working(thread_id, false);
         self.show_workspace_setup(thread_id);
     }

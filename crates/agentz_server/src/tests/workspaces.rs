@@ -824,9 +824,29 @@ async fn new_workspaces_are_made_as_the_first_message_is_sent() {
             .is_err(),
         "the first message is still waiting"
     );
+    // Its message didn't go, so it wakes, even left snoozed over it.
+    client
+        .ok(Request::SnoozeThread {
+            thread_id: failing,
+            until: projects::indefinitely(),
+        })
+        .await;
+    client.ok(Request::KeepSnoozed(failing)).await;
+    let is_kept = move |client: &TestClient| {
+        client
+            .project_thread(failing)
+            .is_some_and(|thread| thread.snooze_kept)
+    };
+    client.wait_until(is_kept).await;
     client.ok(Request::RetryWorkspaceSetup(failing)).await;
-    client.wait_until(move |client| !is_failed(client)).await;
-    client.wait_until(is_failed).await;
+    client
+        .wait_until(move |client| {
+            is_failed(client)
+                && client
+                    .project_thread(failing)
+                    .is_some_and(|thread| thread.snoozed_until.is_none())
+        })
+        .await;
     client.ok(Request::UseLocal(failing)).await;
     client
         .wait_until(|client| {

@@ -57,6 +57,70 @@ fn shown(selector: &'static str, cx: &mut VisualTestContext) -> bool {
     cx.debug_bounds(selector).is_some()
 }
 
+/// Whether a message leaves a snoozed thread snoozed is told to the server just before it, by
+/// the setting as it's sent; without the setting the server wakes the thread itself, unless an
+/// earlier message had left it snoozed. The notice over the message box says which holds.
+#[gpui::test]
+fn a_message_leaves_a_thread_snoozed_with_the_setting_on(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let (thread, client, store) = view.read_with(cx, |view, _| {
+        (view.thread.clone(), view.client.clone(), view.store.clone())
+    });
+    let keep_snoozed = |keep: bool, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            crate::app_settings::AppSettingsStore::global(cx).update(cx, |settings, cx| {
+                settings.update(|settings| settings.keep_snoozed = keep, cx)
+            })
+        });
+    };
+    let send = |cx: &mut VisualTestContext| -> Vec<Request> {
+        let before = sent(&client, cx).len();
+        thread.update(cx, |thread, cx| thread.send(PromptPart::text("Go on"), cx));
+        cx.run_until_parked();
+        sent(&client, cx).split_off(before)
+    };
+    let sends_prompt_last =
+        |requests: &[Request]| matches!(requests.last(), Some(Request::Prompt { .. }));
+    store.update(cx, |store, cx| {
+        store
+            .snooze_thread(ThreadId(2), projects::indefinitely(), cx)
+            .expect("snooze");
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("snooze-notice").is_some());
+
+    let requests = send(cx);
+    assert!(
+        matches!(requests.as_slice(), [Request::Prompt { .. }]),
+        "{requests:?}"
+    );
+    keep_snoozed(true, cx);
+    let requests = send(cx);
+    assert_eq!(requests.first(), Some(&Request::KeepSnoozed(ThreadId(2))));
+    assert!(sends_prompt_last(&requests), "{requests:?}");
+    assert_eq!(send(cx).len(), 1, "it's kept already");
+    keep_snoozed(false, cx);
+    let requests = send(cx);
+    assert_eq!(requests.first(), Some(&Request::WakeThread(ThreadId(2))));
+    assert!(sends_prompt_last(&requests), "{requests:?}");
+}
+
+/// An archived thread's message box sends as any other's: the server brings the thread back.
+#[gpui::test]
+fn an_archived_thread_takes_a_message(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, true, cx);
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    let focus = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+    cx.simulate_input("Go on");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(sent(&client, cx).iter().any(|request| matches!(
+        request,
+        Request::Prompt { prompt, .. } if *prompt == PromptPart::text("Go on")
+    )));
+}
+
 /// A sent message is in the conversation at once, with no mark; "Sending…" only once the
 /// server hasn't answered for a second. The server's copy takes its place without a redraw,
 /// "Not read yet" until the agent takes it in, then nothing.

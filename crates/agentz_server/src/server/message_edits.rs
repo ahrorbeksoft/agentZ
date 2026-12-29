@@ -278,7 +278,23 @@ impl Server {
         from: Option<ThreadCreator>,
     ) -> Result<Response> {
         self.note_rewind(thread_id, entry)?;
-        self.prompt_from(ConnectionId::Thread(thread_id), prompt, None, None, from)
+        self.send_edited(thread_id, prompt, from)
+    }
+
+    /// Sends the edited message. The user's brings an archived thread back, as any of theirs does.
+    fn send_edited(
+        &mut self,
+        thread_id: ThreadId,
+        prompt: Vec<PromptPart>,
+        from: Option<ThreadCreator>,
+    ) -> Result<Response> {
+        let is_users = from.is_none();
+        let response =
+            self.prompt_from(ConnectionId::Thread(thread_id), prompt, None, None, from)?;
+        if is_users {
+            self.projects.unarchive_thread(thread_id);
+        }
+        Ok(response)
     }
 
     /// Notes that the thread's session went back to before the message at `entry`.
@@ -382,6 +398,6 @@ impl Server {
             });
         }
         // Starts the agent in a new session, which takes the handoff from its file.
-        self.prompt_from(connection, prompt, None, None, from)
+        self.send_edited(thread_id, prompt, from)
     }
 }

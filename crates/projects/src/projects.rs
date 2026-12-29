@@ -10,6 +10,7 @@ mod monogram;
 pub mod order_key;
 mod saving;
 mod snapshot;
+mod snooze;
 mod store;
 mod task;
 mod thread;
@@ -20,6 +21,7 @@ pub use saving::{OrderedWrite, OrderedWrites, Saver, read_state, sync_folder_of,
 pub use snapshot::{
     CopyStatus, GitHead, LocalServer, ProjectsSnapshot, ProjectsUpdate, TerminalFolder,
 };
+pub use snooze::{indefinitely, is_indefinite};
 pub use task::{
     RemoteThread, Task, TaskChanges, TaskEnd, TaskOutcome, announced_end, notice_label,
 };

@@ -91,6 +91,7 @@ mod secret_requests;
 mod server;
 mod sessions;
 mod skills_found;
+mod snoozed_and_archived;
 mod storage;
 mod subagents;
 mod synced_exits;

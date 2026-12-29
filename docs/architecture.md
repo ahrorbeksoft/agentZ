@@ -1342,25 +1342,47 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   before Archive in a card's menu (Wake Now on a snoozed thread) and the limit notice's Snooze Until Reset
   (hidden once it's snoozed) snooze an agent thread in the list (`Request::SnoozeThread`),
   never while it waits for an approval or an answer (`ProjectStore::can_snooze_thread`). The
-  menu has t3code's presets, each with its time: In 1 hour, In 3 hours, This evening (18:00,
-  while that's over an hour away), Tomorrow (09:00) and Next week (Mon 09:00, unless that's
-  tomorrow), after "Until the limit resets" while the thread's account has a limit used up,
-  then Custom…, a dialog for an amount of minutes, hours or days, for one thread or the
-  selected cards (`CustomSnoozeModal`, one of
-  the shell's overlays). A notice over the sidebar's footer, "Snoozed 2 threads, Undo", counts
+  menu has the user's options, each with its time, soonest first (`snooze/options.rs`,
+  t3code's `resolveSnoozePresets`), after "Until the limit resets" while the thread's account
+  has a limit used up, then Indefinitely, then Custom…, a dialog for an amount of minutes,
+  hours or days, for one thread or the selected cards (`CustomSnoozeModal`, one of
+  the shell's overlays), with Edit Snooze Options. A notice over the sidebar's footer, "Snoozed 2 threads, Undo", counts
   those snoozed from the app in a row and goes 5 seconds after the last (see Undo). A snoozed thread
   leaves the cards for the Snoozed shelf, first under them, in the accent, folded at first (in
   this window alone), its rows the soonest to wake first with the time left by an alarm
-  clock in the accent and
+  clock in the accent ("∞", last, for one with no time) and
   Wake Now on hover (`Request::WakeThread`); the open thread's row stays while it's folded. It
   wakes at its time, or early once it asks for a permission or an answer or ends a turn after
-  it was snoozed (`raised_hand_while_snoozed`), and its card is back where it was, marked Woke
+  it was snoozed (`raised_hand_while_snoozed`, the one place with the rule), and its card is back where it was, marked Woke
   (an alarm clock, in the warning color, over Completed and under what needs the user) until
   it's opened or the mark is clicked. The app's store wakes the soonest at its time
   (`ProjectStore::schedule_wake`). Sending a message, pinning or archiving wakes it on the
   server. Opened, a snoozed thread has a notice over its composer, "Snoozed until Wed
-  09:00", with Wake Now. Auto-archive counts a snooze as activity until it ends, and waking one
+  09:00" ("Snoozed" with no time), what a message there does, and Wake Now. Auto-archive counts a snooze as activity until it ends, and waking one
   by hand too (`Thread::woke_at`), as it does taking a thread out of the Archived shelf.
+- **Snooze options** (`settings_page/snooze_options.rs`, `app_settings/snooze.rs`,
+  `AppSettings::snooze_options`; t3code's `SnoozePresetsSettings.tsx`): Settings › Threads ›
+  Snooze has a row for each option every snooze menu lists, up to 8: "In" an amount of minutes,
+  hours or days (up to 30 days), or a day (Today, Tomorrow, or a weekday, the next one after
+  today) and a time. Rows save as they're typed, a menu's pick puts the keys in its row's field,
+  and they sort soonest first once focus leaves them.
+  One that has passed for today, or falls on the same minute as another, says so and isn't
+  offered. The defaults are t3code's: in 1 and 3 hours, today 18:00, tomorrow and Monday 09:00.
+  The menu labels them by the day they fall on ("This evening", "Tomorrow", "Next week").
+  Synced with the account, as the switch below is, and agents can set both
+  (`agentz_settings_set`).
+- **Snoozed indefinitely** (`projects::{indefinitely, is_indefinite}`): until the user wakes
+  the thread or it needs them, as t3code's: a wake time in the year 9999, so ordering and
+  comparing wake times needs no case for it. `agentz_thread_snooze` without `until` does it.
+- **Keep snoozed when I send** (`AppSettings::keep_snoozed`, off by default,
+  `project_store/snoozing.rs`'s `sending_message`; the user's word of December 29, 2026): on, a
+  message sent to a snoozed thread leaves it snoozed, and so does the answer to it, with no
+  notification or sound: only its time, a question, an approval, or a turn that failed or
+  stopped at an action its agent blocked brings it back, or a workspace that couldn't be made
+  for the message. The app that sends the message decides, just before it goes (`Request::KeepSnoozed`, or
+  `WakeThread` for one an earlier message had left snoozed), and `Thread::snooze_kept` holds
+  for that one snooze. Such a thread also goes on after a server restart, as it works on what
+  the user sent.
 - **Draft rows** (`sidebar/thread_card.rs`, `sidebar/thread_list.rs`, `Machines::typed_drafts`; t3code's `SidebarDraftBlock`): drafts
   (below, under Agent threads) aren't cards. One with text typed in it is a row above the cards,
   as tall as they are, newest first, with its project (not with one selected, as on the cards),
@@ -3289,8 +3311,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   severity (red ×, amber triangle, gray ⓘ), its title with gray 22 px buttons and a gray × at
   the end of its line, and its description under it. Buttons that don't fit beside the title go
   under it; × (and an error's Copy) stays on its first line. From the top: the usage limit, the
-  login, a lost conversation, the agent's own, "This model takes no images.", the snooze, then
-  the error, next to the message. The card grows upward, so the message keeps its text, focus and
+  login, a lost conversation, the agent's own, "This model takes no images.", the snooze or the
+  archive, then the error, next to the message. The card grows upward, so the message keeps its text, focus and
   place, and the conversation gives up only their height. All but the error scroll together past
   half the thread's height. The new thread screen's composer has only the error and "This model
   takes no images.". On a phone, whose resting pill has no room for a section, a notice opens the
@@ -3298,10 +3320,17 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   takes the composer's place is one card exactly where the composer was
   (`render_composer_place`, `composer_place_bar`; topic 10 A of `design/composer-subthreads`):
   12 px corners, an outline, the panel's color, an icon, its words, and what can be done at the
-  right. That's an agent's own subagent (`render_read_only_bar`), an archived thread
-  (`render_archived_bar`, ⓘ and Unarchive) and a machine that's offline (`render_offline_bar`,
+  right. That's an agent's own subagent (`render_read_only_bar`) and a machine that's offline (`render_offline_bar`,
   the crossed-out cloud in amber). The notices are on top of it there, and in a read-only thread
   without a bar, or over a phone's waiting requests, a card of their own.
+- **A message to an archived thread** (`render_archived_notice`; `Server::user_prompt` in
+  `agentz_server/src/server/message_ids.rs`): an archived thread keeps its composer, under
+  "This thread is archived", with Unarchive. The user's message, sent, queued or edited, brings it back
+  on the server in the same request, once it's taken: one refused (its folder is on a drive that
+  isn't connected) leaves the thread archived and the message not sent. A worktree or pasture
+  the cleanup removed is made again first. `/secret` waits for the thread to be back, as the
+  server deletes an archived thread's secrets. What was queued before the thread was archived
+  waits until it's back, and an agent's message to it runs without bringing it back.
 - **Effort keys** (`AgentView::step_effort`; t3code's Increase and Decrease Effort, on Zed's
   `CycleThinkingEffort` key): in the composer, Ctrl-' moves the agent's reasoning effort to the
   next of the levels it offers for its model, and Ctrl-" (Ctrl-Shift-') to the one before,
@@ -6621,7 +6650,7 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   messages. Background work the restart stopped goes first, in t3code's note (at most 10,
   "It will not report back on its own…"); a thread whose turn had ended is woken with the
   note alone, and only for work its agent waited on (a dev server alone waits for the user).
-  It never continues a thread that's archived or snoozed, one asked to stop, one waiting on
+  It never continues a thread that's archived or snoozed (unless a message left it snoozed), one asked to stop, one waiting on
   the user, or an ended task, nor one whose turns three continuations within five minutes
   didn't finish (`MAX_CONTINUATIONS`, `CONTINUATION_WINDOW`): the count goes with the
   continuation's turn and starts over with the user's. A continuation a restart cut short

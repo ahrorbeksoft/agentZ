@@ -20,7 +20,7 @@ use crate::machines::{MachineId, Machines, ProjectKey, ThreadKey};
 use crate::mcp_sign_in::McpSignInDialog;
 use crate::settings_page::{AccountDialog, ImportSkillsDialog};
 use crate::shortcut_sheet::ShortcutSheet;
-use crate::snooze::CustomSnoozeModal;
+use crate::snooze::{CustomSnoozeModal, EditSnoozeOptions};
 use crate::updates::UpdateDialog;
 use crate::user_account_modal::{UserAccountModal, UserAccountModalMode};
 use crate::{AddProject, GoTo, ShowShortcuts, ToggleCommandPalette, ToggleProjectSwitcher};
@@ -266,6 +266,16 @@ impl Shell {
             return;
         }
         let modal = cx.new(|cx| CustomSnoozeModal::new(threads, window, cx));
+        // It lasts as long as the dialog.
+        cx.subscribe_in(
+            &modal,
+            window,
+            |this, _, _: &EditSnoozeOptions, window, cx| {
+                this.dismiss_modal(window, cx);
+                this.open_snooze_settings(window, cx);
+            },
+        )
+        .detach();
         // What has focus is the menu, which is gone once it closes.
         self.open_overlay(OverlayKind::CustomSnooze, modal, None, window, cx);
     }

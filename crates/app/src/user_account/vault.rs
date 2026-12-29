@@ -17,8 +17,8 @@ use agentz_protocol::models::{FavoriteModel, ModelPreferences};
 use serde::{Deserialize, Serialize};
 
 use crate::app_settings::{
-    AppSettings, ArtifactAutoOpen, MachineProfile, PlaySound, ReduceMotion, ThemeMode,
-    ThreadPanelPart, UsageWindow,
+    AppSettings, ArtifactAutoOpen, MachineProfile, PlaySound, ReduceMotion, SnoozeOption,
+    ThemeMode, ThreadPanelPart, UsageWindow,
 };
 use crate::machines::{GroupKey, MachineId, ProjectGroupingMode, ProjectKey};
 use crate::shared_settings::{
@@ -141,6 +141,8 @@ pub(crate) struct SyncedPreferences {
     pub show_thinking: bool,
     pub chats: bool,
     pub working_group: bool,
+    pub snooze_options: Vec<SnoozeOption>,
+    pub keep_snoozed: bool,
     pub favorite_models: Vec<FavoriteModel>,
     pub download_updates: bool,
     pub artifact_auto_open: ArtifactAutoOpen,
@@ -183,6 +185,8 @@ impl SyncedPreferences {
             show_thinking: settings.show_thinking,
             chats: settings.chats,
             working_group: settings.working_group,
+            snooze_options: settings.snooze_options.clone(),
+            keep_snoozed: settings.keep_snoozed,
             favorite_models: settings.favorite_models.clone(),
             download_updates: settings.download_updates,
             artifact_auto_open: settings.artifact_auto_open,
@@ -215,6 +219,8 @@ impl SyncedPreferences {
         settings.show_thinking = self.show_thinking;
         settings.chats = self.chats;
         settings.working_group = self.working_group;
+        settings.snooze_options = self.snooze_options.clone();
+        settings.keep_snoozed = self.keep_snoozed;
         settings.favorite_models = self.favorite_models.clone();
         settings.download_updates = self.download_updates;
         settings.artifact_auto_open = self.artifact_auto_open;
