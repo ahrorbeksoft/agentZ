@@ -50,6 +50,8 @@ pub struct WebPlatform {
     notifications: WebNotifications,
     /// The page's `online` and `visibilitychange` listeners standing in for the system's wake.
     wake_listeners: RefCell<Vec<EventListenerHandle>>,
+    /// What the app decided, for the wheel's smoothing.
+    reduce_motion: Rc<Cell<bool>>,
     /// `prefers-reduced-motion`'s `change` listener.
     reduce_motion_listener: RefCell<Option<EventListenerHandle>>,
     glyph_blending: gpui_wgpu::GlyphBlending,
@@ -233,6 +235,7 @@ impl WebPlatform {
             _cursor_restore_listeners: cursor_restore_listeners,
             notifications: WebNotifications::default(),
             wake_listeners: RefCell::new(Vec::new()),
+            reduce_motion: Rc::new(Cell::new(false)),
             reduce_motion_listener: RefCell::new(None),
             glyph_blending,
         }
@@ -465,6 +468,7 @@ impl Platform for WebPlatform {
             self.window_lifecycle.clone(),
             self.active_window.clone(),
             self.glyph_blending,
+            self.reduce_motion.clone(),
         );
         match window {
             Ok(window) => {
@@ -504,6 +508,10 @@ impl Platform for WebPlatform {
             EventListenerHandle::add(query.as_ref(), "change", move |_event: JsValue| callback())
         });
         *self.reduce_motion_listener.borrow_mut() = listener;
+    }
+
+    fn set_reduce_motion(&self, reduce_motion: bool) {
+        self.reduce_motion.set(reduce_motion);
     }
 
     fn open_url(&self, url: &str) {

@@ -1565,6 +1565,7 @@ impl App {
     pub fn set_reduce_motion(&mut self, reduce_motion: bool) {
         if self.reduce_motion != reduce_motion {
             self.reduce_motion = reduce_motion;
+            self.platform.set_reduce_motion(reduce_motion);
             self.refresh_windows();
         }
     }

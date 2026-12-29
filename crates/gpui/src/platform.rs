@@ -488,6 +488,9 @@ pub trait Platform: 'static {
 
     fn on_reduce_motion_change(&self, _callback: Box<dyn FnMut()>) {}
 
+    /// Tells the platform what [`App::set_reduce_motion`] was given, for motion of its own.
+    fn set_reduce_motion(&self, _reduce_motion: bool) {}
+
     fn open_url(&self, url: &str);
     fn on_open_urls(&self, callback: Box<dyn FnMut(Vec<String>)>);
     fn register_url_scheme(&self, url: &str) -> Task<Result<()>>;

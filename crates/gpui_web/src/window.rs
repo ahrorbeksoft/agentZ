@@ -93,6 +93,8 @@ pub(crate) struct WebWindowInner {
     pub(crate) wheel_animation: RefCell<crate::wheel::WheelAnimation>,
     pub(crate) wheel_target: Cell<(Point<Pixels>, Modifiers)>,
     pub(crate) wheel_last_step_ms: Cell<f64>,
+    /// A wheel's notch scrolls at once instead of gliding.
+    pub(crate) reduce_motion: Rc<Cell<bool>>,
 }
 
 pub struct WebWindow {
@@ -156,6 +158,7 @@ impl WebWindow {
         lifecycle: Rc<Cell<WebWindowLifecycle>>,
         active_window: Rc<RefCell<Option<AnyWindowHandle>>>,
         glyph_blending: gpui_wgpu::GlyphBlending,
+        reduce_motion: Rc<Cell<bool>>,
     ) -> anyhow::Result<Self> {
         let document = browser_window
             .document()
@@ -233,6 +236,7 @@ impl WebWindow {
             suppress_focus_status_events: Cell::new(false),
             gesture_start_visual_viewport_height: Cell::new(0.0),
             touch_tap_candidate: Cell::new(None),
+            reduce_motion,
             mql_handle: RefCell::new(None),
             pending_physical_size: Cell::new(None),
             raf_id: Cell::new(None),
