@@ -45,7 +45,7 @@ impl Shell {
         }
     }
 
-    /// Manage Accounts…, from an agent's accounts in a thread's agent picker.
+    /// The agent's Account tab, from the notice of a thread without an account and from Usage.
     pub(super) fn open_agent_accounts(
         &mut self,
         machine: MachineId,

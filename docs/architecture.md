@@ -1412,10 +1412,9 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   with none: Pin (n), or Unpin (n) once all are pinned, then Snooze (n) ▸ when every one can be
   snoozed (the presets, and Custom… for all of them), Archive (n), Mark Unread (n) and Delete
   (n)…, which asks once. Pinning keeps their order; archiving and snoozing join the undo
-  notice's run. Escape cancels a drag, whatever is held (`Shell::take_escape_first`), and else
-  clears the selection wherever the keys are, before anything else takes
-  it (`Shell::clear_card_selection_on_escape`, a keystroke interceptor; a menu open over it
-  closes first), as do a plain click, opening a thread and finishing an entry. A card that
+  notice's run. Escape cancels a drag, whatever is held, and else clears the selection wherever
+  the keys are, before anything else takes it (`Shell::take_escape_first`, a keystroke
+  interceptor; a menu open over it closes first), as do a plain click, opening a thread and finishing an entry. A card that
   leaves the list leaves the selection.
 - **Mark Unread** (`project_store/viewed.rs`, `ProjectStore::{can_mark_unread, mark_unread}`;
   t3code's `markThreadUnread`): in a card's or slim row's menu after Archive, for a thread
@@ -3298,7 +3297,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   `vm.swapusage`; on Windows it's what the page files hold (`EnumPageFiles`), as `sysinfo` gives
   what programs reserved past the physical memory there. A chat has no folder, Open in or git rows. On the
   new thread screen the panel has the pickers the strip under the composer had
-  (`render_panel_pickers`), drawn as the sent thread's rows (`ChipStyle::PanelRow`; the strip's
+  (`AgentView::render_place_pickers`), drawn as the sent thread's rows (`ChipStyle::PanelRow`; the strip's
   chips are `ChipStyle::Strip`): the machine, the checkout (Local, New Worktree, New Pasture;
   the folder of a draft in no project) and Open in, then the branch (a planned worktree's "From"); the
   composer then has no strip. There's no agent row (the user's word: agents change, and the
@@ -4627,9 +4626,9 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   The agent picker's chip has the agent's icon on the draft's account's color, and an agent
   with more than one account has them in its submenu, as a sent thread's (Switching agents),
   with what's left of the window the usage setting picks (`usage_limits::shown_window`), "Logged
-  out" for one that is: picking one makes the draft again with that agent on it. Manage
-  Accounts… opens the agent's Account tab on the thread's machine
-  (`AgentViewEvent::OpenAgentAccounts`, `SettingsPage::show_agent_accounts`). Another
+  out" for one that is: picking one makes the draft again with that agent on it. The
+  model picker's gear opens the agent's Models tab on the thread's machine
+  (`AgentViewEvent::OpenAgentModels`, `SettingsPage::show_agent_models`). Another
   checkout keeps the draft's account; another agent or machine takes its account for new
   threads (`AccountChoice::Default`).
 - **Drafts** (`Thread::is_draft`, `Thread::unsent_text`, `Server::sweep_drafts`,
@@ -4652,7 +4651,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   computer's does; quitting looks the same). Settings isn't leaving. A draft it removed with text
   only the app has is made again there (`AgentView::rescue_draft`). A draft with
   text stays, as a draft row in the sidebar. The first message makes it a thread
-  (`ThreadEvent::FirstPrompt`). A continuation is a draft too: a message queued for a login
+  (`AgentThreadEvent::FirstPrompt`). A continuation is a draft too: a message queued for a login
   keeps it, and dropping the context makes it an ordinary draft.
 - **Threads in no project** (`ProjectId::WORKSPACES`, `Request::CreateWorkspacesThread`): until
   0.8 an agent's thread could be started in a workspace's pane, working where the pane was, in no
@@ -5434,7 +5433,7 @@ as picked in `design/chats/`.
   New thread in…, and the new thread headline's menu and "or start a chat" (see New Thread). New Chat starts on this
   machine; a draft made a chat stays on its machine.
 - **The new chat screen**: "What do you want to talk about?", and under the composer the
-  machine (`AgentView::render_chat_machine_picker`: every machine, while there are several)
+  machine (`AgentView::chat_machine_rows`: every machine, while there are several)
   and the account. No checkout or branch, and no Terminal in the agent picker.
 - **Its folder** (`server/chats.rs`): ACP's `session/new` needs one, so a draft's agent opens
   in `chats/`, and the first message makes the chat's own (`chats/<date>-<first
