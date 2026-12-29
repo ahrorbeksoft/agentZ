@@ -138,7 +138,8 @@ Agents › Mock, or write it to
   cargo clippy -p app -p agent_thread -p projects -p registry -p releases -p text_input \
     -p agentz_protocol -p agentz_server -p agentz_client -p child_process --all-targets
   cargo test -p app -p agent_thread -p projects -p registry -p releases -p agentz_protocol \
-    -p agentz_server -p agentz_client -p child_process
+    -p agentz_server -p agentz_client -p child_process -p code_highlight -p gpui_web -p icons \
+    -p mermaid_render -p mermaid_svg -p search_folding -p speech -p text_input
   ```
   `cargo clippy --workspace` fails on a gpui example that needs an unported crate; that's
   expected.

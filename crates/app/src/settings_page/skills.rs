@@ -631,14 +631,17 @@ fn open_shared_skill(skill_path: &std::path::Path, cx: &mut App) {
     cx.open_with_system(skill_path);
     #[cfg(target_family = "wasm")]
     {
-        let Some(name) = skill_path
-            .parent()
-            .and_then(|folder| folder.file_name())
-            .map(|name| name.to_string_lossy().into_owned())
+        let store = crate::app_settings::AppSettingsStore::global(cx);
+        let name = skill_path.parent().and_then(|folder| folder.file_name());
+        let shared = &store.read(cx).settings().shared;
+        let Some(skill) = shared
+            .skills
+            .iter()
+            .find(|skill| name.is_some_and(|name| name == skill.name.as_str()))
         else {
             return;
         };
-        let files = shared_settings::skill_files::read(name, cx);
+        let files = shared_settings::skill_files::read(skill, cx);
         cx.spawn(async move |_| {
             let files = files.await?;
             let skill = files

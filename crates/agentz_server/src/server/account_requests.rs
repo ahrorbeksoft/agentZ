@@ -133,13 +133,40 @@ impl Server {
             .account(account)
             .context("there's no such account")?;
         // They write into its folder.
-        let stopped = self.stop_account_agents(agent_id, account);
+        let stopped = self.stop_account_agents(agent_id, account, "The account was removed.");
         // The folder first: if it can't go, the account stays to try again.
         accounts::remove_home(&self.data_dir, agent_id, account)?;
         self.accounts
             .update(agent_id, |accounts| accounts.remove(account))?;
         self.added_accounts.remove(&(agent_id.clone(), account));
-        // Threads that are open start again, to say why they can't go on.
+        self.move_drafts(agent_id, account);
+        // They say why they can't go on.
+        self.start_watched_again(stopped);
+        Ok(())
+    }
+
+    /// The removed account's drafts, which have nothing of a login's yet, start on the account
+    /// for new threads, or wait for one ([`Self::give_drafts_the_account`]).
+    fn move_drafts(&mut self, agent_id: &AgentId, removed: AccountId) {
+        let account = self.accounts.get(agent_id).new_thread_account();
+        let drafts: Vec<ThreadId> = self
+            .projects
+            .threads()
+            .iter()
+            .filter(|thread| {
+                thread.is_draft
+                    && thread.account == Some(removed)
+                    && thread.agent_id.as_deref() == Some(&*agent_id.0)
+            })
+            .map(|thread| thread.id)
+            .collect();
+        for thread_id in drafts {
+            self.projects.set_thread_account(thread_id, account);
+        }
+    }
+
+    /// Starts the agents of the stopped threads that are open again.
+    pub(super) fn start_watched_again(&mut self, stopped: Vec<ThreadId>) {
         let watched = self.watched_threads();
         for thread_id in stopped {
             if watched.contains(&thread_id) {
@@ -147,7 +174,6 @@ impl Server {
                     .log_err();
             }
         }
-        Ok(())
     }
 
     /// How the agent keeps an account in a folder of agentZ's: a custom agent's from
@@ -241,12 +267,45 @@ impl Server {
         Ok(())
     }
 
-    /// Stops the agents running on the account: its threads' and its login sessions'. Returns
-    /// the threads.
+    /// Stops the agents running on the account: its threads', whose turns in progress fail with
+    /// `reason`, and its login sessions'. Returns the threads.
     pub(super) fn stop_account_agents(
         &mut self,
         agent_id: &AgentId,
         account: AccountId,
+        reason: &str,
+    ) -> Vec<ThreadId> {
+        let stopped = self.end_account_threads(agent_id, account, reason, None);
+        self.login_sessions.retain(|_, login_session| {
+            login_session.agent_id != *agent_id || login_session.account != Some(account)
+        });
+        stopped
+    }
+
+    /// `connection` logged the account out, and its login is every thread's on it: those
+    /// running stop, and the ones open ask to log in again.
+    pub(super) fn end_logged_out_threads(
+        &mut self,
+        agent_id: &AgentId,
+        account: AccountId,
+        connection: ConnectionId,
+    ) {
+        let stopped = self.end_account_threads(
+            agent_id,
+            account,
+            "The account was logged out.",
+            Some(connection),
+        );
+        self.start_watched_again(stopped);
+    }
+
+    /// Ends the agents of the account's threads, but for `except`'s.
+    fn end_account_threads(
+        &mut self,
+        agent_id: &AgentId,
+        account: AccountId,
+        reason: &str,
+        except: Option<ConnectionId>,
     ) -> Vec<ThreadId> {
         let on_account = |thread: &projects::Thread| {
             thread.agent_id.as_deref() == Some(&*agent_id.0) && thread.account == Some(account)
@@ -255,14 +314,26 @@ impl Server {
             .threads
             .keys()
             .copied()
-            .filter(|thread_id| self.projects.thread(*thread_id).is_some_and(on_account))
+            .filter(|thread_id| {
+                except != Some(ConnectionId::Thread(*thread_id))
+                    && self.projects.thread(*thread_id).is_some_and(on_account)
+            })
             .collect();
+        // A turn's end reads the account's usage, which would run the agent in a home that's
+        // going, on a login that's gone.
+        let key = (agent_id.clone(), Some(account));
+        let was_reading = !self.reading_accounts.insert(key.clone());
         for thread_id in &stopped {
+            self.update_thread(ConnectionId::Thread(*thread_id), |thread| {
+                thread.end(reason)
+            })
+            .log_err();
             self.stop_agent(*thread_id);
         }
-        self.login_sessions.retain(|_, login_session| {
-            login_session.agent_id != *agent_id || login_session.account != Some(account)
-        });
+        self.accounts_to_read_again.remove(&key);
+        if !was_reading {
+            self.reading_accounts.remove(&key);
+        }
         stopped
     }
 

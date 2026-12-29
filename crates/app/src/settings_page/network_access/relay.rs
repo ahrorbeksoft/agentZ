@@ -1,5 +1,5 @@
 //! Settings › Sharing's Cloud Relay row: toggles the machine's managed Cloudflare Tunnel via
-//! `agent.1lc.uz` and publishes its relay route + device token to the user's E2E vault. A
+//! `agent.1lc.uz` and publishes its relay route to the user's E2E vault. A
 //! signed-in app turns it on by itself (`user_account::cloud_relay`); turned off here, it
 //! stays off.
 
@@ -114,7 +114,7 @@ impl SettingsPage {
         )
     }
 
-    fn toggle_cloud_relay(
+    pub(super) fn toggle_cloud_relay(
         &mut self,
         client: Entity<ServerClient>,
         turn_on: bool,
@@ -144,28 +144,23 @@ impl SettingsPage {
                 .network_request(NetworkRequest::DisableRelay, cx);
             cx.spawn(async move |this, cx| {
                 let result = request.await;
-                let _ = this.update(cx, |this, cx| {
-                    match result {
-                        Ok(_) => {
-                            if let (Some(account_store), Some(machine_id)) =
-                                (account_store, machine_id)
-                            {
-                                account_store.update(cx, |store, cx| {
-                                    store.remove_relay_hostname(
-                                        &machine_id,
-                                        hostname.as_deref(),
-                                        cx,
-                                    );
-                                });
-                            }
-                        }
-                        Err(error) => {
-                            this.sharing_page
-                                .finished(SharingPart::CloudRelay, Some(error));
-                        }
+                // First, whatever became of the page: the answer takes a while, and Settings
+                // may be closed by then.
+                if result.is_ok()
+                    && let (Some(account_store), Some(machine_id)) = (account_store, machine_id)
+                {
+                    account_store.update(cx, |store, cx| {
+                        store.remove_relay_hostname(&machine_id, hostname.as_deref(), cx);
+                    });
+                }
+                this.update(cx, |this, cx| {
+                    if let Err(error) = result {
+                        this.sharing_page
+                            .finished(SharingPart::CloudRelay, Some(error));
                     }
                     cx.notify();
-                });
+                })
+                .ok();
             })
             .detach();
         }

@@ -413,7 +413,7 @@ async fn accounts_decide_where_new_threads_run() {
     );
 
     // A new account's folder starts with its agent's files. Removing the account deletes the
-    // folder; its threads keep it.
+    // folder, and its drafts go to the account for new threads.
     let home = server
         .data_dir
         .path()
@@ -431,7 +431,9 @@ async fn accounts_decide_where_new_threads_run() {
         })
         .await;
     assert!(!home.exists());
-    assert_eq!(account_of(&client, on_side), Some(side));
+    client
+        .wait_until(|client| account_of(client, on_side) == Some(work))
+        .await;
     let Response::ThreadCreated(after) = client.ok(create(AccountChoice::Default)).await else {
         panic!("expected a thread");
     };

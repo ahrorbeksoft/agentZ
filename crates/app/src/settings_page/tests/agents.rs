@@ -13,22 +13,8 @@ fn installed_agents_open_their_own_page_and_the_registry_lists_the_rest(cx: &mut
             registry.set_snapshot(
                 RegistrySnapshot {
                     agents: vec![
-                        listing(
-                            "codex",
-                            "Codex",
-                            InstallState::Installed {
-                                version: "1.0.0".into(),
-                                update_available: true,
-                            },
-                        ),
-                        listing(
-                            "claude",
-                            "Claude Agent",
-                            InstallState::Installed {
-                                version: "2.0.0".into(),
-                                update_available: false,
-                            },
-                        ),
+                        listing("codex", "Codex", InstallState::outdated("1.0.0")),
+                        listing("claude", "Claude Agent", InstallState::installed("2.0.0")),
                         listing("gemini", "Gemini CLI", InstallState::NotInstalled),
                     ],
                     is_fetching: false,
@@ -151,10 +137,7 @@ fn custom_agents_are_added_and_configured_from_a_form(cx: &mut TestAppContext) {
     let mut custom = listing(
         "custom-opencode",
         "OpenCode 2",
-        InstallState::Installed {
-            version: "2.0.21".into(),
-            update_available: false,
-        },
+        InstallState::installed("2.0.21"),
     );
     custom.custom_command = Some(AgentCommand {
         path: "/opt/opencode/bin/opencode".into(),
@@ -172,14 +155,7 @@ fn custom_agents_are_added_and_configured_from_a_form(cx: &mut TestAppContext) {
             registry.set_snapshot(
                 RegistrySnapshot {
                     agents: vec![
-                        listing(
-                            "claude",
-                            "Claude Agent",
-                            InstallState::Installed {
-                                version: "2.0.0".into(),
-                                update_available: false,
-                            },
-                        ),
+                        listing("claude", "Claude Agent", InstallState::installed("2.0.0")),
                         custom,
                     ],
                     is_fetching: false,
@@ -355,14 +331,7 @@ fn the_threads_tab_shows_a_projects_sessions_to_import_or_open(cx: &mut TestAppC
             .update(cx, |registry, cx| {
                 registry.set_snapshot(
                     RegistrySnapshot {
-                        agents: vec![listing(
-                            "mock",
-                            "Mock",
-                            InstallState::Installed {
-                                version: "2.0.0".into(),
-                                update_available: false,
-                            },
-                        )],
+                        agents: vec![listing("mock", "Mock", InstallState::installed("2.0.0"))],
                         is_fetching: false,
                         fetch_error: None,
                     },

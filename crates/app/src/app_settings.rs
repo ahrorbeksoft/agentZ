@@ -373,6 +373,8 @@ pub struct AppSettings {
     /// The order every machine's routes are tried in, unless a machine has its own
     /// (`design/connections`, topic 4 B).
     pub route_order: Vec<RouteKind>,
+    /// What the agentZ account's sync knows of these settings (`user_account`).
+    pub(crate) account: crate::user_account::AccountSync,
 }
 
 impl Default for AppSettings {
@@ -419,6 +421,7 @@ impl Default for AppSettings {
             usage_filters: UsageFilters::default(),
             stats_filters: StatsFilters::default(),
             route_order: RouteKind::DEFAULT_ORDER.to_vec(),
+            account: Default::default(),
         }
     }
 }
@@ -501,9 +504,6 @@ pub struct AppSettingsStore {
     shared_skills_folder: PathBuf,
     /// Another tab of the web app may change the file ([`other_tabs`]).
     shares_storage: bool,
-    /// Machines another tab removed, found gone as this one made a change of its own: that tab
-    /// tells the account of them ([`Self::take_removed_elsewhere`]).
-    removed_elsewhere: Vec<MachineProfile>,
     writes: projects::OrderedWrites,
     _save: Option<Task<()>>,
 }
@@ -525,7 +525,6 @@ pub fn init(cx: &mut App) {
         path,
         shared_skills_folder: paths::data_dir().join("shared-skills"),
         shares_storage: crate::storage::IS_SHARED,
-        removed_elsewhere: Vec::new(),
         writes: projects::OrderedWrites::default(),
         _save: None,
     });
@@ -549,7 +548,6 @@ pub fn init_for_test(cx: &mut App) {
             std::process::id()
         )),
         shares_storage: false,
-        removed_elsewhere: Vec::new(),
         writes: projects::OrderedWrites::default(),
         _save: None,
     });
@@ -578,7 +576,6 @@ impl AppSettingsStore {
 
     pub fn update(&mut self, change: impl FnOnce(&mut AppSettings), cx: &mut Context<Self>) {
         let before = self.newest();
-        self.note_removed_elsewhere(&before);
         let mut settings = before.clone();
         change(&mut settings);
         let has_changed = settings != before;

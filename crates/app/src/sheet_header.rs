@@ -58,6 +58,11 @@ impl<T: Ord + Clone> Filter<T> {
         !self.hidden.contains(item)
     }
 
+    /// What's left out.
+    pub(crate) fn hidden(&self) -> impl Iterator<Item = &T> {
+        self.hidden.iter()
+    }
+
     pub(crate) fn set_shown(&mut self, item: &T, shown: bool) {
         if shown {
             self.hidden.remove(item);

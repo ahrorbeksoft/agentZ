@@ -19,7 +19,7 @@ use super::agent_panel::{
     AccountSession, AccountState, AccountView, AgentPanel, AgentTab, SessionList, env_follows,
     offers_shared,
 };
-use super::agents_list::{installed_version, render_agent_text_links};
+use super::agents_list::{installed_version, render_agent_text_links, update_button};
 use super::rows::{ContentRow, on_page};
 use super::{
     AgentsPage, MENU_AVATAR_SIZE, SESSIONS_INITIAL_COUNT, SettingsPage, SettingsPageEvent,
@@ -32,7 +32,6 @@ use crate::controls::{failed_badge, icon_tile, status_badge};
 use crate::elicitation_card::sync_elicitation_cards;
 use crate::server_client::ServerClient;
 use crate::settings_page::rows::SettingsSelect as _;
-use crate::settings_page::rows::row_button;
 use crate::thread_entity::AgentThread;
 
 impl SettingsPage {
@@ -123,6 +122,7 @@ impl SettingsPage {
             .map_or((None, false), |(version, update_available)| {
                 (Some(version), update_available)
             });
+        let install_state = listing.map(|agent| agent.install_state.clone());
         let description = listing
             .map(|agent| agent.description().clone())
             .filter(|description| !description.trim().is_empty());
@@ -233,9 +233,9 @@ impl SettingsPage {
                             .children(details),
                     ),
             )
-            .when(update_available, |row| {
+            .when_some(install_state.filter(|_| update_available), |row, state| {
                 row.child(
-                    row_button("agent-update", "Update").on_click(self.install_listener(&id, cx)),
+                    update_button("agent-update", &state).on_click(self.install_listener(&id, cx)),
                 )
             })
             .child(menu)
@@ -454,6 +454,8 @@ impl SettingsPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Another agent's, or this one's to be read again.
+        self.flush_env(cx);
         let client = self.agents_client(cx);
         // The tabs open on the account for new threads.
         let accounts = client.read(cx).accounts(id);
@@ -532,16 +534,6 @@ impl SettingsPage {
                 .and_then(|panel| panel.session_mut(account))
             {
                 sync_elicitation_cards(&mut session.elicitation_cards, &connection, None, cx);
-                let thread = connection.read(cx);
-                let was_authenticating =
-                    std::mem::replace(&mut session.was_authenticating, thread.is_authenticating());
-                // A finished login settles the account change.
-                if was_authenticating
-                    && !thread.is_authenticating()
-                    && thread.auth_error().is_none()
-                {
-                    session.changing_account = false;
-                }
             }
             cx.notify()
         });
@@ -549,8 +541,6 @@ impl SettingsPage {
             connection,
             login,
             elicitation_cards: Vec::new(),
-            changing_account: false,
-            was_authenticating: false,
             _subscription: subscription,
         }
     }
@@ -705,18 +695,13 @@ impl SettingsPage {
         cx.notify();
     }
 
-    /// Asks first, as t3code does: logging out affects every thread on the account. An agent
-    /// that can have more than one names the account (`account_name`).
+    /// Asks first, as t3code does: logging out affects every thread on the account.
     pub(super) fn confirm_logout(
         &mut self,
         account: Option<AccountId>,
-        account_name: Option<SharedString>,
+        account_name: SharedString,
         cx: &mut Context<Self>,
     ) {
-        let Some(panel) = self.agent_panel() else {
-            return;
-        };
-        let agent_name = panel.external.connection.read(cx).agent_name().clone();
         let page = cx.weak_entity();
         let log_out = move |_: &mut Window, cx: &mut App| {
             page.update(cx, |page, cx| {
@@ -724,7 +709,6 @@ impl SettingsPage {
                     .agent_panel_mut()
                     .and_then(|panel| panel.session_mut(account))
                 {
-                    session.changing_account = false;
                     session
                         .connection
                         .update(cx, |connection, cx| connection.logout(cx));
@@ -732,11 +716,10 @@ impl SettingsPage {
             })
             .log_err();
         };
-        let request = match account_name {
-            Some(name) => ConfirmRequest::account_logout(&name, log_out),
-            None => ConfirmRequest::logout(&agent_name, log_out),
-        };
-        cx.emit(SettingsPageEvent::Confirm(request));
+        cx.emit(SettingsPageEvent::Confirm(ConfirmRequest::account_logout(
+            &account_name,
+            log_out,
+        )));
     }
 
     pub(super) fn confirm_uninstall(

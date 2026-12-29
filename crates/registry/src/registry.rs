@@ -11,6 +11,7 @@
 pub mod download;
 mod index;
 mod install;
+mod install_record;
 mod node_runtime;
 #[cfg(test)]
 mod tests;
@@ -31,7 +32,8 @@ use util::ResultExt as _;
 
 use crate::index::{RegistryIndex, build_registry_agents, fetch_registry_index};
 use crate::install::{
-    agent_command, install_agent, scan_installed_versions, scan_installed_versions_in_background,
+    agent_command, binary_agent_dir, install_agent, npx_agent_dir, scan_installed_versions,
+    scan_installed_versions_in_background,
 };
 use crate::node_runtime::NodeRuntime;
 // `node_runtime` downloads Node.js with these, from the crate root.
@@ -238,22 +240,32 @@ impl AgentRegistryStore {
     }
 
     pub fn install_state(&self, id: &AgentId) -> InstallState {
-        if self.installing.contains(id) {
-            return InstallState::Installing;
-        }
+        let is_installing = self.installing.contains(id);
         if let Some(version) = self.installed_versions.get(id) {
-            let update_available = self
-                .agent(id)
-                .is_some_and(|agent| agent.version() != version);
+            let update_available = self.has_update(id, version);
             return InstallState::Installed {
                 version: version.clone(),
                 update_available,
+                is_updating: is_installing,
+                update_error: self
+                    .install_errors
+                    .get(id)
+                    .filter(|_| update_available)
+                    .cloned(),
             };
+        }
+        if is_installing {
+            return InstallState::Installing;
         }
         if let Some(error) = self.install_errors.get(id) {
             return InstallState::Failed(error.clone());
         }
         InstallState::NotInstalled
+    }
+
+    fn has_update(&self, id: &AgentId, installed_version: &SharedString) -> bool {
+        self.agent(id)
+            .is_some_and(|agent| agent.version() != installed_version)
     }
 
     /// The registry as clients see it.
@@ -386,14 +398,10 @@ impl AgentRegistryStore {
             return;
         }
         let registry_dir = self.registry_dir.clone();
-        let id = id.clone();
+        let folders = self.agent_folders(id);
         self.spawn(async move {
             let installed_versions = tokio::task::spawn_blocking(move || {
-                // Binary agents live in `<id>/<version>`, npx agents in `npx/<id>`.
-                for dir in [
-                    registry_dir.join(&*id.0),
-                    registry_dir.join(NPX_DIR_NAME).join(&*id.0),
-                ] {
+                for dir in folders {
                     if dir.exists() {
                         std::fs::remove_dir_all(&dir)
                             .with_context(|| format!("removing {}", dir.display()))
@@ -417,8 +425,8 @@ impl AgentRegistryStore {
     /// agent's in `npx/<id>`.
     pub fn agent_folders(&self, id: &AgentId) -> [PathBuf; 2] {
         [
-            self.registry_dir.join(&*id.0),
-            self.registry_dir.join(NPX_DIR_NAME).join(&*id.0),
+            binary_agent_dir(&self.registry_dir, id),
+            npx_agent_dir(&self.registry_dir, id),
         ]
     }
 
@@ -529,14 +537,19 @@ impl AgentRegistryStore {
                 installed_versions,
             } => {
                 self.installing.remove(&id);
+                self.set_installed_versions(installed_versions);
+                // After the scan, which clears the errors of what's installed and current.
                 if let Err(error) = result {
                     log::error!("failed to install agent {id}: {error:#}");
                     self.install_errors
                         .insert(id, SharedString::from(format!("{error:#}")));
                 }
-                self.set_installed_versions(installed_versions);
             }
             MessageKind::Uninstalled(installed_versions) => {
+                // A failed update's error goes with the agent.
+                self.install_errors.retain(|id, _| {
+                    installed_versions.contains_key(id) || !self.installed_versions.contains_key(id)
+                });
                 self.set_installed_versions(installed_versions)
             }
         }
@@ -562,8 +575,19 @@ impl AgentRegistryStore {
     }
 
     fn set_installed_versions(&mut self, installed_versions: HashMap<AgentId, SharedString>) {
-        for id in installed_versions.keys() {
-            self.install_errors.remove(id);
+        // An installed agent keeps the error of an update that failed, until it's up to date.
+        let settled: Vec<AgentId> = self
+            .install_errors
+            .keys()
+            .filter(|id| {
+                installed_versions.get(*id).is_some_and(|version| {
+                    !self.installed_versions.contains_key(*id) || !self.has_update(id, version)
+                })
+            })
+            .cloned()
+            .collect();
+        for id in settled {
+            self.install_errors.remove(&id);
         }
         self.installed_versions = installed_versions;
         self.knows_installed = true;

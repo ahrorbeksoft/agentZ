@@ -451,7 +451,7 @@ async fn keys_sync_as_key_logins() {
     std::fs::create_dir_all(source_dir.path().join("agents")).expect("agents");
     std::fs::write(
         source_dir.path().join("agents/accounts.json"),
-        r#"{"mock": {"accounts": [{"id": 1, "logs_in_with_key": true}], "last_id": 1, "colors_given": true}}"#,
+        r#"{"mock": {"accounts": [{"id": 1, "logs_in_with_key": true}], "last_id": 1}}"#,
     )
     .expect("accounts");
     let source_home = account_home(source_dir.path(), SOURCE_ACCOUNT);

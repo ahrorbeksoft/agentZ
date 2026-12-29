@@ -7,7 +7,7 @@
 #   curl -fsSL https://ahrorbeksoft.github.io/agentZ/install.sh | sh -s -- --server
 #
 # Run it again to update; a server that's running is then handed over to the new one with its
-# terminals and agents (`agentz-server update`). AGENTZ_VERSION=0.1.0 installs that release
+# terminals and agents (`agentz-server update`). AGENTZ_VERSION=0.8.3 installs that release
 # instead of the latest one. On a Mac, AGENTZ_APP_DIR picks where the app goes (/Applications by
 # default, or ~/Applications when /Applications isn't writable). On Linux, the app goes in
 # ~/.local, when this runs in a desktop session or with AGENTZ_APP=1; without a desktop session
@@ -62,34 +62,46 @@ has_asset() {
         "$temporary/SHA256SUMS"
 }
 
+# Makes a folder beside where the app goes, so that putting it there is a rename: from the
+# temporary folder, which can be another disk, it would be a copy that can stop halfway.
+stage_in() {
+    mkdir -p "$1"
+    staged=$(mktemp -d "$1/.agentz-install.XXXXXX") || fail "couldn't write to $1"
+}
+
+# Puts the staged app $1 at $2, in the place of the one there.
+put_in_place() {
+    destination=$2
+    if [ -e "$destination" ]; then
+        mv "$destination" "$staged/previous.app" || fail "couldn't replace $destination"
+    fi
+    mv "$1" "$destination" || fail "couldn't put agentZ in ${destination%/*}"
+}
+
+# As the script ends, however it does: an app moved out of the way with nothing in its place
+# goes back.
+clean_up() {
+    # A DMG still attached is detached first, or its folder couldn't be removed.
+    if [ -n "$mounted" ]; then
+        hdiutil detach -quiet -force "$mounted" || true
+    fi
+    if [ -n "$staged" ]; then
+        if [ -e "$staged/previous.app" ] && [ ! -e "$destination" ]; then
+            mv "$staged/previous.app" "$destination" || staged=
+        fi
+        [ -z "$staged" ] || rm -rf "$staged"
+    fi
+    rm -rf "$temporary"
+}
+
 install_mac() {
     need ditto
+    need hdiutil
     asset="agentZ-macos-$arch.dmg"
-    if ! has_asset "$asset"; then
-        # Releases up to 0.3.0 had one universal zip.
-        asset=agentZ-macos.zip
-        has_asset "$asset" || fail "agentZ $version has no app for $arch Macs"
-    fi
+    has_asset "$asset" || fail "agentZ $version has no app for $arch Macs"
     say "Downloading agentZ $version for macOS..."
     download "$base/$asset" "$temporary/$asset"
     verify "$temporary/$asset" "$asset"
-    mkdir -p "$temporary/unpacked"
-    case "$asset" in
-        *.dmg)
-            need hdiutil
-            hdiutil attach -quiet -nobrowse -noautoopen -readonly \
-                -mountpoint "$temporary/mount" "$temporary/$asset" || fail "couldn't open $asset"
-            mounted="$temporary/mount"
-            ditto "$mounted/agentZ.app" "$temporary/unpacked/agentZ.app" ||
-                fail "$asset has no agentZ.app in it"
-            hdiutil detach -quiet "$mounted" || true
-            mounted=
-            ;;
-        *) ditto -x -k "$temporary/$asset" "$temporary/unpacked" ;;
-    esac
-    [ -d "$temporary/unpacked/agentZ.app" ] || fail "$asset has no agentZ.app in it"
-    # curl doesn't quarantine what it downloads, but a zip carried over from a browser would be.
-    xattr -dr com.apple.quarantine "$temporary/unpacked/agentZ.app" 2> /dev/null || true
 
     directory=${AGENTZ_APP_DIR:-}
     if [ -z "$directory" ]; then
@@ -99,17 +111,16 @@ install_mac() {
             directory="$HOME/Applications"
         fi
     fi
-    mkdir -p "$directory"
-    destination="$directory/agentZ.app"
-    if [ -e "$destination" ]; then
-        mv "$destination" "$temporary/previous.app" || fail "couldn't replace $destination"
-    fi
-    if ! mv "$temporary/unpacked/agentZ.app" "$destination"; then
-        if [ -e "$temporary/previous.app" ]; then
-            mv "$temporary/previous.app" "$destination"
-        fi
-        fail "couldn't put agentZ in $directory"
-    fi
+    stage_in "$directory"
+    hdiutil attach -quiet -nobrowse -noautoopen -readonly \
+        -mountpoint "$temporary/mount" "$temporary/$asset" || fail "couldn't open $asset"
+    mounted="$temporary/mount"
+    ditto "$mounted/agentZ.app" "$staged/new.app" || fail "couldn't unpack agentZ in $directory"
+    hdiutil detach -quiet "$mounted" || true
+    mounted=
+    # curl doesn't quarantine what it downloads, but a file carried over from a browser would be.
+    xattr -dr com.apple.quarantine "$staged/new.app" 2> /dev/null || true
+    put_in_place "$staged/new.app" "$directory/agentZ.app"
 
     say "Installed agentZ $version in $destination"
     say "Open it from $directory, or run: open \"$destination\""
@@ -193,32 +204,15 @@ install_server() {
 # and its desktop entry pointing at both.
 install_linux_app() {
     asset="agentZ-linux-$arch.tar.xz"
-    if ! has_asset "$asset"; then
-        # Releases up to 0.3.0 were gzipped.
-        asset="agentZ-linux-$arch.tar.gz"
-        has_asset "$asset" || fail "agentZ $version has no app for $arch Linux"
-    fi
-    case "$asset" in
-        *.xz) need xz ;;
-    esac
+    has_asset "$asset" || fail "agentZ $version has no app for $arch Linux"
+    need xz
     say "Downloading agentZ $version for Linux..."
     download "$base/$asset" "$temporary/$asset"
     verify "$temporary/$asset" "$asset"
-    mkdir -p "$temporary/unpacked"
-    tar -xf "$temporary/$asset" -C "$temporary/unpacked"
-    [ -x "$temporary/unpacked/agentz.app/bin/agentz" ] || fail "$asset has no agentz.app in it"
-
-    mkdir -p "$HOME/.local"
-    destination="$HOME/.local/agentz.app"
-    if [ -e "$destination" ]; then
-        mv "$destination" "$temporary/previous.app" || fail "couldn't replace $destination"
-    fi
-    if ! mv "$temporary/unpacked/agentz.app" "$destination"; then
-        if [ -e "$temporary/previous.app" ]; then
-            mv "$temporary/previous.app" "$destination"
-        fi
-        fail "couldn't put agentZ in $HOME/.local"
-    fi
+    stage_in "$HOME/.local"
+    tar -xf "$temporary/$asset" -C "$staged" || fail "couldn't unpack agentZ in $HOME/.local"
+    [ -x "$staged/agentz.app/bin/agentz" ] || fail "$asset has no agentz.app in it"
+    put_in_place "$staged/agentz.app" "$HOME/.local/agentz.app"
 
     if command -v ldd > /dev/null 2>&1; then
         missing=$(ldd "$destination/bin/agentz" 2> /dev/null | sed -n 's/^[[:space:]]*\(.*\) => not found$/\1/p')
@@ -280,8 +274,8 @@ base="$releases/download/v$version"
 
 temporary=$(mktemp -d)
 mounted=
-# A DMG still attached when this fails is detached first, or its folder couldn't be removed.
-trap 'if [ -n "$mounted" ]; then hdiutil detach -quiet -force "$mounted" || true; fi; rm -rf "$temporary"' EXIT
+staged=
+trap clean_up EXIT
 trap 'exit 1' INT TERM
 download "$base/SHA256SUMS" "$temporary/SHA256SUMS"
 

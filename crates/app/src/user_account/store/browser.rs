@@ -6,9 +6,7 @@ use gpui::Context;
 #[cfg(target_family = "wasm")]
 use gpui::Task;
 
-use super::{
-    StoredAccountSession, SyncStatus, UserAccountStore, VaultPayload, decrypt_remote_vault,
-};
+use super::UserAccountStore;
 
 /// Once the server has ended the session: with Delete local data, everything agentZ keeps in
 /// this browser goes and the page reloads. A tab that kept the account in memory reloads
@@ -139,20 +137,16 @@ pub(crate) fn sign_out_confirmation(
 }
 
 impl UserAccountStore {
-    /// Takes over the settings another tab saved. That tab tells the account of them, and of a
-    /// machine removed there, so this one doesn't.
+    /// Takes over the settings another tab saved. That tab tells the account of them, so this
+    /// one doesn't at once; its next sync finds whatever that tab didn't get to.
     #[cfg(any(target_family = "wasm", test))]
     fn follow_settings(&mut self, cx: &mut Context<Self>) {
         let Some(settings) = super::AppSettingsStore::try_global(cx) else {
             return;
         };
-        self.applying_remote = true;
         settings.update(cx, |settings, cx| settings.follow_other_tabs(cx));
-        // The settings' observer runs once this update is over, before what's deferred here.
-        let this = cx.weak_entity();
-        cx.defer(move |cx| {
-            this.update(cx, |this, _| this.applying_remote = false).ok();
-        });
+        // What the settings' observer compares with, once this update is over.
+        self.last_captured = Some(self.capture(settings.read(cx).settings(), cx));
     }
 
     /// Signed in without Remember me, on a browser that may be anyone's: it takes the cloud's
@@ -163,57 +157,19 @@ impl UserAccountStore {
             .as_ref()
             .is_some_and(|session| !session.remembered)
     }
-
-    /// [`Self::sync_now`] for a session that only reads: the cloud's vault, applied as it is.
-    pub(super) fn pull_only(
-        &mut self,
-        session: StoredAccountSession,
-        vault_key: [u8; 32],
-        cx: &mut Context<Self>,
-    ) {
-        self.status = SyncStatus::Syncing;
-        cx.notify();
-        let api = self.api.clone();
-        cx.spawn(async move |this, cx| {
-            let outcome: anyhow::Result<(u64, i64, Option<VaultPayload>)> = async {
-                let remote = api.get_vault(&session.session_token).await?;
-                let vault = if remote.revision > session.last_revision
-                    || this.read_with(cx, |this, _| this.last_remote_vault.is_none())?
-                {
-                    decrypt_remote_vault(&vault_key, &remote).await?
-                } else {
-                    None
-                };
-                Ok((
-                    remote.revision,
-                    remote.updated_at.unwrap_or_else(super::unix_now),
-                    vault,
-                ))
-            }
-            .await;
-            this.update(cx, |this, cx| {
-                this.finish_sync(&session.session_token, outcome, None, cx);
-            })
-            .ok();
-        })
-        .detach();
-    }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
 
     use gpui::{AppContext as _, TestAppContext};
     use http_client::FakeHttpClient;
 
-    use super::super::{
-        AccountApi, AppSettingsStore, StoredAccountSession, SyncCategories, UserAccountStore,
-    };
+    use super::super::{AccountApi, AppSettingsStore, UserAccountStore};
     use crate::app_settings::AppSettings;
 
     /// A machine that's gone from the settings another tab saved is that tab's to tell the
-    /// account of: this one neither marks it as removed nor syncs. One removed here still is.
+    /// account of, so this one doesn't sync for it. For a change made here it does.
     #[gpui::test]
     fn another_tabs_settings_arent_told_to_the_account(cx: &mut TestAppContext) {
         let folder = tempfile::tempdir().expect("a temporary folder");
@@ -235,58 +191,18 @@ mod tests {
                 "https://agent.1lc.uz",
             );
             let mut account = UserAccountStore::new(api, false, cx);
-            account.session = Some(StoredAccountSession {
-                user_id: "u1".into(),
-                username: "alice".into(),
-                session_id: "s1".into(),
-                session_token: "token-1".into(),
-                vault_key_b64: String::new(),
-                last_revision: 1,
-                last_synced_at: None,
-                categories: SyncCategories::default(),
-                removed_machines: BTreeMap::new(),
-                remembered: true,
-            });
+            account.sign_in_for_test("alice", cx);
             account
         });
-        let removed = |cx: &mut TestAppContext| -> Vec<String> {
-            account.read_with(cx, |account, _| {
-                let session = account.session.as_ref().expect("the session");
-                session.removed_machines.keys().cloned().collect()
-            })
-        };
-
         let other_tab = serde_json::to_vec(&AppSettings::default()).expect("the settings");
         std::fs::write(&path, other_tab).expect("writes the settings");
         account.update(cx, |account, cx| account.follow_settings(cx));
         cx.run_until_parked();
         assert!(settings.read_with(cx, |store, _| store.settings().machines.is_empty()));
-        assert!(removed(cx).is_empty());
         assert!(account.read_with(cx, |account, _| account.pending_push.is_none()));
 
         settings.update(cx, |store, cx| store.update(add_machine, cx));
         cx.run_until_parked();
-        settings.update(cx, |store, cx| {
-            store.update(|settings| settings.machines.clear(), cx)
-        });
-        cx.run_until_parked();
-        assert_eq!(removed(cx), ["ssh:root@devbox1"]);
         assert!(account.read_with(cx, |account, _| account.pending_push.is_some()));
-
-        // The other tab removes it, and this one changes something before it has heard.
-        settings.update(cx, |store, cx| store.update(add_machine, cx));
-        cx.run_until_parked();
-        assert!(removed(cx).is_empty());
-        let other_tab = serde_json::to_vec(&AppSettings::default()).expect("the settings");
-        std::fs::write(&path, other_tab).expect("writes the settings");
-        settings.update(cx, |store, cx| {
-            store.update(
-                |settings| settings.reduce_motion = crate::app_settings::ReduceMotion::On,
-                cx,
-            )
-        });
-        cx.run_until_parked();
-        assert!(settings.read_with(cx, |store, _| store.settings().machines.is_empty()));
-        assert!(removed(cx).is_empty());
     }
 }

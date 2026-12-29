@@ -4,6 +4,8 @@
 pub(crate) mod api;
 mod cloud_relay;
 pub(crate) mod crypto;
+#[cfg(test)]
+pub(crate) mod fake;
 mod store;
 pub(crate) mod vault;
 
@@ -17,7 +19,7 @@ pub(crate) use store::{
 #[cfg(test)]
 pub(crate) use store::{init_with_client, sign_out_confirmation};
 
-pub(crate) use vault::is_self_machine;
+pub(crate) use vault::{AccountSync, is_self_machine};
 
 #[cfg(test)]
 mod tests;

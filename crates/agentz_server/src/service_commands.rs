@@ -180,9 +180,28 @@ pub(crate) async fn uninstall() -> Result<()> {
     crate::server_requests::stop().await?;
     let home = util::paths::home_dir();
     let install_directory = home.join(INSTALL_DIRECTORY);
-    for file in ["agentz-server", "agentz-server.sha256"] {
-        if remove(&install_directory.join(file)).log_err() == Some(true) {
-            println!("Removed {}", install_directory.join(file).display());
+    let program = install_directory.join(format!("agentz-server{}", std::env::consts::EXE_SUFFIX));
+    for file in [
+        program.clone(),
+        install_directory.join("agentz-server.sha256"),
+        agentz_server::previous_binary::previous_path(&program),
+    ] {
+        match remove(&file) {
+            Ok(true) => println!("Removed {}", file.display()),
+            Ok(false) => {}
+            // Windows deletes no running program, which this one usually is.
+            Err(_) if cfg!(windows) && file == program => println!(
+                "Couldn't remove {}: it's running. Delete it once this command ends.",
+                file.display()
+            ),
+            Err(error) => log::error!("{error:#}"),
+        }
+    }
+    #[cfg(windows)]
+    for name in crate::windows_conpty::runtime_file_names() {
+        let file = install_directory.join(name);
+        if remove(&file).log_err() == Some(true) {
+            println!("Removed {}", file.display());
         }
     }
     // The link goes whatever it points to: on a Mac with the app, the app's own server, which

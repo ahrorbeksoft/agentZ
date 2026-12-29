@@ -131,7 +131,6 @@ fn codex_counts_requests_from_cumulative_counters() {
     );
     assert_eq!(file.sessions[0].id, "codex-s1");
     assert_eq!(file.sessions[0].cwd.as_deref(), Some("/work/app"));
-    assert_eq!(file.codex.as_ref().map(|state| state.malformed), Some(0));
 }
 
 #[test]
@@ -145,7 +144,8 @@ fn codex_bills_an_interrupted_turns_requests_and_a_ledgers_once() {
         .iter()
         .map(|record| (record.tokens.input, record.tokens.output))
         .collect();
-    // The two requests reported without ids before the snapshot that explains them, and
+    // The two requests reported without ids before the snapshot that explains them, though
+    // the last snapshot came once more in between, and
     // the ledger's request, which the snapshot after it doesn't count again.
     assert_eq!(inputs, vec![(100, 10), (200, 20), (300, 30), (50, 5)]);
 }
@@ -217,6 +217,8 @@ fn grok_splits_a_turn_by_model_and_shares_its_cost() {
             ("grok-4-fast", 100, 100, 20, 0, Some(0.002), 1),
             // A turn without a split is the agent's.
             ("grok", 500, 0, 50, 0, None, 1),
+            // And so is one whose split says only zeros, with its cost.
+            ("grok", 300, 0, 30, 0, Some(0.001), 2),
         ]
     );
     assert_eq!(file.records[0].timestamp_ms, 1_796_119_260_500);

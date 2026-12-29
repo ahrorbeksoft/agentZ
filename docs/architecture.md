@@ -356,7 +356,7 @@ list, most of them unused (`unused_workspace_dependencies` is allowed).
 | `code_highlight` | An opened file's code in the theme's colors, as Zed gives them: tree-sitter grammars with Zed's `highlights.scm` and `injections.scm` queries (`queries/`, their provenance in `LICENSES.md` there), a file's language by its name or first line (`languages.rs`), and `highlight`, which gives up on a file over 8 MB or after 10 seconds. Native only: the web app builds without it. |
 | `agent_thread` | One ACP connection and session: process, protocol, entries, permissions, requests for input (elicitations), config options, login (with an API key, a gateway, a browser or a terminal), the reported account, logout, reload, the per-turn hook; where a thread's images and uploaded files are kept (`attachments.rs`); ACP v2 under the SDK's v1 connection (`acp_v2.rs` with `acp_v2/`), on `agent-client-protocol` 5.10.0 (ACP schema 1.26.1) as Zed (`Client.v1()`, `v1::schema`). Each feature is a module beside the crate root: connecting (`connection.rs`), the process (`process.rs`), sessions (`sessions.rs`, `interrupted_sessions.rs`, `session_listing.rs`), turns (`turns.rs`, `steering.rs`, `own_work.rs`, `antigravity_outcome.rs`), what the agent streams (`updates.rs`, `tool_calls.rs`), permissions and elicitations (`permissions.rs`), logins (`logins.rs`), modes (`modes.rs`), subagents (`subagents.rs`), transcripts (`transcripts.rs`) and handing off (`hand_off.rs`); the tests are in `tests/`. `test_support/mock_agent.py` is the scripted test agent. |
 | `projects` | `ProjectStore` (`store.rs`, its methods for threads in `store/`): projects, threads (`thread.rs`, and subthread tasks, `task.rs`), workspaces, scope, order, pins; `saving.rs` writes state files; `order_key.rs` is t3code's fractional order keys; `state.json`. |
-| `registry` | `AgentRegistryStore`: the ACP Registry (`index.rs`), installs (binary archives, or npm) and launch commands (`install.rs`); `node_runtime.rs` finds or downloads Node.js. |
+| `registry` | `AgentRegistryStore`: the ACP Registry (`index.rs`), installs (binary archives, or npm) and launch commands (`install.rs`), from what each was installed as until it's updated (`install_record.rs`); an agent stays installed while it updates and when that fails, with the reason; `node_runtime.rs` finds or downloads Node.js. |
 | `paths` | Data locations (`AGENTZ_DATA_DIR` overrides). |
 | `window_pictures` | Copying a picture for behind the window into `backgrounds/`: turned, scaled down and once more softened (HEIC through `sips`). The app copies the desktop's; the server, a browser's. |
 | `text_input` | The text field: one line that scrolls sideways to keep the cursor in view, or several that wrap and grow from a resting height (`min_lines`) to a limit, then scroll (`multi_line` with line breaks, as the composer's; `wrapping` without, as a form's text field's). The composer's chips, and the copy that takes them along (`CopiedChip`). Its text and undo (the latest 200 edits, within 16 MB of text) are in `content.rs`, layout and painting in `element.rs` (the text is shaped once a frame, its measured lines kept for the layout, and only the lines in view are painted), keys and the mouse in `actions.rs`, the input method in `input_handler.rs`, and the edit menu in `edit_menu.rs`: every input asks for the software keyboard when it's tapped (`Window::request_virtual_keyboard`, a no-op off touch web), a drag goes on selecting past the input's edges, on Linux a mouse selection goes to the selection clipboard and a middle click pastes it, as in Zed's editor (never from a masked input), and a right-click or a long press opens the one menu every input shares (Cut, Copy, Paste, Paste as Plain Text where the owner pastes, Select All). A long press first selects the word under the finger, and on a touch screen the input keeps focus while the menu is up, the rows finger-sized without key hints. |
@@ -405,9 +405,9 @@ for the server's designated requirement, so it survives updates as the app's doe
 
 - **CI** (`.github/workflows/ci.yml`, `ci-macos.yml`, `ci-windows.yml`): every push to main
   and every pull request runs AGENTS.md's Check list on Linux, with clippy's warnings as
-  errors (clippy, the app's tests and the rest's in a job each, with cargo-nextest,
-  `.config/nextest.toml`), and checks the web app compiles for the browser and the accounts
-  Worker's tests pass; `ci-macos.yml` runs clippy and the tests where the macOS-only code compiles, and
+  errors (clippy, the app's tests with the UI crates', and the rest's in a job each, with
+  cargo-nextest, `.config/nextest.toml`), and checks the web app compiles for the browser and
+  the tests of the accounts Worker, the service worker and the dictation worker pass; `ci-macos.yml` runs clippy and the tests where the macOS-only code compiles, and
   `ci-windows.yml` the portable crates' tests and the Windows server and app builds. The
   shared setup is in `.github/actions/` (Rust and its build cache, the web tools, publishing
   the web app). Build caches are saved from main only, even from a failed job. A push that
@@ -561,16 +561,17 @@ for the server's designated requirement, so it survives updates as the app's doe
   one Update in the title bar covers outdated installed registry agents on every connected
   machine, the app's installed update, and every outdated or
   too-old server, which lose their own machine marks (offline and attention marks stay).
-  Updates run in order: agents first (per machine, showing `"updating <name> (1/n)"` progress;
-  running turns finish on their current agent and switch when idle via `server/agent_updates.rs`),
+  Updates run in order: agents first (every machine's at once, showing
+  `"updating 3 agents (1/3)"` progress; a machine gone for 30 seconds fails; running turns finish on their current agent and switch when idle via `server/agent_updates.rs`),
   then servers, then the app last; failures stay in the list with Retry. The button shows
   `"Updating i/n…"` while multiple rows run, and a manual Check for Updates… refreshes every
   connected machine's registry. In the browser, `web_check.rs` compares
   `window.__AGENTZ_BUILD_HASH__` against `/version.json` (written by `tooling/build-web.sh` with
   `Cache-Control: no-cache, no-store, must-revalidate`) on start, every 5 minutes, on
   focus/visibility, and right before starting an update; an outdated page cannot update machines
-  or agents and shows "Reload to Update", which triggers `reg.update()`, posts `SKIP_WAITING` to
-  the service worker, drops `agentz-assets-*`/`agentz-wasm-*` caches, and reloads.
+  or agents and shows "Reload to Update", which triggers `reg.update()`,
+  drops the other builds' `agentz-assets-*`/`agentz-wasm-*` caches (the deployed build's is
+  being filled by its service worker), and reloads.
   Hovering it lists what it reaches ("This app 0.5.0 → 0.5.1", "This Mac … Its server, with
   the app", "devbox1 0.4.9 → 0.5.1"); clicking opens "Update 3 machines?" with each one's
   versions, the app "restarts last", the turns running on each (on a server that restarts
@@ -590,10 +591,10 @@ for the server's designated requirement, so it survives updates as the app's doe
   "Updating…" and the list each one's step ("downloading 42%", "handing off", "done").
   Download, checksum, install and not-back failures, the app's own download included, turn
   it red ("devbox1 failed", "2 failed") with each reason in the list and Retry, which runs
-  the Update again for what's still out of date; the app waits ("ready, restarts last"). A
-  failed hand-off still asks at once in today's dialog (`restart_after_failed_handoff`).
+  the Update again for what's still out of date; while a server failed the app waits ("ready,
+  restarts last"), but a failed agent doesn't keep it from restarting. A failed hand-off still asks at once in today's dialog (`restart_after_failed_handoff`).
 - **Website** (`site/`, `.github/workflows/pages.yml`): the landing page on GitHub Pages,
-  published when `site/` changes: the hero with the agents' icons from the ACP Registry
+  published by hand (`gh workflow run pages.yml`): the hero with the agents' icons from the ACP Registry
   (`site/images/agents/`), then a section per feature, each with a window and a detail cut out
   of one (`site/images/`). Its screenshots show demo data only: custom agents running the mock
   agent under real agents' names (so they get the registry's icons) with scripted turns and
@@ -652,11 +653,13 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 | `server/launcher.json`, `server/.service-stopping` | server | The boot service's running launcher, and a stop asked of it (Keep running) |
 | `network/settings.json`, `network/identity.key`, `network/devices.json` | server | Network access: its switches, port and served port, the server's TLS key, and paired devices with their tokens' hashes (Settings › Sharing) |
 | `network/exit-machines.json`, `network/exit-routes.json` | server | The Agent HTTPS exit's machines with their credentials' hashes (Settings › Sharing), and the exits this machine's accounts go through, with their credentials and the loopback route's port (Agent HTTPS exit) |
-| `settings.json` | app | Theme, saved machines (with their machine ids and the addresses they paired at), the agents whose External usage Stats reads, sidebar and terminal preferences, the global favorite models, Shared settings (each agent's model choices among them) and what each machine takes from them |
+| `settings.json` | app | Theme, saved machines (with their machine ids and the addresses they paired at), the agents whose External usage Stats reads, sidebar and terminal preferences, the global favorite models, Shared settings (each agent's model choices among them) and what each machine takes from them, and what the account's sync last had of all this (`account`) |
 | `shared-skills/<name>/` | app | Shared's skills (Settings › Skills on Shared), given to each machine that uses shared settings |
 | `shared-skills/<name>/` | server | A browser's Shared skills, on the first machine it paired with |
 | `viewed.json` | app | Completions this client has displayed |
-| `machine-tokens.json` | app | Device tokens machines issued this app (over SSH, by pairing or as the same Tailscale user), with their certificates' fingerprints, by machine id |
+| `machine-tokens.json` | app | Device tokens machines issued this app (over SSH, by pairing or as the same Tailscale user), with their certificates' fingerprints, by machine id. One that isn't tokens any more is kept as `machine-tokens.json.unreadable` |
+| `account-session.json` | app | Who's signed in to an agentZ account, with the session's token and the vault's key |
+| `machines/<machine>-copy.json`, `machines/viewed-<machine>.json` | app | A saved machine's local copy and the completions displayed of its threads, deleted with the machine |
 | `logs/input-latency.txt`, `logs/hangs.jsonl` | app | The last input-latency report, and the hangs the hang monitor saw (Developer diagnostics) |
 | `remote-servers/<tag>/agentz-server-<rust target>` | app | Servers for other kinds of machine that a published app downloaded from its release |
 | `updates/<version>/`, `updates/updated-to` | app | The app's update while it downloads and unpacks (removed once installed), and the version it installed, which that version's first launch reads to say so |
@@ -1078,10 +1081,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   composer. Meanwhile the details popover
   names the account too, with its avatar, after the agent. Each account is given a color as
   it's added (`AgentAccounts::add`): the first of `ACCOUNT_COLORS` its agent's accounts don't
-  have, in an order that keeps the first few apart, then one of the least used, by its id.
-  Accounts kept from before then got theirs, once, as the server
-  loaded them (`AgentAccounts::give_colors`, `colors_given`), so No Color from the account's
-  Color menu stays. They're drawn at 60% of their saturation (`controls::account_color`,
+  have, in an order that keeps the first few apart, then one of the least used, by its id. No
+  Color in the account's Color menu takes it away. They're drawn at 60% of their saturation (`controls::account_color`,
   `account_fill_color`), as Tailwind's shades glowed beside the theme's grays.
 - **How a thread stands** (`status_marks.rs`; `design/december-26`, topics 13 A, 14 B and 16,
   and `design/consistency`, topics 1 to 3) is said and drawn the same everywhere, and nothing
@@ -1591,7 +1592,11 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   doesn't set its own takes, kept in the app's settings (`AppSettings::shared`), its skills' files
   in `shared-skills/` in the app's data directory (`shared_settings/skill_files.rs`; in a browser,
   in `shared-skills/` in the first paired machine's data directory, through `Request::BrowserFiles`,
-  and a skill's folder is picked with the browser's folder picker). A fresh client never pushes
+  and a skill's folder is picked with the browser's folder picker). The account syncs the list
+  without the files: a skill whose files aren't here, or are of the skill it replaced on another
+  device (written before its revision), is read from a connected machine that was given that
+  revision (`Machines::shared_skill_files`, `Request::ReadSkill`) and kept, and until
+  one can give it, a machine keeps the earlier copy it has. A fresh client never pushes
   defaults on connect: the first machine whose session arrives seeds Shared, and any other machine
   with a different value keeps it as its own. Storage opens on a machine, the others on Shared;
   with only this Mac, the picker goes, and Skills and MCP Servers offer Shared only while
@@ -1675,9 +1680,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   a login status badge, the version and registry links, Update when there is one, and a "⋯"
   menu with Uninstall. Below it are Account, Defaults (for new threads), Environment and Threads
   tabs (Threads is described under Agent threads).
-  Account is a card: the login methods while logged out, or the account the agent reported
-  with Change Account and Log Out (both described under Agent threads). For an agent that can
-  have more accounts (its listing's `accounts`), Account shows its one account as a card
+  Account says why agentZ doesn't run an agent it can't keep accounts for. For any other (its
+  listing's `accounts`), Account shows its one account as a card
   (usage round topic 4): the avatar in the account's color, its name (Rename's, else its
   email), its plan, when its limits were read
   ("read 2m ago") before a ⋯ menu (Rename in place, Use for New Threads, Color, Refresh Usage,
@@ -2296,7 +2300,8 @@ another keystroke (🌐↵, ⌘⇧↵): the composer has the key context `dictat
   `dictation-lid`), behind the `native` feature. `step.rs` is the same dictation driven one
   push at a time on one thread, for the browser: `crates/speech_worker` builds it to wasm with
   SIMD, and `site/web/dictation-worker.js` runs it in a Web Worker, which also downloads the
-  models into the page's Cache Storage (`agentz-dictation-models`). When tinylid is asked and
+  models into the page's Cache Storage (`agentz-dictation-models`), beside a dictation rather
+  than before it. A worker that breaks is ended, and the next message starts another. When tinylid is asked and
   what its answers do is `lid.rs`' `Detector`, for both. `route.rs` picks the pack
   and languages, starting in the language tinylid was last sure of. tinylid listens at 1, 2, 5
   and 10 s of speech and after pauses, and a sure verdict for another language replays the
@@ -3215,7 +3220,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
     doesn't make; a pick sends the pair's value, and on the thread's own session the
     current effort rides along on the model's answer (`AgentThread::set_fusion_sidekick`,
     Session settings). A model whose `supportsImages` `_meta` flag is `false` carries a
-    crossed-out image icon (`icons/image_off.svg`, "Takes no images"), and a composer
+    crossed-out image icon (`IconName::ImageOff`, "Takes no images"), and a composer
     holding image mentions while the current model takes none warns "This model takes no
     images." over it (`render_no_images_notice`, a Warning notice on the thread and the
     new thread screen) — a warning only; the send isn't blocked.
@@ -3701,8 +3706,11 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   whose server answers at once, and in a browser to IndexedDB (`agentZ-machine-copies`)
   only while what the browser writes outlives the tab (`web_storage::is_remembered`: signed
   in with Remember me, or not signed in, where the browser keeps its pairings as before).
-  Delete local data deletes the database; a machine whose connection closed for good drops
-  its copy.
+  Delete local data deletes the database. A machine removed from the settings takes its copy,
+  which of its threads were seen and the token that lets this device in with it
+  (`machines/removed.rs`), also at the next start, for a save that was on its way; switched
+  off, it keeps them. The copy names the machine by its server's id, and one of another
+  machine, whose number is used again, isn't drawn.
 - **Steer** (`server/queue_requests.rs`, `AgentThread::steer_message`, `claude_steering.rs`,
   picked in `design/thread/`): a queued message has Steer beside Send Now (`SteerQueuedMessage`), and
   Enter in the focused, empty composer steers the next one. An agent on ACP v2
@@ -4219,7 +4227,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   keeps the text and says so, and sending it goes on from there without them. While a subthread
   works in the folder it's refused, as Revert is.
 - **Subchats** (`Request::ForkSubchat`, `Server::fork_subchat`, `projects::Thread::subchat`,
-  `agentz_client::Connection::fork_subchat`; t3code's side chat, `useSideChat.ts` and
+  t3code's side chat, `useSideChat.ts` and
   `prepareSideChatContext`): a thread on the same agent and account, in the same folder, beside
   another that goes on undisturbed, even mid-turn. `Thread::parent` is that thread, so it opens
   under it with a subthread's lineage, and goes with it when it's deleted. It starts with none
@@ -4592,16 +4600,11 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
 - **The account** (`agentz_protocol::thread::AuthStatus`): Claude Agent and Codex report their
   login, unasked, with `_auth/status_update` (the account's email, plan and how it's logged
   in). The Account card shows it, or "Logged in" with the method agentZ logged in with.
-- **Where the login came from** (`AgentSettings::{login_method, login_identity}`,
-  `settings_page::accounts_tab::render_login_source`; the user chose the note under the card from three
-  designs): agents often find a login their own CLI made, which they share. The server records
-  each login agentZ makes, per agent and machine, with the first account reported after it
-  (`AuthStatus::identity`). It forgets it when the agent is logged out (by agentZ, or asking for
-  a login) or reports another account. While logged in with nothing recorded, the note under
-  the Account card is a callout: "External login", found on that machine, and that
-  logging out here logs out the CLI too. Otherwise it says "Logged in from agentZ with <method>".
-  It's on the card of an agent that can't have accounts, which agentZ no longer runs (see
-  Accounts).
+- **How an account logged in** (`AgentSettings::{login_method, login_identity}`): the server
+  records each login agentZ makes, per account, with the first identity reported after it
+  (`AuthStatus::identity`). It forgets it when the account is logged out (by agentZ, or its
+  agent asking for a login) or reports another identity. An account whose agent reports none
+  goes by the method.
 - **Accounts** (`agentz_protocol::accounts`, `agentz_server::accounts`,
   `server/account_requests.rs`; the accounts round in `design/accounts/`, being built as its
   `progress.md` says): every login is one agentZ keeps (the user's word of December 8, 2026):
@@ -4815,14 +4818,20 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   (`accounts/devin.rs`) is `ModelGrammar::Devin`, whose
   `fusion-<lead>-sidekick-<sidekick>` model values pair a lead with the fixed model and
   effort that does its reading, editing and running (`agentz_protocol::models::devin`,
-  `design/devin-fusion`); every other agent's is `Plain`. Removing an account stops its agents, then deletes its folder; its threads
-  stay but fail to start.
+  `design/devin-fusion`); every other agent's is `Plain`. Removing an account ends its
+  agents, their turns in progress failing with "The account was removed.", then deletes its
+  folder; its threads stay but fail to start, and its drafts go to the account for new
+  threads. A new thread whose agent has no account yet says so over the composer, with Add
+  Account… (`AgentView::waits_for_account`), in place of the server's reason.
   Each account has its own `AgentSettings` (environment, defaults, the options it last
   offered, its login, the effort lists each of its models was seen offering
   (`model_efforts`), and the fusion sidekicks its threads chose (`fusion_sidekicks` — the
   last sidekick a lead ran with is the account's own even when it shares defaults)),
   since accounts of one agent don't get the same models
-  (`Server::{account_settings, update_account_settings}`). Once an agent has an account of
+  (`Server::{account_settings, update_account_settings}`). The app shows a change to them at
+  once, over the server's copy until it's answered (`server_client/settings_changes.rs`), so
+  one made meanwhile builds on it; variables are sent 600 ms after the last letter. Once an
+  agent has an account of
   agentZ's, its accounts share an Environment and defaults (`AgentAccounts::shared`,
   `SharedAccountSettings`), started from the account for new threads' without the login
   variables (`AgentAccounts::start_sharing`, as the server starts and at `AddAccount`); an
@@ -4930,7 +4939,9 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   direct otherwise, so checking one never asks to open the exit.
 - **Logging out** (`confirm_dialog.rs`, t3code's dialogs): Log Out on the agent's page or in a
   thread's "…" menu first asks in a dialog in the shell's modal layer, since it stops every
-  thread that shares the login. Uninstall asks in the same dialog.
+  thread on the account: once the agent is logged out, their turns in progress fail with "The
+  account was logged out." and those open ask to log in again
+  (`Server::end_logged_out_threads`). Uninstall asks in the same dialog.
 - **Closing sessions** (`AgentThread::{stop_agent, close_session}`, as Zed closes a thread's
   session): an agent that advertises `sessionCapabilities.close` gets `session/close` before it
   stops (Reload Agent, the thread going away) or its session is dropped (logged out), waiting
@@ -5057,7 +5068,8 @@ as `npx ccusage`: every machine's server reads its own disk, with no Node needed
   filled from the known model numbers, and output the larger of its own count and reasoning
   plus thoughts. Stores without generation or step metadata (an index's, for instance) read
   as empty. No message text leaves a parser, and nothing is ever written, copied or run in
-  an agent's folder.
+  an agent's folder: a database with nothing in its WAL is opened as unchanging
+  (`files::open_database`), as SQLite would leave its own files beside it.
 - **Scanning** (`scan.rs`, `files.rs`, `server/usage_stats_requests.rs`): only when asked. A
   request is answered from the last scan if it's under a minute old and for the same
   `external`, else after a scan; one that waits over 2 seconds is answered with what's read so
@@ -5071,7 +5083,8 @@ as `npx ccusage`: every machine's server reads its own disk, with no Node needed
   new rows can live only in the WAL, so one is read again when the size or time of either
   file changes. What it read is kept in `usage-history.json` (records, not daily totals, in
   t3code's compact arrays, its dedupe keys as 64-bit hashes), saved after a scan that changed
-  it; a cache of another version is dropped. Calls are kept 92 days, after their files are
+  it; a cache of another version is dropped. A parser's fix that finds calls it missed has its
+  own number instead (`codex::PARSER`): its files are read again and the rest is kept. Calls are kept 92 days, after their files are
   deleted too (Claude Code's 30-day cleanup).
 - **External** (round topics 11–13): an agent's own home (its `CLAUDE_CONFIG_DIR`-style
   variable in the server's environment, else `normal_home`; `ServerConfig::agent_cli_home`
@@ -6420,6 +6433,7 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   end of ssh's input); `proxy` over stdio, which ends with ssh's exit rather than its output's
   end (`SshOutput`: see the pipe pitfall in `AGENTS.md`). States:
   Online, Reconnecting (backoff to 2 minutes), Attention (the error and the command to run).
+  A machine tried again keeps showing the failure until it connects (`ServerClient::is_trying`).
 - **Stuck connections** (herdr's handshake deadlines, shared-connection recovery and wake
   recovery): the server's welcome must come within 5 seconds on this Mac and a minute over
   SSH (`Connection::new`), or the connection is closed and tried again. Before connecting,
@@ -6759,7 +6773,7 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   stop, launchd's `bootout`), marks the stop for a launcher run by hand, then sends
   `Request::Shutdown` to whatever still answers, or SIGTERM to a server that refuses this
   binary's protocol. `agentz-server uninstall` stops it all and removes the service,
-  `~/.agentz/server/agentz-server` with its SHA-256 and the `~/.local/bin` link, and keeps the
+  `~/.agentz/server/agentz-server` with its SHA-256 (and ConPTY's files on Windows) and the `~/.local/bin` link, and keeps the
   data directory, which it names.
   Settings › General › Keep running (`boot_service.rs`, `settings_page/keep_running.rs`; topic
   7 A) runs `service install` or `uninstall` through the server beside the app and reads
@@ -6776,7 +6790,8 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   file's version now, what runs in it (turns, live terminals, agent processes, and the
   connected clients by kind, version and the machine their hello names), the service, and the
   log; then each problem by name with the command that fixes it: `not-running`,
-  `socket-stale`, `protocol-mismatch` (`stop`), `update-installed` (the file changed since the
+  `socket-stale`, `not-answering` (it takes connections and says nothing for 5 seconds: the
+  command that ends its process), `protocol-mismatch` (`stop`), `update-installed` (the file changed since the
   server started, by its SHA-256 or else its modification time: `update`), and the service's
   `service-stopped`, `service-disabled`, `linger-disabled` and `launcher-outdated` (`service
   restart`). `--json` prints the same as one object. It exits 0 when the server runs with no
@@ -6820,7 +6835,8 @@ picks); t3code's remote access is the model for pairing, routes and discovery. T
   MagicDNS name, disabled HTTPS certs or non-operator user) and prints an offer whose address
   is the machine's tailnet DNS name/IP with the port (as does plain `agentz-server pair` when
   Tailscale is the only switch on); otherwise the address is this network's first address with
-  the port, or `127.0.0.1` with Browsers alone. In the desktop app (`machine_modal.rs`,
+  the port. A code for browsers with nothing served by Tailscale names `127.0.0.1`, and `pair
+  --browsers` says that only a browser on this computer can use it. In the desktop app (`machine_modal.rs`,
   `machine_modal/pairing.rs`), Add Machine reuses `pairing.rs` and the decided Pair layout (9 A
   and 13 B): pasting the link or printed line into any field switches to Pair, fills Address and
   Code, pairs directly over TLS, keeps the device token and pinned certificate fingerprint, and
@@ -6881,7 +6897,8 @@ picks); t3code's remote access is the model for pairing, routes and discovery. T
   that follows finds nothing to move to, and the routes are tried again in order; while
   waiting to reconnect, a change to the routes is tried at once. A machine
   added over SSH that's on a network route still has its server installed and updated over
-  SSH, in the background. A machine added by pairing (Found) has no SSH target
+  SSH, in the background. An app never installs its server over a newer one there
+  (`agentz-server --version`). A machine added by pairing (Found) has no SSH target
   (`Transport::Network`). Settings › Machines' line names the route in use and its round
   trip ("This network · 192.168.1.40 · 3 ms · Connected"), then "4 routes", which opens the
   machine's routes under its row (`settings_page/machine_routes.rs`).
@@ -6937,24 +6954,33 @@ picks); t3code's remote access is the model for pairing, routes and discovery. T
   (`bonjour/dns_sd.rs`); on Linux and Windows with agentZ's own small mDNS responder and
   browser (`bonjour/mdns.rs`, `bonjour/packets.rs`), not Avahi, which headless machines
   (devbox1, a VPS) often lack, nor Windows' DNS-SD API, which the plan doesn't name: it
+  announces the addresses the machine has now, looked at every 30 seconds, goes on after the
+  computer sleeps,
   shares port 5353 with Avahi or Windows' DNS Client where they run, and browses with
   one-shot queries from its own port.
 - **Found** (topic 2 A; `discovery.rs`, `machines/found.rs`): the app browses Bonjour and,
-  where Tailscale runs, asks every online tailnet peer on port 7400 who it is (every 60
-  seconds and on wake). Servers whose machine id is a saved machine's become routes of that
+  where Tailscale runs, asks every online tailnet peer on port 7400 who it is: on
+  wake and a network change, every 60 seconds while Found was shown in the last 10 minutes or a
+  machine can't be reached, and else every 10 minutes. Servers whose machine id is a saved machine's become routes of that
   machine; the rest show under Settings › Machines' Found with where they are and their
   version, and Add pairs with a code (`machine_modal/pairing.rs`) and saves a machine with
   its id and the addresses it paired at.
 - **Tailscale** (topic 6 A; `agentz_client/src/tailscale.rs`, `network/tailscale.rs`): the
   server runs the `tailscale` CLI (`AGENTZ_TAILSCALE`, else `PATH`, else the app's path on
   macOS; empty for none, as tests set it) for `status --json` (running, signed in as whom,
-  this machine's name and address, MagicDNS and HTTPS certificates) every 30 seconds. With
-  Tailscale on, it listens on the tailnet address. With Trust my Tailscale account on (the
+  this machine's name and address, MagicDNS and HTTPS certificates) while Sharing is open, once
+  this machine's interfaces have another tailnet address or none (looked at every 30 seconds,
+  with no process started, as is whether Tailscale was installed meanwhile), and else every 10
+  minutes. With Tailscale on, it listens on the tailnet address. With Trust my Tailscale account on (the
   default, topic 3 C), a device over Tailscale that `tailscale whois` names as this
   machine's Tailscale user (never a tagged device) gets a token with no code; through
-  `tailscale serve`, its `Tailscale-User-Login` header says who. With Browsers on and
+  `tailscale serve`, its `Tailscale-User-Login` header says who, believed on Linux only when
+  the connection is root's, `tailscaled`'s user's or this user's own
+  (`network/loopback_peer.rs`), as any program could send it. The account is read again first
+  when it was last read over a minute ago. With Browsers on and
   Tailscale running with MagicDNS and HTTPS certificates, the server turns on `tailscale
-  serve --bg --https=443 http://127.0.0.1:<port>`, and turns it off (`serve --https=443 off`)
+  serve --bg --https=443 http://127.0.0.1:<port>`, again when the machine is renamed in
+  Tailscale, and turns it off (`serve --https=443 off`)
   when Browsers go off. Sharing shows where it's served, or says why not with a link to
   install Tailscale or to the tailnet's DNS settings (`settings_page/network_access/tailscale.rs`).
 
@@ -7003,8 +7029,7 @@ pointed at agentZ, or rotating accounts on a 429.
   `exit-routes.json` (0600) by the exit's machine id. Its addresses are the ones it listened
   on then; picking it again refreshes them.
 - **Sharing** (`settings_page/network_access/https_exit.rs`,
-  `network_access/machines_using.rs`): the Agent HTTPS exit switch, greyed while This network
-  and Tailscale are both off, with where it listens and the hosts on hover, and one “Your
+  `network_access/machines_using.rs`): the Agent HTTPS exit switch, with where it listens and the hosts on hover, and one “Your
   machines using this Mac” list (topic 5 A): each machine with the accounts synced to it and
   those going out through the exit, and when it last synced or used it, the most recent
   first. Its Revoke (`RevokeMachine`) stops syncing those accounts there, deletes their login
@@ -7214,8 +7239,9 @@ leaves out): what works, how each was tried, and what's left out and why.
     (stale-while-revalidate), so a start after the first sends no request for code. A newer
     deploy brings a newer `sw.js`, whose install downloads that build in the background while
     the older one runs, so the start after it is instant too, then drops the older cache
-    (and the `agentz-wasm-*` caches older pages kept). A page from an older build whose
-    module is gone reloads once.
+    (and the `agentz-wasm-*` caches older pages kept). A page whose JS doesn't load, or
+    from an older build whose module is gone, reloads once; the assets answer the page in
+    place of a file they don't have, which the Worker and `sw.js` take as missing.
   `site/web/wrangler.jsonc` publishes that folder as a Cloudflare Worker's static assets on
   agent.1lc.uz, the Worker answering `/api/*` and `/wasm/*`; unknown paths (`/pair`) load
   the app. The 1lc.uz zone's
@@ -7232,26 +7258,37 @@ leaves out): what works, how each was tried, and what's left out and why.
 Settled in [`design/user-account/decisions.md`](../design/user-account/decisions.md).
 
 - **Cloudflare Worker + D1** (`site/web/worker/{index,relay}.ts`, `site/web/migrations/0001_accounts.sql`,
-  `0002_invites.sql`, `0003_relay.sql`, `site/web/wrangler.jsonc`, `.github/workflows/web.yml`): the
+  `0002_invites.sql`, `0003_relay.sql`, `0006_prelogin_pepper.sql`, `site/web/wrangler.jsonc`, `.github/workflows/web.yml`): the
   same `agentz-web` Worker serves static SPA assets and handles `/api/auth/*`, `/api/sync/*`, and
   `/api/relay/*` against one D1 database (`agentz-accounts`). Invite-only username/password sign-up
-  (checked against `INVITE_CODES` or D1 `invite_codes`) with per-IP rate limiting; server stores
+  (checked against `INVITE_CODES` or D1 `invite_codes`) with per-IP limits on sign-ups, sign-ins
+  and prelogin, each try counted in one statement (`rate_limits`); prelogin answers a name nobody
+  has with a salt made from a secret pepper, `PRELOGIN_PEPPER` or the one `0006_prelogin_pepper.sql`
+  makes, so names can't be probed; server stores
   a PBKDF2-SHA-256 hash of the client-derived `auth_key` (never the raw password or vault key),
-  device sessions (Bearer tokens + `HttpOnly` SameSite=Lax cookies), and an opaque AES-256-GCM
+  device sessions (Bearer tokens, never a cookie), and an opaque AES-256-GCM
   vault row with optimistic concurrency (`expected_revision`, returning `409 Conflict` with the
-  latest ciphertext when another device pushed first). A sign-in without Remember me
-  (`remember: false`, the web's default) gets no cookie and a short session
+  latest ciphertext when another device pushed first). An error the database throws is answered
+  as JSON like any other, and the app says an answer that isn't the service's own, or none, in
+  a sentence, the details in its log. A sign-in without Remember me
+  (`remember: false`, the web's default) gets a short session
   (`0004_session_lifetime.sql`: 2 hours unused, 12 hours at most, where a remembered one slides
   for 30 days). `GET /api/auth/sessions` lists the account's sessions (name, kind, signed in,
-  last seen, `current`), and `DELETE /api/auth/sessions/<id>` ends one of the account's own.
+  last seen, `current`), and `DELETE /api/auth/sessions/<id>` ends one of the account's own. The
+  scheduled sweep (every 15 minutes) deletes sessions that ended and tries that no longer count.
 - **Cloud Relay (`cloudflared` tunnel broker)** (`site/web/worker/{relay,relay_access,relay_cloudflare}.ts`,
   `0005_relay_credentials.sql`, `crates/agentz_server/src/network/{relay,account_access}.rs`,
   `crates/agentz_client/src/network_ws.rs`, `crates/app/src/server_client/relay_access.rs`,
   `crates/app/src/settings_page/network_access/relay.rs`,
   `crates/app/src/user_account/store/relay.rs`): allocates a single-level `t-<hex>.1lc.uz`
   Cloudflare Tunnel + proxied CNAME per linked machine (`POST /api/relay/tunnels/ensure`,
-  `heartbeat`, `DELETE`, plus scheduled idle reclamation). `agentz-server` runs `cloudflared`
-  pointing at `http://127.0.0.1:<port>` (auto-downloading if not on `PATH`) and marks what comes
+  `heartbeat`, `DELETE`, plus scheduled idle reclamation). `ensure` reuses the machine's tunnel,
+  puts back a DNS record that went missing, and makes a tunnel again only when Cloudflare says
+  it's gone: any other failure answers 502 and touches nothing. `agentz-server` runs `cloudflared`
+  pointing at `http://127.0.0.1:<port>` (auto-downloading if not on `PATH`, and replacing
+  one it downloaded over 6 months ago) and shows Connected only while its `/ready` says it has a
+  connection (`network/relay/connection.rs`). It chooses QUIC or HTTP/2 by itself, and is
+  started again, its tunnel ensured anew, after 4 minutes with none. The server marks what comes
   through it (loopback with Cloudflare's `cf-ray`, which wins over a `Tailscale-User-Login`
   anyone could send) as `DeviceRoute::Relay`. Desktop and web try routes in order (`Local` →
   `ThisNetwork` → `Tailscale` → `Relay` → `Ssh`), the desktop connecting to
@@ -7317,23 +7354,47 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
   a 32-byte master key via PBKDF2-HMAC-SHA256 (`ring` on native, Web Crypto `SubtleCrypto` on
   wasm32) and splits it with SHA-256 domain separation into `auth_key` and `vault_key`. Encrypts
   machines/routes/cert-pins/the desktop app's device tokens, appearance & app preferences, default agent behavior,
-  and shared skills/instructions/MCP metadata before upload. Desktop filters out its own
-  `machine_id` locally while preserving its remote profile in the vault for browsers and other
-  devices. First sign-in prompts Merge / Use Cloud / Keep Local only when local state differs from
-  the cloud vault; explicit web sign-out clears synced browser machines/tokens; `401` expiry clears
-  the dead session and cross-tab `storage` events keep browser tabs in sync. The vault carries
-  only the desktop app's tokens (`desktop_tokens`, for this network and Tailscale), never a
-  relay's: a browser keeps none of them (`apply_vault_tokens` on the web only drops relay
-  tokens kept from before) and reaches the account's machines over Cloud Relay with its
-  access (above), or where it paired itself. Every kept token carries when the machine issued
-  it (`issued_at`), and wherever tokens meet (a push, a merge, a pull) the newest for a
-  machine wins (`vault::newest_tokens`), so a device holding a revoked one never pushes it
-  back over the vault's new one. A machine's route settings (its order, the route held, the
-  routes switched off) changed on this device since the vault it last had keep this device's
-  in a merge (`vault::keep_route_edits`; with no vault had yet, this device's win), and a sync
-  that ends after the settings changed here brings the vault in under those changes and pushes
-  them next (`store/finish.rs`): before, a route switched on in a browser was undone by the
-  merge that followed another device's push, and took a second click.
+  and shared skills/instructions/MCP metadata before upload.
+  *One sync* (`store/sync.rs`) does it all: two seconds after a synced setting changes here,
+  each minute, on Sync Now and on signing in, one at a time. It gets the vault (the minute's
+  look names the revision it holds, `GET /api/sync/vault?known=<revision>`, and an unchanged
+  vault is answered without its contents), merges, writes only when the merge says something
+  the account doesn't, trying once more when another device was first, and brings the result
+  into the settings under any change made while it ran, which goes up next. The minute's look
+  shows only what it finds, so an app left open draws and writes nothing.
+  *The merge* (`vault/merge.rs`) is three-way: what this device last had from the account (the
+  base), what it has now (`vault::capture_vault`), and what the account has. What only one side
+  changed is taken from it, a preference, a machine's field or address, a shared skill or MCP
+  server, what's kept for one machine at a time: a machine missing on one side and in the base
+  was removed there, and its device token goes with it. What both changed is taken from the
+  later (each section's `updated_at`, and the time of the edit here). The base is what the
+  settings looked like after the last sync, and is kept in `settings.json` itself
+  (`AppSettings::account`, `AccountSync`), so that the two always match: a change made offline,
+  or right before quitting, is still one after a restart, and a browser's tabs can't pair one's
+  settings with another's base. With no base, the first sync or settings that couldn't be read,
+  machines of both sides stay and a setting at its default yields to one that was set; where
+  both are, a desktop app keeps its own and a browser takes the account's.
+  A vault an app of 0.8.3 or before wrote (`VAULT_VERSION` 1) has everything stamped as changed
+  at every sync, so a desktop app keeps its own settings over it.
+  *Machines' numbers* are each device's own (`MachineProfile::id`), and This Mac is another
+  computer on each: applying the vault keeps the numbers a device has, and what the settings
+  key by number (Shared's `machines`, the project grouping's exceptions, the machines Usage
+  leaves out) is in the vault by the id each machine's server reports. Desktop filters out its
+  own `machine_id` locally and keeps its own profile apart (`AccountSync::this_machine`), for
+  browsers and other devices; Cloud Relay's route is an edit to it like any other.
+  First sign-in prompts Merge / Use Cloud / Keep Local only when local state differs from
+  the cloud vault. The question is kept with the session (`asks_first_sync`), so putting it off
+  changes neither side, after a restart too, and it's asked again there and in a browser's
+  other tabs; each answer is only another base to merge from (`start_syncing`). Explicit web
+  sign-out clears synced browser machines/tokens; `401` expiry clears
+  the dead session and cross-tab `storage` events keep browser tabs in sync.
+  *Tokens* (`vault/tokens.rs`): the vault carries
+  only the desktop app's (`desktop_tokens`, for this network and Tailscale), never a
+  relay's: a browser keeps none of them and reaches the account's machines over Cloud Relay
+  with its access (above), or where it paired itself. Every kept token carries when the machine
+  issued it (`issued_at`), and wherever tokens meet (a push, a merge, a pull) the newest for a
+  machine wins (`merge::newest_tokens`), so a device holding a revoked one never pushes it
+  back over the vault's new one.
   **Read-only sessions**: a browser signed in without Remember me may be anyone's, so it only
   reads the account (`UserAccountStore::is_read_only`, `StoredAccountSession::remembered`):
   it takes the cloud's setup without the first sign-in choice, never pushes (settings
@@ -7341,9 +7402,10 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
   Worker refuses such a session's vault writes, links and relay removals with 403
   (`sessions.remembered`); it may still read the vault and ask for relay access.
 - **Account UI** (`crates/app/src/user_account_modal.rs`, `crates/app/src/settings_page/user_account.rs`,
-  `crates/app/src/shell/title_bar.rs`, `crates/app/src/shell.rs`): Sign In / Create Account /
-  Change Password modal matching `PairModal`, Welcome screen Sign In row, title bar avatar menu
-  with sync status and quick actions, and Settings › Account with profile, per-category sync
+  `crates/app/src/shell/account_menu.rs`, `crates/app/src/shell.rs`): Sign In / Create Account /
+  Change Password modal matching `PairModal`, Welcome screen Sign In row, an avatar menu
+  with sync status and quick actions in the title bar and the phone's header (the account's
+  picture is `controls::avatar` everywhere, with a dot for the sync there), and Settings › Account with profile, per-category sync
   switches, and Signed-in Devices: each session's name, kind, when it signed in and was last
   seen, or This device, with End on the others.
 - **Public computers** (the user's decision of December 16, 2026; `crates/app/src/browser_data.rs`,
@@ -7356,7 +7418,7 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
   `sessionStorage` back with Reopen Closed Tab and session restore; a reload signs such a tab
   out. Such a tab also keeps the address bar at `/` and the title at "agentZ", replacing its
   history entry (`shell/browser.rs`), so no thread's title or address lands in the history.
-  The Worker gives it no cookie and a short session (above). The choice holds until signing
+  The Worker gives it a short session (above). The choice holds until signing
   out, which on the web asks first (`ConfirmRequest::agentz_sign_out`) with **Delete local
   data** ticked: it removes every `agentZ:*` key from `localStorage` and `sessionStorage`,
   writes nothing more, and reloads at `/`; other tabs hear of it through

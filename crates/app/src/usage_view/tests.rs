@@ -34,10 +34,7 @@ fn mock_listing() -> AgentListing {
             icon: None,
         },
         supports_current_platform: true,
-        install_state: InstallState::Installed {
-            version: "2.0.0".into(),
-            update_available: false,
-        },
+        install_state: InstallState::installed("2.0.0"),
         custom_command: None,
         accounts: Some(AccountSupport {
             folder: "/tmp/agentz-test/accounts/mock".into(),

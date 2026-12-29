@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use agentz_protocol::Request;
 use agentz_protocol::accounts::AgentAccount;
-use agentz_protocol::agents::{AgentId, AgentListing, InstallState};
+use agentz_protocol::agents::{AgentId, AgentListing};
 use gpui::{AnyElement, App, Entity, Window};
 use ui::{ContextMenu, DropdownMenu, prelude::*};
 
@@ -76,7 +76,7 @@ pub(super) fn account_groups(
 ) -> Vec<AccountGroup> {
     agents
         .iter()
-        .filter(|agent| matches!(agent.install_state, InstallState::Installed { .. }))
+        .filter(|agent| agent.install_state.is_installed())
         .filter(|agent| takes(agent))
         .map(|agent| AccountGroup {
             agent_id: agent.id().clone(),
