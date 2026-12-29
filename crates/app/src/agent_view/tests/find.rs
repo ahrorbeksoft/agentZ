@@ -178,6 +178,39 @@ fn escape_in_the_composer_closes_find_first(cx: &mut TestAppContext) {
     assert!(composer_is_focused(&view, cx));
 }
 
+/// The words of an ended command's line are kept while find is open, and read again once the
+/// call changes.
+#[gpui::test]
+fn find_follows_a_call_that_changes(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let show = |command: &str, cx: &mut VisualTestContext| {
+        let entries = vec![
+            Entry::UserMessage("Go on".into()),
+            work(command, acp::ToolKind::Execute, None),
+            Entry::AgentMessage("Done.".into()),
+        ];
+        thread.update(cx, |thread, cx| thread.set_entries_for_test(entries, cx));
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+    };
+    show("npm test checkout", cx);
+    focus_composer(&view, cx);
+    cx.simulate_keystrokes(crate::platform_keys("cmd-f", "ctrl-f"));
+    cx.simulate_input("checkout");
+    cx.run_until_parked();
+    assert_eq!(find_state(&view, cx).map(|(count, _)| count), Some(1));
+    let kept = view.read_with(cx, |view, _| {
+        view.find
+            .as_ref()
+            .map(|find| find.call_lines.borrow().len())
+    });
+    assert_eq!(kept, Some(1));
+
+    show("npm test cart", cx);
+    assert_eq!(find_state(&view, cx).map(|(count, _)| count), Some(0));
+}
+
 /// t3code's: going to a match far up scrolls it into view, opening the turn's work group
 /// it's folded in, and one in the plan section opens it.
 #[gpui::test]

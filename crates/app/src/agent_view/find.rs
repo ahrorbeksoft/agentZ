@@ -3,6 +3,7 @@
 
 use std::ops::Range;
 
+use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::thread::{Entry, ToolCall};
 use collections::HashSet;
 use gpui::{
@@ -20,7 +21,7 @@ use crate::thread_find::{
     FindOptions, FindTarget, MATCH_TOP_OFFSET, RESCAN_DELAY, Searched, ThreadFind, find_matches,
     find_query, merge_ranges,
 };
-use crate::tool_calls::{self, ActionLabel};
+use crate::tool_calls::{self, ActionLabel, ToolCallKind};
 
 use super::timeline::Row;
 use super::tool_call::{is_plan, named_tool_call};
@@ -271,20 +272,21 @@ impl AgentView {
                     }
                 }
                 Entry::ToolCall(tool_call) => {
-                    if let Some(line) = self.tool_call_line_of(index, tool_call, cx) {
-                        sources.extend(line_pieces(&line).into_iter().enumerate().map(
-                            |(piece, text)| {
+                    sources.extend(
+                        self.searched_line(index, tool_call, cx)
+                            .into_iter()
+                            .enumerate()
+                            .map(|(piece, text)| {
                                 Source::Text(Searched {
                                     target: FindTarget::Title {
                                         entry: index,
                                         piece,
                                     },
-                                    text: text.into(),
+                                    text,
                                     hidden: Vec::new(),
                                 })
-                            },
-                        ));
-                    }
+                            }),
+                    );
                     if is_plan(tool_call) {
                         for part in 0..tool_call.text.len() {
                             sources.push(Source::Markdown((index, part + 1), false));
@@ -489,6 +491,45 @@ impl AgentView {
         }
     }
 
+    /// The words of a tool call's line as find searches them. Those of a command or a file that
+    /// has ended are kept with their entry's revision, as nothing but the call decides them;
+    /// others name another thread, say who waits, or follow another call.
+    fn searched_line(&self, index: usize, tool_call: &ToolCall, cx: &App) -> Vec<SharedString> {
+        let thread = self.thread.read(cx);
+        let revision = thread.entry_revisions().get(index).copied();
+        let is_kept = !tool_call.is_running()
+            && matches!(
+                tool_call.kind,
+                acp::ToolKind::Execute
+                    | acp::ToolKind::Read
+                    | acp::ToolKind::Edit
+                    | acp::ToolKind::Delete
+                    | acp::ToolKind::Move
+                    | acp::ToolKind::Search
+            )
+            && thread.permission_request(&tool_call.id).is_none();
+        let kept = self.find.as_ref().filter(|_| is_kept).zip(revision);
+        if let Some((find, revision)) = kept
+            && let Some((kept_revision, words)) = find.call_lines.borrow().get(&index)
+            && *kept_revision == revision
+        {
+            return words.clone();
+        }
+        let words: Vec<SharedString> = self
+            .tool_call_line_of(index, tool_call, cx)
+            .map(|line| line_pieces(&line).into_iter().map(Into::into).collect())
+            .unwrap_or_default();
+        if let Some((find, revision)) = kept
+            && matches!(ToolCallKind::of(tool_call), ToolCallKind::Plain)
+            && self.described_call(tool_call, cx).is_none()
+        {
+            find.call_lines
+                .borrow_mut()
+                .insert(index, (revision, words.clone()));
+        }
+        words
+    }
+
     /// The line a tool call's row shows, when it has one of its own: subagents' and published
     /// artifacts' cards, a delegated task's card, a hidden call and one whose card asks its
     /// questions have none.
@@ -637,10 +678,13 @@ impl AgentView {
 /// color, as Zed paints them.
 pub(crate) fn found_text(
     text: impl Into<SharedString>,
-    found: Vec<(Range<usize>, bool)>,
+    mut found: Vec<(Range<usize>, bool)>,
     cx: &App,
 ) -> AnyElement {
     let text = text.into();
+    // Text that changed is searched again only in a moment, and what was found in the old one
+    // may be past the new one's end.
+    found.retain(|(range, _)| text.get(range.clone()).is_some());
     if found.is_empty() {
         return text.into_any_element();
     }
