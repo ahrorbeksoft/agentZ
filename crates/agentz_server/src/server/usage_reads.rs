@@ -13,7 +13,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use agentz_protocol::Response;
 use agentz_protocol::accounts::{AccountId, AccountStatus, DuplicateLogin, StatusRead};
-use agentz_protocol::agents::{AgentId, InstallState};
+use agentz_protocol::agents::AgentId;
 use anyhow::{Context as _, Result, anyhow};
 use util::ResultExt as _;
 
@@ -470,10 +470,7 @@ impl Server {
             .map(|agent| agent.id().clone())
             .filter(|agent_id| {
                 !self.custom_agents.contains_key(agent_id)
-                    && matches!(
-                        self.registry.install_state(agent_id),
-                        InstallState::Installed { .. }
-                    )
+                    && self.registry.install_state(agent_id).is_installed()
             });
         custom
             .chain(installed)

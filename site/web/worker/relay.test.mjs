@@ -67,12 +67,6 @@ test("relay tunnel ensure, port update, heartbeat, idle reclaim, reprovision, an
     const bySession = await api(env, "POST", "/api/relay/tunnels/mac-1234/heartbeat", {}, auth);
     assert.equal(bySession.status, 403);
 
-    const list = await api(env, "GET", "/api/relay/tunnels", undefined, auth);
-    assert.equal(list.status, 200);
-    assert.equal(list.json.configured, true);
-    assert.equal(list.json.tunnels.length, 1);
-    assert.equal(list.json.tunnels[0].online, true);
-
     // Away past the reclaim time, its tunnel and record go; its row and name stay.
     await env.DB.prepare("UPDATE relay_tunnels SET last_seen_at = last_seen_at - 300 WHERE machine_id = ?")
       .bind("mac-1234")
@@ -179,7 +173,6 @@ test("a machine's relay credential works on its own relay endpoints and nothing 
     for (const [method, pathname, body] of [
       ["GET", "/api/sync/vault"],
       ["PUT", "/api/sync/vault", { expected_revision: 0, nonce: b64Bytes(12, 1), ciphertext: "x" }],
-      ["GET", "/api/auth/me"],
       ["GET", "/api/auth/sessions"],
       ["POST", "/api/auth/logout"],
       ["POST", "/api/auth/password", {}],
@@ -190,7 +183,6 @@ test("a machine's relay credential works on its own relay endpoints and nothing 
 
     // Nor the account's other relay endpoints, nor another machine's.
     for (const [method, pathname, body] of [
-      ["GET", "/api/relay/tunnels"],
       ["POST", "/api/relay/access", { hostname: box.hostname }],
       ["POST", "/api/relay/tunnels/box-5678/heartbeat", {}],
       ["POST", "/api/relay/tunnels/ensure", { machine_id: "box-5678", port: 7400 }],
@@ -260,9 +252,7 @@ test("access credentials: signed per session and machine, and refused once the s
     const { publicKey: otherKey } = crypto.generateKeyPairSync("ed25519");
     assert.equal(verifiedClaims(access.json.credential, otherKey), null);
 
-    // By machine id too; a machine that isn't the account's gets none.
-    const byId = await api(env, "POST", "/api/relay/access", { machine_id: "mac-1234" }, cafeAuth);
-    assert.equal(byId.status, 200);
+    // A machine that isn't the account's gets none.
     const stranger = await registered(env, "stranger", 5);
     const theirs = await api(env, "POST", "/api/relay/access", { hostname: ensured.hostname }, stranger.auth);
     assert.equal(theirs.status, 404);
@@ -323,7 +313,7 @@ test("without a signing key, Cloud Relay neither links nor lets anyone in", asyn
     const linking = await api(env, "POST", "/api/relay/tunnels/ensure", { machine_id: "mac-1234", port: 7400 }, auth);
     assert.equal(linking.status, 503);
     assert.equal(cloudflare.tunnels.size, 0);
-    const access = await api(env, "POST", "/api/relay/access", { machine_id: "mac-1234" }, auth);
+    const access = await api(env, "POST", "/api/relay/access", { hostname: "t-000000000000.1lc.uz" }, auth);
     assert.equal(access.status, 503);
   } finally {
     cloudflare.restore();
@@ -386,6 +376,96 @@ test("a machine linked before relay credentials still beats on its session until
     const migrated = await link(env, auth);
     assert.match(migrated.relay_token, /^azrelay_/);
     assert.equal((await api(env, "POST", "/api/relay/tunnels/mac-1234/heartbeat", {}, auth)).status, 403);
+  } finally {
+    cloudflare.restore();
+  }
+});
+
+test("a Cloudflare outage leaves a machine's tunnel and record; only one that's gone is made again", async () => {
+  const cloudflare = mockCloudflare();
+  try {
+    const { env } = relayEnv();
+    const { auth } = await registered(env, "outage_owner");
+    const ensured = await link(env, auth);
+    const ensure = () =>
+      api(
+        env,
+        "POST",
+        "/api/relay/tunnels/ensure",
+        { machine_id: "mac-1234", name: "MacBook", port: 7400 },
+        bearer(ensured.relay_token)
+      );
+
+    // The tunnels' API is down while the records' isn't, at each of the calls that ask it.
+    for (const down of [/cfd_tunnel/, /\/token$/]) {
+      cloudflare.failing = (method, pathname) => down.test(pathname);
+      assert.equal((await ensure()).status, 502);
+      assert.deepEqual([...cloudflare.tunnels.keys()], ["tun-1"]);
+      assert.equal(cloudflare.dns.size, 1);
+    }
+    cloudflare.failing = null;
+    assert.equal((await ensure()).json.tunnel_id, "tun-1");
+
+    // A record that went missing comes back.
+    cloudflare.dns.clear();
+    assert.equal((await ensure()).status, 200);
+    assert.deepEqual(
+      [...cloudflare.dns.values()].map((record) => [record.name, record.content]),
+      [[ensured.hostname, "tun-1.cfargotunnel.com"]]
+    );
+
+    // Deleted at Cloudflare, which still answers for it and gives its token: made again.
+    cloudflare.tunnels.get("tun-1").deleted_at = "2026-12-29T00:00:00Z";
+    const again = await ensure();
+    assert.equal(again.json.tunnel_id, "tun-2");
+    assert.equal(again.json.hostname, ensured.hostname);
+    assert.deepEqual(
+      [...cloudflare.dns.values()].map((record) => record.content),
+      ["tun-2.cfargotunnel.com"]
+    );
+  } finally {
+    cloudflare.restore();
+  }
+});
+
+test("a tunnel left behind at Cloudflare doesn't keep its machine from being linked again", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const cloudflare = mockCloudflare();
+  try {
+    const { env } = relayEnv();
+    const { auth } = await registered(env, "leftover_owner");
+    const ensured = await link(env, auth);
+    cloudflare.failing = (method) => method === "DELETE";
+    const unlinked = await api(env, "DELETE", "/api/relay/tunnels/mac-1234", undefined, auth);
+    assert.equal(unlinked.status, 200);
+    assert.equal(cloudflare.tunnels.size, 1);
+    assert.equal(console.error.mock.callCount(), 1);
+    cloudflare.failing = null;
+
+    const relinked = await link(env, auth);
+    assert.equal(relinked.hostname, ensured.hostname);
+    assert.equal(relinked.tunnel_id, "tun-2");
+  } finally {
+    cloudflare.restore();
+  }
+});
+
+test("a heartbeat that changes nothing writes the time it was seen every ten minutes", async () => {
+  const cloudflare = mockCloudflare();
+  try {
+    const { env } = relayEnv();
+    const { auth } = await registered(env, "steady_owner");
+    const machine = bearer((await link(env, auth)).relay_token);
+    const now = Math.floor(Date.now() / 1000);
+    const seenAfterBeat = async (secondsAgo, body) => {
+      await env.DB.prepare("UPDATE relay_tunnels SET last_seen_at = ?").bind(now - secondsAgo).run();
+      const beat = await api(env, "POST", "/api/relay/tunnels/mac-1234/heartbeat", body, machine);
+      assert.equal(beat.status, 200);
+      return now - (await env.DB.prepare("SELECT last_seen_at FROM relay_tunnels").first("last_seen_at"));
+    };
+    assert.equal(await seenAfterBeat(300, { port: 7400, name: "MacBook" }), 300);
+    assert.ok((await seenAfterBeat(300, { port: 7400, name: "Renamed" })) <= 0);
+    assert.ok((await seenAfterBeat(600, { port: 7400, name: "Renamed" })) <= 0);
   } finally {
     cloudflare.restore();
   }

@@ -13,7 +13,6 @@ use std::time::Duration;
 #[cfg(unix)]
 use anyhow::Context as _;
 use anyhow::{Result, bail};
-use sha2::{Digest as _, Sha256};
 
 mod connect;
 mod forwards;
@@ -23,8 +22,8 @@ mod stream;
 mod tests;
 mod windows_host;
 
-pub use connect::{Connected, UploadProgress, connect, connect_bare, connect_with, install};
-pub use forwards::{HeldForward, LocalForward};
+pub use connect::{Connected, UploadProgress, connect, connect_bare, install};
+pub use forwards::{HeldForward, LocalForward, stop_own_connections};
 
 /// Printed before a remote command's own output, so whatever the user's shell startup files
 /// print can be told apart and dropped (herdr's `REMOTE_OUTPUT_READY_MARKER`).
@@ -237,16 +236,16 @@ impl SshError {
 /// `validate_remote_target`). Aliases, `user@host` and `ssh://user@host:port` all pass.
 pub fn validate_target(target: &str) -> Result<()> {
     if target.is_empty() {
-        bail!("the SSH host is empty");
+        bail!("Enter an SSH host.");
     }
     if target.starts_with('-') {
-        bail!("an SSH host can't start with “-”");
+        bail!("An SSH host can't start with “-”.");
     }
     if target
         .chars()
         .any(|character| character.is_whitespace() || character.is_control())
     {
-        bail!("an SSH host can't contain spaces");
+        bail!("An SSH host can't contain spaces.");
     }
     Ok(())
 }
@@ -319,13 +318,6 @@ fn failure_message(status: &std::process::ExitStatus, stderr: &[u8]) -> String {
     } else {
         stderr.to_string()
     }
-}
-
-fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
 }
 
 /// OpenSSH's `ssh`. On Windows, Windows' own `ssh.exe` (decision 16 A), which reads

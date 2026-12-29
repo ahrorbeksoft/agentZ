@@ -8,9 +8,9 @@ use ui::{WithScrollbar as _, rems_from_px};
 use super::header::PageHeader;
 use super::nav::{PAGES, ProjectPage, is_listed, settings_nav_id};
 use super::{Section, SettingsPage, SettingsPageEvent};
+use crate::controls::avatar;
 use crate::edge_swipe::{self, edge_swipe_layer, render_edge_swipe};
 use crate::project_info::render_project_icon;
-use crate::theme_colors::words_on_tint;
 use crate::user_account::UserAccountStore;
 
 impl SettingsPage {
@@ -146,7 +146,7 @@ impl SettingsPage {
             .into_any_element()
     }
 
-    /// The account row's card. Signed in it carries the same initial medallion as the phone
+    /// The account row's card. Signed in it carries the same picture as the phone
     /// header's avatar; signed out, a person icon and the sign-in invitation.
     fn render_phone_account_card(
         &self,
@@ -154,34 +154,13 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = cx.theme().colors().clone();
-        let accent = colors.border_focused;
         let account = store.read(cx);
         let signed_in = account.is_signed_in();
-        let username = account.username().unwrap_or("account").to_string();
+        let username = account.username().unwrap_or_default().to_string();
         let status_label =
             crate::settings_page::sync_status_short(account.status(), account.last_synced_at());
         let avatar = if signed_in {
-            let initial: String = username
-                .chars()
-                .next()
-                .map(|character| character.to_ascii_uppercase().to_string())
-                .unwrap_or_else(|| "A".into());
-            div()
-                .size(px(44.))
-                .rounded_full()
-                .bg(accent.opacity(0.2))
-                .border_1()
-                .border_color(accent.opacity(0.45))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    Label::new(initial)
-                        .size(LabelSize::Custom(rems_from_px(16_f32)))
-                        .weight(FontWeight::SEMIBOLD)
-                        .color(Color::Custom(words_on_tint(accent, 0.2, cx))),
-                )
-                .into_any_element()
+            avatar(&username, None, px(44.), cx)
         } else {
             div()
                 .size(px(44.))

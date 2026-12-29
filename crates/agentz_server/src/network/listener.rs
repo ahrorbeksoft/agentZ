@@ -80,10 +80,10 @@ async fn connection(
             .await
             .context("its TLS handshake timed out")?
             .context("its TLS handshake failed")?;
-        after_tls(network, stream, route, peer, loopback).await
+        after_tls(network, stream, route, peer, local).await
     } else if loopback {
         match sniff(stream).await? {
-            (stream, Incoming::WebSocket) => websocket::serve(network, stream, true).await,
+            (stream, Incoming::WebSocket) => websocket::serve(network, stream, peer, local).await,
             (stream, Incoming::Page) => pages_proxy::serve(&network, stream).await,
             (_, Incoming::Framed) => {
                 bail!("refused: plain connections are only HTTP, for `tailscale serve`")
@@ -99,10 +99,10 @@ async fn after_tls(
     stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
     route: DeviceRoute,
     peer: SocketAddr,
-    loopback: bool,
+    local: SocketAddr,
 ) -> Result<()> {
     match sniff(stream).await? {
-        (stream, Incoming::WebSocket) => websocket::serve(network, stream, loopback).await,
+        (stream, Incoming::WebSocket) => websocket::serve(network, stream, peer, local).await,
         (stream, Incoming::Page) => pages_proxy::serve(&network, stream).await,
         (stream, Incoming::Framed) => framed(network, stream, route, peer).await,
     }

@@ -51,6 +51,7 @@ fn finds_models_by_their_names_as_agents_write_them() {
     assert!(close(input("grok-4.7-build"), 0.3));
     assert!(close(input("grok-4.7-build-fast"), 0.3));
     assert!(close(input("gemini-4-neon-xhigh"), 0.4));
+    assert!(close(input("gemini-4-neon-b"), 0.4));
     // Family names and placeholders aren't priced; a model without an output price isn't
     // listed, rather than priced too low.
     assert!(table.lookup("opus").is_none());
@@ -58,6 +59,26 @@ fn finds_models_by_their_names_as_agents_write_them() {
     assert!(table.lookup("no-output-model").is_none());
     assert!(table.is_unlisted("swe-2"));
     assert!(!table.is_unlisted("sonnet"));
+}
+
+/// Resellers that disagree give a bare name no price, unless its maker publishes one.
+#[test]
+fn a_bare_name_takes_its_makers_price() {
+    let price = |input: f64| serde_json::json!({"input_cost_per_token": input, "output_cost_per_token": input});
+    let resellers = serde_json::json!({
+        "reseller-a/glm-5.3": price(2e-6),
+        "reseller-b/glm-5.3": price(3e-6),
+    });
+    assert!(RateTable::parse(&resellers).lookup("glm-5.3").is_none());
+    let mut with_maker = resellers;
+    with_maker["zai/glm-5.3"] = price(1e-6);
+    let table = RateTable::parse(&with_maker);
+    let rate = table.lookup("glm-5.3").expect("the maker's price");
+    assert!(close(
+        super::super::pricing::price(Some(rate), false, &MILLION_INPUT, Speed::Standard, 1, None)
+            .cost,
+        1.0
+    ));
 }
 
 #[test]

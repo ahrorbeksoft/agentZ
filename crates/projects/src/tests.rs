@@ -493,8 +493,15 @@ fn saves_after_changes_pause() {
     store.add_project(dir.path().to_path_buf());
     store.save_changes();
     assert!(!state_path.exists(), "saving waits for changes to pause");
-    std::thread::sleep(SAVE_DEBOUNCE * 3);
-    let saved: PersistedState = read_state(&state_path).expect("readable").expect("saved");
+    // As long as a slow disk needs: Windows' file syncs can take longer than the pause.
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let saved = loop {
+        if let Some(saved) = read_state::<PersistedState>(&state_path).expect("readable") {
+            break saved;
+        }
+        assert!(std::time::Instant::now() < deadline, "never saved");
+        std::thread::sleep(Duration::from_millis(10));
+    };
     assert_eq!(saved.projects.len(), 1);
 }
 
