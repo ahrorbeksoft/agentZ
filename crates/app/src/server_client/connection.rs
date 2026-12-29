@@ -32,9 +32,9 @@ use super::relay_access;
 #[cfg(target_family = "wasm")]
 use super::web::{Connector, InstallOver};
 use super::{
-    ATTENTION_RETRY_DELAY, MAX_RETRY_DELAY, MIN_RETRY_DELAY, MachineStatus, REMOTE_MAX_RETRY_DELAY,
-    REMOTE_MIN_RETRY_DELAY, Retry, STABLE_CONNECTION_PERIOD, ServerClient, ServerClientEvent,
-    Transport, WAKE_RECOVERY_PERIOD, WAKE_RETRY_DELAY,
+    ATTENTION_RETRY_DELAY, CheckConnection, MAX_RETRY_DELAY, MIN_RETRY_DELAY, MachineStatus,
+    REMOTE_MAX_RETRY_DELAY, REMOTE_MIN_RETRY_DELAY, Retry, STABLE_CONNECTION_PERIOD, ServerClient,
+    ServerClientEvent, Transport, WAKE_RECOVERY_PERIOD, WAKE_RETRY_DELAY,
 };
 #[cfg(not(target_family = "wasm"))]
 use native::{Connector, InstallOver};
@@ -569,8 +569,13 @@ pub(super) async fn maintain_connection(
                             })
                             .detach();
                         }
-                        _ = check_requests.next() => {
-                            if liveness.ping_now(Instant::now()) {
+                        check = check_requests.next() => {
+                            let now = Instant::now();
+                            let pings = match check {
+                                Some(CheckConnection::AnswerDue) => liveness.answer_is_due(now),
+                                Some(CheckConnection::Woke) | None => liveness.ping_now(now),
+                            };
+                            if pings {
                                 drop(connection.request(Request::Ping));
                             }
                         }

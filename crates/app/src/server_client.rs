@@ -142,6 +142,15 @@ enum Retry {
     Woke,
 }
 
+/// Why a connection is asked to show it's alive.
+#[derive(Debug, PartialEq)]
+enum CheckConnection {
+    /// The computer or the page woke, or the network changed.
+    Woke,
+    /// A message sent over it still waits for the server's answer.
+    AnswerDue,
+}
+
 /// What came of asking a server to update.
 #[derive(Debug, PartialEq)]
 pub enum ServerUpdate {
@@ -252,7 +261,7 @@ pub struct ServerClient {
     /// Cuts the wait before the next attempt short.
     retry_now: Option<oneshot::Sender<Retry>>,
     /// Asks the connection to show it still works.
-    check_connection: Option<mpsc::UnboundedSender<()>>,
+    check_connection: Option<mpsc::UnboundedSender<CheckConnection>>,
     /// When the Mac last woke from sleep.
     woke_at: Option<Instant>,
     /// What the server was last told of the other machines, this connection.
@@ -786,6 +795,18 @@ impl ServerClient {
         self.recover();
     }
 
+    /// A message sent has waited a while for the server's answer: the connection may be dead
+    /// without either side having heard of it.
+    pub fn answer_is_due(&self) {
+        if self.transport != Transport::Local
+            && let Some(check_connection) = &self.check_connection
+        {
+            check_connection
+                .unbounded_send(CheckConnection::AnswerDue)
+                .ok();
+        }
+    }
+
     /// The Mac joined another network or left one (`machines/network_change.rs`; t3code's
     /// `NetworkChanged`): as on wake, the connection may be dead, a route above it may answer
     /// now (home again), and a machine waiting to reconnect may be reached. A browser has
@@ -801,7 +822,7 @@ impl ServerClient {
         }
         self.woke_at = Some(Instant::now());
         if let Some(check_connection) = &self.check_connection {
-            check_connection.unbounded_send(()).ok();
+            check_connection.unbounded_send(CheckConnection::Woke).ok();
         }
         // Home again after the Mac slept elsewhere: a better route may answer now.
         if let Some(probe_now) = &self.routes.probe_now {
