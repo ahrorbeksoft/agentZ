@@ -851,7 +851,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   dialogs draw their fields taller, their footers as two buttons sharing a row at touch size,
   and no keyboard hints.
   The prompts `window.prompt` shows (`ui_prompt.rs`, a lean port of Zed's `ui_prompt` crate,
-  used everywhere but macOS, which keeps the system alert) follow the same rule: a themed,
+  used on macOS too, in place of the system's alert) follow the same rule: a themed,
   keyboard-driven card on desktop, drawn as the confirms are (`question_heading`) with its first
   answer as the main button, and the same bottom sheet on a phone. Escape and a press beside it
   are Cancel, or OK where that's all there is. A dialog taller than its window scrolls its body
@@ -7340,7 +7340,8 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
   on phones) to sign in, create an account or change the password, whose mistakes, its own
   and the server's, show under the field they're about and the rest under the button (no
   answer reads "Can't reach agent.1lc.uz", and a page that isn't the server's is only
-  logged); Welcome screen Sign In row, title bar avatar menu
+  logged); then, with a setup on both sides, how to combine them: Merge, the account's, or
+  this device's, which makes the account a copy of it; Welcome screen Sign In row, title bar avatar menu
   with sync status and quick actions, and Settings › Account with profile, per-category sync
   switches, and Signed-in devices: each session's name, kind, when it signed in and was last
   seen, or This device, with End on the others.

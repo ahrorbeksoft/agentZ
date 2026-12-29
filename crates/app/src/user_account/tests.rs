@@ -361,7 +361,15 @@ async fn account_store_register_login_and_first_sync_merge(cx: &mut gpui::TestAp
     use http_client::{AsyncBody, FakeHttpClient, Response, StatusCode};
 
     use super::api::AccountApi;
-    use super::store::{FirstSyncChoice, SyncStatus, UserAccountStore, init_with_client};
+    use super::store::{SyncStatus, UserAccountStore, init_with_client};
+    use crate::user_account_modal::{UserAccountModal, UserAccountModalMode};
+
+    fn press(selector: &'static str, cx: &mut gpui::VisualTestContext) {
+        cx.run_until_parked();
+        let bounds = cx.debug_bounds(selector).expect("the choice is shown");
+        cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+    }
 
     #[derive(Default)]
     struct MockServer {
@@ -483,8 +491,7 @@ async fn account_store_register_login_and_first_sync_merge(cx: &mut gpui::TestAp
     });
 
     cx.update(|cx| {
-        theme::init(theme::LoadThemes::JustBase, cx);
-        crate::app_settings::init_for_test(cx);
+        crate::init_for_test(cx);
         let api = AccountApi::with_base_url(http, "https://agent.1lc.uz");
         init_with_client(api, cx);
         // Device 1 has devbox1 saved.
@@ -558,9 +565,22 @@ async fn account_store_register_login_and_first_sync_merge(cx: &mut gpui::TestAp
         assert!(matches!(s.status(), SyncStatus::NeedsFirstSyncChoice(_)));
     });
 
+    // Put off, the question stays, and opening the dialog again asks it.
+    let ask = |cx: &mut gpui::TestAppContext| {
+        cx.add_window_view(|window, cx| {
+            UserAccountModal::new(UserAccountModalMode::SignIn, window, cx)
+        })
+        .1
+        .clone()
+    };
+    let mut dialog = ask(cx);
+    press("first-sync-later", &mut dialog);
+    store.read_with(cx, |s, _| assert!(s.has_pending_first_sync()));
+
     // Choosing Merge combines devbox1 + proton and pushes revision 2.
-    store.update(cx, |s, cx| s.resolve_first_sync(FirstSyncChoice::Merge, cx));
-    cx.run_until_parked();
+    let mut dialog = ask(cx);
+    press("first-sync-merge", &mut dialog);
+    store.read_with(cx, |s, _| assert!(!s.has_pending_first_sync()));
     let labels: Vec<String> = cx.read(|cx| {
         crate::app_settings::AppSettingsStore::global(cx)
             .read(cx)

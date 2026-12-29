@@ -12,8 +12,7 @@ use util::ResultExt as _;
 
 use crate::controls::{ActionButton, ActionSize, ActionStyle, error_line, field_label};
 use crate::dialog_layout::{
-    DialogFrame, FooterRole, SHEET_TITLE_SIZE, dialog_body, dialog_footer, dialog_heading,
-    dialog_input, dialog_surface, footer_button, in_sheet,
+    DialogFrame, SHEET_TITLE_SIZE, dialog_body, dialog_input, dialog_surface, in_sheet,
 };
 use crate::user_account::{ApiError, FirstSyncChoice, PendingFirstSync, UserAccountStore};
 
@@ -168,7 +167,10 @@ impl UserAccountModal {
             confirm_password_input,
             mistake: None,
             submitting: None,
-            first_sync: None,
+            // Settings asks again what was put off: signed in, there's nothing else to ask.
+            first_sync: UserAccountStore::try_global(cx)
+                .filter(|_| mode == UserAccountModalMode::SignIn)
+                .and_then(|store| store.read(cx).pending_first_sync().cloned()),
             offers_remember: cfg!(target_family = "wasm"),
             remember: false,
             _subscriptions: subscriptions,
@@ -367,7 +369,7 @@ impl UserAccountModal {
     /// The agentZ icon, the title and what an account is for, down the middle.
     fn render_head(
         title: &'static str,
-        line: &'static str,
+        line: impl Into<SharedString>,
         window: &Window,
         cx: &App,
     ) -> impl IntoElement {
@@ -507,110 +509,168 @@ impl UserAccountModal {
         cx.emit(DismissEvent);
     }
 
+    /// How to combine this device's setup with the account's, each way saying what it does to
+    /// both (`design/user-account`, topic 5 B).
     fn render_first_sync(
         &self,
         pending: &PendingFirstSync,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let colors = cx.theme().colors();
-        let summary = format!(
-            "This device has {} saved machine(s), and your cloud vault has {}. Choose how to combine them:",
-            pending.local_machines, pending.cloud_machines
-        );
+        let colors = cx.theme().colors().clone();
+        let (device, device_first) = THIS_DEVICE;
+        let here = match pending.local_machines {
+            0 => "No machines".to_string(),
+            1 => "1 machine".to_string(),
+            count => format!("{count} machines"),
+        };
+        let summary = format!("{here} here, {} in your account.", pending.cloud_machines);
         let choice_card = |id: &'static str,
-                           title: &'static str,
-                           badge: Option<&'static str>,
-                           desc: &'static str,
+                           title: String,
+                           is_recommended: bool,
+                           description: String,
                            choice: FirstSyncChoice| {
-            let border = if badge.is_some() {
-                colors.border_focused
-            } else {
-                colors.border
-            };
-            div()
+            v_flex()
                 .id(id)
+                .debug_selector(move || id.into())
                 .w_full()
-                .p_3()
-                .rounded_md()
+                .gap_0p5()
+                .px_3()
+                .py(px(10.))
+                .rounded_lg()
                 .border_1()
-                .border_color(border)
-                .bg(colors.surface_background)
-                .hover(|s| s.bg(colors.element_hover))
+                .border_color(if is_recommended {
+                    colors.border_focused
+                } else {
+                    colors.border
+                })
+                .hover(|style| style.bg(colors.element_hover))
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.choose_first_sync(choice.clone(), cx);
                 }))
                 .child(
-                    v_flex()
-                        .gap_0p5()
-                        .child(h_flex().gap_2().child(Label::new(title)).when_some(
-                            badge,
-                            |row, text| {
-                                row.child(
-                                    Label::new(text)
-                                        .size(LabelSize::XSmall)
-                                        .color(Color::Accent),
-                                )
-                            },
-                        ))
-                        .child(Label::new(desc).size(LabelSize::Small).color(Color::Muted)),
+                    h_flex()
+                        .justify_between()
+                        .gap_2()
+                        .child(Label::new(title))
+                        .when(is_recommended, |row| {
+                            row.child(
+                                Label::new("Recommended")
+                                    .size(LabelSize::XSmall)
+                                    .color(Color::Accent),
+                            )
+                        }),
                 )
+                .child(muted(description))
         };
+        // A browser keeps none of the settings it had: the account's come first there.
+        let merged_settings = if cfg!(target_family = "wasm") {
+            "becomes the account's"
+        } else {
+            "stays as it is here"
+        };
+        let choices = v_flex()
+            .gap_2()
+            .child(choice_card(
+                "first-sync-merge",
+                "Merge".into(),
+                true,
+                format!(
+                    "Keeps the machines of both. A setting made on both sides {merged_settings}."
+                ),
+                FirstSyncChoice::Merge,
+            ))
+            .child(choice_card(
+                "first-sync-use-cloud",
+                "Use the account's".into(),
+                false,
+                format!(
+                    "{} becomes a copy of your account. Its own machines and settings go.",
+                    device_first
+                ),
+                FirstSyncChoice::UseCloud,
+            ))
+            .child(choice_card(
+                "first-sync-push-local",
+                "Keep this device".into(),
+                false,
+                format!(
+                    "Your account becomes a copy of {device}. The machine lists and shared \
+                     skills of your other computers go from the account too."
+                ),
+                FirstSyncChoice::PushLocal,
+            ));
 
-        dialog_surface(DialogFrame::Card, rems(32.), window, cx)
-            .key_context(KEY_CONTEXT)
-            .debug_selector(|| "user-account-modal".into())
-            .on_action(cx.listener(Self::confirm))
-            .on_action(cx.listener(|_, _: &menu::Cancel, _, cx| cx.emit(DismissEvent)))
+        self.render_card(window, cx)
             .child(
-                dialog_body(window)
-                    .child(dialog_heading(
+                Self::card_body(window)
+                    .child(Self::render_head(
                         "Combine local and cloud setup",
                         summary,
                         window,
                         cx,
                     ))
+                    .child(choices.mt_4())
                     .child(
-                        v_flex()
-                            .gap_2()
-                            .child(choice_card(
-                                "first-sync-merge",
-                                "Merge with cloud",
-                                Some("Recommended"),
-                                "Combine machines from both sides and keep the newest preferences.",
-                                FirstSyncChoice::Merge,
-                            ))
-                            .child(choice_card(
-                                "first-sync-use-cloud",
-                                "Use cloud only",
-                                None,
-                                "Replace this device's saved machines and settings with your \
-                                 cloud vault.",
-                                FirstSyncChoice::UseCloud,
-                            ))
-                            .child(choice_card(
-                                "first-sync-push-local",
-                                "Keep this device",
-                                None,
-                                "Upload this device's setup and overwrite the existing cloud vault.",
-                                FirstSyncChoice::PushLocal,
-                            )),
+                        h_flex().mt(px(12.)).justify_center().child(
+                            div()
+                                .id("first-sync-later")
+                                .debug_selector(|| "first-sync-later".into())
+                                .rounded_sm()
+                                .cursor_pointer()
+                                .text_size(rems_from_px(NOTE_SIZE))
+                                .text_color(colors.text_accent)
+                                .hover(|style| style.underline())
+                                .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))
+                                .child("Decide later in Settings"),
+                        ),
                     ),
             )
-            .child(dialog_footer(
-                None,
-                vec![footer_button(
-                    "first-sync-later",
-                    "Decide Later",
-                    FooterRole::Cancel,
-                    false,
-                    cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
-                    window,
-                )],
-                window,
-                cx,
-            ))
+            .child(self.render_close(window, cx))
+    }
+
+    /// The narrow card, or the sheet, that every question of the account is in.
+    fn render_card(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        dialog_surface(DialogFrame::Card, rems_from_px(360_f32), window, cx)
+            .key_context(KEY_CONTEXT)
+            .debug_selector(|| "user-account-modal".into())
+            .group(CARD_GROUP)
+            .relative()
+            .on_action(cx.listener(Self::confirm))
+            .on_action(cx.listener(|_, _: &menu::Cancel, _, cx| cx.emit(DismissEvent)))
+    }
+
+    fn card_body(window: &Window) -> gpui::Stateful<Div> {
+        dialog_body(window).gap_0().when(!in_sheet(window), |body| {
+            body.px(px(26.)).pt(px(26.)).pb(px(20.))
+        })
+    }
+
+    /// Escape and a press outside close it too, so on a desktop the × shows only under the
+    /// mouse, and Tab passes it by.
+    fn render_close(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id("user-account-close")
+            .debug_selector(|| "user-account-close".into())
+            .absolute()
+            .top(px(8.))
+            .right(px(8.))
+            .p(px(5.))
+            .rounded_md()
+            .cursor_pointer()
+            .skip_tab_scope()
+            .when(!crate::responsive::is_touch_layout(window), |close| {
+                close.visible_on_hover(CARD_GROUP)
+            })
+            .hover(|style| style.bg(cx.theme().colors().ghost_element_hover))
+            .tooltip(Tooltip::text("Close"))
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))
+            .child(
+                Icon::new(IconName::Close)
+                    .size(IconSize::Small)
+                    .color(Color::Muted),
+            )
     }
 }
 
@@ -675,41 +735,9 @@ impl Render for UserAccountModal {
             .disabled(is_submitting)
             .on_click(cx.listener(|this, _, window, cx| this.confirm(&menu::Confirm, window, cx))),
         );
-        let group: SharedString = "user-account-card".into();
-        // Escape and a press outside close it too, so on a desktop the × shows only under the
-        // mouse, and Tab passes it by.
-        let close = div()
-            .id("user-account-close")
-            .debug_selector(|| "user-account-close".into())
-            .absolute()
-            .top(px(8.))
-            .right(px(8.))
-            .p(px(5.))
-            .rounded_md()
-            .cursor_pointer()
-            .skip_tab_scope()
-            .when(!crate::responsive::is_touch_layout(window), |close| {
-                close.visible_on_hover(group.clone())
-            })
-            .hover(|style| style.bg(cx.theme().colors().ghost_element_hover))
-            .tooltip(Tooltip::text("Close"))
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))
+        self.render_card(window, cx)
             .child(
-                Icon::new(IconName::Close)
-                    .size(IconSize::Small)
-                    .color(Color::Muted),
-            );
-        dialog_surface(DialogFrame::Card, rems_from_px(360_f32), window, cx)
-            .key_context(KEY_CONTEXT)
-            .debug_selector(|| "user-account-modal".into())
-            .group(group.clone())
-            .relative()
-            .on_action(cx.listener(Self::confirm))
-            .on_action(cx.listener(|_, _: &menu::Cancel, _, cx| cx.emit(DismissEvent)))
-            .child(
-                dialog_body(window)
-                    .gap_0()
-                    .when(!sheet, |body| body.px(px(26.)).pt(px(26.)).pb(px(20.)))
+                Self::card_body(window)
                     .child(Self::render_head(title, line, window, cx))
                     .child(
                         v_flex()
@@ -741,10 +769,20 @@ impl Render for UserAccountModal {
                     )
                     .child(muted("Only your password opens it. It can't be reset.")),
             )
-            .child(close)
+            .child(self.render_close(window, cx))
             .into_any_element()
     }
 }
+
+/// This device, as the question of the first sync names it, and at a sentence's start.
+const THIS_DEVICE: (&str, &str) = if cfg!(target_family = "wasm") {
+    ("this browser", "This browser")
+} else {
+    ("this computer", "This computer")
+};
+
+/// What the card's × shows under the mouse of.
+const CARD_GROUP: &str = "user-account-card";
 
 /// The size of the card's small lines and links.
 const NOTE_SIZE: f32 = 12.5;
