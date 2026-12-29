@@ -9,7 +9,7 @@ use serde_json::{Map, Value, json};
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::PromptPart;
 use agentz_protocol::accounts::AccountChoice;
-use agentz_protocol::agents::AgentId;
+use agentz_protocol::agents::{AgentId, select_offers};
 use agentz_protocol::diff::DiffScope;
 use agentz_protocol::setup::{AppCall, ThreadCall};
 use agentz_protocol::{ConnectionId, Request, Response};
@@ -368,15 +368,12 @@ fn option_offers(option: &acp::SessionConfigOption, value: &str) -> bool {
         // A kind without listed choices takes what it takes.
         return true;
     };
-    let value = acp::SessionConfigValueId::new(value);
     match &select.options {
-        acp::SessionConfigSelectOptions::Ungrouped(choices) => {
-            choices.iter().any(|choice| choice.value == value)
+        acp::SessionConfigSelectOptions::Ungrouped(_)
+        | acp::SessionConfigSelectOptions::Grouped(_) => {
+            select_offers(select, &acp::SessionConfigValueId::new(value))
         }
-        acp::SessionConfigSelectOptions::Grouped(groups) => groups
-            .iter()
-            .flat_map(|group| &group.options)
-            .any(|choice| choice.value == value),
+        // Nor does a kind of options that can't be read here say what it takes.
         _ => true,
     }
 }

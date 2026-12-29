@@ -486,10 +486,9 @@ impl AgentView {
         let acp::SessionConfigKind::Select(select) = &model?.kind else {
             return None;
         };
-        let takes_images = crate::model_picker::raw_choices(&select.options)
-            .into_iter()
-            .find(|(_, value, _, _)| **value == select.current_value)
-            .and_then(|(_, _, _, meta)| crate::model_picker::devin::takes_images(meta));
+        let takes_images = agentz_protocol::agents::choices(&select.options)
+            .find(|(_, choice)| choice.value == select.current_value)
+            .and_then(|(_, choice)| crate::model_picker::devin::takes_images(choice.meta.as_ref()));
         if takes_images != Some(false) {
             return None;
         }

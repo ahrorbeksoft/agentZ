@@ -100,3 +100,25 @@ fn a_logged_out_accounts_tab_isnt_read(cx: &mut TestAppContext) {
     assert!(switched, "Enter picks the row");
     assert!(cx.debug_bounds("model-picker").is_none());
 }
+
+/// An agent that couldn't start to say what it offers says why, under the row that starts it in
+/// the thread, and its tab tries again as it's opened again.
+#[gpui::test]
+fn a_read_that_failed_says_why_and_is_tried_again(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let client = install_unread_codex(&view, Some(true), cx);
+    offer_models(&view, mock_models("sonnet", false), cx);
+
+    click_on("who-answers", cx);
+    // The test's client isn't connected, so the request fails.
+    click_selector("picker-target-codex-1", cx);
+    assert!(cx.debug_bounds("picker-models-loading").is_none());
+    assert!(cx.debug_bounds("picker-agent-1").is_some());
+    assert!(cx.debug_bounds("picker-read-failure").is_some());
+
+    let requests = record_requests(&client, cx);
+    click_selector("picker-tab-favorites", cx);
+    click_selector("picker-target-codex-1", cx);
+    assert_eq!(login_sessions(&requests).len(), 1);
+    assert!(cx.debug_bounds("picker-models-loading").is_some());
+}

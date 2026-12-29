@@ -449,16 +449,38 @@ pub fn offers(option: &acp::SessionConfigOption, value: &acp::SessionConfigOptio
 }
 
 pub fn select_offers(select: &acp::SessionConfigSelect, value: &acp::SessionConfigValueId) -> bool {
-    match &select.options {
-        acp::SessionConfigSelectOptions::Ungrouped(options) => {
-            options.iter().any(|option| option.value == *value)
-        }
-        acp::SessionConfigSelectOptions::Grouped(groups) => groups
-            .iter()
-            .flat_map(|group| &group.options)
-            .any(|option| option.value == *value),
-        _ => false,
-    }
+    choice_name(&select.options, value).is_some()
+}
+
+/// A select's choices in the agent's order, each with the name of the group it's in, if any.
+/// None for a kind of options that came to ACP after this.
+pub fn choices(
+    options: &acp::SessionConfigSelectOptions,
+) -> impl Iterator<Item = (Option<&str>, &acp::SessionConfigSelectOption)> {
+    let (ungrouped, groups): (&[_], &[_]) = match options {
+        acp::SessionConfigSelectOptions::Ungrouped(choices) => (choices, &[]),
+        acp::SessionConfigSelectOptions::Grouped(groups) => (&[], groups),
+        _ => (&[], &[]),
+    };
+    let grouped = groups
+        .iter()
+        .flat_map(|group: &acp::SessionConfigSelectGroup| {
+            group
+                .options
+                .iter()
+                .map(|choice| (Some(group.name.as_str()), choice))
+        });
+    ungrouped.iter().map(|choice| (None, choice)).chain(grouped)
+}
+
+/// The name of a select's choice with the value.
+pub fn choice_name<'a>(
+    options: &'a acp::SessionConfigSelectOptions,
+    value: &acp::SessionConfigValueId,
+) -> Option<&'a str> {
+    choices(options)
+        .find(|(_, choice)| choice.value == *value)
+        .map(|(_, choice)| choice.name.as_str())
 }
 
 /// The first selector of the category among the options: its id, its choices (value id and
@@ -484,18 +506,9 @@ pub fn select_choices(
 
 /// A select's choices as `(value, name)`, grouped options flattened in their order.
 pub fn select_choices_of(select: &acp::SessionConfigSelect) -> Vec<(String, String)> {
-    match &select.options {
-        acp::SessionConfigSelectOptions::Ungrouped(choices) => choices
-            .iter()
-            .map(|choice| (choice.value.0.to_string(), choice.name.clone()))
-            .collect(),
-        acp::SessionConfigSelectOptions::Grouped(groups) => groups
-            .iter()
-            .flat_map(|group| &group.options)
-            .map(|choice| (choice.value.0.to_string(), choice.name.clone()))
-            .collect(),
-        _ => Vec::new(),
-    }
+    choices(&select.options)
+        .map(|(_, choice)| (choice.value.0.to_string(), choice.name.clone()))
+        .collect()
 }
 
 #[cfg(test)]

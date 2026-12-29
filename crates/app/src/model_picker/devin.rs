@@ -6,14 +6,14 @@
 use std::collections::HashMap;
 
 use agent_client_protocol::v1::schema as acp;
-use agentz_protocol::agents::{AgentId, AgentSettings};
+use agentz_protocol::agents::{AgentId, AgentSettings, choices};
 use agentz_protocol::models::devin::{DevinModel, Fusion, pairing_names, parse};
 use agentz_protocol::models::{ModelGrammar, ModelPreferences};
 use gpui::{App, SharedString};
 
 use crate::server_client::ServerClient;
 
-use super::{PickerModel, raw_choices};
+use super::PickerModel;
 
 /// How the account's model values read: Devin's folds `fusion-` pairings into leads and
 /// sidekicks; every other agent's list stays plain.
@@ -80,10 +80,11 @@ pub(crate) fn fold(
     config_id: Option<&acp::SessionConfigId>,
     settings: Option<&AgentSettings>,
 ) -> DevinFold {
-    let raw = raw_choices(options);
+    let raw: Vec<&acp::SessionConfigSelectOption> =
+        choices(options).map(|(_, choice)| choice).collect();
     let fusion = Fusion::from_choices(
         &raw.iter()
-            .map(|(_, value, name, _)| (value.0.to_string(), (*name).to_string()))
+            .map(|choice| (choice.value.0.to_string(), choice.name.clone()))
             .collect::<Vec<(String, String)>>(),
     );
     // The pairings the user can still see: lead rows resolve inside it while favorites,
@@ -101,14 +102,15 @@ pub(crate) fn fold(
     // Everything after the last pairing is "Older models" (2 C).
     let older_from = raw
         .iter()
-        .rposition(|(_, value, _, _)| matches!(parse(&value.0), DevinModel::Fusion { .. }))
+        .rposition(|choice| matches!(parse(&choice.value.0), DevinModel::Fusion { .. }))
         .map(|last| last + 1)
         .unwrap_or(usize::MAX);
 
     // Section ranks come first, in the agent's raw order — before visibility, so hiding
     // most of a catalog can't reorder it — the pairings' rank where the first one sits.
     let mut group_ranks: HashMap<SharedString, usize> = HashMap::new();
-    for (index, (_, value, name, meta)) in raw.iter().enumerate() {
+    for (index, choice) in raw.iter().enumerate() {
+        let (value, name) = (&choice.value, &choice.name);
         match parse(&value.0) {
             DevinModel::Fusion { lead, .. } => {
                 let rank = group_ranks.len();
@@ -119,12 +121,12 @@ pub(crate) fn fold(
                     .push(value.0.to_string());
                 // Pair values stay available for favorites with their full names.
                 let is_hidden = !shown(value);
-                if !is_hidden || current == Some(*value) {
+                if !is_hidden || current == Some(value) {
                     let (lead_name, sidekick_name) =
                         pairing_names(name).unwrap_or_else(|| (name.to_string(), String::new()));
                     fold.favorite_models.push(PickerModel {
                         group: None,
-                        value: (*value).clone(),
+                        value: value.clone(),
                         name: if sidekick_name.is_empty() {
                             lead_name
                         } else {
@@ -132,7 +134,7 @@ pub(crate) fn fold(
                         }
                         .into(),
                         suffix: None,
-                        takes_images: takes_images(*meta),
+                        takes_images: takes_images(choice.meta.as_ref()),
                         is_hidden,
                     });
                 }
@@ -146,13 +148,13 @@ pub(crate) fn fold(
                 let rank = group_ranks.len();
                 group_ranks.entry(group.clone()).or_insert(rank);
                 let is_hidden = !shown(value);
-                if !is_hidden || current == Some(*value) {
+                if !is_hidden || current == Some(value) {
                     fold.models.push(PickerModel {
                         group: Some(group),
-                        value: (*value).clone(),
+                        value: value.clone(),
                         name: agentz_protocol::models::devin::display_name(&value.0, name).into(),
                         suffix: None,
-                        takes_images: takes_images(*meta),
+                        takes_images: takes_images(choice.meta.as_ref()),
                         is_hidden,
                     });
                 }
@@ -201,8 +203,8 @@ pub(crate) fn fold(
             };
             let takes_images = raw
                 .iter()
-                .find(|(_, raw_value, _, _)| raw_value.0.as_ref() == value.0.as_ref())
-                .and_then(|(_, _, _, meta)| takes_images(*meta));
+                .find(|choice| choice.value == value)
+                .and_then(|choice| takes_images(choice.meta.as_ref()));
             fold.models.push(PickerModel {
                 group: Some("Fusion".into()),
                 // A lead shows or hides as a whole: with any pairing visible it's shown,

@@ -3,7 +3,7 @@
 //! - Left 40 px icon rail: Favorites star + every agent/account with colored square tiles for
 //!   multi-account agents, right-edge accent active bar, and quiet ⚙ Manage Models at bottom.
 //! - Middle column: cross-agent search over a hairline and scrollable models (zero usage).
-//! - Right 176 px docked column: Thinking/Effort vertical radio levels (or quiet "No effort
+//! - Right 176 px docked column: Thinking vertical radio levels (or quiet "No effort
 //!   levels"), hairline, single canonical Mode row opening a side flyout, Speed row, and inline
 //!   switches (such as Ultracode), all on one 28 px line each.
 //!
@@ -23,7 +23,9 @@ use std::rc::Rc;
 
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::accounts::{AccountId, AgentAccounts};
-use agentz_protocol::agents::{AgentId, AgentSettings, select_offers};
+use agentz_protocol::agents::{
+    AgentId, AgentSettings, choice_name, choices, select_choices_of, select_offers,
+};
 use agentz_protocol::models::{self, FavoriteModel, ModelPreferences};
 use gpui::{
     App, Bounds, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding,
@@ -40,8 +42,8 @@ use crate::thread_entity::AgentThread;
 #[cfg(test)]
 pub(crate) use data::rebuilds_for_test;
 pub(crate) use data::{
-    FavoriteEntry, ModeChoiceValue, ModeSetting, PickerTarget, Setting, SettingKind, TargetData,
-    resolve_favorite_entries,
+    FavoriteEntry, ModeChoiceValue, ModeSetting, PickerTarget, Setting, SettingKind, SettingLevel,
+    TargetData, resolve_favorite_entries, setting_levels,
 };
 pub(crate) use picks::{TabPicks, config_option_value, set_target_mode, set_target_setting};
 #[cfg(test)]
@@ -130,89 +132,23 @@ pub(crate) fn select_choices(
     acp::SessionConfigValueId,
     SharedString,
 )> {
-    select_choices_with_descriptions(options)
-        .into_iter()
-        .map(|(group, value, name, _)| (group, value, name))
+    grouped_choices(options)
+        .map(|(group, choice)| (group, choice.value.clone(), choice.name.clone().into()))
         .collect()
 }
 
-/// A select setting's choices with their optional descriptions.
-pub(crate) fn select_choices_with_descriptions(
+/// A select setting's choices, each with its group's name, which its choices share: a list of
+/// models is long, and its groups are few.
+pub(crate) fn grouped_choices(
     options: &acp::SessionConfigSelectOptions,
-) -> Vec<(
-    Option<SharedString>,
-    acp::SessionConfigValueId,
-    SharedString,
-    Option<SharedString>,
-)> {
-    match options {
-        acp::SessionConfigSelectOptions::Ungrouped(options) => options
-            .iter()
-            .map(|choice| {
-                (
-                    None,
-                    choice.value.clone(),
-                    choice.name.clone().into(),
-                    choice.description.clone().map(SharedString::from),
-                )
-            })
-            .collect(),
-        acp::SessionConfigSelectOptions::Grouped(groups) => groups
-            .iter()
-            .flat_map(|group| {
-                let group_name: SharedString = group.name.clone().into();
-                group.options.iter().map(move |choice| {
-                    (
-                        Some(group_name.clone()),
-                        choice.value.clone(),
-                        choice.name.clone().into(),
-                        choice.description.clone().map(SharedString::from),
-                    )
-                })
-            })
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
-/// A select setting's choices borrowed, each with its `_meta`, for folds that read more
-/// than the name (Devin's image flag).
-pub(crate) fn raw_choices(
-    options: &acp::SessionConfigSelectOptions,
-) -> Vec<(
-    Option<SharedString>,
-    &acp::SessionConfigValueId,
-    &str,
-    Option<&acp::Meta>,
-)> {
-    match options {
-        acp::SessionConfigSelectOptions::Ungrouped(options) => options
-            .iter()
-            .map(|choice| {
-                (
-                    None,
-                    &choice.value,
-                    choice.name.as_str(),
-                    choice.meta.as_ref(),
-                )
-            })
-            .collect(),
-        acp::SessionConfigSelectOptions::Grouped(groups) => groups
-            .iter()
-            .flat_map(|group| {
-                let group_name: SharedString = group.name.clone().into();
-                group.options.iter().map(move |choice| {
-                    (
-                        Some(group_name.clone()),
-                        &choice.value,
-                        choice.name.as_str(),
-                        choice.meta.as_ref(),
-                    )
-                })
-            })
-            .collect(),
-        _ => Vec::new(),
-    }
+) -> impl Iterator<Item = (Option<SharedString>, &acp::SessionConfigSelectOption)> {
+    let mut current: Option<SharedString> = None;
+    choices(options).map(move |(group, choice)| {
+        if current.as_deref() != group {
+            current = group.map(|group| group.to_string().into());
+        }
+        (current.clone(), choice)
+    })
 }
 
 /// The name of a select setting's current choice.
@@ -220,15 +156,8 @@ pub(crate) fn current_choice_name(option: &acp::SessionConfigOption) -> Option<S
     let acp::SessionConfigKind::Select(select) = &option.kind else {
         return None;
     };
-    Some(
-        raw_choices(&select.options)
-            .into_iter()
-            .find(|(_, value, _, _)| **value == select.current_value)
-            .map_or_else(
-                || select.current_value.0.to_string().into(),
-                |(_, _, name, _)| name.into(),
-            ),
-    )
+    let name = choice_name(&select.options, &select.current_value);
+    Some(name.unwrap_or(&select.current_value.0).to_string().into())
 }
 
 /// The model preferences the account's pickers follow: its own while it keeps them, else
@@ -237,7 +166,6 @@ pub(crate) fn followed_preferences(
     client: &ServerClient,
     agent_id: &AgentId,
     account: Option<AccountId>,
-    _cx: &App,
 ) -> ModelPreferences {
     // Borrowed: this runs for every target each time the picker's data is read, and the
     // agent's accounts hold every account's settings.
@@ -306,18 +234,17 @@ pub(crate) fn picker_models(
     keep: Option<&acp::SessionConfigValueId>,
 ) -> Vec<PickerModel> {
     let mut group_ranks: HashMap<Option<SharedString>, usize> = HashMap::new();
-    let mut models: Vec<PickerModel> = raw_choices(options)
-        .into_iter()
-        .filter_map(|(group, value, name, meta)| {
+    let mut models: Vec<PickerModel> = grouped_choices(options)
+        .filter_map(|(group, choice)| {
             let ranks = group_ranks.len();
             group_ranks.entry(group.clone()).or_insert(ranks);
-            let is_hidden = !preferences.is_shown(&value.0);
-            (!is_hidden || keep == Some(value)).then(|| PickerModel {
+            let is_hidden = !preferences.is_shown(&choice.value.0);
+            (!is_hidden || keep == Some(&choice.value)).then(|| PickerModel {
                 group,
-                value: value.clone(),
-                name: name.into(),
+                value: choice.value.clone(),
+                name: choice.name.clone().into(),
                 suffix: None,
-                takes_images: devin::takes_images(meta),
+                takes_images: devin::takes_images(choice.meta.as_ref()),
                 is_hidden,
             })
         })
@@ -417,11 +344,7 @@ fn offer_model_efforts(options: &mut [acp::SessionConfigOption], settings: &Agen
     else {
         return false;
     };
-    let offered: Vec<_> = select_choices(&select.options)
-        .into_iter()
-        .map(|(_, value, name)| (value.0.to_string(), name.to_string()))
-        .collect();
-    if offered == *efforts || efforts.is_empty() {
+    if select_choices_of(select) == *efforts || efforts.is_empty() {
         return false;
     }
     select.options = acp::SessionConfigSelectOptions::Ungrouped(
@@ -540,8 +463,8 @@ pub struct ModelPicker {
     pub(super) rail_scroll: ScrollHandle,
     pub(super) models_scroll: ScrollHandle,
     pub(super) options_scroll: ScrollHandle,
-    /// The tabs whose agent was started to read what it offers now: running, or done.
-    offer_reads: HashMap<usize, Option<reads::OfferRead>>,
+    /// The tabs whose agent was started to read what it offers now, and how that went.
+    offer_reads: HashMap<usize, reads::OfferRead>,
     _subscriptions: Vec<Subscription>,
 }
 

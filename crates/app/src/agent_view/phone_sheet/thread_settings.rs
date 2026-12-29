@@ -9,7 +9,7 @@ use ui::prelude::*;
 use util::ResultExt as _;
 
 use crate::agent_icons::agent_logo_or;
-use crate::controls::{AgentIcon, account_color};
+use crate::controls::{AgentIcon, account_fill_color};
 use crate::model_picker::{ModeSetting, PickerTarget, Setting, SettingKind, TabPicks, TargetData};
 use crate::settings_page::account_entry;
 
@@ -120,10 +120,7 @@ impl AgentView {
         let colors = cx.theme().colors();
         let icon = agent_logo_or(&target.agent_id, IconName::Sparkle, Color::Muted, cx);
         let icon = if target.multi_account {
-            let color = target
-                .color
-                .as_deref()
-                .and_then(|color| account_color(color, cx));
+            let color = target.color.as_deref().and_then(account_fill_color);
             AgentIcon::new(icon, color)
                 .size(IconSize::Custom(gpui::rems(1.5)))
                 .into_any_element()
@@ -262,11 +259,7 @@ impl AgentView {
         &self,
         target: &PickerTarget,
         config_id: &acp::SessionConfigId,
-        levels: &[(
-            acp::SessionConfigValueId,
-            SharedString,
-            Option<SharedString>,
-        )],
+        levels: &[crate::model_picker::SettingLevel],
         current: &acp::SessionConfigValueId,
         selector: &'static str,
         cx: &mut Context<Self>,
@@ -437,7 +430,7 @@ impl AgentView {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         use crate::model_picker::{
-            is_hidden_option, is_model_setting, model_and_effort, select_choices_with_descriptions,
+            is_hidden_option, is_model_setting, model_and_effort, setting_levels,
         };
         let mut sections = Vec::new();
         let thread = self.thread.read(cx);
@@ -482,10 +475,7 @@ impl AgentView {
             if already_shown {
                 continue;
             }
-            let levels: Vec<_> = select_choices_with_descriptions(&select.options)
-                .into_iter()
-                .map(|(_, value, name, description)| (value, name, description))
-                .collect();
+            let levels = setting_levels(&select.options);
             sections.push(
                 v_flex()
                     .child(sheet_section_header(

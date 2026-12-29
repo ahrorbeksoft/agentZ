@@ -2,7 +2,7 @@
 //! - Left 40 px icon rail: Favorites star + every agent/account with colored square tiles for
 //!   multi-account agents, right-edge accent active bar, and quiet ⚙ Manage Models at bottom.
 //! - Middle column: cross-agent search over a hairline and scrollable 28 px models (zero usage).
-//! - Right 176 px docked column (`controls`): Thinking/Effort radio levels, hairline, single
+//! - Right 176 px docked column (`controls`): Thinking radio levels, hairline, single
 //!   canonical Mode row with side flyout, Speed row, and inline switches.
 //!
 //! Every size is written as its pixels at the default 14 px text and laid out in rems
@@ -15,11 +15,11 @@ use crate::agent_icons::agent_logo_or;
 use crate::agent_view::PickFavorite;
 use crate::agent_view::subthreads::working_tooltip;
 use crate::app_settings::AppSettingsStore;
-use crate::controls::{AgentIcon, account_color};
+use crate::controls::{AgentIcon, account_fill_color};
 use crate::quick_loading::loading_line;
-use crate::status_marks::render_working_dot;
+use crate::status_marks::CornerMark;
 
-use super::data::{FavoriteEntry, SearchMatch};
+use super::data::FavoriteEntry;
 use super::*;
 
 mod controls;
@@ -100,6 +100,44 @@ impl Render for DraggedFavorite {
     }
 }
 
+/// Which of the three lists a row is in.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RowList {
+    Favorites,
+    /// One agent's, on its tab.
+    Agent,
+    Search,
+}
+
+/// A square of the rail: the open tab's is filled, with the accent bar at its right.
+fn rail_tile(id: impl Into<gpui::ElementId>, is_active: bool, cx: &App) -> gpui::Stateful<Div> {
+    let colors = cx.theme().colors();
+    let hover = colors.element_hover;
+    div()
+        .id(id)
+        .relative()
+        .size(sized(TILE_SIZE))
+        .flex_none()
+        .rounded(sized(ROW_RADIUS))
+        .cursor_pointer()
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(!is_active, |tile| tile.hover(move |style| style.bg(hover)))
+        .when(is_active, |tile| {
+            tile.bg(colors.element_selected).child(
+                div()
+                    .absolute()
+                    .right(sized(2.))
+                    .top(sized(6.))
+                    .bottom(sized(6.))
+                    .w(sized(2.5))
+                    .rounded_full()
+                    .bg(colors.text_accent),
+            )
+        })
+}
+
 impl ModelPicker {
     /// Target icon (`design/model-picker-5`, topic 5 C): white brand glyph inside a colored
     /// rounded square for multi-account agents, or the agent's full-color logo otherwise.
@@ -108,10 +146,7 @@ impl ModelPicker {
         // The standard 16 px, in the rail's tiles and the rows alike (round 6, topic 2 B).
         let size = IconSize::Medium;
         if target.multi_account {
-            let color = target
-                .color
-                .as_deref()
-                .and_then(|color| account_color(color, cx));
+            let color = target.color.as_deref().and_then(account_fill_color);
             AgentIcon::new(icon, color).size(size).into_any_element()
         } else {
             icon.size(size).into_any_element()
@@ -172,33 +207,8 @@ impl ModelPicker {
         let fav_active = !self.search_active(cx) && self.active_tab == PickerTab::Favorites;
 
         let favorites_tab =
-            div()
-                .id("picker-tab-favorites")
+            rail_tile("picker-tab-favorites", fav_active, cx)
                 .debug_selector(|| "picker-tab-favorites".into())
-                .relative()
-                .size(sized(TILE_SIZE))
-                .flex_none()
-                .rounded(sized(ROW_RADIUS))
-                .cursor_pointer()
-                .flex()
-                .items_center()
-                .justify_center()
-                .when(fav_active, |tab| tab.bg(colors.element_selected))
-                .when(!fav_active, |tab| {
-                    tab.hover(|style| style.bg(colors.element_hover))
-                })
-                .when(fav_active, |tab| {
-                    tab.child(
-                        div()
-                            .absolute()
-                            .right(sized(2.))
-                            .top(sized(6.))
-                            .bottom(sized(6.))
-                            .w(sized(2.5))
-                            .rounded_full()
-                            .bg(colors.text_accent),
-                    )
-                })
                 .child(
                     Icon::new(if fav_active || fav_count > 0 {
                         IconName::StarFilled
@@ -224,17 +234,9 @@ impl ModelPicker {
         let manage_target = self.options_target(cx);
         let manage_button = manage_target.map(|target| {
             let selector = format!("picker-manage-{target}");
-            div()
-                .id(("model-picker-manage", target))
+            rail_tile(("model-picker-manage", target), false, cx)
                 .debug_selector(move || selector)
-                .flex_none()
                 .size(sized(MANAGE_SIZE))
-                .rounded(sized(ROW_RADIUS))
-                .cursor_pointer()
-                .flex()
-                .items_center()
-                .justify_center()
-                .hover(|style| style.bg(colors.element_hover))
                 .child(
                     Icon::new(IconName::Settings)
                         .size(IconSize::Small)
@@ -257,7 +259,8 @@ impl ModelPicker {
             .border_color(colors.border)
             .pt(sized(5.))
             .pb(sized(6.))
-            .px(sized(4.))
+            // The list clips a tile it has no room for, its outline first.
+            .px(sized(3.))
             .gap(sized(2.))
             .child(favorites_tab)
             .child(div().w(sized(23.)).h_px().my(sized(3.)).bg(colors.border))
@@ -284,18 +287,8 @@ impl ModelPicker {
     /// The rail's Terminal tile (design/skills-sharing topic 4 A): a click replaces the
     /// draft with the user's shell in the project's folder.
     fn render_rail_terminal(&self, cx: &mut Context<Self>) -> AnyElement {
-        let colors = cx.theme().colors();
-        div()
-            .id("model-picker-rail-terminal")
+        rail_tile("model-picker-rail-terminal", false, cx)
             .debug_selector(|| "picker-terminal".into())
-            .size(sized(TILE_SIZE))
-            .flex_none()
-            .rounded(sized(ROW_RADIUS))
-            .cursor_pointer()
-            .flex()
-            .items_center()
-            .justify_center()
-            .hover(|style| style.bg(colors.element_hover))
             .child(
                 Icon::new(IconName::Terminal)
                     .size(IconSize::Medium)
@@ -332,46 +325,27 @@ impl ModelPicker {
             label.into()
         };
 
-        div()
-            .id(("model-picker-rail-target", index))
+        let group = SharedString::from(format!("picker-rail-{index}"));
+        let rail = colors.surface_background;
+        let mark = if is_active {
+            CornerMark::working(rail.blend(colors.element_selected))
+        } else {
+            CornerMark::working(rail).hovered(group.clone(), colors.element_hover)
+        };
+        rail_tile(("model-picker-rail-target", index), is_active, cx)
+            .group(group)
             .debug_selector(move || selector)
-            .relative()
-            .size(sized(TILE_SIZE))
-            .flex_none()
-            .rounded(sized(ROW_RADIUS))
-            .cursor_pointer()
-            .flex()
-            .items_center()
-            .justify_center()
-            .when(is_active, |tab| tab.bg(colors.element_selected))
-            .when(!is_active, |tab| {
-                tab.hover(|style| style.bg(colors.element_hover))
-            })
-            .when(is_active, |tab| {
-                tab.child(
-                    div()
-                        .absolute()
-                        .right(sized(2.))
-                        .top(sized(6.))
-                        .bottom(sized(6.))
-                        .w(sized(2.5))
-                        .rounded_full()
-                        .bg(colors.text_accent),
-                )
-            })
-            .child(self.target_icon(&target, cx))
-            .when(working > 0, |tab| {
-                tab.child(
-                    div()
-                        .absolute()
-                        .top(sized(4.))
-                        .left(sized(4.))
-                        .debug_selector(move || working_selector)
-                        .child(render_working_dot(cx)),
-                )
-            })
+            .child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .child(self.target_icon(&target, cx))
+                    .when(working > 0, |icon| {
+                        icon.child(mark.selector(working_selector))
+                    }),
+            )
             // The composer's own agent and account carry a ring, so it's found again after
-            // browsing other tabs; a dot there already means a thread is working.
+            // browsing other tabs; its icon's mark already means a thread is working.
             .when(is_composers, |tab| {
                 tab.child(
                     div()
@@ -435,6 +409,7 @@ impl ModelPicker {
             .into_any_element()
     }
 
+    /// A row of [`Self::render_list_row`]'s, dragged onto another to reorder the favorites.
     fn render_favorite_row(
         &self,
         index: usize,
@@ -442,151 +417,138 @@ impl ModelPicker {
         is_selected: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let colors = cx.theme().colors();
-        let target = &self.targets[favorite.target];
-        let model = favorite.value.clone();
-        let target_index = favorite.target;
-        let favorite_model = favorite.favorite.clone();
+        let drop_color = cx.theme().colors().drop_target_background;
         let drop_target = favorite.favorite.clone();
-        let drop_color = colors.drop_target_background;
-        let is_current = target.is_current
-            && self.target_data(target_index).current_model.as_ref() == Some(&model);
-        let selector = format!("picker-favorite-{index}");
+        let model = PickerModel {
+            group: None,
+            value: favorite.value.clone(),
+            name: favorite.name.clone(),
+            suffix: None,
+            takes_images: favorite.takes_images,
+            is_hidden: false,
+        };
+        self.render_list_row(
+            RowList::Favorites,
+            index,
+            favorite.target,
+            &model,
+            &[],
+            is_selected,
+            cx,
+        )
+        .id(("model-picker-favorite-row", index))
+        .on_drag(
+            DraggedFavorite {
+                favorite: favorite.favorite.clone(),
+                name: favorite.name.clone(),
+            },
+            |dragged, _, _, cx| cx.new(|_| dragged.clone()),
+        )
+        .drag_over::<DraggedFavorite>(move |style, _, _, _| style.bg(drop_color))
+        .on_drop(move |dragged: &DraggedFavorite, _, cx| {
+            let target = drop_target.clone();
+            let dragged = dragged.favorite.clone();
+            AppSettingsStore::global(cx).update(cx, |store, cx| {
+                store.update(
+                    |settings| settings.move_favorite_model(&dragged, &target),
+                    cx,
+                )
+            });
+        })
+        .into_any_element()
+    }
 
-        let row_id =
-            SharedString::from(format!("model-picker-favorite-{target_index}-{}", model.0));
+    /// A model in any of the lists: its agent's icon, its name, what's marked on it, and its
+    /// star. `positions` are the letters of its name a search found.
+    fn render_list_row(
+        &self,
+        list: RowList,
+        index: usize,
+        target_index: usize,
+        model: &PickerModel,
+        positions: &[usize],
+        is_selected: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let hover = cx.theme().colors().element_hover;
+        let target = &self.targets[target_index];
+        let value = model.value.clone();
+        // Another agent's default model isn't the composer's: no ✓ there.
+        let is_current = target.is_current
+            && self.target_data(target_index).current_model.as_ref() == Some(&value);
+        let (id, selector) = match list {
+            RowList::Favorites => ("favorite", format!("picker-favorite-{index}")),
+            RowList::Agent => ("model", format!("picker-model-{target_index}-{}", value.0)),
+            RowList::Search => ("search", format!("picker-model-{target_index}-{}", value.0)),
+        };
+        let mut tooltip = model.full_name();
+        if list != RowList::Agent {
+            let label = crate::privacy::mask_emails_in(&target.label(), cx);
+            tooltip = format!("{tooltip} · {label}").into();
+        }
+        let is_favorite =
+            list == RowList::Favorites || self.favorite_for(target_index, &value).is_some();
+        // On Favorites every row has one, so it waits for the pointer.
+        let shows_star = is_favorite && list != RowList::Favorites;
+        let name = HighlightedLabel::new(model.name.clone(), positions.to_vec())
+            .size(LabelSize::Small)
+            .weight(if is_current {
+                FontWeight::MEDIUM
+            } else {
+                FontWeight::NORMAL
+            })
+            .when(model.is_hidden, |label| label.color(Color::Placeholder))
+            .truncate();
+        let whose = (list == RowList::Search).then(|| {
+            let row_label = target.row_label();
+            let mut whose = h_flex()
+                .justify_end()
+                .debug_selector(move || format!("picker-match-account-{index}"))
+                .min_w(sized(48.))
+                .max_w(relative(0.4))
+                .child(crate::privacy::blur_if_email(
+                    format!("model-picker-row-{index}-{target_index}"),
+                    &row_label,
+                    Label::new(row_label.clone())
+                        .size(secondary_size())
+                        .color(Color::Muted)
+                        .truncate(),
+                    cx,
+                ));
+            // The model's name keeps its room first: it's what tells the rows apart.
+            whose.style().flex_shrink = Some(100.);
+            whose
+        });
         let row = h_flex()
-            .id(row_id)
+            .id(SharedString::from(format!(
+                "model-picker-{id}-{target_index}-{}",
+                value.0
+            )))
             .group("picker-row")
             .h(sized(ROW_HEIGHT))
             .px(sized(ROW_PADDING))
             .gap(sized(8.))
             .rounded(sized(ROW_RADIUS))
-            .cursor_grab()
-            .when(is_selected, |row| row.bg(colors.element_hover))
-            .when(!is_selected, |row| {
-                row.hover(|style| style.bg(colors.element_hover))
+            .map(|row| match list {
+                RowList::Favorites => row.cursor_grab(),
+                RowList::Agent | RowList::Search => row.cursor_pointer(),
             })
+            .when(is_selected, |row| row.bg(hover))
+            .when(!is_selected, |row| row.hover(move |style| style.bg(hover)))
             .child(self.target_icon(target, cx))
             .child(
                 h_flex()
+                    .flex_auto()
                     .min_w_0()
                     .gap_1p5()
-                    .child(
-                        div().min_w_0().child(
-                            Label::new(favorite.name.clone())
-                                .size(LabelSize::Small)
-                                .weight(if is_current {
-                                    FontWeight::MEDIUM
-                                } else {
-                                    FontWeight::NORMAL
-                                })
-                                .truncate(),
-                        ),
-                    )
-                    .when(is_current, |row| row.child(accent_check())),
-            )
-            .child(div().flex_1())
-            .when(favorite.takes_images == Some(false), |row| {
-                row.child(no_image_mark(target_index, &model))
-            })
-            .child(self.star_button(target_index, model.clone(), true, false, cx))
-            .when(index < 9, |row| {
-                row.child(
-                    KeyBinding::for_action(&PickFavorite(index), cx)
-                        .size(sized(11.))
-                        .color(Color::Muted),
-                )
-            })
-            .tooltip(Tooltip::text(format!(
-                "{} · {}",
-                favorite.name,
-                crate::privacy::mask_emails_in(&target.label(), cx)
-            )))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                // The highlight follows the pick, not only the ✓.
-                this.selected_index = Some(index);
-                this.choose_model(target_index, model.clone(), window, cx);
-                cx.notify();
-            }));
-
-        div()
-            .id(("model-picker-favorite-row", index))
-            .relative()
-            .debug_selector(move || selector)
-            .on_drag(
-                DraggedFavorite {
-                    favorite: favorite_model,
-                    name: favorite.name.clone(),
-                },
-                |dragged, _, _, cx| cx.new(|_| dragged.clone()),
-            )
-            .drag_over::<DraggedFavorite>(move |style, _, _, _| style.bg(drop_color))
-            .on_drop(move |dragged: &DraggedFavorite, _, cx| {
-                let target = drop_target.clone();
-                let dragged = dragged.favorite.clone();
-                AppSettingsStore::global(cx).update(cx, |store, cx| {
-                    store.update(
-                        |settings| settings.move_favorite_model(&dragged, &target),
-                        cx,
-                    )
-                });
-            })
-            .child(row)
-            .into_any_element()
-    }
-
-    fn render_model_row(
-        &self,
-        target: usize,
-        index: usize,
-        model: &PickerModel,
-        is_current: bool,
-        is_selected: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let hover_bg = cx.theme().colors().element_hover;
-        let target_info = &self.targets[target];
-        let value = model.value.clone();
-        let tooltip_name = model.full_name();
-        let is_favorite = self.favorite_for(target, &value).is_some();
-        let star = self.star_button(target, value.clone(), is_favorite, is_favorite, cx);
-        let selector = format!("picker-model-{target}-{}", value.0);
-
-        let row_id = SharedString::from(format!("model-picker-model-{target}-{}", value.0));
-        let row = h_flex()
-            .id(row_id)
-            .group("picker-row")
-            .h(sized(ROW_HEIGHT))
-            .px(sized(ROW_PADDING))
-            .gap(sized(8.))
-            .rounded(sized(ROW_RADIUS))
-            .cursor_pointer()
-            .when(is_selected, |row| row.bg(hover_bg))
-            .when(!is_selected, |row| {
-                row.hover(move |style| style.bg(hover_bg))
-            })
-            .child(self.target_icon(target_info, cx))
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_1p5()
+                    // Beside a sidekick the name keeps its width: that gives way first.
                     .child(
                         div()
-                            .when(model.suffix.is_some(), |this| this.flex_none())
-                            .when(model.suffix.is_none(), |this| this.min_w_0())
-                            .child(
-                                Label::new(model.name.clone())
-                                    .size(LabelSize::Small)
-                                    .weight(if is_current {
-                                        FontWeight::MEDIUM
-                                    } else {
-                                        FontWeight::NORMAL
-                                    })
-                                    .when(model.is_hidden, |label| label.color(Color::Placeholder))
-                                    .truncate(),
-                            ),
+                            .map(|label| match model.suffix {
+                                Some(_) => label.flex_none(),
+                                None => label.min_w_0(),
+                            })
+                            .child(name),
                     )
                     .when_some(model.suffix.clone(), |row, suffix| {
                         row.child(
@@ -614,137 +576,25 @@ impl ModelPicker {
                     }),
             )
             .when(model.takes_images == Some(false), |row| {
-                row.child(no_image_mark(target, &value))
-            })
-            .child(star)
-            .tooltip(Tooltip::text(tooltip_name))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                // The highlight follows the pick, not only the ✓.
-                this.selected_index = Some(index);
-                this.choose_model(target, value.clone(), window, cx);
-                cx.notify();
-            }));
-
-        div()
-            .relative()
-            .debug_selector(move || selector)
-            .child(row)
-            .into_any_element()
-    }
-
-    fn render_search_match_row(
-        &self,
-        index: usize,
-        entry: &SearchMatch,
-        is_selected: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let colors = cx.theme().colors();
-        let target_index = entry.target;
-        let target = &self.targets[target_index];
-        let model = &entry.model;
-        let positions = entry.positions.clone();
-        let value = model.value.clone();
-        let is_favorite = self.favorite_for(target_index, &value).is_some();
-        let is_current = target.is_current
-            && self.target_data(target_index).current_model.as_ref() == Some(&value);
-        let name_label = if positions.is_empty() {
-            Label::new(model.name.clone())
-                .size(LabelSize::Small)
-                .weight(if is_current {
-                    FontWeight::MEDIUM
-                } else {
-                    FontWeight::NORMAL
-                })
-                .when(model.is_hidden, |label| label.color(Color::Placeholder))
-                .truncate()
-                .into_any_element()
-        } else {
-            HighlightedLabel::new(model.name.clone(), positions)
-                .size(LabelSize::Small)
-                .truncate()
-                .into_any_element()
-        };
-        let selector = format!("picker-model-{target_index}-{}", value.0);
-
-        let row_id = SharedString::from(format!("model-picker-search-{target_index}-{}", value.0));
-        let row = h_flex()
-            .id(row_id)
-            .group("picker-row")
-            .h(sized(ROW_HEIGHT))
-            .px(sized(ROW_PADDING))
-            .gap(sized(8.))
-            .rounded(sized(ROW_RADIUS))
-            .cursor_pointer()
-            .when(is_selected, |row| row.bg(colors.element_hover))
-            .when(!is_selected, |row| {
-                row.hover(|style| style.bg(colors.element_hover))
-            })
-            .child(self.target_icon(target, cx))
-            .child(
-                h_flex()
-                    .min_w_0()
-                    .gap_1p5()
-                    .child(div().min_w_0().child(name_label))
-                    .when_some(model.suffix.clone(), |row, suffix| {
-                        row.child(
-                            Label::new(suffix)
-                                .size(secondary_size())
-                                .color(Color::Muted)
-                                .truncate(),
-                        )
-                    })
-                    .when(is_current, |row| row.child(accent_check()))
-                    .when(model.is_hidden, |row| {
-                        row.child(
-                            Chip::new("Hidden")
-                                .label_size(secondary_size())
-                                .label_color(Color::Muted),
-                        )
-                    }),
-            )
-            .child(div().flex_1())
-            .when(model.takes_images == Some(false), |row| {
                 row.child(no_image_mark(target_index, &value))
             })
-            .child({
-                let row_label = target.row_label();
-                let mut whose = h_flex()
-                    .justify_end()
-                    .debug_selector(move || format!("picker-match-account-{index}"))
-                    .min_w(sized(48.))
-                    .max_w(relative(0.4))
-                    .child(crate::privacy::blur_if_email(
-                        format!("model-picker-row-{index}-{target_index}"),
-                        &row_label,
-                        Label::new(row_label.clone())
-                            .size(secondary_size())
-                            .color(Color::Muted)
-                            .truncate(),
-                        cx,
-                    ));
-                // The model's name keeps its room first: it's what tells the rows apart.
-                whose.style().flex_shrink = Some(100.);
-                whose
+            .children(whose)
+            .child(self.star_button(target_index, value.clone(), is_favorite, shows_star, cx))
+            .when(list == RowList::Favorites && index < 9, |row| {
+                row.child(
+                    KeyBinding::for_action(&PickFavorite(index), cx)
+                        .size(sized(11.))
+                        .color(Color::Muted),
+                )
             })
-            .child(self.star_button(target_index, value.clone(), is_favorite, is_favorite, cx))
-            .tooltip(Tooltip::text(format!(
-                "{} · {}",
-                model.full_name(),
-                crate::privacy::mask_emails_in(&target.label(), cx)
-            )))
+            .tooltip(Tooltip::text(tooltip))
             .on_click(cx.listener(move |this, _, window, cx| {
                 // The highlight follows the pick, not only the ✓.
                 this.selected_index = Some(index);
                 this.choose_model(target_index, value.clone(), window, cx);
                 cx.notify();
             }));
-
-        div()
-            .relative()
-            .debug_selector(move || selector)
-            .child(row)
-            .into_any_element()
+        div().relative().debug_selector(move || selector).child(row)
     }
 
     /// In place of the models of an agent that hasn't listed any: moves the thread to it, to log
@@ -802,12 +652,16 @@ impl ModelPicker {
                     .selected_index
                     .map(|index| index.min(matches.len() - 1));
                 for (index, entry) in matches.iter().enumerate() {
-                    list_rows.push(self.render_search_match_row(
+                    let row = self.render_list_row(
+                        RowList::Search,
                         index,
-                        entry,
+                        entry.target,
+                        &entry.model,
+                        &entry.positions,
                         selected == Some(index),
                         cx,
-                    ));
+                    );
+                    list_rows.push(row.into_any_element());
                 }
             }
         } else {
@@ -845,6 +699,18 @@ impl ModelPicker {
                     let models = &data.models;
                     if self.offers_agent(target) {
                         list_rows.push(self.render_agent_row(target, cx));
+                        list_rows.extend(self.read_failure(target).map(|error| {
+                            let error = format!(
+                                "Couldn't start {}: {error}",
+                                self.targets[target].agent_name
+                            );
+                            div()
+                                .debug_selector(|| "picker-read-failure".into())
+                                .px_3()
+                                .py_1()
+                                .child(Label::new(error).size(LabelSize::Small).color(Color::Muted))
+                                .into_any_element()
+                        }));
                     } else if models.is_empty() {
                         let is_loading = self.is_reading_offers(target);
                         list_rows.push(
@@ -857,7 +723,7 @@ impl ModelPicker {
                                 .child(if is_loading {
                                     loading_line("Loading models…").into_any_element()
                                 } else {
-                                    Label::new("Models load when this agent starts")
+                                    Label::new(self.no_models_line(target, cx))
                                         .size(LabelSize::Small)
                                         .color(Color::Muted)
                                         .into_any_element()
@@ -866,11 +732,6 @@ impl ModelPicker {
                         );
                     } else {
                         list_selector = Some(format!("picker-models-{target}"));
-                        // Another agent's default model isn't the composer's: no ✓ there.
-                        let current = data
-                            .current_model
-                            .as_ref()
-                            .filter(|_| self.targets[target].is_current);
                         let selected = self.selected_index.map(|index| index.min(models.len() - 1));
                         let mut heading: Option<Option<SharedString>> = None;
                         for (index, model) in models.iter().enumerate() {
@@ -886,15 +747,16 @@ impl ModelPicker {
                                         .into_any_element(),
                                 );
                             }
-                            let is_current = current == Some(&model.value);
-                            list_rows.push(self.render_model_row(
-                                target,
+                            let row = self.render_list_row(
+                                RowList::Agent,
                                 index,
+                                target,
                                 model,
-                                is_current,
+                                &[],
                                 selected == Some(index),
                                 cx,
-                            ));
+                            );
+                            list_rows.push(row.into_any_element());
                         }
                     }
                 }

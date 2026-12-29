@@ -797,19 +797,8 @@ impl ThreadView {
                 return None;
             };
             let current = &select.current_value;
-            let name = match &select.options {
-                acp::SessionConfigSelectOptions::Ungrouped(options) => options
-                    .iter()
-                    .find(|choice| choice.value == *current)
-                    .map(|choice| choice.name.clone()),
-                acp::SessionConfigSelectOptions::Grouped(groups) => groups
-                    .iter()
-                    .flat_map(|group| &group.options)
-                    .find(|choice| choice.value == *current)
-                    .map(|choice| choice.name.clone()),
-                _ => None,
-            };
-            Some(name.unwrap_or_else(|| current.0.to_string()))
+            let name = crate::agents::choice_name(&select.options, current);
+            Some(name.unwrap_or(&current.0).to_string())
         })
     }
 

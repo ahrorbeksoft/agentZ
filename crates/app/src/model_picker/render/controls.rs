@@ -1,6 +1,6 @@
 //! Right docked column and side flyout of the 3-column model picker (`design/model-picker-5`,
 //! sized by `design/model-picker-6`):
-//! - Aligned 36 px header: `"Thinking"` (or `"Effort"`) + active model name.
+//! - Aligned 36 px header: `"Thinking"` + active model name.
 //! - Vertical 28 px Effort radio list, or quiet `"No effort levels"` when the model has none
 //!   (topic 3 A).
 //! - Hairline + single canonical Mode (topic 2 A, fixing t3code's duplicate access bug) and
@@ -41,15 +41,6 @@ impl ModelPicker {
         let surface_bg = cx.theme().colors().surface_background.opacity(0.45);
         let target = self.options_target(cx);
         let data = target.map(|target| self.target_data(target));
-        let has_effort = data.is_some_and(|data| {
-            data.effort
-                .as_ref()
-                .is_some_and(|effort| match &effort.kind {
-                    SettingKind::Levels { levels, .. } => !levels.is_empty(),
-                    SettingKind::Switch { .. } => false,
-                })
-        });
-        let heading = if has_effort { "Thinking" } else { "Effort" };
         // Another agent's settings are its defaults, not the composer's: they show dimmed
         // without naming a selected model in the header until one of its models is picked.
         let is_dimmed = target.is_some_and(|target| {
@@ -80,7 +71,7 @@ impl ModelPicker {
                     .border_b_1()
                     .border_color(border)
                     .child(
-                        Label::new(heading)
+                        Label::new("Thinking")
                             .size(LabelSize::Small)
                             .color(Color::Muted),
                     )
@@ -527,7 +518,7 @@ impl ModelPicker {
                         )
                     })
                     .collect::<Vec<_>>();
-                (SharedString::from("Agent Mode"), rows)
+                (SharedString::from("Mode"), rows)
             }
             FlyoutKey::Setting(target, setting_id) => {
                 let target = *target;

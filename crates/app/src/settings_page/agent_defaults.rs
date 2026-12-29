@@ -5,7 +5,7 @@ use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::accounts::{
     AccountId, AgentAccounts, SharedAccountSection, SharedAccountSettings,
 };
-use agentz_protocol::agents::{AgentId, AgentSettings};
+use agentz_protocol::agents::{AgentId, AgentSettings, choices};
 use agentz_protocol::thread::ConnectionStatus;
 use gpui::{AnyElement, App, Context, Window};
 use ui::{ContextMenu, DropdownMenu, IconPosition, Switch, prelude::*};
@@ -105,7 +105,7 @@ impl SettingsPage {
                 .cloned()
                 .unwrap_or_default(),
             AccountView::Account(account) => {
-                crate::model_picker::followed_preferences(client.read(cx), &agent_id, account, cx)
+                crate::model_picker::followed_preferences(client.read(cx), &agent_id, account)
             }
         };
         for option in &agent.known_config_options {
@@ -411,9 +411,11 @@ fn option_choices(
 ) -> Option<Vec<(SharedString, acp::SessionConfigOptionValue)>> {
     match &option.kind {
         acp::SessionConfigKind::Select(select) => Some(
-            select_choices(select)
-                .into_iter()
-                .map(|(name, value)| (name, acp::SessionConfigOptionValue::value_id(value)))
+            choices(&select.options)
+                .map(|(_, choice)| {
+                    let value = acp::SessionConfigOptionValue::value_id(choice.value.clone());
+                    (choice.name.clone().into(), value)
+                })
                 .collect(),
         ),
         acp::SessionConfigKind::Boolean(_) => Some(vec![
@@ -493,23 +495,5 @@ fn defaults_summary(
         "Last used".to_string()
     } else {
         names.join(" · ")
-    }
-}
-
-/// A select option's choices, flattening groups.
-fn select_choices(
-    select: &acp::SessionConfigSelect,
-) -> Vec<(SharedString, acp::SessionConfigValueId)> {
-    match &select.options {
-        acp::SessionConfigSelectOptions::Ungrouped(options) => options
-            .iter()
-            .map(|option| (option.name.clone().into(), option.value.clone()))
-            .collect(),
-        acp::SessionConfigSelectOptions::Grouped(groups) => groups
-            .iter()
-            .flat_map(|group| &group.options)
-            .map(|option| (option.name.clone().into(), option.value.clone()))
-            .collect(),
-        _ => Vec::new(),
     }
 }

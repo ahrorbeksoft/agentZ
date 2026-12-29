@@ -3052,7 +3052,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
     `28 px` model rows with `16 px` icons (`model_picker::{followed_preferences,
     picker_models}`; hidden models stay out except the active one, dimmed and tagged Hidden).
   - Right `176 px` docked column (`model_picker/render/controls.rs`): `36 px` header aligned on
-    the same top rule (`Thinking` / `Effort` + active model name), vertical `28 px` Effort radio
+    the same top rule (`Thinking` + active model name), vertical `28 px` Effort radio
     list (or calm `"No effort levels"` on models without Effort, topic 3 A; on Favorites and
     Search, bound to the active thread's model), hairline, one single canonical Mode (topic 2
     A, fixing t3code's duplicate `Session Mode` + `Permissions` bug) and Speed, each a `22 px`
@@ -3093,7 +3093,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   remembers it as its last choice too (`SetLastConfigOption`, `SetLastMode`) unless Settings
   has a default for it, which only Settings changes. A tab whose agent has listed no models has
   one row in their place, "Log In to …" or "Start with …", which moves the thread to that agent
-  by click or Enter. ↑, ↓ and Enter pick;
+  by click or Enter, with why it couldn't start to list them under it. ↑, ↓ and Enter pick;
   ← and → step between left-rail tabs when search is empty; and Escape closes an open flyout,
   clears search, or dismisses the picker. A pick, by click or Enter, leaves the picker open, as
   t3code's docked picker does: only a click outside or Escape closes it. A pick is only a pick:
@@ -3105,12 +3105,13 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   (`Request::SwitchAgent`) or makes a draft again with it, which opens the picker again on the
   new draft from its first frame (`NewThreadScreen::open_model_menu`, with where the chip was:
   `ui::PopoverMenuHandle::show_on_first_layout` opens it as the new chip is laid out, where
-  opening it after drawing left one frame without it). Opening another agent's tab changes nothing: only a model clicked there switches the composer, and its default model shows no ✓ or highlight (the picker opens on the composer's own tab, its model highlighted). Its settings column shows dimmed there, the composer's own tile carries an accent ring (a dot there means a thread is working) (Escape closes the picker from any tab). It reads what it
+  opening it after drawing left one frame without it). Opening another agent's tab changes nothing: only a model clicked there switches the composer, and its default model shows no ✓ or highlight (the picker opens on the composer's own tab, its model highlighted). Its settings column shows dimmed there, the composer's own tile carries an accent ring (the dot at an icon's corner means a thread is working) (Escape closes the picker from any tab). It reads what it
   offers again (`model_picker/reads.rs`): the server starts it once on that account when it's
   known logged in, or when login is unknown and no models are known yet, with no prompt
   (`Request::OpenLoginSession`, as Settings' agent page does), learns its options and stops it;
   the tab shows the account's last offer until the new one replaces it, or "Loading models…"
-  while a target with none is read. Favorites are global (`AppSettings::favorite_models`),
+  while a target with none is read; one that couldn't start is tried again as its tab is opened
+  again. Favorites are global (`AppSettings::favorite_models`),
   one ordered list of agent, model and the account of an agent with several; in the ★ Favorites
   tab dragging rows orders them and plain muted ⌘1–⌘9 hints mark the first nine. Settings' Models tab keeps
   its stars writing the same list but has no favorites list of its own.

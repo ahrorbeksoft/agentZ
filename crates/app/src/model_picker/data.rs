@@ -106,15 +106,31 @@ pub(crate) struct Setting {
     pub kind: SettingKind,
 }
 
+/// A setting's choice: its value, its name and what the agent says of it.
+pub(crate) type SettingLevel = (
+    acp::SessionConfigValueId,
+    SharedString,
+    Option<SharedString>,
+);
+
+/// A select setting's choices, in the agent's order.
+pub(crate) fn setting_levels(options: &acp::SessionConfigSelectOptions) -> Vec<SettingLevel> {
+    choices(options)
+        .map(|(_, choice)| {
+            (
+                choice.value.clone(),
+                choice.name.clone().into(),
+                choice.description.clone().map(SharedString::from),
+            )
+        })
+        .collect()
+}
+
 #[derive(Clone)]
 pub(crate) enum SettingKind {
-    /// Its choices (value, display name, optional description), and the current one.
+    /// Its choices and the current one.
     Levels {
-        levels: Vec<(
-            acp::SessionConfigValueId,
-            SharedString,
-            Option<SharedString>,
-        )>,
+        levels: Vec<SettingLevel>,
         current: acp::SessionConfigValueId,
     },
     /// On or off (Fast mode renders as a `Speed / Standard ›` flyout row; others as inline
@@ -129,10 +145,7 @@ impl Setting {
             acp::SessionConfigKind::Select(select) => (
                 option.name.clone().into(),
                 SettingKind::Levels {
-                    levels: select_choices_with_descriptions(&select.options)
-                        .into_iter()
-                        .map(|(_, value, name, description)| (value, name, description))
-                        .collect(),
+                    levels: setting_levels(&select.options),
                     current: select.current_value.clone(),
                 },
             ),
@@ -283,8 +296,7 @@ impl TargetData {
             acp::SessionConfigKind::Select(select) => Some(select),
             _ => None,
         });
-        let preferences =
-            followed_preferences(client.read(cx), &target.agent_id, target.account, cx);
+        let preferences = followed_preferences(client.read(cx), &target.agent_id, target.account);
         let mut favorite_models = Vec::new();
         let mut sidekick = None;
         let mut devin_name = None;
@@ -378,9 +390,9 @@ fn read_mode_setting(
             && matches!(option.kind, acp::SessionConfigKind::Select(_))
     }) && let acp::SessionConfigKind::Select(select) = &option.kind
     {
-        let choices: Vec<ModeChoice> = select_choices_with_descriptions(&select.options)
+        let choices: Vec<ModeChoice> = setting_levels(&select.options)
             .into_iter()
-            .map(|(_, value, name, description)| ModeChoice {
+            .map(|(value, name, description)| ModeChoice {
                 value: ModeChoiceValue::ConfigValue {
                     config_id: option.id.clone(),
                     value,
@@ -687,21 +699,11 @@ fn model_match(
 mod tests {
     use super::*;
 
-    fn matched(
-        query: &str,
-        target_label: &str,
-        group: Option<&str>,
-        name: &str,
-        full_name: &str,
-    ) -> Option<ModelMatch> {
-        model_match(query, target_label, group, name, full_name)
-    }
-
     #[test]
     fn agent_and_group_words_are_prefixes_not_fuzzy_letters() {
         let full_name = "Claude Opus 5.5 + SWE-2 Medium";
         assert_eq!(
-            matched(
+            model_match(
                 "son",
                 "Fusion Mock",
                 Some("Fusion"),
@@ -711,7 +713,7 @@ mod tests {
             None
         );
         assert!(matches!(
-            matched(
+            model_match(
                 "son",
                 "Fusion Mock",
                 Some("Fusion"),
@@ -721,7 +723,7 @@ mod tests {
             Some(ModelMatch::Name(_))
         ));
         assert_eq!(
-            matched(
+            model_match(
                 "usion",
                 "Fusion Mock",
                 Some("Fusion"),
@@ -737,7 +739,7 @@ mod tests {
         let full_name = "Claude Opus 5.5 + SWE-2 Medium";
         for query in ["fus", "fusion swe", "mock opus"] {
             assert_eq!(
-                matched(
+                model_match(
                     query,
                     "Fusion Mock",
                     Some("Fusion"),
@@ -749,7 +751,7 @@ mod tests {
             );
         }
         assert_eq!(
-            matched(
+            model_match(
                 "older",
                 "Fusion Mock",
                 Some("Older"),
