@@ -60,6 +60,7 @@ impl Checkpoints {
                 "--",
                 &relative,
             ],
+            &[],
             MAX_DIFF_BYTES,
         )
         .await?;

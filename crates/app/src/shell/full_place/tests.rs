@@ -172,6 +172,7 @@ pub(in crate::shell) fn open_five(
                 added: 2,
                 removed: 1,
                 undo_revert: false,
+                version: None,
             })),
             _ => start_terminal(request),
         });

@@ -284,8 +284,17 @@ pub enum Request {
         text: Option<String>,
         mentions: Vec<UnsentMention>,
     },
-    /// The thread's changes from its checkpoints: [`Response::ThreadDiff`].
+    /// The thread's changes from its checkpoints: [`Response::ThreadDiff`], or
+    /// [`Response::ThreadDiffUnchanged`] when they're still those of the version `known`
+    /// ([`crate::diff::ThreadDiff::version`]), which the client has.
     ThreadDiff {
+        thread_id: ThreadId,
+        scope: DiffScope,
+        known: Option<u64>,
+    },
+    /// How many files and lines [`Request::ThreadDiff`] would have, without the patch, which
+    /// may take megabytes: [`Response::DiffCounts`].
+    DiffCounts {
         thread_id: ThreadId,
         scope: DiffScope,
     },

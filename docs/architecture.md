@@ -5954,8 +5954,11 @@ t3code's checkpoints (`apps/server/src/checkpointing/`).
   tree (everything uncommitted, untracked files too, through a private index), Branch changes
   (`base...HEAD`, the base being the branch's `gh-merge-base`, the remote's default branch, or
   `main`/`master`, as t3code finds it), Latest turn, and Turn ▸ any finished turn with when it
-  finished. The working tree and branch changes are fetched again every 5 seconds while shown,
-  t3code's 5-second staleness. Before the first answer, up to four 32-pixel file-header
+  finished. The working tree and branch changes are asked for again every 5 seconds while shown,
+  t3code's 5-second staleness, with the version of the ones it has (`ThreadDiff::version`: the
+  two sides' ids and what else shows): the same are answered `ThreadDiffUnchanged`, without a
+  diff (`checkpoints/comparisons.rs`). A folder's snapshot made only to compare it is written to
+  an object folder of its own, deleted after, so nothing piles up in `.git/objects`. Before the first answer, up to four 32-pixel file-header
   placeholders pulse in t3code's stepped 2.4-second cycle (`diff_panel/loading.rs`). Files and
   hunks, Viewed (a file reopens when it changes). With the panel focused, ⌥↓ marks the current
   file Viewed, collapses it and puts the next unviewed file at the top, ⇧⌥↓ only moves on, and
@@ -5973,7 +5976,8 @@ t3code's checkpoints (`apps/server/src/checkpointing/`).
   its base (`git::base_ref`), which unlike Branch changes may be the remote copy of the branch
   checked out (`main` against `origin/main`), then its upstream, then the local default
   branch. `ThreadDiff::added`/`removed` count every scope's lines, by `git diff --numstat` when
-  the patch was cut short.
+  the patch was cut short. Where only the figures show (this row, the headers' changes buttons,
+  subthreads' rows, a task's result), `Request::DiffCounts` has git count them, without a patch.
 - **Branches and commits** (`git_actions.rs`, `server/git_requests.rs`; t3code's branch
   selector and Commit menu): `ListBranches` (local branches, the most recently committed to
   first), `SwitchBranch` (`git checkout`, or `-b` to create; the thread's branch is read again

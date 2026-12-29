@@ -36,19 +36,19 @@ impl ThreadInspector {
             return;
         }
         self.base_changes_asked_for = Some(completed_at);
-        let request = client.request(Request::ThreadDiff {
+        let request = client.request(Request::DiffCounts {
             thread_id: self.thread_id,
             scope: DiffScope::AgainstBase,
         });
         self._base_changes_load = cx.spawn(async move |this, cx| {
             let changes = match request.await {
-                Ok(Response::ThreadDiff(diff)) => Some(BaseChanges {
-                    base_ref: diff.base_ref,
-                    additions: diff.files.iter().map(|file| file.additions as usize).sum(),
-                    deletions: diff.files.iter().map(|file| file.deletions as usize).sum(),
+                Ok(Response::DiffCounts(counts)) => Some(BaseChanges {
+                    base_ref: counts.base_ref,
+                    additions: counts.added as usize,
+                    deletions: counts.removed as usize,
                 }),
                 Ok(response) => {
-                    log::error!("expected a diff, got {response:?}");
+                    log::error!("expected a diff's counts, got {response:?}");
                     None
                 }
                 Err(error) => {

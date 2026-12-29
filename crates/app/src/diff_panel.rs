@@ -223,6 +223,7 @@ impl DiffPanel {
         let request = client.read(cx).request(Request::ThreadDiff {
             thread_id: self.thread_id,
             scope: self.scope,
+            known: self.diff.as_ref().and_then(|diff| diff.version),
         });
         self.loading = true;
         // Replacing the task drops a load still on its way, which would be stale.
@@ -235,6 +236,7 @@ impl DiffPanel {
                         this.error = None;
                         this.set_diff(diff);
                     }
+                    Ok(Response::ThreadDiffUnchanged) => this.error = None,
                     Ok(response) => {
                         log::error!("expected a diff, got {response:?}");
                         this.error = Some("The server sent something unexpected.".into());

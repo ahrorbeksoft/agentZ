@@ -496,19 +496,19 @@ pub(crate) fn load_change_stat(
     client: &ServerClient,
     thread_id: ThreadId,
 ) -> impl std::future::Future<Output = Option<ChangeStat>> + use<> {
-    let request = client.request(Request::ThreadDiff {
+    let request = client.request(Request::DiffCounts {
         thread_id,
         scope: DiffScope::All,
     });
     async move {
         match request.await {
-            Ok(Response::ThreadDiff(diff)) => Some(ChangeStat {
-                files: diff.files.len(),
-                additions: diff.files.iter().map(|file| file.additions as usize).sum(),
-                deletions: diff.files.iter().map(|file| file.deletions as usize).sum(),
+            Ok(Response::DiffCounts(counts)) => Some(ChangeStat {
+                files: counts.files as usize,
+                additions: counts.added as usize,
+                deletions: counts.removed as usize,
             }),
             Ok(response) => {
-                log::error!("expected a diff, got {response:?}");
+                log::error!("expected a diff's counts, got {response:?}");
                 None
             }
             Err(error) => {

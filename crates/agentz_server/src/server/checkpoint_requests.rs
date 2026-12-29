@@ -9,7 +9,7 @@ use anyhow::{Context as _, Result};
 use projects::ThreadId;
 use util::ResultExt as _;
 
-use crate::checkpoints::Checkpoints;
+use crate::checkpoints::{Checkpoints, RawDiff};
 
 use super::{ClientId, Input, Server};
 
@@ -147,29 +147,53 @@ impl Server {
         id: u64,
         thread_id: ThreadId,
         scope: DiffScope,
+        known: Option<u64>,
     ) {
-        let Some(checkpoints) = self.checkpoints(thread_id) else {
-            let error = ErrorResponse {
-                message: "no such thread".into(),
-            };
-            self.send(
-                client,
-                ServerMessage::Response {
-                    id,
-                    result: Err(error),
-                },
-            );
-            return;
-        };
         let restore = self.restore_availability(thread_id);
+        self.answer_with_checkpoints(client, id, thread_id, |checkpoints| async move {
+            let diff = checkpoints.diff_unless(scope, known).await?;
+            Ok(match diff {
+                Some(diff) => Response::ThreadDiff(parsed_diff(diff, scope, restore)),
+                None => Response::ThreadDiffUnchanged,
+            })
+        });
+    }
+
+    pub(super) fn diff_counts(
+        &mut self,
+        client: ClientId,
+        id: u64,
+        thread_id: ThreadId,
+        scope: DiffScope,
+    ) {
+        self.answer_with_checkpoints(client, id, thread_id, |checkpoints| async move {
+            checkpoints.counts(scope).await.map(Response::DiffCounts)
+        });
+    }
+
+    /// Answers with what `read` finds in the thread's checkpoints, off the server's task. The
+    /// answer goes alone: reading them changed nothing to send.
+    fn answer_with_checkpoints<F>(
+        &mut self,
+        client: ClientId,
+        id: u64,
+        thread_id: ThreadId,
+        read: impl FnOnce(Checkpoints) -> F,
+    ) where
+        F: Future<Output = Result<Response>> + Send + 'static,
+    {
+        let Some(checkpoints) = self.checkpoints(thread_id) else {
+            let result = Err(ErrorResponse {
+                message: "no such thread".into(),
+            });
+            return self.send(client, ServerMessage::Response { id, result });
+        };
+        let answer = read(checkpoints);
         let inputs = self.inputs.clone();
         self.runtime.spawn(async move {
-            let result = thread_diff(&checkpoints, scope, restore)
-                .await
-                .map(Response::ThreadDiff)
-                .map_err(|error| ErrorResponse {
-                    message: format!("{error:#}"),
-                });
+            let result = answer.await.map_err(|error| ErrorResponse {
+                message: format!("{error:#}"),
+            });
             inputs
                 .unbounded_send(Input::Respond { client, id, result })
                 .ok();
@@ -184,13 +208,17 @@ async fn thread_diff(
     restore: RestoreAvailability,
 ) -> Result<ThreadDiff> {
     let diff = checkpoints.diff(scope).await?;
+    Ok(parsed_diff(diff, scope, restore))
+}
+
+fn parsed_diff(diff: RawDiff, scope: DiffScope, restore: RestoreAvailability) -> ThreadDiff {
     let files = agentz_protocol::diff::parse_patch(&diff.patch);
     let (added, removed) = diff.totals.unwrap_or_else(|| {
         files.iter().fold((0, 0), |(added, removed), file| {
             (added + file.additions, removed + file.deletions)
         })
     });
-    Ok(ThreadDiff {
+    ThreadDiff {
         status: diff.status,
         turns: diff.turns,
         files,
@@ -206,5 +234,6 @@ async fn thread_diff(
         added,
         removed,
         undo_revert: diff.undo_revert,
-    })
+        version: diff.version,
+    }
 }

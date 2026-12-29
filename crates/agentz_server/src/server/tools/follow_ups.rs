@@ -329,20 +329,16 @@ impl Server {
         };
         self.reading_task_changes.insert(task);
         self.spawn_then(
-            async move { checkpoints.diff(DiffScope::All).await },
-            move |server, diff| {
+            async move { checkpoints.counts(DiffScope::All).await },
+            move |server, counts| {
                 server.reading_task_changes.remove(&task);
-                let changes = match diff {
-                    Ok(diff) => match diff.status {
-                        DiffStatus::Ready => {
-                            let files = agentz_protocol::diff::parse_patch(&diff.patch);
-                            Some(TaskChanges {
-                                files: files.len() as u32,
-                                additions: files.iter().map(|file| file.additions).sum(),
-                                deletions: files.iter().map(|file| file.deletions).sum(),
-                            })
-                        }
-                        DiffStatus::NoTurns => Some(TaskChanges::default()),
+                let changes = match counts {
+                    Ok(counts) => match counts.status {
+                        DiffStatus::Ready | DiffStatus::NoTurns => Some(TaskChanges {
+                            files: counts.files,
+                            additions: counts.added,
+                            deletions: counts.removed,
+                        }),
                         DiffStatus::NotRepository | DiffStatus::Unknown(_) => None,
                     },
                     Err(error) => {

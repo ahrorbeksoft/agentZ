@@ -104,8 +104,18 @@ impl Server {
             Input::Request {
                 client,
                 id,
-                request: Request::ThreadDiff { thread_id, scope },
-            } => self.thread_diff(client, id, thread_id, scope),
+                request:
+                    Request::ThreadDiff {
+                        thread_id,
+                        scope,
+                        known,
+                    },
+            } => self.thread_diff(client, id, thread_id, scope, known),
+            Input::Request {
+                client,
+                id,
+                request: Request::DiffCounts { thread_id, scope },
+            } => self.diff_counts(client, id, thread_id, scope),
             Input::Request {
                 client,
                 id,
@@ -1036,6 +1046,7 @@ impl Server {
             // later.
             Request::CallTool { .. } => Err(anyhow!("tool calls are handled separately")),
             Request::ThreadDiff { .. }
+            | Request::DiffCounts { .. }
             | Request::FileChanges { .. }
             | Request::RestoreCheckpoint { .. }
             | Request::UndoRevert { .. } => Err(anyhow!("diffs are handled separately")),

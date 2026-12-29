@@ -87,8 +87,13 @@ pub(crate) async fn git(cwd: &Path, args: &[&str], env: &[(&str, &str)]) -> Resu
 }
 
 /// Like [`git`], stopping after `limit` bytes. Returns whether the output was cut short.
-pub(crate) async fn git_limited(cwd: &Path, args: &[&str], limit: usize) -> Result<(String, bool)> {
-    let child = command(cwd, args, &[]).spawn().context("running git")?;
+pub(crate) async fn git_limited(
+    cwd: &Path,
+    args: &[&str],
+    env: &[(&str, &str)],
+    limit: usize,
+) -> Result<(String, bool)> {
+    let child = command(cwd, args, env).spawn().context("running git")?;
     let mut output = child_process::wait_with_limited_output(child, limit).await?;
     // Stopped for printing more.
     let truncated = output.status.is_none();

@@ -65,6 +65,21 @@ pub struct ThreadDiff {
     /// The last revert's pre-revert checkpoint is still kept, so it can be undone.
     #[serde(default)]
     pub undo_revert: bool,
+    /// Tells this diff from any other, to ask for the next one only if it changed
+    /// ([`crate::Request::ThreadDiff`]); `None` when the server can't tell.
+    #[serde(default)]
+    pub version: Option<u64>,
+}
+
+/// What a [`ThreadDiff`] adds up to, for where nothing else of it shows.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct DiffCounts {
+    pub status: DiffStatus,
+    pub files: u32,
+    pub added: u32,
+    pub removed: u32,
+    /// As [`ThreadDiff::base_ref`].
+    pub base_ref: Option<String>,
 }
 
 /// What a thread changed in one file since its first turn started, as the file is now. Lines

@@ -20,11 +20,14 @@ use agentz_protocol::diff::{DiffScope, DiffStatus, FinishedTurn};
 use anyhow::{Context as _, Result};
 use projects::ThreadId;
 
-use crate::git::{NO_HOOKS, base_ref, git, git_limited, is_repository};
+use crate::git::{NO_HOOKS, git, is_repository};
 
+mod comparisons;
 mod file_changes;
 mod messages;
 mod turn_starts;
+
+use comparisons::TemporaryObjects;
 
 pub(crate) const REF_ROOT: &str = "refs/agentz/checkpoints";
 /// Where each user message's turn started from ([`messages`]).
@@ -78,6 +81,8 @@ pub(crate) struct RawDiff {
     pub totals: Option<(u32, u32)>,
     /// The last revert can still be undone.
     pub undo_revert: bool,
+    /// Tells this diff from any other, when that can be told: the same one says the same.
+    pub version: Option<u64>,
 }
 
 impl Checkpoints {
@@ -205,6 +210,25 @@ impl Checkpoints {
     /// The folder as it is now, untracked files included, as a tree written with a private
     /// index. `None` for a sparse checkout, whose index can't be rebuilt safely.
     async fn snapshot_tree(&self) -> Result<Option<String>> {
+        let Some(common_dir) = self.common_dir_for_snapshot().await? else {
+            return Ok(None);
+        };
+        self.snapshot_tree_in(&common_dir, None).await.map(Some)
+    }
+
+    /// The folder as [`Self::snapshot_tree`] takes it, only to be compared: its objects aren't
+    /// the repository's, and go with what's returned beside the tree.
+    async fn temporary_snapshot(&self) -> Result<Option<(String, TemporaryObjects)>> {
+        let Some(common_dir) = self.common_dir_for_snapshot().await? else {
+            return Ok(None);
+        };
+        let objects = TemporaryObjects::new(&common_dir)?;
+        let tree = self.snapshot_tree_in(&common_dir, Some(&objects)).await?;
+        Ok(Some((tree, objects)))
+    }
+
+    /// The repository's `.git`, `None` for a sparse checkout, of which no snapshot is taken.
+    async fn common_dir_for_snapshot(&self) -> Result<Option<PathBuf>> {
         let cwd = &self.cwd;
         let sparse = git(cwd, &["config", "--bool", "core.sparseCheckout"], &[])
             .await
@@ -213,9 +237,16 @@ impl Checkpoints {
             return Ok(None);
         }
         let common_dir = git(cwd, &["rev-parse", "--git-common-dir"], &[]).await?;
-        let common_dir = cwd.join(common_dir.trim());
+        Ok(Some(cwd.join(common_dir.trim())))
+    }
+
+    async fn snapshot_tree_in(
+        &self,
+        common_dir: &Path,
+        objects: Option<&TemporaryObjects>,
+    ) -> Result<String> {
         let index = common_dir.join(format!("agentz-checkpoint-index-{}", uuid::Uuid::new_v4()));
-        let result = self.write_tree_with_index(&index).await;
+        let result = self.write_tree_with_index(&index, objects).await;
         // A killed git can leave the private index's lock behind.
         for path in [index.clone(), index.with_extension("lock")] {
             match tokio::fs::remove_file(&path).await {
@@ -224,14 +255,26 @@ impl Checkpoints {
                 Err(error) => log::error!("failed to remove {}: {error}", path.display()),
             }
         }
-        result.map(Some)
+        result
     }
 
-    async fn write_tree_with_index(&self, index: &Path) -> Result<String> {
+    async fn write_tree_with_index(
+        &self,
+        index: &Path,
+        objects: Option<&TemporaryObjects>,
+    ) -> Result<String> {
         let cwd = &self.cwd;
         let index_value = index.to_string_lossy().into_owned();
         let mut env = vec![("GIT_INDEX_FILE", index_value.as_str())];
         env.extend(AUTHOR);
+        // What's gone in a moment needn't survive a crash.
+        let write: &[&str] = match objects {
+            Some(objects) => {
+                env.extend(objects.env());
+                &[]
+            }
+            None => &DURABLE_WRITE,
+        };
         let has_head = git(
             cwd,
             &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
@@ -246,11 +289,11 @@ impl Checkpoints {
             git(cwd, &read_tree, &env).await?;
         }
         let mut add = Vec::from(INDEX_CONFIG);
-        add.extend(DURABLE_WRITE);
+        add.extend(write);
         add.extend(["add", "-A", "--", "."]);
         git(cwd, &add, &env).await?;
         let mut write_tree = Vec::from(INDEX_CONFIG);
-        write_tree.extend(DURABLE_WRITE);
+        write_tree.extend(write);
         write_tree.push("write-tree");
         let tree = git(cwd, &write_tree, &env).await?;
         let tree = tree.trim().to_string();
@@ -261,117 +304,48 @@ impl Checkpoints {
     /// The patch for the scope: between the checkpoints that bound the turns, or for the
     /// folder as it is (t3code's working tree and branch changes).
     pub(crate) async fn diff(&self, scope: DiffScope) -> Result<RawDiff> {
-        let mut diff = RawDiff {
-            status: DiffStatus::Ready,
-            turns: 0,
-            patch: String::new(),
-            truncated: false,
-            finished_turns: Vec::new(),
-            base_ref: None,
-            totals: None,
-            undo_revert: false,
-        };
-        if !is_repository(&self.cwd).await {
-            diff.status = DiffStatus::NotRepository;
-            return Ok(diff);
+        self.diff_unless(scope, None)
+            .await?
+            .context("a diff nobody has is new")
+    }
+
+    /// As [`Self::diff`], or `None` when it's the one of that version ([`RawDiff::version`]).
+    pub(crate) async fn diff_unless(
+        &self,
+        scope: DiffScope,
+        known: Option<u64>,
+    ) -> Result<Option<RawDiff>> {
+        let comparison = self.compare(scope).await?;
+        let version = comparison.version(scope);
+        if known.is_some() && known == version {
+            return Ok(None);
         }
-        diff.undo_revert = self.has_revert_undo().await?;
-        diff.finished_turns = self.finished_turns().await?;
-        diff.turns = diff.finished_turns.last().map_or(0, |turn| turn.number);
-        let range = match scope {
-            DiffScope::LatestTurn | DiffScope::All | DiffScope::Turn(_) => {
-                let turns = diff.turns;
-                let to = match scope {
-                    DiffScope::Turn(turn) if turn >= 1 && turn <= turns => turn,
-                    _ => turns,
-                };
-                if to == 0 {
-                    diff.status = DiffStatus::NoTurns;
-                    return Ok(diff);
-                }
-                let from = match scope {
-                    DiffScope::All => self.turn_ref(0),
-                    _ => self.single_turn_start(to).await?,
-                };
-                Some((
-                    format!("{from}^{{commit}}"),
-                    format!("{}^{{commit}}", self.turn_ref(to)),
-                ))
-            }
-            DiffScope::WorkingTree => {
-                let head = git(
-                    &self.cwd,
-                    &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
-                    &[],
-                )
-                .await
-                .map(|head| head.trim().to_string())
-                .unwrap_or(EMPTY_TREE.to_string());
-                match self.snapshot_tree().await? {
-                    Some(tree) => Some((head, tree)),
-                    // A sparse checkout's tracked changes only.
-                    None => Some((head, String::new())),
-                }
-            }
-            DiffScope::Branch => {
-                diff.base_ref = base_ref(&self.cwd, false).await;
-                diff.base_ref
-                    .as_ref()
-                    .map(|base| (format!("{base}...HEAD"), String::new()))
-            }
-            DiffScope::AgainstBase => {
-                diff.base_ref = base_ref(&self.cwd, true).await;
-                match &diff.base_ref {
-                    None => None,
-                    Some(base) => {
-                        // Where the branch left the base, as `base...HEAD` does, so the base's
-                        // newer commits don't show as removed.
-                        let fork_point = git(&self.cwd, &["merge-base", base, "HEAD"], &[])
-                            .await
-                            .map(|commit| commit.trim().to_string())
-                            .unwrap_or_else(|_| base.clone());
-                        match self.snapshot_tree().await? {
-                            Some(tree) => Some((fork_point, tree)),
-                            // A sparse checkout's tracked changes only.
-                            None => Some((fork_point, String::new())),
-                        }
-                    }
-                }
-            }
+        let (patch, truncated) = comparison
+            .diff(&self.cwd, "--patch", MAX_PATCH_BYTES)
+            .await?
+            .unwrap_or_default();
+        // The cut patch misses lines, so git counts them all.
+        let totals = match truncated {
+            true => comparison
+                .diff(&self.cwd, "--numstat", usize::MAX)
+                .await?
+                .map(|(numstat, _)| numstat_totals(&numstat)),
+            false => None,
         };
-        let Some((from, to)) = range else {
-            return Ok(diff);
-        };
-        let mut args = vec![
-            "-c",
-            "core.quotePath=false",
-            "diff",
-            "--patch",
-            "--find-renames",
-            "--no-color",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--src-prefix=a/",
-            "--dst-prefix=b/",
-            from.as_str(),
-        ];
-        if !to.is_empty() {
-            args.push(to.as_str());
-        }
-        let (patch, truncated) = git_limited(&self.cwd, &args, MAX_PATCH_BYTES).await?;
-        diff.patch = patch;
-        diff.truncated = truncated;
-        if truncated {
-            // The cut patch misses lines, so git counts them all.
-            for arg in &mut args {
-                if *arg == "--patch" {
-                    *arg = "--numstat";
-                }
-            }
-            let numstat = git(&self.cwd, &args, &[]).await?;
-            diff.totals = Some(numstat_totals(&numstat));
-        }
-        Ok(diff)
+        Ok(Some(RawDiff {
+            status: comparison.status,
+            turns: comparison
+                .finished_turns
+                .last()
+                .map_or(0, |turn| turn.number),
+            patch,
+            truncated,
+            finished_turns: comparison.finished_turns,
+            base_ref: comparison.base_ref,
+            totals,
+            undo_revert: comparison.undo_revert,
+            version,
+        }))
     }
 
     /// The turns with a checkpoint after them, oldest first, with when each was taken.
@@ -712,11 +686,11 @@ fn numstat_totals(numstat: &str) -> (u32, u32) {
 mod tests {
     use super::*;
 
-    async fn run(cwd: &Path, args: &[&str]) -> String {
+    pub(super) async fn run(cwd: &Path, args: &[&str]) -> String {
         git(cwd, args, &[]).await.expect("git runs")
     }
 
-    async fn repository() -> tempfile::TempDir {
+    pub(super) async fn repository() -> tempfile::TempDir {
         let dir = tempfile::tempdir().expect("a temporary directory");
         run(dir.path(), &["init", "-q", "-b", "main"]).await;
         run(dir.path(), &["config", "user.name", "Test"]).await;

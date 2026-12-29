@@ -823,7 +823,14 @@ impl TestClient {
     }
 
     async fn thread_diff(&mut self, thread_id: ThreadId, scope: DiffScope) -> ThreadDiff {
-        match self.ok(Request::ThreadDiff { thread_id, scope }).await {
+        match self
+            .ok(Request::ThreadDiff {
+                thread_id,
+                scope,
+                known: None,
+            })
+            .await
+        {
             Response::ThreadDiff(diff) => diff,
             response => panic!("unexpected response: {response:?}"),
         }
