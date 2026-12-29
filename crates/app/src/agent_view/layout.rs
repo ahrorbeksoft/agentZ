@@ -244,8 +244,6 @@ impl AgentView {
                             }
                             let bar = if is_read_only {
                                 self.render_read_only_bar(cx)
-                            } else if self.is_archived {
-                                Some(self.render_archived_bar(cx))
                             } else if self.client.read(cx).shows_offline() {
                                 // Quiet for five seconds while another route is tried
                                 // (`design/connections`, topic 6 A).

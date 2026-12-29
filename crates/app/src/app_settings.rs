@@ -26,9 +26,11 @@ mod dictation;
 mod other_tabs;
 mod panels;
 mod reduce_motion;
+mod snooze;
 pub use dictation::*;
 pub use panels::*;
 pub use reduce_motion::ReduceMotion;
+pub use snooze::*;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -307,6 +309,11 @@ pub struct AppSettings {
     /// The sidebar groups the threads whose agents are working under Working, t3code's Working
     /// shelf. Off by default, as there.
     pub working_group: bool,
+    /// What every snooze menu lists (`snooze/options.rs`).
+    pub snooze_options: Vec<SnoozeOption>,
+    /// A message sent to a snoozed thread leaves it snoozed, until its time or until it needs
+    /// the user. Off, sending wakes it.
+    pub keep_snoozed: bool,
     /// Every favorite model, across agents, in the order of the picker's Favorites and of
     /// ⌘1–⌘9 (`design/model-picker`, topic 6 A).
     #[serde(default)]
@@ -398,6 +405,8 @@ impl Default for AppSettings {
             show_thinking: false,
             chats: true,
             working_group: false,
+            snooze_options: default_snooze_options(),
+            keep_snoozed: false,
             favorite_models: Vec::new(),
             download_updates: true,
             artifact_auto_open: ArtifactAutoOpen::default(),

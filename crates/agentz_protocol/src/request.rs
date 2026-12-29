@@ -262,10 +262,14 @@ pub enum Request {
     },
     UnpinThread(ThreadId),
     /// [`projects::ProjectStore::snooze_thread`]: the thread leaves the list until `until`.
+    /// [`projects::indefinitely`] leaves it until the user wakes it.
     SnoozeThread {
         thread_id: ThreadId,
         until: std::time::SystemTime,
     },
+    /// [`projects::ProjectStore::keep_snoozed`]: the user's messages leave the thread snoozed.
+    /// A client sends it before a message, while its setting says so.
+    KeepSnoozed(ThreadId),
     /// [`projects::ProjectStore::wake_thread`].
     WakeThread(ThreadId),
     /// The order keys a drag writes on this machine ([`projects::order_key::plan_reorder`]),

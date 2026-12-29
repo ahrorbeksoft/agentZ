@@ -12,12 +12,12 @@ use agentz_protocol::skills::ProjectSkills;
 use agentz_protocol::terminal::TerminalCommand;
 use agentz_protocol::workspace::{ProjectGit, WorkspaceChoice, WorkspaceRemoval};
 use agentz_protocol::{Request, Response};
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Result, anyhow};
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
 use gpui::{App, AppContext as _, Context, EventEmitter, Task, WeakEntity};
 use projects::{
-    PlannedWorkspace, ProjectIcon, ProjectId, ProjectsSnapshot, Thread, ThreadCreator, ThreadId,
+    PlannedWorkspace, ProjectIcon, ProjectId, ProjectsSnapshot, ThreadCreator, ThreadId,
     ThreadOrder, ThreadSection, TurnFailure, UnsentMention, WorkspaceKind,
 };
 use util::ResultExt as _;
@@ -28,6 +28,7 @@ use crate::server_client::ServerClient;
 mod attention;
 mod rename;
 mod repositories;
+mod snoozing;
 mod status;
 mod viewed;
 
@@ -151,30 +152,6 @@ impl ProjectStore {
     /// Whether the server's projects and threads have arrived, so an empty list means none.
     pub fn has_snapshot(&self) -> bool {
         self.has_snapshot
-    }
-
-    /// A snoozed thread's state is worked out from the time (t3code's `effectiveSnoozed`), and
-    /// nothing else changes as its snooze ends, so this notifies then.
-    pub(super) fn schedule_wake(&mut self, cx: &mut Context<Self>) {
-        let now = crate::clock::now();
-        let soonest = self
-            .store
-            .threads()
-            .iter()
-            .filter_map(|thread| thread.snoozed_until)
-            .filter(|until| *until > now)
-            .min();
-        self._wake_timer = soonest.map(|until| {
-            let delay = until.duration_since(now).unwrap_or_default();
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(delay).await;
-                this.update(cx, |this, cx| {
-                    this.schedule_wake(cx);
-                    cx.notify();
-                })
-                .ok();
-            })
-        });
     }
 
     /// A thread's status counts its subthreads': it's where their requests are answered, and
@@ -521,6 +498,7 @@ impl ProjectStore {
         put_files_back: bool,
         cx: &mut Context<Self>,
     ) -> Task<Result<()>> {
+        self.sending_message(thread_id, cx);
         self.request(
             Request::EditMessage {
                 thread_id,
@@ -836,73 +814,6 @@ impl ProjectStore {
         {
             self.snooze_without_undo(id, until, cx).log_err();
         }
-    }
-
-    /// Whether Snooze is offered for the thread (t3code's `canSnooze`): an agent thread in the
-    /// list, neither snoozed already nor waiting for the user, which would hide what it asks.
-    pub fn can_snooze_thread(&self, id: ThreadId) -> bool {
-        self.can_snooze_with_status(id, self.thread_status(id))
-    }
-
-    /// [`Self::can_snooze_thread`] when the caller already computed the thread's status.
-    pub fn can_snooze_with_status(&self, id: ThreadId, status: Option<ThreadStatus>) -> bool {
-        self.store.thread(id).is_some_and(Thread::can_snooze)
-            && !self.store.is_thread_snoozed(id, crate::clock::now())
-            && !matches!(
-                status,
-                Some(ThreadStatus::PendingApproval | ThreadStatus::AwaitingInput)
-            )
-    }
-
-    /// Refused here as the server would refuse it, so whatever asked can say why at once.
-    pub fn snooze_thread(
-        &mut self,
-        id: ThreadId,
-        until: SystemTime,
-        cx: &mut Context<Self>,
-    ) -> Result<()> {
-        self.snooze_without_undo(id, until, cx)?;
-        cx.emit(ProjectStoreEvent::Undoable(id, ThreadUndo::Snoozed));
-        Ok(())
-    }
-
-    fn snooze_without_undo(
-        &mut self,
-        id: ThreadId,
-        until: SystemTime,
-        cx: &mut Context<Self>,
-    ) -> Result<()> {
-        if !self.take_change(cx) {
-            bail!("its machine is offline");
-        }
-        self.store.snooze_thread(id, until)?;
-        self.schedule_wake(cx);
-        cx.notify();
-        self.send_change(
-            Request::SnoozeThread {
-                thread_id: id,
-                until,
-            },
-            cx,
-        );
-        Ok(())
-    }
-
-    /// Wake Now for a snoozed thread, or the end of a woken one's mark.
-    pub fn wake_thread(&mut self, id: ThreadId, cx: &mut Context<Self>) {
-        if self
-            .store
-            .thread(id)
-            .is_none_or(|thread| thread.snoozed_until.is_none())
-        {
-            return;
-        }
-        if !self.take_change(cx) {
-            return;
-        }
-        self.store.wake_thread(id);
-        cx.notify();
-        self.send_change(Request::WakeThread(id), cx)
     }
 
     pub fn reorder_threads(

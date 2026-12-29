@@ -6,7 +6,9 @@ use anyhow::{Context as _, Result, anyhow, bail};
 use gpui::App;
 use serde_json::{Value, json};
 
-use crate::app_settings::{AppSettings, AppSettingsStore, ReduceMotion};
+use crate::app_settings::{
+    AppSettings, AppSettingsStore, ReduceMotion, SnoozeOption, check_snooze_options,
+};
 use crate::text_size::{MAX_TEXT_SIZE, MIN_TEXT_SIZE};
 
 /// Reads one whitelisted `AppSettings` key, answering `{key: value}`.
@@ -91,6 +93,8 @@ setting_keys! {
     "use_modifier_to_send" => use_modifier_to_send,
     "show_thinking" => show_thinking,
     "working_group" => working_group,
+    "snooze_options" => snooze_options,
+    "keep_snoozed" => keep_snoozed,
     "chats" => chats,
     "artifact_auto_open" => artifact_auto_open,
     "usage_window" => usage_window,
@@ -106,6 +110,11 @@ setting_keys! {
 
 /// The settings that are a number or a size, checked before they're set.
 fn check_setting_range(key: &str, value: &Value) -> Result<()> {
+    if key == "snooze_options" {
+        let options: Vec<SnoozeOption> =
+            serde_json::from_value(value.clone()).context("reading the snooze options")?;
+        return check_snooze_options(&options).map_err(|error| anyhow!(error));
+    }
     let range = match key {
         "text_size" => Some((f64::from(MIN_TEXT_SIZE), f64::from(MAX_TEXT_SIZE))),
         "sound_volume" => Some((0.0, 1.0)),
@@ -189,6 +198,14 @@ mod tests {
         assert!(check_setting_range("sound_volume", &json!(0.5)).is_ok());
         assert!(check_setting_range("sound_volume", &json!(1.5)).is_err());
         assert!(check_setting_range("sound_volume", &json!(-0.1)).is_err());
+        let after = |minutes: u32| json!({"kind": "after", "minutes": minutes});
+        assert!(check_setting_range("snooze_options", &json!([after(90)])).is_ok());
+        assert!(check_setting_range("snooze_options", &json!([after(0)])).is_err());
+        let nine: Vec<Value> = (1..=9).map(after).collect();
+        assert!(check_setting_range("snooze_options", &json!(nine)).is_err());
+        let at = |time: &str| json!([{"kind": "at", "day": "friday", "time": time}]);
+        assert!(check_setting_range("snooze_options", &at("18:30")).is_ok());
+        assert!(check_setting_range("snooze_options", &at("24:00")).is_err());
         assert!(check_setting_range("sound_volume", &json!("loud")).is_err());
         assert!(check_setting_range("text_size", &json!(12.0)).is_ok());
         assert!(check_setting_range("text_size", &json!(2.0)).is_err());

@@ -49,6 +49,7 @@ mod rows;
 mod search;
 mod sharing;
 mod skills;
+mod snooze_options;
 mod storage;
 mod terminal_shell;
 mod thread_titles;
@@ -283,6 +284,8 @@ pub struct SettingsPage {
     cleanup_try: dictation::CleanupTry,
     /// Dictation's Vocabulary, a row per term (`settings_page/dictation/vocabulary.rs`).
     vocabulary_rows: Vec<dictation::TermRow>,
+    /// Threads' snooze options, a row each (`settings_page/snooze_options.rs`).
+    snooze_rows: Vec<snooze_options::OptionRow>,
     agent_search: Entity<TextInput>,
     /// Zed's "Search settings…" atop the sections list.
     search_input: Entity<TextInput>,
@@ -494,6 +497,7 @@ impl SettingsPage {
             cleanup_instructions_input,
             cleanup_try: Default::default(),
             vocabulary_rows: Vec::new(),
+            snooze_rows: Vec::new(),
             agent_search,
             search_input,
             search: search::SearchState::default(),
@@ -695,6 +699,9 @@ impl SettingsPage {
             self.open_permissions(window, cx);
         }
         self.dictation_key_capture = false;
+        if section == Section::Threads {
+            self.sort_snooze_rows();
+        }
         if section == Section::Dictation {
             self.probe_dictation(cx);
         }
@@ -947,6 +954,7 @@ impl Render for SettingsPage {
         if self.dictation_key_capture && !self.focus_handle.is_focused(window) {
             self.dictation_key_capture = false;
         }
+        self.sync_snooze_rows(window, cx);
         self.update_search(window, cx);
         let (header, content) = if self.shows_no_results() {
             // No page shows, so the bar names none, as t3code's breadcrumb off a section.

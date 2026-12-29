@@ -193,6 +193,30 @@ impl WorkspaceSetup {
         self.error.is_some()
     }
 
+    pub fn is_stopped(&self) -> bool {
+        self.error.as_deref() == Some(Self::STOPPED)
+    }
+
+    /// Whether its workspace is being checked out or copied, or a setup command runs in it.
+    pub fn is_copying(&self) -> bool {
+        self.steps.iter().any(|step| {
+            step.state == SetupStepState::Running
+                && matches!(
+                    step.kind,
+                    SetupStepKind::CheckOut | SetupStepKind::Command(_)
+                )
+        })
+    }
+
+    /// Whether its steps still run, so it can be stopped.
+    pub fn is_being_made(&self) -> bool {
+        !self.is_failed()
+            && self
+                .steps
+                .iter()
+                .any(|step| step.state != SetupStepState::Done)
+    }
+
     /// The project's setup commands, a step each after the copy they run in, in place of those
     /// an earlier try read. Returns whether that changed the steps.
     pub fn set_commands(&mut self, commands: Vec<String>) -> bool {
@@ -215,8 +239,25 @@ impl WorkspaceSetup {
         self.steps != before
     }
 
-    /// The copy goes with a setup command that failed or was cut short, so it and the commands
-    /// wait to run again.
+    /// Readies the step that failed to run again. A setup command's failure undid the copy it
+    /// ran in, so that and the commands before it run again too.
+    pub fn retry(&mut self) {
+        self.error = None;
+        let copies_again = self.steps.iter().any(|step| {
+            step.state == SetupStepState::Failed && matches!(step.kind, SetupStepKind::Command(_))
+        });
+        if copies_again {
+            self.undo_copy();
+        }
+        for step in &mut self.steps {
+            if step.state == SetupStepState::Failed {
+                step.state = SetupStepState::Waiting;
+                step.took = None;
+            }
+        }
+    }
+
+    /// The copy is gone, and what the setup commands did in it: all of that runs again.
     pub fn undo_copy(&mut self) {
         for step in &mut self.steps {
             if matches!(
@@ -229,33 +270,21 @@ impl WorkspaceSetup {
         }
     }
 
-    /// Readies the step that failed to run again, the copy with a setup command.
-    pub fn retry(&mut self) {
-        self.error = None;
-        if self.steps.iter().any(|step| {
-            step.state == SetupStepState::Failed && matches!(step.kind, SetupStepKind::Command(_))
-        }) {
+    /// The user stopped it. The step that runs is one to run yet; a setup command is ended,
+    /// which undoes the copy as its failure does.
+    pub fn stop(&mut self) {
+        self.error = Some(Self::STOPPED.to_string());
+        let runs_command = self.steps.iter().any(|step| {
+            step.state == SetupStepState::Running && matches!(step.kind, SetupStepKind::Command(_))
+        });
+        if runs_command {
             self.undo_copy();
         }
         for step in &mut self.steps {
-            if step.state == SetupStepState::Failed {
+            if step.state == SetupStepState::Running {
                 step.state = SetupStepState::Waiting;
-                step.took = None;
             }
         }
-    }
-
-    pub fn is_stopped(&self) -> bool {
-        self.error.as_deref() == Some(Self::STOPPED)
-    }
-
-    /// Whether its steps still run, so it can be stopped.
-    pub fn is_being_made(&self) -> bool {
-        !self.is_failed()
-            && self
-                .steps
-                .iter()
-                .any(|step| step.state != SetupStepState::Done)
     }
 }
 

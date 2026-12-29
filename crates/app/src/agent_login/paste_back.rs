@@ -56,7 +56,7 @@ impl AgentLogin {
     /// the port is taken here, the paste field stays.
     #[cfg(not(target_family = "wasm"))]
     pub(super) fn listen_for_callback(&mut self, page: &SharedString, cx: &mut Context<Self>) {
-        use crate::loopback_callback::{Callback, listen, send_hits};
+        use crate::loopback_callback::{AnswerPages, Callback, listen, send_hits};
 
         let thread = self.thread.read(cx);
         if matches!(
@@ -75,7 +75,12 @@ impl AgentLogin {
         };
         match listen(
             &callback,
-            "Logged in. You can close this tab and go back to agentZ.",
+            AnswerPages {
+                theme: crate::shell::artifact_pages::page_theme(cx),
+                worked: "Logged in".to_string(),
+                failed: "The login didn't work",
+                shows_reason: true,
+            },
         ) {
             Ok((listener, hits)) => {
                 self.callback = Some((page.clone(), listener));
