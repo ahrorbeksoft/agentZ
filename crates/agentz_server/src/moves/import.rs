@@ -3,19 +3,21 @@
 //! nothing of it counts, and [`undo`] takes it away, also after a crash, by what
 //! [`ImportUndo`] noted before each thing was made.
 
+use std::collections::HashMap;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::SystemTime;
 
+use agent_client_protocol::v1::schema as acp;
 use agent_thread::{Attachments, Transcript};
 use agentz_protocol::artifacts::{Artifact, ArtifactId};
 use agentz_protocol::thread::{
-    MovedThread, QueuedMessage, ThreadView, handoff_budget, moved_handoff,
+    Entry, MovedThread, QueuedMessage, ThreadView, handoff_budget, moved_handoff,
 };
 use agentz_protocol::thread_move::{MoveId, MoveNote, MovedFrom};
 use anyhow::{Context as _, Result};
-use projects::{Thread, ThreadId, Workspace, write_durably};
+use projects::{AgentSession, Thread, ThreadId, Workspace, write_durably};
 use serde::{Deserialize, Serialize};
 use util::ResultExt as _;
 
@@ -41,6 +43,25 @@ pub(crate) struct ImportUndo {
     /// The ones written over, as they were: an old copy's, which comes back.
     #[serde(default)]
     replaced_artifacts: Vec<Artifact>,
+    /// The thread takes up the copy that stayed of it, whose own files are kept beside what
+    /// arrived ([`OLD_FILES`]).
+    #[serde(default)]
+    takes_up: bool,
+    /// What that copy had queued.
+    #[serde(default)]
+    pub old_queue: Vec<QueuedMessage>,
+}
+
+/// Where a copy's files are kept while the thread that takes it up is made.
+const OLD_FILES: &str = "old";
+
+/// A thread that went to another machine from here: the copy that stayed.
+#[derive(Clone)]
+pub(crate) struct OldCopy {
+    pub thread: Thread,
+    /// The worktree or pasture it left, with nobody else working there.
+    pub workspace: Option<Workspace>,
+    pub queue: Vec<QueuedMessage>,
 }
 
 fn undo_path(incoming: &Path) -> PathBuf {
@@ -62,11 +83,12 @@ pub(crate) struct Import {
     pub project: Option<PathBuf>,
     pub chats_folder: PathBuf,
     pub machine_id: String,
-    pub thread_id: ThreadId,
+    /// The id it gets, unless it comes back.
+    pub new_thread_id: ThreadId,
     pub changed: Vec<String>,
-    /// The threads here that are copies of ones that went to another machine: their artifacts
-    /// are taken up again.
-    pub old_copies: Vec<ThreadId>,
+    /// The threads here that are copies of ones that went to another machine: one that comes
+    /// back is taken up again.
+    pub old_copies: Vec<OldCopy>,
 }
 
 /// A thread that's ready but for the server's state naming it.
@@ -76,16 +98,20 @@ pub(crate) struct Imported {
     pub queue: Vec<QueuedMessage>,
     /// Its artifacts, on disk already.
     pub artifacts: Vec<Artifact>,
+    /// It takes the place of the copy that stayed of it, with the same id.
+    pub takes_up: bool,
 }
 
 /// Makes the thread, or nothing.
 pub(crate) async fn import(import: &Import) -> Result<Imported> {
     let noted = Mutex::new(ImportUndo {
-        thread_id: import.thread_id,
+        thread_id: import.new_thread_id,
         work: None,
         chat_folder: None,
         artifacts: Vec::new(),
         replaced_artifacts: Vec::new(),
+        takes_up: false,
+        old_queue: Vec::new(),
     });
     let made = make(import, &noted).await;
     if made.is_err() {
@@ -118,15 +144,50 @@ fn note(
 }
 
 async fn make(import: &Import, noted: &Mutex<ImportUndo>) -> Result<Imported> {
-    note(import, noted, |_| {})?;
     let packed = {
         let incoming = import.incoming.clone();
         tokio::task::spawn_blocking(move || read_thread(&incoming))
             .await
             .context("reading the thread it was sent")??
     };
+    // The latest of its moves from here whose copy is still one.
+    let came_back = packed
+        .thread
+        .moves
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(index, moved)| {
+            let copy = import.old_copies.iter().find(|copy| {
+                let moving_to = copy.thread.moving_to.as_ref();
+                moving_to.is_some_and(|moving| moving.id == moved.id)
+            })?;
+            Some((copy, index))
+        });
+    let thread_id = came_back.map_or(import.new_thread_id, |(copy, _)| copy.thread.id);
+    note(import, noted, |noted| {
+        noted.thread_id = thread_id;
+        if let Some((copy, _)) = came_back {
+            noted.takes_up = true;
+            noted.old_queue = copy.queue.clone();
+        }
+    })?;
+    let back = came_back.and_then(|(copy, index)| {
+        let left = copy.thread.moving_to.as_ref()?.left.clone()?;
+        Some(work::Back {
+            branch_there: work::branch_since(
+                left.branch.as_deref(),
+                &packed.thread.moves[index..],
+            )?,
+            workspace: copy
+                .workspace
+                .clone()
+                .filter(|_| import.destination.project_id == Some(copy.thread.project_id))?,
+            left,
+        })
+    });
     let title_branch = workspaces::branch_for_title(&packed.thread.title);
-    let checkpoints = |folder| Checkpoints::new(folder, &import.machine_id, import.thread_id);
+    let checkpoints = |folder| Checkpoints::new(folder, &import.machine_id, thread_id);
     let note_undo = |work: &WorkUndo| {
         let work = work.clone();
         note(import, noted, |noted| noted.work = Some(work))
@@ -134,6 +195,7 @@ async fn make(import: &Import, noted: &Mutex<ImportUndo>) -> Result<Imported> {
     let work_file = packed_path(&import.incoming, 1);
     let mut notes = Vec::new();
     let mut workspace = None;
+    let mut went_back = false;
     let folder = match &import.project {
         Some(project) => {
             let PackedWork::Git(sent) = &packed.work else {
@@ -146,6 +208,7 @@ async fn make(import: &Import, noted: &Mutex<ImportUndo>) -> Result<Imported> {
                 sent,
                 bundle: &work_file,
                 title_branch: &title_branch,
+                back: back.as_ref(),
                 checkpoints: &checkpoints,
                 note_undo: &note_undo,
                 #[cfg(test)]
@@ -154,6 +217,7 @@ async fn make(import: &Import, noted: &Mutex<ImportUndo>) -> Result<Imported> {
                 copies_in_full: false,
             })
             .await?;
+            went_back = applied.went_back;
             notes.extend(applied.note);
             let folder = applied.workspace.path.clone();
             workspace = Some(applied.workspace);
@@ -163,7 +227,7 @@ async fn make(import: &Import, noted: &Mutex<ImportUndo>) -> Result<Imported> {
             let folder = crate::server::claim_chat_folder(
                 &import.chats_folder,
                 first_message(&packed.transcript).unwrap_or(&packed.thread.title),
-                import.thread_id,
+                thread_id,
             )?;
             note(import, noted, |noted| {
                 noted.chat_folder = Some(folder.clone())
@@ -178,6 +242,7 @@ async fn make(import: &Import, noted: &Mutex<ImportUndo>) -> Result<Imported> {
                         sent,
                         bundle: &work_file,
                         title_branch: &title_branch,
+                        back: None,
                         checkpoints: &checkpoints,
                         note_undo: &|_| Ok(()),
                         #[cfg(test)]
@@ -199,7 +264,7 @@ async fn make(import: &Import, noted: &Mutex<ImportUndo>) -> Result<Imported> {
     if matches!(&packed.work, PackedWork::Git(sent) if sent.checkpoints_left) {
         notes.push(MoveNote::NoCheckpoints);
     }
-    let artifacts = artifacts_here(import, &packed.artifacts)?;
+    let artifacts = artifacts_here(import, thread_id, &packed.artifacts)?;
     note(import, noted, |noted| {
         for (artifact, replaced) in &artifacts {
             match replaced {
@@ -217,7 +282,13 @@ async fn make(import: &Import, noted: &Mutex<ImportUndo>) -> Result<Imported> {
         id: import.id.clone(),
         data_dir: import.data_dir.clone(),
         incoming: import.incoming.clone(),
-        thread_id: import.thread_id,
+        thread_id,
+        copy: came_back.map(|(copy, index)| Copy {
+            thread: copy.thread.clone(),
+            left_at: packed.thread.moves[index].at,
+            seen: packed.thread.moves[index].entries,
+            went_back,
+        }),
         destination: import.destination.clone(),
         changed: import.changed.clone(),
         folder,
@@ -234,6 +305,7 @@ async fn make(import: &Import, noted: &Mutex<ImportUndo>) -> Result<Imported> {
         workspace,
         queue,
         artifacts,
+        takes_up: came_back.is_some(),
     })
 }
 
@@ -242,6 +314,7 @@ async fn make(import: &Import, noted: &Mutex<ImportUndo>) -> Result<Imported> {
 /// that was its copy before the user had it go on in both places.
 fn artifacts_here(
     import: &Import,
+    thread_id: ThreadId,
     artifacts: &[Artifact],
 ) -> Result<Vec<(Artifact, Option<Artifact>)>> {
     let folder = artifact_files::folder(&import.data_dir);
@@ -253,7 +326,7 @@ fn artifacts_here(
             let is_old_copy = there
                 .as_ref()
                 .and_then(|there| there.thread_id)
-                .is_some_and(|thread_id| import.old_copies.contains(&thread_id));
+                .is_some_and(|there| import.old_copies.iter().any(|copy| copy.thread.id == there));
             let id = if is_old_copy || !folder.join(&artifact.id.0).exists() {
                 artifact.id.clone()
             } else {
@@ -261,7 +334,7 @@ fn artifacts_here(
             };
             let artifact = Artifact {
                 id,
-                thread_id: Some(import.thread_id),
+                thread_id: Some(thread_id),
                 project_id: Some(
                     import
                         .destination
@@ -276,7 +349,19 @@ fn artifacts_here(
 }
 
 /// What's left once the thread's folder is there.
+/// The copy a thread that came back takes up.
+struct Copy {
+    thread: Thread,
+    /// When it arrived on the machine it went to, by that one's clock, and how many entries it
+    /// had.
+    left_at: SystemTime,
+    seen: usize,
+    /// It's in the folder it left.
+    went_back: bool,
+}
+
 struct Files {
+    copy: Option<Copy>,
     artifacts: Vec<Artifact>,
     id: MoveId,
     data_dir: PathBuf,
@@ -291,6 +376,9 @@ struct Files {
 
 impl Files {
     fn write(self, packed: PackedThread) -> Result<(Thread, Vec<QueuedMessage>)> {
+        if let Some(copy) = &self.copy {
+            keep_old_files(&self.data_dir, &self.incoming, copy.thread.id)?;
+        }
         let attachments = Attachments::for_thread(&self.data_dir, self.thread_id);
         let names = Names::new(
             vec![
@@ -354,6 +442,16 @@ impl Files {
             PackedWork::Git(sent) => &sent.inner_repositories,
             PackedWork::Chat(sent) => &sent.inner_repositories,
         };
+        let sessions = match &self.copy {
+            Some(copy) => {
+                let old = transcripts::load(&old_files(&self.incoming), copy.thread.id)?;
+                if let Some(old) = &old {
+                    link_subthreads(&mut transcript, old);
+                }
+                Sessions::of(copy, &transcript, &self.destination)
+            }
+            None => Sessions::default(),
+        };
         let new_branch = self
             .notes
             .iter()
@@ -387,6 +485,7 @@ impl Files {
                 repositories: inner_repositories,
                 subthreads: &packed.subthreads,
                 changed: &self.changed,
+                since: sessions.since,
             },
             handoff_budget(None, 0),
         );
@@ -428,9 +527,9 @@ impl Files {
             continues_at: there
                 .continues_at
                 .filter(|_| self.destination.same_login && same_agent),
-            session_id: None,
-            session_login: None,
-            other_sessions: Vec::new(),
+            session_id: sessions.current.as_ref().map(|it| it.session_id.clone()),
+            session_login: sessions.current.and_then(|it| it.session_login),
+            other_sessions: sessions.others,
             archived_at: None,
             failure: None,
             stopped_at_block: false,
@@ -440,7 +539,7 @@ impl Files {
             started_in: None,
             planned_workspace: None,
             terminal: None,
-            forked_from: None,
+            forked_from: self.copy.and_then(|copy| copy.thread.forked_from),
             subchat: None,
             is_draft: false,
             next_agent: None,
@@ -450,6 +549,151 @@ impl Files {
             ..there
         };
         Ok((thread, queue))
+    }
+}
+
+/// The sessions a thread that came back had here.
+#[derive(Default)]
+struct Sessions {
+    /// The one it goes on in, when its folder and agent are the same.
+    current: Option<AgentSession>,
+    /// How many entries that one saw.
+    since: Option<usize>,
+    others: Vec<AgentSession>,
+}
+
+impl Sessions {
+    fn of(copy: &Copy, transcript: &Transcript, destination: &Destination) -> Self {
+        let mut sessions = copy.thread.other_sessions.clone();
+        if let (Some(agent_id), Some(session_id)) = (&copy.thread.agent_id, &copy.thread.session_id)
+        {
+            sessions.push(AgentSession {
+                agent_id: agent_id.clone(),
+                account: copy.thread.account,
+                session_id: session_id.clone(),
+                session_login: copy.thread.session_login.clone(),
+                seen: copy.seen,
+                retired: false,
+            });
+        }
+        // An agent keeps its sessions by the folder they're in, and only hears of what's new:
+        // not that something it knows was taken back, or that the rest was summed up since.
+        for session in &mut sessions {
+            let was_edited = transcript
+                .edits
+                .iter()
+                .any(|edit| edit.mark.made_at > copy.left_at && edit.mark.entry < session.seen);
+            let was_compacted = transcript.entries.iter().skip(session.seen).any(|entry| {
+                matches!(entry, Entry::Compaction(compaction)
+                    if compaction.status == acp::CompactionStatus::Completed)
+            });
+            session.retired |= !copy.went_back
+                || was_edited
+                || was_compacted
+                || session.seen > transcript.entries.len();
+        }
+        let current = sessions
+            .iter()
+            .position(|session| {
+                !session.retired
+                    && session.agent_id == *destination.agent_id.0
+                    && session.account == Some(destination.account)
+            })
+            .map(|index| sessions.remove(index));
+        Self {
+            since: current.as_ref().map(|session| session.seen),
+            current,
+            others: sessions,
+        }
+    }
+}
+
+/// The subthreads that stayed here are the thread's again, under the calls that started them.
+fn link_subthreads(transcript: &mut Transcript, old: &Transcript) {
+    let subthreads: HashMap<_, _> = old
+        .entries
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::ToolCall(call) => Some((call.id.clone(), call.subthread?)),
+            _ => None,
+        })
+        .collect();
+    for entry in &mut transcript.entries {
+        if let Entry::ToolCall(call) = entry
+            && let Some(subthread) = subthreads.get(&call.id)
+        {
+            call.subthread = Some(*subthread);
+        }
+    }
+}
+
+/// A data folder in small, of a copy's own files.
+fn old_files(incoming: &Path) -> PathBuf {
+    incoming.join(OLD_FILES)
+}
+
+/// What the server keeps under a thread's id.
+fn files_of(data_dir: &Path, thread_id: ThreadId) -> [PathBuf; 3] {
+    [
+        transcripts::path(data_dir, thread_id),
+        continuations::path(data_dir, thread_id),
+        Attachments::for_thread(data_dir, thread_id)
+            .directory()
+            .to_path_buf(),
+    ]
+}
+
+/// The mark that there was none of a file.
+fn absent(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".absent");
+    name.into()
+}
+
+/// Puts the copy's files aside for the thread's own.
+fn keep_old_files(data_dir: &Path, incoming: &Path, thread_id: ThreadId) -> Result<()> {
+    let old = files_of(&old_files(incoming), thread_id);
+    for (path, kept) in files_of(data_dir, thread_id).iter().zip(&old) {
+        if let Some(parent) = kept.parent() {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("creating {}", parent.display()))?;
+        }
+        if path.exists() {
+            std::fs::rename(path, kept)
+                .with_context(|| format!("putting {} aside", path.display()))?;
+        } else {
+            std::fs::write(absent(kept), "").context("noting what wasn't there")?;
+        }
+    }
+    Ok(())
+}
+
+/// Puts back what [`keep_old_files`] had put aside until it stopped.
+fn put_old_files_back(data_dir: &Path, incoming: &Path, thread_id: ThreadId) -> Result<()> {
+    let old = files_of(&old_files(incoming), thread_id);
+    for (path, kept) in files_of(data_dir, thread_id).iter().zip(&old) {
+        if !kept.exists() && !absent(kept).exists() {
+            continue;
+        }
+        if path.is_dir() {
+            remove_folder(path)?;
+        } else if path.exists() {
+            std::fs::remove_file(path).with_context(|| format!("removing {}", path.display()))?;
+        }
+        if kept.exists() {
+            std::fs::rename(kept, path)
+                .with_context(|| format!("putting {} back", path.display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// The thread is on disk: what an import that came back kept of before isn't needed.
+pub(crate) async fn settle(incoming: &Path) -> Result<()> {
+    let undo = unfinished(incoming)?;
+    match undo.and_then(|undo| undo.work) {
+        Some(work) => work::settle(&work).await,
+        None => Ok(()),
     }
 }
 
@@ -472,7 +716,7 @@ pub(crate) async fn undo(data_dir: &Path, incoming: &Path, undo: &ImportUndo) ->
     }
     let (data_dir, incoming, undo) = (data_dir.to_path_buf(), incoming.to_path_buf(), undo.clone());
     tokio::task::spawn_blocking(move || {
-        undo_files(&data_dir, &undo)?;
+        undo_files(&data_dir, &incoming, &undo)?;
         match std::fs::remove_file(undo_path(&incoming)) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -484,7 +728,7 @@ pub(crate) async fn undo(data_dir: &Path, incoming: &Path, undo: &ImportUndo) ->
 }
 
 /// The files kept under the thread's id: another thread that got it would open with them.
-pub(crate) fn undo_files(data_dir: &Path, undo: &ImportUndo) -> Result<()> {
+pub(crate) fn undo_files(data_dir: &Path, incoming: &Path, undo: &ImportUndo) -> Result<()> {
     if let Some(folder) = &undo.chat_folder {
         remove_folder(folder)?;
     }
@@ -494,6 +738,9 @@ pub(crate) fn undo_files(data_dir: &Path, undo: &ImportUndo) -> Result<()> {
     }
     for artifact in &undo.replaced_artifacts {
         artifact_files::write_meta(&artifacts, artifact)?;
+    }
+    if undo.takes_up {
+        return put_old_files_back(data_dir, incoming, undo.thread_id);
     }
     transcripts::remove(data_dir, undo.thread_id)?;
     continuations::remove(data_dir, undo.thread_id)?;

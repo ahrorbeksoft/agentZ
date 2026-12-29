@@ -236,13 +236,13 @@ async fn a_move_that_breaks_at_any_step_leaves_one_thread() {
 }
 
 /// Something that stands in the way of a file or folder being written, as a full disk would.
-struct Blocked {
+pub(super) struct Blocked {
     path: PathBuf,
     aside: PathBuf,
 }
 
 impl Blocked {
-    fn new(path: PathBuf) -> Self {
+    pub fn new(path: PathBuf) -> Self {
         let aside = path.with_extension("aside");
         std::fs::rename(&path, &aside).ok();
         if path.extension().is_some() {

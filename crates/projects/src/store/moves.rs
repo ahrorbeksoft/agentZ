@@ -30,6 +30,15 @@ impl ProjectStore {
         self.changed();
     }
 
+    /// Has the copy that stayed of a thread be the thread again, as it comes back. What's
+    /// returned is the copy, to have it back.
+    pub fn take_up_thread(&mut self, thread: Thread) -> Option<Thread> {
+        let copy = self.threads.iter_mut().find(|copy| copy.id == thread.id)?;
+        let copy = std::mem::replace(copy, thread);
+        self.changed();
+        Some(copy)
+    }
+
     /// Notes what was sent of the folder of a thread that moves.
     pub fn set_left_folder(&mut self, id: ThreadId, left: Option<LeftFolder>) {
         if let Some(moving) = self

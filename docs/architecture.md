@@ -637,6 +637,8 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 | `unfinished-work.json` | server | Each thread's work a restart would cut short (its turn, what its agent left in the background, whether it waits on the user or was asked to stop, the restarts that continued it), and agents' messages queued for threads |
 | `workspace-cleanup.json` | server | The cleanup rules (Settings › Storage › Cleaning up), the last run's report, deleted threads' workspaces still there, and the workspaces a cleanup removed with the commit each was at |
 | `worktrees/`, `pastures/` | server | Threads' workspaces, `<repo>/<branch>` |
+| `moves/out/<move id>/`, `moves/in/<move id>/` | server | A thread on its way to or from another machine: its packed files while they're sent, and what arrived until it's imported (`destination.json` once it's whole, `undo.json` what the import made so far). Gone once the move ends |
+| `moves/answers.json` | server | What this machine decided of each thread sent to it, imported as which thread or refused and why, by move. Never pruned: the other machine goes by it whenever it asks again |
 | `chats/<date>-<first words>-<id>/` | server | Each chat's folder, made with its first message and removed with the chat |
 | `artifacts/<id>/` | server | An artifact: `meta.json` (title, kind, versions, its thread and project), `pages/<version>.md` (a document) or `.json` (a design), each version's files (`files/<version>/`: a document's downloads, a design's pictures and pages), and a design's picks (`picks/<version>.json`) |
 | `secrets/files/<32 hex>`, `secrets/index.json` | server | Secrets the user gave in a `request_secret` card (or an agent passed as `value`, or the user added to a message), one owner-only file a value in a `0700` folder, deleted after 24 hours or sooner; the index (no values) names each file's thread and request (Secret requests) |
@@ -6580,6 +6582,83 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   `service-stopped`, `service-disabled`, `linger-disabled` and `launcher-outdated` (`service
   restart`). `--json` prints the same as one object. It exits 0 when the server runs with no
   problems, 1 when it doesn't run, 2 when it runs with problems.
+
+### Moving a thread to another machine
+
+t3code's thread hand-off (`design/december-29/move-thread.md`, topics 34 to 37). A project's
+thread or a chat goes on on another machine with its conversation, branch and unsaved changes.
+The servers may not reach each other, so the app passes everything between its two connections
+(`agentz_client/src/thread_move.rs`: `drive`, with no GPUI or tokio in it, so the web app and the
+tests between two servers run the same one). `Request::MoveThread` holds the steps
+(`agentz_protocol/src/thread_move.rs`), all of them repeatable by the `MoveId` the app makes,
+and taken only from apps.
+
+- **What a thread keeps** (`projects/src/thread_move.rs`): `Thread::moving_to` while it goes and
+  once it has (`Sending`, `Confirming`, `Moved`, or `Failed` until the user has seen why), with the
+  folder as it was sent; `Thread::moves` for each move that brought it here, with where its line
+  goes in the conversation and the notes to show.
+- **The order**: Check (why not, what stays and stops), Prepare (which of its commits the other
+  machine has, asking the project's remote when it has none of the newest), Pack (the thread is
+  shut and its agent paused, as for a server update), Receive, ReadPart and WritePart, Confirm
+  (the folder is looked at again for what changed meanwhile, and `Confirming` is on disk before the
+  answer), Import, Finish. **Never two, never none**: before Confirm nothing was asked of the
+  other machine, so any failure, the app's connection included, gives the thread back; after it
+  only that machine's answer ends the move. It decides once and for good (`moves/answers.json`),
+  writes the thread's record in `state.json` last, and gives the same answer whoever asks again
+  (`settle`, by any app connected to both), also once the thread was deleted there. Keep It Here
+  is the user's own way out when that machine never comes back.
+- **While it moves** (`server/thread_moves/fence.rs`) it takes no messages, no change of agent,
+  branch or files, and no agent's `agentz_thread_send` (`thread_moving`); queued messages wait. Its
+  agent and what it left running are only paused: given back, the same processes go on. Once it
+  has moved they end, and the thread that stayed only reads (`thread_moved` names the machine and
+  the thread there). A server update that stops turns gives back what's being sent and waits for an
+  import; a thread that waits for the other machine's answer doesn't hold it up.
+- **The work** (`moves/work.rs`, with `check`, `pack`, `apply`, `back` and `chat` beside it) goes
+  as a git bundle of the branch's commits, the user's index and the whole working tree, and the
+  thread's checkpoints, less what the other machine has. `git status` there reads as here. What
+  git ignores stays, and so does a new `.env`, in checkpoints too: one that has such a file is
+  written again without it, so its turn keeps its other changes. Refused with the reason: a paused
+  rebase or merge, submodules with work of their own, a sparse checkout, changed Git LFS files,
+  over 500 MB. There it always gets a folder of its own, a worktree or a pasture (`workspace_kind_for`),
+  never the project's checkout, and keeps its branch's name unless that's the default branch,
+  checked out somewhere, or has commits it lacks (a branch whose name nests with another's counts
+  as that); then a note says which it got. The folder is compared with what was sent, file by file,
+  before anything goes by it. A chat's folder goes as files, or as a repository when it is one.
+- **The package** (`moves/package.rs`): file 0 says what the others are, which are stored by number,
+  so no name from the other machine is ever a path; each is checked against its SHA-256 as it
+  arrives (`moves/arriving.rs`). Parts are 64 KiB, one on the way at first and up to 16 while each
+  comes back within a second, so on a slow line other messages wait a moment only.
+- **Names in the conversation** (`moves/names.rs`): the old folder's paths become the new one's in
+  messages, links, tool rows and their input, not in diffs' and outputs' text. Threads, accounts and
+  secrets, named by ids that count per machine, become plain words.
+- **What its agent is told**: a new session's first message brings the conversation
+  (`HandoffSource::Moved`, `thread/handoff/moved.rs`) with where its files are now and what
+  stayed: ignored files, secrets, repositories inside the folder, subthreads, files that changed
+  after they were packed.
+- **Its artifacts** go along under their ids, every version, file and pick
+  (`artifacts/moves.rs`). Here they stay with the old copy: out of the lists, and changing them is
+  refused; `/a/<id>` shows the one there while the app knows that machine
+  (`ArtifactListing::moved_to`). One gets a new id, in the conversation too, only when a thread that
+  goes on here has the old one (after Go On Here).
+- **Its queue** goes on there in order, a secret in it as the words that it stayed. Continue at
+  reset goes only to the same login (`Receive::same_login`).
+- **Coming back** (`moves/work/back.rs`, `import.rs`' `OldCopy`): the copy that stayed is the
+  thread again, under its id, so its subthreads and links work. When the worktree or pasture it left
+  is exactly as it left it (branch, commit, index and files, nobody working there, no ignored file
+  in the way), it goes back into it with the `.env` and dependencies there, and the agent's session
+  from before goes on, told only what happened since; all of it when an earlier message was edited
+  or the conversation compacted meanwhile. Otherwise, and always from the project's own folder, it
+  gets a new worktree. Until the thread is on disk, the folder's state is kept under the move's refs
+  and the copy's files beside what arrived, and a failure puts both back.
+- **An import that fails or is cut short**: each thing is noted in `undo.json` before it's made, and
+  undone by it, at the next start after a crash too, before any new thread could open with its files.
+- **Clone and Move** (`cloning.rs`, `Request::CloneProject`): for a machine without the project, a
+  clone made beside its folder and renamed once it's whole, then added. git is never asked for a
+  login: one it needs fails with git's words. A login in the URL stays where it is
+  (`without_login`).
+- **Tests**: `tests/thread_moves/` moves threads between two servers with the mock agent and breaks
+  the move at each step in four ways; `crates/agentz_server/tests/thread_moves.rs` kills a real
+  server in the middle of an import.
 
 ### Network access
 

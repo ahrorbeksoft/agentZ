@@ -13,6 +13,7 @@ use projects::{Workspace, WorkspaceKind};
 use serde::{Deserialize, Serialize};
 use util::ResultExt as _;
 
+use super::back::{Back, WentBack, go_back, put_back};
 use super::{
     MOVE_REF_ROOT, SentWork, delete_refs, differing, files_count, git_with_input, listed, snapshot,
     update_refs, with_private,
@@ -37,6 +38,8 @@ pub(crate) struct ApplyWork<'a> {
     pub title_branch: &'a str,
     /// The thread's checkpoints, in the folder it's given.
     pub checkpoints: &'a (dyn Fn(PathBuf) -> Checkpoints + Sync),
+    /// The folder it left here before, for one that comes back.
+    pub back: Option<&'a Back>,
     /// Keeps what's about to be made, on disk, before it is.
     pub note_undo: &'a (dyn Fn(&WorkUndo) -> Result<()> + Sync),
     /// The step to fail at (tests).
@@ -52,14 +55,59 @@ pub(crate) struct ApplyWork<'a> {
 pub(crate) struct Applied {
     pub workspace: Workspace,
     pub note: Option<MoveNote>,
+    /// It's the one the thread left.
+    pub went_back: bool,
 }
 
 /// What a move made of a thread's folder, to take away again.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct WorkUndo {
-    id: MoveId,
-    repo: PathBuf,
+    pub(super) id: MoveId,
+    /// Where the move's refs are.
+    pub(super) repo: PathBuf,
     made: Option<Made>,
+    #[serde(default)]
+    pub(super) went_back: Option<WentBack>,
+    /// The thread's own refs of the time before it left, which the ones it comes with replace.
+    #[serde(default)]
+    old_refs: Option<OldRefs>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct OldRefs {
+    repository: PathBuf,
+    prefixes: Vec<String>,
+    /// Each with its commit.
+    refs: Vec<(String, String)>,
+}
+
+impl WorkUndo {
+    /// Notes the refs under `prefixes`, to have them back.
+    pub(super) async fn keep_refs(&mut self, repository: &Path, prefixes: &[&str]) -> Result<()> {
+        let prefixes: Vec<String> = prefixes.iter().map(|prefix| format!("{prefix}/")).collect();
+        let mut args = vec!["for-each-ref", "--format=%(refname) %(objectname)"];
+        args.extend(prefixes.iter().map(String::as_str));
+        let refs = git(repository, &args, &[])
+            .await?
+            .lines()
+            .filter_map(|line| line.split_once(' '))
+            .map(|(name, commit)| (name.to_string(), commit.to_string()))
+            .collect();
+        self.old_refs = Some(OldRefs {
+            repository: repository.to_path_buf(),
+            prefixes,
+            refs,
+        });
+        Ok(())
+    }
+
+    /// Takes the noted refs away, as the thread comes with its own.
+    pub(super) async fn forget_kept_refs(&self, repository: &Path) -> Result<()> {
+        for prefix in self.old_refs.iter().flat_map(|old| &old.prefixes) {
+            delete_refs(repository, prefix).await?;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -67,8 +115,6 @@ struct Made {
     kind: WorkspaceKind,
     path: PathBuf,
     branch: SentBranch,
-    /// The thread's refs' prefixes.
-    refs: Vec<String>,
 }
 
 /// Which of `commits` the repository has with all their history, asking its remote first when
@@ -138,6 +184,8 @@ pub(crate) async fn apply(work: ApplyWork<'_>) -> Result<Applied> {
         id: work.id.clone(),
         repo: work.repo.to_path_buf(),
         made: None,
+        went_back: None,
+        old_refs: None,
     };
     let applied = make(&work, &mut undone).await;
     if applied.is_err() {
@@ -154,6 +202,9 @@ async fn make(work: &ApplyWork<'_>, undo: &mut WorkUndo) -> Result<Applied> {
         ..
     } = *work;
     (work.note_undo)(undo)?;
+    if let Some(applied) = go_back(work, undo).await? {
+        return Ok(applied);
+    }
     let kind = workspaces::workspace_kind_for(repo, data_dir, sent.kind).await;
     #[cfg(test)]
     let kind = if work.copies_in_full { sent.kind } else { kind };
@@ -178,8 +229,11 @@ async fn make(work: &ApplyWork<'_>, undo: &mut WorkUndo) -> Result<Applied> {
         kind,
         path: path.clone(),
         branch: branch.clone(),
-        refs: prefixes.iter().map(|prefix| format!("{prefix}/")).collect(),
     });
+    // A pasture is a repository of its own, whose copy has none of them.
+    if kind == WorkspaceKind::Worktree {
+        undo.keep_refs(repo, &prefixes).await?;
+    }
     (work.note_undo)(undo)?;
     work.step("folder")?;
     match kind {
@@ -197,6 +251,7 @@ async fn make(work: &ApplyWork<'_>, undo: &mut WorkUndo) -> Result<Applied> {
     if kind == WorkspaceKind::Pasture {
         workspaces::finish_sent_pasture(repo, &path).await?;
     }
+    undo.forget_kept_refs(&path).await?;
     work.name_refs(&path, &branch.name).await?;
     let holder = if kind == WorkspaceKind::Pasture {
         &path
@@ -207,6 +262,7 @@ async fn make(work: &ApplyWork<'_>, undo: &mut WorkUndo) -> Result<Applied> {
     work.step("done")?;
     Ok(Applied {
         note: branch.note,
+        went_back: false,
         workspace: Workspace {
             kind,
             path,
@@ -375,20 +431,29 @@ async fn compare(path: &Path, sent: &SentWork) -> Result<()> {
 
 /// Takes what a move made away again.
 pub(crate) async fn undo(undo: &WorkUndo) -> Result<()> {
-    let forgotten = delete_refs(&undo.repo, &format!("{MOVE_REF_ROOT}/{}/", undo.id.0)).await;
     if let Some(made) = &undo.made {
         workspaces::unmake(&undo.repo, &made.path, made.kind, &made.branch).await?;
-        if made.kind == WorkspaceKind::Worktree {
-            for prefix in &made.refs {
-                delete_refs(&undo.repo, prefix).await?;
-            }
-            // The project's folder of worktrees, if this was its only one.
-            if let Some(parent) = made.path.parent() {
-                std::fs::remove_dir(parent).ok();
-            }
+        // The project's folder of worktrees, if this was its only one.
+        if made.kind == WorkspaceKind::Worktree
+            && let Some(parent) = made.path.parent()
+        {
+            std::fs::remove_dir(parent).ok();
         }
     }
-    forgotten
+    if let Some(back) = &undo.went_back {
+        put_back(back).await?;
+    }
+    if let Some(old) = &undo.old_refs {
+        undo.forget_kept_refs(&old.repository).await?;
+        let create: String = old
+            .refs
+            .iter()
+            .map(|(name, commit)| format!("update {name} {commit}\n"))
+            .collect();
+        update_refs(&old.repository, &create).await?;
+    }
+    // Last, as they name what the folder was.
+    delete_refs(&undo.repo, &format!("{MOVE_REF_ROOT}/{}/", undo.id.0)).await
 }
 
 impl ApplyWork<'_> {

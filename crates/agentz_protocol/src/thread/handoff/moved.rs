@@ -25,6 +25,9 @@ pub struct MovedThread<'a> {
     pub subthreads: &'a [String],
     /// Files that changed there after they were sent.
     pub changed: &'a [String],
+    /// It comes back to the folder and session the agent had here, which saw the conversation's
+    /// first entries, this many.
+    pub since: Option<usize>,
 }
 
 /// The whole conversation of a thread that came here, for its agent's first session on this
@@ -37,7 +40,8 @@ pub fn moved_handoff(
     moved: &MovedThread,
     budget: usize,
 ) -> PendingHandoff {
-    let items = handoff_items(view, 0, agent_name);
+    let since = moved.since.unwrap_or(0);
+    let items = handoff_items(view, since, agent_name);
     let body = handoff_body(view, &items, title, budget);
     let id = thread.0;
     let MovedThread {
@@ -46,11 +50,18 @@ pub fn moved_handoff(
         old_folder,
         ..
     } = moved;
-    let mut facts = format!(
-        "Its files are in {folder}; before, they were in {old_folder} there. Files git ignores, \
-         such as .env and installed dependencies, stayed there, and nothing that ran there runs \
-         here."
-    );
+    let mut facts = if moved.since.is_some() {
+        format!(
+            "Its files are in {folder} as before, with what was changed in {old_folder} there; \
+             nothing that ran there runs here."
+        )
+    } else {
+        format!(
+            "Its files are in {folder}; before, they were in {old_folder} there. Files git \
+             ignores, such as .env and installed dependencies, stayed there, and nothing that ran \
+             there runs here."
+        )
+    };
     if let Some(branch) = moved.new_branch {
         facts.push_str(&format!(" It's on a branch of its own here, {branch}."));
     }
@@ -78,19 +89,30 @@ pub fn moved_handoff(
             moved.subthreads.join("; ")
         ));
     }
+    let told = &body.told;
+    let moved_here = if moved.since.is_some() {
+        format!(
+            "you worked on agentZ thread {id}, “{title}”, here earlier. It went on on {machine}, \
+             another machine, and is back. {facts} This is what happened there, oldest first \
+             ({told})."
+        )
+    } else {
+        format!(
+            "agentZ thread {id}, “{title}”, moved here from {machine}, another machine. {facts} \
+             This is its conversation so far, oldest first ({told})."
+        )
+    };
     let text = format!(
         "{HANDOFF_OPENING} thread=\"{id}\" from=\"{agent}\">\n\
-         Context handoff: agentZ thread {id}, “{title}”, moved here from {machine}, another \
-         machine. {facts} This is its conversation so far, oldest first ({told}). {}\n\n{}\n\
-         {HANDOFF_CLOSING}",
+         Context handoff: {moved_here} {}\n\n{}\n{HANDOFF_CLOSING}",
         handoff_guidance(thread, body.left_out),
         body.text,
-        told = body.told,
         agent = attribute(agent_name),
     );
     PendingHandoff {
         source: HandoffSource::Moved {
             machine: machine.to_string(),
+            since,
         },
         text,
         messages: conversation_count(&items),

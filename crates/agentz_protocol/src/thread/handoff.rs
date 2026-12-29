@@ -90,7 +90,13 @@ pub enum HandoffSource {
     Subchat { parent: projects::ThreadId },
     /// The conversation up to where the thread moved here from another machine
     /// ([`moved_handoff`]), whose agent's session stayed there.
-    Moved { machine: String },
+    Moved {
+        machine: String,
+        /// How many entries the session it goes on in had seen, when the thread came back to
+        /// one it had here: only what came after is told. 0 for a new one, told everything.
+        #[serde(default)]
+        since: usize,
+    },
 }
 
 impl HandoffSource {
@@ -116,7 +122,7 @@ impl HandoffSource {
             HandoffSource::Fork { .. }
                 | HandoffSource::NewSession
                 | HandoffSource::Edit
-                | HandoffSource::Moved { .. }
+                | HandoffSource::Moved { since: 0, .. }
         )
     }
 }

@@ -15,13 +15,13 @@ use agentz_protocol::thread_move::{MoveId, MoveResponse, PackedFile};
 use agentz_protocol::{ConnectionId, Response};
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use collections::HashMap;
-use projects::ProjectId;
+use projects::{ProjectId, ThreadId};
 use util::ResultExt as _;
 
 use super::super::{ClientId, Server};
 use crate::moves::answers::{Answer, Answers};
 use crate::moves::arriving::{self, Destination, Part};
-use crate::moves::import::{self, Import, ImportUndo, Imported};
+use crate::moves::import::{self, Import, ImportUndo, Imported, OldCopy};
 use crate::moves::{arrived, incoming_folder, remove_folder, work};
 
 /// How long what arrived whole waits for the word to import it.
@@ -262,15 +262,9 @@ impl Server {
                     .context("chats have no folder")?
                     .to_path_buf(),
                 machine_id: self.machine.id.clone(),
-                thread_id: self.projects.reserve_thread_id(),
+                new_thread_id: self.projects.reserve_thread_id(),
                 changed,
-                old_copies: self
-                    .projects
-                    .threads()
-                    .iter()
-                    .filter(|thread| thread.has_moved())
-                    .map(|thread| thread.id)
-                    .collect(),
+                old_copies: self.old_copies(),
             })
         });
         let import = match import {
@@ -289,10 +283,36 @@ impl Server {
         );
     }
 
+    /// The copies that stayed here of threads that went to other machines, for one that comes
+    /// back.
+    fn old_copies(&self) -> Vec<OldCopy> {
+        let threads = self.projects.threads();
+        threads
+            .iter()
+            .filter(|thread| thread.has_moved())
+            .map(|thread| {
+                let is_used = threads.iter().any(|other| {
+                    other.id != thread.id
+                        && other.workspace == thread.workspace
+                        && self.works_now(other.id)
+                });
+                OldCopy {
+                    workspace: self
+                        .projects
+                        .thread_workspace(thread.id)
+                        .filter(|_| !is_used)
+                        .cloned(),
+                    queue: self.queues.state(thread.id).0,
+                    thread: thread.clone(),
+                }
+            })
+            .collect()
+    }
+
     /// The thread's queued messages go to disk before the thread: one saved without them would
     /// have lost them.
     fn keep_queue_of(&mut self, import: Import, mut imported: Imported) {
-        let thread_id = import.thread_id;
+        let thread_id = imported.thread.id;
         for message_id in imported
             .queue
             .iter()
@@ -301,6 +321,8 @@ impl Server {
             self.message_ids.remember(thread_id, message_id);
         }
         let queue = std::mem::take(&mut imported.queue);
+        // What the copy that stayed had.
+        self.queues.remove(thread_id);
         let kept = self.queues.adopt(thread_id, queue);
         self.spawn_then(
             async move { tokio::task::spawn_blocking(kept).await.unwrap_or(false) },
@@ -308,54 +330,77 @@ impl Server {
                 if kept {
                     server.add_imported(import, imported);
                 } else {
-                    server.undo_import(import, "Its queued messages couldn't be written to disk.");
+                    let reason = "Its queued messages couldn't be written to disk.";
+                    server.undo_import(import, thread_id, reason);
                 }
             },
         );
     }
 
     fn add_imported(&mut self, import: Import, mut imported: Imported) {
-        let thread_id = import.thread_id;
+        let thread_id = imported.thread.id;
+        let is_still_a_copy = self
+            .projects
+            .thread(thread_id)
+            .is_some_and(|thread| thread.has_moved());
+        if imported.takes_up && !is_still_a_copy {
+            return self.undo_import(import, thread_id, "It was changed there meanwhile.");
+        }
+        // The one a thread that came back left is the project's already.
+        let mut new_workspace = None;
         if let Some(project_id) = import.destination.project_id {
             if self.projects.project(project_id).is_none() {
-                return self.undo_import(import, "The project was removed there.");
+                return self.undo_import(import, thread_id, "The project was removed there.");
             }
             if let Some(workspace) = imported.workspace {
+                if self
+                    .projects
+                    .workspace(project_id, &workspace.path)
+                    .is_none()
+                {
+                    new_workspace = Some((project_id, workspace.path.clone()));
+                }
                 self.adopt_workspace(project_id, workspace);
             }
         }
         // Its title was generated already, or is the user's.
         self.generated_titles.insert(thread_id);
         let artifacts = std::mem::take(&mut imported.artifacts);
-        self.projects.add_moved_thread(imported.thread);
+        let copy = if imported.takes_up {
+            self.projects.take_up_thread(imported.thread)
+        } else {
+            self.projects.add_moved_thread(imported.thread);
+            None
+        };
         let saved = self.projects.flush_saves_later();
         self.spawn_then(
             async move { tokio::task::spawn_blocking(saved).await.unwrap_or(false) },
             move |server, saved| {
                 if saved {
                     server.artifacts.adopt(artifacts);
-                    server.imported(import);
+                    server.imported(import, thread_id);
                     return;
                 }
-                if let Some(project_id) = import.destination.project_id
-                    && let Some(path) = server
-                        .projects
-                        .thread(thread_id)
-                        .and_then(|thread| thread.workspace.clone())
-                {
+                if let Some((project_id, path)) = new_workspace {
                     server.projects.remove_workspace(project_id, &path);
                 }
-                server.projects.delete_thread(thread_id);
-                server.undo_import(import, "Its state couldn't be written to disk.");
+                match copy {
+                    Some(copy) => {
+                        server.projects.take_up_thread(copy);
+                    }
+                    None => server.projects.delete_thread(thread_id),
+                }
+                server.undo_import(import, thread_id, "Its state couldn't be written to disk.");
             },
         );
     }
 
     /// The thread is on disk, and so on this machine for good.
-    fn imported(&mut self, import: Import) {
-        let thread_id = import.thread_id;
+    fn imported(&mut self, import: Import, thread_id: ThreadId) {
         log::info!("thread {} came from another machine", thread_id.0);
         self.answer_import(import.id, Answer::Imported(thread_id));
+        // Shown as the copy that stayed, until now.
+        self.open_again(thread_id);
         if let Some(at) = self
             .projects
             .thread(thread_id)
@@ -371,20 +416,33 @@ impl Server {
         }
     }
 
-    fn undo_import(&mut self, import: Import, reason: &'static str) {
-        self.queues.remove(import.thread_id);
-        self.message_ids.forget_thread(import.thread_id);
+    fn undo_import(&mut self, import: Import, thread_id: ThreadId, reason: &'static str) {
+        self.queues.remove(thread_id);
+        self.message_ids.forget_thread(thread_id);
         self.spawn_then(
             async move {
-                if let Some(undo) = import::unfinished(&import.incoming).log_err().flatten() {
-                    import::undo(&import.data_dir, &import.incoming, &undo)
+                let undo = import::unfinished(&import.incoming).log_err().flatten();
+                if let Some(undo) = &undo {
+                    import::undo(&import.data_dir, &import.incoming, undo)
                         .await
                         .log_err();
                 }
-                import.id
+                (import.id, undo)
             },
-            move |server, id| server.refuse_thread(id, reason.into()),
+            move |server, (id, undo)| {
+                if let Some(undo) = undo {
+                    server.put_queue_back(undo);
+                }
+                server.refuse_thread(id, reason.into());
+            },
         );
+    }
+
+    /// Queues what the copy that stayed had queued again, after the thread didn't come back.
+    fn put_queue_back(&mut self, undo: ImportUndo) {
+        self.queues.remove(undo.thread_id);
+        drop(self.queues.adopt(undo.thread_id, undo.old_queue));
+        self.show_queue(undo.thread_id);
     }
 
     fn refuse_thread(&mut self, id: MoveId, reason: String) {
@@ -400,6 +458,7 @@ impl Server {
         let incoming = incoming_folder(&self.data_dir, &id);
         self.spawn_then(
             async move {
+                import::settle(&incoming).await.log_err();
                 tokio::task::spawn_blocking(move || {
                     write().log_err();
                     remove_folder(&incoming).log_err();
@@ -524,7 +583,14 @@ impl Server {
                 true => None,
                 false => import::unfinished(&folder).log_err().flatten(),
             };
-            if is_decided || !is_complete {
+            if is_decided {
+                self.spawn_then(
+                    async move { import::settle(&folder).await.log_err() },
+                    move |server, _| server.forget_arrived(&id),
+                );
+                continue;
+            }
+            if !is_complete {
                 self.forget_arrived(&id);
                 continue;
             }
@@ -548,13 +614,14 @@ impl Server {
         log::info!("undoing the import a restart cut short");
         // Its files go now: the next thread made mustn't open with them.
         self.projects.skip_thread_id(undo.thread_id);
-        self.queues.remove(undo.thread_id);
-        import::undo_files(&self.data_dir, &undo).log_err();
+        let incoming = incoming_folder(&self.data_dir, &id);
+        import::undo_files(&self.data_dir, &incoming, &undo).log_err();
+        self.put_queue_back(undo.clone());
         // They were listed as the server started.
         self.artifacts.reload();
         // Its folder takes git a moment. An import asked for meanwhile waits for it.
         self.moves.arrivals.importing.insert(id.clone(), Vec::new());
-        let (data_dir, incoming) = (self.data_dir.clone(), incoming_folder(&self.data_dir, &id));
+        let data_dir = self.data_dir.clone();
         self.spawn_then(
             async move { import::undo(&data_dir, &incoming, &undo).await.log_err() },
             move |server, _| {

@@ -124,7 +124,9 @@ impl Server {
             pending
                 .iter()
                 .find_map(|handoff| match handoff.source {
-                    HandoffSource::Agent { since, .. } => Some(since),
+                    HandoffSource::Agent { since, .. } | HandoffSource::Moved { since, .. } => {
+                        Some(since)
+                    }
                     _ => None,
                 })
                 .unwrap_or(running.entries.len())
@@ -151,7 +153,13 @@ impl Server {
         // thread hasn't started on yet, which tells the new agent everything.
         let mut handoffs: Vec<PendingHandoff> = pending
             .into_iter()
-            .filter(|handoff| !matches!(handoff.source, HandoffSource::Agent { .. }))
+            .filter(|handoff| {
+                handoff.source.tells_everything()
+                    || !matches!(
+                        handoff.source,
+                        HandoffSource::Agent { .. } | HandoffSource::Moved { .. }
+                    )
+            })
             .collect();
         if !tells_everything {
             // From the agent that answered last, which isn't the current one when it was

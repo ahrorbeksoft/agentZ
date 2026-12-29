@@ -1,13 +1,14 @@
 //! Work sent between two clones of one repository, with no way to reach its remote.
 
+mod back;
+
 use std::path::{Path, PathBuf};
 
 use agent_thread::TurnPoint;
 use agentz_protocol::diff::{DiffScope, DiffStatus};
-use agentz_protocol::thread_move::{BranchTaken, MoveId, MoveNote};
+use agentz_protocol::thread_move::{BranchTaken, MoveId, MoveNote, MovedFrom, MovedMachine};
 use projects::{ThreadId, WorkspaceKind};
 
-use super::apply::Applied;
 use super::*;
 use crate::checkpoints::Checkpoints;
 use crate::workspaces;
@@ -109,6 +110,7 @@ impl Clones {
             sent,
             bundle: &self.bundle(),
             title_branch: TITLE_BRANCH,
+            back: None,
             checkpoints: &|folder| Checkpoints::new(folder, THERE, THREAD_THERE),
             note_undo: &|_| Ok(()),
             fail_at,
@@ -206,7 +208,9 @@ async fn a_messy_folder_arrives_as_it_was() {
     make_a_mess(here).await;
     let before = (status(here).await, run(here, &["for-each-ref"]).await);
 
-    let Applied { workspace, note } = clones.send(here).await;
+    let Applied {
+        workspace, note, ..
+    } = clones.send(here).await;
 
     assert_eq!(note, None);
     assert_eq!(workspace.branch.as_deref(), Some("cart"));
@@ -836,6 +840,7 @@ async fn a_chat_that_is_a_repository_goes_as_one() {
         sent: &sent,
         bundle: &bundle,
         title_branch: TITLE_BRANCH,
+        back: None,
         checkpoints: &|folder| Checkpoints::new(folder, THERE, THREAD_THERE),
         note_undo: &|_| Ok(()),
         fail_at: None,

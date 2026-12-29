@@ -399,6 +399,11 @@ impl Server {
                 None
             }
             (MoveState::Moved { .. }, Release::GoesOnHere) => {
+                // It may be this one that comes back.
+                ensure!(
+                    !self.is_importing(),
+                    "A thread is coming from another machine. Try again in a moment."
+                );
                 self.take_queue_back(thread_id);
                 self.artifacts.lists_changed();
                 None
@@ -460,6 +465,15 @@ impl Server {
             thread.resume();
             self.thread_changed(ConnectionId::Thread(thread_id));
         }
+    }
+
+    /// Opens the thread anew for whoever has it open, after what it is changed on disk.
+    fn open_again(&mut self, thread_id: ThreadId) {
+        self.moves.stand_ins.remove(&thread_id);
+        if self.threads.remove(&thread_id).is_some() {
+            self.saved_transcripts.remove(&thread_id);
+        }
+        self.open_for_watchers(thread_id);
     }
 
     /// Shows the thread without an agent to those who have it open.
@@ -653,6 +667,7 @@ impl Server {
     #[cfg(test)]
     pub(crate) fn queue_for_test(&mut self, thread_id: ThreadId, prompt: Vec<PromptPart>) {
         self.queues.push_for_test(thread_id, prompt);
+        self.show_queue(thread_id);
     }
 
     /// Has its agent take them after all (tests).

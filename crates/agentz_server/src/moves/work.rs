@@ -12,6 +12,7 @@
 //! aren't submodules, stashes, and edits git was told to overlook.
 
 mod apply;
+mod back;
 mod chat;
 mod check;
 mod pack;
@@ -25,7 +26,8 @@ use anyhow::{Context as _, Result, anyhow};
 use projects::WorkspaceKind;
 use serde::{Deserialize, Serialize};
 
-pub(crate) use apply::{ApplyWork, WorkUndo, apply, has_commits, undo};
+pub(crate) use apply::{Applied, ApplyWork, WorkUndo, apply, has_commits, undo};
+pub(crate) use back::{Back, branch_since, settle};
 pub(crate) use chat::{
     SentChat, apply_chat, chat_changed_since, chat_refusal, chat_stays, pack_chat,
     repository_of_chat, write_chat,

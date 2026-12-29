@@ -86,7 +86,11 @@ impl Side {
     /// Waits until the app hears of the thread that came.
     pub async fn wait_for_thread(&mut self, thread_id: ThreadId) {
         self.client
-            .wait_until(|client| client.project_thread(thread_id).is_some())
+            .wait_until(|client| {
+                client
+                    .project_thread(thread_id)
+                    .is_some_and(|thread| !thread.has_moved())
+            })
             .await;
     }
 }
@@ -123,9 +127,11 @@ pub(super) fn over(connection: &Connection) -> impl Machine + use<> {
 
 /// Two machines with the same project, cloned from the first one.
 pub(super) async fn two_machines() -> Option<(Side, Side)> {
-    let here = TestServer::start()?;
+    Some(two_machines_with(TestServer::start()?, TestServer::start()?).await)
+}
+
+pub(super) async fn two_machines_with(here: TestServer, there: TestServer) -> (Side, Side) {
     make_repository(here.project_dir.path()).await;
-    let there = TestServer::start()?;
     let folder = there.project_dir.path();
     git(
         folder,
@@ -139,10 +145,10 @@ pub(super) async fn two_machines() -> Option<(Side, Side)> {
     .await;
     git(folder, &["config", "user.name", "Test"]).await;
     git(folder, &["config", "user.email", "test@example.com"]).await;
-    Some((
+    (
         Side::with("mac", here).await,
         Side::with("devbox1", there).await,
-    ))
+    )
 }
 
 pub(super) fn plan(number: u8, from: &Side, to: &Side, thread_id: ThreadId) -> MovePlan {
