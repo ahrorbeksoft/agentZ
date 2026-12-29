@@ -3,7 +3,10 @@
 
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::thread::ConnectionStatus;
-use gpui::{AnyElement, App, Context, Pixels, Window, container_query, list};
+use gpui::{
+    AnyElement, App, Context, Pixels, ScrollEvent, ScrollSource, TouchPhase, Window,
+    container_query, list,
+};
 use ui::{WithScrollbar as _, prelude::*};
 
 use crate::quick_loading::{loading_line, shown_once_slow};
@@ -130,18 +133,18 @@ impl AgentView {
                                 .on_mouse_down(
                                     gpui::MouseButton::Left,
                                     cx.listener(|this, _, window, cx| {
-                                        if !this.in_mobile_shell || !this.phone_composer_open {
-                                            return;
-                                        }
-                                        this.phone_composer_open = false;
-                                        window.focus(&this.focus_handle, cx);
-                                        window.dismiss_virtual_keyboard();
-                                        cx.notify();
+                                        this.put_phone_keyboard_away(window, cx);
                                     }),
                                 )
                                 // A link scrolled from under the mouse no longer shows its image
                                 // or folder.
-                                .on_scroll(cx.listener(|this, _, _, cx| {
+                                .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
+                                    // Scrolling back to read, as phones' own chats do.
+                                    if event.source == ScrollSource::Touch
+                                        && event.touch_phase == TouchPhase::Started
+                                    {
+                                        this.put_phone_keyboard_away(window, cx);
+                                    }
                                     let had_file = this.hovered_file.take().is_some();
                                     if this.hovered_image.take().is_some() || had_file {
                                         cx.notify();

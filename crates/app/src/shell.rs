@@ -34,6 +34,7 @@ use crate::{AddProject, NewThread, OpenSettings};
 
 mod artifact_pages;
 mod attention;
+mod back_stack;
 #[cfg(target_family = "wasm")]
 mod browser;
 mod changes_panel;
@@ -737,6 +738,7 @@ impl Render for Shell {
         #[cfg(target_family = "wasm")]
         {
             self.sync_route(window, cx);
+            self.sync_phone_history(window, cx);
             self.sync_badge(cx);
         }
         self.sync_window(window, cx);

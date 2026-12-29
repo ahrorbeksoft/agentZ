@@ -52,6 +52,18 @@ impl AgentView {
         cx.notify();
     }
 
+    /// Leaves the message being typed as it is and gives its keyboard's room to the
+    /// conversation.
+    pub(super) fn put_phone_keyboard_away(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.in_mobile_shell || !self.composer.focus_handle(cx).is_focused(window) {
+            return;
+        }
+        self.phone_composer_open = false;
+        window.focus(&self.focus_handle, cx);
+        window.dismiss_virtual_keyboard();
+        cx.notify();
+    }
+
     pub(super) fn render_phone_message_editor(
         &self,
         style: ComposerStyle,

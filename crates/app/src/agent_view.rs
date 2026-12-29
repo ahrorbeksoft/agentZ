@@ -1054,7 +1054,10 @@ pub(crate) fn with_scrollbar(
 
 impl Focusable for AgentView {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
-        if !self.takes_messages(cx) {
+        // Focus brings up a phone's keyboard, which a thread opened to read doesn't ask for: a
+        // tap on its message box does.
+        let is_read_first = self.in_mobile_shell && !self.phone_composer_open && !self.is_draft(cx);
+        if !self.takes_messages(cx) || is_read_first {
             self.focus_handle.clone()
         } else {
             self.composer.focus_handle(cx)

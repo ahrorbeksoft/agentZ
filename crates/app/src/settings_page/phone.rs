@@ -474,9 +474,14 @@ impl SettingsPage {
         }
     }
 
+    /// Whether a page is pushed over the root list.
+    pub(crate) fn has_phone_page(&self) -> bool {
+        self.mobile_detail_open
+    }
+
     /// What the pushed header's back control does: up one sub-page level when it has one, else
     /// to the root list.
-    fn mobile_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn mobile_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(back) = self.mobile_page_back.clone() {
             back(self, window, cx);
         } else {

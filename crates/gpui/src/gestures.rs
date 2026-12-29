@@ -513,6 +513,14 @@ const MAX_FLING_VELOCITY: f32 = 8000.;
 /// of its own.)
 const MOMENTUM_STOP_VELOCITY: f32 = 10.;
 
+/// A fling this slow, in pixels per second, looks still: a touch is then a tap on what's under
+/// it, not one that stops the fling.
+const MOMENTUM_LOOKS_STILL_VELOCITY: f32 = 40.;
+
+/// A fling that has gone this far without moving anything has nothing left to scroll. Areas
+/// that scroll by whole lines move only every so many pixels, so one step isn't enough to tell.
+const MOMENTUM_WITHOUT_EFFECT: f32 = 48.;
+
 /// How far back the release-velocity estimate looks. Samples older than this
 /// reflect an earlier part of the gesture, not the speed at release.
 const VELOCITY_WINDOW: Duration = Duration::from_millis(100);
@@ -623,6 +631,19 @@ struct Momentum {
     duration: Duration,
     /// Distance already emitted along `direction`, in pixels.
     emitted_distance: f32,
+    /// The distance emitted since a step last moved something.
+    without_effect: f32,
+}
+
+impl Momentum {
+    /// The fling's speed `now`, in pixels per second, over the next frame.
+    fn speed_at(&self, now: Instant, physics: ScrollPhysics) -> f32 {
+        const FRAME: Duration = Duration::from_millis(16);
+        let elapsed = now.duration_since(self.started_at);
+        let ahead = physics.fling_distance(self.speed, elapsed + FRAME)
+            - physics.fling_distance(self.speed, elapsed);
+        ahead / FRAME.as_secs_f32()
+    }
 }
 
 impl TouchGestureRecognizer {
@@ -656,7 +677,8 @@ impl TouchGestureRecognizer {
                         Point::default(),
                         TouchPhase::Ended,
                     )));
-                    true
+                    momentum.speed_at(now, self.tuning.scroll_physics)
+                        > MOMENTUM_LOOKS_STILL_VELOCITY
                 } else {
                     false
                 };
@@ -901,6 +923,7 @@ impl TouchGestureRecognizer {
                                 started_at: now,
                                 duration,
                                 emitted_distance,
+                                without_effect: 0.,
                             });
                         }
                     }
@@ -955,6 +978,11 @@ impl TouchGestureRecognizer {
             },
         }
         recognized
+    }
+
+    /// Whether a finger is down that hasn't moved away or been claimed, so may yet tap.
+    pub(crate) fn may_be_tap(&self) -> bool {
+        matches!(self.state, TouchGestureState::Pending { .. })
     }
 
     pub(crate) fn pending_long_press(&self) -> Option<(TouchId, Duration)> {
@@ -1042,6 +1070,32 @@ impl TouchGestureRecognizer {
 
     pub(crate) fn has_momentum(&self) -> bool {
         self.momentum.is_some()
+    }
+
+    /// Notes whether the last momentum step, of `delta`, moved anything. A fling into the end
+    /// of what it scrolls would otherwise go on unseen for seconds, drawing every frame and
+    /// taking the next tap for a touch that stops it. Returns the step that ends it then.
+    pub(crate) fn momentum_step_moved(
+        &mut self,
+        moved: bool,
+        delta: Point<Pixels>,
+    ) -> Option<RecognizedTouchGesture> {
+        let momentum = self.momentum.as_mut()?;
+        if moved {
+            momentum.without_effect = 0.;
+            return None;
+        }
+        momentum.without_effect += delta.magnitude() as f32;
+        if momentum.without_effect < MOMENTUM_WITHOUT_EFFECT {
+            return None;
+        }
+        let position = momentum.position;
+        self.momentum = None;
+        Some(RecognizedTouchGesture::Scroll(scroll_event(
+            position,
+            Point::default(),
+            TouchPhase::Ended,
+        )))
     }
 
     /// Advances post-fling momentum by one frame, returning the scroll step
@@ -1992,6 +2046,104 @@ mod tests {
         assert!(closing.delta.pixel_delta(px(16.)).is_zero());
         assert_eq!(opening.touch_phase, TouchPhase::Started);
         assert!(opening.delta.pixel_delta(px(16.)).is_zero());
+    }
+
+    /// Flings up from 300 to 200 px, letting go at the time returned.
+    fn fling(recognizer: &mut TouchGestureRecognizer, now: Instant) -> Instant {
+        recognizer.handle_event_at(
+            &touch_event(TouchId(1), TouchPhase::Started, 100., 300.),
+            now,
+        );
+        for step in 1..=3 {
+            recognizer.handle_event_at(
+                &touch_event(
+                    TouchId(1),
+                    TouchPhase::Moved,
+                    100.,
+                    300. - step as f32 * 33.,
+                ),
+                now + Duration::from_millis(step * 16),
+            );
+        }
+        let released = now + Duration::from_millis(64);
+        recognizer.handle_event_at(
+            &touch_event(TouchId(1), TouchPhase::Ended, 100., 200.),
+            released,
+        );
+        assert!(recognizer.has_momentum());
+        released
+    }
+
+    fn taps_at(recognizer: &mut TouchGestureRecognizer, time: Instant) -> bool {
+        recognizer.handle_event_at(
+            &touch_event(TouchId(2), TouchPhase::Started, 100., 200.),
+            time,
+        );
+        recognizer
+            .handle_event_at(
+                &touch_event(TouchId(2), TouchPhase::Ended, 100., 200.),
+                time + Duration::from_millis(60),
+            )
+            .iter()
+            .any(|gesture| matches!(gesture, RecognizedTouchGesture::Tap { .. }))
+    }
+
+    #[test]
+    fn a_fling_that_moves_nothing_ends_and_leaves_the_next_touch_a_tap() {
+        let mut recognizer = TouchGestureRecognizer::new(GestureTuning::default());
+        let mut time = fling(&mut recognizer, Instant::now());
+        let mut steps = 0;
+        let end = loop {
+            time += Duration::from_millis(16);
+            let Some(RecognizedTouchGesture::Scroll(scroll)) = recognizer.tick_momentum_at(time)
+            else {
+                panic!("the fling ended by itself");
+            };
+            steps += 1;
+            let delta = scroll.delta.pixel_delta(px(1.));
+            // The first two steps reach the end of what scrolls.
+            if let Some(end) = recognizer.momentum_step_moved(steps <= 2, delta) {
+                break end;
+            }
+        };
+        assert!((4..12).contains(&steps), "ended after {steps} steps");
+        assert!(matches!(
+            end,
+            RecognizedTouchGesture::Scroll(ScrollEvent {
+                touch_phase: TouchPhase::Ended,
+                ..
+            })
+        ));
+        assert!(!recognizer.has_momentum());
+        assert!(taps_at(&mut recognizer, time + Duration::from_millis(16)));
+    }
+
+    #[test]
+    fn a_fling_all_but_still_leaves_the_next_touch_a_tap() {
+        for physics in [ScrollPhysics::ios(), ScrollPhysics::android()] {
+            let tuning = GestureTuning {
+                scroll_physics: physics,
+                ..GestureTuning::default()
+            };
+            let mut recognizer = TouchGestureRecognizer::new(tuning);
+            let released = fling(&mut recognizer, Instant::now());
+            assert!(
+                !taps_at(&mut recognizer, released + Duration::from_millis(100)),
+                "a touch stops a fling that still moves"
+            );
+
+            let mut recognizer = TouchGestureRecognizer::new(tuning);
+            let released = fling(&mut recognizer, Instant::now());
+            let duration = recognizer
+                .momentum
+                .as_ref()
+                .map(|momentum| momentum.duration)
+                .unwrap_or_default();
+            assert!(taps_at(
+                &mut recognizer,
+                released + duration - Duration::from_millis(40)
+            ));
+        }
     }
 
     #[test]
