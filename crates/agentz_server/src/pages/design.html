@@ -162,6 +162,8 @@ let reloadWanted = false;
 // How often something was typed or picked, to tell an answer asked for before.
 let edits = 0;
 const commentTimers = new Map();
+// The topics whose last save failed: what's picked and typed there is nowhere but on the page.
+const unsaved = new Set();
 
 const urlFor = (v) => artifactUrl(DATA.machine, DATA.id, v);
 const readOnly = () => version !== latest;
@@ -595,7 +597,9 @@ function save(index) {
   saveQueue = saveQueue.then(async () => {
     const result = await postJson('/api/picks', body);
     saving--;
-    saveError = result.error || '';
+    if (result.error) unsaved.add(index);
+    else unsaved.delete(index);
+    saveError = result.error || (unsaved.size ? saveError : '');
     renderSaved();
     if (!busy() && reloadWanted) {
       reloadWanted = false;
@@ -813,6 +817,11 @@ async function reload() {
   // Typed or picked meanwhile: the answer is from before, and what's saved next would go back
   // to it.
   if (edits !== asked) return refreshDesign();
+  // What couldn't be saved is kept and goes again, now that the server answers: its own picks
+  // are from before. A new version takes no more picks for this one.
+  const canSave = reply.version === version && reply.listing.artifact.versions.length === version;
+  const again = canSave ? [...unsaved].map((index) => [index, topicPicks(index)]) : [];
+  unsaved.clear();
   const before = { version, latest, design: JSON.stringify(design) };
   listing = reply.listing;
   latest = listing.artifact.versions.length;
@@ -821,6 +830,10 @@ async function reload() {
   picks = reply.picks || { topics: [] };
   picks.topics = picks.topics || [];
   design.topics.forEach((_, index) => topicPicks(index));
+  for (const [index, entry] of again) {
+    picks.topics[index] = entry;
+    save(index);
+  }
   document.title = listing.artifact.title + ' · agentZ';
   if (!mode) mode = hasPhone() && !hasDesktop() ? 'phone' : 'desktop';
   if (topic > design.topics.length) topic = 0;
