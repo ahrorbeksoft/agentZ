@@ -97,64 +97,136 @@ async fn wait_until_answered(client: &mut TestClient, thread_id: ThreadId) {
         .await;
 }
 
-/// Stopped while a command runs, the copy goes on to its end. Retry meanwhile waits for it
-/// rather than copying again; after a command failed, which undid the copy, it copies again.
+/// Stop ends the command that runs, with what it started, and undoes the copy it ran in; the
+/// next command never starts. Retry copies again, also when it comes before the command has
+/// ended, and after Use Local nothing is left of the pasture.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
-async fn a_pasture_stopped_during_a_command_goes_on_from_there() {
+async fn stop_ends_the_setup_command_that_runs() {
     use SetupStepState::{Done, Running, Waiting};
-    for fails in [false, true] {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Then {
+        RetryOnceEnded,
+        RetryAtOnce,
+        UseLocal,
+    }
+    for then in [Then::RetryOnceEnded, Then::RetryAtOnce, Then::UseLocal] {
         let Some(server) = TestServer::start() else {
             return;
         };
-        let gates = tempfile::tempdir().expect("temp dir");
-        let (gate, copies) = (gates.path().join("gate"), gates.path().join("copies"));
-        let first = format!("echo copy >> '{}'", copies.display());
+        let notes = tempfile::tempdir().expect("temp dir");
+        let (started, never) = (notes.path().join("started"), notes.path().join("never"));
+        // One that takes no notice of being told to end runs until it's killed.
+        let trap = if then == Then::RetryAtOnce {
+            "trap '' TERM; "
+        } else {
+            ""
+        };
+        let first = "echo one > one.txt";
         let held = format!(
-            "while [ ! -e '{}' ]; do sleep 0.02; done; exit {}",
-            gate.display(),
-            i32::from(fails)
+            "{trap}(while :; do sleep 0.05; done) & echo \"$! $(pwd)\" > '{0}.new'; \
+             mv '{0}.new' '{0}'; wait",
+            started.display()
         );
-        let (mut client, thread_id) = send_to_a_pasture(&server, &[&first, &held]).await;
-        let (first, held) = (Some(first.as_str()), Some(held.as_str()));
+        let last = format!("touch '{}'", never.display());
+        let (mut client, thread_id) = send_to_a_pasture(&server, &[first, &held, &last]).await;
+        let connection = ConnectionId::Thread(thread_id);
+        let (first, held, last) = (Some(first), Some(held.as_str()), Some(last.as_str()));
         wait_for_steps(
             &mut client,
             thread_id,
-            &[(None, Done), (first, Done), (held, Running)],
+            &[
+                (None, Done),
+                (first, Done),
+                (held, Running),
+                (last, Waiting),
+            ],
         )
         .await;
-        client
-            .ok(Request::Cancel(ConnectionId::Thread(thread_id)))
-            .await;
-        wait_for_steps(
-            &mut client,
-            thread_id,
-            &[(None, Done), (first, Done), (held, Waiting)],
-        )
-        .await;
+        tokio::time::timeout(TIMEOUT, async {
+            while !started.exists() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the command starts");
+        let noted = std::fs::read_to_string(&started).expect("what it noted");
+        let (child, folder) = noted
+            .trim()
+            .split_once(' ')
+            .expect("a process and a folder");
+        let child: libc::pid_t = child.parse().expect("a process id");
+        let folder = PathBuf::from(folder);
+        let is_undone = || {
+            // SAFETY: signal 0 only asks whether the process is there.
+            let is_running = unsafe { libc::kill(child, 0) } == 0;
+            !is_running && !folder.exists()
+        };
+        assert!(!is_undone());
 
-        if fails {
-            std::fs::write(&gate, "").expect("a file");
-            write_commands(server.project_dir.path(), &[first.unwrap_or_default()]);
-            wait_for_steps(
-                &mut client,
-                thread_id,
-                &[(None, Waiting), (first, Waiting), (held, Waiting)],
-            )
-            .await;
-        }
-        client.ok(Request::RetryWorkspaceSetup(thread_id)).await;
-        if !fails {
-            wait_for_steps(
-                &mut client,
-                thread_id,
-                &[(None, Done), (first, Done), (held, Running)],
-            )
-            .await;
-            std::fs::write(&gate, "").expect("a file");
+        client.ok(Request::Cancel(connection)).await;
+        wait_for_steps(
+            &mut client,
+            thread_id,
+            &[
+                (None, Waiting),
+                (first, Waiting),
+                (held, Waiting),
+                (last, Waiting),
+            ],
+        )
+        .await;
+        assert!(
+            client
+                .thread(connection)
+                .workspace_setup()
+                .is_some_and(WorkspaceSetup::is_stopped)
+        );
+        let wait_until_undone = async {
+            tokio::time::timeout(TIMEOUT, async {
+                while !is_undone() {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .expect("the command and its pasture go")
+        };
+        write_commands(server.project_dir.path(), &["echo two > two.txt"]);
+        match then {
+            Then::RetryOnceEnded => {
+                wait_until_undone.await;
+                client.ok(Request::RetryWorkspaceSetup(thread_id)).await;
+            }
+            Then::RetryAtOnce => {
+                assert!(!is_undone());
+                client.ok(Request::RetryWorkspaceSetup(thread_id)).await;
+                wait_until_undone.await;
+            }
+            Then::UseLocal => {
+                client.ok(Request::UseLocal(thread_id)).await;
+                wait_until_undone.await;
+            }
         }
         wait_until_answered(&mut client, thread_id).await;
-        let copied = std::fs::read_to_string(&copies).expect("the copies");
-        assert_eq!(copied.lines().count(), if fails { 2 } else { 1 });
+        assert!(!never.exists());
+        let works_in = client
+            .project_thread(thread_id)
+            .expect("the thread")
+            .workspace
+            .clone();
+        let kept: Vec<PathBuf> = client
+            .projects
+            .iter()
+            .flat_map(|projects| &projects.projects)
+            .flat_map(|project| &project.workspaces)
+            .map(|workspace| workspace.path.clone())
+            .collect();
+        assert_eq!(kept, Vec::from_iter(works_in.clone()));
+        assert_eq!(works_in.is_none(), then == Then::UseLocal);
+        if let Some(pasture) = works_in {
+            assert!(pasture.join("two.txt").exists());
+            assert!(!pasture.join("one.txt").exists());
+        }
     }
 }
 
@@ -235,9 +307,6 @@ async fn a_pasture_cut_short_by_a_restart_is_copied_again() {
     let held = Some(held.as_str());
     let connection = ConnectionId::Thread(thread_id);
     wait_for_steps(&mut client, thread_id, &[(None, Done), (held, Running)]).await;
-    // Stopping saves where it is: with the copy done, but no pasture.
-    client.ok(Request::Cancel(connection)).await;
-    wait_for_steps(&mut client, thread_id, &[(None, Done), (held, Waiting)]).await;
 
     let server = restart(server, client).await;
     let mut client = server.connect().await;

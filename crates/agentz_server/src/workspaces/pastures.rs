@@ -4,18 +4,18 @@
 //! make one; and deleting its build output, as cow's `clean` does.
 
 use std::collections::HashSet;
-use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use agentz_protocol::workspace::PastureSupport;
 #[cfg(target_os = "macos")]
 use anyhow::anyhow;
 use anyhow::{Context as _, Result};
-use serde::Deserialize;
-use util::ResultExt as _;
 
 use super::losses::forget_paused_operations;
 use super::remove_folder;
+#[cfg(target_os = "linux")]
+use super::setup_commands::last_lines;
+use super::setup_commands::{PostClone, SetupCommands};
 #[cfg(target_os = "linux")]
 use super::short_id;
 use crate::git::{NO_HOOKS, git};
@@ -27,20 +27,18 @@ const BUILD_ARTIFACT_DIRS: &[&str] = &["target", ".build", "DerivedData", ".turb
 const RUNTIME_FILE_EXTENSIONS: &[&str] = &["pid", "sock", "socket"];
 /// Paths given to one command at a time, well within the system's argument limit.
 const PATHS_PER_COMMAND: usize = 200;
-/// How much of what a failed command printed is shown.
-const ERROR_LINES: usize = 10;
 
 pub(super) async fn create_pasture(
     repo: &Path,
     path: &Path,
     branch: &str,
     base: &str,
-    report: ReportCommands<'_>,
+    commands: &SetupCommands,
 ) -> Result<()> {
-    let post_clone = PostClone::read(repo, report).await?;
+    let post_clone = PostClone::read(repo, commands).await?;
     copy_project(repo, path).await?;
     switch_copy(path, Switch::New(branch), base).await?;
-    finish_pasture(path, post_clone, report).await
+    finish_pasture(path, post_clone, commands).await
 }
 
 /// A pasture's copy of the project, before it's put on its branch.
@@ -79,11 +77,11 @@ pub(super) async fn copy_project(repo: &Path, path: &Path) -> Result<()> {
 pub(super) async fn finish_pasture(
     path: &Path,
     post_clone: PostClone,
-    report: ReportCommands<'_>,
+    commands: &SetupCommands,
 ) -> Result<()> {
     forget_paused_operations(path).await?;
     remove_runtime_files(path).await?;
-    post_clone.apply(path, report).await
+    post_clone.apply(path, commands).await
 }
 
 /// How a pasture's copy goes to its base.
@@ -340,198 +338,6 @@ async fn remove_runtime_files(path: &Path) -> Result<()> {
         }
     }
     Ok(())
-}
-
-/// At most how many bytes of a failed setup command's last lines its error says.
-const FAILED_COMMAND_BYTES: u64 = 2_000;
-
-/// How the project's setup commands go, for the steps a new thread shows.
-pub(crate) enum CommandProgress {
-    /// The commands that will run once the project is copied, in order; none for a project
-    /// without any.
-    Listed(Vec<String>),
-    /// The command of this index started, so what came before it is done.
-    Started(usize),
-}
-
-pub(crate) type ReportCommands<'a> = &'a (dyn Fn(CommandProgress) + Send + Sync);
-
-/// A repository's `.cow.json` `post_clone`: `remove` patterns, then `run` commands.
-#[derive(Default, Deserialize)]
-pub(super) struct PostClone {
-    #[serde(default)]
-    remove: Vec<String>,
-    #[serde(default)]
-    run: Vec<String>,
-}
-
-impl PostClone {
-    /// Reads it from the project before the copy is made, so its commands are known meanwhile.
-    pub(super) async fn read(repo: &Path, report: ReportCommands<'_>) -> Result<Self> {
-        #[derive(Deserialize)]
-        struct CowConfig {
-            post_clone: Option<PostClone>,
-        }
-        let config = repo.join(".cow.json");
-        let post_clone = if config.exists() {
-            let text = tokio::fs::read_to_string(&config)
-                .await
-                .with_context(|| format!("reading {}", config.display()))?;
-            let config: CowConfig = serde_json::from_str(&text).context("reading .cow.json")?;
-            config.post_clone.unwrap_or_default()
-        } else {
-            PostClone::default()
-        };
-        report(CommandProgress::Listed(post_clone.run.clone()));
-        Ok(post_clone)
-    }
-
-    async fn apply(&self, path: &Path, report: ReportCommands<'_>) -> Result<()> {
-        for pattern in &self.remove {
-            for matched in expand_pattern(path, pattern)? {
-                if tokio::fs::symlink_metadata(&matched).await?.is_dir() {
-                    remove_folder(&matched).await?;
-                } else {
-                    tokio::fs::remove_file(&matched)
-                        .await
-                        .with_context(|| format!("removing {}", matched.display()))?;
-                }
-            }
-        }
-        for (index, command) in self.run.iter().enumerate() {
-            report(CommandProgress::Started(index));
-            run_setup_command(path, command).await?;
-        }
-        Ok(())
-    }
-}
-
-/// Runs one of the project's setup commands in its pasture. What it prints goes to the server's
-/// log, and its last lines to its error.
-async fn run_setup_command(path: &Path, command: &str) -> Result<()> {
-    // Files rather than pipes: what the command leaves running can go on writing there.
-    let files = || {
-        let file = tempfile::NamedTempFile::new()?;
-        let writer = file.reopen()?;
-        std::io::Result::Ok((file, writer))
-    };
-    let (output, output_writer) = files().context("making a file for a command's output")?;
-    let (errors, errors_writer) = files().context("making a file for a command's errors")?;
-    let status = shell(command)
-        .current_dir(path)
-        .stdin(std::process::Stdio::null())
-        .stdout(output_writer)
-        .stderr(errors_writer)
-        .status()
-        .await
-        .with_context(|| format!("running `{command}`"))?;
-    let (printed, errors) = tokio::task::spawn_blocking(move || {
-        [output, errors].map(|file| log_output(file.as_file()).log_err().unwrap_or_default())
-    })
-    .await
-    .context("reading a command's output")?
-    .into();
-    // The folder goes with the failure, so this is all there'll be to go by.
-    let said = last_lines(if errors.trim().is_empty() {
-        &printed
-    } else {
-        &errors
-    });
-    anyhow::ensure!(status.success(), "`{command}` failed after cloning: {said}");
-    Ok(())
-}
-
-/// What runs a `.cow.json` command, which is written for `sh`.
-#[cfg(not(windows))]
-fn shell(command: &str) -> tokio::process::Command {
-    let mut shell = tokio::process::Command::new("sh");
-    shell.arg("-c").arg(command);
-    shell
-}
-
-/// What runs a `.cow.json` command, which is written for `sh`: Git Bash, or the command prompt
-/// without it.
-#[cfg(windows)]
-fn shell(command: &str) -> tokio::process::Command {
-    let mut shell = match crate::server::terminal_shells::git_bash() {
-        Some(bash) => {
-            let mut shell = tokio::process::Command::new(bash);
-            shell.arg("-c").arg(command);
-            shell
-        }
-        None => {
-            let mut shell = tokio::process::Command::new("cmd.exe");
-            // `cmd` reads the rest of its line as it's written.
-            shell.arg("/C").raw_arg(command);
-            shell
-        }
-    };
-    child_process::without_window(&mut shell);
-    shell
-}
-
-/// Passes a command's output on to the server's log, and returns its end.
-fn log_output(mut output: &std::fs::File) -> std::io::Result<String> {
-    let length = output.metadata()?.len();
-    std::io::copy(&mut output.take(length), &mut std::io::stderr())?;
-    output.seek(SeekFrom::Start(length.saturating_sub(FAILED_COMMAND_BYTES)))?;
-    let mut end = Vec::new();
-    output.take(FAILED_COMMAND_BYTES).read_to_end(&mut end)?;
-    Ok(String::from_utf8_lossy(&end).into_owned())
-}
-
-fn last_lines(printed: &str) -> String {
-    let lines: Vec<&str> = printed.trim().lines().collect();
-    lines[lines.len().saturating_sub(ERROR_LINES)..].join("\n")
-}
-
-/// The paths under `root` matching a glob such as `apps/*/dist`, one component at a time so
-/// only matching folders are read.
-pub(super) fn expand_pattern(root: &Path, pattern: &str) -> Result<Vec<PathBuf>> {
-    let mut matches = vec![root.to_path_buf()];
-    let components: Vec<&str> = pattern
-        .split('/')
-        .filter(|component| !component.is_empty())
-        .collect();
-    for (index, &component) in components.iter().enumerate() {
-        anyhow::ensure!(
-            component != ".." && component != "**",
-            "unsupported .cow.json pattern `{pattern}`"
-        );
-        let has_wildcard = component.contains(['*', '?', '[', '{']);
-        let matcher = globset::Glob::new(component)
-            .with_context(|| format!("reading the pattern `{pattern}`"))?
-            .compile_matcher();
-        let mut next = Vec::new();
-        for folder in matches {
-            if !has_wildcard {
-                let candidate = folder.join(component);
-                if candidate.symlink_metadata().is_ok() {
-                    next.push(candidate);
-                }
-                continue;
-            }
-            let Ok(entries) = std::fs::read_dir(&folder) else {
-                continue;
-            };
-            for entry in entries.flatten() {
-                if matcher.is_match(entry.file_name()) {
-                    next.push(entry.path());
-                }
-            }
-        }
-        matches = next;
-        // A link to a folder isn't gone through: it can point out of the clone, at the
-        // project's own files among others. The last component's links are removed as links.
-        if index + 1 < components.len() {
-            matches.retain(|path| {
-                path.symlink_metadata()
-                    .is_ok_and(|metadata| metadata.is_dir())
-            });
-        }
-    }
-    matches.retain(|path| path != root);
-    Ok(matches)
 }
 
 /// A clone is only copy-on-write within one volume, so the data directory must share the

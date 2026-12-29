@@ -6307,16 +6307,18 @@ t3code's workspace model, herdr's folder layout and safe removal, cow's pastures
   submodules), shown as the user's entry will show it (`agentz_protocol::prompt_markdown`, drawn
   with that entry's bubble and Markdown) and a card of steps with their times. Each command is
   a step named as written ("Running npm ci", whole in its tooltip), listed as the copy starts
-  (`SetupStepKind::Command`, `workspaces::CommandProgress`), but one job with the copy: Stop
-  lets them run to their end, and one that fails shows its last lines and undoes the copy, so
-  Retry copies again. What they print goes to the server's log. Then the thread moves there and
-  the agent gets the message. Messages sent meanwhile queue. A failed step shows its error with Retry
+  (`SetupStepKind::Command`, `workspaces::CommandProgress`); what it prints goes to the server's
+  log, and one that fails shows its last lines and undoes the copy, so Retry copies again. Then
+  the thread moves there and the agent gets the message. Messages sent meanwhile queue. A failed
+  step shows its error with Retry
   (`Request::RetryWorkspaceSetup`, from that step) and Use Local (`Request::UseLocal`, the
   message goes to the folder the draft is in). The composer's Stop stops it too
   (`Request::Cancel`, `Server::stop_workspace_setup`): the card says "You stopped it" with the
-  same two, and the step that runs isn't ended halfway but goes on to its end, which Retry
-  waits for. A workspace made and then not used, after Use Local, stays its project's, where it
-  can be removed. The waiting messages are saved as each step
+  same two. A setup command is ended with what it started (`command_tree.rs`), which undoes the
+  copy it ran in; git and the copy itself aren't cut short but go on to their end, which Retry
+  waits for, and no command starts after them. A workspace made and then not used, after Use
+  Local, stays its project's, where it can be removed; when the server is updated or ends before
+  the step does, it's a folder in Storage that no project keeps. The waiting messages are saved as each step
   starts and ends (`server/workspace_setup/saved.rs`), as nothing else has them: after a
   handoff, a restart or a crash the setup shows as failed, never going on by itself, and Retry
   goes on from what was finished. A handoff starts no further step, and one the agent can't be
