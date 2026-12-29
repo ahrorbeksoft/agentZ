@@ -437,6 +437,43 @@ fn a_first_message_waits_for_its_new_worktree(cx: &mut TestAppContext) {
     assert!(sent.contains(&Request::UseLocal(ThreadId(1))));
 }
 
+/// A message waiting for its worktree is drawn as its entry will be, mentions as links and in
+/// Markdown, and the entry goes on with that Markdown, so nothing moves as it takes its place.
+#[gpui::test]
+fn a_waiting_message_becomes_its_entry_unchanged(cx: &mut TestAppContext) {
+    let (view, cx) = open(1, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let message = "Fix [@login.rs](file:///tmp/demo/login.rs):\n\n- **first** this\n- then that";
+    let setup = WorkspaceSetup::new(
+        WorkspaceKind::Worktree,
+        "main".into(),
+        message.into(),
+        false,
+    );
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(|state| state.workspace_setup = Some(setup), cx)
+    });
+    cx.run_until_parked();
+    let markdown = |view: &AgentView| view.markdowns.get(&(0, 0)).cloned();
+    let waiting = view
+        .read_with(cx, |view, _| markdown(view))
+        .expect("the message's Markdown");
+    waiting.read_with(cx, |waiting, _| {
+        assert_eq!(waiting.source().to_string(), message)
+    });
+    let bubble = cx.debug_bounds("user-bubble-0").expect("its bubble");
+
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(|state| state.workspace_setup = None, cx);
+        thread.set_entries_for_test(vec![Entry::UserMessage(message.into())], cx);
+    });
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |view, _| markdown(view)) == Some(waiting));
+    let entry = cx.debug_bounds("user-bubble-0").expect("the entry's");
+    assert_eq!(entry.size, bubble.size);
+    assert_eq!(entry.origin.x, bubble.origin.x);
+}
+
 /// A worktree a cleanup removed is made again on its branch before the message goes: an
 /// activity row says so, and a failure offers Retry but not Use Local.
 #[gpui::test]

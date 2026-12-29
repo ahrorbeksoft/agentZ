@@ -143,9 +143,15 @@ impl AgentView {
                         clicked
                             .update(cx, |this, cx| {
                                 // The viewer goes through all of a user's message's images.
-                                let mut ids = match this.thread.read(cx).entries().get(key.0) {
+                                let thread = this.thread.read(cx);
+                                let mut ids = match thread.entries().get(key.0) {
                                     Some(Entry::UserMessage(text)) => message_images(text),
-                                    _ => Vec::new(),
+                                    Some(_) => Vec::new(),
+                                    // One waiting for its workspace.
+                                    None => thread
+                                        .workspace_setup()
+                                        .map(|setup| message_images(&setup.message))
+                                        .unwrap_or_default(),
                                 };
                                 let index = match ids.iter().position(|other| *other == id) {
                                     Some(index) => index,

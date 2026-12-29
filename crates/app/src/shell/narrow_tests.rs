@@ -7,7 +7,7 @@ use super::*;
 use crate::OpenSettings;
 use crate::tabbed_panel::PanelTab;
 
-fn scope_long_project(cx: &mut TestAppContext) {
+pub(super) fn scope_long_project(cx: &mut TestAppContext) {
     cx.update(|cx| {
         let client = Machines::global(cx).read(cx).clients()[0].clone();
         let project_store = client.read(cx).projects().clone();
@@ -146,6 +146,14 @@ fn narrow_desktop_sidebar_is_a_drawer(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(cx.debug_bounds("sidebar-drawer").is_none());
 
+    // Escape closes it too.
+    cx.simulate_click(toggle.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("sidebar-drawer").is_some());
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("sidebar-drawer").is_none());
+
     let toggle = cx
         .debug_bounds("toggle-sidebar")
         .expect("the title bar's sidebar toggle");
@@ -161,15 +169,13 @@ fn narrow_desktop_sidebar_is_a_drawer(cx: &mut TestAppContext) {
         "opening a thread closes the drawer"
     );
 
-    cx.simulate_window_resize(cx.window_handle(), size(px(700.), px(900.)));
-    cx.run_until_parked();
-    assert!(cx.debug_bounds("tablet-sidebar-toggle").is_none());
-    let toggle = cx
-        .debug_bounds("toggle-sidebar")
-        .expect("the title bar's sidebar toggle");
-    cx.simulate_click(toggle.center(), Modifiers::none());
-    cx.run_until_parked();
-    assert!(cx.debug_bounds("sidebar-drawer").is_some());
+    // Wider, it's beside the thread, however tall the window is.
+    for height in [px(690.), px(900.)] {
+        cx.simulate_window_resize(cx.window_handle(), size(px(700.), height));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("sidebar").is_some(), "{height:?} tall");
+        assert!(cx.debug_bounds("sidebar-drawer").is_none());
+    }
 }
 
 #[gpui::test]

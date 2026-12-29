@@ -30,6 +30,7 @@ impl AgentView {
         for terminal in self.tool_terminals.values() {
             terminal.update(cx, |terminal, cx| terminal.set_hidden(kept, cx));
         }
+        self.tell_explorer_if_shown(cx);
         if let Some((drawer, _)) = &self.drawer {
             drawer.update(cx, |drawer, cx| drawer.set_hidden(kept, cx));
         }

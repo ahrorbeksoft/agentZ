@@ -65,6 +65,40 @@ fn toggling_opens_selects_then_closes() {
     assert!(panel.is_empty());
 }
 
+/// A tab closed gives way to the one that was in front before it, wherever that is in the
+/// line, the thread's own too, and to its neighbor only where none was.
+#[test]
+fn a_closed_tab_brings_back_what_showed_before_it() {
+    let mut panel = PanelTabs::default();
+    for id in 2..=4 {
+        panel.open(thread(id));
+    }
+    panel.select(1, 0);
+    panel.toggle(PanelTab::Changes);
+    assert_eq!(
+        tabs_of(&panel, 1),
+        [thread(2), PanelTab::Changes, thread(3), thread(4)]
+    );
+    panel.toggle(PanelTab::Changes);
+    assert_eq!(panel.shown_tabs(), [&thread(2)]);
+    // One closed behind it is no longer there to come back to.
+    panel.remove(&thread(4));
+    panel.remove(&thread(2));
+    assert_eq!(panel.shown_tabs(), [&thread(3)]);
+
+    let mut panel = full_screen();
+    panel.open(PanelTab::Own);
+    panel.toggle(thread(3));
+    panel.toggle(thread(3));
+    assert_eq!(panel.shown_tabs(), [&PanelTab::Own]);
+
+    // Loaded, nothing says what was in front.
+    let saved = serde_json::to_string(&full_screen()).expect("serializes");
+    let mut panel: PanelTabs = serde_json::from_str(&saved).expect("deserializes");
+    panel.remove(&thread(2));
+    assert_eq!(panel.shown_tabs(), [&PanelTab::Changes]);
+}
+
 #[test]
 fn what_a_thread_starts_with_is_only_for_nothing_opened() {
     let mut panel = PanelTabs::default();

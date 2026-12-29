@@ -211,10 +211,12 @@ impl AgentView {
     /// Whether the message's text could be tall enough to be cut, so a short one isn't laid out
     /// twice.
     pub(super) fn may_be_long(&self, index: usize, cx: &App) -> bool {
-        let is_message = matches!(
-            self.thread.read(cx).entries().get(index),
-            Some(Entry::UserMessage(_))
-        );
+        let thread = self.thread.read(cx);
+        let is_message = match thread.entries().get(index) {
+            Some(entry) => matches!(entry, Entry::UserMessage(_)),
+            // The first message, waiting for its workspace, is drawn as its entry will be.
+            None => index == thread.entries().len() && thread.workspace_setup().is_some(),
+        };
         is_message
             && self.markdowns.get(&(index, 0)).is_some_and(|markdown| {
                 let source = markdown.read(cx).source();
@@ -231,12 +233,16 @@ impl AgentView {
             return;
         }
         self.toggle_message(index, cx);
+        if self.entry_rows.get(index).is_none() {
+            // The one waiting for its workspace is in the tail.
+            self.remeasure_tail();
+        }
     }
 
     /// Whether the conversation is scrolled to inside the entry's row, past its start.
     pub(super) fn starts_above_view(&self, index: usize) -> bool {
         let top = self.list_state.logical_scroll_top();
-        top.item_ix == self.entry_row(index) && top.offset_in_item > px(0.)
+        self.entry_rows.get(index) == Some(&top.item_ix) && top.offset_in_item > px(0.)
     }
 
     /// Goes to the start of what was just closed from far down. It's shorter than what was

@@ -141,7 +141,7 @@ impl AgentView {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(17.))
+                            .text_size(rems_from_px(17_f32))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .child(title),
                     )
@@ -156,7 +156,7 @@ impl AgentView {
                                 .flex()
                                 .items_center()
                                 .cursor_pointer()
-                                .text_size(px(16.))
+                                .text_size(rems_from_px(16_f32))
                                 .text_color(text_accent)
                                 .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
                                     this.close_phone_sheet(cx);
@@ -208,7 +208,7 @@ pub(super) fn sheet_section_header(label: impl Into<SharedString>, first: bool, 
         .when(first, |this| this.pt(px(4.)))
         .when(!first, |this| this.pt(px(18.)))
         .pb(px(6.))
-        .text_size(px(11.))
+        .text_size(rems_from_px(11_f32))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(colors.text_placeholder)
         .child(label.into().to_uppercase())
@@ -265,7 +265,7 @@ pub(super) fn sheet_action(
             div()
                 .flex_1()
                 .min_w_0()
-                .text_size(px(16.))
+                .text_size(rems_from_px(16_f32))
                 .text_color(color)
                 .child(label.into()),
         )

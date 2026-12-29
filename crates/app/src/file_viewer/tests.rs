@@ -4,7 +4,7 @@ use std::rc::Rc;
 use agentz_protocol::browser_files::{BrowserFilesRequest, BrowserFilesResponse};
 use agentz_protocol::{Request, Response};
 use base64::Engine as _;
-use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
+use gpui::{Entity, Modifiers, MouseButton, Point, TestAppContext, VisualTestContext, point};
 
 use super::find::find_matches;
 use super::*;
@@ -29,6 +29,9 @@ fn find_ignores_case_and_finds_each_match() {
     let text = FileText::new("let Total = total;\nnone".into());
     assert_eq!(find_matches(&text, "total"), [(0, 4..9), (0, 12..17)]);
     assert!(find_matches(&text, "").is_empty());
+    let text = FileText::new("Привет\nGröße".into());
+    assert_eq!(find_matches(&text, "привет"), [(0, 0..12)]);
+    assert_eq!(find_matches(&text, "GRÖßE"), [(1, 0..7)]);
 }
 
 pub(super) fn open_viewer<'a>(
@@ -73,23 +76,27 @@ fn open_changing_viewer<'a>(
     (viewer, cx)
 }
 
-fn click_line(line: usize, modifiers: Modifiers, cx: &mut VisualTestContext) {
+fn line_center(line: usize, cx: &mut VisualTestContext) -> Point<Pixels> {
     let selector = format!("file-line-{line}");
-    let bounds = cx
-        .debug_bounds(Box::leak(selector.into_boxed_str()))
-        .unwrap_or_else(|| panic!("line {line} is shown"));
-    cx.simulate_click(bounds.center(), modifiers);
+    cx.debug_bounds(Box::leak(selector.into_boxed_str()))
+        .unwrap_or_else(|| panic!("line {line} is shown"))
+        .center()
+}
+
+fn click_line(line: usize, modifiers: Modifiers, cx: &mut VisualTestContext) {
+    let center = line_center(line, cx);
+    cx.simulate_click(center, modifiers);
     cx.run_until_parked();
 }
 
-/// A click and a shift-click select lines; ⌘L sends them, counted from 1, with their text.
-#[gpui::test]
-fn selected_lines_go_to_the_prompt(cx: &mut TestAppContext) {
-    let (viewer, cx) = open_viewer("/tmp/demo/pay.ts", "a\nb\nc\nd\n", cx);
-    let sent = Rc::new(RefCell::new(Vec::new()));
+type SentLines = Rc<RefCell<Vec<(PathBuf, RangeInclusive<usize>, String)>>>;
+
+/// What the viewer sends to the composer.
+fn sent_lines(viewer: &Entity<FileViewer>, cx: &mut VisualTestContext) -> SentLines {
+    let sent = SentLines::default();
     cx.update(|_, cx| {
         let sent = sent.clone();
-        cx.subscribe(&viewer, move |_, event: &FileViewerEvent, _| {
+        cx.subscribe(viewer, move |_, event: &FileViewerEvent, _| {
             let FileViewerEvent::AddToPrompt { path, lines, text } = event else {
                 return;
             };
@@ -98,6 +105,34 @@ fn selected_lines_go_to_the_prompt(cx: &mut TestAppContext) {
         })
         .detach();
     });
+    sent
+}
+
+/// Opens the menu there and waits the frames after which it has the focus.
+fn right_click(position: Point<Pixels>, cx: &mut VisualTestContext) {
+    cx.simulate_mouse_down(position, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(position, MouseButton::Right, Modifiers::none());
+    for _ in 0..3 {
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+    }
+}
+
+fn choose(entry: &'static str, cx: &mut VisualTestContext) {
+    let entry = cx.debug_bounds(entry).expect("the menu's entry");
+    cx.simulate_click(entry.center(), Modifiers::none());
+    cx.run_until_parked();
+}
+
+fn copied(cx: &mut VisualTestContext) -> Option<String> {
+    cx.read_from_clipboard().and_then(|item| item.text())
+}
+
+/// A click and a shift-click select lines; ⌘L sends them, counted from 1, with their text.
+#[gpui::test]
+fn selected_lines_go_to_the_prompt(cx: &mut TestAppContext) {
+    let (viewer, cx) = open_viewer("/tmp/demo/pay.ts", "a\nb\nc\nd\n", cx);
+    let sent = sent_lines(&viewer, cx);
     click_line(2, Modifiers::none(), cx);
     click_line(3, Modifiers::shift(), cx);
     assert_eq!(
@@ -110,6 +145,116 @@ fn selected_lines_go_to_the_prompt(cx: &mut TestAppContext) {
         *sent.borrow(),
         [(PathBuf::from("/tmp/demo/pay.ts"), 2..=3, "b\nc".to_string())]
     );
+}
+
+/// A right click opens a menu of what the keys do: over the selected lines for them, over
+/// another line for that one. What there's nothing for does nothing, and the menu gives the
+/// keys back.
+#[gpui::test]
+fn a_right_click_has_what_the_keys_do(cx: &mut TestAppContext) {
+    let (viewer, cx) = open_viewer("/tmp/demo/pay.ts", "a\nb\nc\nd\n", cx);
+    let sent = sent_lines(&viewer, cx);
+    let page = cx.debug_bounds("file-viewer").expect("the viewer");
+    let blank = point(page.center().x, page.bottom() - px(10.));
+    for entry in ["MENU_ITEM-Copy", "MENU_ITEM-Add to Prompt"] {
+        right_click(blank, cx);
+        choose(entry, cx);
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+    }
+    assert_eq!(copied(cx), None);
+    assert!(sent.borrow().is_empty());
+    let has_focus = viewer.update_in(cx, |viewer, window, _| {
+        viewer.menu.is_none() && viewer.focus_handle.is_focused(window)
+    });
+    assert!(has_focus);
+
+    click_line(2, Modifiers::none(), cx);
+    click_line(3, Modifiers::shift(), cx);
+    right_click(line_center(3, cx), cx);
+    choose("MENU_ITEM-Copy", cx);
+    assert_eq!(copied(cx).as_deref(), Some("b\nc"));
+
+    right_click(line_center(1, cx), cx);
+    choose("MENU_ITEM-Add to Prompt", cx);
+    let first = (PathBuf::from("/tmp/demo/pay.ts"), 1..=1, "a".to_string());
+    assert_eq!(*sent.borrow(), [first]);
+    // As in a terminal's thread.
+    viewer.update(cx, |viewer, _| viewer.set_has_composer(false));
+    right_click(line_center(1, cx), cx);
+    choose("MENU_ITEM-Add to Prompt", cx);
+    assert_eq!(sent.borrow().len(), 1);
+
+    right_click(line_center(1, cx), cx);
+    choose("MENU_ITEM-Go to Line…", cx);
+    cx.simulate_input("4");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        viewer.read_with(cx, |viewer, _| viewer.selection().map(|s| s.range())),
+        Some(3..=3)
+    );
+}
+
+/// In a preview the menu copies the text selected there, and Go to Line shows its lines.
+#[gpui::test]
+fn a_right_click_in_a_preview_copies_its_text(cx: &mut TestAppContext) {
+    let (viewer, cx) = open_viewer("/tmp/demo/README.md", "alpha beta gamma\n", cx);
+    let page = cx.debug_bounds("file-viewer").expect("the viewer");
+    let header = cx.debug_bounds("file-viewer-header").expect("its header");
+    let word = point(page.left() + px(26.), header.bottom() + px(26.));
+    cx.simulate_event(gpui::MouseDownEvent {
+        button: MouseButton::Left,
+        position: word,
+        modifiers: Modifiers::none(),
+        click_count: 2,
+        first_mouse: false,
+    });
+    cx.simulate_event(gpui::MouseUpEvent {
+        button: MouseButton::Left,
+        position: word,
+        modifiers: Modifiers::none(),
+        click_count: 2,
+    });
+    cx.run_until_parked();
+    right_click(word, cx);
+    choose("MENU_ITEM-Copy", cx);
+    assert_eq!(copied(cx).as_deref(), Some("alpha"));
+
+    right_click(word, cx);
+    choose("MENU_ITEM-Go to Line…", cx);
+    assert!(!viewer.read_with(cx, |viewer, _| viewer.is_preview()));
+    assert!(cx.debug_bounds("file-viewer-find").is_some());
+}
+
+/// Where there's no right button a long press on a line opens the menu.
+#[gpui::test]
+fn a_long_press_opens_the_menu(cx: &mut TestAppContext) {
+    let (viewer, cx) = open_viewer("/tmp/demo/pay.ts", "a\nb\nc\n", cx);
+    cx.simulate_resize(gpui::size(px(390.), px(800.)));
+    cx.run_until_parked();
+    let position = line_center(2, cx);
+    let touch = |phase: gpui::TouchPhase, cx: &mut VisualTestContext| {
+        cx.simulate_event(gpui::TouchEvent {
+            id: gpui::TouchId(1),
+            phase,
+            position,
+            predicted_position: None,
+            force: None,
+        });
+    };
+    touch(gpui::TouchPhase::Started, cx);
+    let duration = gpui::GestureTuning::default().long_press_duration;
+    cx.executor()
+        .advance_clock(duration + Duration::from_millis(1));
+    cx.run_until_parked();
+    touch(gpui::TouchPhase::Ended, cx);
+    cx.run_until_parked();
+    let from_touch = viewer.read_with(cx, |viewer, _| {
+        viewer.menu.as_ref().map(|menu| menu.from_touch)
+    });
+    assert_eq!(from_touch, Some(true));
+    choose("MENU_ITEM-Copy", cx);
+    assert_eq!(copied(cx).as_deref(), Some("b"));
 }
 
 /// Markdown opens as its preview; the toggle shows its lines, and a line asked for shows
@@ -148,6 +293,11 @@ fn find_steps_through_matches(cx: &mut TestAppContext) {
         })
     };
     assert_eq!(current(&viewer, cx), Some((2, 0)));
+    viewer.read_with(cx, |viewer, _| {
+        let find = viewer.find.as_ref().expect("the field");
+        assert_eq!(find.count("pay"), "1/2");
+        assert_eq!(find.count(""), "", "nothing is missing before it's typed");
+    });
     cx.simulate_keystrokes("enter");
     assert_eq!(current(&viewer, cx), Some((2, 1)));
     // ‹ goes back, as the other find bars' does.

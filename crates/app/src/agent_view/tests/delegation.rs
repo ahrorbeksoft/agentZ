@@ -469,8 +469,9 @@ fn a_subthread_shows_where_it_belongs(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     view.read_with(cx, |view, cx| {
-        assert_eq!(view.header_thread(cx).1, ThreadId(2));
-        assert_eq!(view.header_title(cx).as_ref(), "Spawn some subthreads");
+        let (_, parent) = view.header_parent(cx).expect("the parent");
+        assert_eq!(parent, ThreadId(2));
+        assert_eq!(view.parent_title(cx).as_ref(), "Spawn some subthreads");
     });
     for selector in [
         "thread-lineage-crumbs",
@@ -486,7 +487,7 @@ fn a_subthread_shows_where_it_belongs(cx: &mut TestAppContext) {
     }
     for selector in [
         "read-only-bar",
-        "subthread-crumb-line",
+        "thread-crumb-line",
         "subthread-mark-Working",
     ] {
         assert!(

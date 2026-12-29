@@ -49,10 +49,15 @@ impl AgentView {
         )
     }
 
+    /// Whether it has files to show.
+    pub(crate) fn has_files(&self, cx: &App) -> bool {
+        self.has_own_panel() && !self.is_chat(cx)
+    }
+
     /// Shows the panel, beside the conversation or over it, as the files. A chat has no folder,
     /// and a thread in a tab no panel.
     pub(crate) fn browse_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.has_own_panel() || self.is_chat(cx) {
+        if !self.has_files(cx) {
             return;
         }
         if !self.shows_inspector() {
@@ -74,6 +79,7 @@ impl AgentView {
         let explorer = self.fresh_file_explorer(window, cx);
         explorer.update(cx, |explorer, cx| explorer.begin_search(keeps_search, cx));
         self.file_explorer.is_shown = true;
+        self.tell_explorer_if_shown(cx);
         window.focus(&explorer.focus_handle(cx), cx);
         cx.notify();
     }
@@ -101,7 +107,7 @@ impl AgentView {
             &explorer,
             window,
             |this, _, event: &FileExplorerEvent, window, cx| match event {
-                FileExplorerEvent::Open(path) => {
+                FileExplorerEvent::Open { path, line } => {
                     // Over the conversation, the panel would cover it, or be there still once
                     // the file is left.
                     if this.is_inspector_floating && !this.is_inspector_inline() {
@@ -109,7 +115,7 @@ impl AgentView {
                     }
                     cx.emit(AgentViewEvent::OpenFile {
                         path: path.clone(),
-                        line: None,
+                        line: *line,
                     })
                 }
                 // Beside a file in the thread's place, the way back is to the thread.
@@ -140,10 +146,24 @@ impl AgentView {
                 explorer.set_way_back(!is_beside_file, cx)
             });
         }
+        self.tell_explorer_if_shown(cx);
+    }
+
+    /// The explorer lists the folder again as the agent changes it only while it's shown, in the
+    /// panel or beside a file.
+    pub(super) fn tell_explorer_if_shown(&self, cx: &mut Context<Self>) {
+        let is_in_panel = self.file_explorer.is_shown && self.shows_inspector();
+        let is_shown = !self.is_kept && (is_in_panel || self.file_explorer.is_beside_file);
+        if let Some(explorer) = &self.file_explorer.explorer
+            && explorer.read(cx).is_shown() != is_shown
+        {
+            explorer.update(cx, |explorer, cx| explorer.set_shown(is_shown, cx));
+        }
     }
 
     pub(super) fn hide_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.file_explorer.is_shown = false;
+        self.tell_explorer_if_shown(cx);
         window.focus(&self.composer.focus_handle(cx), cx);
         cx.notify();
     }
@@ -182,6 +202,12 @@ impl AgentView {
             .explorer
             .clone()
             .filter(|_| self.file_explorer.is_shown)
+    }
+
+    /// Whether there's a composer to mention lines in: an agent's own subagent and an archived
+    /// thread have none.
+    pub(crate) fn has_composer(&self, cx: &App) -> bool {
+        self.takes_messages(cx) && !self.is_archived
     }
 
     /// Mentions a file's lines in the composer, its chip named as the file and lines

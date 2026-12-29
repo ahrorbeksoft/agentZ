@@ -756,7 +756,7 @@ impl ModelPicker {
                         .px_3()
                         .py_3()
                         .child(
-                            Label::new("No matching models")
+                            Label::new(crate::controls::NO_MATCHES)
                                 .size(LabelSize::Small)
                                 .color(Color::Muted),
                         )

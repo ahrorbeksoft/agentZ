@@ -38,7 +38,7 @@ use super::{
     Input, OPEN_GRACE, Server, Terminals, ToolResults, acp_v2, always_allowed, approve_in_bypass,
     auto_archive, instructions, local_server_scans, model_preferences, native_subagents,
     prompt_suggestions, queue_requests, restarts, storage_reads, subthread_limit, terminal_shells,
-    tools, workspace_cleanup,
+    tools, workspace_cleanup, workspace_setup,
 };
 
 /// t3code sweeps every project each minute; lookups that aren't stale are skipped.
@@ -93,6 +93,7 @@ impl Server {
         let agent_sessions = AgentSessions::load(data_dir.join("terminal-agents.json"));
         let mut queues = queue_requests::Queues::load(data_dir.join("queues.json"));
         queues.retain(|thread_id| projects.thread(thread_id).is_some());
+        let saved_workspace_setups = workspace_setup::SavedSetups::new(&data_dir);
         let machine_icon = MachineIcon {
             detected: None,
             chosen: machine_kind::load_choice(&data_dir.join("machine.json")),
@@ -200,6 +201,7 @@ impl Server {
             message_ids: Default::default(),
             pending_mention_reads: Vec::new(),
             workspace_setups: HashMap::default(),
+            saved_workspace_setups,
             branches_to_name: HashMap::default(),
             reading_prompts: Vec::new(),
             queues,
@@ -348,6 +350,8 @@ impl Server {
         server.skills_sent = server.skills.clone();
         server.forget_gone_workspaces();
         server.refresh_repositories();
+        // Before the threads handed over, which show them.
+        server.load_workspace_setups();
         #[cfg(unix)]
         let handed_follow_ups = config.handed_over.map(|handed_over| {
             let crate::handoff::HandedOver {

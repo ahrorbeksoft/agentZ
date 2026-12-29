@@ -6,6 +6,7 @@ use agentz_protocol::artifacts::ArtifactKind;
 use agentz_protocol::attachments::AttachmentId;
 use agentz_protocol::thread::{Entry, ModeSwitch, without_handoff};
 use gpui::{AnyElement, App, ClipboardItem, Context, Hsla, Window};
+use markdown::MarkdownStyle;
 use projects::{ThreadCreator, ThreadId};
 use text_input::{ChipPreview, CopiedChip};
 use ui::{CopyButton, Tooltip, prelude::*};
@@ -170,6 +171,60 @@ impl AgentView {
             .into_any_element()
     }
 
+    /// The bubble of a message the user sent, at `index` or to be there once its workspace is
+    /// made.
+    pub(super) fn user_bubble(&self, index: usize, text: Div, cx: &App) -> Div {
+        div()
+            .debug_selector(move || format!("user-bubble-{index}"))
+            .bg(user_message_background(cx))
+            .map(|bubble| {
+                if self.is_phone() {
+                    bubble
+                        .max_w(relative(PHONE_BUBBLE_SHARE))
+                        .px(PHONE_BUBBLE_PADDING)
+                        .py(px(9.))
+                        .rounded_tl(px(16.))
+                        .rounded_tr(px(16.))
+                        .rounded_br(px(4.))
+                        .rounded_bl(px(16.))
+                        .text_size(self.message_text_size())
+                } else {
+                    bubble
+                        .max_w(relative(BUBBLE_SHARE))
+                        .px_3()
+                        .py_2()
+                        .rounded_xl()
+                        .text_ui(cx)
+                }
+            })
+            .child(text)
+    }
+
+    /// The bubble of a message of the user's own, cut if it's long.
+    pub(super) fn own_bubble(
+        &self,
+        index: usize,
+        text: Div,
+        style: MarkdownStyle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let (share, padding) = self.bubble_sizes(window);
+        let text = self.render_own_message(index, text, style, share, padding * 2., window, cx);
+        self.user_bubble(index, div().child(text), cx)
+    }
+
+    /// The part of the column [`Self::user_bubble`] takes at most, and the space at each side
+    /// in it.
+    fn bubble_sizes(&self, window: &Window) -> (f32, Pixels) {
+        if self.is_phone() {
+            (PHONE_BUBBLE_SHARE, PHONE_BUBBLE_PADDING)
+        } else {
+            // `px_3`.
+            (BUBBLE_SHARE, rems(0.75).to_pixels(window.rem_size()))
+        }
+    }
+
     pub(super) fn render_entry(
         &self,
         index: usize,
@@ -202,46 +257,8 @@ impl AgentView {
                     }));
                 let bubble = match sender {
                     Some(sender) => self.render_folded_bubble(index, sender, text, cx),
-                    None if self.is_phone() => div()
-                        .debug_selector(move || format!("user-bubble-{index}"))
-                        .max_w(relative(PHONE_BUBBLE_SHARE))
-                        .px(PHONE_BUBBLE_PADDING)
-                        .py(px(9.))
-                        .rounded_tl(px(16.))
-                        .rounded_tr(px(16.))
-                        .rounded_br(px(4.))
-                        .rounded_bl(px(16.))
-                        .bg(user_message_background(cx))
-                        .text_size(self.message_text_size())
-                        .child(self.render_own_message(
-                            index,
-                            text,
-                            style,
-                            PHONE_BUBBLE_SHARE,
-                            PHONE_BUBBLE_PADDING * 2.,
-                            window,
-                            cx,
-                        ))
-                        .children(self.message_long_press(index, cx))
-                        .into_any_element(),
-                    None => div()
-                        .debug_selector(move || format!("user-bubble-{index}"))
-                        .max_w(relative(BUBBLE_SHARE))
-                        .px_3()
-                        .py_2()
-                        .rounded_xl()
-                        .bg(user_message_background(cx))
-                        .text_ui(cx)
-                        .child(self.render_own_message(
-                            index,
-                            text,
-                            style,
-                            BUBBLE_SHARE,
-                            // `px_3` at both sides.
-                            rems(1.5).to_pixels(window.rem_size()),
-                            window,
-                            cx,
-                        ))
+                    None => self
+                        .own_bubble(index, text, style, window, cx)
                         .children(self.message_long_press(index, cx))
                         .into_any_element(),
                 };

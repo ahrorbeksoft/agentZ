@@ -153,3 +153,35 @@ fn a_phones_long_message_is_measured_as_its_drawn(cx: &mut TestAppContext) {
     });
     assert_eq!(measured, Some(height("long-message-0", cx)));
 }
+
+/// The first message waits for its worktree cut as its entry will be, so nothing moves once
+/// that takes its place, and opens there too.
+#[gpui::test]
+fn a_long_message_waiting_for_its_workspace_is_cut(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let message = lines(40, "coupon");
+    let setup = WorkspaceSetup::new(
+        projects::WorkspaceKind::Worktree,
+        "main".into(),
+        message.clone(),
+        false,
+    );
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(Vec::new(), cx);
+        thread.update_state_for_test(|state| state.workspace_setup = Some(setup), cx);
+    });
+    cx.simulate_resize(gpui::size(px(1200.), px(2400.)));
+    cx.run_until_parked();
+    let waiting = height("long-message-0", cx);
+    click_on("show-full-message-0", cx);
+    assert!(height("long-message-0", cx) > waiting);
+    click_on("show-full-message-0", cx);
+
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(|state| state.workspace_setup = None, cx);
+        thread.set_entries_for_test(vec![Entry::UserMessage(message)], cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(height("long-message-0", cx), waiting);
+}

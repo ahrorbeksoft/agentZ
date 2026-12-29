@@ -197,11 +197,7 @@ impl TerminalView {
         let has_query = !find_bar.input.read(cx).text().is_empty();
         let found_nothing = has_query && find_bar.search.is_none() && find_bar.matches.is_empty();
         let input_focus = find_bar.input.focus_handle(cx);
-        let count = if has_query {
-            find_bar.count()
-        } else {
-            String::new()
-        };
+        let count = find_bar.count(cx);
         Some(
             h_flex()
                 .debug_selector(|| "terminal-find".into())

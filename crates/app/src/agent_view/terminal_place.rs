@@ -98,7 +98,7 @@ impl AgentView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let terminal = thread_terminal(self.store.read(cx), self.thread_id, place.number);
-        // On Linux the shell takes ⌃J, so the key isn't shown there.
+        // On Linux the shell takes ⌃J, so another key is named there.
         let focus = place
             .view
             .as_ref()

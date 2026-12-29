@@ -1,9 +1,11 @@
 //! What the main area shows: opening and starting threads (`side_panel.rs` has the side panel's
 //! state), opening and closing Settings over them (Usage and Stats are `sheets.rs`'), Go To's
 //! places, the sidebar's toggle, and the sidebar's keys: ⌘1–⌘9, ⌘⇧[ and ⌘⇧] (⌃⇧Tab
-//! and ⌃Tab), the keys shown while ⌘ is held, and Escape clearing the selected cards.
+//! and ⌃Tab), the keys shown while ⌘ is held, and Escape clearing the selected cards and
+//! closing the sidebar over the thread.
 
 use agentz_protocol::agents::AgentId;
+use agentz_protocol::diff::DiffScope;
 use gpui::{App, Context, Focusable as _, ModifiersChangedEvent, Subscription, Task, Window};
 use ui::prelude::*;
 use util::ResultExt as _;
@@ -16,9 +18,11 @@ use crate::go_to_picker::Place;
 use crate::machines::{MachineId, ProjectKey, ThreadKey};
 use crate::panel_layouts::PanelLayouts;
 use crate::settings_page::{SettingsPage, SettingsPageEvent};
-use crate::sidebar::{Direction, NextThread, OpenCard, PreviousThread};
+use crate::sidebar::{
+    Direction, NextThread, OpenCard, PreviousThread, RENAME_KEY_CONTEXT, SEARCH_KEY_CONTEXT,
+};
 use crate::tabbed_panel::PanelTab;
-use crate::terminal_thread_view::TerminalThreadView;
+use crate::terminal_thread_view::{TerminalThreadEvent, TerminalThreadView};
 use crate::terminal_view;
 use crate::thread_entity::AgentThread;
 use crate::{BrowseFiles, OpenInEditor, OpenSettings, ToggleSidebar};
@@ -28,6 +32,14 @@ impl Shell {
         self.open_settings(&OpenSettings, window, cx);
         if let Some((page, _)) = &self.settings_page {
             page.update(cx, |page, cx| page.show_agents(window, cx));
+        }
+    }
+
+    /// Welcome's Install an Agent…: the registry's list, as there's none to show yet.
+    pub(super) fn open_agent_registry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_settings(&OpenSettings, window, cx);
+        if let Some((page, _)) = &self.settings_page {
+            page.update(cx, |page, cx| page.show_agent_registry(window, cx));
         }
     }
 
@@ -147,6 +159,23 @@ impl Shell {
         cx.notify();
     }
 
+    /// Closes the sidebar where it's open over the thread, which gets the keys. Returns whether
+    /// it was, with nothing over it that Escape would close first.
+    fn close_sidebar_drawer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.tablet_drawer_open
+            || self.has_sheet()
+            || self.shown_modal().is_some()
+            || self.switcher_handle.is_deployed()
+            || self.artifacts_handle.is_deployed()
+        {
+            return false;
+        }
+        self.tablet_drawer_open = false;
+        self.focus_main(window, cx);
+        cx.notify();
+        true
+    }
+
     pub(super) fn open_settings(
         &mut self,
         _: &OpenSettings,
@@ -230,12 +259,26 @@ impl Shell {
     }
 
     pub(super) fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.drop_settings(cx) {
+            self.give_back_sheet_focus(window, cx);
+        }
+    }
+
+    /// Lets go of Settings and the dialogs that are part of it. Returns whether it was open.
+    pub(super) fn drop_settings(&mut self, cx: &mut Context<Self>) -> bool {
         if self.settings_page.take().is_none() {
-            return;
+            return false;
         }
         self.account_dialog = None;
+        self.import_skills_dialog = None;
         self.drop_mcp_sign_in(cx);
-        self.give_back_sheet_focus(window, cx);
+        self.overlay.take_if(|overlay| {
+            matches!(
+                overlay.kind,
+                OverlayKind::GitHubSkills | OverlayKind::ProjectIcon | OverlayKind::ProjectIconFile
+            )
+        });
+        true
     }
 
     pub(super) fn open_machine_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -260,7 +303,14 @@ impl Shell {
     ) {
         // A task delegated to another machine opens there.
         let thread_id = self.machines.read(cx).working_thread(thread_id, cx);
-        self.settings_page = None;
+        // Gone since it was offered, as in an old notification: what's shown stays.
+        if self.thread(thread_id, cx).is_none()
+            && !self.open_threads.contains_key(&thread_id)
+            && !self.panel_views.contains_key(&thread_id)
+        {
+            return;
+        }
+        self.drop_settings(cx);
         self.usage_sheet = None;
         self.sheet_previous_focus = None;
         self.mobile_showing_thread = true;
@@ -425,9 +475,31 @@ impl Shell {
                 view.set_has_agent(has_agent, cx);
                 view
             });
+            let subscription =
+                cx.subscribe_in(
+                    &view,
+                    window,
+                    move |this, _, event, window, cx| match event {
+                        TerminalThreadEvent::NewThreadInProject(project) => this.start_draft(
+                            ProjectKey {
+                                machine: key.machine,
+                                project: *project,
+                            },
+                            window,
+                            cx,
+                        ),
+                        TerminalThreadEvent::Renaming if this.active_thread == Some(key) => {
+                            this.show_own_thread(cx)
+                        }
+                        TerminalThreadEvent::Renaming => {}
+                        TerminalThreadEvent::OpenAllChanges => {
+                            this.open_changes_at(key, DiffScope::All, window, cx)
+                        }
+                    },
+                );
             return Some(OpenThread {
                 view: ThreadView::Terminal(view),
-                _subscriptions: Vec::new(),
+                _subscriptions: vec![subscription],
             });
         }
         let agent_id = thread.agent_id.clone().map(AgentId::new);
@@ -474,7 +546,7 @@ impl Shell {
                 AgentViewEvent::OpenTerminal(number) => this.open_terminal(key, *number, cx),
                 AgentViewEvent::TerminalClosed(number) => this.terminal_closed(key, *number, cx),
                 AgentViewEvent::OpenChangesAgainstBase => {
-                    this.open_diff_against_base(key, window, cx)
+                    this.open_changes_at(key, DiffScope::AgainstBase, window, cx)
                 }
                 AgentViewEvent::Confirm(request) => {
                     this.open_confirm_dialog(request.clone(), window, cx)
@@ -490,7 +562,6 @@ impl Shell {
                         machine: key.machine,
                         project: *project,
                     },
-                    None,
                     window,
                     cx,
                 ),
@@ -548,8 +619,12 @@ impl Shell {
         }
     }
 
-    /// Focus goes back to what the main area shows.
+    /// Focus goes back to what the main area shows, unless a dialog over it has the keys: it
+    /// gives them back as it closes.
     pub(crate) fn focus_main(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.shown_modal().is_some() {
+            return;
+        }
         if let Some((page, _)) = &self.settings_page {
             window.focus(&page.focus_handle(cx), cx);
             return;
@@ -617,8 +692,9 @@ impl Shell {
         }
     }
 
-    /// Holding ⌘ shows the cards' keys, unless a sheet covers them or a terminal has the keys:
-    /// holding a modifier is routine there (t3code's `shouldShowThreadJumpHintsForModifiers`).
+    /// Holding ⌘ shows the cards' keys, unless a sheet or a dialog covers them or a terminal
+    /// has the keys: holding a modifier is routine there (t3code's
+    /// `shouldShowThreadJumpHintsForModifiers`).
     pub(super) fn modifiers_changed(
         &mut self,
         event: &ModifiersChangedEvent,
@@ -629,7 +705,7 @@ impl Shell {
             .context_stack()
             .iter()
             .any(|context| context.contains(terminal_view::KEY_CONTEXT));
-        let can_show = !self.has_sheet() && !in_terminal;
+        let can_show = !self.has_sheet() && self.shown_modal().is_none() && !in_terminal;
         // In the message box the first numbers pick the user's favorite models.
         let taken = if can_show {
             self.focused_composer_favorites(window, cx)
@@ -652,8 +728,9 @@ impl Shell {
     }
 
     /// Escape first cancels a drag, as Zed's workspace does, then clears the cards' selection,
-    /// wherever the keys are, so it doesn't also stop a turn or close a panel. A menu open over
-    /// the selection closes first.
+    /// wherever the keys are, so it doesn't also stop a turn or close a panel, and then closes
+    /// the sidebar open over the thread. A menu open over them closes first, and the sidebar's
+    /// own fields have their Escape first.
     pub(super) fn take_escape_first(window: &mut Window, cx: &mut Context<Self>) -> Subscription {
         let shell = cx.entity().downgrade();
         let window_id = window.window_handle().window_id();
@@ -672,18 +749,18 @@ impl Shell {
                 cx.stop_propagation();
                 return;
             }
-            if window
-                .context_stack()
-                .iter()
-                .any(|context| context.contains("menu"))
-            {
+            let context_stack = window.context_stack();
+            let is_in = |name: &str| context_stack.iter().any(|context| context.contains(name));
+            if is_in("menu") {
                 return;
             }
+            let in_sidebar_field = is_in(SEARCH_KEY_CONTEXT) || is_in(RENAME_KEY_CONTEXT);
             let cleared = shell
                 .update(cx, |shell, cx| {
                     shell
                         .sidebar
                         .update(cx, |sidebar, cx| sidebar.clear_card_selection(cx))
+                        || !in_sidebar_field && shell.close_sidebar_drawer(window, cx)
                 })
                 .unwrap_or(false);
             if cleared {

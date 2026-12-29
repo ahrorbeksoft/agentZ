@@ -4,11 +4,17 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui::{Action as _, AnyElement, Context, Focusable as _, Window, container_query};
+use gpui::{
+    Action, AnyElement, Context, FocusHandle, Focusable as _, MouseButton, MouseDownEvent, Window,
+    container_query,
+};
 use markdown::MarkdownElement;
 use projects::{ProjectStore, ThreadId};
-use ui::{ContextMenu, KeyBinding, PopoverMenu, Tooltip, WithScrollbar as _, prelude::*};
+use ui::{
+    ContextMenu, ContextMenuEntry, KeyBinding, PopoverMenu, Tooltip, WithScrollbar as _, prelude::*,
+};
 
+use crate::agent_view::TOOLBAR_HEIGHT;
 use crate::controls::text_field;
 use crate::find_bar::{find_close, find_steps};
 use crate::quick_loading::{loading_line, shown_once_slow};
@@ -19,7 +25,6 @@ use super::{
     AddToPrompt, Content, CopyLines, FileViewer, Find, GoToLine, KEY_CONTEXT, TogglePreview,
 };
 
-const HEADER_HEIGHT: Pixels = px(34.);
 /// The narrowest header with room for all it has while lines are selected.
 const CROWDED_WIDTH: Pixels = px(480.);
 
@@ -68,7 +73,7 @@ impl Render for FileViewer {
                     div()
                         .flex_none()
                         .w_full()
-                        .h(HEADER_HEIGHT)
+                        .h(TOOLBAR_HEIGHT)
                         .child(container_query(move |size, _, cx| {
                             viewer.update(cx, |this, cx| {
                                 this.render_header(size.width, cx).into_any_element()
@@ -77,7 +82,20 @@ impl Render for FileViewer {
                 )
             })
             .children(self.render_find(window, cx))
-            .child(div().flex_1().min_h_0().child(body))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            this.open_menu(None, event.position, false, window, cx);
+                        }),
+                    )
+                    .child(body),
+            )
+            .children(self.render_open_menu())
     }
 }
 
@@ -168,7 +186,7 @@ impl FileViewer {
     }
 
     /// "Lines 3–8", while the lines show.
-    fn selected_lines(&self) -> Option<String> {
+    pub(super) fn selected_lines(&self) -> Option<String> {
         let shows_lines = self.text().is_some() && !self.shows_media() && !self.is_preview();
         let range = self.selection.filter(|_| shows_lines)?.range();
         Some(if range.start() == range.end() {
@@ -194,41 +212,48 @@ impl FileViewer {
             .gap_2()
             .children(additions)
             .when_some(self.selected_lines(), |this, selected| {
-                this.child(
-                    Label::new(selected)
-                        .size(LabelSize::Small)
-                        .color(Color::Muted)
-                        .single_line(),
-                )
+                this.when(!is_crowded, |this| {
+                    this.child(
+                        Label::new(selected)
+                            .size(LabelSize::Small)
+                            .color(Color::Muted)
+                            .single_line(),
+                    )
+                })
                 .child(
                     div()
                         .debug_selector(|| "file-viewer-add-to-prompt".into())
                         .flex_none()
-                        .child(
-                            Button::new("file-viewer-add-to-prompt", "Add to Prompt")
-                                .label_size(LabelSize::Small)
-                                .map(|button| {
-                                    if is_crowded {
-                                        let focus = focus.clone();
-                                        button.tooltip(move |_, cx| {
-                                            Tooltip::for_action_in(
-                                                "Add to Prompt",
-                                                &AddToPrompt,
-                                                &focus,
-                                                cx,
-                                            )
-                                        })
-                                    } else {
-                                        button.key_binding(
-                                            KeyBinding::for_action_in(&AddToPrompt, &focus, cx)
-                                                .size(rems_from_px(12_f32)),
+                        .child({
+                            let add = cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+                                this.add_to_prompt(&AddToPrompt, window, cx)
+                            });
+                            let id = "file-viewer-add-to-prompt";
+                            if is_crowded {
+                                let focus = focus.clone();
+                                IconButton::new(id, IconName::Quote)
+                                    .icon_size(IconSize::Small)
+                                    .tooltip(move |_, cx| {
+                                        Tooltip::for_action_in(
+                                            "Add to Prompt",
+                                            &AddToPrompt,
+                                            &focus,
+                                            cx,
                                         )
-                                    }
-                                })
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.add_to_prompt(&AddToPrompt, window, cx)
-                                })),
-                        ),
+                                    })
+                                    .on_click(add)
+                                    .into_any_element()
+                            } else {
+                                Button::new(id, "Add to Prompt")
+                                    .label_size(LabelSize::Small)
+                                    .key_binding(
+                                        KeyBinding::for_action_in(&AddToPrompt, &focus, cx)
+                                            .size(rems_from_px(12_f32)),
+                                    )
+                                    .on_click(add)
+                                    .into_any_element()
+                            }
+                        }),
                 )
                 .child(
                     IconButton::new("file-viewer-copy", IconName::Copy)
@@ -283,11 +308,11 @@ impl FileViewer {
     fn render_menu(&self, path: PathBuf, cx: &mut Context<Self>) -> impl IntoElement {
         let focus = self.focus_handle.clone();
         let has_lines = self.text().is_some() && self.shows_own_file();
-        let preview_label = (has_lines && self.has_preview()).then(|| {
+        let preview = (has_lines && self.has_preview()).then(|| {
             if self.is_preview() {
-                "Show Source"
+                ("Show Source", IconName::Code)
             } else {
-                "Show Preview"
+                ("Show Preview", IconName::Eye)
             }
         });
         let machine = self.client.read(cx).machine();
@@ -302,17 +327,23 @@ impl FileViewer {
                     Some(ContextMenu::build(window, cx, move |menu, _, cx| {
                         let opened = path.clone();
                         let menu = menu
-                            .context(focus)
-                            .when_some(preview_label, |menu, label| {
-                                menu.action(label, TogglePreview.boxed_clone())
+                            .context(focus.clone())
+                            .when_some(preview, |menu, (label, icon)| {
+                                menu.item(action_entry(label, icon, &TogglePreview, &focus))
                             })
                             .when(has_lines, |menu| {
-                                menu.action("Go to Line…", GoToLine.boxed_clone())
+                                let icon = IconName::Hash;
+                                menu.item(action_entry("Go to Line…", icon, &GoToLine, &focus))
                             })
                             .when(can_open, |menu| {
-                                menu.entry("Open in Default App", None, move |_, cx| {
-                                    crate::machine_files::open_and_log(machine, &opened, cx)
-                                })
+                                menu.item(
+                                    ContextMenuEntry::new("Open in Default App")
+                                        .icon(IconName::ArrowUpRight)
+                                        .icon_color(Color::Muted)
+                                        .handler(move |_, cx| {
+                                            crate::machine_files::open_and_log(machine, &opened, cx)
+                                        }),
+                                )
                             })
                             .when(has_lines || can_open, |menu| menu.separator());
                         choices.add_path_items(menu, &path, cx)
@@ -351,35 +382,29 @@ impl FileViewer {
             .into_any_element()
     }
 
+    /// The field of Find and Go to Line. Find's is the thread's (`AgentView::render_find_bar`):
+    /// ‹ ›, then the count, and the query in red when nothing matches.
     fn render_find(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let find = self.find.as_ref()?;
         let focus = find.query.focus_handle(cx);
         let has_matches = !find.matches.is_empty();
-        let has_query = !find.query.read(cx).text().is_empty();
+        let query = find.query.read(cx).plain_text();
         let end = match find.mode {
             FindMode::Line => h_flex().flex_none().gap_2().child(
                 Label::new(format!("of {}", self.line_count()))
                     .size(LabelSize::Small)
                     .color(Color::Muted),
             ),
-            FindMode::Text => {
-                let count = if has_query {
-                    let current = find.current.map_or(0, |current| current + 1);
-                    format!("{current}/{}", find.matches.len())
-                } else {
-                    String::new()
-                };
-                find_steps(
-                    "file-viewer-find",
-                    count,
-                    has_matches,
-                    &FindPrevious,
-                    &FindNext,
-                    &focus,
-                )
-            }
+            FindMode::Text => find_steps(
+                "file-viewer-find",
+                find.count(&query),
+                has_matches,
+                &FindPrevious,
+                &FindNext,
+                &focus,
+            ),
         };
-        let found_nothing = find.mode == FindMode::Text && has_query && !has_matches;
+        let found_nothing = find.mode == FindMode::Text && !query.is_empty() && !has_matches;
         Some(
             h_flex()
                 .debug_selector(|| "file-viewer-find".into())
@@ -389,12 +414,16 @@ impl FileViewer {
                 .on_action(cx.listener(Self::close_find))
                 .flex_none()
                 .w_full()
-                .px_2()
-                .py_1()
+                .p_1p5()
                 .gap_2()
                 .border_b_1()
                 .border_color(cx.theme().colors().border)
-                .child(text_field(&find.query, found_nothing, window, cx).flex_1())
+                .child(
+                    text_field(&find.query, found_nothing, window, cx)
+                        .debug_selector(|| "file-viewer-find-field".into())
+                        .flex_1()
+                        .min_w_0(),
+                )
                 .child(end.child(find_close("file-viewer-find", &CloseFind, &focus)))
                 .into_any_element(),
         )
@@ -420,6 +449,7 @@ impl FileViewer {
             return message("Nothing to preview");
         };
         let style = crate::agent_view::chat_markdown_style(window, cx);
+        let viewer = cx.entity();
         div()
             .size_full()
             .child(
@@ -429,11 +459,45 @@ impl FileViewer {
                     .overflow_y_scroll()
                     .track_scroll(&self.preview_scroll)
                     .p_4()
-                    .child(MarkdownElement::new(markdown, style)),
+                    .child(
+                        MarkdownElement::new(markdown.clone(), style).on_context_menu(
+                            move |request, window, cx| {
+                                let selected =
+                                    markdown.read(cx).context_menu_selected_text().cloned();
+                                viewer.update(cx, |this, cx| {
+                                    this.open_menu(
+                                        selected,
+                                        request.position,
+                                        request.from_touch,
+                                        window,
+                                        cx,
+                                    )
+                                });
+                            },
+                        ),
+                    ),
             )
             .vertical_scrollbar_for(&self.preview_scroll, window, cx)
             .into_any_element()
     }
+}
+
+/// An entry that does what `action`'s key does in the viewer, with an icon.
+fn action_entry(
+    label: &'static str,
+    icon: IconName,
+    action: &dyn Action,
+    focus: &FocusHandle,
+) -> ContextMenuEntry {
+    let (action, focus) = (action.boxed_clone(), focus.clone());
+    ContextMenuEntry::new(label)
+        .icon(icon)
+        .icon_color(Color::Muted)
+        .action(action.boxed_clone())
+        .handler(move |window, cx| {
+            window.focus(&focus, cx);
+            window.dispatch_action(action.boxed_clone(), cx);
+        })
 }
 
 /// The folder a file is in, from the root of what the thread works in or of a project's: one

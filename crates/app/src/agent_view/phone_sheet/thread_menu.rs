@@ -19,19 +19,18 @@ impl AgentView {
     /// The rows of the Thread sheet, in the title menu's order. A row closes the sheet,
     /// then acts.
     pub(super) fn render_thread_menu_sheet(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let (client, thread_id) = self.header_thread(cx);
-        let store = client.read(cx).projects().clone();
+        let (client, thread_id) = (self.client.clone(), self.thread_id);
+        let store = self.store.clone();
         let thread = store.read(cx).thread(thread_id).cloned();
         let is_pinned = thread
             .as_ref()
-            .filter(|thread| thread.can_pin())
+            .filter(|thread| thread.can_pin() && self.parent(cx).is_none())
             .map(projects::Thread::is_pinned);
         let is_archived = thread
             .as_ref()
             .is_some_and(|thread| thread.archived_at.is_some());
-        let can_archive = thread
-            .as_ref()
-            .is_some_and(|thread| !thread.in_workspaces());
+        let can_archive = self.can_archive(cx);
+        let can_delete = self.can_delete(cx);
         let is_draft = self.is_draft(cx);
         // Its machine isn't there to take what these change.
         let is_offline = client.read(cx).shows_offline();
@@ -239,20 +238,22 @@ impl AgentView {
                 .into_any_element(),
             );
         }
-        rows.push(sheet_divider(cx).into_any_element());
-        rows.push(
-            sheet_action("thread-menu-delete", IconName::Trash, "Delete…", true, cx)
-                .map(|row| {
-                    if is_offline {
-                        return row.opacity(0.5);
-                    }
-                    row.on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
-                        this.close_phone_sheet(cx);
-                        confirm_delete_thread(&store, thread_id, title.as_ref(), window, cx);
-                    }))
-                })
-                .into_any_element(),
-        );
+        if can_delete {
+            rows.push(sheet_divider(cx).into_any_element());
+            rows.push(
+                sheet_action("thread-menu-delete", IconName::Trash, "Delete…", true, cx)
+                    .map(|row| {
+                        if is_offline {
+                            return row.opacity(0.5);
+                        }
+                        row.on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                            this.close_phone_sheet(cx);
+                            confirm_delete_thread(&store, thread_id, title.as_ref(), window, cx);
+                        }))
+                    })
+                    .into_any_element(),
+            );
+        }
 
         v_flex().w_full().children(rows)
     }

@@ -1,23 +1,20 @@
 //! The changed files, one row each, beside the changes in the thread's place
 //! (`shell/full_place.rs`;
-//! `design/small-and-wide`, topic 13): the file's icon, name and dim folder, and its lines
-//! added and removed. A click goes to the file in the changes. The file marked is the one the
-//! review keys act on.
+//! `design/small-and-wide`, topic 13): the file's icon and name in git's color, its dim folder,
+//! and its lines added and removed, in rows like the file tree's (`file_explorer/render.rs`;
+//! `design/december-29`, topic 10.2). A click goes to the file in the changes. The file marked is
+//! the one the review keys act on.
 
 use std::ops::Range;
 use std::path::Path;
 
+use agentz_protocol::diff::FileChange;
 use gpui::{AnyElement, Context, uniform_list};
 use ui::{Tooltip, WithScrollbar as _, prelude::*};
 
 use super::DiffPanel;
 use super::rows::line_stat;
-use crate::thread_inspector::rows as panel_rows;
-
-/// A row's height, as drawn.
-pub(crate) const ROW_HEIGHT: Pixels = px(30.);
-/// What a row keeps from the column's edges, and what's in it from the row's.
-pub(crate) const ROW_INSET: Pixels = px(6.);
+use crate::file_explorer::{LEFT_PADDING, ROW_HEIGHT, render_icon};
 
 /// The small dim words over a list in the column beside what has the thread's place.
 pub(crate) fn list_heading(text: impl Into<SharedString>) -> Div {
@@ -46,8 +43,9 @@ impl DiffPanel {
             format!("{count} files changed")
         };
         let rows = cx.processor(|this, range: Range<usize>, _, cx| {
+            let current = this.review_file_index();
             range
-                .filter_map(|index| this.render_file_row(index, cx))
+                .filter_map(|index| this.render_file_row(index, current == Some(index), cx))
                 .collect::<Vec<_>>()
         });
         Some(
@@ -72,77 +70,77 @@ impl DiffPanel {
         )
     }
 
-    fn render_file_row(&self, index: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_file_row(
+        &self,
+        index: usize,
+        is_current: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let file = self.diff.as_ref()?.files.get(index)?;
         let (folder, name) = file
             .path
             .rsplit_once('/')
             .unwrap_or(("", file.path.as_str()));
-        let icon = match crate::tool_calls::file_icon(Path::new(&file.path), cx) {
-            Some(icon) => Icon::from_path(icon),
-            None => Icon::new(IconName::File),
+        let icon = crate::tool_calls::file_icon(Path::new(&file.path), cx);
+        let color = match file.change {
+            FileChange::Added => Color::Created,
+            FileChange::Deleted => Color::Deleted,
+            FileChange::Modified | FileChange::Renamed => Color::Modified,
         };
-        let is_current = self.review_file_index() == Some(index);
-        let hover = panel_rows::row_hover(cx);
-        let selected = cx.theme().colors().ghost_element_selected;
+        let colors = cx.theme().colors();
+        let selected = colors.ghost_element_selected;
+        let hover = colors.ghost_element_hover;
         Some(
-            div()
+            h_flex()
+                .id(("changed-file", index))
+                .debug_selector(move || {
+                    if is_current {
+                        format!("changed-file-current-{index}")
+                    } else {
+                        format!("changed-file-{index}")
+                    }
+                })
+                .h(ROW_HEIGHT)
                 .w_full()
-                .px(ROW_INSET)
+                .px(LEFT_PADDING)
+                .gap_1p5()
+                .cursor_pointer()
+                .when(is_current, |row| row.bg(selected))
+                .hover(move |style| style.bg(hover))
+                .child(render_icon(icon, Some(color)))
                 .child(
                     h_flex()
-                        .id(("changed-file", index))
-                        .debug_selector(move || {
-                            if is_current {
-                                format!("changed-file-current-{index}")
-                            } else {
-                                format!("changed-file-{index}")
-                            }
-                        })
-                        .h(ROW_HEIGHT)
-                        .px(ROW_INSET)
-                        .gap(panel_rows::ROW_PADDING)
-                        .rounded_md()
-                        .cursor_pointer()
-                        .map(|row| {
-                            if is_current {
-                                row.bg(selected)
-                            } else {
-                                row.hover(move |style| style.bg(hover))
-                            }
-                        })
-                        .child(icon.size(IconSize::Small).color(Color::Muted))
+                        .flex_1()
+                        .min_w_0()
+                        .gap_1p5()
+                        .overflow_hidden()
                         .child(
-                            h_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .gap_1p5()
-                                .overflow_hidden()
-                                .child(
-                                    div().min_w_0().child(
-                                        panel_rows::row_label(name.to_string(), cx).truncate(),
-                                    ),
-                                )
-                                // The folder gives way before the name does.
-                                .when(!folder.is_empty(), |this| {
-                                    this.child(
-                                        div().flex_1().min_w_0().child(
-                                            Label::new(folder.to_string())
-                                                .size(LabelSize::Small)
-                                                .color(Color::Placeholder)
-                                                .truncate(),
-                                        ),
-                                    )
-                                }),
+                            div().min_w_0().child(
+                                Label::new(name.to_string())
+                                    .size(LabelSize::Small)
+                                    .color(color)
+                                    .truncate(),
+                            ),
                         )
-                        .child(
-                            div()
-                                .flex_none()
-                                .child(line_stat(file.additions, file.deletions)),
-                        )
-                        .tooltip(Tooltip::text(file.path.clone()))
-                        .on_click(cx.listener(move |this, _, _, cx| this.show_file(index, cx))),
+                        // The folder gives way before the name does.
+                        .when(!folder.is_empty(), |this| {
+                            this.child(
+                                div().flex_1().min_w_0().child(
+                                    Label::new(folder.to_string())
+                                        .size(LabelSize::Small)
+                                        .color(Color::Muted)
+                                        .truncate(),
+                                ),
+                            )
+                        }),
                 )
+                .child(
+                    div()
+                        .flex_none()
+                        .child(line_stat(file.additions, file.deletions)),
+                )
+                .tooltip(Tooltip::text(file.path.clone()))
+                .on_click(cx.listener(move |this, _, _, cx| this.show_file(index, cx)))
                 .into_any_element(),
         )
     }
