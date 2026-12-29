@@ -13,7 +13,21 @@ use web_time::Instant;
 /// How often the connection is looked at.
 pub(super) const CHECK_INTERVAL: Duration = Duration::from_secs(1);
 /// How long a connection may be quiet before it's pinged.
-const QUIET_BEFORE_PING: Duration = Duration::from_secs(5);
+///
+/// Longer in a browser, which may be a phone's: a ping every few seconds never lets its radio
+/// rest. It hears of a network lost or found by itself, and Cloudflare closes what's quiet for
+/// 100 seconds.
+const QUIET_BEFORE_PING: Duration = if cfg!(target_family = "wasm") {
+    Duration::from_secs(20)
+} else {
+    Duration::from_secs(5)
+};
+
+/// How long a page shown again waits for its connection to answer. A phone cuts a page's
+/// connections off while it's in the background without telling it, so most of them are dead by
+/// then, and connecting again costs a round trip or two: far less than waiting out the usual
+/// timeout with the thread standing still.
+const TIMEOUT_AFTER_WAKING_IN_A_BROWSER: Duration = Duration::from_secs(4);
 
 /// How long after a ping with nothing coming in the connection is given up on.
 fn timeout(route: RouteKind) -> Duration {
@@ -36,14 +50,31 @@ pub(super) enum Verdict {
 
 pub(super) struct Liveness {
     timeout: Duration,
+    /// The timeout of a ping sent on waking.
+    waking_timeout: Duration,
+    /// Whether the ping out was sent on waking.
+    woke: bool,
     /// When the ping still waiting for any frame was sent.
     pinged_at: Option<Instant>,
 }
 
 impl Liveness {
     pub(super) fn new(route: RouteKind) -> Self {
+        Self::with_waking_timeout(
+            route,
+            if cfg!(target_family = "wasm") {
+                TIMEOUT_AFTER_WAKING_IN_A_BROWSER
+            } else {
+                timeout(route)
+            },
+        )
+    }
+
+    fn with_waking_timeout(route: RouteKind, waking_timeout: Duration) -> Self {
         Self {
             timeout: timeout(route),
+            waking_timeout: waking_timeout.min(timeout(route)),
+            woke: false,
             pinged_at: None,
         }
     }
@@ -52,11 +83,16 @@ impl Liveness {
     pub(super) fn check(&mut self, since_last_frame: Duration, now: Instant) -> Verdict {
         if let Some(pinged_at) = self.pinged_at {
             let since_ping = now.saturating_duration_since(pinged_at);
+            let timeout = if self.woke {
+                self.waking_timeout
+            } else {
+                self.timeout
+            };
             if since_last_frame <= since_ping {
                 // Something came after the ping, or with it where the clock can't tell
                 // them apart (a browser's is coarse): alive.
                 self.pinged_at = None;
-            } else if since_ping >= self.timeout {
+            } else if since_ping >= timeout {
                 return Verdict::Dead;
             } else {
                 return Verdict::Fine;
@@ -64,18 +100,20 @@ impl Liveness {
         }
         if since_last_frame >= QUIET_BEFORE_PING {
             self.pinged_at = Some(now);
+            self.woke = false;
             return Verdict::Ping;
         }
         Verdict::Fine
     }
 
-    /// Asked to check now (the Mac woke, or a send waits): a ping that must be answered, or
-    /// followed by anything, within the timeout. `false` when one is out already.
+    /// Asked to check now, as the computer or the page woke: a ping that must be answered, or
+    /// followed by anything, within the timeout, a short one in a browser. `false` when one is out already.
     pub(super) fn ping_now(&mut self, now: Instant) -> bool {
         if self.pinged_at.is_some() {
             return false;
         }
         self.pinged_at = Some(now);
+        self.woke = true;
         true
     }
 }
@@ -147,6 +185,27 @@ mod tests {
             Verdict::Ping
         );
         assert!(!liveness.ping_now(at(16)));
+    }
+
+    #[test]
+    fn a_page_shown_again_gives_up_on_a_dead_connection_soon() {
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        let woken =
+            || Liveness::with_waking_timeout(RouteKind::Relay, TIMEOUT_AFTER_WAKING_IN_A_BROWSER);
+        let quiet = Duration::from_secs(600);
+
+        let mut dead = woken();
+        assert!(dead.ping_now(start));
+        assert_eq!(dead.check(quiet, at(3)), Verdict::Fine);
+        assert_eq!(dead.check(quiet, at(4)), Verdict::Dead);
+
+        // One that answered is kept, and gets the relay's own patience again.
+        let mut alive = woken();
+        assert!(alive.ping_now(start));
+        assert_eq!(alive.check(Duration::ZERO, at(1)), Verdict::Fine);
+        assert_eq!(alive.check(Duration::from_secs(5), at(6)), Verdict::Ping);
+        assert_eq!(alive.check(Duration::from_secs(14), at(15)), Verdict::Fine);
     }
 
     /// This machine's server answers within the clock's resolution of the ping: the answer

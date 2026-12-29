@@ -354,7 +354,13 @@ impl ServerClient {
 
 /// How often, while connected, the round trip is measured and the routes above the one in
 /// use are tried (t3code moves back up as a route answers).
-const PROBE_INTERVAL: Duration = Duration::from_secs(30);
+/// A browser does so more seldom, for a phone's battery: each try opens a connection over every
+/// route above, and it tries at once anyway when its network changes or its page shows again.
+const PROBE_INTERVAL: Duration = if cfg!(target_family = "wasm") {
+    Duration::from_secs(180)
+} else {
+    Duration::from_secs(30)
+};
 
 /// How long a connection left for a better route may take to answer what was asked over it
 /// before it's closed all the same.

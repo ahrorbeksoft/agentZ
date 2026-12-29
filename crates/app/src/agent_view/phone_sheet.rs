@@ -45,6 +45,10 @@ impl AgentView {
         cx.notify();
     }
 
+    pub(crate) fn has_phone_sheet(&self) -> bool {
+        self.phone_sheet.is_some()
+    }
+
     pub(crate) fn close_phone_sheet(&mut self, cx: &mut Context<Self>) {
         self.phone_sheet = None;
         cx.notify();
