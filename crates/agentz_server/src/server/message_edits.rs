@@ -118,10 +118,7 @@ impl Server {
         self.spawn_then(
             async move {
                 let read = tokio::task::spawn_blocking(move || {
-                    if let Some(saver) = saver {
-                        saver.flush_thread(thread_id);
-                    }
-                    transcripts::load(&data_dir, thread_id)
+                    transcripts::load_saved(&data_dir, saver.as_ref(), thread_id)
                 })
                 .await;
                 match read {

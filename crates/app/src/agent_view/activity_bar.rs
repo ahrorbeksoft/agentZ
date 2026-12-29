@@ -284,7 +284,8 @@ impl AgentView {
             let row = steering_messages.len() + index;
             let is_next = index == 0;
             let id = message.id;
-            // This app's, which the server doesn't show yet: nothing to do with it but wait.
+            // This app's, which the server doesn't show yet: nothing to do with it but wait, or
+            // take it back once it didn't get through.
             let pending = pending[index];
             let text = self.prompt_text(&message.prompt, cx);
             let images = message_images(row, message);
@@ -348,6 +349,19 @@ impl AgentView {
                                 cx,
                             )
                         }))
+                        .when(
+                            delivery == Some(Delivery::NotSent),
+                            |this| {
+                                this.child(
+                                    IconButton::new(("edit-unsent", index), IconName::Pencil)
+                                        .icon_size(IconSize::Small)
+                                        .tooltip(Tooltip::text("Edit"))
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.take_back_unsent(pending_id, window, cx);
+                                        })),
+                                )
+                            },
+                        )
                     })
                     .when(editing != Some(id) && pending.is_none(), |this| {
                         this.child(

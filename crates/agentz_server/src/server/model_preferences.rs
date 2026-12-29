@@ -13,14 +13,14 @@ use agentz_protocol::models::{self, ModelPreferences};
 use anyhow::Result;
 
 use super::Server;
-use crate::agent_settings::{read_json, write_json};
+use crate::agent_settings::write_json;
 
 fn path(data_dir: &Path) -> PathBuf {
     data_dir.join("model-preferences.json")
 }
 
-pub(crate) fn load(data_dir: &Path) -> Result<BTreeMap<AgentId, ModelPreferences>> {
-    Ok(read_json(&path(data_dir))?.unwrap_or_default())
+pub(crate) fn load(data_dir: &Path) -> BTreeMap<AgentId, ModelPreferences> {
+    projects::load_state(&path(data_dir)).state
 }
 
 impl Server {

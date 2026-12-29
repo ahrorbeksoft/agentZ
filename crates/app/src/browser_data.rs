@@ -76,6 +76,13 @@ impl<Area: StorageArea> BrowserData<Area> {
         }
     }
 
+    pub(crate) fn keys(&self) -> Result<Vec<String>> {
+        match &self.keeping {
+            Keeping::Remembered => self.local.keys(),
+            Keeping::InMemory(keys) => Ok(keys.keys().cloned().collect()),
+        }
+    }
+
     pub(crate) fn set(&mut self, key: &str, value: &str) -> Result<()> {
         match &mut self.keeping {
             Keeping::Remembered => self.local.set(key, value),
@@ -211,6 +218,10 @@ mod tests {
             Some("session".to_string())
         );
         assert_eq!(local.snapshot().len(), 2);
+        assert_eq!(
+            data.keys().unwrap(),
+            ["agentZ:account-session.json", "agentZ:device-tokens"]
+        );
         assert!(session.snapshot().is_empty());
     }
 
@@ -244,6 +255,10 @@ mod tests {
             Some("session token")
         );
         assert_eq!(data.get("agentZ:settings.json").unwrap(), None);
+        assert_eq!(
+            data.keys().unwrap(),
+            ["agentZ:account-session.json", "agentZ:device-tokens"]
+        );
 
         // Neither storage changed.
         assert_eq!(local.snapshot(), before);

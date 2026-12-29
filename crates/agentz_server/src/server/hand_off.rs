@@ -107,10 +107,11 @@ impl Server {
         running
     }
 
-    fn hand_off_sockets(&self, executable: Option<PathBuf>) -> Result<Sockets> {
+    fn hand_off_sockets(&mut self, executable: Option<PathBuf>) -> Result<Sockets> {
         if self.handing_off {
             return Err(anyhow!("the server is already being updated"));
         }
+        self.save_for_the_next_server()?;
         let own = self
             .agent_control
             .as_ref()

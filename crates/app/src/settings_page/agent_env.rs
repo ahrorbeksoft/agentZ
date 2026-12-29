@@ -12,7 +12,7 @@ use ui::{Tooltip, prelude::*};
 
 use super::agent_defaults::accounts_own_note;
 use super::agent_panel::{AccountView, env_follows, offers_shared};
-use super::rows::{render_section, render_section_with_actions};
+use super::rows::{render_empty_row, render_section, render_section_with_actions};
 use super::{SettingsPage, sharing};
 use crate::controls::text_field;
 use crate::server_client::ServerClient;
@@ -247,13 +247,7 @@ impl SettingsPage {
             })
             .collect();
         if rows.is_empty() {
-            rows.push(
-                div()
-                    .px_4()
-                    .py_3()
-                    .child(Label::new("No variables.").color(Color::Muted))
-                    .into_any_element(),
-            );
+            rows.push(render_empty_row("No variables."));
         }
         rows.splice(0..0, shared_row);
         let add = Button::new("add-env", "Add Variable")

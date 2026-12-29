@@ -661,7 +661,9 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 | `shared-skills/<name>/` | app | Shared's skills (Settings › Skills on Shared), given to each machine that uses shared settings |
 | `shared-skills/<name>/` | server | A browser's Shared skills, on the first machine it paired with |
 | `viewed.json` | app | Completions this client has displayed |
-| `machine-tokens.json` | app | Device tokens machines issued this app (over SSH, by pairing or as the same Tailscale user), with their certificates' fingerprints, by machine id. One that isn't tokens any more is kept as `machine-tokens.json.unreadable` |
+| `unsent-messages/<machine>-<thread id>.json` | app | A thread's messages that didn't get through yet (in a browser, in the page's storage), deleted as the user removes the machine |
+| `<name>.unreadable` | both | A file that couldn't be read, as it was before it was written over |
+| `machine-tokens.json` | app | Device tokens machines issued this app (over SSH, by pairing or as the same Tailscale user), with their certificates' fingerprints, by machine id |
 | `account-session.json` | app | Who's signed in to an agentZ account, with the session's token and the vault's key |
 | `machines/<machine>-copy.json`, `machines/viewed-<machine>.json` | app | A saved machine's local copy and the completions displayed of its threads, deleted with the machine |
 | `logs/input-latency.txt`, `logs/hangs.jsonl` | app | The last input-latency report, and the hangs the hang monitor saw (Developer diagnostics) |
@@ -675,9 +677,34 @@ servers keep API keys. Writes from background tasks go in the order they were as
 (`projects::OrderedWrites`), so an older one never lands over a newer. The server's own steady
 writes (threads, queues, accounts, transcripts, artifacts and attachments) go on
 saver threads too, so their `fsync`s don't stall its one state task; they're flushed when it
-exits or hands off, and a handoff then stops them before the new server owns the files. A `state.json` that's
-there but can't be read stops the server from starting, since an empty store would take every
-thread for deleted and remove its files. `state.json` is written only when what it keeps
+exits or hands off, and a handoff then stops them before the new server owns the files. What
+couldn't be written, as on a full disk, is kept and tried again every 10 seconds, and at once by
+a flush or as the saver ends (`projects::Saver`, `TranscriptSaver`): a thread opened meanwhile
+gets the conversation still waiting, not the older file, and Update Server is refused while the
+threads or a conversation can't be saved.
+
+A file that's there but can't be read (`projects::load_state`, `projects/src/unreadable.rs`;
+the app's through `storage::load_state`, in a browser too) leaves what can be read of it: a
+value that doesn't fit, as one another version of agentZ wrote, falls back to its default
+alone, or goes with the item of the list or map that can't do without it. Before anything is
+written over the file it's copied to `<name>.unreadable` beside it, one copy, the newest (renamed
+there when it can't even be copied), and the user is told once, in a prompt with what was left
+out, by its path in the JSON and never its value, and where the file is
+(`shell/unreadable_files.rs`): the app of its own as its window opens, and of a server's as it
+connects (`SessionSnapshot::unreadable_files`, until `UnreadableFilesSeen`). While some MCP
+server couldn't be read its sign-in is kept, a new account never gets the number of one whose
+folder is still there, an account whose Network exit couldn't be read has one that isn't
+reachable until it's chosen again, never Direct, and settings that weren't read whole don't go
+to the agentZ account over its own (`VaultPayload::as_base_of_unread`). A machine they lost
+wasn't removed: that start deletes nothing kept of it, and no later one the messages that never
+got through to it. The machines' tokens are read at each use, so a file that can't even be
+opened is an error there and stays where it is (`projects::try_load_state`). Files that hold a
+single switch just fall back. A transcript is set aside at once, and its thread says so in a
+notice; an entry that can't be read keeps its place, since turns and times are kept by it. A
+`state.json` that can't be read stops the server from starting, since a store without some
+thread would take it for deleted and remove its files.
+
+`state.json` is written only when what it keeps
 changes (`ProjectStore::changed`, `saved_revision`), not for what the server reports as
 threads run (git heads, statuses, terminals' programs and folders, favicons, copy statuses,
 local servers: `runtime_changed`), which clients still hear of through `revision`. The saver gets
@@ -3753,8 +3780,13 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   connection lost before the answer) or the server took it but lost it. Retry sends it again
   with the same id; its text stays until then, also across a reconnect. A queued row shows
   "Sending…" and "Not sent · Retry" the same way, but never "Not read yet": the queue, and
-  "Steering…" for a steered message, already say so. A pending row has no buttons, and the
-  queue's keys skip it.
+  "Steering…" for a steered message, already say so. A pending row has no buttons but Edit once
+  it didn't get through, and the queue's keys skip it.
+  Until the server has a message it's kept on this device (`thread_entity/unsent.rs`,
+  `unsent-messages/`), written as it's sent, so it comes back as "Not sent · Retry" with its
+  thread after the thread closed or the app quit. One the server took after all goes: the thread
+  shows its id, or the same words sent since. Edit (its pencil, in the conversation or the
+  queue) puts it back in the composer, before what's typed there.
 - **A local copy of threads** (`app/src/server_client/local_copy.rs`, with
   `local_copy/indexed_db.rs`; `thread_entity/resume.rs`): the app keeps, for each machine,
   the session as last taken in and the 20 threads opened most recently (`THREADS_KEPT`, the
@@ -3765,16 +3797,18 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   revision, `ResumeThread` for each thread open). What's drawn from the copy shows as not
   up to date the way a machine connecting always has, "Connecting…" until the session is in,
   and sending waits for the connection as before: nothing new is shown. It's kept in memory
-  for every machine, and written (2 seconds after a change) to
+  for every machine, taking in only the threads whose copy's revision moved, and written
+  (2 seconds after the last change, or every 30 while a turn keeps changing it, off the UI
+  thread and without waiting for the disk) to
   `machines/<machine>-copy.json` in the data directory for machines other than this Mac,
   whose server answers at once, and in a browser to IndexedDB (`agentZ-machine-copies`)
   only while what the browser writes outlives the tab (`web_storage::is_remembered`: signed
   in with Remember me, or not signed in, where the browser keeps its pairings as before).
   Delete local data deletes the database. A machine removed from the settings takes its copy,
-  which of its threads were seen and the token that lets this device in with it
-  (`machines/removed.rs`), also at the next start, for a save that was on its way; switched
-  off, it keeps them. The copy names the machine by its server's id, and one of another
-  machine, whose number is used again, isn't drawn.
+  which of its threads were seen, the messages that never got through to it and the token that
+  lets this device in with it (`machines/removed.rs`), the first two also at the next start,
+  for a save that was on its way; switched off, it keeps them. The copy names the machine by
+  its server's id, and one of another machine, whose number is used again, isn't drawn.
 - **Steer** (`server/queue_requests.rs`, `AgentThread::steer_message`, `claude_steering.rs`,
   picked in `design/thread/`): a queued message has Steer beside Send Now (`SteerQueuedMessage`), and
   Enter in the focused, empty composer steers the next one. An agent on ACP v2
@@ -7573,9 +7607,13 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
   settings looked like after the last sync, and is kept in `settings.json` itself
   (`AppSettings::account`, `AccountSync`), so that the two always match: a change made offline,
   or right before quitting, is still one after a restart, and a browser's tabs can't pair one's
-  settings with another's base. With no base, the first sync or settings that couldn't be read,
-  machines of both sides stay and a setting at its default yields to one that was set; where
-  both are, a desktop app keeps its own and a browser takes the account's.
+  settings with another's base. With no base, at the first sync, machines of both sides stay and
+  a setting at its default yields to one that was set; where both are, a desktop app keeps its
+  own and a browser takes the account's.
+  Settings that weren't read whole hold defaults where they couldn't be, and may miss a machine:
+  as the app starts, what they hold becomes the base (`settle_unread_settings`), so none of it
+  goes up as changed or removed here and the account's own comes back over it, while a machine,
+  shared skill or MCP server the account never had still goes up.
   A vault an app of 0.8.3 or before wrote (`VAULT_VERSION` 1) has everything stamped as changed
   at every sync, so a desktop app keeps its own settings over it.
   *Machines' numbers* are each device's own (`MachineProfile::id`), and This Mac is another

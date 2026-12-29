@@ -1,7 +1,7 @@
 //! What this device keeps of a machine goes with it: its conversations' copy
-//! (`server_client/local_copy.rs`), which threads were seen, and the token that lets this
-//! device in. Numbers are used again, so what's left would become the next machine's. One
-//! that's only switched off keeps it all.
+//! (`server_client/local_copy.rs`), which threads were seen, the messages that never got
+//! through to it, and the token that lets this device in. Numbers are used again, so what's
+//! left would become the next machine's. One that's only switched off keeps it all.
 
 use std::collections::BTreeSet;
 
@@ -11,16 +11,18 @@ use util::ResultExt as _;
 use super::{MachineId, Machines};
 use crate::app_settings::{AppSettingsStore, MachineProfile};
 use crate::server_client::local_copy;
+use crate::thread_entity::unsent;
 
 impl Machines {
     /// As the app starts: what was left by machines removed before, or written again by a
     /// save that was on its way as its machine was removed.
     pub(super) fn forget_removed_before(&mut self, cx: &mut Context<Self>) {
-        self.saved = AppSettingsStore::global(cx)
-            .read(cx)
-            .settings()
-            .machines
-            .clone();
+        let store = AppSettingsStore::global(cx).read(cx);
+        self.saved = store.settings().machines.clone();
+        // One the settings lost to a value that couldn't be read wasn't removed.
+        if !store.were_read_whole() {
+            return;
+        }
         let kept: BTreeSet<MachineId> = self
             .saved
             .iter()
@@ -45,7 +47,9 @@ impl Machines {
             return;
         }
         for profile in &removed {
-            local_copy::delete(MachineId::Remote(profile.id), cx).detach();
+            let machine = MachineId::Remote(profile.id);
+            local_copy::delete(machine, cx).detach();
+            unsent::forget_machine(machine);
         }
         self.forget_tokens(&removed, cx);
     }

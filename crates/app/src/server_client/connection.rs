@@ -127,7 +127,15 @@ impl ServerClient {
 
     fn apply_session(&mut self, response: Result<Response>, cx: &mut Context<Self>) {
         let session = match response {
-            Ok(Response::Session(session)) => session,
+            Ok(Response::Session(mut session)) => {
+                // Told once: neither kept with the machine's copy, nor sent again.
+                let unreadable = std::mem::take(&mut session.unreadable_files);
+                if !unreadable.is_empty() {
+                    cx.emit(ServerClientEvent::UnreadableFiles(unreadable));
+                    self.send(agentz_protocol::Request::UnreadableFilesSeen, cx);
+                }
+                session
+            }
             Ok(response) => {
                 log::error!("expected a session snapshot, got {response:?}");
                 return;
