@@ -244,38 +244,3 @@ fn phone_back_goes_through_what_is_open(cx: &mut TestAppContext) {
     assert_eq!(top(cx), BackEntry::Page(Route::Home));
     assert!(!back(cx));
 }
-
-/// Opened to read, a thread leaves its message box without the focus, which would bring up the
-/// keyboard, and scrolling back through it takes the focus from the box again.
-#[gpui::test]
-fn phone_threads_open_and_scroll_without_the_keyboard(cx: &mut TestAppContext) {
-    let key = init_shell_with_thread(cx);
-    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
-    phone_size(cx);
-    shell.update_in(cx, |shell, window, cx| shell.open_thread(key, window, cx));
-    cx.run_until_parked();
-    let is_typing = |cx: &mut gpui::VisualTestContext| {
-        cx.update(|window, _| {
-            window
-                .context_stack()
-                .iter()
-                .any(|context| context.contains("TextInput"))
-        })
-    };
-    assert!(!is_typing(cx));
-
-    let pill = cx.debug_bounds("phone-composer-pill").expect("the box");
-    cx.simulate_click(pill.center(), gpui::Modifiers::none());
-    cx.run_until_parked();
-    assert!(is_typing(cx));
-    let conversation = cx.debug_bounds("agent-conversation").expect("the thread");
-    cx.simulate_event(gpui::ScrollEvent {
-        position: conversation.center(),
-        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(12.))),
-        touch_phase: gpui::TouchPhase::Started,
-        source: gpui::ScrollSource::Touch,
-        modifiers: gpui::Modifiers::none(),
-    });
-    cx.run_until_parked();
-    assert!(!is_typing(cx));
-}

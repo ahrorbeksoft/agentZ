@@ -992,8 +992,21 @@ impl AgentView {
         AgentIcon::new(self.agent_icon(Color::Muted, cx), account_color)
     }
 
-    pub(crate) fn set_in_mobile_shell(&mut self, in_mobile_shell: bool) {
+    pub(crate) fn set_in_mobile_shell(
+        &mut self,
+        in_mobile_shell: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let left_the_phone = self.in_mobile_shell && !in_mobile_shell;
         self.in_mobile_shell = in_mobile_shell;
+        // Only a phone's page gives the conversation the focus. Elsewhere nothing would have it,
+        // and no shortcut would work.
+        if left_the_phone && self.focus_handle.is_focused(window) {
+            cx.defer_in(window, |this, window, cx| {
+                window.focus(&this.focus_handle(cx), cx);
+            });
+        }
     }
 
     pub(crate) fn agent_name(&self, cx: &App) -> SharedString {

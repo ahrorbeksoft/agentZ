@@ -269,6 +269,53 @@ fn what_takes_the_composers_place_is_where_it_was(cx: &mut TestAppContext) {
     }
 }
 
+/// A phone's thread opens to read: its message box has no focus, which would bring up the
+/// keyboard, until it's tapped, and scrolling the conversation takes the focus from it again.
+#[gpui::test]
+fn a_phones_thread_opens_and_scrolls_without_the_keyboard(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    cx.simulate_window_resize(cx.window_handle(), gpui::size(px(390.), px(844.)));
+    finish(&view, 3, cx);
+    let opens_typing = |cx: &mut VisualTestContext| {
+        let composer = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
+        view.read_with(cx, |view, cx| view.focus_handle(cx)) == composer
+    };
+    let is_typing = |cx: &mut VisualTestContext| {
+        view.update_in(cx, |view, window, cx| {
+            view.composer.focus_handle(cx).is_focused(window)
+        })
+    };
+    assert!(!opens_typing(cx));
+
+    click("phone-composer-pill", cx);
+    assert!(is_typing(cx));
+    assert!(opens_typing(cx), "left for a moment, it's typed in again");
+    let scroll = |source, cx: &mut VisualTestContext| {
+        let position = bounds("agent-conversation", cx).center();
+        cx.simulate_event(gpui::ScrollEvent {
+            position,
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(12.))),
+            touch_phase: gpui::TouchPhase::Started,
+            source,
+            modifiers: gpui::Modifiers::none(),
+        });
+        cx.run_until_parked();
+    };
+    scroll(gpui::ScrollSource::Pointer, cx);
+    assert!(is_typing(cx), "a wheel leaves it");
+    scroll(gpui::ScrollSource::Touch, cx);
+    assert!(!is_typing(cx));
+
+    // Turned on its side, wide enough for the desktop's page, whose keys need a focus.
+    click("phone-composer-pill", cx);
+    scroll(gpui::ScrollSource::Touch, cx);
+    view.update_in(cx, |view, window, cx| {
+        view.set_in_mobile_shell(false, window, cx)
+    });
+    cx.run_until_parked();
+    assert!(is_typing(cx));
+}
+
 /// On a phone a notice opens the composer's card, as the pill has no room for it. Once the
 /// message there is tapped, it keeps its focus when the notice goes.
 #[gpui::test]

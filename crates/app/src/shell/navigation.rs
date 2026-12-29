@@ -511,7 +511,9 @@ impl Shell {
                 if let ThreadView::Agent(view) = &open_thread.view {
                     // Known only once it's drawn otherwise, and it decides what has the focus.
                     let is_phone = crate::responsive::has_phone_chrome(window);
-                    view.update(cx, |view, _| view.set_in_mobile_shell(is_phone));
+                    view.update(cx, |view, cx| {
+                        view.set_in_mobile_shell(is_phone, window, cx)
+                    });
                 }
                 window.focus(&open_thread.view.focus_handle(cx), cx);
                 // What covers it takes the focus once it's drawn.
