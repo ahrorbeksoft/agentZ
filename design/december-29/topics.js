@@ -844,6 +844,92 @@
         }
       ],
       "type": "multi"
+    },
+    {
+      "id": "move-start",
+      "section": "Move a thread to another machine",
+      "title": "14.1 Where it starts, and what it asks",
+      "size": "large",
+      "rec": "A",
+      "now": "You picked this feature. Today a thread stays on the machine it began on.",
+      "nowImg": "options/141-now.png",
+      "options": [
+        {
+          "key": "A",
+          "name": "A dialog",
+          "desc": "From the thread’s menu, or its machine in the panel. You pick the machine and see what goes along, what stays and what stops, before anything happens.",
+          "img": "options/141-a.png",
+          "w": 840,
+          "h": 404
+        },
+        {
+          "key": "B",
+          "name": "Straight from the menu",
+          "desc": "One click and it goes. What stays or stops here you only hear afterwards.",
+          "img": "options/141-b.png",
+          "w": 561,
+          "h": 237
+        }
+      ]
+    },
+    {
+      "id": "move-arrive",
+      "section": "Move a thread to another machine",
+      "title": "14.2 When it’s there",
+      "size": "medium",
+      "rec": "A",
+      "now": "The thread opens on the other machine by itself, under a line that says it moved.",
+      "options": [
+        {
+          "key": "A",
+          "name": "It waits for you",
+          "desc": "As when you switch agents. Nothing is spent until you write.",
+          "img": "options/142-a.png",
+          "w": 561,
+          "h": 341
+        },
+        {
+          "key": "B",
+          "name": "The agent goes on at once",
+          "desc": "It’s told “Continue where you left off”, as in t3code. On a finished thread that spends usage for nothing.",
+          "img": "options/142-b.png",
+          "w": 561,
+          "h": 341
+        }
+      ]
+    },
+    {
+      "id": "move-rest",
+      "section": "Move a thread to another machine",
+      "title": "14.3 The rest",
+      "size": "large",
+      "rec": "A",
+      "now": "It goes with any pick above. The thread only lets go here once everything is safely there, and nothing is deleted on the old machine.",
+      "options": [
+        {
+          "key": "A",
+          "name": "As drawn",
+          "desc": "Cloning a project that isn’t there yet, while it moves, when it can’t, the old copy, and bringing it back.",
+          "img": "options/143-a.png",
+          "w": 1149,
+          "h": 879
+        }
+      ]
+    },
+    {
+      "id": "move-by-agent",
+      "section": "Move a thread to another machine",
+      "title": "14.4 May an agent ask for it?",
+      "size": "narrow",
+      "rec": "",
+      "now": "In t3code you can write “move this to my server” and the agent shows a card you accept. Choose None if you only want the menu.",
+      "options": [
+        {
+          "key": "A",
+          "name": "Yes, with a card I accept",
+          "desc": "It never moves by itself: nothing happens until you accept the card. Built after the rest."
+        }
+      ]
     }
   ];
   for (const topic of topics) {
