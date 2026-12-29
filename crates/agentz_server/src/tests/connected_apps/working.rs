@@ -417,3 +417,89 @@ async fn a_setting_a_tool_changes_is_no_default() {
     client.wait_until_ready(next).await;
     assert_eq!(models(&client, next).2, model);
 }
+
+/// Settings copied between accounts bring a mode that asks for less along, the account's own or
+/// Shared's: that's for the user to allow.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_mode_comes_along_with_copied_settings() {
+    let data_dir = tempfile::tempdir().expect("temp dir");
+    std::fs::create_dir_all(data_dir.path().join("agents")).expect("agents folder");
+    std::fs::write(
+        data_dir.path().join("agents/accounts.json"),
+        r#"{"mock": {"accounts": [{"id": 1}, {"id": 2}], "last_id": 2}}"#,
+    )
+    .expect("two accounts");
+    let project_dir = tempfile::tempdir().expect("temp dir");
+    let Some(server) = TestServer::start_with(data_dir, project_dir) else {
+        return;
+    };
+    let (mut client, _) = with_project(&server).await;
+    let app = App::works(&server);
+    let copy = |from: Value| {
+        let to = json!({"agentId": "mock", "account": 1, "from": from});
+        json!({"name": "agentz_account_copy_settings", "arguments": to})
+    };
+    app.does("agentz_tool_call", copy(json!(2))).await;
+
+    let agent_id = AgentId::new("mock");
+    let mode = |mode: Option<&'static str>| {
+        AgentSettingsChange::SetDefaultMode(mode.map(acp::SessionModeId::new))
+    };
+    let own = |mode| Request::UpdateAgentSettings {
+        agent_id: agent_id.clone(),
+        account: Some(AccountId(2)),
+        change: mode,
+    };
+    client.ok(own(mode(Some("bypassPermissions")))).await;
+    let why = app.is_refused("agentz_tool_call", copy(json!(2))).await;
+    assert!(why.contains("asks the user in a card"), "{why}");
+
+    client.ok(own(mode(None))).await;
+    client
+        .ok(Request::UpdateSharedAccountSettings {
+            agent_id: agent_id.clone(),
+            change: mode(Some("bypassPermissions")),
+        })
+        .await;
+    let why = app
+        .is_refused("agentz_tool_call", copy(json!("nothing")))
+        .await;
+    assert!(why.contains("asks the user in a card"), "{why}");
+}
+
+static LOGGED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Notes what the server logs of apps' calls, for the test below.
+struct AppsLog;
+
+impl log::Log for AppsLog {
+    fn enabled(&self, metadata: &log::Metadata) -> bool {
+        metadata.target().ends_with("server::connected_apps")
+    }
+
+    fn log(&self, record: &log::Record) {
+        if self.enabled(record.metadata())
+            && let Ok(mut logged) = LOGGED.lock()
+        {
+            logged.push(record.args().to_string());
+        }
+    }
+
+    fn flush(&self) {}
+}
+
+/// A name that isn't a tool's is the app's own text, of any length, and stays out of the log.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_tools_names_are_logged() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    log::set_logger(&AppsLog).expect("no other test takes the log");
+    log::set_max_level(log::LevelFilter::Info);
+    let app = App::new(&server, 77, "Logged app", AppLevel::Read);
+    app.is_refused("made up\nname", json!({})).await;
+    app.does("agentz_project_list", json!({})).await;
+    let logged = LOGGED.lock().expect("the log").join("|");
+    assert!(logged.contains("calls agentz_project_list"), "{logged}");
+    assert!(!logged.contains("made up"), "{logged}");
+}

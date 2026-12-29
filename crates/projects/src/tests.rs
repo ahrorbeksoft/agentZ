@@ -485,6 +485,24 @@ fn unsent_text_keeps_only_mentions_in_it() {
     assert!(unsent.unsent_mentions.is_empty());
 }
 
+/// Each time an app is connected again it has another id: the names of those that started
+/// nothing go first, so a thread still says who started it.
+#[test]
+fn an_app_that_started_a_thread_keeps_its_name() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut store = ProjectStore::load(None).expect("loads");
+    let project = store.add_project(dir.path().to_path_buf());
+    let app = |number: u128| ConnectedAppId(uuid::Uuid::from_u128(number));
+    let thread = store.add_thread(project, "Fix it", None).expect("a thread");
+    store.set_thread_creator(thread, ThreadCreator::App(app(1)));
+    for number in 1..=250 {
+        store.note_connected_app(app(number), "Claude Code");
+    }
+    assert_eq!(store.connected_app(app(1)), Some("Claude Code"));
+    assert_eq!(store.connected_app(app(2)), None);
+    assert_eq!(store.connected_app(app(250)), Some("Claude Code"));
+}
+
 #[test]
 fn saves_after_changes_pause() {
     let dir = tempfile::tempdir().expect("temp dir");

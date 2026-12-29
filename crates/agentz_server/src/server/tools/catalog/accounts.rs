@@ -10,7 +10,7 @@ use agent_client_protocol::v1::schema as acp;
 use agent_thread::AgentThread;
 use agentz_protocol::AgentSettingsChange;
 use agentz_protocol::accounts::{
-    AccountChange, AccountId, AtLimit, SettingsSource, SharedAccountSection,
+    AccountChange, AccountId, AtLimit, SettingsSource, SharedAccountSection, SharedAccountSettings,
 };
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::thread::ConnectionStatus;
@@ -269,21 +269,24 @@ fn account_copy_settings(
         SettingsSource::Account(from) => format!("account {from}"),
         _ => "nothing".to_string(),
     };
-    // A mode that asks for less comes along.
-    let must_ask = match from {
-        SettingsSource::Account(from) => {
-            let accounts = server.accounts.get(&agent_id);
-            accounts.account(from).is_some_and(|account| {
-                let settings = &account.settings;
-                settings.default_mode.is_some()
-                    || settings
-                        .default_config_options
-                        .keys()
-                        .any(|config_id| is_mode(server, &agent_id, config_id))
-            })
-        }
-        _ => false,
+    // A mode that asks for less comes along, Shared's too, which the account may not have used.
+    let accounts = server.accounts.get(&agent_id);
+    let copied = match from {
+        SettingsSource::Account(from) => accounts
+            .account(from)
+            .map(|account| accounts.with_shared(Some(from), account.settings.clone())),
+        _ => accounts
+            .shared
+            .as_ref()
+            .map(SharedAccountSettings::to_settings),
     };
+    let must_ask = copied.is_some_and(|settings| {
+        settings.default_mode.is_some()
+            || settings
+                .default_config_options
+                .keys()
+                .any(|config_id| is_mode(server, &agent_id, config_id))
+    });
     let mut action = bare(
         format!("Copy settings to {agent_id}'s account {account} from {from_label}"),
         vec![
