@@ -1,7 +1,9 @@
 //! Tests of moving a thread from the shell: where it's offered, the dialog's machines and
 //! words, and the thread as it goes.
 
-use agentz_protocol::thread_move::{MoveCheck, MoveRequest, MoveResponse, MoveState, StopsHere};
+use agentz_protocol::thread_move::{
+    AskedMove, MoveCheck, MoveRequest, MoveResponse, MoveState, StopsHere,
+};
 use agentz_protocol::{Request, Response};
 use gpui::{Entity, Modifiers, MouseButton, Pixels, TestAppContext, VisualTestContext, px, size};
 use projects::{ProjectsSnapshot, Thread, ThreadId, TurnFailure};
@@ -530,6 +532,32 @@ fn a_move_that_cant_start_says_why(cx: &mut TestAppContext) {
     window.click("move-failed-dismiss");
     assert!(!window.shows("move-failed"));
     assert_eq!(window.status(), None);
+}
+
+/// Try Again after a move an agent asked for says what goes on there, as the card did. Once the
+/// error is gone, a move from the menu doesn't.
+#[gpui::test]
+fn try_again_says_what_goes_on_there(cx: &mut TestAppContext) {
+    let mut window = open(1200., cx);
+    let mac = window.mac.clone();
+    let failed = MoveState::Failed {
+        reason: "The connection was lost.".into(),
+    };
+    let mut failed = moving(thread(5), 1, "devbox", failed);
+    if let Some(moving) = &mut failed.moving_to {
+        moving.asked = Some(AskedMove {
+            card: 7,
+            prompt: Some("Run all the tests.".into()),
+        });
+    }
+    change(&mac, vec![failed, beside()], window.cx);
+    window.click("move-try-again");
+    assert!(window.shows("move-goes-on"));
+    window.keys("escape");
+
+    change(&mac, vec![thread(5), beside()], window.cx);
+    window.open_dialog(None);
+    assert!(!window.shows("move-goes-on"));
 }
 
 /// The dialog and the bar fit a phone, with rows and buttons to tap, and the thread's sheet

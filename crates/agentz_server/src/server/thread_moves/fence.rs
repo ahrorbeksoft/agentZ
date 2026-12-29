@@ -90,6 +90,7 @@ fn arranges_thread(request: &Request) -> Option<ThreadId> {
         | Request::PinThread { thread_id, .. }
         | Request::UnpinThread(thread_id)
         | Request::SnoozeThread { thread_id, .. }
+        | Request::KeepSnoozed(thread_id)
         | Request::WakeThread(thread_id)
         | Request::DeleteThread(thread_id) => Some(*thread_id),
         _ => None,

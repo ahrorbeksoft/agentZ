@@ -410,6 +410,14 @@ pub static CATALOG_WORDINGS: &[(&str, CatalogWording)] = worded![
         "a device"
     ),
     (
+        "agentz_thread_move",
+        "Ask to move this thread",
+        "Asking to move this thread",
+        "Asked to move this thread",
+        [],
+        "this thread"
+    ),
+    (
         "agentz_device_revoke",
         "Revoke the device",
         "Revoking the device",

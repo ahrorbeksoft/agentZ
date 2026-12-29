@@ -118,6 +118,11 @@ impl ProjectStore {
                 ThreadStatus::AwaitingInput
             } else if let Some(failure) = failed {
                 ThreadStatus::Failed(failure)
+            } else if completed && store.is_thread_blocked(thread.id)
+                || completed && thread.accepted_move().is_some()
+            {
+                // Its card waits, which was told; or the user accepted that it moves now.
+                continue;
             } else if completed {
                 ThreadStatus::finished(thread)
             } else if started_waiting {

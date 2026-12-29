@@ -1,5 +1,6 @@
 //! Threads moving to other machines. Here: the machine one leaves, by itself.
 
+mod asked;
 mod back;
 mod between;
 mod halfway;

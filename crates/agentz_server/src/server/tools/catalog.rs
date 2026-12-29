@@ -79,7 +79,7 @@ pub(crate) const DECLARED_LIMIT: usize = 70_000;
 
 /// The tools whose `machine` argument names the thing they act on, not the machine the
 /// action goes to.
-const MACHINE_TARGET_TOOLS: [&str; 12] = [
+const MACHINE_TARGET_TOOLS: [&str; 13] = [
     "agentz_account_sync",
     "agentz_account_sync_remove",
     "agentz_account_sync_route",
@@ -92,6 +92,7 @@ const MACHINE_TARGET_TOOLS: [&str; 12] = [
     "agentz_machine_update_server",
     "agentz_machine_restart",
     "agentz_shared_use",
+    "agentz_thread_move",
 ];
 
 /// The tools the app does itself, whichever thread asks: no other machine's server runs them,
@@ -491,6 +492,7 @@ impl Server {
         }
         // The card is raised on the calling thread, whose machine does the step.
         if tool.tier == Tier::Card
+            && !MACHINE_TARGET_TOOLS.contains(&tool.name)
             && let Some(machine) = arguments.get("machine").and_then(Value::as_str)
             && self.is_other_machine(machine)
         {
@@ -663,7 +665,7 @@ impl Server {
     }
 
     /// The remote call's target: the app relays, and the machine is one it reaches.
-    fn remote_target(&self, machine: &str) -> Result<(), Failure> {
+    pub(super) fn remote_target(&self, machine: &str) -> Result<(), Failure> {
         let Some(peers) = self.relays.latest_peers() else {
             return Err(failure(
                 "machine_unavailable",

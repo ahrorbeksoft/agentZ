@@ -10,7 +10,8 @@
 use std::time::SystemTime;
 
 pub use projects::{
-    BranchTaken, LeftFolder, MoveId, MoveNote, MoveState, MovedFrom, MovedMachine, ThreadMove,
+    AskedMove, BranchTaken, LeftFolder, MoveId, MoveNote, MoveState, MovedFrom, MovedMachine,
+    ThreadMove,
 };
 use projects::{ProjectId, ThreadId};
 use serde::{Deserialize, Serialize};
@@ -23,6 +24,14 @@ use crate::agents::AgentId;
 pub enum MoveRequest {
     /// On the source: whether the thread can go, and what stays and stops. Changes nothing.
     Check { thread_id: ThreadId },
+    /// On the source: the user's yes to an agent's card ([`crate::thread::SetupKind::Move`]).
+    /// [`Self::Pack`] with this id follows once [`MoveCheck::working`] is over.
+    Accept {
+        id: MoveId,
+        thread_id: ThreadId,
+        card: u64,
+        to: MovedMachine,
+    },
     /// On the source: shuts the thread, pauses its agent and packs it.
     Pack {
         id: MoveId,
@@ -166,8 +175,11 @@ pub fn without_login(url: &str) -> String {
 /// What the user is told before a thread moves.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct MoveCheck {
-    /// Why it can't move now.
+    /// Why it can't move, whatever its agent does.
     pub refusal: Option<String>,
+    /// Why it has to wait: its agent or a subthread works, or waits for an answer. A move the
+    /// user accepted in a card goes on once that's over.
+    pub working: Option<String>,
     /// Commits of its work the other machine may have, the newest first.
     pub commits: Vec<String>,
     /// What stays on its machine, besides the files git ignores: "1 stash".

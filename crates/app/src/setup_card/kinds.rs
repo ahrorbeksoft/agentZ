@@ -31,10 +31,11 @@ pub(super) fn heading(card: &SetupCard) -> String {
             if *browsers { "a browser" } else { "a device" },
             card.machine
         ),
+        SetupKind::Move { .. } => "Move this thread to another machine?".to_string(),
     }
 }
 
-fn line(text: impl Into<SharedString>) -> Label {
+pub(super) fn line(text: impl Into<SharedString>) -> Label {
     Label::new(text).size(LabelSize::Custom(rems_from_px(CONTROL_TEXT_SIZE)))
 }
 
@@ -118,6 +119,7 @@ impl SetupCardView {
                         .into_any_element()
                 }))
                 .children(error.map(|error| card_error(id, error.into()))),
+            SetupKind::Move { .. } => body.children(self.render_move_body(cx)),
         };
         // What the user said that led here, dim, so a request they didn't make stands out.
         body.when(!self.card.because.is_empty(), |body| {
@@ -131,7 +133,12 @@ impl SetupCardView {
                     ),
             )
         })
-        .children(self.answer_error.clone().map(|error| card_error(id, error)))
+        .children(
+            self.answer_error
+                .clone()
+                .or_else(|| self.move_reason(cx))
+                .map(|error| card_error(id, error)),
+        )
         .into_any_element()
     }
 
@@ -329,6 +336,13 @@ impl SetupCardView {
                         .child(yes("setup-card-sign-in", label, answer))
                 }
             }
+            SetupKind::Move { .. } => footer
+                .child(named(
+                    "setup-card-not-now",
+                    id,
+                    no("setup-card-not-now", "Not Now", SetupAnswer::NotNow),
+                ))
+                .children(self.render_move_button(cx)),
             SetupKind::Pairing { started, .. } => {
                 if *started && self.offer.is_some() {
                     footer

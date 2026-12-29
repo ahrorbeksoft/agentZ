@@ -60,6 +60,8 @@ impl AgentView {
         }
         let sender = self.thread.read(cx).prompt_sender(index)?;
         Some(match sender {
+            // What it told itself, for after it moved to another folder or machine.
+            ThreadCreator::Thread(id) if id == self.thread_id => "Agent".into(),
             ThreadCreator::Thread(id) => self
                 .store
                 .read(cx)

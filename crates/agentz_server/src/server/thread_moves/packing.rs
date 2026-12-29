@@ -29,18 +29,42 @@ pub(super) struct PackedFolder {
 impl Server {
     /// What the dialog says before the user moves the thread. Changes nothing.
     pub(super) fn check_move(&mut self, client: ClientId, id: u64, thread_id: ThreadId) {
-        let Some(thread) = self.projects.thread(thread_id) else {
+        if self.projects.thread(thread_id).is_none() {
             return self.respond(client, id, Err(anyhow!("no such thread")));
-        };
+        }
+        self.look_whether_it_moves(thread_id, move |server, check| {
+            server.respond(
+                client,
+                id,
+                Ok(Response::MoveThread(MoveResponse::Check(check))),
+            )
+        });
+    }
+
+    /// Whether the thread can go, and what stays and stops.
+    pub(in crate::server) fn look_whether_it_moves(
+        &mut self,
+        thread_id: ThreadId,
+        done: impl FnOnce(&mut Server, MoveCheck) + Send + 'static,
+    ) {
         let mut check = MoveCheck {
             refusal: self.move_refusal(thread_id),
+            working: self.still_works(thread_id),
             commits: Vec::new(),
             stays: Vec::new(),
             stops: self.stops_with(thread_id),
-            continues_at: thread.continues_at,
+            continues_at: None,
         };
-        let subthreads = self.projects.thread_and_subthreads(thread_id).len() - 1;
-        let is_chat = thread.is_chat();
+        let mut is_chat = false;
+        if let Some(thread) = self.projects.thread(thread_id) {
+            check.continues_at = thread.continues_at;
+            is_chat = thread.is_chat();
+        }
+        let subthreads = self
+            .projects
+            .thread_and_subthreads(thread_id)
+            .len()
+            .saturating_sub(1);
         let folder = self.projects.thread_folder(thread_id);
         self.spawn_then(
             async move {
@@ -57,13 +81,7 @@ impl Server {
                 }
                 check
             },
-            move |server, check| {
-                server.respond(
-                    client,
-                    id,
-                    Ok(Response::MoveThread(MoveResponse::Check(check))),
-                )
-            },
+            done,
         );
     }
 

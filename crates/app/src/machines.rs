@@ -557,12 +557,14 @@ impl Machines {
                     this.sync_machine_ids(cx);
                     this.sync_found(cx);
                     this.settle_moves(cx);
+                    this.tell_waiting_moves();
                     cx.notify()
                 }),
                 cx.observe(&projects, |this, _, cx| {
                     this.sync_servers(cx);
                     this.settle_moves(cx);
                     this.tell_arrivals(cx);
+                    this.tell_waiting_moves();
                     cx.notify()
                 }),
                 cx.subscribe(&client, move |this, client, event, cx| match event {

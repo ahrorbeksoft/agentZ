@@ -43,6 +43,7 @@ impl AgentView {
     ) -> Vec<ComposerNotice> {
         self.render_move_failed_notice(cx)
             .into_iter()
+            .chain(self.render_accepted_notice(cx))
             .chain(self.render_moved_notice(cx))
             .chain(self.render_limit_notice(cx))
             .chain(self.render_account_notice(cx))

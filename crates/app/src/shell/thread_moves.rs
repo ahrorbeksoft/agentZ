@@ -7,6 +7,7 @@ use ui::prelude::*;
 use super::{OverlayKind, Shell, ThreadView};
 use crate::machines::{MachineId, ThreadKey};
 use crate::move_thread_dialog::{MoveThreadDialog, MoveThreadDialogEvent};
+use crate::move_thread_form::Picks;
 
 impl Shell {
     pub(super) fn open_move_dialog(
@@ -24,7 +25,8 @@ impl Shell {
             .read(cx)
             .thread(thread, cx)
             .is_some_and(|thread| thread.is_chat());
-        let dialog = cx.new(|cx| MoveThreadDialog::new(thread, to, is_chat, window, cx));
+        let picks = to.map_or(Picks::First, Picks::Machine);
+        let dialog = cx.new(|cx| MoveThreadDialog::new(thread, picks, is_chat, window, cx));
         let moves = cx.subscribe_in(&dialog, window, |this, _, event, window, cx| match event {
             MoveThreadDialogEvent::Move(new) => {
                 // What's typed and not sent goes along.

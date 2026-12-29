@@ -122,6 +122,8 @@ async fn combined_projects_show_how_their_copy_stands() {
             is_remote: false,
             machines: vec![PeerMachine {
                 name: "devbox".into(),
+                id: None,
+                host: None,
                 online: true,
             }],
             checkouts: vec![PeerCheckouts {

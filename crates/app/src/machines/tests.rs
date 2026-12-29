@@ -688,6 +688,8 @@ fn a_dropped_machines_commands_elsewhere_are_stopped(cx: &mut gpui::TestAppConte
                 is_remote: true,
                 machines: vec![PeerMachine {
                     name: "builder".into(),
+                    id: None,
+                    host: None,
                     online: true,
                 }],
                 checkouts: Vec::new(),

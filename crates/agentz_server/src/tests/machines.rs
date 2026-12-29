@@ -39,10 +39,14 @@ async fn agents_work_on_other_machines_through_the_app() {
         machines: vec![
             PeerMachine {
                 name: "devbox".into(),
+                id: None,
+                host: None,
                 online: true,
             },
             PeerMachine {
                 name: "laptop".into(),
+                id: None,
+                host: None,
                 online: false,
             },
         ],
@@ -62,6 +66,8 @@ async fn agents_work_on_other_machines_through_the_app() {
             is_remote: true,
             machines: vec![PeerMachine {
                 name: "mac".into(),
+                id: None,
+                host: None,
                 online: true,
             }],
             checkouts: vec![PeerCheckouts {
@@ -491,6 +497,8 @@ async fn agents_set_up_a_project_on_another_machine() {
         is_remote: false,
         machines: vec![PeerMachine {
             name: "devbox".into(),
+            id: None,
+            host: None,
             online: true,
         }],
         checkouts: vec![PeerCheckouts {
@@ -507,6 +515,8 @@ async fn agents_set_up_a_project_on_another_machine() {
             is_remote: true,
             machines: vec![PeerMachine {
                 name: "mac".into(),
+                id: None,
+                host: None,
                 online: true,
             }],
             checkouts: Vec::new(),
@@ -715,6 +725,8 @@ async fn a_command_elsewhere_ends_with_its_call() {
         is_remote: false,
         machines: vec![PeerMachine {
             name: "devbox".into(),
+            id: None,
+            host: None,
             online: true,
         }],
         checkouts: Vec::new(),

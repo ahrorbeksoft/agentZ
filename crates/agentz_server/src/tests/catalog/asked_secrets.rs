@@ -373,6 +373,8 @@ async fn a_secret_isnt_asked_for_another_machine() {
         &server,
         peers(vec![PeerMachine {
             name: "devbox".into(),
+            id: None,
+            host: None,
             online: true,
         }]),
     )

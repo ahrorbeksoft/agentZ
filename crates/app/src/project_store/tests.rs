@@ -91,6 +91,51 @@ fn a_thread_waiting_for_input_asks_for_attention(cx: &mut TestAppContext) {
     );
 }
 
+/// An agent's card asks once: the end of the turn that raised it isn't told as well, nor is one
+/// after which the thread moves.
+#[gpui::test]
+fn a_turn_that_ends_on_a_card_is_told_once(cx: &mut TestAppContext) {
+    let mut demo = Demo::new(cx);
+    let thread = demo
+        .server
+        .add_thread(demo.project, "Thread", None)
+        .expect("thread");
+    demo.show(thread, cx);
+    demo.server.set_thread_working(thread, true);
+    demo.show(thread, cx);
+    demo.server.set_thread_blocked(thread, true);
+    demo.show(thread, cx);
+    demo.server.set_thread_working(thread, false);
+    demo.show(thread, cx);
+    assert_eq!(
+        demo.attention(),
+        vec![(thread, ThreadStatus::PendingApproval)]
+    );
+
+    // Accepted while it works on.
+    demo.forget_attention();
+    demo.server.set_thread_blocked(thread, false);
+    demo.server.set_thread_working(thread, true);
+    demo.server.set_moving_to(
+        thread,
+        Some(projects::ThreadMove {
+            id: projects::MoveId("0".repeat(32)),
+            machine: projects::MovedMachine {
+                id: "devbox".into(),
+                label: "devbox".into(),
+                host: "devbox".into(),
+            },
+            state: projects::MoveState::Accepted,
+            left: None,
+            asked: None,
+        }),
+    );
+    demo.show(thread, cx);
+    demo.server.set_thread_working(thread, false);
+    demo.show(thread, cx);
+    assert_eq!(demo.attention(), vec![]);
+}
+
 /// A turn that left work in the background shows the thread waiting, and asks for
 /// attention only once that work is over.
 #[gpui::test]

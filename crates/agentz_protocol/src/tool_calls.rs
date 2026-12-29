@@ -28,6 +28,10 @@ pub struct Peers {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PeerMachine {
     pub name: String,
+    /// Its server's machine id, once the app has connected to it: each app has its own names.
+    pub id: Option<String>,
+    /// Its host name, for an app that doesn't have it.
+    pub host: Option<String>,
     pub online: bool,
 }
 

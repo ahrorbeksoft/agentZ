@@ -207,6 +207,8 @@ async fn artifacts_go_along_under_their_ids() {
             is_remote: false,
             machines: vec![agentz_protocol::PeerMachine {
                 name: "devbox1".into(),
+                id: None,
+                host: None,
                 online: true,
             }],
             checkouts: Vec::new(),

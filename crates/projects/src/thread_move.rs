@@ -47,11 +47,26 @@ pub struct ThreadMove {
     /// The folder as it was sent, to know it again when the thread comes back.
     #[serde(default)]
     pub left: Option<LeftFolder>,
+    /// An agent asked for it in a card the user accepted. Kept when it fails, for Try Again.
+    #[serde(default)]
+    pub asked: Option<AskedMove>,
+}
+
+/// What the user accepted when an agent asked for a move.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AskedMove {
+    /// The card's id.
+    pub card: u64,
+    /// What the agent goes on with there; without it the thread waits for the user.
+    pub prompt: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MoveState {
+    /// The user accepted what an agent asked, and the thread goes once its turn is over. Until
+    /// then it's as any other.
+    Accepted,
     /// Being packed and sent: it takes no messages, and goes on here if anything fails.
     Sending,
     /// The other machine was asked to take it over: only its answer ends this, since it may
@@ -126,6 +141,13 @@ pub enum BranchTaken {
 }
 
 impl Thread {
+    /// The move the user accepted, while the thread still works.
+    pub fn accepted_move(&self) -> Option<&ThreadMove> {
+        self.moving_to
+            .as_ref()
+            .filter(|moving| moving.state == MoveState::Accepted)
+    }
+
     /// Its last move failed, and the user hasn't seen why yet.
     pub fn could_not_move(&self) -> bool {
         self.moving_to

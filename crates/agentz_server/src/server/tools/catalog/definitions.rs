@@ -33,7 +33,8 @@ pub(super) enum Tier {
     /// The user confirms the change in a card first.
     Asks,
     /// The card is the yes and the user does the step in it: a login, an MCP sign-in, a
-    /// pairing (`tools/setup/interactive.rs`). Only on the thread's own machine.
+    /// pairing (`tools/setup/interactive.rs`), or picks where the thread moves
+    /// (`tools/setup/move_thread.rs`). Only on the thread's own machine.
     Card,
 }
 
@@ -561,6 +562,24 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
                 "keptOff": boolean(),
             }),
             &["name", "agentId", "keptOff"],
+        ),
+        tool(
+            "agentz_thread_move",
+            Tier::Card,
+            "Ask the user, in a card, to move this thread to another of their machines, with its conversation, branch and unsaved changes. For \"move this to my server\" or \"go on there\"; to have work done there and hear of it here, use delegate_task with machine. Call it rather than asking in chat: at a safe point, without finishing first, if they're leaving; after the work they want done here, if they said so. Then end your turn: it moves once they accept and the turn is over.",
+            json!({
+                "machine": {
+                    "type": "string",
+                    "maxLength": 256,
+                    "description": "By its name in orchestrator_capabilities' otherMachines. Leave it out when you can't tell which they mean: they pick in the card.",
+                },
+                "prompt": {
+                    "type": "string",
+                    "maxLength": 500,
+                    "description": "What you go on with there, in a few sentences, only if they want more done. The card shows it and the user accepts it too; the conversation goes along. Left out, the thread waits there for their message.",
+                },
+            }),
+            &[],
         ),
         tool(
             "agentz_shared_use",
@@ -1161,7 +1180,8 @@ mod tests {
         for tool in TOOLS.iter() {
             let machine = &tool.schema["properties"]["machine"];
             let is_targets = super::super::MACHINE_TARGET_TOOLS.contains(&tool.name);
-            if super::super::APP_TOOLS.contains(&tool.name) || tool.tier == Tier::Card {
+            let runs_here = super::super::APP_TOOLS.contains(&tool.name) || tool.tier == Tier::Card;
+            if runs_here && !is_targets {
                 assert!(machine.is_null(), "{}", tool.name);
             } else {
                 assert_eq!(*machine != super::machine(), is_targets, "{}", tool.name);

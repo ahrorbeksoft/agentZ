@@ -18,6 +18,7 @@ use super::{ClientId, Failure, Server, failure, tool_result};
 #[cfg(unix)]
 mod handed_over;
 pub(in crate::server) mod interactive;
+mod move_thread;
 
 /// What the action does with its result once it ran.
 pub(in crate::server) type Finish = Box<dyn FnOnce(&mut Server, Result<Value, Failure>) + Send>;
@@ -230,6 +231,8 @@ impl Server {
                 answer,
                 SetupAnswer::Allow | SetupAnswer::Deny | SetupAnswer::Cancel
             ),
+            // The yes names the machine ([`Self::accept_move`]).
+            SetupKind::Move { .. } => answer == SetupAnswer::NotNow,
         };
         anyhow::ensure!(fits, "that answer doesn't fit this card");
         let declined = match answer {
@@ -300,6 +303,9 @@ impl Server {
             };
             interactive::drop_session(self, &pending);
             self.fold_setup_card(key.0, key.1, "Not answered");
+            if !pending.kind.tells_agent() {
+                continue;
+            }
             self.finish_setup(
                 key.0,
                 pending.waiting,

@@ -74,7 +74,13 @@ impl Server {
     /// before it. A new workspace being made holds its first message and refuses others, as
     /// clients queue while it's made.
     fn message_waits(&self, thread_id: ThreadId) -> bool {
-        self.queues.has_messages(thread_id)
+        // One in the moment between the turn's end and the move would start another turn.
+        let is_accepted = self
+            .projects
+            .thread(thread_id)
+            .is_some_and(|thread| thread.accepted_move().is_some());
+        is_accepted
+            || self.queues.has_messages(thread_id)
             || self.threads.get(&thread_id).is_some_and(|thread| {
                 thread.is_working() || !thread.state.steering_messages.is_empty()
             })

@@ -11,20 +11,20 @@ use crate::machines::thread_moves::test_support::{
 use crate::machines::thread_moves::{Destination, NewMove};
 use crate::server_client::MachineStatus;
 
-const DEVBOX: MachineId = MachineId::Remote(1);
+pub(super) const DEVBOX: MachineId = MachineId::Remote(1);
 
 /// What the view asked of the shell.
 #[derive(Clone)]
-enum Asked {
+pub(super) enum Asked {
     Opens(ThreadKey),
     Confirms(ConfirmRequest),
     Moves(Option<MachineId>),
 }
 
-type Events = Rc<RefCell<Vec<Asked>>>;
+pub(super) type Events = Rc<RefCell<Vec<Asked>>>;
 
 /// This Mac with thread 5 as `here`, and devbox with thread 20 as `there`.
-fn machines(
+pub(super) fn machines(
     here: projects::Thread,
     there: Option<projects::Thread>,
     cx: &mut TestAppContext,
@@ -59,7 +59,7 @@ fn went() -> projects::Thread {
     )
 }
 
-fn open_with_events<'a>(
+pub(super) fn open_with_events<'a>(
     client: &Entity<ServerClient>,
     thread_id: u64,
     cx: &'a mut TestAppContext,
@@ -95,7 +95,7 @@ fn open_with_events<'a>(
     (view, events, cx)
 }
 
-fn set_offline(client: &Entity<ServerClient>, cx: &mut VisualTestContext) {
+pub(super) fn set_offline(client: &Entity<ServerClient>, cx: &mut VisualTestContext) {
     client.update(cx, |client, cx| {
         client.set_status_for_test(MachineStatus::Reconnecting("no route".into()), cx)
     });
@@ -284,6 +284,7 @@ fn the_newest_failure_shows(cx: &mut TestAppContext) {
                     agent_id: AgentId::new("mock"),
                     account: AccountChoice::Default,
                     same_login: false,
+                    card: None,
                 },
                 cx,
             )

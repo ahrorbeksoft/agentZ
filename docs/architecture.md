@@ -5581,7 +5581,7 @@ for `t3_`.
   a tier (`Tier::Read` answers at once, `Tier::Runs` needs the credential, `Tier::Asks`
   also needs the user in a card — exposure, copying, removal, spending and boot always
   ask; `Tier::Card` is a card that is its own yes: `agentz_account_login`,
-  `agentz_mcp_server_sign_in` and `agentz_device_pair`, on the thread's own machine
+  `agentz_mcp_server_sign_in`, `agentz_device_pair` and `agentz_thread_move`, on the thread's own machine
   only). A change takes an authenticated
   caller (`ToolCaller::Session`, from `AGENTZ_TOOL_TOKEN`) on a top-level thread — no
   task, not a native subagent — checked before the action builds so a denied caller
@@ -6959,7 +6959,7 @@ tests between two servers run the same one). `Request::MoveThread` holds the ste
 and taken only from apps.
 
 - **What a thread keeps** (`projects/src/thread_move.rs`): `Thread::moving_to` while it goes and
-  once it has (`Sending`, `Confirming`, `Moved`, or `Failed` until the user has seen why), with the
+  once it has (`Accepted`, `Sending`, `Confirming`, `Moved`, or `Failed` until the user has seen why), with the
   folder as it was sent; `Thread::moves` for each move that brought it here, with where its line
   goes in the conversation and the notes to show.
 - **The order**: Check (why not, what stays and stops), Prepare (which of its commits the other
@@ -7040,6 +7040,23 @@ and taken only from apps.
   (`TurnFailure::CouldNotMove`). What was queued may be meant for the other machine, so it waits
   until the user closes the notice, writes or sends it now. A failure before the thread's machine
   heard of the move (a clone's) is this app's alone (`FailedMove::is_untold`).
+- **An agent asks** (`agentz_thread_move`, `tools/setup/move_thread.rs`): "move this to my server
+  and run the tests there" raises a card (`SetupKind::Move`) with the dialog's form in it
+  (`setup_card/move_thread.rs`), the machine it named picked by its id, and nothing happens without
+  the user's yes. A page can talk an agent into asking, so the card's words are agentZ's own but for
+  what the agent goes on with there: in quotes, whole, one paragraph of at most 500 characters
+  without any that don't show, and sent exactly so. The call is answered at once, unlike the other
+  cards' (the thread can go only once the turn is over), and the agent never hears the answer. Asking
+  again is a new card with a new id, so a yes can't land on words that changed; a no, or Cancel after
+  a yes, refuses every machine until the user writes.
+- **After the yes** (`MoveRequest::Accept`) the thread is `Accepted`: it works on as any other, says
+  "Moves to devbox1 once the agent is done", and holds its queue. The app that said yes waits for
+  the turn, its subthreads' and their results (`MoveCheck::working`, which the dialog refuses for)
+  and then packs it. `Pack` is taken for that move and that machine only. That app gone, or the
+  server restarted, it's `Failed`; the thread archived or a message before the ask edited, it's off.
+  On the other machine the words are its first message, from the thread itself (`Imported::prompt`),
+  before the queue; without any it waits for the user. Try Again keeps them (`ThreadMove::asked`)
+  until the error is gone.
 - **Tests**: `tests/thread_moves/` moves threads between two servers with the mock agent and breaks
   the move at each step in four ways; `crates/agentz_server/tests/thread_moves.rs` kills a real
   server in the middle of an import. The app's run with clients that answer as servers do

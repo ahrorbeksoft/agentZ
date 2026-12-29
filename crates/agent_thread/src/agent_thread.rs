@@ -1151,6 +1151,14 @@ impl AgentThread {
         }
     }
 
+    /// Changes a folded card's line, for an answer the user took back.
+    pub fn refold_setup_card(&mut self, id: u64, outcome: &str) {
+        let cards = &mut self.view.state.setup_cards;
+        if let Some(card) = cards.iter_mut().find(|card| card.id == id) {
+            card.outcome = Some(outcome.to_string());
+        }
+    }
+
     /// Folds the card to `outcome` ("You allowed it", "Not answered", …). False if there's no
     /// open card of that id.
     pub fn answer_setup_card(&mut self, id: u64, outcome: &str) -> bool {

@@ -282,6 +282,7 @@ impl Server {
         prompt: Vec<PromptPart>,
         from: Option<ThreadCreator>,
     ) -> Result<Response> {
+        self.drop_move_asked_after(thread_id, entry);
         self.note_rewind(thread_id, entry)?;
         self.note_agents_edit(thread_id, entry, from)?;
         self.send_edited(thread_id, prompt, from)
@@ -395,6 +396,7 @@ impl Server {
             edit_handoff(&before, thread_id, &thread.title, &agent_name, budget),
         );
         let connection = ConnectionId::Thread(thread_id);
+        self.drop_move_asked_after(thread_id, entry);
         self.update_thread(connection, |thread| thread.replace_from(entry))?
             .context("only your own messages can be edited")?;
         self.note_agents_edit(thread_id, entry, from)?;

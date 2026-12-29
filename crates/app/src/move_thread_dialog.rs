@@ -13,11 +13,12 @@ use crate::dialog_layout::{
     dialog_surface, footer_button,
 };
 use crate::form_fields::{self, FocusNextField, FocusPreviousField};
+use crate::machines::ThreadKey;
 use crate::machines::thread_moves::NewMove;
-use crate::machines::{MachineId, ThreadKey};
-use crate::move_thread_form::MoveThreadForm;
+use crate::move_thread_form::{MoveThreadForm, Picks};
 
-const KEY_CONTEXT: &str = "MoveThreadDialog";
+/// The keys of the form, in an agent's card too.
+pub(crate) const KEY_CONTEXT: &str = "MoveThreadDialog";
 const DIALOG_WIDTH: Pixels = px(480.);
 
 pub fn init(cx: &mut App) {
@@ -63,12 +64,12 @@ impl Focusable for MoveThreadDialog {
 impl MoveThreadDialog {
     pub(crate) fn new(
         key: ThreadKey,
-        to: Option<MachineId>,
+        picks: Picks,
         is_chat: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let form = cx.new(|cx| MoveThreadForm::new(key, to, cx));
+        let form = cx.new(|cx| MoveThreadForm::new(key, picks, cx));
         let subscription = cx.observe(&form, |_, _, cx| cx.notify());
         window.focus(&form.focus_handle(cx), cx);
         Self {

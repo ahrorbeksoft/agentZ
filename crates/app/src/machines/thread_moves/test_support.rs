@@ -77,6 +77,7 @@ pub(crate) fn moving(mut thread: Thread, number: u8, to: &str, state: MoveState)
         machine: moved_machine(to),
         state,
         left: None,
+        asked: None,
     });
     thread
 }
@@ -182,7 +183,8 @@ pub(crate) fn answer_moves(
                     changed: Vec::new(),
                 },
                 MoveRequest::Import { .. } => MoveResponse::Imported { thread_id: MOVED },
-                MoveRequest::Receive { .. }
+                MoveRequest::Accept { .. }
+                | MoveRequest::Receive { .. }
                 | MoveRequest::Finish { .. }
                 | MoveRequest::Release { .. }
                 | MoveRequest::Drop { .. } => MoveResponse::Done,

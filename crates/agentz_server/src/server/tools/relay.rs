@@ -1066,7 +1066,7 @@ impl Server {
         capabilities["otherMachines"] = peers
             .machines
             .iter()
-            .map(|PeerMachine { name, online }| {
+            .map(|PeerMachine { name, online, .. }| {
                 let has_project = checkouts.is_some_and(|checkouts| {
                     checkouts
                         .checkouts

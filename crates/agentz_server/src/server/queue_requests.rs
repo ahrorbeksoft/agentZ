@@ -494,6 +494,7 @@ impl Server {
                     // Written for the other machine, maybe: it waits for Try Again, or for the
                     // user to go on here.
                     || thread.could_not_move()
+                    || thread.accepted_move().is_some()
             });
             if is_put_away
                 || thread.is_paused()

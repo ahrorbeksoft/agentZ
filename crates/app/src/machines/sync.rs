@@ -6,7 +6,6 @@ use agentz_protocol::{PeerMachine, Peers, Request, Response};
 use anyhow::{Result, bail};
 use collections::HashMap;
 use gpui::{App, AsyncApp, Context, Entity, Task};
-use ui::SharedString;
 use util::ResultExt as _;
 
 use crate::app_settings::{AppSettingsStore, MachineProfile};
@@ -556,12 +555,20 @@ impl Machines {
     /// its agents can work there.
     fn sync_peers(&mut self, cx: &mut Context<Self>) {
         let groups = self.project_groups(cx);
-        let machines: Vec<(MachineId, SharedString, bool)> = self
+        let machines: Vec<(MachineId, PeerMachine)> = self
             .clients
             .iter()
             .map(|client| {
                 let client = client.read(cx);
-                (client.machine(), client.label().clone(), client.is_online())
+                (
+                    client.machine(),
+                    PeerMachine {
+                        name: client.label().to_string(),
+                        id: client.machine_id(),
+                        host: client.hostname().map(str::to_string),
+                        online: client.is_online(),
+                    },
+                )
             })
             .collect();
         for client in self.clients.clone() {
@@ -571,11 +578,8 @@ impl Machines {
                 is_remote: machine != MachineId::Local,
                 machines: machines
                     .iter()
-                    .filter(|(other, _, _)| *other != machine)
-                    .map(|(_, name, online)| PeerMachine {
-                        name: name.to_string(),
-                        online: *online,
-                    })
+                    .filter(|(other, _)| *other != machine)
+                    .map(|(_, peer)| peer.clone())
                     .collect(),
                 checkouts: peer_checkouts(&groups, machine, |machine| {
                     self.label(machine, cx).to_string()

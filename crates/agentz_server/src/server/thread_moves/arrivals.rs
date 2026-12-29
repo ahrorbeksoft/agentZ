@@ -15,7 +15,7 @@ use agentz_protocol::thread_move::{MoveId, MoveResponse, PackedFile};
 use agentz_protocol::{ConnectionId, Response};
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use collections::HashMap;
-use projects::{ProjectId, ThreadId};
+use projects::{ProjectId, ThreadCreator, ThreadId};
 use util::ResultExt as _;
 
 use super::super::{ClientId, Server};
@@ -366,6 +366,7 @@ impl Server {
         // Its title was generated already, or is the user's.
         self.generated_titles.insert(thread_id);
         let artifacts = std::mem::take(&mut imported.artifacts);
+        let prompt = imported.prompt.take();
         let copy = if imported.takes_up {
             self.projects.take_up_thread(imported.thread)
         } else {
@@ -378,7 +379,7 @@ impl Server {
             move |server, saved| {
                 if saved {
                     server.artifacts.adopt(artifacts);
-                    server.imported(import, thread_id);
+                    server.imported(import, thread_id, prompt);
                     return;
                 }
                 if let Some((project_id, path)) = new_workspace {
@@ -396,7 +397,7 @@ impl Server {
     }
 
     /// The thread is on disk, and so on this machine for good.
-    fn imported(&mut self, import: Import, thread_id: ThreadId) {
+    fn imported(&mut self, import: Import, thread_id: ThreadId, prompt: Option<String>) {
         log::info!("thread {} came from another machine", thread_id.0);
         self.answer_import(import.id, Answer::Imported(thread_id));
         // Shown as the copy that stayed, until now.
@@ -407,6 +408,15 @@ impl Server {
             .and_then(|thread| thread.continues_at)
         {
             self.wait_until(thread_id, at);
+        }
+        // What the user accepted for the agent to go on with, before what they queued. Sent here
+        // alone, never as the answer is given again.
+        if let Some(prompt) = prompt {
+            self.update_thread(ConnectionId::Thread(thread_id), |thread| {
+                thread.send_from(prompt, ThreadCreator::Thread(thread_id))
+            })
+            .context("going on with a moved thread")
+            .log_err();
         }
         // What was queued goes to its agent as it would have there.
         if self.queues.has_messages(thread_id) {

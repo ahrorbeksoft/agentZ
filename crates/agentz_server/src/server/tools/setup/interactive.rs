@@ -49,6 +49,9 @@ impl Server {
         arguments: &Map<String, Value>,
         waiting: (ClientId, u64),
     ) -> Option<Result<Value, Failure>> {
+        if tool == super::move_thread::MOVE_TOOL {
+            return self.ask_to_move(thread_id, arguments, waiting);
+        }
         let prompt = match tool {
             "agentz_account_login" => match self.login_prompt(arguments) {
                 Ok(Some(prompt)) => prompt,
@@ -207,7 +210,9 @@ pub(in crate::server) fn answer_interactive(
             Ok(Response::Ok)
         }
         SetupKind::Pairing { browsers, .. } => start_pairing(server, key, browsers),
-        SetupKind::Confirm { .. } => anyhow::bail!("that answer doesn't fit this card"),
+        SetupKind::Confirm { .. } | SetupKind::Move { .. } => {
+            anyhow::bail!("that answer doesn't fit this card")
+        }
     }
 }
 
@@ -350,6 +355,9 @@ pub(super) fn decline(
     drop_session(server, &pending);
     server.fold_setup_card(key.0, key.1, outcome);
     server.refuse_again(&pending, key.0);
+    if !pending.kind.tells_agent() {
+        return Ok(Response::Ok);
+    }
     server.finish_setup(
         key.0,
         pending.waiting,
@@ -469,7 +477,7 @@ fn card_place(kind: &SetupKind) -> Option<SettingsPlace> {
         SetupKind::Login { agent_id, .. } => Some(SettingsPlace::Agent(agent_id.clone())),
         SetupKind::McpSignIn { .. } => settings_place("agentz_mcp_server_sign_in", &Map::new()),
         SetupKind::Pairing { .. } => settings_place("agentz_device_pair", &Map::new()),
-        SetupKind::Confirm { .. } => None,
+        SetupKind::Confirm { .. } | SetupKind::Move { .. } => None,
     }
 }
 

@@ -20,7 +20,8 @@ use agentz_protocol::agents::AgentId;
 use agentz_protocol::terminal::TerminalKey;
 use agentz_protocol::thread::BackgroundTaskKind;
 use agentz_protocol::thread_move::{
-    MoveId, MoveRequest, MoveResponse, MoveState, MovedMachine, Release, StopsHere, ThreadMove,
+    AskedMove, MoveId, MoveRequest, MoveResponse, MoveState, MovedMachine, Release, StopsHere,
+    ThreadMove,
 };
 use agentz_protocol::{ConnectionId, PromptPart, Response};
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
@@ -38,6 +39,9 @@ pub(super) const RESET_RETRY: Duration = Duration::from_secs(5);
 
 pub(super) struct ThreadMoves {
     outgoing: HashMap<MoveId, Outgoing>,
+    /// The moves the user accepted in an agent's card that wait for its turn to end, and the app
+    /// each waits in.
+    accepted: HashMap<MoveId, (ThreadId, ClientId)>,
     arrivals: arrivals::Arrivals,
     /// The threads opened while they moved, or after: they show their conversation, and no
     /// agent runs in them.
@@ -48,6 +52,7 @@ impl ThreadMoves {
     pub(super) fn load(data_dir: &Path) -> Self {
         Self {
             outgoing: HashMap::default(),
+            accepted: HashMap::default(),
             arrivals: arrivals::Arrivals::load(data_dir),
             stand_ins: HashSet::default(),
         }
@@ -78,6 +83,14 @@ impl Server {
         }
         let result = match request {
             MoveRequest::Check { thread_id } => return self.check_move(client, id, thread_id),
+            MoveRequest::Accept {
+                id: move_id,
+                thread_id,
+                card,
+                to,
+            } => self
+                .accept_move(client, move_id, thread_id, card, to)
+                .map(|()| MoveResponse::Done),
             MoveRequest::Pack {
                 id: move_id,
                 thread_id,
@@ -156,7 +169,7 @@ impl Server {
         self.respond(client, id, result.map(Response::MoveThread));
     }
 
-    /// Why the thread can't move as things are now.
+    /// Why the thread can't move, whatever its agent does ([`Self::still_works`] for that).
     fn move_refusal(&self, thread_id: ThreadId) -> Option<String> {
         let Some(thread) = self.projects.thread(thread_id) else {
             return Some("The thread is gone.".into());
@@ -199,10 +212,19 @@ impl Server {
         if self.handing_off {
             return Some("agentZ is updating its server. Try again in a moment.".into());
         }
+        let has_login = self
+            .threads
+            .get(&thread_id)
+            .is_some_and(|running| running.state.authenticating.is_some());
+        if has_login {
+            return Some("A login is open. Finish or cancel it, then move the thread.".into());
+        }
+        None
+    }
+
+    /// Why the thread has to wait before it can move.
+    fn still_works(&self, thread_id: ThreadId) -> Option<String> {
         if let Some(running) = self.threads.get(&thread_id) {
-            if running.state.authenticating.is_some() {
-                return Some("A login is open. Finish or cancel it, then move the thread.".into());
-            }
             if !running.state.permission_requests.is_empty() || running.is_held_by_input() {
                 return Some(
                     "The agent is waiting for your answer. Answer it or stop it, then move it."
@@ -278,18 +300,37 @@ impl Server {
     /// Shuts the thread and pauses its agent, then packs it.
     fn start_move(&mut self, id: MoveId, outgoing: Outgoing, to: MovedMachine) -> Result<()> {
         let thread_id = outgoing.thread_id;
-        ensure!(id.is_valid(), "that isn't a move's id");
         ensure!(
             to.id != self.machine.id,
             "the thread is on that machine already"
         );
-        ensure!(
-            self.projects.thread_moved_by(&id).is_none() && !self.moves.outgoing.contains_key(&id),
-            "that move was made already"
-        );
-        if let Some(reason) = self.move_refusal(thread_id) {
+        let before = self
+            .projects
+            .thread(thread_id)
+            .and_then(|thread| thread.moving_to.clone());
+        match before
+            .as_ref()
+            .filter(|before| before.state == MoveState::Accepted)
+        {
+            Some(accepted) if accepted.id != id || accepted.machine.id != to.id => {
+                bail!("The thread moves to {} already.", accepted.machine.label)
+            }
+            Some(_) => {}
+            None => self.ensure_new_move(&id)?,
+        }
+        if let Some(reason) = self
+            .move_refusal(thread_id)
+            .or_else(|| self.still_works(thread_id))
+        {
             bail!(reason);
         }
+        // The user moved it another way than the agent asked, whose words they didn't accept.
+        self.close_move_card(thread_id, "You moved it");
+        self.moves.accepted.remove(&id);
+        // Try Again's dialog shows what the agent goes on with, as the card did.
+        let asked = before
+            .filter(|before| matches!(before.state, MoveState::Accepted | MoveState::Failed { .. }))
+            .and_then(|before| before.asked);
         let pauses = match self.threads.get_mut(&thread_id) {
             // An agent that's still starting, or that can't, has nothing to keep: the next look
             // at the thread starts it again.
@@ -309,6 +350,7 @@ impl Server {
                 machine: to,
                 state: MoveState::Sending,
                 left: None,
+                asked,
             }),
         );
         if pauses {
@@ -327,6 +369,84 @@ impl Server {
             self.pack_thread(thread_id);
         }
         Ok(())
+    }
+
+    fn ensure_new_move(&self, id: &MoveId) -> Result<()> {
+        ensure!(id.is_valid(), "that isn't a move's id");
+        ensure!(
+            self.projects.thread_moved_by(id).is_none() && !self.moves.outgoing.contains_key(id),
+            "that move was made already"
+        );
+        Ok(())
+    }
+
+    /// Keeps the user's yes to an agent's card until `client`, who said it, packs the thread.
+    pub(super) fn start_accepted(
+        &mut self,
+        client: ClientId,
+        id: MoveId,
+        thread_id: ThreadId,
+        to: MovedMachine,
+        asked: AskedMove,
+    ) -> Result<()> {
+        self.ensure_new_move(&id)?;
+        ensure!(
+            to.id != self.machine.id,
+            "the thread is on that machine already"
+        );
+        let accepted = self
+            .projects
+            .thread(thread_id)
+            .and_then(|thread| thread.accepted_move());
+        if let Some(accepted) = accepted {
+            bail!("The thread moves to {} already.", accepted.machine.label);
+        }
+        self.forget_move_failure(thread_id);
+        self.moves.accepted.insert(id.clone(), (thread_id, client));
+        self.projects.set_moving_to(
+            thread_id,
+            Some(ThreadMove {
+                id,
+                machine: to,
+                state: MoveState::Accepted,
+                left: None,
+                asked: Some(asked),
+            }),
+        );
+        Ok(())
+    }
+
+    /// The accepted move is off, as what the agent asked is: the thread stays as any other.
+    pub(super) fn call_off_move(&mut self, thread_id: ThreadId) {
+        self.moves
+            .accepted
+            .retain(|_, (accepted, _)| *accepted != thread_id);
+        let is_accepted = self
+            .projects
+            .thread(thread_id)
+            .is_some_and(|thread| thread.accepted_move().is_some());
+        if is_accepted {
+            self.projects.set_moving_to(thread_id, None);
+        }
+    }
+
+    /// Calls off the accepted moves of threads that were put away or deleted since, by anyone.
+    /// Archiving one ends its turn, so it would leave just then.
+    pub(super) fn check_accepted_moves(&mut self) {
+        let off: Vec<ThreadId> = self
+            .moves
+            .accepted
+            .values()
+            .map(|(thread_id, _)| *thread_id)
+            .filter(|thread_id| {
+                self.projects
+                    .thread(*thread_id)
+                    .is_none_or(|thread| thread.archived_at.is_some())
+            })
+            .collect();
+        for thread_id in off {
+            self.call_off_move(thread_id);
+        }
     }
 
     /// The thread's agent paused: everything it sent is in the thread, which is packed now.
@@ -352,6 +472,7 @@ impl Server {
             .set_move_state(thread_id, MoveState::Moved { thread_id: there });
         self.artifacts.lists_changed();
         self.projects.set_continues_at(thread_id, None);
+        self.log_asked_move(thread_id);
         self.moves.outgoing.remove(id);
         self.follow_ups.remove(&thread_id);
         self.stop_agent(thread_id);
@@ -391,6 +512,9 @@ impl Server {
             .outgoing
             .get(id)
             .and_then(|outgoing| outgoing.client);
+        if state == MoveState::Accepted {
+            return self.release_accepted(thread_id, id, why);
+        }
         let failed = match (state, why) {
             (MoveState::Sending, Release::Cancelled) => None,
             (MoveState::Sending, Release::Failed(reason))
@@ -425,6 +549,35 @@ impl Server {
         };
         self.let_go_on(thread_id, failed);
         Ok(())
+    }
+
+    /// Ends a move the user accepted before its thread could go.
+    fn release_accepted(&mut self, thread_id: ThreadId, id: &MoveId, why: Release) -> Result<()> {
+        match why {
+            Release::Cancelled => {
+                let card = self
+                    .projects
+                    .thread(thread_id)
+                    .and_then(|thread| thread.accepted_move())
+                    .and_then(|moving| moving.asked.as_ref())
+                    .map(|asked| asked.card);
+                self.call_off_move(thread_id);
+                if let Some(card) = card {
+                    self.accepted_move_cancelled(thread_id, card);
+                }
+            }
+            Release::Failed(reason) => self.accepted_failed(thread_id, id, reason),
+            why => bail!("the thread hasn't left yet, so its move can't be ended as {why:?}"),
+        }
+        Ok(())
+    }
+
+    /// The accepted move ended before the thread left, which goes on here, its turn too.
+    fn accepted_failed(&mut self, thread_id: ThreadId, id: &MoveId, reason: String) {
+        self.moves.accepted.remove(id);
+        self.projects
+            .set_move_state(thread_id, MoveState::Failed { reason });
+        self.show_failed_move(thread_id);
     }
 
     /// The list says it too, as nobody may be looking at the thread.
@@ -634,6 +787,17 @@ impl Server {
             }
         }
         self.sender_gone(client);
+        // Nor does a thread leave hours after the yes, for another app to see to.
+        let accepted: Vec<(MoveId, ThreadId)> = self
+            .moves
+            .accepted
+            .iter()
+            .filter(|(_, (_, accepted_by))| *accepted_by == client)
+            .map(|(id, (thread_id, _))| (id.clone(), *thread_id))
+            .collect();
+        for (id, thread_id) in accepted {
+            self.accepted_failed(thread_id, &id, "The connection was lost.".into());
+        }
         for (id, thread_id) in lost {
             if self.is_being_sent(thread_id) {
                 self.move_failed(&id, "The connection was lost.");
@@ -698,7 +862,7 @@ impl Server {
             .projects
             .threads()
             .iter()
-            .filter(|thread| self.is_being_sent(thread.id))
+            .filter(|thread| self.is_being_sent(thread.id) || thread.accepted_move().is_some())
             .map(|thread| thread.id)
             .collect();
         for thread_id in sending {

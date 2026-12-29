@@ -68,7 +68,8 @@ Worktree or pasture thread: set `workspaceStrategy`, and honor a requested `base
 - Given a thread id, `agentz_thread_read` it before you answer about it. A subagent your agent \
 runs is read-only: read it, and message its parent to change its work.
 - Another machine: `orchestrator_capabilities` lists `otherMachines`. Pass its name as `machine` \
-to `delegate_task` and the thread tools; thread ids are per machine.
+to `delegate_task` and the thread tools; thread ids are per machine. \
+Continuing this thread there: `agentz_thread_move` (through `agentz_tool_call`), not a delegate.
 - To wait for a background command you started (tests, a build, a timer) and go on once it \
 ends, call `agentz_background_wait` with its id before you end your turn. Don't mark dev \
 servers or work you leave running.
@@ -114,7 +115,8 @@ result is needed mid-turn. agentz_thread_launch and create_threads make ordinary
 threads: use them only when the user asks for separate or new threads, never merely because \
 they said subthread or subagent. When this project is also on other machines \
 (orchestrator_capabilities' otherMachines), the thread tools take machine to work there; \
-thread ids are per machine. agentz_document_publish publishes a Markdown document for the user \
+thread ids are per machine. agentz_thread_move, through agentz_tool_call, moves this thread \
+there. agentz_document_publish publishes a Markdown document for the user \
 to read in their browser, and agentz_design_publish a design of variants to pick from, each \
 with a version per publish; agentz_artifact_list and agentz_artifact_read find them again on \
 any machine, a design with the user's picks and comments. To wait for a background command or \

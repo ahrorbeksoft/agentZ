@@ -100,6 +100,8 @@ pub(crate) struct Imported {
     pub artifacts: Vec<Artifact>,
     /// It takes the place of the copy that stayed of it, with the same id.
     pub takes_up: bool,
+    /// What its agent goes on with, which the user accepted.
+    pub prompt: Option<String>,
 }
 
 /// Makes the thread, or nothing.
@@ -297,6 +299,12 @@ async fn make(import: &Import, noted: &Mutex<ImportUndo>) -> Result<Imported> {
             .as_ref()
             .and_then(|workspace| workspace.branch.clone()),
     };
+    let prompt = packed
+        .thread
+        .moving_to
+        .as_ref()
+        .and_then(|moving| moving.asked.as_ref())
+        .and_then(|asked| asked.prompt.clone());
     let (thread, queue) = tokio::task::spawn_blocking(move || files.write(packed))
         .await
         .context("writing the conversation")??;
@@ -306,6 +314,7 @@ async fn make(import: &Import, noted: &Mutex<ImportUndo>) -> Result<Imported> {
         queue,
         artifacts,
         takes_up: came_back.is_some(),
+        prompt,
     })
 }
 
@@ -390,6 +399,7 @@ impl Files {
             ],
             packed.is_windows,
         )
+        .with_own_thread(packed.thread.id, self.thread_id)
         .with_artifacts(
             packed
                 .artifacts
@@ -535,6 +545,7 @@ impl Files {
             stopped_at_block: false,
             snoozed_until: None,
             snoozed_at: None,
+            snooze_kept: false,
             task: None,
             started_in: None,
             planned_workspace: None,

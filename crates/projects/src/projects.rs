@@ -33,7 +33,8 @@ pub use thread::{
     TerminalCommand, Thread, UnsentMention,
 };
 pub use thread_move::{
-    BranchTaken, LeftFolder, MoveId, MoveNote, MoveState, MovedFrom, MovedMachine, ThreadMove,
+    AskedMove, BranchTaken, LeftFolder, MoveId, MoveNote, MoveState, MovedFrom, MovedMachine,
+    ThreadMove,
 };
 pub use turn_failure::TurnFailure;
 

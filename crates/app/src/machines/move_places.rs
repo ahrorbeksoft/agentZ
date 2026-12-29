@@ -111,7 +111,10 @@ impl Machines {
             store.thread_status(key.thread),
             Some(ThreadStatus::Working | ThreadStatus::Moving)
         );
-        Some(!works && self.is_online(key.machine, cx) && self.running_move(key).is_none())
+        let waits = thread.accepted_move().is_some();
+        Some(
+            !works && !waits && self.is_online(key.machine, cx) && self.running_move(key).is_none(),
+        )
     }
 
     fn has_machine_beside(&self, machine: MachineId, cx: &App) -> bool {

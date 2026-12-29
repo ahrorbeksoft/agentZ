@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use agentz_protocol::Request;
 use agentz_protocol::Response;
 use agentz_protocol::agents::AgentId;
-use agentz_protocol::thread_move::{MoveCheck, MoveRequest, MoveResponse};
+use agentz_protocol::thread_move::{MoveCheck, MoveRequest, MoveResponse, MovedMachine};
 use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, FocusHandle, Focusable, Pixels, SharedString,
     Subscription, Task, Window,
@@ -17,6 +17,7 @@ use text_input::{TextInput, TextInputEvent};
 use ui::{ContextMenu, PopoverMenu, prelude::*};
 
 use crate::agent_icons::agent_logo_or;
+use crate::controls::CONTROL_TEXT_SIZE;
 use crate::dialog_layout::{dialog_input, in_sheet};
 use crate::form_fields::focus_next_field;
 use crate::machines::move_places::{MovePlace, ProjectThere};
@@ -29,6 +30,19 @@ use crate::times::format_moment;
 
 const ROW_HEIGHT: Pixels = px(32.);
 const TOUCH_ROW_HEIGHT: Pixels = px(44.);
+
+/// Which machine is picked as the form shows.
+pub(crate) enum Picks {
+    /// The first that has the project.
+    First,
+    Machine(MachineId),
+    /// An agent's card: the machine it named, or the first that has the project, and what it
+    /// goes on with there.
+    Card {
+        machine: Option<MovedMachine>,
+        prompt: Option<String>,
+    },
+}
 
 pub(crate) struct MoveThreadForm {
     key: ThreadKey,
@@ -43,6 +57,13 @@ pub(crate) struct MoveThreadForm {
     is_folder_typed: bool,
     /// What the thread's machine says of it; `None` while it's asked.
     check: Option<Result<MoveCheck, SharedString>>,
+    /// The form is in an agent's card, which may be answered while the agent works.
+    is_card: bool,
+    /// The machine the agent named, until the user picks: found by its id, as this app may call
+    /// it something else, or not have it.
+    named: Option<MovedMachine>,
+    /// What the agent goes on with there.
+    prompt: Option<SharedString>,
     /// What the check was of, to ask again once that changed.
     checked: Option<(bool, Option<ThreadStatus>)>,
     machines_focus: FocusHandle,
@@ -57,9 +78,20 @@ impl Focusable for MoveThreadForm {
 }
 
 impl MoveThreadForm {
-    /// With `to`, that machine is picked; else the first that has the project.
-    pub(crate) fn new(key: ThreadKey, to: Option<MachineId>, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(key: ThreadKey, picks: Picks, cx: &mut Context<Self>) -> Self {
         let machines = Machines::global(cx);
+        let is_card = matches!(picks, Picks::Card { .. });
+        let (picked, named, prompt) = match picks {
+            Picks::First => (None, None, None),
+            Picks::Machine(machine) => (Some(machine), None, None),
+            Picks::Card { machine, prompt } => (None, machine, prompt),
+        };
+        // A move an agent asked for failed: Try Again takes what it goes on with along.
+        let prompt = prompt.or_else(|| {
+            let thread = machines.read(cx).thread(key, cx)?;
+            let asked = thread.moving_to.as_ref()?.asked.as_ref()?;
+            asked.prompt.clone().filter(|_| thread.could_not_move())
+        });
         let folder_input = cx.new(|cx| TextInput::new("Folder", cx).tab_stop());
         let subscriptions = vec![
             cx.observe(&machines, |this, _, cx| this.sync(cx)),
@@ -75,18 +107,21 @@ impl MoveThreadForm {
             key,
             machines,
             places: Vec::new(),
-            picked: to,
+            picked,
             folder_index: 0,
             folder_input,
             is_folder_typed: false,
             check: None,
+            is_card,
+            named,
+            prompt: prompt.map(SharedString::from),
             checked: None,
             machines_focus: cx.focus_handle().tab_stop(true),
             _check: Task::ready(()),
             _subscriptions: subscriptions,
         };
         this.sync(cx);
-        if this.picked.is_none() {
+        if this.picked.is_none() && this.named.is_none() {
             let usable = |place: &&MovePlace| place.unusable.is_none();
             let first = this
                 .places
@@ -104,8 +139,33 @@ impl MoveThreadForm {
         this
     }
 
+    /// Whether there's a machine to pick at all.
+    pub(crate) fn has_machines(&self) -> bool {
+        !self.places.is_empty()
+    }
+
+    pub(crate) fn is_chat(&self, cx: &App) -> bool {
+        self.machines
+            .read(cx)
+            .thread(self.key, cx)
+            .is_some_and(|thread| thread.is_chat())
+    }
+
     /// The machines changed: their rows, and what the thread's own says, when it's news.
     fn sync(&mut self, cx: &mut Context<Self>) {
+        if let Some(named) = &self.named {
+            let found = self
+                .machines
+                .read(cx)
+                .with_machine_id(&named.id, cx)
+                .map(|client| client.read(cx).machine())
+                .filter(|machine| *machine != self.key.machine);
+            if found != self.picked {
+                self.picked = found;
+                self.folder_index = 0;
+                cx.notify();
+            }
+        }
         let places = self.machines.read(cx).move_places(self.key, cx);
         if places != self.places {
             self.places = places;
@@ -188,6 +248,7 @@ impl MoveThreadForm {
     }
 
     pub(crate) fn pick(&mut self, machine: MachineId, cx: &mut Context<Self>) {
+        self.named = None;
         self.picked = Some(machine);
         self.folder_index = 0;
         self.fill_folder(cx);
@@ -227,6 +288,15 @@ impl MoveThreadForm {
         if self.places.is_empty() {
             return Some("There's no other machine to move it to.".into());
         }
+        if let Some(named) = self.named.as_ref().filter(|_| self.picked.is_none()) {
+            return Some(
+                format!(
+                    "{} isn't in this app. Pick another, or answer in one that has it.",
+                    named.host
+                )
+                .into(),
+            );
+        }
         if let Some(picked) = self.picked {
             let label = machines.label(picked, cx);
             match self.place() {
@@ -261,7 +331,12 @@ impl MoveThreadForm {
             );
         }
         match &self.check {
-            Some(Ok(check)) => check.refusal.clone().map(Into::into),
+            // A card's yes waits for the agent.
+            Some(Ok(check)) => check
+                .refusal
+                .clone()
+                .or_else(|| check.working.clone().filter(|_| !self.is_card))
+                .map(Into::into),
             Some(Err(error)) => Some(error.clone()),
             None => None,
         }
@@ -309,6 +384,7 @@ impl MoveThreadForm {
             agent_id,
             account,
             same_login,
+            card: None,
         })
     }
 
@@ -398,6 +474,12 @@ impl MoveThreadForm {
         } else {
             Color::Default
         };
+        // As the card's other words.
+        let name_size = if self.is_card {
+            LabelSize::Custom(rems_from_px(CONTROL_TEXT_SIZE))
+        } else {
+            LabelSize::Default
+        };
         h_flex()
             .id(("move-machine", index))
             .debug_selector({
@@ -431,7 +513,7 @@ impl MoveThreadForm {
                         div()
                             .flex_none()
                             .max_w_full()
-                            .child(Label::new(label).size(LabelSize::Default).color(name_color)),
+                            .child(Label::new(label).size(name_size).color(name_color)),
                     )
                     .children(folder),
             )
@@ -521,12 +603,13 @@ impl MoveThreadForm {
         let machines = self.machines.read(cx);
         let mut stays = vec!["files git ignores, like .env and node_modules".to_string()];
         stays.extend(check.stays.iter().cloned());
-        let mut lines = vec![line(
+        let mut lines = Vec::new();
+        lines.push(line(
             "move-stays",
             machines.machine_icon(self.key.machine, cx),
             Color::Muted,
             format!("Stays here: {}.", stays.join("; ")),
-        )];
+        ));
         let mut stops: Vec<String> = check
             .stops
             .iter()
@@ -606,11 +689,29 @@ impl Render for MoveThreadForm {
                 loading_line("Looking at the thread…"),
             )],
         };
+        // Plain, in quotes and whole: the words are the agent's, and a page may have given it
+        // them.
+        let goes_on = self.prompt.as_ref().map(|prompt| {
+            line(
+                "move-goes-on",
+                IconName::PlayOutlined,
+                Color::Default,
+                format!("Goes on there: \u{201c}{prompt}\u{201d}"),
+            )
+        });
+        let frame_background = cx.theme().colors().editor_background;
         v_flex()
-            .gap_3()
+            .map(|form| {
+                if self.is_card {
+                    form.gap_2()
+                } else {
+                    form.gap_3()
+                }
+            })
             .child(
                 v_flex()
                     .debug_selector(|| "move-machines".into())
+                    .when(self.is_card, |frame| frame.bg(frame_background))
                     .track_focus(&self.machines_focus)
                     .p_1()
                     .rounded(px(8.))
@@ -636,6 +737,6 @@ impl Render for MoveThreadForm {
                             .child(dialog_input(&self.folder_input, false, window, cx)),
                     )
             }))
-            .child(v_flex().gap_1p5().children(lines))
+            .child(v_flex().gap_1p5().children(goes_on).children(lines))
     }
 }

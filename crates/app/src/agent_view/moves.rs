@@ -50,7 +50,11 @@ impl AgentView {
         let key = self.key(cx);
         let machines = Machines::try_global(cx)?;
         let machines = machines.read(cx);
-        if let Some(running) = machines.running_move(key) {
+        let running = machines
+            .running_move(key)
+            // Until its agent is done it's a thread as any other.
+            .filter(|running| running.progress != MoveProgress::Waiting);
+        if let Some(running) = running {
             let words = format!(
                 "Moving to {} · {}",
                 machines.label(running.to, cx),
@@ -75,7 +79,7 @@ impl AgentView {
             .as_ref()
             .is_none_or(|client| client.read(cx).shows_offline());
         match &moving.state {
-            MoveState::Failed { .. } => None,
+            MoveState::Accepted | MoveState::Failed { .. } => None,
             MoveState::Confirming { .. } if is_offline => Some(
                 waiting_bar(format!("Waiting to hear from {label}.")).child(bar_button(
                     "move-keep-here",
@@ -147,6 +151,31 @@ impl AgentView {
             });
             view.update(cx, |_, cx| cx.emit(request)).log_err();
         }
+    }
+
+    /// The user accepted that the thread moves, and its agent still works.
+    pub(super) fn render_accepted_notice(&self, cx: &mut Context<Self>) -> Option<ComposerNotice> {
+        let key = self.key(cx);
+        let machines = Machines::try_global(cx)?;
+        let thread = self.store.read(cx).thread(self.thread_id)?;
+        let machine = &thread.accepted_move()?.machine;
+        let label = machines.read(cx).moved_machine_label(machine, cx);
+        Some(
+            ComposerNotice::new(
+                "move-accepted",
+                Severity::Info,
+                format!("Moves to {label} once the agent is done"),
+            )
+            .button(
+                "move-accepted-cancel",
+                Button::new("move-accepted-cancel", "Cancel").on_click(cx.listener(
+                    move |_, _: &ClickEvent, _, cx| {
+                        Machines::global(cx)
+                            .update(cx, |machines, cx| machines.cancel_move(key, cx))
+                    },
+                )),
+            ),
+        )
     }
 
     /// Why the thread couldn't go, and the machine Try Again opens the dialog on.
@@ -517,6 +546,7 @@ pub(super) fn bar_button(
 
 fn progress_words(progress: &MoveProgress) -> String {
     match progress {
+        MoveProgress::Waiting => "Waiting".into(),
         MoveProgress::Cloning(name) => format!("Cloning {name}"),
         MoveProgress::Packing => "Packing".into(),
         MoveProgress::Sending { sent, total } => sending_words(*sent, *total),

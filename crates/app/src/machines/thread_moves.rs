@@ -12,16 +12,20 @@ use agentz_protocol::thread_move::{MoveId, MoveRequest, MoveState, MovedMachine,
 use agentz_protocol::{Request, Response};
 use anyhow::{Context as _, Result, anyhow, bail};
 use collections::HashMap;
+use futures::channel::oneshot;
 use gpui::{App, AsyncApp, Context, Entity, SharedString, Task, WeakEntity};
 use projects::{ProjectId, Thread};
 use util::ResultExt as _;
 
 use super::{MachineId, Machines, MachinesEvent, ThreadKey};
-use crate::project_store::LocalMove;
+use crate::project_store::{LocalMove, ThreadStatus};
 use crate::server_client::{MachineStatus, ServerClient};
 
 /// How long after an answer that didn't come the other machine is asked again.
 const ASK_AGAIN: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// How long after a thread that works without its status saying so is asked again.
+const LOOK_AGAIN: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// A move the user asked for in this app.
 #[derive(Clone, Debug, PartialEq)]
@@ -33,6 +37,8 @@ pub(crate) struct NewMove {
     pub account: AccountChoice,
     /// The account there has the login the thread runs on here.
     pub same_login: bool,
+    /// The agent's card the user accepted it in: it goes once the agent is done.
+    pub card: Option<u64>,
 }
 
 /// Where the thread goes on its new machine.
@@ -62,6 +68,8 @@ pub(crate) struct RunningMove {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum MoveProgress {
+    /// For the turn of an agent that asked for the move to end.
+    Waiting,
     Cloning(SharedString),
     Packing,
     Sending {
@@ -92,6 +100,8 @@ pub(super) struct ThreadMoves {
     settling: HashMap<MoveId, Task<()>>,
     /// Threads this app moved that aren't in the other machine's list yet: from, to.
     arrived: Vec<(ThreadKey, ThreadKey)>,
+    /// Told as a machine's threads change, for the moves that wait for a turn to end.
+    waiting: Vec<oneshot::Sender<()>>,
 }
 
 /// Where the copy that stayed of a thread that moved is listed.
@@ -168,16 +178,56 @@ impl Machines {
     /// Starts moving the thread. How it goes shows in the composer's place
     /// (`agent_view/moves.rs`), and [`MachinesEvent::ThreadMoved`] says when it's there.
     pub(crate) fn move_thread(&mut self, new: NewMove, cx: &mut Context<Self>) {
+        self.run_move(thread_move::new_move_id(), new, cx);
+    }
+
+    /// The user's yes to an agent's card: the thread goes once the agent is done, which this
+    /// app sees to. An error is the card's to show.
+    pub(crate) fn accept_move(
+        &mut self,
+        new: NewMove,
+        card: u64,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<()>> {
+        let id = thread_move::new_move_id();
+        let request = (|| {
+            let to = self
+                .moved_machine(new.to, cx)
+                .context("the machine isn't connected")?;
+            let source = self
+                .client(new.key.machine, cx)
+                .context("the machine is gone")?;
+            let request = Request::MoveThread(MoveRequest::Accept {
+                id: id.clone(),
+                thread_id: new.key.thread,
+                card,
+                to,
+            });
+            anyhow::Ok(source.read(cx).request(request))
+        })();
+        cx.spawn(async move |this, cx| {
+            request?.await?;
+            this.update(cx, |this, cx| {
+                let new = NewMove {
+                    card: Some(card),
+                    ..new
+                };
+                this.run_move(id, new, cx)
+            })
+        })
+    }
+
+    fn run_move(&mut self, id: MoveId, new: NewMove, cx: &mut Context<Self>) {
         if self.thread_moves.running.contains_key(&new.key) {
             return;
         }
         let key = new.key;
         self.thread_moves.failed.remove(&key);
-        let id = thread_move::new_move_id();
-        let progress = match &new.destination {
-            Destination::Clone { name, .. } => MoveProgress::Cloning(name.clone()),
-            _ => MoveProgress::Packing,
+        let progress = match new.card {
+            Some(_) => MoveProgress::Waiting,
+            None => first_progress(&new.destination),
         };
+        let is_asked = new.card.is_some();
         let to = new.to;
         let task = cx.spawn({
             let (id, failed_id) = (id.clone(), id.clone());
@@ -191,7 +241,7 @@ impl Machines {
                     }
                     this.show_local_move(key, None, cx);
                     let reason = match outcome {
-                        Ok(MoveOutcome::Moved(thread)) => {
+                        Ok(Some(MoveOutcome::Moved(thread))) => {
                             let to = ThreadKey {
                                 machine: to,
                                 thread,
@@ -200,15 +250,18 @@ impl Machines {
                             this.tell_arrivals(cx);
                             None
                         }
+                        // Called off here or in another app, or the thread was put away.
+                        Ok(None) => None,
                         // The thread waits, shut, and the answer is asked for again.
-                        Ok(MoveOutcome::Unknown) => {
+                        Ok(Some(MoveOutcome::Unknown)) => {
                             this.settle_moves(cx);
                             None
                         }
-                        Ok(MoveOutcome::Stayed(reason)) => Some(reason),
+                        Ok(Some(MoveOutcome::Stayed(reason))) => Some(reason),
                         Err(error) => Some(format!("{error:#}")),
                     };
                     if let Some(reason) = reason {
+                        this.tell_accepted_failed(key, &failed_id, &reason, cx);
                         this.move_failed(key, failed_id, to, reason, has_cloned, cx);
                     }
                     cx.notify();
@@ -225,8 +278,44 @@ impl Machines {
                 _task: task,
             },
         );
-        self.show_local_move(key, Some(LocalMove::Going), cx);
+        let local_move = (!is_asked).then_some(LocalMove::Going);
+        self.show_local_move(key, local_move, cx);
         cx.notify();
+    }
+
+    /// Whether the thread still waits for its turn to end, for the move the user accepted.
+    fn is_accepted(&self, key: ThreadKey, id: &MoveId, cx: &App) -> bool {
+        self.thread(key, cx)
+            .and_then(|thread| thread.accepted_move())
+            .is_some_and(|moving| moving.id == *id)
+    }
+
+    /// An accepted move that ended before the thread was packed: its server shows why to every
+    /// app.
+    fn tell_accepted_failed(
+        &self,
+        key: ThreadKey,
+        id: &MoveId,
+        reason: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if self.is_accepted(key, id, cx)
+            && let Some(client) = self.client(key.machine, cx)
+        {
+            let request = Request::MoveThread(MoveRequest::Release {
+                id: id.clone(),
+                why: Release::Failed(reason.to_string()),
+            });
+            ServerClient::send_change(&client, request, cx);
+        }
+    }
+
+    /// A machine's threads changed: the moves that wait for one look again.
+    pub(super) fn tell_waiting_moves(&mut self) {
+        for waiting in self.thread_moves.waiting.drain(..) {
+            // The move was cancelled meanwhile.
+            waiting.send(()).ok();
+        }
     }
 
     /// Says a thread is there once it can be opened: the answer that it's there may come before
@@ -298,7 +387,7 @@ impl Machines {
         let moving = self
             .thread(key, cx)
             .and_then(|thread| thread.moving_to.clone())
-            .filter(|moving| moving.state == MoveState::Sending);
+            .filter(|moving| matches!(moving.state, MoveState::Accepted | MoveState::Sending));
         let running = self.thread_moves.running.remove(&key);
         self.thread_moves.failed.remove(&key);
         let (id, to) = match (&running, &moving) {
@@ -526,14 +615,75 @@ async fn project_there(
     }
 }
 
+fn first_progress(destination: &Destination) -> MoveProgress {
+    match destination {
+        Destination::Clone { name, .. } => MoveProgress::Cloning(name.clone()),
+        _ => MoveProgress::Packing,
+    }
+}
+
+/// Waits until the accepted thread can go: its turn is over, its subthreads' too, and what they
+/// said was told. False once the move is off.
+async fn wait_for_turn(
+    this: &WeakEntity<Machines>,
+    source: &Entity<ServerClient>,
+    key: ThreadKey,
+    id: &MoveId,
+    cx: &mut AsyncApp,
+) -> Result<bool> {
+    let mut was_accepted = false;
+    loop {
+        // Before looking, so no change is missed.
+        let (sender, changed) = oneshot::channel();
+        let (is_accepted, works) = this.update(cx, |this, cx| {
+            this.thread_moves.waiting.push(sender);
+            let status = this
+                .projects(key.machine, cx)
+                .and_then(|store| store.read(cx).thread_status(key.thread));
+            // Without its machine, asking says why.
+            let works = status == Some(ThreadStatus::Working) && this.is_online(key.machine, cx);
+            (this.is_accepted(key, id, cx), works)
+        })?;
+        if !is_accepted {
+            // The answer to the yes may be here before what it changed.
+            if !was_accepted {
+                let timer = cx.background_executor().timer(LOOK_AGAIN);
+                futures::future::select(changed, timer).await;
+                was_accepted = this.read_with(cx, |this, cx| this.is_accepted(key, id, cx))?;
+                if was_accepted {
+                    continue;
+                }
+            }
+            return Ok(false);
+        }
+        was_accepted = true;
+        if works {
+            changed.await.ok();
+            continue;
+        }
+        let source = machine(source.clone(), cx);
+        if thread_move::check(&source, key.thread)
+            .await?
+            .working
+            .is_none()
+        {
+            return Ok(true);
+        }
+        // Something the thread's status doesn't show, such as a result about to be told.
+        let timer = cx.background_executor().timer(LOOK_AGAIN);
+        futures::future::select(changed, timer).await;
+    }
+}
+
+/// `None` for an accepted move that was called off.
 async fn run(
     this: &WeakEntity<Machines>,
     id: MoveId,
     new: NewMove,
     has_cloned: &mut bool,
     cx: &mut AsyncApp,
-) -> Result<MoveOutcome> {
-    let (source, target, from, to) = this.read_with(cx, |this, cx| {
+) -> Result<Option<MoveOutcome>> {
+    let (source, mut target, from, to) = this.read_with(cx, |this, cx| {
         anyhow::Ok((
             this.client(new.key.machine, cx)
                 .context("the machine is gone")?,
@@ -544,6 +694,18 @@ async fn run(
                 .context("the machine isn't connected")?,
         ))
     })??;
+    if new.card.is_some() {
+        if !wait_for_turn(this, &source, new.key, &id, cx).await? {
+            return Ok(None);
+        }
+        // The machine the user said yes to, whatever this app has done to its list meanwhile.
+        target = this.update(cx, |this, cx| {
+            this.set_move_progress(new.key, first_progress(&new.destination), cx);
+            this.show_local_move(new.key, Some(LocalMove::Going), cx);
+            this.with_machine_id(&to.id, cx)
+                .context("the machine isn't in this app any more")
+        })??;
+    }
     let project_id = project_there(&target, new.destination, has_cloned, cx).await?;
     this.update(cx, |this, cx| {
         this.set_move_progress(new.key, MoveProgress::Packing, cx)
@@ -551,8 +713,8 @@ async fn run(
     .log_err();
     let (source, target) = (machine(source, cx), machine(target, cx));
     let check = thread_move::check(&source, new.key.thread).await?;
-    if let Some(refusal) = check.refusal {
-        return Ok(MoveOutcome::Stayed(refusal));
+    if let Some(refusal) = check.refusal.or(check.working) {
+        return Ok(Some(MoveOutcome::Stayed(refusal)));
     }
     let plan = MovePlan {
         id,
@@ -575,7 +737,7 @@ async fn run(
             .ok();
     })
     .await;
-    Ok(outcome)
+    Ok(Some(outcome))
 }
 
 #[cfg(test)]

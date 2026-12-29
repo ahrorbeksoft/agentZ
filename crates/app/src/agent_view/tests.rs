@@ -31,6 +31,7 @@ mod message_menu;
 mod message_secrets;
 mod models;
 mod motion;
+mod move_asked;
 mod moves;
 mod new_thread;
 mod notices;

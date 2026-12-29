@@ -12,7 +12,7 @@ use agentz_protocol::PromptPart;
 use agentz_protocol::thread::{
     Entry, HandoffSource, PlanContent, QueuedMessage, ToolCall, without_handoff,
 };
-use projects::{Mentioned, ThreadCreator, UnsentMention};
+use projects::{Mentioned, ThreadCreator, ThreadId, UnsentMention};
 use regex::{Captures, Regex};
 
 #[allow(clippy::unwrap_used, reason = "the pattern is fixed")]
@@ -45,6 +45,8 @@ pub(crate) struct Names {
     /// Artifacts' ids there and here, of those whose id was taken here.
     artifacts: Vec<(String, String)>,
     from_windows: bool,
+    /// The thread's own id there and here.
+    own: Option<(ThreadId, ThreadId)>,
 }
 
 impl Names {
@@ -71,6 +73,14 @@ impl Names {
             folders,
             artifacts: Vec::new(),
             from_windows,
+            own: None,
+        }
+    }
+
+    pub(crate) fn with_own_thread(self, there: ThreadId, here: ThreadId) -> Self {
+        Self {
+            own: Some((there, here)),
+            ..self
         }
     }
 
@@ -228,7 +238,13 @@ impl Names {
             }
         }
         for (_, sender) in &mut transcript.prompts_from_agents {
-            *sender = creator_here(*sender);
+            // What it told itself stays its own.
+            *sender = match self.own {
+                Some((there, here)) if *sender == ThreadCreator::Thread(there) => {
+                    ThreadCreator::Thread(here)
+                }
+                _ => creator_here(*sender),
+            };
         }
         transcript.announced_tasks.clear();
         for turn in &mut transcript.finished_turns {
@@ -326,10 +342,11 @@ impl Names {
     }
 }
 
-/// Who sent something, by what it's called here: a thread's id there is another thread's here.
+/// Who sent something, by what it's called here: a thread's or an app's id there is another's
+/// here.
 pub(crate) fn creator_here(creator: ThreadCreator) -> ThreadCreator {
     match creator {
-        ThreadCreator::Thread(_) => ThreadCreator::Command,
+        ThreadCreator::Thread(_) | ThreadCreator::App(_) => ThreadCreator::Command,
         creator => creator,
     }
 }
