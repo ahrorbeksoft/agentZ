@@ -8,17 +8,7 @@ use std::path::{Path, PathBuf};
 use agentz_protocol::skills::{RepoRequest, RepoSkills, Skill};
 use agentz_protocol::{Event, Request, Response};
 
-use super::{TestClient, TestServer};
-
-/// `command` run in `folder`, failed loudly — through the crate's own git helper
-/// (`child_process`, test-scoped config), never a bare `std::process::Command`.
-async fn git(folder: &Path, args: &[&str]) -> String {
-    crate::git::git(folder, args, &[])
-        .await
-        .expect("git runs")
-        .trim()
-        .to_string()
-}
+use super::{TestClient, TestServer, git};
 
 /// `owner/repo`'s fixture under `data_dir/test-github`, on `main`.
 async fn make_repo(data_dir: &Path, name: &str) -> PathBuf {
@@ -51,7 +41,8 @@ async fn commit(repo: &Path, files: &[(&str, &str)]) -> String {
         ],
     )
     .await;
-    git(repo, &["rev-parse", "HEAD"]).await
+    let head = git(repo, &["rev-parse", "HEAD"]).await;
+    head.trim().to_string()
 }
 
 fn skill_md(name: &str, description: &str) -> String {
@@ -264,9 +255,7 @@ async fn a_github_skills_files_are_fetched_at_once() {
     let fetch = crate::skills::github::fetch(data_dir.path(), &spec, &sha)
         .await
         .expect("fetched");
-    fetch
-        .fetch_blobs(&[run.as_str(), skill.as_str()].into())
-        .await;
+    fetch.fetch_blobs(&[run.trim(), skill.trim()].into()).await;
     std::fs::remove_dir_all(&repo).expect("remove the repository");
     let (_, files) = fetch
         .read_files(&sha, "skills/pdf")

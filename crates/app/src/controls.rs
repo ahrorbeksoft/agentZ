@@ -296,13 +296,16 @@ pub(crate) fn wide_choice_switch<const COUNT: usize>(
 ) -> ToggleButtonGroup<ToggleButtonSimple, COUNT> {
     // `FIELD_HEIGHT`, or a touch target's, less the group's 1 px frame around its buttons.
     let (button_height, label_size) = if in_sheet {
-        (42_f32, LabelSize::Custom(rems_from_px(15_f32)))
+        (
+            AbsoluteLength::from(px(42.)),
+            LabelSize::Custom(rems_from_px(15_f32)),
+        )
     } else {
-        (26., LabelSize::Small)
+        (rems_from_px(26_f32).into(), LabelSize::Small)
     };
     ToggleButtonGroup::single_row(id, choices)
         .style(ToggleButtonGroupStyle::Outlined)
-        .size(ToggleButtonGroupSize::Custom(rems_from_px(button_height)))
+        .size(ToggleButtonGroupSize::Custom(button_height))
         .label_size(label_size)
         .selected_index(picked)
 }
@@ -850,18 +853,28 @@ mod tests {
     }
 
     /// A switch is as tall as the button and the field beside it, its frame included, and in a
-    /// sheet as the buttons there.
+    /// sheet as the buttons there, at any text size.
     #[gpui::test]
     fn controls_side_by_side_are_one_height(cx: &mut TestAppContext) {
         cx.update(crate::init_for_test);
-        let (_, cx) = cx.add_window_view(|_, cx| Controls {
+        let (controls, cx) = cx.add_window_view(|_, cx| Controls {
             field: cx.new(|cx| TextInput::new("", cx)),
         });
-        cx.run_until_parked();
-        let mut height = |name| cx.debug_bounds(name).expect("the control").size.height;
-        for name in ["switch", "button", "field"] {
-            assert_eq!(height(name), px(28.), "{name}");
+        // The switch's 1 px frame doesn't grow with the text.
+        let is_one = |a: Pixels, b: Pixels| (a - b).abs() <= px(1.);
+        for rem_size in [px(16.), px(24.)] {
+            cx.update(|window, _| window.set_rem_size(rem_size));
+            controls.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+            let mut height = |name| cx.debug_bounds(name).expect("the control").size.height;
+            for name in ["switch", "button", "field"] {
+                let height = height(name);
+                assert!(
+                    is_one(height, FIELD_HEIGHT.to_pixels(rem_size)),
+                    "{name}: {height:?}"
+                );
+            }
+            assert!(is_one(height("touch-switch"), height("touch-button")));
         }
-        assert_eq!(height("touch-switch"), height("touch-button"));
     }
 }

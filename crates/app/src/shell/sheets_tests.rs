@@ -213,6 +213,20 @@ fn the_header_is_the_same_on_both_tabs(cx: &mut TestAppContext) {
     assert_eq!(bounds(cx, "stats-refresh").size.height, px(22.));
 }
 
+/// On a phone the header starts with its menu: with the sheet's name before it, the menu lay
+/// under the switch.
+#[gpui::test]
+fn the_header_starts_with_its_menu_on_a_phone(cx: &mut TestAppContext) {
+    let (shell, cx) = shell_with_a_terminal(cx);
+    cx.simulate_resize(gpui::size(px(390.), px(844.)));
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open_usage(&OpenUsage, window, cx)
+    });
+    cx.run_until_parked();
+    let header = bounds(cx, "usage-header");
+    assert_eq!(bounds(cx, "usage-machines").left() - header.left(), px(20.));
+}
+
 /// The Stats toolbar's range and Cost | Tokens are kept in the app's settings, so the sheet
 /// opens again as it was left.
 #[gpui::test]

@@ -519,15 +519,31 @@ impl Render for AgentView {
                     }))
                 },
             )
-            .on_action(cx.listener(|this, _: &AllowOnce, _, cx| {
-                this.answer_first_request(acp::PermissionOptionKind::AllowOnce, cx)
-            }))
-            .on_action(cx.listener(|this, _: &AllowAlways, _, cx| {
-                this.answer_first_request(acp::PermissionOptionKind::AllowAlways, cx)
-            }))
-            .on_action(cx.listener(|this, _: &RejectOnce, _, cx| {
-                this.answer_first_request(acp::PermissionOptionKind::RejectOnce, cx)
-            }))
+            // Each only while a request takes it, as the command palette lists what's handled.
+            .when(
+                self.can_answer_first_request(acp::PermissionOptionKind::AllowOnce, cx),
+                |this| {
+                    this.on_action(cx.listener(|this, _: &AllowOnce, _, cx| {
+                        this.answer_first_request(acp::PermissionOptionKind::AllowOnce, cx)
+                    }))
+                },
+            )
+            .when(
+                self.can_answer_first_request(acp::PermissionOptionKind::AllowAlways, cx),
+                |this| {
+                    this.on_action(cx.listener(|this, _: &AllowAlways, _, cx| {
+                        this.answer_first_request(acp::PermissionOptionKind::AllowAlways, cx)
+                    }))
+                },
+            )
+            .when(
+                self.can_answer_first_request(acp::PermissionOptionKind::RejectOnce, cx),
+                |this| {
+                    this.on_action(cx.listener(|this, _: &RejectOnce, _, cx| {
+                        this.answer_first_request(acp::PermissionOptionKind::RejectOnce, cx)
+                    }))
+                },
+            )
             .on_action(cx.listener(Self::find_in_thread))
             .on_action(cx.listener(Self::scroll_to_previous_message))
             .on_action(cx.listener(Self::scroll_to_next_message))
