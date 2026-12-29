@@ -30,13 +30,6 @@ the thread again, and the dictation stays with the one that's gone: the micropho
 for it, and Send in the new composer sends only the words heard until then. Found by a review on
 December 27, 2026.
 
-### Windows: Claude Code may run without agentZ's proxy
-
-The proxy that steers Claude and refuses dangerous deletes looks for a CLI named `claude`, with no
-`.exe`, so it probably never runs on Windows: a message would wait for a running command, and Approve
-everything in Bypass permissions would leave Claude's commands to the user. Found by reading on
-December 27, 2026, not tried on Windows.
-
 ## Features
 
 ### Artifacts move with their thread to another machine

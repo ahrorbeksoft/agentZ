@@ -3798,7 +3798,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   `CLAUDE_CODE_EXECUTABLE` names. So the server names itself (`claude_steering`,
   `steer_through_proxy` from `Server::agent_command`, for the registry's Claude Agent only):
   `agentz-server` started with `AGENTZ_CLAUDE_CLI` set runs the real CLI (the `claude` beside
-  the adapter, or the one the account's Environment names) and passes the lines between them.
+  the adapter, `claude.exe` on Windows, or the one the account's Environment names, npm's
+  `claude.cmd` as the `claude.exe` behind it, as the adapter reads it) and passes the lines between them.
   `claude_steering/turn.rs` follows the main conversation's turn: its tool calls that haven't
   returned, by the assistant message they came in (a batch), and the user messages (a steer, a
   task's result, an agent's message) Claude Code hasn't taken in. While one waits, the proxy

@@ -16,7 +16,7 @@ mod turn;
 
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::time::{Duration, Instant};
@@ -44,20 +44,9 @@ const RETRY_INTERVAL: Duration = Duration::from_secs(1);
 /// Makes Claude Agent run its Claude Code through this binary's proxy: the CLI beside the
 /// adapter, as it ships, or the one the account's environment names.
 pub(crate) fn steer_through_proxy(command: &mut AgentCommand) {
-    let real_cli = match command.env.get(EXECUTABLE_VARIABLE) {
-        Some(named) => PathBuf::from(named),
-        None => match command.path.parent() {
-            Some(folder) => folder.join("claude"),
-            None => return,
-        },
-    };
-    if !real_cli.is_file() {
-        log::warn!(
-            "Claude Agent's Claude Code isn't at {}; it steers without the proxy",
-            real_cli.display()
-        );
+    let Some(real_cli) = real_cli(command, cfg!(windows)) else {
         return;
-    }
+    };
     let proxy = match std::env::current_exe() {
         Ok(proxy) => proxy,
         Err(error) => {
@@ -73,6 +62,60 @@ pub(crate) fn steer_through_proxy(command: &mut AgentCommand) {
         EXECUTABLE_VARIABLE.to_string(),
         proxy.to_string_lossy().into_owned(),
     );
+}
+
+/// The Claude Code the adapter would run, as its `claude-cli.ts` finds it: the one named in its
+/// environment, or the one beside it, which is `claude.exe` on Windows.
+fn real_cli(command: &AgentCommand, windows: bool) -> Option<PathBuf> {
+    let real_cli = match command.env.get(EXECUTABLE_VARIABLE) {
+        Some(named) if windows && is_batch_file(Path::new(named)) => {
+            // The adapter refuses any other batch file and says so, which it must go on doing.
+            let cli = cli_behind_npm_shim(Path::new(named));
+            if cli.is_none() {
+                log::warn!("no Claude Code to steer behind {named}");
+            }
+            return cli;
+        }
+        Some(named) => PathBuf::from(named),
+        None => command
+            .path
+            .parent()?
+            .join(if windows { "claude.exe" } else { "claude" }),
+    };
+    if !real_cli.is_file() {
+        log::warn!(
+            "Claude Agent's Claude Code isn't at {}; it steers without the proxy",
+            real_cli.display()
+        );
+        return None;
+    }
+    Some(real_cli)
+}
+
+fn is_batch_file(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| {
+        extension.eq_ignore_ascii_case("cmd") || extension.eq_ignore_ascii_case("bat")
+    })
+}
+
+/// The `claude.exe` npm's `claude.cmd` runs: in the `node_modules` beside a global shim, or
+/// around a project's `node_modules/.bin`. npm leaves a line of text there when Claude Code's
+/// install step was skipped, so it has to be a program.
+fn cli_behind_npm_shim(shim: &Path) -> Option<PathBuf> {
+    if !shim.file_name()?.eq_ignore_ascii_case("claude.cmd") {
+        return None;
+    }
+    let folder = shim.parent()?;
+    ["node_modules", ".."].into_iter().find_map(|modules| {
+        let cli = folder
+            .join(modules)
+            .join("@anthropic-ai/claude-code/bin/claude.exe");
+        let mut header = [0; 2];
+        std::fs::File::open(&cli)
+            .and_then(|mut file| file.read_exact(&mut header))
+            .ok()?;
+        (&header == b"MZ").then_some(cli)
+    })
 }
 
 /// Runs the real CLI with this process's arguments, between this process's stdin and stdout,

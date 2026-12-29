@@ -495,3 +495,43 @@ fn a_message_claude_code_would_keep_goes_into_the_turn() {
     let mut turn = Turn::default();
     assert!(!turn.message_arrives(&mut user_message_json("m1", "/etc/hosts is wrong")));
 }
+
+/// On Windows the CLI beside the adapter is `claude.exe`, and one named by npm's `claude.cmd`,
+/// which can't be started as a program, is the `claude.exe` behind it. Missed, Claude Code runs
+/// without the proxy.
+#[test]
+fn finds_claude_code_as_the_adapter_does_on_windows() {
+    let folder = tempfile::tempdir().expect("folder");
+    let folder = folder.path();
+    let write = |path: &str, contents: &str| {
+        let path = folder.join(path);
+        std::fs::create_dir_all(path.parent().expect("a folder")).expect("folders");
+        std::fs::write(&path, contents).expect("a file");
+        path
+    };
+    let command = |named: Option<&Path>| AgentCommand {
+        path: folder.join("adapter/claude-agent-acp.exe"),
+        args: Vec::new(),
+        env: named
+            .map(|named| (EXECUTABLE_VARIABLE.to_string(), named.display().to_string()))
+            .into_iter()
+            .collect(),
+        env_remove: Vec::new(),
+    };
+    assert_eq!(real_cli(&command(None), true), None);
+    let beside = write("adapter/claude.exe", "MZ");
+    assert_eq!(real_cli(&command(None), true), Some(beside));
+    assert_eq!(real_cli(&command(None), false), None);
+
+    let shim = write("npm/claude.cmd", "@echo off");
+    assert_eq!(real_cli(&command(Some(&shim)), true), None);
+    let behind = "npm/node_modules/@anthropic-ai/claude-code/bin/claude.exe";
+    write(behind, "Claude Code's install step was skipped");
+    assert_eq!(real_cli(&command(Some(&shim)), true), None);
+    let behind = write(behind, "MZ");
+    assert_eq!(real_cli(&command(Some(&shim)), true), Some(behind));
+
+    // Another batch file may choose another CLI, so the adapter refuses it itself.
+    let wrapper = write("npm/work-claude.bat", "@echo off");
+    assert_eq!(real_cli(&command(Some(&wrapper)), true), None);
+}
