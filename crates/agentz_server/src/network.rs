@@ -190,16 +190,8 @@ impl Network {
         inputs: mpsc::UnboundedSender<Input>,
     ) -> Self {
         let folder = data_dir.join("network");
-        let settings = load_settings(&folder)
-            .map_err(|error| log::error!("{error:#}"))
-            .unwrap_or_default();
-        let devices = match Devices::load(&folder) {
-            Ok(devices) => devices,
-            Err(error) => {
-                log::error!("{error:#}");
-                Devices::empty(&folder)
-            }
-        };
+        let settings = load_settings(&folder);
+        let devices = Devices::load(&folder);
         // Tests never run the real CLI: they give theirs.
         let tailscale_cli = if cfg!(test) {
             None
@@ -910,20 +902,13 @@ async fn bind(
     ))
 }
 
-fn load_settings(folder: &Path) -> Result<StoredSettings> {
-    let path = folder.join("settings.json");
-    let mut stored = match std::fs::read(&path) {
-        Ok(bytes) => {
-            serde_json::from_slice(&bytes).with_context(|| format!("parsing {}", path.display()))?
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => StoredSettings::default(),
-        Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
-    };
+fn load_settings(folder: &Path) -> StoredSettings {
+    let mut stored: StoredSettings = projects::load_state(&folder.join("settings.json")).state;
     if !cfg!(test) {
         stored.switches.set_remote_access(true);
         stored.switches.trust_tailscale = true;
     }
-    Ok(stored)
+    stored
 }
 
 fn save_settings(folder: &Path, settings: &StoredSettings) -> Result<()> {

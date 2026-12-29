@@ -285,9 +285,7 @@ async fn titles_threads_once_their_first_turn_ends() {
     );
     // Kept for the machine.
     assert_eq!(
-        crate::title_generation::load(server.data_dir.path())
-            .expect("saved")
-            .provider,
+        crate::title_generation::load(server.data_dir.path()).provider,
         TitleProvider::Claude
     );
 }

@@ -20,6 +20,7 @@ gpui_shared_string.workspace = true
 log.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+serde_path_to_error.workspace = true
 util.workspace = true
 
 [target.'cfg(target_family = "wasm")'.dependencies]

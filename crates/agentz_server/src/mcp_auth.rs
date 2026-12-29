@@ -44,7 +44,9 @@ pub(crate) use tokens::{
     OAuthTokenError, OAuthTokens, exchange_code, refresh_tokens, revoke_token,
 };
 
-use crate::agent_settings::{read_json, write_json};
+use projects::{LoadedState, load_state};
+
+use crate::agent_settings::write_json;
 
 fn path(data_dir: &Path) -> PathBuf {
     data_dir.join("mcp-sign-ins.json")
@@ -163,13 +165,17 @@ impl std::fmt::Debug for SignIns {
 
 impl SignIns {
     /// The kept grants from `mcp-sign-ins.json`, pruned to servers still configured for a
-    /// sign-in (a grant for a renamed, deleted or re-addressed server is stale).
-    pub(crate) fn load(data_dir: &Path, servers: &[McpServer]) -> Result<Self> {
-        let grants: Vec<Grant> = read_json(&path(data_dir))?.unwrap_or_default();
+    /// sign-in (a grant for a renamed, deleted or re-addressed server is stale). All of them
+    /// when some server couldn't be read: its sign-in isn't stale, it's back with the server.
+    pub(crate) fn load(data_dir: &Path, servers: &LoadedState<Vec<McpServer>>) -> Self {
         let mut sign_ins = SignIns {
-            grants,
+            grants: load_state(&path(data_dir)).state,
             ..SignIns::default()
         };
+        if !servers.is_whole {
+            return sign_ins;
+        }
+        let servers = &servers.state;
         sign_ins.grants.retain(|grant| {
             servers.iter().any(|server| {
                 matches!(&server.transport, McpTransport::Remote { url, .. } if url == &grant.url)
@@ -177,7 +183,7 @@ impl SignIns {
                     && !server.has_static_authorization()
             })
         });
-        Ok(sign_ins)
+        sign_ins
     }
 
     /// The server's public sign-in status (what goes in `McpServer.sign_in`), or `None`

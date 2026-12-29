@@ -20,10 +20,7 @@ use std::path::{Component, Path, PathBuf};
 use agentz_protocol::accounts::{AccountId, AgentAccounts};
 use agentz_protocol::agents::AgentId;
 use anyhow::{Context as _, Result};
-use projects::Saver;
-use util::ResultExt as _;
-
-use crate::agent_settings::read_json;
+use projects::{Saver, load_state};
 
 pub use antigravity::{
     GOOGLE_LOGIN as ANTIGRAVITY_GOOGLE_LOGIN, STAND_IN_SSH_CONNECTION,
@@ -58,11 +55,13 @@ pub struct AccountStore {
 
 impl AccountStore {
     /// Accounts kept from before agentZ gave them colors get them here, and are saved so.
-    pub fn load(path: Option<PathBuf>) -> Self {
-        let mut accounts: BTreeMap<AgentId, AgentAccounts> = path
+    /// `homes` is the folder of the accounts' home folders (`accounts`).
+    pub fn load(path: Option<PathBuf>, homes: &Path) -> Self {
+        let mut accounts: SavedAccounts = path
             .as_deref()
-            .and_then(|path| read_json(path).log_err().flatten())
+            .map(|path| load_state(path).state)
             .unwrap_or_default();
+        count_homes(&mut accounts, homes);
         let mut colors_given = false;
         for agent_accounts in accounts.values_mut() {
             colors_given |= agent_accounts.give_colors();
@@ -126,6 +125,35 @@ impl AccountStore {
         if let Some(saver) = self.saver.take() {
             saver.discard();
         }
+    }
+}
+
+/// Counts the accounts whose folders are there but which the file no longer has, as when it
+/// couldn't be read: the next one gets a number of its own, not one of their folders with the
+/// login and the sessions in it.
+fn count_homes(accounts: &mut SavedAccounts, homes: &Path) {
+    let folders = |folder: &Path| {
+        std::fs::read_dir(folder)
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| {
+                Some((
+                    entry.as_ref().ok()?.file_name().into_string().ok()?,
+                    entry.ok()?.path(),
+                ))
+            })
+            .collect::<Vec<_>>()
+    };
+    for (agent, folder) in folders(homes) {
+        let newest = folders(&folder)
+            .iter()
+            .filter_map(|(id, _)| id.parse::<u64>().ok())
+            .max();
+        let Some(newest) = newest else {
+            continue;
+        };
+        let agent_accounts = accounts.entry(AgentId::new(agent)).or_default();
+        agent_accounts.last_id = agent_accounts.last_id.max(newest);
     }
 }
 
@@ -232,8 +260,9 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp dir");
         let path = dir.path().join("agents").join("accounts.json");
         let mock = AgentId::new("mock");
+        let homes = dir.path().join("accounts");
 
-        let mut store = AccountStore::load(Some(path.clone()));
+        let mut store = AccountStore::load(Some(path.clone()), &homes);
         assert_eq!(store.get(&mock), AgentAccounts::default());
         let id = store.update(&mock, AgentAccounts::add);
         assert_eq!(store.revision(), 1);
@@ -244,8 +273,49 @@ mod tests {
         assert_eq!(store.revision(), 1);
         store.flush_saves();
 
-        let store = AccountStore::load(Some(path));
+        let store = AccountStore::load(Some(path), &homes);
         assert!(store.get(&mock).account(id).is_some());
+    }
+
+    /// An account this build can't read leaves the others, and the next one added doesn't get
+    /// its number, whose folder still has its login.
+    #[test]
+    fn an_unreadable_account_leaves_the_others_and_its_folder() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("agents").join("accounts.json");
+        let homes = dir.path().join("accounts");
+        let mock = AgentId::new("mock");
+        std::fs::create_dir_all(homes.join("mock").join("3")).expect("creates");
+        std::fs::create_dir_all(homes.join("mock").join("reader")).expect("creates");
+        std::fs::create_dir_all(path.parent().expect("a folder")).expect("creates");
+        std::fs::write(
+            &path,
+            r#"{
+                "mock": {"accounts": [
+                    {"id": 1, "label": "Work", "at_limit": "from-the-future"},
+                    {"id": "three"}
+                ]},
+                "other": 7
+            }"#,
+        )
+        .expect("writes");
+
+        let mut store = AccountStore::load(Some(path.clone()), &homes);
+        let accounts = store.get(&mock);
+        assert_eq!(accounts.accounts.len(), 1);
+        assert_eq!(
+            accounts
+                .account(AccountId(1))
+                .and_then(|account| account.choices.label.as_deref()),
+            Some("Work")
+        );
+        assert_eq!(store.update(&mock, AgentAccounts::add), AccountId(4));
+
+        // With the whole file gone too.
+        std::fs::write(&path, "{").expect("writes");
+        let mut store = AccountStore::load(Some(path), &homes);
+        assert_eq!(store.update(&mock, AgentAccounts::add), AccountId(4));
+        assert_eq!(projects::take_unreadable(dir.path()).len(), 2);
     }
 
     #[test]
@@ -271,7 +341,8 @@ mod tests {
                 .collect::<Vec<_>>()
         };
 
-        let store = AccountStore::load(Some(path.clone()));
+        let homes = dir.path().join("accounts");
+        let store = AccountStore::load(Some(path.clone()), &homes);
         let given = colors(&store);
         assert!(given.iter().all(Option::is_some));
         assert_eq!(
@@ -282,7 +353,7 @@ mod tests {
             2
         );
         // Saved, so they keep them.
-        assert_eq!(colors(&AccountStore::load(Some(path))), given);
+        assert_eq!(colors(&AccountStore::load(Some(path), &homes)), given);
     }
 
     #[test]

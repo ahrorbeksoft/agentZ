@@ -111,6 +111,11 @@ impl Server {
         if self.handing_off {
             return Err(anyhow!("the server is already being updated"));
         }
+        // The new server reads them from disk, and would take a thread it doesn't find there
+        // for deleted.
+        if !self.projects.flush_saves() {
+            return Err(anyhow!("the threads couldn't be saved (is the disk full?)"));
+        }
         let own = self
             .agent_control
             .as_ref()

@@ -66,21 +66,21 @@ impl Server {
         let mut projects = ProjectStore::load(Some(data_dir.join("state.json")))
             .context("the threads can't be read, so the server won't start")?;
         projects.set_chats_folder(data_dir.join("chats"));
-        let unfinished_work = restarts::load(&data_dir).log_err().unwrap_or_default();
+        let unfinished_work = restarts::load(&data_dir);
         let secret_files = crate::secret_files::SecretFiles::load(&data_dir);
         let restarts = restarts::Restarts::new(
             &data_dir,
             restarts::load_setting(&data_dir).log_err().unwrap_or(true),
         );
-        let agent_settings = AgentSettingsStore::load(
-            Some(data_dir.join("agents").join("settings.json")),
-            Some(&data_dir.join("settings.json")),
+        let agent_settings =
+            AgentSettingsStore::load(Some(data_dir.join("agents").join("settings.json")));
+        let accounts = AccountStore::load(
+            Some(data_dir.join("agents").join("accounts.json")),
+            &data_dir.join("accounts"),
         );
-        let accounts = AccountStore::load(Some(data_dir.join("agents").join("accounts.json")));
-        let mcp_servers = mcp_servers::load(&data_dir).log_err().unwrap_or_default();
-        let mcp_auth = crate::mcp_auth::SignIns::load(&data_dir, &mcp_servers)
-            .log_err()
-            .unwrap_or_default();
+        let mcp_servers = mcp_servers::load(&data_dir);
+        let mcp_auth = crate::mcp_auth::SignIns::load(&data_dir, &mcp_servers);
+        let mcp_servers = mcp_servers.state;
         let http_client = config.http_client;
         let (mut registry, registry_inbox) = AgentRegistryStore::new(
             runtime.clone(),
@@ -98,18 +98,14 @@ impl Server {
             chosen: machine_kind::load_choice(&data_dir.join("machine.json")),
         };
         let title_generation = TitleGenerationState {
-            settings: crate::title_generation::load(&data_dir)
-                .log_err()
-                .unwrap_or_default(),
+            settings: crate::title_generation::load(&data_dir),
             providers: Vec::new(),
         };
         let auto_archive_days = auto_archive::load(&data_dir).log_err().flatten();
         let subthread_limit = subthread_limit::load(&data_dir)
             .log_err()
             .unwrap_or(Some(agentz_protocol::DEFAULT_SUBTHREAD_LIMIT));
-        let always_allowed_tools = always_allowed::load(&data_dir)
-            .log_err()
-            .unwrap_or_default();
+        let always_allowed_tools = always_allowed::load(&data_dir);
         let acp_v2 = acp_v2::load(&data_dir).log_err().unwrap_or(false);
         let chosen_shell = terminal_shells::load(&data_dir).log_err().flatten();
         let prompt_suggestions = prompt_suggestions::load(&data_dir)
@@ -120,12 +116,8 @@ impl Server {
             .unwrap_or(false);
         let native_subagents = native_subagents::load(&data_dir).log_err().unwrap_or(true);
         let instructions = instructions::load(&data_dir).log_err().unwrap_or_default();
-        let model_preferences = model_preferences::load(&data_dir)
-            .log_err()
-            .unwrap_or_default();
-        let cleanup_file = workspace_cleanup::load(&data_dir)
-            .log_err()
-            .unwrap_or_default();
+        let model_preferences = model_preferences::load(&data_dir);
+        let cleanup_file = workspace_cleanup::load(&data_dir);
         let artifacts = ArtifactStore::load(&data_dir);
         // The log of the catalog's changes (`tools/activity.rs`).
         let activities = tools::Activities::load(data_dir.join("activity.jsonl"));
@@ -160,6 +152,7 @@ impl Server {
                 .log_err()
                 .map(|()| directory)
         });
+        let unreadable_files = projects::take_unreadable(&data_dir);
         let mut server = Self {
             runtime,
             inputs,
@@ -288,6 +281,8 @@ impl Server {
             subthread_limit,
             starting_tasks: Vec::new(),
             always_allowed_tools,
+            // Everything's read by now, the network's files and `custom.json` before this too.
+            unreadable_files,
             model_preferences,
             acp_v2,
             prompt_suggestions,

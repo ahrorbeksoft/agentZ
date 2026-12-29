@@ -541,6 +541,9 @@ pub enum Request {
     StopLocalServer {
         pid: u32,
     },
+    /// The user was told of the snapshot's [`crate::SessionSnapshot::unreadable_files`], which
+    /// no other client then tells of again.
+    UnreadableFilesSeen,
     /// Removes one of the agent's notices. The agent hears nothing, as in Zed.
     DismissNotice {
         connection: ConnectionId,

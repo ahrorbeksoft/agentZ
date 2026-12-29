@@ -5,7 +5,7 @@
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::attachments::AttachmentId;
 use agentz_protocol::thread::{
-    Compaction, ContextUsage, Entry, ImageSize, KeyedPlan, PlanContent, PlanItem, SessionNotice,
+    Compaction, ContextUsage, Entry, ImageSize, KeyedPlan, PlanContent, PlanItem,
 };
 use anyhow::Context as _;
 use base64::Engine as _;
@@ -221,14 +221,7 @@ impl AgentThread {
                 }
             }
             acp::SessionUpdate::Notice(notice) => {
-                let id = self.next_notice_id;
-                self.next_notice_id += 1;
-                self.view.state.notices.push(SessionNotice {
-                    id,
-                    severity: notice.severity,
-                    title: notice.title,
-                    description: notice.description,
-                });
+                self.add_notice(notice.severity, notice.title, notice.description);
             }
             acp::SessionUpdate::CompactionUpdate(update) => self.apply_compaction_update(update),
             acp::SessionUpdate::CompactionSummaryChunk(chunk) => {

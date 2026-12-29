@@ -685,3 +685,30 @@ fn test_dcr_registration_body_mirrors_server_scopes() {
     let body = dcr_registration_body("http://127.0.0.1:12345/callback", None, &scopes);
     assert_eq!(body["scope"], "mcp read_api");
 }
+
+/// A server that couldn't be read takes no sign-in with it: it has it once it's back.
+#[test]
+fn sign_ins_stay_while_a_server_cannot_be_read() {
+    let data_dir = tempfile::tempdir().expect("temp dir");
+    let url = "https://mcp.example.com/mcp";
+    let kept = format!(
+        r#"[{{
+            "name": "docs", "url": "{url}", "issuer": "https://example.com",
+            "token_endpoint": "https://example.com/token", "resource": "{url}",
+            "registration": {{"client_id": "agentz", "via": "Configured"}},
+            "tokens": {{"access_token": "a", "refresh_token": "r"}},
+            "signed_in_at": {{"secs_since_epoch": 1, "nanos_since_epoch": 0}}
+        }}]"#
+    );
+    std::fs::write(data_dir.path().join("mcp-sign-ins.json"), kept).expect("writes");
+    let has_sign_in = |servers: &str| {
+        std::fs::write(data_dir.path().join("mcp-servers.json"), servers).expect("writes");
+        let servers = crate::mcp_servers::load(data_dir.path());
+        super::SignIns::load(data_dir.path(), &servers)
+            .grant("docs", url)
+            .is_some()
+    };
+    assert!(!has_sign_in("[]"), "deleted, its sign-in is stale");
+    assert!(has_sign_in(r#"[{"name": "docs", "transport": 7}]"#));
+    assert!(has_sign_in(r#"[{"name": "docs""#));
+}

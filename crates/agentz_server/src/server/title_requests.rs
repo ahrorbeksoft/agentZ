@@ -113,10 +113,7 @@ impl Server {
                     Some(messages) => messages,
                     None => {
                         let read = move || {
-                            if let Some(saver) = transcript_saver {
-                                saver.flush_thread(thread_id);
-                            }
-                            transcripts::load(&data_dir, thread_id)
+                            transcripts::load_saved(&data_dir, transcript_saver.as_ref(), thread_id)
                         };
                         tokio::task::spawn_blocking(read)
                             .await

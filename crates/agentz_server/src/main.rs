@@ -344,9 +344,7 @@ fn run(handoff: bool, restarted: bool) -> Result<()> {
     #[cfg(windows)]
     windows_conpty::install();
     let data_dir = paths::data_dir();
-    let custom_agents = agentz_server::load_custom_agents(data_dir)
-        .log_err()
-        .unwrap_or_default();
+    let custom_agents = agentz_server::load_custom_agents(data_dir);
     // Every agent, terminal and newer server this one starts inherits its environment.
     for variable in agentz_server::inherited_account_variables(data_dir, &custom_agents) {
         log::info!("leaving out {variable}, which an account's agent passed on");

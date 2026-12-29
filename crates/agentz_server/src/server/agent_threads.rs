@@ -359,28 +359,23 @@ impl Server {
 
     /// Reads the transcript the server kept for a thread off the event loop, after any write of
     /// it still queued, and puts it in the thread. Until then the session waits to open: an
-    /// agent's replay added first would be replaced by what the read then returned.
+    /// agent's replay added first would be replaced by what the read then returned. One that
+    /// can't be read whole is set aside first, and the thread says so.
     pub(super) fn load_transcript(&self, thread_id: ThreadId) {
         let data_dir = self.data_dir.clone();
         let saver = self.transcript_saver.handle();
         self.spawn_then(
             async move {
-                let read = tokio::task::spawn_blocking(move || {
-                    if let Some(saver) = saver {
-                        saver.flush_thread(thread_id);
-                    }
-                    transcripts::load(&data_dir, thread_id).log_err().flatten()
+                tokio::task::spawn_blocking(move || {
+                    transcripts::open(&data_dir, saver.as_ref(), thread_id)
                 })
-                .await;
-                match read {
-                    Ok(transcript) => transcript,
-                    Err(error) => {
-                        log::error!("failed to read a transcript: {error}");
-                        None
-                    }
-                }
+                .await
+                .context("reading a transcript")
+                .log_err()
             },
-            move |server, transcript| {
+            move |server, kept| {
+                let (transcript, unreadable) =
+                    kept.map_or((None, None), |kept| (kept.transcript, kept.unreadable));
                 let connection = ConnectionId::Thread(thread_id);
                 // Ended subagents' cards go over what was kept: added before it, the restore
                 // would replace them.
@@ -389,9 +384,15 @@ impl Server {
                     let Some(thread) = server.threads.get_mut(&thread_id) else {
                         return;
                     };
-                    let file_is_current =
-                        transcript.is_some() && thread.entries.is_empty() && cards.is_empty();
+                    let file_is_current = transcript.is_some()
+                        && unreadable.is_none()
+                        && thread.entries.is_empty()
+                        && cards.is_empty();
                     thread.transcript_loaded(transcript);
+                    if let Some(unreadable) = unreadable {
+                        let (title, description) = unreadable_notice(&unreadable);
+                        thread.add_notice(acp::NoticeSeverity::Warning, title, Some(description));
+                    }
                     for (subthread, end, report) in cards {
                         thread.end_subagent_card(subthread, end, report);
                     }
@@ -463,4 +464,17 @@ impl Server {
             self.remove_chat_folder(folder);
         }
     }
+}
+
+/// What a thread says when the conversation the server kept couldn't be read whole.
+fn unreadable_notice(unreadable: &transcripts::UnreadableTranscript) -> (String, String) {
+    let title = if unreadable.rest_was_read {
+        "Part of this conversation couldn't be read"
+    } else {
+        "The conversation so far couldn't be read"
+    };
+    (
+        title.to_string(),
+        format!("Its file is kept as {}.", unreadable.file.display()),
+    )
 }

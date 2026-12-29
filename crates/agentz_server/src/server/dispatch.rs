@@ -786,6 +786,10 @@ impl Server {
                 self.update_thread(connection, |thread| thread.dismiss_elicitation(elicitation))?;
                 Ok(Response::Ok)
             }
+            Request::UnreadableFilesSeen => {
+                self.unreadable_files.clear();
+                Ok(Response::Ok)
+            }
             Request::DismissNotice { connection, notice } => {
                 self.update_thread(connection, |thread| thread.dismiss_notice(notice))?;
                 Ok(Response::Ok)

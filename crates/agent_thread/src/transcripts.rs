@@ -102,7 +102,8 @@ impl AgentThread {
     }
 
     /// Puts in what the server read, and opens the session if the agent connected meanwhile.
-    /// `None` is a thread with nothing kept (or a read that failed, logged by the server).
+    /// `None` is a thread with nothing kept, or nothing that could be read, which the server
+    /// says in a notice ([`Self::add_notice`]).
     pub fn transcript_loaded(&mut self, transcript: Option<Transcript>) {
         if !self.transcript_pending {
             return;

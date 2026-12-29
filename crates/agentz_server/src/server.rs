@@ -459,6 +459,8 @@ pub(crate) struct Server {
     starting_tasks: subthread_limit::StartingTasks,
     /// The catalog tools that change without asking ([`Self::always_allows`]).
     always_allowed_tools: Vec<String>,
+    /// The files that couldn't be read whole at the start, until an app has told the user.
+    unreadable_files: Vec<projects::UnreadableFile>,
     /// Shared's model preferences for each agent, the app's.
     model_preferences: BTreeMap<AgentId, agentz_protocol::models::ModelPreferences>,
     /// Agents are asked for ACP v2 before v1.

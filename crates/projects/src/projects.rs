@@ -14,9 +14,13 @@ mod store;
 mod task;
 mod thread;
 mod turn_failure;
+mod unreadable;
 
 pub use monogram::{MONOGRAM_COLORS, monogram, monogram_color, monogram_text};
-pub use saving::{OrderedWrite, OrderedWrites, Saver, read_state, sync_folder_of, write_durably};
+pub use saving::{
+    OrderedWrite, OrderedWrites, Saver, read_state, replace_file, sync_folder_of, write_durably,
+    write_state,
+};
 pub use snapshot::{
     CopyStatus, GitHead, LocalServer, ProjectsSnapshot, ProjectsUpdate, TerminalFolder,
 };
@@ -28,6 +32,10 @@ pub use thread::{
     TerminalCommand, Thread, UnsentMention,
 };
 pub use turn_failure::TurnFailure;
+pub use unreadable::{
+    LoadedState, ParsedState, Unreadable, UnreadableFile, load_state, parse_state, read_file,
+    salvage, set_aside, take_unreadable, tell_unreadable, unreadable_path,
+};
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

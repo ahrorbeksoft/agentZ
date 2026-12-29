@@ -51,7 +51,7 @@ async fn custom_agents_are_saved_after_they_start() {
         snapshot.agent_settings[&agent_id].env.get("TOKEN"),
         Some(&"secret".to_string())
     );
-    let stored = crate::load_custom_agents(server.data_dir.path()).expect("custom.json");
+    let stored = crate::load_custom_agents(server.data_dir.path());
     assert_eq!(stored[&agent_id].name.as_ref(), "Mock Agent");
 
     // Two installed agents by one name would look the same in pickers.
@@ -113,7 +113,7 @@ async fn custom_agents_are_saved_after_they_start() {
     let registry = snapshot.registry.expect("the registry");
     assert!(registry.agent(&agent_id).is_none());
     assert!(registry.agent(&AgentId::new("mock")).is_some());
-    let stored = crate::load_custom_agents(server.data_dir.path()).expect("custom.json");
+    let stored = crate::load_custom_agents(server.data_dir.path());
     assert!(!stored.contains_key(&agent_id));
 }
 

@@ -24,7 +24,7 @@ use util::ResultExt as _;
 
 use super::build_output::{Cleaned, clean_pastures};
 use super::{ClientId, Server};
-use crate::agent_settings::{read_json, write_json};
+use crate::agent_settings::write_json;
 use crate::storage;
 use crate::workspaces::{self, Loss};
 
@@ -66,8 +66,8 @@ struct RemovedWorkspace {
     head: Option<String>,
 }
 
-pub(crate) fn load(data_dir: &Path) -> Result<CleanupFile> {
-    Ok(read_json::<CleanupFile>(&path(data_dir))?.unwrap_or_default())
+pub(crate) fn load(data_dir: &Path) -> CleanupFile {
+    projects::load_state(&path(data_dir)).state
 }
 
 #[derive(Default)]
