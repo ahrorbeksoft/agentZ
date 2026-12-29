@@ -2342,7 +2342,8 @@ touch device), the shell shows its own chrome and the thread view its compact la
   sheets (a dimmed scrim, grabber, title and Done); the thread's ⋯ sheet carries pin, rename,
   regenerate title, review changes, archive and delete. On touch, replies get a footer of
   44 px copy/more buttons and a long press on a bubble or reply opens the message's sheet
-  (copy, edit, resend, fork) instead of the hover bar; a tap on a tool row still toggles it.
+  (copy, edit, resend, fork) instead of the hover bar, and code blocks always show their Copy;
+  a tap on a tool row still toggles it.
   Approvals and questions dock over the composer (`phone_docks.rs`,
   `elicitation_card/phone.rs`) instead of rendering inline twice, and no keyboard hints show
   on touch. Tooltips never arm from a touch or while the mouse is held (`gpui`'s
@@ -3828,7 +3829,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   reads its files first, or it waits for the turn to end), and "Not sent · Retry" with
   Failed's icon when the request failed (refused, or the
   connection lost before the answer) or the server took it but lost it. Retry sends it again
-  with the same id; its text stays until then, also across a reconnect. A queued row shows
+  with the same id; its text stays until then. One the connection dropped with goes again by
+  itself once the server is back (`AgentThread::resend_cut_off`). A queued row shows
   "Sending…" and "Not sent · Retry" the same way, but never "Not read yet": the queue, and
   "Steering…" for a steered message, already say so. A pending row has no buttons but Edit once
   it didn't get through, and the queue's keys skip it.
@@ -7386,8 +7388,46 @@ leaves out): what works, how each was tried, and what's left out and why.
   redraws, with its ➜ and braille then too; t3code loads Symbols Nerd Font lazily the same way.
 - **Waking** (`gpui_web/src/platform.rs`): the browser's `online` and the page becoming visible
   again are GPUI's system wake, which retries every connection at once rather than at the end
-  of its backoff, as t3code's reconnects do.
-- **Installing**: `site/web/manifest.webmanifest` makes it installable as a standalone app.
+  of its backoff, as t3code's reconnects do. Phones cut a hidden page's connections without
+  telling it, so one that looks alive then has 3 seconds to answer
+  (`server_client/liveness.rs`), not a route's usual 15 or 30. A message sent that hears
+  nothing for a second asks the same, with 8 seconds. While nothing happens a browser
+  pings every 20 seconds and tries better routes every 3 minutes (the app: 5 and 30 seconds),
+  for a phone's radio. Going to the background, the page keeps what's typed and its local copy
+  at once (`Shell::keep_all_when_hidden`), as a phone may end it there.
+- **A phone's keyboard** (`gpui_web/src/{viewport,window,ime_mirror}.rs`): browsers disagree on
+  what a software keyboard shrinks, so the canvas keeps its height while one may be up and the
+  *window* ends above it (`WebWindowInner::fit_window`): `viewport_size()` is what's visible,
+  the safe area's bottom is 0 (`gpui_web::safe_area`, which `responsive::SafeAreaInsets`
+  reads), and pages, sheets, dialogs and menus fit it with nothing of their own to do. It comes
+  up for a tap on text (iOS allows it only within one). A thread opens without it
+  (`AgentView::focus_handle` leaves the composer unfocused on a phone until its box is
+  tapped), and scrolling the conversation or the list puts it away. WebKit bug 297779 (iOS 26
+  leaves a 24 px offset once a keyboard was up) is allowed for.
+- **Graphics lost in the background** (`gpui_web/src/graphics_recovery.rs`): phones, iOS above
+  all, take the WebGL context or the WebGPU device from a hidden page. The window makes another
+  on the same canvas and draws itself whole; a page still without one 4 seconds after it shows
+  reloads, at most once a minute.
+- **Tasks** (`gpui_web/src/main_queue.rs`): GPUI's tasks run from a `MessageChannel`, up to 4 ms
+  at a time. Browsers hold a chain of `setTimeout`s back to 4 ms each, and to a second each in
+  a hidden page.
+- **Touch** (`gpui/src/gestures.rs`, `Window::update_touch_press`): what a finger rests on for 50
+  ms looks pressed (its `active` look, or its `hover`), until it lifts or scrolls. A fling into
+  the end of what it scrolls ends there, so the next touch taps. A phone's page counts as
+  active whenever it shows: an inactive window draws at 30 frames a second.
+- **Back on a phone** (`shell/back_stack.rs`, `shell/browser.rs`'s `sync_phone_history`):
+  Android's Back, the browser's edge swipe and its Back button close what's on top (a menu, a
+  dialog, a thread's sheet, the search, a Settings page, Changes, a sheet), then the thread,
+  and leave the app only from the list. The history mirrors `Shell::back_stack`, one entry for
+  each, so what's closed in the app takes its entry away too. Something new that opens over a
+  phone's page needs a `Layer` there. Chrome skips entries made before the page was touched, so
+  a page opened at a thread's address gets the list under it at the first touch.
+- **Text size** (`text_size/system_scale.rs`): on a phone the app's text grows and shrinks with
+  the system's setting, read from iOS's body text style or, on Android, through
+  `<meta name="text-scale">`, as the app starts and each time it shows.
+- **Installing**: `site/web/manifest.webmanifest` makes it installable as a standalone app, with
+  an icon of its own for Android's shapes (`icon-maskable-512.png`). Added to an iPhone's Home
+  Screen from a light theme, its status bar has dark text (`index.html`).
 - **Sounds and reading aloud** (`web_media.rs`): the same sounds through an `<audio>`
   element, and Read aloud with the browser's `speechSynthesis`.
 - **Updating a server** (`server_client/web.rs`, `agentz_client/src/web/bare.rs`): the bare
@@ -7485,7 +7525,9 @@ leaves out): what works, how each was tried, and what's left out and why.
     preconnects to the machines this browser holds tokens for. The account API is the page's
     own origin, already connected. While the module downloads, the skeleton's bar fills by
     how much of it has come (its unpacked size is in the page), then slides while it
-    compiles and starts.
+    compiles and starts. On a phone the skeleton is the list or the thread, and after a second
+    says "Downloading agentZ, 34%"; a download that fails offers Try Again and starts over by
+    itself once the phone is online.
   - *Cached once.* `sw.js` keeps each build in its own cache, `agentz-assets-<build>`
     (signing out on the web clears only storage keys, never Cache Storage, which holds only
     code): the page, the JS, wasm-bindgen's snippets and the unpacked module, which the page

@@ -481,6 +481,8 @@ impl Sidebar {
             colors.panel_background
         };
 
+        let pressed = colors.element_active;
+
         let tile = {
             let icon = thread_agent_icon(machine, thread, Color::Default, cx)
                 .size(ui::IconSize::Custom(rems_from_px(17_f32)));
@@ -572,6 +574,8 @@ impl Sidebar {
                 this.border_b_1().border_color(colors.border)
             })
             .cursor_pointer()
+            // Opaque, as the row slides over its tiles.
+            .active(move |style| style.bg(background.blend(pressed)))
             .on_click(cx.listener(move |this, _, _, cx| {
                 if raised {
                     return;

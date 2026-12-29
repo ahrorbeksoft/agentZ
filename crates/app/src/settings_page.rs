@@ -342,6 +342,8 @@ pub struct SettingsPage {
     mobile_detail_open: bool,
     edge_swipe: EdgeSwipe,
     mobile_page_back: Option<header::CrumbClick>,
+    /// The pages under the open one that its header goes back to, as last drawn.
+    mobile_linked_pages: usize,
     /// The open project's skills request, kept so it isn't dropped.
     _project_skills_load: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -531,6 +533,7 @@ impl SettingsPage {
             mobile_detail_open: false,
             edge_swipe: EdgeSwipe::default(),
             mobile_page_back: None,
+            mobile_linked_pages: 0,
             _subscriptions: subscriptions,
         };
         page.vocabulary_rows = page.term_rows(cx);

@@ -194,7 +194,7 @@ impl ImageViewer {
     }
 
     /// Escape: while marking up, drops the marks made since Markup, else closes the viewer.
-    fn close(&mut self, _: &menu::Cancel, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn close(&mut self, _: &menu::Cancel, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_marking_up() {
             self.cancel_markup(window, cx);
             return;

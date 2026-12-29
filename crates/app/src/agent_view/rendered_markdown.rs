@@ -12,7 +12,10 @@ use gpui::{
     AbsoluteLength, AnyElement, App, Context, FontWeight, ImageCacheError, ImageSource, ObjectFit,
     Pixels, Point, RenderImage, WeakEntity, Window, point,
 };
-use markdown::{MarkdownElement, MarkdownFont, MarkdownImage, MarkdownStyle};
+use markdown::{
+    CodeBlockRenderer, CopyButtonVisibility, MarkdownElement, MarkdownFont, MarkdownImage,
+    MarkdownStyle, WrapButtonVisibility,
+};
 use text_input::FittedImage;
 use ui::prelude::*;
 
@@ -83,6 +86,15 @@ impl AgentView {
         let is_file = self.named_files.link(folder_of_files);
         Some(
             MarkdownElement::new(markdown.clone(), style)
+                // A finger can't hover for a code block's Copy, and a long press copies the
+                // whole message.
+                .when(self.is_touch(), |element| {
+                    element.code_block_renderer(CodeBlockRenderer::Default {
+                        copy_button_visibility: CopyButtonVisibility::AlwaysVisible,
+                        wrap_button_visibility: WrapButtonVisibility::Hidden,
+                        border: false,
+                    })
+                })
                 .on_code_span_link(move |span, _| {
                     (!is_tool_answer && is_file(span)).then(|| span.to_string().into())
                 })

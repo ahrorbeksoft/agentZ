@@ -1452,6 +1452,9 @@ pub struct Window {
     pub(crate) window_profiler: profiler::WindowProfiler,
     last_input_modality: InputModality,
     touch_gestures: TouchGestureRecognizer,
+    /// Whether a finger resting where it came down, which may be a tap, shows as pressing.
+    touch_pressing: bool,
+    touch_press_timer: Option<Task<()>>,
     touch_prediction_enabled: bool,
     long_press_timer: Option<Task<()>>,
     long_press_capture: Option<EntityId>,
@@ -2664,6 +2667,8 @@ impl Window {
             #[cfg(feature = "profiler")]
             window_profiler: profiler::WindowProfiler::new(handle.window_id())?,
             last_input_modality: InputModality::Mouse,
+            touch_pressing: false,
+            touch_press_timer: None,
             touch_gestures: TouchGestureRecognizer::new(
                 cx.platform
                     .gestures()
@@ -6831,6 +6836,13 @@ impl Window {
         if !self.touch_prediction_enabled {
             event.predicted_position = None;
         }
+        if event.phase == crate::TouchPhase::Started
+            && self.touch_gestures.has_momentum()
+            && !self.is_scrolled_area_at(event.position, cx)
+            && let Some(end) = self.touch_gestures.end_momentum()
+        {
+            self.dispatch_recognized_touch_gesture(end, cx);
+        }
         let recognized_gestures = self.touch_gestures.handle_event(&event);
         if event.phase == crate::TouchPhase::Started
             && let Some(touch_drag) = self.touch_gestures.offer_touch_drag(event.id)
@@ -6842,6 +6854,7 @@ impl Window {
         {
             self.long_press_capture = None;
         }
+        self.update_touch_press(cx);
         let mut tapped = false;
         for gesture in recognized_gestures {
             tapped |= matches!(gesture, RecognizedTouchGesture::Tap { .. });
@@ -6918,6 +6931,38 @@ impl Window {
         }
     }
 
+    /// Whether a finger is on what's under [`Window::mouse_position`] and may be tapping it.
+    pub(crate) fn is_touch_pressing(&self) -> bool {
+        self.touch_pressing
+    }
+
+    /// Shows a finger as pressing once it has rested a moment, so that a scroll doesn't light
+    /// up what it starts on, and no longer as soon as it moves off, lifts or does something
+    /// else.
+    fn update_touch_press(&mut self, cx: &mut App) {
+        const PRESS_DELAY: Duration = Duration::from_millis(50);
+
+        if self.touch_gestures.may_be_tap() {
+            if self.touch_pressing || self.touch_press_timer.is_some() {
+                return;
+            }
+            self.touch_press_timer = Some(self.spawn(cx, async move |cx| {
+                cx.background_executor().timer(PRESS_DELAY).await;
+                cx.update(|window, _| {
+                    window.touch_press_timer = None;
+                    window.touch_pressing = true;
+                    window.refresh();
+                })
+                .log_err();
+            }));
+        } else {
+            self.touch_press_timer = None;
+            if std::mem::take(&mut self.touch_pressing) {
+                self.refresh();
+            }
+        }
+    }
+
     fn schedule_long_press_timer(&mut self, cx: &mut App) {
         self.long_press_timer.take();
         let Some((touch_id, duration)) = self.touch_gestures.pending_long_press() else {
@@ -6929,6 +6974,7 @@ impl Window {
                 window.long_press_timer.take();
                 if let Some(gesture) = window.touch_gestures.offer_long_press(touch_id) {
                     window.dispatch_recognized_touch_gesture(gesture, cx);
+                    window.update_touch_press(cx);
                 }
             })
             .with_context(|| {
@@ -6944,7 +6990,18 @@ impl Window {
     fn schedule_touch_momentum_tick(&mut self) {
         self.on_next_frame(|window, cx| {
             if let Some(gesture) = window.touch_gestures.tick_momentum() {
+                let delta = match &gesture {
+                    RecognizedTouchGesture::Scroll(scroll) => scroll.delta.pixel_delta(px(1.)),
+                    _ => Point::default(),
+                };
+                let was_dirty = window.invalidator.is_dirty();
                 window.dispatch_recognized_touch_gesture(gesture, cx);
+                // Whatever scrolls asks to be drawn again. With something else asking too
+                // there's no telling, so that counts as moving.
+                let moved = was_dirty || window.invalidator.is_dirty();
+                if let Some(end) = window.touch_gestures.momentum_step_moved(moved, delta) {
+                    window.dispatch_recognized_touch_gesture(end, cx);
+                }
             }
             if window.touch_gestures.has_momentum() {
                 window.schedule_touch_momentum_tick();

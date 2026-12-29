@@ -255,8 +255,14 @@ impl Shell {
                 page
             }
         };
-        // Zed's settings open on their search.
-        window.focus(&page.read(cx).search_focus_handle(cx), cx);
+        // Zed's settings open on their search, but on a phone it would bring the keyboard up
+        // over the pages.
+        let focus = if self.is_phone && crate::responsive::is_touch_device() {
+            page.focus_handle(cx)
+        } else {
+            page.read(cx).search_focus_handle(cx)
+        };
+        window.focus(&focus, cx);
         cx.notify();
     }
 
@@ -605,6 +611,11 @@ impl Shell {
             .and_then(|thread_id| self.open_threads.get(&thread_id))
         {
             Some(open_thread) => {
+                if let ThreadView::Agent(view) = &open_thread.view {
+                    // Known only once it's drawn otherwise, and it decides what has the focus.
+                    let is_phone = crate::responsive::has_phone_chrome(window);
+                    view.update(cx, |view, _| view.set_in_mobile_shell(is_phone));
+                }
                 window.focus(&open_thread.view.focus_handle(cx), cx);
                 // What covers it takes the focus once it's drawn.
                 if let Some(tab) = self.tab_over_thread(cx) {

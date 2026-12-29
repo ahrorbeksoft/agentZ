@@ -310,6 +310,7 @@ impl AgentThread {
                         this.apply_server_update(update);
                     }
                     this.place_local();
+                    this.resend_cut_off(cx);
                     this.save_unsent(cx);
                     this.copy_changed(cx);
                     cx.notify();
