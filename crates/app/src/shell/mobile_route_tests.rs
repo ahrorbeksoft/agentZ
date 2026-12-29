@@ -216,6 +216,11 @@ fn phone_back_goes_through_what_is_open(cx: &mut TestAppContext) {
         assert!(!shell.sidebar.read(cx).is_searching_on_phone(window, cx));
     });
 
+    tap(cx, "mobile-avatar");
+    assert_eq!(top(cx), BackEntry::Layer(Layer::Menu));
+    assert!(back(cx));
+    assert_eq!(top(cx), BackEntry::Page(Route::Home));
+
     shell.update_in(cx, |shell, window, cx| shell.open_thread(key, window, cx));
     cx.run_until_parked();
     tap(cx, "mobile-thread-menu");
