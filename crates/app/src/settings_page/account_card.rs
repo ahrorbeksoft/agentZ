@@ -865,14 +865,10 @@ fn build_account_menu(
     }
     if let Some((machine, folder)) = menu.folder.clone() {
         context_menu = context_menu.item(
-            ContextMenuEntry::new(match cx.platform_info().os {
-                gpui::OperatingSystem::Mac => "Show in Finder",
-                gpui::OperatingSystem::Windows => "Show in File Explorer",
-                _ => "Show in File Manager",
-            })
-            .icon(IconName::Folder)
-            .icon_color(Color::Muted)
-            .handler(move |_, cx| crate::machine_files::reveal(machine, &folder, cx)),
+            ContextMenuEntry::new(crate::machine_files::reveal_label(cx))
+                .icon(IconName::Folder)
+                .icon_color(Color::Muted)
+                .handler(move |_, cx| crate::machine_files::reveal(machine, &folder, cx)),
         );
     }
     if menu.can_log_out || account.is_some() {

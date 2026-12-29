@@ -11,7 +11,6 @@ use util::ResultExt as _;
 
 use super::{ThreadInspector, rows};
 use crate::controls::stop_icon_button;
-use crate::machines::MachineId;
 
 impl ThreadInspector {
     /// The server rows and why a Stop failed, for the panel to put in its scrolling part.
@@ -20,7 +19,7 @@ impl ThreadInspector {
         if servers.is_empty() {
             return None;
         }
-        let is_local = self.machine(cx) == MachineId::Local;
+        let is_local = crate::machine_files::opens_on_this_device(self.machine(cx), cx);
         let rows: Vec<AnyElement> = servers
             .into_iter()
             .enumerate()

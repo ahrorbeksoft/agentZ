@@ -717,7 +717,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   in the cache folder, at the settings' volume (`--volume`: a factor for `pw-play`, 0 to 65536
   for `paplay`).
 - **Names**: the local machine is "This Computer" (`machines::LOCAL_MACHINE_NAME`), and folders
-  are revealed "in File Manager" (`ui::utils::reveal_in_file_manager_label`).
+  are shown "in Files" (`machine_files::reveal_label`).
 - **Data** is in `~/.agentz`, as for a server there.
 - **Bundle** (`tooling/bundle-linux.sh`, Zed's `bundle-linux`): `agentz.app` with `bin/agentz`,
   the static musl `agentz-server` beside it (so it can install itself on a machine like this),
@@ -801,8 +801,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
 - **Notifications**: GPUI's Windows toasts (`gpui_windows/src/system_notifications.rs`),
   shown once the app sets its AppUserModelID, `dev.agentz.agentZ` (`App::set_app_identity` in
   `main.rs`, which registers its name under `HKCU\Software\Classes\AppUserModelId`).
-- **File Explorer**: folders are revealed and shown "in File Explorer"
-  (`ui::utils::reveal_in_file_manager_label`, Open In's menu, account folders, project icons),
+- **File Explorer**: folders are shown "in File Explorer"
+  (`machine_files::reveal_label`, Open In's menu, account folders, project icons),
   through GPUI's `explorer /select`. Open In finds editors as t3code does on Windows
   (`agentz_server/src/editors.rs`): `.exe`, `.cmd` or `.bat` on `PATH`, a JetBrains IDE's
   `<name>64.exe` beside its `.bat`, and the installers' folders in `%LOCALAPPDATA%\Programs`
@@ -1135,8 +1135,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   each diff as "Diff: path" with its new text, and what an agent terminal still shows as
   "Terminal:"; compactions as "## Context Compaction (Completed)" with the summary. The plan
   isn't written, as Zed keeps it out of the thread. Copy puts it on the clipboard; Open writes
-  it to `agentZ/<title>.md` in this Mac's temporary folder (the title made a safe file name)
-  and opens it in the editor the panel's Open in names on this Mac (`Choices::preferred`),
+  it to `exports/<title>.md` in the data directory (the title made a safe file name), where only
+  the user's account reads it and files a week old go as one is written, and opens it in the editor the panel's Open in names on this Mac (`Choices::preferred`),
   or with the system's app for Markdown when none is found.
 - **Pinned threads** (`sidebar/drag.rs`, `sidebar/thread_menu.rs`, `Machines::active_threads`, `projects::order_key`; t3code's
   `pinnedAt`, order keys and `planSidebarThreadDrop`, the user's picks in `design/pins/`):
@@ -2356,7 +2356,9 @@ Panels) puts every width back to its default, for every thread (`PanelLayouts::r
 on the web), written once a drag rests or as the app quits: the sidebar's one, and the
 thread panel's and the side panel's per thread or, with Settings › Appearance › Panel
 widths' "The same for every thread", one each for all; both kinds are kept, so switching
-loses neither. Each thread's tabs and the side panel's state are saved there too. A tab of a kind
+loses neither. The window's place is kept there too (`main_window.rs`): its size, its place on
+its display, and whether it filled the screen, so the app opens as it was left, after an update
+as well, or centered at 1440 × 900 once that display is gone. Each thread's tabs and the side panel's state are saved there too. A tab of a kind
 that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the rest staying.
 
 - **What has the thread's place** (`shell/full_place.rs` with `full_place/render.rs`,
@@ -2853,7 +2855,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   base has no Commit (with its Push) and no "+0 −0" Changes row (t3code's `quietEmptyDraft`, PR
   #25251); "Show 12 more" has a chevron, as the plus means "add". agentZ has no pull request rows,
   so t3code's Merge and Fix pills have no place here. The place: the machine, with the folder's
-  Reveal in Finder (this Mac only), and "Open in <editor>" (`open_in_editor::render_panel_row`,
+  Show in Finder (this Mac only), and "Open in <editor>" (`open_in_editor::render_panel_row`,
   below); the branch, whose menu lists the checkout's branches (`Request::ListBranches`) to switch
   to, with a field that makes a new one (`Request::SwitchBranch`); Commit, whose menu takes a
   message and commits, or commits and pushes (`Request::GitCommit`, then `Request::GitPush`),
@@ -2907,7 +2909,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   `side="left"`; an anchored element, as GPUI's tooltips follow the pointer), in the sidebar's
   details card: a subthread's is t3code's `SubagentTooltipContent`, the title, the agent and
   model, its state and time, and its latest line or its result's first (`followed`); the parent's
-  and subchats' the title and what a click does ("Open parent agent in this chat"). Clicking a
+  and subchats' the title and what a click does ("Open Parent Thread"). Clicking a
   subthread row or subchat opens it where things open (An open subthread, under
   Subthreads); clicking the parent opens it in the main view. The foot has t3code's context bar
   (`agent_view/thread_panel/context.rs`, the "context" block, back on the user's word of December

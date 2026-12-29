@@ -118,6 +118,24 @@ impl AgentView {
             .then(|| rest.trim().to_string())
     }
 
+    /// No subchat was made for `/btw`'s question: it's back in the composer to send again,
+    /// unless something else was typed there since, when the error names it.
+    pub(super) fn btw_failed(
+        &mut self,
+        question: &str,
+        reason: &gpui::SharedString,
+        cx: &mut Context<Self>,
+    ) {
+        if self.composer.read(cx).plain_text().trim().is_empty() {
+            let text = format!("/{BTW_COMMAND} {question}");
+            self.composer
+                .update(cx, |composer, cx| composer.set_text(text, cx));
+            self.attachment_failed(reason.to_string(), cx);
+        } else {
+            self.attachment_failed(format!("{reason}\n\nThe question: {question}"), cx);
+        }
+    }
+
     pub(super) fn select_next_command(
         &mut self,
         _: &menu::SelectNext,
@@ -272,11 +290,14 @@ impl AgentView {
         // `/btw` asks in a subchat beside the thread, which keeps working
         // (`design/thread-panel-2`, topic 6 A): the subchat opens with the question sent.
         if let Some(question) = self.btw_question(&text, cx) {
-            self.composer
-                .update(cx, |composer, cx| composer.set_text("", cx));
-            if let Some(inspector) = &self.inspector {
-                let prompt = (!question.is_empty()).then_some(question);
-                inspector.update(cx, |inspector, cx| inspector.new_subchat(prompt, cx));
+            let prompt = (!question.is_empty()).then_some(question);
+            let is_asked = self.inspector.as_ref().is_some_and(|inspector| {
+                inspector.update(cx, |inspector, cx| inspector.new_subchat(prompt, cx))
+            });
+            // Another subchat is still being made: the question waits here.
+            if is_asked {
+                self.composer
+                    .update(cx, |composer, cx| composer.set_text("", cx));
             }
             return;
         }

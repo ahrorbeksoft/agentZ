@@ -453,7 +453,7 @@ impl Recognition for FakeRecognition {
 
 #[cfg(test)]
 mod tests {
-    use gpui::{AppContext as _, TestAppContext};
+    use gpui::TestAppContext;
 
     use super::*;
 

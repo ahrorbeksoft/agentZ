@@ -252,7 +252,7 @@ impl AgentView {
     fn render_commit_block(
         &self,
         inputs: &BlockInputs,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if inputs.is_new_thread {
@@ -260,7 +260,7 @@ impl AgentView {
         }
         let has_turns = self.has_turns(cx);
         inputs.inspector.update(cx, |inspector, cx| {
-            inspector.render_commit_block(has_turns, cx)
+            inspector.render_commit_block(has_turns, window, cx)
         })
     }
 

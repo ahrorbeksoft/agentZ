@@ -70,6 +70,9 @@ impl AgentView {
                 this.open_subthread(*thread, *other_place, cx);
             }
             ThreadInspectorEvent::StopSubthread(thread) => this.stop_subthread(*thread, cx),
+            ThreadInspectorEvent::SubchatFailed { question, reason } => {
+                this.btw_failed(question, reason, cx)
+            }
             ThreadInspectorEvent::OpenChangesAgainstBase => {
                 cx.emit(AgentViewEvent::OpenChangesAgainstBase)
             }

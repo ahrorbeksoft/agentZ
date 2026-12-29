@@ -17,7 +17,7 @@ use super::parts::{
 use super::switching::render_jump_hint;
 use super::{CARD_HEIGHT, Sidebar, SidebarEvent, ThreadCheckout, thread_element_id};
 use crate::machines::{MachineId, Scope, ThreadKey, project_at};
-use crate::markdown_text::markdown_text;
+use crate::markdown_text::first_line;
 use crate::project_info::{render_project_icon, workspace_icon};
 use crate::project_store::{ProjectStore, ThreadStatus};
 
@@ -171,14 +171,7 @@ impl Sidebar {
         let group_name =
             SharedString::from(format!("thread-card-{}-{}", machine.slug(), thread.id.0));
         let title = SharedString::from(thread.title.clone());
-        // A terminal thread is a card while an agent CLI runs in it, named after the agent
-        // unless the user renamed it.
-        let display_title = store
-            .read(cx)
-            .terminal_agent(thread.id)
-            .filter(|_| !thread.has_custom_title)
-            .map(SharedString::from)
-            .unwrap_or_else(|| title.clone());
+        let display_title = shown_title(store.read(cx), &thread);
         let (subthread_count, running_subthreads) = subthread_counts(store.read(cx), thread.id);
         let started_by = thread
             .created_by
@@ -679,11 +672,7 @@ impl Sidebar {
                 machines.label(machine, cx),
             )
         });
-        let preview = markdown_text(thread.unsent_text.as_deref().unwrap_or_default().trim())
-            .lines()
-            .next()
-            .unwrap_or_default()
-            .to_string();
+        let preview = shown_title(store.read(cx), &thread);
         let selected_background = cx.theme().colors().ghost_element_selected;
         let hover_background = cx.theme().colors().ghost_element_hover;
         let group_name =
@@ -768,6 +757,25 @@ impl Sidebar {
             );
         div().py_0p5().child(row).into_any_element()
     }
+}
+
+/// What a thread's row calls it: a new thread not sent yet by the first line typed, and a
+/// terminal by the agent CLI running in it unless the user renamed it. Everything else by its
+/// title.
+pub(super) fn shown_title(store: &ProjectStore, thread: &Thread) -> SharedString {
+    thread
+        .unsent_text
+        .as_deref()
+        .filter(|_| thread.is_draft)
+        .and_then(first_line)
+        .or_else(|| {
+            store
+                .terminal_agent(thread.id)
+                .filter(|_| !thread.has_custom_title)
+                .map(|agent| agent.to_string())
+        })
+        .unwrap_or_else(|| thread.title.clone())
+        .into()
 }
 
 /// A worktree's or pasture's icon before the card's branch, or the worktree icon when the

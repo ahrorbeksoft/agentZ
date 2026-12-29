@@ -227,29 +227,18 @@ pub(crate) fn render_phone_dialog(
                 .child(content)
                 .into_any_element()
         }
-        PhoneDialog::Card => {
-            let colors = cx.theme().colors();
-            v_flex()
-                .debug_selector(|| "modal-card".into())
-                .w_full()
-                .rounded(px(12.))
-                .border_1()
-                .border_color(colors.border)
-                .bg(colors.elevated_surface_background)
-                .shadow(vec![
-                    BoxShadow::new(px(0.), px(24.), gpui::black().opacity(0.45))
-                        .blur_radius(px(64.)),
-                ])
-                .overflow_hidden()
-                .child(
-                    div()
-                        .id("modal-card-scroll")
-                        .max_h(viewport_height - insets.top - insets.bottom - DIALOG_MARGIN * 2.)
-                        .overflow_y_scroll()
-                        .child(modal),
-                )
-                .into_any_element()
-        }
+        PhoneDialog::Card => card_frame_style(v_flex(), cx)
+            .debug_selector(|| "modal-card".into())
+            .w_full()
+            .overflow_hidden()
+            .child(
+                div()
+                    .id("modal-card-scroll")
+                    .max_h(viewport_height - insets.top - insets.bottom - DIALOG_MARGIN * 2.)
+                    .overflow_y_scroll()
+                    .child(modal),
+            )
+            .into_any_element(),
     }
 }
 

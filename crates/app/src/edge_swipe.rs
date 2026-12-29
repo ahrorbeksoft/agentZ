@@ -10,6 +10,8 @@ use gpui::{
     px,
 };
 
+/// The pixels a second from which letting go is a flick back: 6 px a frame at 60 Hz.
+const FLING_SPEED: Pixels = px(360.);
 pub const EDGE_WIDTH: Pixels = px(24.);
 pub const SETTLE_DURATION: Duration = Duration::from_millis(200);
 
@@ -86,8 +88,8 @@ impl EdgeSwipe {
                     self.candidate = false;
                     return EdgeSwipeStep::Ignored;
                 }
-                let back =
-                    self.offset > width * 0.35 || (flung.x >= px(6.) && self.offset >= px(40.));
+                let back = self.offset > width * 0.35
+                    || (flung.x >= FLING_SPEED && self.offset >= px(40.));
                 let to = if back { width } else { px(0.) };
                 self.generation += 1;
                 let generation = self.generation;

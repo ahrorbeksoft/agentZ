@@ -102,6 +102,11 @@ pub enum ThreadInspectorEvent {
     OpenSubthread { thread: ThreadId, other_place: bool },
     /// The subthread's Stop.
     StopSubthread(ThreadId),
+    /// `/btw`'s question that no subchat was made for, and why.
+    SubchatFailed {
+        question: String,
+        reason: SharedString,
+    },
     /// The changes row: show the diff panel against the base branch.
     OpenChangesAgainstBase,
 }
@@ -119,7 +124,7 @@ enum InspectorMenu {
     Commit,
 }
 
-/// How the last branch switch, commit or subchat went, under the row that made it.
+/// How the last branch switch, commit or push went, under the row that made it.
 #[derive(Clone, Debug, PartialEq)]
 enum GitOutcome {
     Done(SharedString),
@@ -131,7 +136,8 @@ pub struct ThreadInspector {
     store: Entity<ProjectStore>,
     thread_id: ThreadId,
     open_menu: Option<InspectorMenu>,
-    branches: Option<Branches>,
+    /// `None` while they load; why they couldn't be listed otherwise.
+    branches: Option<Result<Branches, SharedString>>,
     branch_input: Entity<TextInput>,
     /// The branch the arrows are on in the branches' menu.
     highlighted_branch: Option<usize>,
@@ -143,7 +149,7 @@ pub struct ThreadInspector {
     /// ends.
     base_changes_asked_for: Option<Option<SystemTime>>,
     outcome: Option<(InspectorMenu, GitOutcome)>,
-    /// A branch switch, a commit or a new subchat on its way.
+    /// A branch switch, a commit or a push on its way.
     busy: Option<Task<()>>,
     /// Commit & Push's push, after its commit, until it's done or stopped.
     pushing: Option<push::Pushing>,
@@ -319,7 +325,7 @@ impl ThreadInspector {
                             .disabled(!is_local)
                             .tooltip(move |_, cx| {
                                 let title = if is_local {
-                                    ui::utils::reveal_in_file_manager_label(false)
+                                    crate::machine_files::reveal_label(cx)
                                 } else {
                                     "On another machine"
                                 };
