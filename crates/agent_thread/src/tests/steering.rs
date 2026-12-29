@@ -553,6 +553,13 @@ async fn a_notice_held_before_the_prompt_starts_counts_as_held() {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn messages_an_agent_never_took_in_go_back_when_its_gone() {
+    let runs_a_call = |thread: &TestThread| {
+        thread
+            .thread
+            .entries()
+            .iter()
+            .any(|entry| matches!(entry, Entry::ToolCall(tool_call) if tool_call.is_running()))
+    };
     for reloads in [false, true] {
         let Some(command) = v2_mock_agent(&[]) else {
             return;
@@ -579,6 +586,7 @@ async fn messages_an_agent_never_took_in_go_back_when_its_gone() {
             thread.steer_from("the API moved".into(), agent);
         });
         assert_eq!(thread.thread.state.steering_messages.len(), 2);
+        assert!(runs_a_call(&thread));
 
         if reloads {
             thread.update(AgentThread::reload);
@@ -587,6 +595,8 @@ async fn messages_an_agent_never_took_in_go_back_when_its_gone() {
             thread.wait_until(AgentThread::has_failed).await;
         }
         assert!(thread.thread.state.steering_messages.is_empty());
+        // Nor does what the turn ran go on.
+        assert!(!runs_a_call(&thread));
         let returned: Vec<&ReturnedMessage> = thread
             .events
             .iter()

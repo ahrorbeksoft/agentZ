@@ -180,7 +180,10 @@ impl AgentThread {
         }
         self.cancel_permission_requests();
         self.cancel_elicitations(|_| true);
+        self.end_agents_work();
         self.return_held_messages();
+        // What the old agent printed isn't why the new one would fail.
+        self.stderr_lines.clear();
         self.view.state.auth_error = None;
         self.view.state.auth_description = None;
         self.view.state.auth_status = None;
@@ -353,8 +356,16 @@ impl AgentThread {
         self.cancel_permission_requests();
         self.cancel_elicitations(|_| true);
         self.forget_interrupted_session();
-        self.clear_background();
+        self.end_agents_work();
         self.set_working(false);
+    }
+
+    /// What the agent had running went with it: its calls, a compaction, and what it left in the
+    /// background. Nothing else says so, and they'd count up for good.
+    fn end_agents_work(&mut self) {
+        self.clear_background();
+        self.stop_running_tool_calls();
+        self.cancel_compactions();
     }
 
     pub(crate) fn record_stderr(&mut self, line: String) {

@@ -158,6 +158,9 @@ async fn a_message_starts_an_agent_that_stopped_again() {
     thread.update(|thread| thread.send("crash".into()));
     thread.wait_until(AgentThread::has_failed).await;
     assert!(!thread.thread.offers_quota());
+    thread
+        .wait_until(|thread| thread.stderr_lines == ["the agent crashed"])
+        .await;
 
     thread.update(|thread| thread.send("are you there".into()));
     assert!(thread.thread.is_working());
@@ -169,6 +172,8 @@ async fn a_message_starts_an_agent_that_stopped_again() {
         .await;
     assert_eq!(user_messages(&thread.thread), ["crash", "are you there"]);
     assert_eq!(thread.thread.failed_message(), None);
+    // What the old one printed isn't why the new one would fail.
+    assert_eq!(thread.thread.stderr_lines, Vec::<String>::new());
 }
 
 /// An agent that can't start fails the message that waited for it, which stays in the

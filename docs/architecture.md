@@ -3477,8 +3477,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   plan", and the change of mode it made (`ToolCall::mode_switch`, noted by
   `AgentThread::note_mode_switch`) is a line under it, "Plan → Default". A call the turn's
   stop cut off is "Stopped" (`ToolCall::stopped`, set for every call still running when a
-  turn is stopped, as Zed cancels them). An image a tool gave back has its name, size in
-  pixels and on disk dim under it ("cart.png · 1280 × 800 · 212 KB", `ToolCall::image_sizes`,
+  turn is stopped, as Zed cancels them, or its agent goes away). An image a tool gave back has
+  its name, size in pixels and on disk dim under it ("cart.png · 1280 × 800 · 212 KB", `ToolCall::image_sizes`,
   read from the image's header when it's kept). While it loads it holds the room it will take,
   that size fitted as it draws (or a 16:9 slot when it isn't known), and one that can't load
   is "Image unavailable", so the conversation doesn't open under it; an image a turn viewed
