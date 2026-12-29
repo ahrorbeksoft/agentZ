@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import worker from "./index.ts";
 import { api, b64Bytes, makeEnv } from "./test_support.mjs";
-// Cloud Relay's tests, run with these.
+// Cloud Relay's tests and connected apps', run with these.
+import "./apps_oauth.test.mjs";
 import "./relay.test.mjs";
 import "./relay_reach.test.mjs";
 
