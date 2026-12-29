@@ -411,7 +411,10 @@ fn run(application: gpui::Application, http_client: Arc<dyn http_client::HttpCli
                 log::error!("failed to load fonts: {error:#}");
             }
             #[cfg(target_family = "wasm")]
-            web_fonts::init(cx);
+            {
+                web_fonts::init(cx);
+                text_size::watch_system_scale(cx);
+            }
             init_theme(cx);
             diagnostics::init(cx);
             text_input::init(cx);

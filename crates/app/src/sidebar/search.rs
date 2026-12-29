@@ -5,7 +5,7 @@
 use std::ops::Range;
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, Context, ScrollStrategy, Window, uniform_list};
+use gpui::{AnyElement, App, Context, Focusable as _, ScrollStrategy, Window, uniform_list};
 use projects::Thread;
 use ui::{Tooltip, WithScrollbar as _, prelude::*, right_click_menu};
 
@@ -109,6 +109,19 @@ impl Sidebar {
         } else {
             self.clear_search(cx);
         }
+    }
+
+    /// Whether a phone's list is given over to its search: it's typed in, or shows results.
+    pub(crate) fn is_searching_on_phone(&self, window: &Window, cx: &App) -> bool {
+        self.search.focus_handle(cx).is_focused(window) || !self.search_query(cx).is_empty()
+    }
+
+    /// Back from a phone's search to its list.
+    pub(crate) fn leave_phone_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.clear_search(cx);
+        window.dismiss_virtual_keyboard();
+        cx.emit(SidebarEvent::FocusMain);
+        cx.notify();
     }
 
     pub(super) fn clear_search(&mut self, cx: &mut Context<Self>) {

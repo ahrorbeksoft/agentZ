@@ -178,3 +178,104 @@ fn an_offline_threads_page_says_what_it_refuses(cx: &mut TestAppContext) {
         "{notice:?}"
     );
 }
+
+/// Back closes what's on top, one thing at a time, and there's nothing left to close at the
+/// list, where the browser leaves the app.
+#[gpui::test]
+fn phone_back_goes_through_what_is_open(cx: &mut TestAppContext) {
+    use super::back_stack::{BackEntry, Layer};
+
+    let key = init_shell_with_thread(cx);
+    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
+    phone_size(cx);
+    let top = |cx: &mut gpui::VisualTestContext| {
+        shell.update_in(cx, |shell, window, cx| {
+            let stack = shell.back_stack(window, cx);
+            assert_eq!(stack[0], BackEntry::Page(Route::Home));
+            stack[stack.len() - 1]
+        })
+    };
+    let back = |cx: &mut gpui::VisualTestContext| {
+        let went = shell.update_in(cx, |shell, window, cx| shell.go_back(window, cx));
+        cx.run_until_parked();
+        went
+    };
+    let tap = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
+        let target = cx.debug_bounds(selector).expect(selector);
+        cx.simulate_click(target.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+
+    tap(cx, "phone-search");
+    cx.simulate_input("deploy");
+    cx.run_until_parked();
+    assert_eq!(top(cx), BackEntry::Layer(Layer::Search));
+    assert!(back(cx));
+    assert_eq!(top(cx), BackEntry::Page(Route::Home));
+    shell.update_in(cx, |shell, window, cx| {
+        assert!(!shell.sidebar.read(cx).is_searching_on_phone(window, cx));
+    });
+
+    shell.update_in(cx, |shell, window, cx| shell.open_thread(key, window, cx));
+    cx.run_until_parked();
+    tap(cx, "mobile-thread-menu");
+    assert_eq!(top(cx), BackEntry::Layer(Layer::ThreadSheet));
+    assert!(back(cx));
+    assert!(cx.debug_bounds("phone-sheet").is_none());
+    assert_eq!(top(cx), BackEntry::Page(Route::Thread(key)));
+
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open_account_settings(window, cx);
+    });
+    cx.run_until_parked();
+    shell.update_in(cx, |shell, window, cx| {
+        shell.toggle_shortcuts(&crate::ShowShortcuts, window, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(top(cx), BackEntry::Layer(Layer::Dialog));
+    assert!(back(cx));
+    assert_eq!(top(cx), BackEntry::Layer(Layer::SettingsPage));
+    assert!(back(cx));
+    assert_eq!(top(cx), BackEntry::Page(Route::Settings));
+    assert!(back(cx));
+    // Settings opened over the thread, which shows again.
+    assert_eq!(top(cx), BackEntry::Page(Route::Thread(key)));
+    assert!(back(cx));
+    assert_eq!(top(cx), BackEntry::Page(Route::Home));
+    assert!(!back(cx));
+}
+
+/// Opened to read, a thread leaves its message box without the focus, which would bring up the
+/// keyboard, and scrolling back through it takes the focus from the box again.
+#[gpui::test]
+fn phone_threads_open_and_scroll_without_the_keyboard(cx: &mut TestAppContext) {
+    let key = init_shell_with_thread(cx);
+    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
+    phone_size(cx);
+    shell.update_in(cx, |shell, window, cx| shell.open_thread(key, window, cx));
+    cx.run_until_parked();
+    let is_typing = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, _| {
+            window
+                .context_stack()
+                .iter()
+                .any(|context| context.contains("TextInput"))
+        })
+    };
+    assert!(!is_typing(cx));
+
+    let pill = cx.debug_bounds("phone-composer-pill").expect("the box");
+    cx.simulate_click(pill.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(is_typing(cx));
+    let conversation = cx.debug_bounds("agent-conversation").expect("the thread");
+    cx.simulate_event(gpui::ScrollEvent {
+        position: conversation.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(12.))),
+        touch_phase: gpui::TouchPhase::Started,
+        source: gpui::ScrollSource::Touch,
+        modifiers: gpui::Modifiers::none(),
+    });
+    cx.run_until_parked();
+    assert!(!is_typing(cx));
+}

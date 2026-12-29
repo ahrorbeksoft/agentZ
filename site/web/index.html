@@ -6,6 +6,8 @@
       name="viewport"
       content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
     />
+    <!-- Android's text size setting, which the app's own text follows (`text_size.rs`). -->
+    <meta name="text-scale" content="scale" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="agentZ" />
@@ -105,7 +107,8 @@
       window.agentzModuleFromWorker = Boolean(
         navigator.serviceWorker && navigator.serviceWorker.controller,
       );
-      window.agentzModule = fetch("/__AGENTZ_WASM__");
+      // After the JS, which is small and tells how far the module is.
+      window.agentzModule = fetch("/__AGENTZ_WASM__", { priority: "low" });
       // Mermaid's renderer, loaded the first time a diagram shows (`mermaid_render`'s `web.rs`).
       window.agentzMermaid = { js: "/__MERMAID_JS__", wasm: "/__MERMAID_WASM__" };
       try {
@@ -1003,6 +1006,18 @@
       </div>
     </div>
 
+    <script>
+      // Before the app's JS is there to tell how much has come (`showProgress`).
+      if (!window.agentzModuleFromWorker) {
+        setTimeout(() => {
+          const downloading = document.querySelector("#downloading");
+          if (downloading && !downloading.textContent) {
+            downloading.textContent = "Downloading agentZ…";
+            downloading.classList.add("shown");
+          }
+        }, 1000);
+      }
+    </script>
     <noscript>agentZ needs JavaScript to load its WebAssembly module.</noscript>
     <script type="module">
       import start from "/__AGENTZ_JS__";

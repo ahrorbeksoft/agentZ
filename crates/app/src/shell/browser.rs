@@ -426,6 +426,9 @@ impl Shell {
             history::SHOWN.with(|shown| *shown.borrow_mut() = Some(path));
             return;
         }
+        // Turned on its side a phone is wide enough for the desktop's entries, which know no
+        // place: upright again, it starts from the one it's at.
+        history::PHONE.with(|phone| *phone.borrow_mut() = history::PhoneEntries::default());
         let previous = history::SHOWN.with(|shown| shown.borrow().clone());
         let replace_next = history::REPLACE_NEXT.with(|replace| replace.replace(false));
         if previous.as_deref() == Some(path.as_str()) {

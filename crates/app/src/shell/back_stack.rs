@@ -22,6 +22,8 @@ pub(super) enum BackEntry {
 /// What can be over a page, from the bottom up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Layer {
+    /// The list's search.
+    Search,
     /// The thread's Changes in its place.
     Changes,
     /// A page of Settings pushed over its list.
@@ -86,6 +88,8 @@ impl Shell {
             if self.shows_phone_changes(cx) {
                 stack.push(BackEntry::Layer(Layer::Changes));
             }
+        } else if self.sidebar.read(cx).is_searching_on_phone(window, cx) {
+            stack.push(BackEntry::Layer(Layer::Search));
         }
         if let Some((page, _)) = &self.settings_page {
             stack.push(BackEntry::Page(Route::Settings));
@@ -142,6 +146,10 @@ impl Shell {
                 if let Some((page, _)) = &self.settings_page {
                     page.update(cx, |page, cx| page.mobile_back(window, cx));
                 }
+            }
+            Some(BackEntry::Layer(Layer::Search)) => {
+                self.sidebar
+                    .update(cx, |sidebar, cx| sidebar.leave_phone_search(window, cx));
             }
             Some(BackEntry::Layer(Layer::Changes)) => {
                 self.toggle_diff(&crate::ToggleDiff, window, cx);
