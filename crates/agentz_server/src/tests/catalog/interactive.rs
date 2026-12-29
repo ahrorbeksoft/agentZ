@@ -233,7 +233,13 @@ async fn a_pairing_card_gives_its_code_only_to_the_app() {
     let port = listen(&server, &mut app, THIS_NETWORK).await;
     let connection = ConnectionId::Thread(thread_id);
     app.subscribe_thread(connection).await;
-    let id = call_started(&mut client, caller, "agentz_device_pair", json!({})).await;
+    let id = call_started(
+        &mut client,
+        caller,
+        "agentz_device_pair",
+        json!({"browsers": true}),
+    )
+    .await;
     let card_id = wait_for_card(&mut app, connection).await;
     let Response::Network(NetworkResponse::Pairing(offer)) = app
         .ok(Request::AnswerSetupCard {
@@ -245,6 +251,11 @@ async fn a_pairing_card_gives_its_code_only_to_the_app() {
     else {
         panic!("the app gets the code");
     };
+    // No Tailscale serves the page here, so the code is for this machine's own browser.
+    assert_eq!(
+        offer.only_here.as_deref(),
+        Some("Tailscale isn't installed.")
+    );
     let card = format!("{:?}", app.thread(connection).state.setup_cards);
     assert!(!card.contains(&offer.code), "{card}");
 
