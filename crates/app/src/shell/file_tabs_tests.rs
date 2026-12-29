@@ -38,7 +38,7 @@ fn answer_files(shell: &Entity<Shell>, cx: &mut VisualTestContext) {
                     }],
                 })),
                 Request::FileStatuses(_) => Some(Response::FileStatuses(Vec::new())),
-                Request::BrowserFiles(BrowserFilesRequest::ReadFile(_)) => {
+                Request::BrowserFiles(BrowserFilesRequest::ReadFile { .. }) => {
                     Some(Response::BrowserFiles(BrowserFilesResponse::File {
                         name: "pay.ts".into(),
                         data: base64::engine::general_purpose::STANDARD
@@ -160,7 +160,7 @@ fn open_picture(
         client.update(cx, |client, cx| {
             client.set_online_for_test(cx);
             client.answer_for_test(move |request| match request {
-                Request::BrowserFiles(BrowserFilesRequest::ReadFile(_)) => {
+                Request::BrowserFiles(BrowserFilesRequest::ReadFile { .. }) => {
                     Some(Response::BrowserFiles(BrowserFilesResponse::File {
                         name: "cart.png".into(),
                         data: wide.clone(),

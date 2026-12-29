@@ -44,8 +44,13 @@ pub enum BrowserFilesRequest {
         data: String,
     },
     /// A file on the machine, to show or download in the browser: [`BrowserFilesResponse::File`].
-    /// Refused past [`MAX_READ_FILE_SIZE`].
-    ReadFile(PathBuf),
+    /// Refused past [`MAX_READ_FILE_SIZE`]. With `known`, the [`content_hash`] of it as read
+    /// before, answered [`BrowserFilesResponse::Unchanged`] when it still has it: a file's tab
+    /// reads it each time it comes to the front, and a picture or a log is megabytes.
+    ReadFile {
+        path: PathBuf,
+        known: Option<String>,
+    },
     /// Opens a file or folder with the machine's own default app, as `open` does on a Mac, for a
     /// browser on that machine.
     OpenWithSystem(PathBuf),
@@ -73,4 +78,15 @@ pub enum BrowserFilesResponse {
         name: String,
         data: String,
     },
+    /// The file is as the client knows it.
+    Unchanged,
+}
+
+/// A file's contents by their SHA-256, in hex, as an app and a server both name them.
+pub fn content_hash(bytes: &[u8]) -> String {
+    use sha2::Digest as _;
+    sha2::Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }

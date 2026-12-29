@@ -2432,7 +2432,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   name) in a `FileViewer`: read through the machine's server
   (`BrowserFilesRequest::ReadFile`), read-only, its lines numbered and wrapped to the panel, read
   again as the panel's thread ends a turn and its machine reconnects while it shows, and when it
-  shows again or its tab is selected, staying at its place and match; each kept thread's files
+  shows again or its tab is selected (a file whose `content_hash` is the one the viewer names
+  is answered `Unchanged`, not sent again), staying at its place and match; each kept thread's files
   stay as they were left (`panel_files`). A click, drag or
   shift-click selects lines, which ⌘C copies and ⌘L (Add to Prompt) mentions in the panel's
   thread's composer as `pay.ts:12–16` (`AgentView::mention_lines`: the lines go as text with

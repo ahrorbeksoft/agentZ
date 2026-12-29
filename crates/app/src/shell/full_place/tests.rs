@@ -154,7 +154,7 @@ pub(in crate::shell) fn open_five(
                 .into(),
             })),
             Request::FileStatuses(_) => Some(Response::FileStatuses(Vec::new())),
-            Request::BrowserFiles(BrowserFilesRequest::ReadFile(path)) => {
+            Request::BrowserFiles(BrowserFilesRequest::ReadFile { path, .. }) => {
                 Some(Response::BrowserFiles(BrowserFilesResponse::File {
                     name: path.display().to_string(),
                     data: base64::engine::general_purpose::STANDARD

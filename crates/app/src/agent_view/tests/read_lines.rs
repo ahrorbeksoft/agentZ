@@ -21,7 +21,7 @@ fn show(entry: Entry, cx: &mut TestAppContext) -> (Rc<RefCell<usize>>, &mut Visu
     let client = view.read_with(cx, |view, _| view.client.clone());
     client.update(cx, |client, _| {
         client.answer_for_test(|request| match request {
-            Request::BrowserFiles(BrowserFilesRequest::ReadFile(path)) => {
+            Request::BrowserFiles(BrowserFilesRequest::ReadFile { path, .. }) => {
                 assert_eq!(path, &PathBuf::from("/tmp/demo/cart.rs"));
                 Some(Response::BrowserFiles(BrowserFilesResponse::File {
                     name: "cart.rs".into(),
