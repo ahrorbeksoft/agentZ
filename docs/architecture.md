@@ -7170,6 +7170,10 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
   seen, or This device, with Sign Out on the others. What's wrong with the form is said under
   the field it's about, which takes the keys; what the account server says is in the foot.
 - **Public computers** (the user's decision of December 16, 2026; `crates/app/src/browser_data.rs`,
+  While a new account or password is on its way (`UserAccountStore::is_committing`) the dialog
+  doesn't close, as the server may have it already, and it's seen through should another dialog
+  take its place: the key that opens the vault from then on comes with it. A vault this
+  device's key doesn't open any more says that the password was changed and to sign in again.
   `crates/app/src/web_storage.rs`, `crates/app/src/user_account/store/browser.rs`): the web's
   sign-in form has **Remember me**, unticked to start with (the desktop app always remembers).
   Unticked, the tab keeps every `agentZ:*` key in memory from then on, starting from a copy of

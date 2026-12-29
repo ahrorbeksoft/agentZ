@@ -6,8 +6,12 @@ use anyhow::Result;
 use gpui::Context;
 
 use super::super::api::is_unauthorized;
+use super::super::crypto::WrongVaultKey;
 use super::super::vault::{VaultPayload, merge_vaults};
 use super::{SyncStatus, UserAccountStore};
+
+const PASSWORD_CHANGED: &str =
+    "This account's password was changed. Sign out and in again to sync.";
 
 impl UserAccountStore {
     /// `edits_at_start` is [`UserAccountStore::local_edits`] as the sync captured the
@@ -54,6 +58,10 @@ impl UserAccountStore {
             Err(error) if is_unauthorized(&error) => {
                 self.handle_session_expired(token, format!("{error:#}"), cx);
                 return;
+            }
+            // Changed there by a request whose answer never came back here, say.
+            Err(error) if error.is::<WrongVaultKey>() => {
+                self.status = SyncStatus::Error(PASSWORD_CHANGED.into());
             }
             Err(error) => {
                 let msg = format!("{error:#}");

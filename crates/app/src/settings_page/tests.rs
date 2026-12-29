@@ -49,6 +49,7 @@ mod project_skills;
 mod search;
 mod server_update;
 mod synced_exits;
+mod user_account;
 
 pub(super) fn listing(id: &str, name: &str, install_state: InstallState) -> AgentListing {
     AgentListing {

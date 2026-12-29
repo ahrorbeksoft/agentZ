@@ -22,6 +22,7 @@ use crate::settings_page::{AccountDialog, ImportSkillsDialog};
 use crate::shortcut_sheet::ShortcutSheet;
 use crate::snooze::CustomSnoozeModal;
 use crate::updates::UpdateDialog;
+use crate::user_account::UserAccountStore;
 use crate::user_account_modal::{UserAccountModal, UserAccountModalMode};
 use crate::{GoTo, OpenFolder, ShowShortcuts, ToggleCommandPalette, ToggleProjectSwitcher};
 
@@ -63,6 +64,13 @@ impl Shell {
             self.focus_main(window, cx);
             cx.notify();
         }
+    }
+
+    /// Whether the dialog shown stays though it's clicked beside: the account server may have
+    /// taken the change it sent already.
+    pub(super) fn is_modal_held(&self, cx: &App) -> bool {
+        self.overlay_kind() == Some(OverlayKind::UserAccount)
+            && UserAccountStore::try_global(cx).is_some_and(|store| store.read(cx).is_committing())
     }
 
     /// Whether an overlay of `kind` may open. Its key closes it when it's open, and it takes

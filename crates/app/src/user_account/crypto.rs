@@ -76,6 +76,19 @@ pub(crate) fn decode_vault_key(encoded: &str) -> Result<[u8; KEY_LEN]> {
         .map_err(|_| anyhow!("stored vault key has unexpected length"))
 }
 
+/// The key doesn't open the vault: a mistyped password, or one changed on another device since.
+/// A damaged vault looks the same.
+#[derive(Debug)]
+pub(crate) struct WrongVaultKey;
+
+impl std::fmt::Display for WrongVaultKey {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+        formatter.write_str("couldn't decrypt vault (wrong password or corrupted data)")
+    }
+}
+
+impl std::error::Error for WrongVaultKey {}
+
 #[cfg(not(target_family = "wasm"))]
 mod platform {
     use std::num::NonZeroU32;
@@ -159,7 +172,7 @@ mod platform {
                 Aad::empty(),
                 &mut buf,
             )
-            .map_err(|_| anyhow!("couldn't decrypt vault (wrong password or corrupted data)"))?;
+            .map_err(|_| super::WrongVaultKey)?;
         Ok(plaintext.to_vec())
     }
 }
@@ -308,7 +321,7 @@ mod platform {
                 .map_err(js_err)?,
         )
         .await
-        .map_err(|_| anyhow!("couldn't decrypt vault (wrong password or corrupted data)"))?;
+        .map_err(|_| super::WrongVaultKey)?;
         Ok(Uint8Array::new(&decrypted).to_vec())
     }
 }

@@ -112,7 +112,11 @@ impl Shell {
                 .occlude()
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(|this, _, window, cx| this.dismiss_modal(window, cx)),
+                    cx.listener(|this, _, window, cx| {
+                        if !this.is_modal_held(cx) {
+                            this.dismiss_modal(window, cx)
+                        }
+                    }),
                 )
                 .child(
                     // Presses inside the modal must not reach the backdrop.

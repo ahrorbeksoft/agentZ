@@ -129,6 +129,18 @@ impl UserAccountModal {
             })
         })
         .collect();
+        // Its Cancel waits while a change is on its way.
+        if let Some(store) = UserAccountStore::try_global(cx) {
+            subscriptions.push(cx.observe(&store, |_, _, cx| cx.notify()));
+        }
+        // Another dialog can take its place meanwhile: the change is seen through without it.
+        subscriptions.push(cx.on_release(|this, cx| {
+            if this.is_committing(cx)
+                && let Some(submitting) = this.submitting.take()
+            {
+                submitting.detach();
+            }
+        }));
         // The form goes with its field as the question about the first sync takes its place.
         subscriptions.push(cx.on_focus_lost(window, |this, window, cx| {
             window.focus(&this.focus_handle(cx), cx)
@@ -157,6 +169,19 @@ impl UserAccountModal {
         };
         window.focus(&this.focus_handle(cx), cx);
         this
+    }
+
+    /// Cancel and Escape: not while a new password or account is on its way, which the server
+    /// may have taken already.
+    fn dismiss(&mut self, cx: &mut Context<Self>) {
+        if !self.is_committing(cx) {
+            cx.emit(DismissEvent);
+        }
+    }
+
+    fn is_committing(&self, cx: &App) -> bool {
+        self.submitting.is_some()
+            && UserAccountStore::try_global(cx).is_some_and(|store| store.read(cx).is_committing())
     }
 
     /// What signing in asks the account to do: the desktop app always remembers it.
@@ -692,7 +717,7 @@ impl Render for UserAccountModal {
         .key_context(KEY_CONTEXT)
         .debug_selector(|| "user-account-modal".into())
         .on_action(cx.listener(Self::confirm))
-        .on_action(cx.listener(|_, _: &menu::Cancel, _, cx| cx.emit(DismissEvent)))
+        .on_action(cx.listener(|this, _: &menu::Cancel, _, cx| this.dismiss(cx)))
         .child(
             dialog_body(window)
                 .child(if sheet {
@@ -723,8 +748,8 @@ impl Render for UserAccountModal {
                     "user-account-cancel",
                     "Cancel",
                     FooterRole::Cancel,
-                    false,
-                    cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
+                    self.is_committing(cx),
+                    cx.listener(|this, _, _, cx| this.dismiss(cx)),
                     window,
                 ),
                 footer_button(

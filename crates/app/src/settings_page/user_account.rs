@@ -6,9 +6,12 @@ use std::time::{Duration, UNIX_EPOCH};
 use gpui::{AnyElement, App, Context, Window};
 use ui::{Switch, ToggleState, prelude::*};
 
-use super::rows::{render_loading_row, render_row, render_section, render_section_with_actions};
+use super::rows::{
+    render_loading_row, render_row, render_section, render_section_with_actions, render_status_row,
+};
 use super::{SettingsPage, SettingsPageEvent};
 use crate::quick_loading::ask_again_icon;
+use crate::status_marks::render_failed_icon;
 use crate::times::format_ago;
 use crate::user_account::{DeviceSession, SyncStatus, UserAccountStore, sign_out_or_confirm};
 use crate::user_account_modal::{UserAccountModalMode, saved_machines};
@@ -45,7 +48,7 @@ impl SettingsPage {
                 ),
             };
             return vec![render_section(
-                "agentZ Account",
+                "agentZ account",
                 vec![render_row(
                     title,
                     description,
@@ -82,12 +85,16 @@ impl SettingsPage {
             .next()
             .map(|c| c.to_ascii_uppercase().to_string())
             .unwrap_or_else(|| "A".into());
-        let host = account.base_url().to_string();
+        let host = account
+            .base_url()
+            .trim_start_matches("https://")
+            .to_string();
         let status = account.status().clone();
         let categories = account.categories();
         let sessions: Vec<DeviceSession> = account.sessions().to_vec();
         let loading_sessions = account.is_loading_sessions();
         let ending_session = account.is_ending_session();
+        let devices_error = account.devices_error().cloned();
         let last_synced = account.last_synced_at();
 
         let mut sections = Vec::new();
@@ -96,7 +103,7 @@ impl SettingsPage {
         // replaces, which can't be undone.
         if let SyncStatus::NeedsFirstSyncChoice(pending) = &status {
             sections.push(render_section(
-                "Action Required",
+                "Action required",
                 vec![render_row(
                     "Choose how to sync",
                     format!(
@@ -274,7 +281,7 @@ impl SettingsPage {
             ),
         ];
         sections.push(render_section_with_actions(
-            "Cloud Sync",
+            "Cloud sync",
             sync_rows,
             sync_action,
             cx,
@@ -292,15 +299,9 @@ impl SettingsPage {
             })
             .into_any_element();
 
-        let device_rows: Vec<AnyElement> = if sessions.is_empty() && loading_sessions {
+        // This device is always one of them, so none means that they haven't been read.
+        let mut device_rows: Vec<AnyElement> = if sessions.is_empty() && devices_error.is_none() {
             vec![render_loading_row("Loading devices…")]
-        } else if sessions.is_empty() {
-            vec![render_row(
-                "No active sessions loaded",
-                "Devices signed in to your agentZ account appear here.",
-                div().into_any_element(),
-                cx,
-            )]
         } else {
             sessions
                 .into_iter()
@@ -339,8 +340,19 @@ impl SettingsPage {
                 })
                 .collect()
         };
+        device_rows.extend(devices_error.map(|(failed, error)| {
+            div()
+                .debug_selector(|| "account-devices-error".into())
+                .child(render_status_row(
+                    render_failed_icon().into_any_element(),
+                    failed.into(),
+                    Some((error.into(), Color::Error)),
+                    Vec::new(),
+                ))
+                .into_any_element()
+        }));
         sections.push(render_section_with_actions(
-            "Signed-in Devices",
+            "Signed-in devices",
             device_rows,
             refresh_btn,
             cx,
