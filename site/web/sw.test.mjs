@@ -76,6 +76,16 @@ function load({ refuses = () => false } = {}) {
     listeners.install({ waitUntil: (promise) => (done = promise) });
     await done;
   };
+  /** Whether the worker answers this navigation itself. */
+  worker.answersPage = (path) => {
+    let answered = false;
+    listeners.fetch({
+      request: { method: "GET", mode: "navigate", url: `https://agent.example${path}`, headers: new Headers() },
+      respondWith: () => (answered = true),
+      waitUntil: () => {},
+    });
+    return answered;
+  };
   worker.message = (data) => {
     listeners.message({ data });
   };
@@ -109,4 +119,10 @@ test("SKIP_WAITING message activates the waiting worker", () => {
   assert.ok(!worker.skippedWaiting);
   worker.message({ type: "SKIP_WAITING" });
   assert.ok(worker.skippedWaiting);
+});
+
+test("the page that lets a connected app in always comes from the network", () => {
+  const worker = load();
+  assert.ok(worker.answersPage("/settings"));
+  assert.ok(!worker.answersPage("/oauth/authorize?client_id=x"));
 });

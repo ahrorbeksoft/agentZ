@@ -50,6 +50,25 @@ fn crypto_derivation_and_vault_roundtrip() {
     });
 }
 
+/// The page that lets a connected app in derives the login key by itself
+/// (`site/web/oauth/derive.js`, tested with the same values in `derive.test.mjs`).
+#[test]
+fn derived_keys_match_the_sign_in_pages() {
+    smol::block_on(async {
+        let keys = derive_keys(
+            "correct horse ünï".into(),
+            "AAECAwQFBgcICQoLDA0ODw==".into(),
+            DEFAULT_KDF_ITERATIONS,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            keys.auth_key_b64,
+            "fpwZkh7HTW6zCn/m8W/n8LPZMcekwjqv+Md8XfAukhg="
+        );
+    });
+}
+
 #[test]
 fn merge_vaults_unions_machines_respects_tombstones_and_picks_newest_preferences() {
     let devbox = MachineProfile {
