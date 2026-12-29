@@ -120,6 +120,13 @@ impl HttpClient for FetchHttpClient {
     }
 }
 
+/// Whether this browser has `AbortSignal.any`.
+fn combines_signals() -> bool {
+    js_sys::Reflect::get(&js_sys::global(), &"AbortSignal".into())
+        .and_then(|constructor| js_sys::Reflect::has(&constructor, &"any".into()))
+        .unwrap_or(false)
+}
+
 async fn fetch(
     parts: http_client::http::request::Parts,
     body_bytes: Option<Vec<u8>>,
@@ -149,7 +156,13 @@ async fn fetch(
         Some(RequestTimeout(timeout)) => {
             let milliseconds = (timeout.as_millis() as f64).min(js_sys::Number::MAX_SAFE_INTEGER);
             let timeout_signal = web_sys::AbortSignal::timeout_with_f64(milliseconds);
-            web_sys::AbortSignal::any(&js_sys::Array::of2(&cancel_signal, &timeout_signal))
+            // agentZ: Safari has `any` from 17.4 on. Before, the request goes on when it's
+            // dropped, rather than none with a timeout working.
+            if combines_signals() {
+                web_sys::AbortSignal::any(&js_sys::Array::of2(&cancel_signal, &timeout_signal))
+            } else {
+                timeout_signal
+            }
         }
         None => cancel_signal,
     };
