@@ -386,6 +386,7 @@ mod tests {
                     entry: 0,
                     messages: 1,
                     made_at: std::time::SystemTime::UNIX_EPOCH,
+                    by_agent: false,
                 },
                 entries: vec![agent_thread::Entry::UserMessage("helo".into())],
             }],

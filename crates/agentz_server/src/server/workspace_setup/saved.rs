@@ -9,7 +9,7 @@
 use std::path::{Path, PathBuf};
 
 use agentz_protocol::ConnectionId;
-use agentz_protocol::workspace::{SetupStepKind, SetupStepState};
+use agentz_protocol::workspace::SetupStepState;
 use collections::HashMap;
 use projects::{Saver, ThreadId, read_state};
 use util::ResultExt as _;
@@ -71,15 +71,13 @@ impl SetupRun {
         if self.setup.is_failed() {
             return;
         }
+        self.checkout_interrupted |= self.setup.is_copying();
         if let Some(step) = self
             .setup
             .steps
             .iter_mut()
             .find(|step| step.state != SetupStepState::Done)
         {
-            if step.kind == SetupStepKind::CheckOut && step.state == SetupStepState::Running {
-                self.checkout_interrupted = true;
-            }
             step.state = SetupStepState::Failed;
         }
         self.setup.error = Some(format!(

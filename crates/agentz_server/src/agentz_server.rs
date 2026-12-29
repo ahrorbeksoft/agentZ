@@ -13,6 +13,7 @@ mod bare_connection;
 pub mod browser;
 mod checkpoints;
 pub mod claude_steering;
+mod command_tree;
 mod connection;
 mod continuations;
 mod detect;

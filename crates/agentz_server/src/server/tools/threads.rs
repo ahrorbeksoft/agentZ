@@ -139,13 +139,21 @@ impl Server {
                     })
                 })
                 .collect();
+            let changes = if self.chat_may_call(caller, "agentz_thread_launch") {
+                "On this machine it can also start threads in a project (agentz_thread_launch \
+                 and create_threads, with project), and message, rename, pin and archive any \
+                 project's threads by threadId."
+            } else {
+                "It can't start, message or change other threads."
+            };
             json!({
-                "note": "This thread is a chat, outside every project, working in a folder of \
-                         its own. It can list and read the threads, diffs and workspaces of \
-                         every project (pass project to agentz_thread_list and \
-                         agentz_workspace_list; pass machine for another machine's), delegate \
-                         tasks, and run terminals and commands in its folder. It can't start, \
-                         message or change other threads.",
+                "note": format!(
+                    "This thread is a chat, outside every project, working in a folder of its \
+                     own. It can list and read the threads, diffs and workspaces of every \
+                     project (pass project to agentz_thread_list and agentz_workspace_list; \
+                     pass machine for another machine's), delegate tasks, and run terminals and \
+                     commands in its folder. {changes}"
+                ),
                 "projects": projects,
             })
         });

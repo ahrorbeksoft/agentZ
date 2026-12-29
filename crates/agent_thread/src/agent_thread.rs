@@ -477,8 +477,9 @@ fn next_generation() -> u64 {
 pub struct AgentThread {
     /// What clients see.
     view: ThreadView,
-    /// The command the agent runs, kept for [`Self::reload`]: `view.state.command` shows a
-    /// copy without the agentZ tool credential, which never leaves the server.
+    /// The command the agent runs, for [`Self::reload`] and its terminal logins. Never in
+    /// `view`, which clients and the transcript get: its environment holds agentZ's tool
+    /// credential, the account's key and whatever secrets the user gave the agent.
     command: Option<AgentCommand>,
     /// Answers to the permission requests in `view`, by tool call.
     permission_responders: Vec<(acp::ToolCallId, Responder<acp::RequestPermissionResponse>)>,
@@ -856,6 +857,9 @@ pub struct AgentSnapshot {
     pending_title: Option<String>,
     mcp_servers: Vec<acp::McpServer>,
     defaults: SessionDefaults,
+    /// [`AgentThread::command`].
+    #[serde(default)]
+    command: Option<AgentCommand>,
     /// [`AgentThread::choices`].
     #[serde(default)]
     choices: Option<SessionDefaults>,
