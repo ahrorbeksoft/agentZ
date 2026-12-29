@@ -17,7 +17,8 @@ impl ProjectStore {
     /// Records that this client displayed the thread's latest completion. A thread that woke
     /// from a snooze is no longer marked once it's seen, as t3code's visit clears it.
     pub fn mark_viewed(&mut self, id: ThreadId, cx: &mut Context<Self>) {
-        if self.store.has_thread_woken(id, crate::clock::now()) {
+        // Offline, the mark stays until it's seen with the machine there to hear it.
+        if self.store.has_thread_woken(id, crate::clock::now()) && self.takes_changes(cx) {
             self.wake_thread(id, cx);
         }
         let Some(completed_at) = self.store.thread(id).and_then(|thread| thread.completed_at)

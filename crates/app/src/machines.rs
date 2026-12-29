@@ -197,6 +197,8 @@ pub enum MachinesEvent {
     Archiving(ThreadKey),
     /// The user snoozed, archived or unpinned the thread from this app.
     Undoable(ThreadKey, ThreadUndo),
+    /// The user changed something of a machine that isn't connected, which was left as it was.
+    Refused(MachineId),
     /// A page asks agentZ to show its thread.
     ShowThread(ThreadKey),
     /// A machine's agent published an artifact, or a new version of one.
@@ -418,6 +420,17 @@ impl Machines {
         machine_kind_icon(&kind)
     }
 
+    /// The machine's icon beside something of its: the crossed-out cloud while it shows as
+    /// offline. [`Self::machine_icon`] is the icon alone, for a list that says how each
+    /// machine is.
+    pub fn machine_mark(&self, machine: MachineId, cx: &App) -> IconName {
+        if self.shows_offline(machine, cx) {
+            IconName::Disconnected
+        } else {
+            self.machine_icon(machine, cx)
+        }
+    }
+
     /// The mark of the route the machine's server is reached by (Wi-Fi for this network, the
     /// network for Tailscale, a terminal for SSH), shown beside its name; none for This Mac.
     pub fn route_mark(&self, machine: MachineId, cx: &App) -> Option<IconName> {
@@ -595,6 +608,7 @@ impl Machines {
                         },
                         undo.clone(),
                     )),
+                    ProjectStoreEvent::Refused => cx.emit(MachinesEvent::Refused(machine)),
                 }),
             ],
         );

@@ -573,10 +573,16 @@ pub(super) fn static_chip(
 /// (`ComposerControl.tsx`, PR #24865): one neutral style for each, muted so they sit behind
 /// the prompt, brightening while its button (whose group is `""`) is under the pointer. Their
 /// icons stay muted, as t3code's do.
-pub(super) fn control_label(label: impl Into<SharedString>, enabled: bool, cx: &App) -> Div {
+pub(super) fn control_label(
+    label: impl Into<SharedString>,
+    enabled: bool,
+    cx: &App,
+) -> gpui::Stateful<Div> {
     let colors = cx.theme().colors();
     let (muted, text) = (colors.text_muted, colors.text);
     div()
+        // Without an id of its own, text doesn't take its group's hover color.
+        .id("label")
         .min_w_0()
         .truncate()
         .text_ui_sm(cx)

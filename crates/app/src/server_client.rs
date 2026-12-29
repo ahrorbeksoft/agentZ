@@ -863,6 +863,30 @@ impl ServerClient {
         .detach();
     }
 
+    /// [`Self::send`] for a change the app's copy of the projects shows already: if it fails,
+    /// the copy is put right as the next session starts.
+    pub fn send_change(client: &Entity<Self>, request: Request, cx: &mut App) {
+        let description = request_name(&request);
+        let response = client.update(cx, |client, _| {
+            client.change_sent();
+            client.request(request)
+        });
+        let client = client.downgrade();
+        cx.spawn(async move |cx| {
+            let failed = match response.await {
+                Ok(_) => false,
+                Err(error) => {
+                    log::error!("{description} failed: {error:#}");
+                    true
+                }
+            };
+            client
+                .update(cx, |client, _| client.change_answered(failed))
+                .ok();
+        })
+        .detach();
+    }
+
     /// The machine's folders that complete `partial_path`, for adding a project there.
     pub fn browse_directories(
         &self,

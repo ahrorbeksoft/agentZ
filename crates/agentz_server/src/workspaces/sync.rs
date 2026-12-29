@@ -62,7 +62,7 @@ pub(crate) async fn bring_back(repo: &Path, pasture: &Path, branch: &str) -> Res
     .await
     .with_context(|| format!("bringing the pasture's work to the project's `{branch}`"))?;
     Ok(format!(
-        "The project's branch `{branch}` now has the pasture's commits."
+        "The project's branch {branch} now has the pasture's commits."
     ))
 }
 
