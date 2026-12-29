@@ -3,7 +3,7 @@
 //! avatar, an agent's icon on its account's color, an icon tile, a one-time code in boxes, a
 //! dialog's frame, the Usage and Stats sheets' large figures, and a page with nothing to show
 //! yet (`controls/empty_page.rs`). And what the whole app draws
-//! one way: the arrow of what opens in place, and Stop.
+//! one way: the arrow of what opens in place, Stop, and a list with nothing in it.
 
 mod empty_page;
 
@@ -803,6 +803,27 @@ pub(crate) fn stop_icon_button(id: impl Into<ElementId>, is_stopping: bool) -> I
         .icon_size(IconSize::XSmall)
         .icon_color(Color::Error)
         .disabled(is_stopping)
+}
+
+/// What every list says when nothing in it matches what's typed.
+pub(crate) const NO_MATCHES: &str = "No matches";
+
+/// What a list with no rows says, wherever it is: that nothing matches what's typed, or with
+/// nothing typed, what there isn't yet.
+pub(crate) fn nothing_listed(query: &str, missing: &'static str) -> &'static str {
+    if query.trim().is_empty() {
+        missing
+    } else {
+        NO_MATCHES
+    }
+}
+
+/// A picker's line in place of its rows ([`nothing_listed`]), at their inset.
+pub(crate) fn picker_note(text: impl Into<SharedString>) -> gpui::Div {
+    div()
+        .px_2()
+        .py_1p5()
+        .child(Label::new(text).color(Color::Muted))
 }
 
 /// What the link's page is on, for "Open github.com".

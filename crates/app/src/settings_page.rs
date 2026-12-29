@@ -572,7 +572,7 @@ impl SettingsPage {
     }
 
     /// The registry, to install an agent on `machine`.
-    pub fn show_agent_registry(
+    pub fn show_machine_registry(
         &mut self,
         machine: MachineId,
         window: &mut Window,

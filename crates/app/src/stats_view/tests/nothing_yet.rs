@@ -151,11 +151,7 @@ fn the_page_waits_for_the_longest_range(cx: &mut TestAppContext) {
     assert!(!drawn(cx, MESSAGE));
     assert!(drawn(cx, "stats-tiles"));
     assert!(!drawn(cx, "stats-empty"));
-    assert!(
-        sheet
-            .view
-            .read_with(cx, |view, cx| view.body.is_refreshing(cx))
-    );
+    assert!(sheet.view.read_with(cx, |view, cx| view.body.pending(cx)));
 }
 
 /// An agent left out in the menu may be the one that worked, so the page and its menu stay.

@@ -1,7 +1,7 @@
 //! Settings with the phone chrome (`design/mobile-view`, topic 12 A): a root list of grouped
 //! cards, and pushed pages with a back control and the left-edge swipe.
 
-use gpui::{AnyElement, Context, FontWeight, ScrollEvent, Window};
+use gpui::{AnyElement, Context, FontWeight, Window};
 use ui::prelude::*;
 use ui::utils::calculate_contrast_ratio;
 use ui::{WithScrollbar as _, rems_from_px};
@@ -10,7 +10,7 @@ use super::header::PageHeader;
 use super::nav::{PAGES, ProjectPage, is_listed, settings_nav_id};
 use super::{Section, SettingsPage, SettingsPageEvent};
 use crate::controls::avatar;
-use crate::edge_swipe::{EdgeSwipeStep, SETTLE_DURATION, edge_swipe_layer, render_edge_swipe};
+use crate::edge_swipe::{self, edge_swipe_layer, render_edge_swipe};
 use crate::project_info::render_project_icon;
 use crate::user_account::UserAccountStore;
 
@@ -309,7 +309,8 @@ impl SettingsPage {
     }
 
     /// A pushed settings page: its own phone header, then the page, with the edge swipe back
-    /// over the root list.
+    /// over the root list, or over the bar of the page Back goes to: the page itself isn't
+    /// there until Back changes to it.
     pub(super) fn render_phone_detail_page(
         &mut self,
         header: PageHeader,
@@ -329,6 +330,7 @@ impl SettingsPage {
                     .map(|(_, back)| (crumb.label.clone(), back))
             });
         self.mobile_page_back = linked_back.as_ref().map(|(_, back)| back.clone());
+        let under_title = linked_back.as_ref().map(|(label, _)| label.clone());
         let back_label = linked_back
             .as_ref()
             .map(|(label, _)| label.clone())
@@ -370,12 +372,11 @@ impl SettingsPage {
                 ),
             )
             .child(
-                div().flex_none().max_w(px(180.)).overflow_hidden().child(
-                    Label::new(title)
-                        .size(LabelSize::Custom(rems_from_px(16_f32)))
-                        .weight(FontWeight::SEMIBOLD)
-                        .truncate(),
-                ),
+                div()
+                    .flex_none()
+                    .max_w(px(180.))
+                    .overflow_hidden()
+                    .child(render_phone_page_title(title)),
             )
             .child(
                 div()
@@ -396,7 +397,25 @@ impl SettingsPage {
         let width = window.viewport_size().width;
         let swiping = !self.edge_swipe.is_idle();
         let page = if swiping {
-            let under = self.render_phone_root_page(window, cx);
+            let under = match under_title {
+                Some(title) => v_flex()
+                    .debug_selector(|| "mobile-settings-page-under".into())
+                    .size_full()
+                    .bg(colors.editor_background)
+                    .child(
+                        h_flex()
+                            .h(px(52.))
+                            .flex_none()
+                            .justify_center()
+                            .px_4()
+                            .border_b_1()
+                            .border_color(colors.border)
+                            .bg(colors.panel_background)
+                            .child(render_phone_page_title(title)),
+                    )
+                    .into_any_element(),
+                None => self.render_phone_root_page(window, cx),
+            };
             render_edge_swipe(
                 under,
                 page,
@@ -417,46 +436,19 @@ impl SettingsPage {
             .child(page)
             .child(edge_swipe_layer(move |event, window, cx| {
                 settings
-                    .update(cx, |this, cx| this.phone_edge_swipe_pan(event, window, cx))
+                    .update(cx, |this, cx| {
+                        edge_swipe::pan(
+                            this,
+                            |this| &mut this.edge_swipe,
+                            Self::mobile_back,
+                            event,
+                            window,
+                            cx,
+                        )
+                    })
                     .ok();
             }))
             .into_any_element()
-    }
-
-    fn phone_edge_swipe_pan(
-        &mut self,
-        event: &ScrollEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let width = window.viewport_size().width;
-        match self.edge_swipe.step(event, width) {
-            EdgeSwipeStep::Changed => {
-                cx.stop_propagation();
-                cx.notify();
-            }
-            EdgeSwipeStep::Released { generation, .. } => {
-                cx.stop_propagation();
-                let task = cx.spawn_in(window, async move |this, cx| {
-                    cx.background_executor().timer(SETTLE_DURATION).await;
-                    this.update_in(cx, |this, window, cx| {
-                        if this.edge_swipe.finish_settle(generation) == Some(true) {
-                            this.mobile_back(window, cx);
-                        } else {
-                            cx.notify();
-                        }
-                    })
-                    .ok();
-                });
-                self.edge_swipe.settle_task = Some(task);
-                cx.notify();
-            }
-            EdgeSwipeStep::Ignored => {
-                if self.edge_swipe.is_active() {
-                    cx.stop_propagation();
-                }
-            }
-        }
     }
 
     /// What the pushed header's back control does: up one sub-page level when it has one, else
@@ -480,6 +472,13 @@ fn icon_on(tile: gpui::Hsla) -> gpui::Hsla {
     } else {
         black
     }
+}
+
+fn render_phone_page_title(title: SharedString) -> Label {
+    Label::new(title)
+        .size(LabelSize::Custom(rems_from_px(16_f32)))
+        .weight(FontWeight::SEMIBOLD)
+        .truncate()
 }
 
 fn render_phone_group(

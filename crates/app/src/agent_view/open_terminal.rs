@@ -3,7 +3,7 @@
 //! panel or with that closed in the thread's place (`terminal_place.rs`). A phone has them in a
 //! drawer under the conversation (`panes.rs`).
 
-use gpui::{App, Context, Window};
+use gpui::{App, Context, SharedString, Window};
 use util::ResultExt as _;
 
 use super::{AgentView, AgentViewEvent};
@@ -43,6 +43,22 @@ impl AgentView {
                 drawer.new_terminal(cx)
             }
         });
+    }
+
+    /// Another terminal was asked for: what the last attempt said goes.
+    pub(crate) fn terminal_starts(&mut self, cx: &mut Context<Self>) {
+        if self.continue_error.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Says by the composer why the terminal asked for didn't open.
+    pub(crate) fn terminal_failed(&mut self, reason: &str, cx: &mut Context<Self>) {
+        let error: SharedString = format!("Couldn't start a terminal: {reason}").into();
+        // Dismissed before, it's news again: the user asked again.
+        self.dismissed_errors.remove(&error);
+        self.continue_error = Some(error);
+        cx.notify();
     }
 
     /// Ends the terminal, asking first while a program runs in it.

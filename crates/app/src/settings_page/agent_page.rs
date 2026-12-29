@@ -423,6 +423,12 @@ impl SettingsPage {
         }
     }
 
+    /// The registry's list, where the first agent is installed from.
+    pub fn show_agent_registry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_agents(window, cx);
+        self.show_agents_page(AgentsPage::Registry, window, cx);
+    }
+
     pub(super) fn show_agents_page(
         &mut self,
         page: AgentsPage,

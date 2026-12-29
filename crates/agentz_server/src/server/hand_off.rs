@@ -239,6 +239,7 @@ impl Server {
         self.attachment_writer.flush();
         self.accounts.flush_saves();
         self.queues.flush_saves();
+        self.saved_workspace_setups.flush();
         self.artifacts.flush_writes();
         let mut keys: Vec<TerminalKey> = Vec::new();
         let mut terminals = Vec::new();
@@ -308,6 +309,9 @@ impl Server {
         handover: Result<Handover>,
     ) {
         self.handing_off = false;
+        // A checkout may have ended since: the new server reads the file again once it's told
+        // to take over.
+        self.saved_workspace_setups.flush();
         match handover.and_then(Handover::commit) {
             Ok(()) => {
                 self.detach_terminals(&keys);
@@ -329,6 +333,7 @@ impl Server {
                 self.attachment_writer.stop_writing();
                 self.accounts.stop_saving();
                 self.queues.stop_saving();
+                self.saved_workspace_setups.stop_saving();
                 self.artifacts.stop_writing();
                 self.handed_off.store(true, Ordering::Release);
                 log::info!("handed off to the new server; stopping");
@@ -343,6 +348,7 @@ impl Server {
                     }
                 }
                 self.resume_terminals(&keys);
+                self.resume_workspace_setups();
                 reply(self, Err(error.context("handing off to the new server")));
             }
         }
@@ -385,6 +391,7 @@ impl Server {
             thread.set_attachments(self.attachments_for_thread(thread_id));
             let (queued_messages, steering) = self.queues.state(thread_id);
             thread.set_queued_messages(queued_messages, steering);
+            thread.set_workspace_setup(self.workspace_setup(thread_id));
             if let Some(token) = handed.token {
                 thread.restore_tool_token(&token);
                 self.tool_sessions.insert(token, thread_id);
