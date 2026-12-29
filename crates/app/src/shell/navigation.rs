@@ -37,14 +37,6 @@ impl Shell {
         }
     }
 
-    /// Welcome's Install an Agent…: the registry's list, as there's none to show yet.
-    pub(super) fn open_agent_registry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_settings(&OpenSettings, window, cx);
-        if let Some((page, _)) = &self.settings_page {
-            page.update(cx, |page, cx| page.show_agent_registry(window, cx));
-        }
-    }
-
     /// The agent's Account tab, from the notice of a thread without an account and from Usage.
     pub(super) fn open_agent_accounts(
         &mut self,
@@ -61,7 +53,7 @@ impl Shell {
         }
     }
 
-    /// Usage's Install an Agent…, with no agent on the machines it shows.
+    /// Welcome's and Usage's Install an Agent…, with no agent on the machines they show.
     pub(super) fn open_machine_registry(
         &mut self,
         machine: MachineId,
