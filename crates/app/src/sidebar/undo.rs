@@ -203,18 +203,24 @@ impl Sidebar {
             ThreadUndo::Archived(_) => "Archived",
             ThreadUndo::Unpinned(_) => "Unpinned",
         };
+        let label_size = if touch {
+            LabelSize::Large
+        } else {
+            LabelSize::Small
+        };
         Some(
             notice_frame(cx)
                 .debug_selector(|| "undo-notice".into())
                 .pr_1()
                 .py_0p5()
                 .gap_0p5()
+                .when(touch, |notice| notice.pl_4())
                 .child(
                     Label::new(format!(
                         "{done} {count} {},",
                         if count == 1 { "thread" } else { "threads" }
                     ))
-                    .size(LabelSize::Small)
+                    .size(label_size)
                     .color(Color::Muted),
                 )
                 .child(if touch {
@@ -224,16 +230,12 @@ impl Sidebar {
                         .id("undo-thread-actions")
                         .debug_selector(|| "undo-thread-actions".into())
                         .min_h(crate::responsive::TOUCH_TARGET_MIN)
-                        .px_2()
+                        .px_3()
                         .flex()
                         .items_center()
                         .cursor_pointer()
                         .on_click(cx.listener(|this, _, _, cx| this.undo_thread_actions(cx)))
-                        .child(
-                            Label::new("Undo")
-                                .size(LabelSize::Small)
-                                .color(Color::Accent),
-                        )
+                        .child(Label::new("Undo").size(label_size).color(Color::Accent))
                         .into_any_element()
                 } else {
                     div()

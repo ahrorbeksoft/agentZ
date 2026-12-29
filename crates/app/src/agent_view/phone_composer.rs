@@ -27,6 +27,9 @@ impl AgentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if self.is_typing_in_dock(window, cx) {
+            return gpui::Empty.into_any_element();
+        }
         self.composer_dock(cx)
             .debug_selector(|| "phone-composer-dock".into())
             .child(

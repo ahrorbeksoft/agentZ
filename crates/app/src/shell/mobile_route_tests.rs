@@ -217,7 +217,7 @@ fn phone_back_goes_through_what_is_open(cx: &mut TestAppContext) {
     });
 
     tap(cx, "mobile-avatar");
-    assert_eq!(top(cx), BackEntry::Layer(Layer::Menu));
+    assert_eq!(top(cx), BackEntry::Page(Route::Settings));
     assert!(back(cx));
     assert_eq!(top(cx), BackEntry::Page(Route::Home));
 

@@ -5,7 +5,7 @@
 
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::thread::ToolCall;
-use gpui::{AnyElement, App, Context, Entity, SharedString, Window, px};
+use gpui::{AnyElement, App, Context, Entity, Pixels, SharedString, Window, px};
 use ui::prelude::*;
 
 use crate::elicitation_card::ElicitationCard;
@@ -19,6 +19,9 @@ use super::format::one_line;
 use super::subthread_requests::requested_call;
 use super::tool_call::{command_text, is_plan};
 use super::{AgentView, MAX_CONTENT_WIDTH};
+
+/// A thread lower than this has the keyboard, or the phone's own low side, under it.
+const KEYBOARD_VIEW_HEIGHT: Pixels = px(480.);
 
 impl AgentView {
     /// Whether something on a phone's dock waits for the user.
@@ -44,6 +47,16 @@ impl AgentView {
                     .values()
                     .flat_map(|asking| asking.waiting_questions(cx)),
             )
+    }
+
+    /// Whether an answer is being typed on the dock, over the keyboard: the card then has the
+    /// room the composer rests in.
+    pub(super) fn is_typing_in_dock(&self, window: &Window, cx: &App) -> bool {
+        self.is_phone()
+            && self.view_height < KEYBOARD_VIEW_HEIGHT
+            && self
+                .waiting_dock_cards(cx)
+                .any(|card| card.read(cx).is_typing(window, cx))
     }
 
     /// While a message is written instead of an answer, what still waits as one line over the
@@ -109,6 +122,11 @@ impl AgentView {
         if !self.has_phone_dock(cx) || (self.phone_composer_open && !is_last) {
             return None;
         }
+        let max_part = if self.is_typing_in_dock(window, cx) {
+            0.9
+        } else {
+            0.65
+        };
         let permission = self.first_permission_request(cx);
         let cards: Vec<AnyElement> = self
             .waiting_dock_cards(cx)
@@ -131,7 +149,7 @@ impl AgentView {
                 .border_t_1()
                 .border_color(colors.border)
                 .bg(colors.editor_background)
-                .max_h(self.view_height * 0.65)
+                .max_h(self.view_height * max_part)
                 .overflow_y_scroll()
                 .child(
                     v_flex()
