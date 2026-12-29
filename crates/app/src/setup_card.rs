@@ -83,8 +83,6 @@ pub struct SetupCardView {
     answer_error: Option<SharedString>,
     /// The web app's paste-back of the address a browser login ended on.
     paste: Entity<TextInput>,
-    /// The page's whole address, folded behind its host.
-    shows_address: bool,
     _answer: Task<()>,
 }
 
@@ -114,7 +112,6 @@ impl SetupCardView {
             answering: false,
             answer_error: None,
             paste,
-            shows_address: false,
             _answer: Task::ready(()),
         };
         this.follow_login(cx);

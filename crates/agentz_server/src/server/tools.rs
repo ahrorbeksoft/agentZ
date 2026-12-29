@@ -50,6 +50,7 @@ use launch::LaunchSpec;
 use relay::RemoteDelegation;
 pub(super) use relay::{REMOTE_TASK_POLL_INTERVAL, Relays};
 pub(super) use setup::SetupState;
+pub(super) use setup::interactive::MCP_SIGN_IN_TOOL;
 pub(super) use tasks::interrupt_unfinished_tasks;
 
 use std::collections::VecDeque;

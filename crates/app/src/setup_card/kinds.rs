@@ -7,9 +7,7 @@ use gpui::{Action, AnyElement, App, Context, Window};
 use ui::{CopyButton, Tooltip, prelude::*};
 
 use crate::agent_view::{AllowAlways, AllowOnce, RejectOnce};
-use crate::controls::{
-    ActionButton, ActionStyle, CONTROL_TEXT_SIZE, code_boxes, fold_arrow, link_host, text_field,
-};
+use crate::controls::{ActionButton, ActionStyle, CONTROL_TEXT_SIZE, code_boxes, text_field};
 use crate::quick_loading::loading_line;
 use crate::status_marks::render_failed_icon;
 
@@ -25,7 +23,6 @@ pub(super) fn heading(card: &SetupCard) -> String {
             ..
         } => format!("Sign in to {name} here?"),
         SetupKind::Login { name, .. } => format!("Sign in to {name}"),
-        SetupKind::McpSignIn { server, .. } => format!("{server} needs you to sign in"),
         SetupKind::Pairing { browsers, .. } => format!(
             "Pair {} with {}?",
             if *browsers { "a browser" } else { "a device" },
@@ -75,9 +72,6 @@ impl SetupCardView {
                         .map(|login| login.login.clone().into_any_element()),
                 )
                 .children(self.render_paste_back(window, cx))
-                .children(error.map(|error| error_line(id, error.into()))),
-            SetupKind::McpSignIn { url, error, .. } => body
-                .child(self.render_page(&url, cx))
                 .children(error.map(|error| error_line(id, error.into()))),
             SetupKind::Pairing { error, .. } => body
                 .child(line(
@@ -168,55 +162,6 @@ impl SetupCardView {
         )
     }
 
-    /// The sign-in page: its host big with its lock, its whole address folded.
-    fn render_page(&self, url: &str, cx: &mut Context<Self>) -> AnyElement {
-        let id = self.card.id;
-        let shows_address = self.shows_address;
-        v_flex()
-            .gap_2()
-            .children(link_host(url).map(|host| {
-                h_flex()
-                    .gap_2()
-                    .child(
-                        Icon::new(IconName::Lock)
-                            .size(IconSize::Small)
-                            .color(Color::Success),
-                    )
-                    .child(Label::new(host).size(LabelSize::Large))
-            }))
-            .child(
-                h_flex().child(
-                    h_flex()
-                        .id(("setup-card-show-address", id))
-                        .debug_selector(move || format!("setup-card-show-address-{id}"))
-                        .gap_1()
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.shows_address = !this.shows_address;
-                            cx.notify();
-                        }))
-                        .child(
-                            Label::new(if shows_address {
-                                "Hide Address"
-                            } else {
-                                "Show Address"
-                            })
-                            .size(LabelSize::Small)
-                            .color(Color::Muted),
-                        )
-                        .child(fold_arrow(shows_address)),
-                ),
-            )
-            .when(shows_address, |this| {
-                this.child(
-                    Label::new(url.to_string())
-                        .size(LabelSize::Small)
-                        .color(Color::Muted),
-                )
-            })
-            .into_any_element()
-    }
-
     /// The card's answers, as a question's (`design/consistency`, topic 8): the yes last and
     /// tinted, the no plain at its left.
     pub(super) fn render_footer(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -288,42 +233,6 @@ impl SetupCardView {
                 .when(error.is_some(), |footer| {
                     footer.child(yes("setup-card-try-again", "Retry", SetupAnswer::TryAgain))
                 }),
-            SetupKind::McpSignIn {
-                url,
-                started,
-                error,
-                ..
-            } => {
-                let host = link_host(url).unwrap_or_else(|| url.clone());
-                if *started && error.is_none() {
-                    let url = url.clone();
-                    footer
-                        .child(waiting(format!(
-                            "Waiting for you in the browser at {host}…"
-                        )))
-                        .child(
-                            CopyButton::new(("setup-card-copy-page", id), url.clone())
-                                .icon_size(IconSize::XSmall)
-                                .tooltip_label("Copy Link"),
-                        )
-                        .child(no("setup-card-cancel", "Cancel", SetupAnswer::Cancel))
-                        .child(
-                            ActionButton::new(("setup-card-open-again", id), "Open Again")
-                                .disabled(answering)
-                                .end_icon(Icon::new(IconName::ArrowUpRight).size(IconSize::XSmall))
-                                .on_click(move |_, _, cx| cx.open_url(&url)),
-                        )
-                } else {
-                    let (label, answer) = if error.is_some() {
-                        ("Retry", SetupAnswer::TryAgain)
-                    } else {
-                        ("Sign In", SetupAnswer::SignIn)
-                    };
-                    footer
-                        .child(no("setup-card-cancel", "Cancel", SetupAnswer::Cancel))
-                        .child(yes("setup-card-sign-in", label, answer))
-                }
-            }
             SetupKind::Pairing { started, .. } => {
                 if *started && self.offer.is_some() {
                     footer

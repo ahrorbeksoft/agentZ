@@ -1,7 +1,7 @@
 //! The thread's MCP sign-in cards (design/mcp-auth topics 3+4), against a real
-//! `TestServer`: `wait_for_mcp_sign_in` — the seam the future add call takes once its
-//! save and probe have shown the sign-in needed — is driven through `Input::Run` on
-//! the actor's inbox, as a tool call's handler will. The sign-in itself runs [`fake`]'s
+//! `TestServer`: `wait_for_mcp_sign_in`, which `agentz_mcp_server_sign_in` holds its call on
+//! (`tests/catalog/interactive.rs` calls the tool), is driven through `Input::Run` on the
+//! actor's inbox. The sign-in itself runs [`fake`]'s
 //! loopback OAuth for real, and the mid-thread notice comes of a real relayed call's
 //! 401 in a mock agent's busy turn.
 
@@ -20,7 +20,7 @@ use super::*;
 
 use crate::server::Input;
 
-/// `wait_for_mcp_sign_in` on the actor, as an add call's handler runs it: the call's
+/// `wait_for_mcp_sign_in` on the actor, as the tool's handler runs it: the call's
 /// answer channel, and whether the wait took.
 fn wait_for_sign_in_call(
     server: &TestServer,
@@ -48,7 +48,7 @@ fn wait_for_sign_in_call(
 }
 
 /// Ends `tool_call_id`'s wait as its timer would (`mcp_sign_in_wait_gone`), without
-/// sleeping its ten minutes out.
+/// sleeping it out.
 fn expire_sign_in_wait(server: &TestServer, thread_id: ThreadId, tool_call_id: &str) {
     let tool_call_id = tool_call_id.to_string();
     server
@@ -63,7 +63,7 @@ fn expire_sign_in_wait(server: &TestServer, thread_id: ThreadId, tool_call_id: &
 /// The sign-in itself: Start answers the page, the fake's authorize redirects to the
 /// listener, and its callback keeps the grant — what a client driving it from Settings
 /// runs.
-async fn sign_in_now(client: &mut TestClient, name: &str) {
+pub(super) async fn sign_in_now(client: &mut TestClient, name: &str) {
     let authorization_url = match client
         .ok(Request::McpSignIn(McpSignInRequest::Start {
             server: name.into(),
@@ -106,7 +106,11 @@ async fn busy_turn(client: &mut TestClient, connection: ConnectionId) {
 }
 
 /// `name`'s cards as the client last saw the thread.
-fn cards(client: &TestClient, connection: ConnectionId, name: &str) -> Vec<McpSignInCard> {
+pub(super) fn cards(
+    client: &TestClient,
+    connection: ConnectionId,
+    name: &str,
+) -> Vec<McpSignInCard> {
     client
         .thread(connection)
         .state
@@ -164,7 +168,7 @@ async fn the_call_waits_on_the_card_and_the_sign_in_settles_it() {
     let answer = answer.await.expect("the call's answer");
     assert_eq!(
         answer,
-        json!({"added": "fake", "signedIn": true, "note": "fake is added and signed in"})
+        json!({"server": "fake", "signedIn": true, "note": "fake is signed in"})
     );
     client
         .wait_until(|client| {
@@ -211,7 +215,7 @@ async fn not_now_leaves_the_card_and_the_late_sign_in_tells_the_agent() {
     assert_eq!(
         answer,
         json!({
-            "added": "fake",
+            "server": "fake",
             "signedIn": false,
             "note": "The user hasn't signed in yet; agentZ will tell you when they do.",
         })
