@@ -1047,10 +1047,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   composer. Meanwhile the details popover
   names the account too, with its avatar, after the agent. Each account is given a color as
   it's added (`AgentAccounts::add`): the first of `ACCOUNT_COLORS` its agent's accounts don't
-  have, in an order that keeps the first few apart, then one of the least used, by its id.
-  Accounts kept from before then got theirs, once, as the server
-  loaded them (`AgentAccounts::give_colors`, `colors_given`), so No Color from the account's
-  Color menu stays. They're drawn at 60% of their saturation (`controls::account_color`,
+  have, in an order that keeps the first few apart, then one of the least used, by its id. No
+  Color in the account's Color menu takes it away. They're drawn at 60% of their saturation (`controls::account_color`,
   `account_fill_color`), as Tailwind's shades glowed beside the theme's grays.
 - **How a thread stands** (`status_marks.rs`; `design/december-26`, topics 13 A, 14 B and 16,
   and `design/consistency`, topics 1 to 3) is said and drawn the same everywhere, and nothing
