@@ -391,6 +391,10 @@ impl SettingsPage {
             this.flush_instructions(cx);
             this.flush_env(cx);
         }));
+        subscriptions.push(cx.on_app_quit(|this: &mut Self, cx| {
+            this.flush_env(cx);
+            std::future::ready(())
+        }));
         // A language's download shows its progress on its row.
         if let Some(models) = crate::dictation::models::DictationModels::global(cx) {
             subscriptions.push(cx.observe(&models, |_, _, cx| cx.notify()));

@@ -45,6 +45,9 @@ use crate::settings_page::{RestartStops, handoff_failed_message, restart_update_
 
 /// t3code's `HANDOFF_TIMEOUT_MS`: how long a server has to come back after handing off.
 pub(super) const HANDOFF_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long an agent may show neither an update under way nor its end before it counts as
+/// settled at the version it has.
+const AGENT_SETTLES_WITHIN: Duration = Duration::from_secs(30);
 /// How long an individual agent update on a machine may take before failing.
 pub(super) const AGENT_UPDATE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// How long a machine may be gone while its agents update. Its server goes on installing
@@ -503,6 +506,7 @@ async fn update_machine_agents(
         .collect();
     let mut waited = Duration::ZERO;
     let mut offline = Duration::ZERO;
+    let mut seen_updating = vec![false; agents.len()];
     loop {
         let done = outcomes.iter().flatten().count();
         if done == agents.len() {
@@ -517,13 +521,22 @@ async fn update_machine_agents(
         } else {
             offline + BACK_POLL_INTERVAL
         };
-        for (agent, outcome) in agents.iter().zip(&mut outcomes) {
+        for ((agent, outcome), seen_updating) in
+            agents.iter().zip(&mut outcomes).zip(&mut seen_updating)
+        {
             if outcome.is_some() {
                 continue;
             }
             let state = client.read_with(cx, |client, cx| {
                 client.registry().read(cx).install_state(&agent.id)
             });
+            *seen_updating |= matches!(
+                state,
+                InstallState::Installed {
+                    is_updating: true,
+                    ..
+                }
+            );
             *outcome = match state {
                 InstallState::Installed {
                     ref version,
@@ -537,6 +550,14 @@ async fn update_machine_agents(
                     ..
                 }
                 | InstallState::Failed(error) => Some(Err(error.to_string())),
+                // It ended at another version, as npm picks one where a policy hides the newest.
+                InstallState::Installed {
+                    ref version,
+                    is_updating: false,
+                    ..
+                } if is_online && (*seen_updating || waited >= AGENT_SETTLES_WITHIN) => Some(Err(
+                    format!("{version} was installed, not {}", agent.to),
+                )),
                 _ if offline >= MACHINE_OFFLINE_TIMEOUT => {
                     Some(Err("the machine went offline".to_string()))
                 }

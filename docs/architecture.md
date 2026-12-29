@@ -4685,13 +4685,14 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   threads. A new thread whose agent has no account yet says so over the composer, with Add
   Account… (`AgentView::waits_for_account`), in place of the server's reason.
   Each account has its own `AgentSettings` (environment, defaults, the options it last
-(`Server::{account_settings, update_account_settings}`). The app shows a change to them at
-  once, over the server's copy until it's answered (`server_client/settings_changes.rs`), so
-  one made meanwhile builds on it; variables are sent 600 ms after the last letter. Once an agent of its models was seen offering
+  offered, its login, the effort lists each of its models was seen offering
   (`model_efforts`), and the fusion sidekicks its threads chose (`fusion_sidekicks` — the
   last sidekick a lead ran with is the account's own even when it shares defaults)),
   since accounts of one agent don't get the same models
-  (`Server::{account_settings, update_account_settings}`). Once an agent has an account of
+  (`Server::{account_settings, update_account_settings}`). The app shows a change to them at
+  once, over the server's copy until it's answered (`server_client/settings_changes.rs`), so
+  one made meanwhile builds on it; variables are sent 600 ms after the last letter. Once an
+  agent has an account of
   agentZ's, its accounts share an Environment and defaults (`AgentAccounts::shared`,
   `SharedAccountSettings`), started from the account for new threads' without the login
   variables (`AgentAccounts::start_sharing`, as the server starts and at `AddAccount`); an

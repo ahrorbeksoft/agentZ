@@ -278,6 +278,37 @@ fn failed_agent_update_surfaces_with_retry(cx: &mut TestAppContext) {
     assert_eq!(*asked.borrow(), ["claude"]);
 }
 
+/// npm installs an older version where a policy hides the newest: the update ends there, saying
+/// so, rather than wait ten minutes for a version that won't come.
+#[gpui::test]
+fn an_agent_that_settles_at_another_version_ends_its_update(cx: &mut TestAppContext) {
+    let (client, _, cx) = open_with_outdated_agents(cx);
+    click(cx, "update-button");
+    click(cx, "update-dialog-update");
+    let states = [
+        InstallState::Installed {
+            version: "1.0.0".into(),
+            update_available: true,
+            is_updating: true,
+            update_error: None,
+        },
+        InstallState::outdated("1.9.0"),
+    ];
+    for claude in states {
+        cx.update(|_, cx| set_agents(&client, claude, InstallState::installed("2.0.0"), cx));
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+    }
+    let state = cx.update(|_, cx| {
+        let run = Updates::global(cx).read(cx).run().expect("run");
+        run.rows[0].state.clone()
+    });
+    assert_eq!(
+        state,
+        RowState::Failed("Claude Agent: 1.9.0 was installed, not 2.0.0".into())
+    );
+}
+
 /// An agent that can't be updated doesn't keep the app from the update installed in its place.
 #[gpui::test]
 fn the_app_restarts_though_an_agent_failed(cx: &mut TestAppContext) {

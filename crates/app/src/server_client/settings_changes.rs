@@ -29,8 +29,6 @@ struct UnconfirmedChange {
     /// `None` for what the agent's accounts share.
     account: Option<AccountId>,
     change: AgentSettingsChange,
-    /// The server made it, and its next copy of the accounts has it.
-    is_answered: bool,
 }
 
 impl UnconfirmedChange {
@@ -119,18 +117,20 @@ impl ServerClient {
             agent_id: agent_id.clone(),
             account,
             change,
-            is_answered: false,
         });
         self.show_settings_changes(agent_id, cx);
         cx.spawn(async move |this, cx| {
-            let made = answer.await.log_err().is_some();
-            this.update(cx, |this, cx| this.settings_change_answered(id, made, cx))
+            answer.await.log_err();
+            this.update(cx, |this, cx| this.settings_change_answered(id, cx))
                 .ok();
         })
         .detach();
     }
 
-    fn settings_change_answered(&mut self, id: u64, made: bool, cx: &mut Context<Self>) {
+    /// The server's copy has the change now, if it made it: what it sends before an answer is
+    /// taken before it. A later change's copy may even have come already, which this one, left
+    /// to stand over it, would take back.
+    fn settings_change_answered(&mut self, id: u64, cx: &mut Context<Self>) {
         let changes = &mut self.settings_changes;
         let Some(index) = changes
             .unconfirmed
@@ -139,19 +139,7 @@ impl ServerClient {
         else {
             return;
         };
-        let agent_id = changes.unconfirmed[index].agent_id.clone();
-        // The server sends its accounts before the answer, but they can still be on their way
-        // to this copy: the change stays until then, or the old value would show in between.
-        let is_there = changes.confirmed.get(&agent_id).is_none_or(|confirmed| {
-            let mut with_it = confirmed.clone();
-            changes.unconfirmed[index].apply(&mut with_it);
-            with_it == *confirmed
-        });
-        if made && !is_there {
-            changes.unconfirmed[index].is_answered = true;
-            return;
-        }
-        changes.unconfirmed.remove(index);
+        let agent_id = changes.unconfirmed.remove(index).agent_id;
         self.show_settings_changes(&agent_id, cx);
         self.settings_changes.forget_confirmed();
     }
@@ -181,7 +169,6 @@ impl ServerClient {
         cx: &mut Context<Self>,
     ) {
         let changes = &mut self.settings_changes;
-        changes.unconfirmed.retain(|change| !change.is_answered);
         changes.forget_confirmed();
         let changed: Vec<AgentId> = changes.confirmed.keys().cloned().collect();
         for agent_id in changed {
@@ -315,7 +302,25 @@ mod tests {
         });
     }
 
-    /// What the server refused goes, and what it made stays until its copy has it.
+    /// Hides models as the server does, for its copy of the accounts.
+    fn copy_hiding(
+        client: &Entity<ServerClient>,
+        agent_id: &AgentId,
+        id: AccountId,
+        models: &[&str],
+        cx: &mut TestAppContext,
+    ) -> BTreeMap<AgentId, AgentAccounts> {
+        let mut copy = client.read_with(cx, |client, _| client.all_accounts().clone());
+        if let Some(account) = copy.get_mut(agent_id).and_then(|all| all.account_mut(id)) {
+            account.settings.models = Some(ModelPreferences {
+                hidden: models.iter().map(ToString::to_string).collect(),
+                ..ModelPreferences::default()
+            });
+        }
+        copy
+    }
+
+    /// What the server refused goes, and what it made is in its copy by the time it answers.
     #[gpui::test]
     fn a_refused_change_goes(cx: &mut TestAppContext) {
         let (client, agent_id, id) = slow_machine(cx);
@@ -324,20 +329,38 @@ mod tests {
         let mut shown: Vec<Vec<String>> = Vec::new();
         client.update(cx, |client, cx| {
             // `b` was worked out with `a` in it, so it keeps it when only `a` is refused.
-            client.settings_change_answered(0, false, cx);
+            client.settings_change_answered(0, cx);
             shown.push(hidden(client, &agent_id, id));
-            client.settings_change_answered(1, false, cx);
+            client.settings_change_answered(1, cx);
             shown.push(hidden(client, &agent_id, id));
         });
         hide(&client, &agent_id, id, "c", cx);
+        let made = copy_hiding(&client, &agent_id, id, &["c"], cx);
         client.update(cx, |client, cx| {
-            client.settings_change_answered(2, true, cx);
+            client.set_accounts(made, cx);
+            client.settings_change_answered(2, cx);
             shown.push(hidden(client, &agent_id, id));
-            let accounts = client.all_accounts().clone();
-            client.set_accounts(accounts, cx);
             assert!(client.settings_changes.unconfirmed.is_empty());
-            shown.push(hidden(client, &agent_id, id));
         });
-        assert_eq!(shown, [vec!["a", "b"], Vec::new(), vec!["c"], vec!["c"]]);
+        assert_eq!(shown, [vec!["a", "b"], Vec::new(), vec!["c"]]);
+    }
+
+    /// On a slow connection the copies after both changes come together, before the first
+    /// answer is seen to.
+    #[gpui::test]
+    fn an_answer_seen_late_takes_nothing_back(cx: &mut TestAppContext) {
+        let (client, agent_id, id) = slow_machine(cx);
+        hide(&client, &agent_id, id, "a", cx);
+        hide(&client, &agent_id, id, "b", cx);
+        let first = copy_hiding(&client, &agent_id, id, &["a"], cx);
+        let second = copy_hiding(&client, &agent_id, id, &["a", "b"], cx);
+        client.update(cx, |client, cx| {
+            client.set_accounts(first, cx);
+            client.set_accounts(second, cx);
+            for answered in [0, 1] {
+                client.settings_change_answered(answered, cx);
+                assert_eq!(hidden(client, &agent_id, id), ["a", "b"]);
+            }
+        });
     }
 }
