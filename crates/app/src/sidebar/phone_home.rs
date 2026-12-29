@@ -1,6 +1,6 @@
 //! The sidebar drawn as the phone's home screen (`design/mobile-view`, topic 4 C; the mock is
 //! `thread-list-C`): the same threads the desktop's cards show, as flat rows in Needs you,
-//! Working and Recent, then its Shells and Workspaces shelves, behind the phone's own search
+//! Working and Recent, then its Terminals and Workspaces shelves, behind the phone's own search
 //! field. Rows are a wrapper and their content as separate elements, so the row swipe can slide
 //! the content sideways while a revealed action stays put underneath.
 
@@ -73,7 +73,7 @@ impl Sidebar {
                     )
                 },
             ))
-            .children(self.render_snooze_menu())
+            .children(self.render_card_menu())
             .children(self.render_phone_thread_menu(window, cx))
             .into_any_element()
     }
@@ -85,25 +85,8 @@ impl Sidebar {
         let has_query = !self.search_query(cx).is_empty();
         h_flex()
             .key_context(SEARCH_KEY_CONTEXT)
-            .on_action(cx.listener(|this, _: &menu::Confirm, _, cx| {
-                let result =
-                    this.search_results(cx)
-                        .get(this.search_index)
-                        .map(|(machine, thread)| ThreadKey {
-                            machine: *machine,
-                            thread: thread.id,
-                        });
-                if let Some(thread) = result {
-                    this.open_search_result(thread, cx);
-                }
-            }))
-            .on_action(cx.listener(|this, _: &menu::Cancel, _, cx| {
-                if this.search_query(cx).is_empty() {
-                    cx.emit(SidebarEvent::FocusMain);
-                } else {
-                    this.search.update(cx, |search, cx| search.set_text("", cx));
-                }
-            }))
+            .on_action(cx.listener(|this, _: &menu::Confirm, _, cx| this.confirm_search(cx)))
+            .on_action(cx.listener(|this, _: &menu::Cancel, _, cx| this.cancel_search(cx)))
             .w_full()
             .flex_none()
             .px_4()
@@ -142,9 +125,7 @@ impl Sidebar {
                                 .items_center()
                                 .justify_center()
                                 .cursor_pointer()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.search.update(cx, |search, cx| search.set_text("", cx));
-                                }))
+                                .on_click(cx.listener(|this, _, _, cx| this.clear_search(cx)))
                                 .child(
                                     Icon::new(IconName::Close)
                                         .size(IconSize::Small)
@@ -224,8 +205,10 @@ impl Sidebar {
                 }
             }
         }
+        // The pinned ones first and in their own order, as on the desktop.
         recent.sort_by_key(|row| {
-            std::cmp::Reverse(row.thread.last_activity_at.or(row.thread.created_at))
+            let latest = row.thread.last_activity_at.or(row.thread.created_at);
+            (!row.thread.is_pinned()).then_some(std::cmp::Reverse(latest))
         });
         let mut recent_rows = drafts;
         recent_rows.append(&mut recent);
@@ -244,21 +227,40 @@ impl Sidebar {
             .iter()
             .all(|rows| rows.is_empty())
         {
+            // The machine filter leaves out every thread there'd be, as the desktop's list says.
+            let hides_machines = machines.hides_machines(cx);
+            let (words, button) = if hides_machines {
+                (
+                    "No threads on the selected machines",
+                    ui::Button::new("phone-show-all-machines", "Show All Machines")
+                        .on_click(|_, _, cx| Machines::show_all_machines(cx)),
+                )
+            } else {
+                (
+                    "No threads yet",
+                    ui::Button::new("phone-new-thread-empty", "New Thread")
+                        .on_click(|_, window, cx| window.dispatch_action(Box::new(NewThread), cx)),
+                )
+            };
             return v_flex()
-                .flex_1()
+                .debug_selector(move || {
+                    let name = if hides_machines {
+                        "machines-hidden"
+                    } else {
+                        "empty"
+                    };
+                    format!("phone-{name}")
+                })
+                .size_full()
                 .items_center()
                 .justify_center()
                 .gap_3()
                 .child(
-                    Label::new("No threads yet")
+                    Label::new(words)
                         .size(LabelSize::Custom(rems_from_px(15_f32)))
                         .color(Color::Muted),
                 )
-                .child(
-                    ui::Button::new("phone-new-thread-empty", "New Thread")
-                        .style(ui::ButtonStyle::Outlined)
-                        .on_click(|_, window, cx| window.dispatch_action(Box::new(NewThread), cx)),
-                )
+                .child(button.style(ui::ButtonStyle::Outlined))
                 .into_any_element();
         }
 
@@ -307,7 +309,7 @@ impl Sidebar {
         }
         for (title, selector, rows) in [
             ("Recent", "phone-section-recent", recent_rows),
-            ("Shells", "phone-section-shells", shells),
+            ("Terminals", "phone-section-shells", shells),
             ("Workspaces", "phone-section-workspaces", workspaces),
         ] {
             if rows.is_empty() {
@@ -455,6 +457,18 @@ impl Sidebar {
         let thread = &row.thread;
         let machine = key.machine;
         let is_renaming = self.renaming_thread == Some(key);
+        let is_offline = machines.read(cx).shows_offline(machine, cx);
+        // It's among the first of its section for it.
+        let pin = thread.is_pinned().then(|| {
+            div()
+                .debug_selector(move || format!("phone-pin-{}", key.thread.0))
+                .flex_none()
+                .child(
+                    Icon::new(IconName::Pin)
+                        .size(IconSize::XSmall)
+                        .color(Color::Custom(colors.text_muted.opacity(0.65))),
+                )
+        });
         let background = if raised {
             colors.elevated_surface_background
         } else {
@@ -534,6 +548,7 @@ impl Sidebar {
                             .truncate(),
                     ),
                 )
+                .children(pin)
                 .child(right)
                 .into_any_element()
         };
@@ -563,23 +578,48 @@ impl Sidebar {
                     this.phone_row_swipe = None;
                     cx.notify();
                 } else {
-                    cx.emit(SidebarEvent::OpenThread(key));
+                    // One of the search's results ends it, as Return on it does.
+                    if this.search_query(cx).is_empty() {
+                        cx.emit(SidebarEvent::OpenThread(key));
+                    } else {
+                        this.open_search_result(key, cx);
+                    }
                 }
             }))
-            .child(tile)
+            // Readable while its machine is unreachable, but plainly not live, as a card.
+            .child(tile.when(is_offline, |tile| tile.opacity(0.5)))
             .child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
+                    .when(is_offline, |lines| lines.opacity(0.5))
                     .gap(px(3.))
                     .child(title_line)
                     .child(
-                        div().w_full().overflow_hidden().child(
-                            Label::new(detail)
-                                .size(LabelSize::Custom(rems_from_px(12_f32)))
-                                .color(Color::Muted)
-                                .truncate(),
-                        ),
+                        h_flex()
+                            .w_full()
+                            .gap_1()
+                            .overflow_hidden()
+                            .when(is_offline, |line| {
+                                line.child(
+                                    div()
+                                        .debug_selector(move || {
+                                            format!("phone-row-offline-{}", key.thread.0)
+                                        })
+                                        .flex_none()
+                                        .child(
+                                            Icon::new(IconName::Disconnected)
+                                                .size(IconSize::XSmall)
+                                                .color(Color::Muted),
+                                        ),
+                                )
+                            })
+                            .child(
+                                Label::new(detail)
+                                    .size(LabelSize::Custom(rems_from_px(12_f32)))
+                                    .color(Color::Muted)
+                                    .truncate(),
+                            ),
                     ),
             );
 

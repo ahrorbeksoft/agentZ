@@ -251,6 +251,12 @@ impl ServerClient {
         self.local_copy.projects_revision = Some(revision);
     }
 
+    /// A change this app's copy already shows didn't reach the server, so the next session
+    /// brings the projects whole rather than what changed since this copy.
+    pub(super) fn forget_projects_revision(&mut self) {
+        self.local_copy.projects_revision = None;
+    }
+
     /// Something kept changed: the copy is written soon.
     pub(crate) fn local_copy_changed(&mut self, cx: &mut Context<Self>) {
         if self.local_copy.save.is_some() {

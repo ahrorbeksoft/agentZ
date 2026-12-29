@@ -5,11 +5,11 @@
 
 use std::time::Duration;
 
-use gpui::{AnyElement, Context, Task};
+use gpui::{AnyElement, App, Context, Task};
 use ui::prelude::*;
 
 use super::{Sidebar, SidebarEvent};
-use crate::machines::ThreadKey;
+use crate::machines::{MachineId, ThreadKey};
 use crate::project_store::ThreadUndo;
 
 /// How long t3code's undo notice stays after the last thread action.
@@ -37,7 +37,31 @@ fn same_kind(a: &ThreadUndo, b: &ThreadUndo) -> bool {
     std::mem::discriminant(a) == std::mem::discriminant(b)
 }
 
+/// That a change was refused, as the machine named isn't connected.
+pub(super) struct RefusalNotice {
+    machine: SharedString,
+    _expiry: Task<()>,
+}
+
 impl Sidebar {
+    /// Says for a moment, in the undo notice's place, that a change to something of the
+    /// machine's wasn't made.
+    pub(super) fn show_refusal(&mut self, machine: MachineId, cx: &mut Context<Self>) {
+        let expiry = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(UNDO_DURATION).await;
+            this.update(cx, |this, cx| {
+                this.refusal_notice = None;
+                cx.notify();
+            })
+            .ok();
+        });
+        self.refusal_notice = Some(RefusalNotice {
+            machine: self.machines.read(cx).label(machine, cx),
+            _expiry: expiry,
+        });
+        cx.notify();
+    }
+
     /// A thread acted on from this app joins the notice, which stays a while longer, as
     /// t3code's groups the same action done in a row. An earlier action on the same thread
     /// can't be undone after this one.
@@ -111,7 +135,17 @@ impl Sidebar {
         let Some(count) = self.undo_run().map(|(_, count)| count) else {
             return;
         };
-        let Some(notice) = &mut self.undo_notice else {
+        let Some(notice) = &self.undo_notice else {
+            return;
+        };
+        // One whose machine went away meanwhile can't be undone now: the notice stays, to try
+        // again while it lasts.
+        let run = &notice.actions[notice.actions.len() - count..];
+        let is_refused = run.iter().any(|action| {
+            self.store(action.thread.machine, cx)
+                .is_some_and(|store| !store.update(cx, |store, cx| store.take_change(cx)))
+        });
+        let Some(notice) = self.undo_notice.as_mut().filter(|_| !is_refused) else {
             return;
         };
         let run = notice.actions.split_off(notice.actions.len() - count);
@@ -143,72 +177,95 @@ impl Sidebar {
         cx: &mut Context<Self>,
         touch: bool,
     ) -> Option<AnyElement> {
+        if let Some(refusal) = &self.refusal_notice {
+            return Some(
+                notice_frame(cx)
+                    .debug_selector(|| "refusal-notice".into())
+                    .pr_2()
+                    .py_1()
+                    .child(
+                        Label::new(format!(
+                            "{} is offline, so nothing changed",
+                            refusal.machine
+                        ))
+                        .size(LabelSize::Small)
+                        .color(Color::Muted),
+                    )
+                    .map(in_notice_place),
+            );
+        }
         let (undo, count) = self.undo_run()?;
         let done = match undo {
             ThreadUndo::Snoozed => "Snoozed",
             ThreadUndo::Archived(_) => "Archived",
             ThreadUndo::Unpinned(_) => "Unpinned",
         };
-        let colors = cx.theme().colors();
         Some(
-            div()
-                .flex_none()
-                .px_2()
-                .pb_2()
+            notice_frame(cx)
+                .debug_selector(|| "undo-notice".into())
+                .pr_1()
+                .py_0p5()
+                .gap_0p5()
                 .child(
-                    h_flex()
-                        .debug_selector(|| "undo-notice".into())
-                        .pl_2()
-                        .pr_1()
-                        .py_0p5()
-                        .gap_0p5()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(colors.border)
-                        .bg(colors.elevated_surface_background)
+                    Label::new(format!(
+                        "{done} {count} {},",
+                        if count == 1 { "thread" } else { "threads" }
+                    ))
+                    .size(LabelSize::Small)
+                    .color(Color::Muted),
+                )
+                .child(if touch {
+                    // The phone's finger needs the HIG's 44 px hit area, which the
+                    // small desktop button doesn't have.
+                    div()
+                        .id("undo-thread-actions")
+                        .debug_selector(|| "undo-thread-actions".into())
+                        .min_h(crate::responsive::TOUCH_TARGET_MIN)
+                        .px_2()
+                        .flex()
+                        .items_center()
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, _, cx| this.undo_thread_actions(cx)))
                         .child(
-                            Label::new(format!(
-                                "{done} {count} {},",
-                                if count == 1 { "thread" } else { "threads" }
-                            ))
-                            .size(LabelSize::Small)
-                            .color(Color::Muted),
+                            Label::new("Undo")
+                                .size(LabelSize::Small)
+                                .color(Color::Accent),
                         )
-                        .child(if touch {
-                            // The phone's finger needs the HIG's 44 px hit area, which the
-                            // small desktop button doesn't have.
-                            div()
-                                .id("undo-thread-actions")
-                                .debug_selector(|| "undo-thread-actions".into())
-                                .min_h(crate::responsive::TOUCH_TARGET_MIN)
-                                .px_2()
-                                .flex()
-                                .items_center()
-                                .cursor_pointer()
+                        .into_any_element()
+                } else {
+                    div()
+                        .debug_selector(|| "undo-thread-actions".into())
+                        .child(
+                            Button::new("undo-thread-actions", "Undo")
+                                .label_size(LabelSize::Small)
+                                .color(Color::Accent)
                                 .on_click(
                                     cx.listener(|this, _, _, cx| this.undo_thread_actions(cx)),
-                                )
-                                .child(
-                                    Label::new("Undo")
-                                        .size(LabelSize::Small)
-                                        .color(Color::Accent),
-                                )
-                                .into_any_element()
-                        } else {
-                            div()
-                                .debug_selector(|| "undo-thread-actions".into())
-                                .child(
-                                    Button::new("undo-thread-actions", "Undo")
-                                        .label_size(LabelSize::Small)
-                                        .color(Color::Accent)
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.undo_thread_actions(cx)
-                                        })),
-                                )
-                                .into_any_element()
-                        }),
-                )
-                .into_any_element(),
+                                ),
+                        )
+                        .into_any_element()
+                })
+                .map(in_notice_place),
         )
     }
+}
+
+fn notice_frame(cx: &App) -> Div {
+    let colors = cx.theme().colors();
+    h_flex()
+        .pl_2()
+        .rounded_md()
+        .border_1()
+        .border_color(colors.border)
+        .bg(colors.elevated_surface_background)
+}
+
+/// Over the sidebar's footer, or the phone's list.
+fn in_notice_place(notice: Div) -> AnyElement {
+    div()
+        .flex_none()
+        .px_2()
+        .pb_2()
+        .child(notice)
+        .into_any_element()
 }

@@ -37,7 +37,7 @@ impl SelectionActions {
                 .and_then(|threads| count("Snooze", threads)),
             count("Archive", &self.archive),
             count("Mark Unread", &self.mark_unread),
-            Some(format!("Delete ({})…", self.delete.len())),
+            (!self.delete.is_empty()).then(|| format!("Delete ({})…", self.delete.len())),
         ]
         .into_iter()
         .flatten()
@@ -50,7 +50,6 @@ impl Sidebar {
     pub(super) fn selection_actions(&self, threads: &[ThreadKey], cx: &App) -> SelectionActions {
         let mut actions = SelectionActions {
             snooze: Some(threads.to_vec()),
-            delete: threads.to_vec(),
             ..Default::default()
         };
         for key in threads {
@@ -61,6 +60,17 @@ impl Sidebar {
             let Some(thread) = store.thread(key.thread) else {
                 continue;
             };
+            // Which threads were seen is this app's own to say. The open one is read again at
+            // once.
+            if self.active_thread != Some(*key) && store.can_mark_unread(key.thread) {
+                actions.mark_unread.push(*key);
+            }
+            // Offline, there's no server to take the rest.
+            if self.machines.read(cx).shows_offline(key.machine, cx) {
+                actions.snooze = None;
+                continue;
+            }
+            actions.delete.push(*key);
             if thread.can_pin() {
                 if thread.is_pinned() {
                     actions.unpin.push(*key);
@@ -75,10 +85,6 @@ impl Sidebar {
             if thread.terminal.is_none() {
                 actions.archive.push(*key);
             }
-            // The open thread is read again at once.
-            if self.active_thread != Some(*key) && store.can_mark_unread(key.thread) {
-                actions.mark_unread.push(*key);
-            }
         }
         actions
     }
@@ -91,7 +97,7 @@ impl Sidebar {
         cx: &mut Context<Self>,
     ) -> impl Fn(&mut Window, &mut App) -> Entity<ContextMenu> + 'static {
         let sidebar = cx.entity().downgrade();
-        let single = self.thread_menu(key, false, is_terminal, cx);
+        let single = self.thread_menu(key, is_terminal, cx);
         move |window, cx| {
             let selection = sidebar
                 .read_with(cx, |sidebar, cx| sidebar.selection_for_menu(key, cx))
@@ -99,7 +105,13 @@ impl Sidebar {
                 .flatten()
                 .filter(|threads| !threads.is_empty());
             match selection {
-                Some(threads) => selection_menu(sidebar.clone(), threads, window, cx),
+                Some(threads) => {
+                    let menu = selection_menu(sidebar.clone(), threads, window, cx);
+                    sidebar
+                        .update(cx, |sidebar, cx| sidebar.row_menu_opened(key, &menu, cx))
+                        .ok();
+                    menu
+                }
                 None => single(window, cx),
             }
         }
@@ -279,6 +291,9 @@ fn selection_menu(
             });
         let sidebar = sidebar.clone();
         let deleted = actions.delete.clone();
+        if deleted.is_empty() {
+            return menu;
+        }
         menu.separator().item(
             ContextMenuEntry::new(labels.next().unwrap_or_default())
                 .icon(IconName::Trash)

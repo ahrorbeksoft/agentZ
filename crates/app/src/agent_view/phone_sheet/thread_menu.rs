@@ -32,6 +32,12 @@ impl AgentView {
             .as_ref()
             .is_some_and(|thread| !thread.in_workspaces());
         let is_draft = self.is_draft(cx);
+        // Its machine isn't there to take what these change.
+        let change_opacity = if client.read(cx).shows_offline() {
+            0.5
+        } else {
+            1.
+        };
         let title = self.header_title(cx);
         let is_regenerating = client.read(cx).is_regenerating_title(thread_id);
         let can_regenerate = client.read(cx).can_regenerate_titles() && !is_draft;
@@ -86,6 +92,7 @@ impl AgentView {
                     false,
                     cx,
                 )
+                .opacity(change_opacity)
                 .on_click(cx.listener({
                     let store = store.clone();
                     move |this, _: &gpui::ClickEvent, _, cx| {
@@ -98,6 +105,7 @@ impl AgentView {
         }
         rows.push(
             sheet_action("thread-menu-rename", IconName::Pencil, "Rename", false, cx)
+                .opacity(change_opacity)
                 .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
                     this.close_phone_sheet(cx);
                     this.start_rename(window, cx);
@@ -147,7 +155,6 @@ impl AgentView {
                 .into_any_element(),
             );
         }
-        rows.push(sheet_divider(cx).into_any_element());
         if can_archive {
             rows.push(
                 sheet_action(
@@ -161,6 +168,7 @@ impl AgentView {
                     false,
                     cx,
                 )
+                .opacity(change_opacity)
                 .on_click(cx.listener({
                     let store = store.clone();
                     move |this, _: &gpui::ClickEvent, _, cx| {
@@ -171,8 +179,10 @@ impl AgentView {
                 .into_any_element(),
             );
         }
+        rows.push(sheet_divider(cx).into_any_element());
         rows.push(
             sheet_action("thread-menu-delete", IconName::Trash, "Delete…", true, cx)
+                .opacity(change_opacity)
                 .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
                     this.close_phone_sheet(cx);
                     confirm_delete_thread(&store, thread_id, title.as_ref(), window, cx);

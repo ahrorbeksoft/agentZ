@@ -14,6 +14,9 @@ use projects::{GitHead, Thread, Workspace};
 use text_input::{TextInput, TextInputEvent};
 use ui::prelude::*;
 
+mod card_menus;
+#[cfg(test)]
+mod card_menus_tests;
 mod card_motion;
 #[cfg(test)]
 mod card_motion_tests;
@@ -52,11 +55,10 @@ mod selection;
 mod selection_menu;
 #[cfg(test)]
 mod selection_tests;
+#[cfg(test)]
+mod shelf_tests;
 mod shelves;
 mod snoozing;
-mod subthreads_menu;
-#[cfg(test)]
-mod subthreads_menu_tests;
 mod switching;
 #[cfg(test)]
 mod switching_tests;
@@ -71,6 +73,7 @@ mod undo;
 mod view_tests;
 
 use crate::touch_pan::TouchPan;
+use card_menus::{CardMenu, RowMenu};
 use card_motion::CardMotion;
 pub(crate) use details::details_card;
 pub(crate) use drag::CarriedThread;
@@ -84,14 +87,12 @@ pub(crate) use parts::{
 };
 use phone_gestures::{PhonePull, PhoneRowSwipe, PhoneThreadMenu};
 use selection::CardSelection;
-use snoozing::SnoozeMenu;
-use subthreads_menu::SubthreadsMenu;
 #[cfg(test)]
 pub(crate) use switching::JUMP_HINT_DELAY;
 pub use switching::{Direction, NextThread, OpenCard, PreviousThread};
 use thread_list_rows::ThreadListRowKey;
 pub(crate) use thread_menu::delete_thread_detail;
-use undo::UndoNotice;
+use undo::{RefusalNotice, UndoNotice};
 
 /// How often relative activity times ("5m") are re-rendered.
 const ACTIVITY_REFRESH_INTERVAL: Duration = Duration::from_secs(30);
@@ -172,9 +173,10 @@ impl ThreadCheckout {
     }
 }
 
-/// The shelves of one-line rows under the thread cards.
+/// The shelves under the thread cards: the Working group's cards, then those of one-line rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Shelf {
+    Working,
     Snoozed,
     Shells,
     Workspaces,
@@ -203,15 +205,18 @@ pub struct Sidebar {
     /// Raised when Machines or the app settings say the threads may have changed.
     threads_data_revision: u64,
     archived_shown: usize,
-    /// Whether the Shells shelf is open. This window's alone.
+    /// Whether the Terminals shelf is open. This window's alone.
     shells_expanded: bool,
     /// Whether the Working group is open. This window's alone.
     working_expanded: bool,
     /// Whether the Snoozed shelf is open. This window's alone.
     snoozed_expanded: bool,
-    snooze_menu: Option<SnoozeMenu>,
-    subthreads_menu: Option<SubthreadsMenu>,
+    /// The shelf just opened, whose rows scroll into view once they're listed.
+    revealed_shelf: Option<Shelf>,
+    card_menu: Option<CardMenu>,
+    row_menu: Option<RowMenu>,
     undo_notice: Option<UndoNotice>,
+    refusal_notice: Option<RefusalNotice>,
     /// The thread whose details popover is showing, after hovering it for a moment.
     details_thread: Option<ThreadKey>,
     /// A popover waiting out the hover delay, and the thread it's for.
@@ -260,6 +265,8 @@ pub struct Sidebar {
     jump_hints_shown: bool,
     /// The cards showing a key, in the list's order, while they do.
     jump_hint_cards: Vec<ThreadKey>,
+    /// How many of the keys, from ⌘1, do something else where the cursor is.
+    jump_keys_taken: usize,
     _jump_hint_timer: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
     _activity_refresh: Task<()>,
@@ -280,11 +287,16 @@ impl Sidebar {
                 this.threads_data_revision += 1;
                 cx.notify()
             }),
-            cx.subscribe(&machines, |this, _, event: &MachinesEvent, cx| {
-                if let MachinesEvent::Undoable(thread, undo) = event {
-                    this.offer_undo(*thread, undo.clone(), cx);
-                }
-            }),
+            cx.subscribe(
+                &machines,
+                |this, _, event: &MachinesEvent, cx| match event {
+                    MachinesEvent::Undoable(thread, undo) => {
+                        this.offer_undo(*thread, undo.clone(), cx)
+                    }
+                    MachinesEvent::Refused(machine) => this.show_refusal(*machine, cx),
+                    _ => {}
+                },
+            ),
             // Turning chats on or off in Settings › Threads.
             cx.observe(&AppSettingsStore::global(cx), |this, _, cx| {
                 this.threads_data_revision += 1;
@@ -295,6 +307,8 @@ impl Sidebar {
                 this.recent_search_index = None;
                 this.search_scroll
                     .scroll_to_item_strict(0, gpui::ScrollStrategy::Top);
+                this.phone_home_scroll
+                    .set_offset(gpui::point(px(0.), px(0.)));
                 cx.notify();
             }),
         ];
@@ -322,9 +336,11 @@ impl Sidebar {
             shells_expanded: true,
             working_expanded: true,
             snoozed_expanded: false,
-            snooze_menu: None,
-            subthreads_menu: None,
+            revealed_shelf: None,
+            card_menu: None,
+            row_menu: None,
             undo_notice: None,
+            refusal_notice: None,
             details_thread: None,
             details_delay: None,
             hovered_thread: None,
@@ -354,6 +370,7 @@ impl Sidebar {
             selection: CardSelection::default(),
             jump_hints_shown: false,
             jump_hint_cards: Vec::new(),
+            jump_keys_taken: 0,
             _jump_hint_timer: None,
             _subscriptions: subscriptions,
             _activity_refresh: activity_refresh,
@@ -447,8 +464,7 @@ impl Render for Sidebar {
                 },
             )
             .children(self.render_held_thread(window, cx))
-            .children(self.render_snooze_menu())
-            .children(self.render_subthreads_menu())
+            .children(self.render_card_menu())
             .children(self.render_undo_notice(cx, false))
             .child(render_sidebar_foot(cx))
             .into_any_element()

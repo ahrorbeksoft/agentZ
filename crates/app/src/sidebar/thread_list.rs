@@ -51,7 +51,7 @@ impl Sidebar {
             .collect()
     }
 
-    /// Only says so: the main area's Welcome page has Open Folder….
+    /// Only says so: the main area's Welcome page has Add Project….
     pub(super) fn render_empty_state(&self) -> impl IntoElement {
         v_flex()
             .flex_1()

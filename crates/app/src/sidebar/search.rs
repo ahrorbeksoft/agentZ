@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use gpui::{AnyElement, App, Context, ScrollStrategy, Window, uniform_list};
 use projects::Thread;
-use ui::{Tooltip, WithScrollbar as _, prelude::*};
+use ui::{Tooltip, WithScrollbar as _, prelude::*, right_click_menu};
 
 use super::details::render_details_popover;
 use super::parts::format_relative_time;
@@ -31,6 +31,11 @@ impl Sidebar {
         {
             return results.clone();
         }
+        // A result being renamed stays, whatever its title is by now: its field is in the row.
+        let renaming = self.renaming_thread;
+        let is_renaming = |machine: MachineId, thread: &Thread| {
+            renaming.is_some_and(|key| key.machine == machine && key.thread == thread.id)
+        };
         let machines = self.machines.read(cx);
         let results: Rc<Vec<(MachineId, Thread)>> = Rc::new(
             machines
@@ -39,7 +44,9 @@ impl Sidebar {
                 .chain(machines.shell_threads(cx))
                 .chain(machines.workspaces_threads(cx))
                 .chain(machines.archived_threads(cx))
-                .filter(|(_, thread)| matches_query(thread, &query))
+                .filter(|(machine, thread)| {
+                    matches_query(thread, &query) || is_renaming(*machine, thread)
+                })
                 .collect(),
         );
         *self.search_results_cache.borrow_mut() =
@@ -68,9 +75,43 @@ impl Sidebar {
 
     /// Opening a result ends the search, as in t3code, and remembers it.
     pub(super) fn open_search_result(&mut self, thread_id: ThreadKey, cx: &mut Context<Self>) {
+        self.clear_search(cx);
+        cx.emit(SidebarEvent::OpenThread(thread_id));
+    }
+
+    /// Enter in the search field, here or on the phone: the highlighted result opens, or with
+    /// nothing typed the recent search picked is filled in.
+    pub(super) fn confirm_search(&mut self, cx: &mut Context<Self>) {
+        if self.search_query(cx).is_empty() {
+            self.pick_highlighted_recent_search(cx);
+            return;
+        }
+        let result = self
+            .search_results(cx)
+            .get(self.search_index)
+            .map(|(machine, thread)| ThreadKey {
+                machine: *machine,
+                thread: thread.id,
+            });
+        match result {
+            Some(thread) => self.open_search_result(thread, cx),
+            // t3code keeps a search that found nothing once Enter is pressed on it.
+            None => self.remember_search(cx),
+        }
+    }
+
+    /// Escape clears the search, or leaves the field when it's empty.
+    pub(super) fn cancel_search(&mut self, cx: &mut Context<Self>) {
+        if self.search_query(cx).is_empty() {
+            cx.emit(SidebarEvent::FocusMain);
+        } else {
+            self.clear_search(cx);
+        }
+    }
+
+    pub(super) fn clear_search(&mut self, cx: &mut Context<Self>) {
         self.remember_search(cx);
         self.search.update(cx, |search, cx| search.set_text("", cx));
-        cx.emit(SidebarEvent::OpenThread(thread_id));
     }
 
     pub(super) fn render_header(
@@ -91,43 +132,15 @@ impl Sidebar {
             .on_action(cx.listener(|this, _: &menu::SelectPrevious, _, cx| {
                 this.move_search_highlight(false, cx)
             }))
-            .on_action(cx.listener(|this, _: &menu::Confirm, _, cx| {
-                if this.search_query(cx).is_empty() {
-                    this.pick_highlighted_recent_search(cx);
-                    return;
-                }
-                let result =
-                    this.search_results(cx)
-                        .get(this.search_index)
-                        .map(|(machine, thread)| ThreadKey {
-                            machine: *machine,
-                            thread: thread.id,
-                        });
-                match result {
-                    Some(thread) => this.open_search_result(thread, cx),
-                    // t3code keeps a search that found nothing once Enter is pressed on it.
-                    None => this.remember_search(cx),
-                }
-            }))
-            .on_action(cx.listener(|this, _: &menu::Cancel, _, cx| {
-                // Empty, Escape leaves the field.
-                if this.search_query(cx).is_empty() {
-                    cx.emit(SidebarEvent::FocusMain);
-                } else {
-                    this.remember_search(cx);
-                    this.search.update(cx, |search, cx| search.set_text("", cx));
-                }
-            }))
+            .on_action(cx.listener(|this, _: &menu::Confirm, _, cx| this.confirm_search(cx)))
+            .on_action(cx.listener(|this, _: &menu::Cancel, _, cx| this.cancel_search(cx)))
             .child(field)
             .when(has_query, |this| {
                 this.child(
                     IconButton::new("clear-search", IconName::Close)
                         .icon_size(IconSize::Small)
                         .tooltip(Tooltip::text("Clear Search"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.remember_search(cx);
-                            this.search.update(cx, |search, cx| search.set_text("", cx));
-                        })),
+                        .on_click(cx.listener(|this, _, _, cx| this.clear_search(cx))),
                 )
             })
             .child(render_new_thread_button(cx))
@@ -166,63 +179,74 @@ impl Sidebar {
         } else {
             None
         };
-        let faint_text = colors.text_muted.opacity(0.4);
-        div()
-            .relative()
-            .w_full()
-            .child(
-                h_flex()
-                    .id(thread_element_id("search-result", thread_id))
-                    .debug_selector(|| format!("search-result-{}", thread_id.thread.0))
-                    .min_h(px(36.))
-                    .px_2p5()
-                    .py_1()
-                    .gap_2p5()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .when(is_highlighted, |row| row.bg(selected_background))
-                    .when(!is_highlighted, |row| {
-                        row.hover(|row| row.bg(hover_background))
-                    })
-                    .child(icon)
-                    .child(
-                        div().flex_1().min_w_0().child(
-                            Label::new(thread.title)
-                                .truncate()
-                                .when(!is_highlighted, |label| label.color(Color::Muted)),
-                        ),
-                    )
-                    .children(list.map(|list| {
-                        div()
-                            .debug_selector(|| format!("search-list-{list}-{}", thread_id.thread.0))
-                            .child(
-                                Label::new(list)
-                                    .size(LabelSize::Small)
-                                    .color(Color::Custom(faint_text)),
-                            )
-                    }))
-                    .children(
-                        time.map(|time| {
+        let is_renaming = self.renaming_thread == Some(thread_id);
+        let is_menu_open = self.is_row_menu_open(thread_id);
+        let menu = self.thread_menu(thread_id, thread.terminal.is_some(), cx);
+        let row =
+            div()
+                .relative()
+                .w_full()
+                .child(
+                    h_flex()
+                        .id(thread_element_id("search-result", thread_id))
+                        .debug_selector(|| format!("search-result-{}", thread_id.thread.0))
+                        .min_h(px(36.))
+                        .px_2p5()
+                        .py_1()
+                        .gap_2p5()
+                        .rounded_md()
+                        .cursor_pointer()
+                        .when(is_highlighted, |row| row.bg(selected_background))
+                        .when(!is_highlighted, |row| {
+                            row.when(is_menu_open, |row| row.bg(hover_background))
+                                .hover(|row| row.bg(hover_background))
+                        })
+                        .child(icon)
+                        .child(if is_renaming {
+                            self.render_rename_input(cx)
+                        } else {
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    Label::new(thread.title)
+                                        .truncate()
+                                        .when(!is_highlighted, |label| label.color(Color::Muted)),
+                                )
+                                .into_any_element()
+                        })
+                        .children(list.map(|list| {
+                            div()
+                                .debug_selector(|| {
+                                    format!("search-list-{list}-{}", thread_id.thread.0)
+                                })
+                                .child(Label::new(list).size(LabelSize::Small).color(Color::Muted))
+                        }))
+                        .children(time.map(|time| {
                             Label::new(time).size(LabelSize::Small).color(Color::Muted)
+                        }))
+                        .on_mouse_move(cx.listener(move |this, _, _, cx| {
+                            if this.search_index != index {
+                                this.search_index = index;
+                                cx.notify();
+                            }
+                        }))
+                        .on_hover(cx.listener(move |this, hovered, window, cx| {
+                            this.thread_hovered(thread_id, *hovered, window, cx)
+                        }))
+                        .on_any_mouse_down(cx.listener(|this, _, _, cx| this.hide_details(cx)))
+                        .when(!is_renaming, |row| {
+                            row.on_click(cx.listener(move |this, _, _, cx| {
+                                this.open_search_result(thread_id, cx)
+                            }))
                         }),
-                    )
-                    .on_mouse_move(cx.listener(move |this, _, _, cx| {
-                        if this.search_index != index {
-                            this.search_index = index;
-                            cx.notify();
-                        }
-                    }))
-                    .on_hover(cx.listener(move |this, hovered, _, cx| {
-                        this.thread_hovered(thread_id, *hovered, cx)
-                    }))
-                    .on_any_mouse_down(cx.listener(|this, _, _, cx| this.hide_details(cx)))
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| this.open_search_result(thread_id, cx)),
-                    ),
-            )
-            .when_some(details, |row, details| {
-                row.child(render_details_popover(details, cx))
-            })
+                )
+                .when_some(details, |row, details| {
+                    row.child(render_details_popover(details, cx))
+                });
+        right_click_menu(thread_element_id("search-result-menu", thread_id))
+            .trigger(move |_, _, _| row)
+            .menu(menu)
             .into_any_element()
     }
 

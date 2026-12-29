@@ -1,0 +1,91 @@
+//! Opening a shelf far down the list, and what a machine that's offline leaves of its rows.
+
+use std::time::SystemTime;
+
+use gpui::{Modifiers, MouseButton, TestAppContext, VisualContext as _, px, size};
+use projects::ProjectsSnapshot;
+
+use super::view_tests::{
+    bounds, hover_on, new_sidebar, pinned, settle, show, show_snapshot, thread,
+};
+use crate::machines::{MachineId, Machines};
+use crate::server_client::MachineStatus;
+
+/// Opened at the end of a scrolled list, Archived's rows were under the edge.
+#[gpui::test]
+fn a_shelf_opened_at_the_end_of_the_list_shows_its_rows(cx: &mut TestAppContext) {
+    let (sidebar, store, cx) = new_sidebar(cx);
+    let threads = (1..=20)
+        .map(|id| {
+            let mut thread = thread(id, false, None);
+            thread.archived_at = (id > 14).then_some(SystemTime::UNIX_EPOCH);
+            thread
+        })
+        .collect();
+    show_snapshot(
+        &store,
+        ProjectsSnapshot {
+            threads,
+            ..Default::default()
+        },
+        cx,
+    );
+    sidebar.update(cx, |sidebar, cx| {
+        sidebar.thread_list.scroll_to_end();
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let list = sidebar.read_with(cx, |sidebar, _| sidebar.thread_list.viewport_bounds());
+    let toggle = bounds(cx, "archived-shelf-toggle");
+    assert!(toggle.bottom() > list.bottom() - px(40.), "at the end");
+    cx.simulate_click(toggle.center(), Modifiers::none());
+    cx.run_until_parked();
+    settle(cx);
+    let shown = (15..=20)
+        .filter(|id| {
+            cx.debug_bounds(format!("archived-row-{id}").leak())
+                .is_some_and(|row| row.bottom() <= list.bottom())
+        })
+        .count();
+    assert!(shown >= 3, "{shown} rows are in view");
+}
+
+/// An offline machine's cards and rows have no buttons, their menu's changes are off, and on
+/// the phone they say it's offline.
+#[gpui::test]
+fn an_offline_machines_rows_offer_no_changes(cx: &mut TestAppContext) {
+    let (_, store, cx) = new_sidebar(cx);
+    let client = cx.update(|_, cx| {
+        Machines::global(cx)
+            .read(cx)
+            .client(MachineId::Local, cx)
+            .expect("this Mac's client")
+    });
+    show(&store, vec![pinned(thread(1, false, None), "m")], cx);
+    hover_on("thread-card-1", cx);
+    assert!(cx.debug_bounds("archive-thread-1").is_some());
+
+    client.update(cx, |client, cx| {
+        client.set_status_for_test(MachineStatus::Reconnecting("no route".into()), cx)
+    });
+    cx.run_until_parked();
+    for button in ["archive-thread-1", "snooze-thread-1", "unpin-thread-1"] {
+        assert!(cx.debug_bounds(button).is_none(), "{button}");
+    }
+    let card = bounds(cx, "thread-card-1");
+    cx.simulate_mouse_down(card.center(), MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(card.center(), MouseButton::Right, Modifiers::none());
+    cx.run_until_parked();
+    for entry in ["MENU_ITEM-Archive", "MENU_ITEM-Unpin", "MENU_ITEM-Delete…"] {
+        let entry = bounds(cx, entry);
+        cx.simulate_click(entry.center(), Modifiers::none());
+        cx.run_until_parked();
+    }
+    assert!(!cx.has_pending_prompt());
+    assert_eq!(super::view_tests::organizing_requests(cx), []);
+
+    cx.simulate_keystrokes("escape");
+    cx.simulate_window_resize(cx.window_handle(), size(px(390.), px(844.)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("phone-row-offline-1").is_some());
+}

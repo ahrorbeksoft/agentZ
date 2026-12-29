@@ -853,13 +853,15 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   the accent, or red where it deletes or stops something (`FooterRole`; a confirm says which
   with `ConfirmRequest::is_destructive`, in its icon too). In a sheet the same parts draw at
   touch size. The pickers (Go To, New Thread, Add Project, worktrees, the command palette,
-  shortcuts) keep Zed's frame.
+  shortcuts) keep Zed's frame, end above the bottom of a short window
+  (`picker_max_height`, their lists scrolling in what's left) and share their search's row
+  (`picker_search_row`).
 - **Phone pages and gestures** (`responsive.rs`, `shell/mobile_header.rs`, `shell/mobile_thread_header.rs`,
   `shell/mobile_pages.rs`,
   `shell/mobile_home.rs`, `sidebar/phone_home.rs`, `sidebar/phone_gestures.rs`, `touch_pan.rs`,
   `edge_swipe.rs`, `settings_page/phone.rs`; `design/mobile-view`): the web app under 640 px
   shows one phone page at a time. The Threads home is the sidebar drawn as Needs you / Working /
-  Recent, then its Shells and Workspaces shelves, behind the phone search; opening a thread
+  Recent, then its Terminals and Workspaces shelves, behind the phone search; opening a thread
   pushes it under its own back header. The list is the route `/` and a
   pushed thread its own (`shell/routes.rs`), so going back (the header's chevron, the edge
   swipe, the browser's Back) closes the thread and the URL and title follow; no draft opens
@@ -867,10 +869,13 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   `TouchPan`, which ignores wheel scrolls and the momentum after a finger lifts. A horizontal
   pan from the left edge (`EdgeSwipe`) slides the pushed page over the dimmed page underneath
   and settles back or closed; it backs out of a thread (and of Settings' pushed pages). On
-  the phone home a horizontal pan reveals a row's Snooze and Archive tiles or archives on a
+  the phone home a pinned thread leads its section and has its pin, a row of an offline machine
+  is dimmed with the crossed-out cloud, and a horizontal pan reveals a row's Snooze and Archive
+  tiles (their words white or black, whichever reads on the theme's color) or archives on a
   full swipe through the same undoable archive path, a downward pull at the top refreshes every
   machine (`SidebarEvent::Refresh`, `Shell::mobile_refresh_all`), and a long press raises the
-  row over a scrim with the thread's unchanged menu. Settings' phone root is grouped
+  row over a scrim with the thread's unchanged menu. The search does what the desktop's does
+  (`Sidebar::{confirm_search, cancel_search, clear_search}`). Settings' phone root is grouped
   cards with an account card when an account store exists; pushed pages have a chevron back
   control, a centered crumb title and the same edge swipe. A narrow native window keeps the
   desktop chrome (`desktop_chrome_for_test` in tests), including the older narrow settings.
@@ -891,17 +896,20 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   sets it (a subthread's red Stop, a favorite's star), and the image viewer's × has a gray of
   its own, as its backdrop is dark in every theme.
 - **Shortcuts** (`shortcut_sheet.rs`, herdr's keybind help): Cmd-/ shows the shortcuts of
-  what's focused first (a terminal, its find bar, a thread's message editor, a sidebar's
-  search), then the app's, filtered by command or key as you type.
+  what's focused first (a terminal, its find bar, a thread's message editor, a file, the
+  changes, an open image, a sidebar's search), then the app's, filtered by command or key as
+  you type. ↑, ↓ and Page Up and Down scroll it.
   Each key is the one that runs from where the sheet was opened (`binding_in`: GPUI's
   `bindings_for_input` with the focused element's context stack), so a key taken there by
-  another binding isn't listed. Escape closes it and gives focus back.
+  another binding isn't listed (a favorite's number only while the composer has that many). A
+  test names each command with a key that it leaves out. Escape closes it and gives focus back.
 - **Command palette** (`command_palette.rs`, Zed's): Cmd-Shift-P lists the actions that apply
   where it was opened (`Window::available_actions`, so only what's handled there), named as Zed
   names them ("agentz: toggle sidebar") with their keys. A list's and a text field's own
   keys (`menu`, `text_input`) are left out. The chosen one runs where the palette was opened.
 - **Go To** (`go_to_picker.rs`; `go_to_picker::thread_places`): Cmd-P lists the threads, with
-  the chats after them under Chats, filtered by name or where they are. Choosing one opens it
+  the chats after them under Chats, each with its project · machine at the right, filtered by
+  name or where they are. Choosing one opens it
   and focuses it.
 - **Messages in Go To** (`go_to_picker/messages.rs`, `Request::SearchMessages`,
   `agentz_server/src/message_search.rs` and `server/message_searches.rs`, `AgentView::find_at_message`;
@@ -954,7 +962,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   24 ms; 5 s and 100 ms in a debug build) and adds each hang to `logs/hangs.jsonl`, a JSON line
   in the form Zed's telemetry sends, with when it was logged. Nothing is sent anywhere.
 - **Projects** (`project_store.rs`, `project_switcher.rs`, `project_info.rs`,
-  `add_project_modal.rs`): Open Folder's path starts at `~/`, and a `/` or `~` typed or
+  `add_project_modal.rs`): Add Project's path starts at `~/`, and a `/` or `~` typed or
   pasted right after it starts an absolute or home path in its place. Several projects with an "All projects" scope, custom names and icons,
   favicons or monograms, git branches. The switcher is Zed's recent-projects popover. While
   chats are on, Chats comes second, under All projects (`design/chats-2` topic 2 A): the chat
@@ -1001,10 +1009,13 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   card has title, agent and machine icons (the machine's only
   mark on a card, Disconnected while it's offline; draft rows name it), the thread's own
   branch with a worktree or pasture marker, its subthreads' count by a robot (accent
-  while one runs; the details say "3 subthreads, 1 running") that folds their rows (see
-  Subthreads), attention state, details popover
-  (a custom anchored element, since GPUI tooltips follow the cursor), rename, delete, archive
-  with an Archived shelf, title search, context menu. Emphasis (`sidebar/emphasis.rs`,
+  while one runs; see Subthreads), attention state, details popover
+  (a custom anchored element, since GPUI tooltips follow the cursor, with room for three lines
+  of the title; not where the window has no room for it beside the sidebar, nor beside an open
+  menu), rename, delete, archive
+  with an Archived shelf, title search, context menu (search results have it too, and a draft
+  one of its own: Project Settings and Discard Draft). The row whose menu is open stays lit
+  (`sidebar/card_menus.rs`). A shelf opened scrolls its first rows into view. Emphasis (`sidebar/emphasis.rs`,
   t3code's `shouldRecedeThreadListRow` and pingdotgg/t3code#24865, #25251): a card with
   nothing for the user recedes, its title at 75% of the text in the normal weight, full
   under the mouse (cards take no keyboard focus): while it works or waits on background
@@ -1120,7 +1131,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   pinned cards come first, with nothing between them and the rest, each with a muted pin
   before its time or state, which unpins it ("Unpin Thread"). Pin (Unpin on a pinned thread)
   is first in a card's menu and the title menu, and puts the thread above every pinned one on
-  any machine (`Machines::pin_thread`). Shells, drafts, Workspaces threads and agent CLI cards
+  any machine (`Machines::pin_thread`). Terminals, drafts, Workspaces threads and agent CLI cards
   can't be pinned (`Thread::can_pin`). Order keys (`Thread::{pin_order_key,
   active_order_key}`, fractional keys as in t3code) keep where the user put each pinned card
   and, in Newest first order, each other card; new threads lead the rest. A dragged card
@@ -1225,6 +1236,12 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   `SharedSection::General`). Running threads follow a change at once. Agents can't change it
   with `agentz_settings_set`: it's the user's word on what runs unasked. See Requests in Bypass
   permissions under Threads for what it does.
+- **Changes on an offline machine** are refused (`ProjectStore::take_change`): archiving,
+  pinning, arranging, snoozing, renaming and deleting a thread show at once in the app's copy,
+  so without the server they'd look done and come undone. Its cards have no buttons and its
+  menus' entries are off (`thread_menu_entries.rs`), and what still asks for one (a drag, a key)
+  is told "devbox is offline, so nothing changed" in the undo notice's place. A change whose
+  request fails has the next session bring the projects whole (`ServerClient::send_change`).
 - **Undo** (`sidebar/undo.rs`, `ProjectStore::restore_placement`; t3code's
   `SidebarThreadUndoNotice.tsx` and `showThreadUndoNotice.ts`): a thread snoozed, archived or
   unpinned from this app (`ProjectStoreEvent::Undoable`, with the `ThreadPlacement` it had)
@@ -1257,12 +1274,13 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   change of modifiers restarts it) shows each card's key at its bottom right, in place of its
   agent icon and the subagents and Started by marks; a quick shortcut never shows them, and
   letting go, adding Shift, or the window losing focus hides them. Not in a terminal or under
-  a sheet. The shortcut sheet lists them as Thread 1–9, Previous
-  Thread and Next Thread.
+  a sheet, and in the message box not on the cards whose numbers pick a favorite. The shortcut sheet lists them as Thread 1–9 (from the first number the composer's
+  favorites leave, `AgentView::favorite_count`), Previous Thread and Next Thread.
 - **Selecting several cards** (`sidebar/selection.rs`, `sidebar/selection_menu.rs`; t3code's
   `threadSelectionStore` and `handleMultiSelectContextMenu`, `design/next-ideas` topic 4 A):
   Cmd-click (Ctrl-click on Linux) adds or removes a card, starting from the open one, and
-  Shift-click selects the cards between the last one clicked (or the open one) and it.
+  Shift-click selects the cards between the last one clicked (or the open one) and it. A
+  shelf's row isn't a card: it opens.
   Selected cards are tinted with the accent (16%, with a 35% ring). Right-clicking a selected
   card opens the menu for all of them, each entry counting the threads it acts on and left out
   with none: Pin (n), or Unpin (n) once all are pinned, then Snooze (n) ▸ when every one can be
@@ -1274,7 +1292,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   closes first), as do a plain click, opening a thread and finishing an entry. A card that
   leaves the list leaves the selection.
 - **Mark Unread** (`project_store/viewed.rs`, `ProjectStore::{can_mark_unread, mark_unread}`;
-  t3code's `markThreadUnread`): in a card's or slim row's menu after Snooze, for a thread
+  t3code's `markThreadUnread`): in a card's or slim row's menu after Archive, for a thread
   whose turn finished, was seen and isn't busy (not archived, not a terminal, not the open
   thread, which would be read again at once). It drops the thread's entry from `viewed.json`,
   so the card is Completed again until it's opened.
@@ -1291,8 +1309,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   once show the list as it is; with Reduce Motion nothing moves.
 - **Snooze** (`snooze.rs`, `sidebar/snoozing.rs`, `sidebar/shelves.rs`, `projects::ProjectStore::{snooze_thread,
   wake_thread, is_thread_snoozed, has_thread_woken}`; t3code's snooze, the user's picks in
-  `design/snooze/`): a card's alarm clock ("Snooze Thread", before Archive), Snooze ▸ after Archive
-  in a card's menu (Wake Now on a snoozed thread) and the limit notice's Snooze Until Reset
+  `design/snooze/`): a card's alarm clock ("Snooze Thread", before Archive), whose menu opens under it, Snooze ▸
+  before Archive in a card's menu (Wake Now on a snoozed thread) and the limit notice's Snooze Until Reset
   (hidden once it's snoozed) snooze an agent thread in the list (`Request::SnoozeThread`),
   never while it waits for an approval or an answer (`ProjectStore::can_snooze_thread`). The
   menu has t3code's presets, each with its time: In 1 hour, In 3 hours, This evening (18:00,
@@ -1324,7 +1342,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   time (on the title line with one project selected) and a Discard Draft × beside Archive.
   Discarding clears the text
   (`Request::SetUnsentText` with none), and the server then removes a draft no one has open.
-- **Shells shelf** (`sidebar/shelves.rs`): terminal threads, named after their current folder, under the
+- **Terminals shelf** (`sidebar/shelves.rs`): terminal threads, named after their current folder, under the
   project that folder is in, or with all projects when it's in none; one becomes a thread card
   while an agent CLI runs in it. While something runs in one, it says Running, with Working's
   icon and color. Under a
@@ -1342,7 +1360,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   menu is Rename, Move to Threads and Delete…: Move to Threads (`Request::MoveToAgents`) makes it
   a thread of the project its folder is in, still working there, and outside every project
   first asks "Add “~/docs” as a project?". Search finds them, and labels them and archived
-  threads in faint text.
+  threads.
 - **Chat cards** (`sidebar/thread_card.rs`, `Machines::is_thread_visible`; `design/chats-2` topics 1, 3
   and 4, all A): every machine's chats (see Chats) are cards among the threads, in the thread
   order, under All projects and under Chats. Under All projects the chat icon and "Chat" are
@@ -1413,7 +1431,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   again on every machine that's in and spins until they come in (`UsageView::refresh`, the
   user's word of December 12, 2026, in place of one ↻ for the whole sheet). Underneath sit
   spacious account rows (one row per merged login across machines; not links, since a stray
-  click left the sheet for Settings with no way back, the user's word that day) whose recessed window meter cards adapt cleanly to the account's
+  click left the sheet for Settings with no way back, the user's word that day; it wraps the windows under the name where not one fits beside it)
+  whose recessed window meter cards, 132 px at the least, adapt cleanly to the account's
   window count (1 full-width, 2 or 4 in a 2-column grid, 3 in 3 columns), with 6 px rounded
   bars in the thread panel meters' colors and track (`model_limits::usage_tone` with
   `UsageTone::hsla`, shared with the panel: green while there's room, amber
@@ -1422,7 +1441,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   and always-visible pace + reset footers. The timeline's current bars take the same colors. Underneath the cards sits the Limit windows
   timeline (`usage_timeline.rs`): a 7-day rolling window starting 2 days before today (9 days
   total for `Weekly`, 3 days for `5-hour`), picking each account's tightest matching window,
-  filled consistently with `% left` inside the visible bar, with a 220 px account column, 44 px
+  filled consistently with `% left` inside the visible bar (its words in the text's color), the
+  windows to come that would lie under words beside a short bar left out, with a 220 px account column, 44 px
   lanes with 22 px bars and 18 px avatars, and labels placed cleanly beside short bars.
 - **The Stats sheet** (`stats_view.rs`, `stats_view/{filters, external, body, figures, chart,
   breakdown, details, format}.rs`; `design/usage-stats-2` topics 5 A, 6 A, 7 A, 8 A, with
@@ -1441,10 +1461,15 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   held to the sheet's height and scrolling, so at a large text size its name and Close stay
   in view. A model with unpriced tokens, or a price set, has Set price (topic 18 C): per million input, output,
   cache read and cache write tokens, or priced as another model, sent to each machine its
-  row's figures come from, which are then asked again. Figures still coming are dimmed while
+  row's figures come from, which are then asked again; Remove Price goes back to the published
+  one, and a price typed takes the place of "Priced as …". Figures still coming are dimmed while
   the toolbar's Refresh icon spins (no partial banner shifts the layout), an empty range says
   "No usage in the past 30 days." in the table, and the foot says the costs are API-equivalent
-  estimates with the prices' date (topic 16 C) and which agents' usage isn't counted yet.
+  estimates with the prices' date (topic 16 C), which agents' usage isn't counted yet, and
+  which machines' figures aren't in and why ("devbox1 can't be reached, so its usage isn't
+  counted."), which the table says too when no machine answered. The answers are added up once
+  (`StatsBody::merged`), until an answer, a filter or a machine changes. On a phone the table
+  leaves out #, Share, Cache hit and the sessions, which the dialog has.
 - **Settings search** (`settings_page/search.rs`; topic 2 A, Zed's `update_matches` and
   `render_no_results`): "Search settings…" atop the sections list, with Clear while it holds a
   query. Each word of the query must begin a word (split at anything not a letter or digit)
@@ -2870,7 +2895,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   that holds the server, an ancestor or a child of it, then the process alone, and kills it after
   3 seconds. Terminals (`thread_panel/terminals.rs`, `agent_view/open_terminal.rs`; the user's ask
   of December 23, 2026, in place of the header's terminal button) has a row for each of the
-  thread's shells, idle ones too, with the running dot, what runs in it or "Shell", and × under
+  thread's shells, idle ones too, with the running dot, its name (below), and × under
   the mouse, which asks first while something runs; the one on screen is lit. Its last row is New
   Terminal, alone when there are none. A click goes to the shell's tab in the side panel, or
   with that closed shows it in the thread's place, focused, its row lit while it's on screen. A
@@ -3894,11 +3919,13 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
 - **Thread header** (`agent_view/header.rs`, t3code's `ChatHeader`; the user chose its breadcrumb from
   four designs): "project / title ⌄". The project opens New Thread in it. The title opens the
   thread's menu (Pin or Unpin where it can be pinned, Rename, Regenerate Title where
-  titles can be, except on a draft, Archive, Delete…), and a double-click
+  titles can be, the Markdown entries and Reload Agent, except on a draft, Archive, Delete…;
+  the entries a card's menu has too are one list, in `thread_menu_entries.rs`), and a double-click
   renames it in place, as you type, as the sidebar does (`TitleButton`: the second click closes
   the menu the first opened; the field takes focus after the menu's delayed focus). Escape
   takes a rename back to the title it started from, the user's own or the automatic one, as
-  t3code's does (`project_store::RenameStart`); Enter keeps it, and both give the keys back
+  t3code's does (`project_store::RenameStart`, which compares what's typed with the last title
+  sent, as the server's answers can be behind); Enter keeps it, and both give the keys back
   to the thread (in the sidebar, to the main area, `SidebarEvent::FocusMain`, as does Escape
   in its emptied search). Then
   the panel's toggle (`design/thread-panel`, topic 2 A; `design/thread-panel-2`, topic 1 A).
@@ -3911,7 +3938,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
 - **Open in Editor** (`open_in_editor.rs`, `agentz_protocol::editors`, `agentz_server::editors`;
   t3code's OpenInPicker and `launchEditor`; design round `design/open-in-editor/`, 1 A, 2 B,
   3 C, 4 B; `design/thread-panel`, 3 A): a row in the thread's panel under the machine,
-  ⌘⇧O (⌘O is Open Folder; also File ▸ Open in Editor, the shortcut sheet and the command
+  ⌘⇧O (⌘O is Add Project; also File ▸ Open in Editor, the shortcut sheet and the command
   palette). "Open in <editor>" with the last used editor's icon opens the thread's folder there
   with one click; its key and a chevron follow, which lists, in groups, that editor with the
   key, the others, then Show in Finder ("Show in Files" on Linux) and Copy Path. With none
@@ -4277,7 +4304,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   says "Select a thread, or start a new one".
 - **Welcome** (`welcome.rs`, `Shell::render_welcome`; Zed's Welcome page, picked in
   `design/empty-states/`): before the first project, the window shows "Welcome to agentZ"
-  and Get Started: Open Folder…, Install an Agent… (Settings › Agents, until an agent is
+  and Get Started: Add Project…, Install an Agent… (Settings › Agents, until an agent is
   installed on a machine), Add Machine… and Settings, with their keys. The sidebar only says
   "No projects yet". The first project opens a draft in it.
 - **Agent registry** (`registry`, `registry_store.rs`): install, update, uninstall from the ACP
@@ -4966,7 +4993,8 @@ as `npx ccusage`: every machine's server reads its own disk, with no Node needed
 - **The app** (`app/src/usage_stats.rs`): `UsageStatsStore` asks every machine at once
   (`ServerClient::usage_stats`) and keeps each machine's answer with its state: Asking,
   Scanning, Answered, Can't be reached, Update required (no `usage_stats` capability) or
-  Failed, for the menu's states and the partial line. `merge` (`usage_stats/merge.rs`) adds
+  Failed, for the menu's states and the foot's sentences; a machine that connects later, or
+  again, is asked then (`machines_changed`). `merge` (`usage_stats/merge.rs`) adds
   the answers up as the machine and agent menus pick (`StatsFilter`): one machine added twice
   counts once (its sources by `machine-id`), one login's accounts on several machines are one
   Account row (agent, email in lower case and plan, named by the first machine's Rename),
@@ -5775,9 +5803,9 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   their parent (`delegatedUnderParent`); they open from the inspector's Lineage. The parent's
   card shows t3code's running-subagents badge (a bot and a count, `sidebar/thread_card.rs`),
   which opens a menu of its subthreads that opens the one picked, and is marked while one of
-  its subthreads is open; the details popover says what its
-  lineage holds ("3 subthreads, 1 working · 2 subchats"; `lineage_label` in
-  `sidebar/parts.rs`).
+  its subthreads is open. Its tooltip says how they stand ("3 subthreads: 2 need you, 1
+  working"), and the details popover what the lineage holds ("3 subthreads, 1 working · 2
+  subchats"; `subthreads_tooltip` and `lineage_label` in `sidebar/parts.rs`).
 - **An open subthread** (`agent_view/open_subthread.rs`,
   `subthread_rows.rs`; `design/panels`, topic 7 A; `design/small-and-wide`, topics 1 and 13) is a
   tab of the side panel beside its parent while that's open, or with ⌘/Ctrl-click or middle-click
@@ -6156,7 +6184,8 @@ Zed's `terminal` and `terminal_view`, t3code's drawer, herdr's surface interest.
   `app/src/thread_terminals.rs`): they're the same wherever they show, and the server
   says which a thread has and what runs in each, idle ones too
   (`ProjectsSnapshot::drawer_terminals`), so the tabs and the thread panel's Terminals have
-  them without asking. Each is called by what runs in front of its shell, else "Shell". A new one
+  them without asking. Each is called by what runs in front of its shell, else "Terminal", with its
+  number from the second on ("Terminal 2", `ThreadTerminal::name`). A new one
   is started with
   `Request::StartTerminal`, and the server numbers it, as two devices may start one at once: the
   next number no terminal of the thread has had, from 1 again once it has none left. A
@@ -6411,7 +6440,7 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   (`ConfirmRequest::restart_to_update`): "Restart the server on win to update?", "It can't
   hand over live, so updating restarts it, which stops 2 running turns and 5 terminals. Turns
   continue where they left off, agent CLIs in terminals come back with their sessions, and
-  shells start fresh." (`restart_update_message`, counted as the failed hand-off's dialog
+  terminals start fresh." (`restart_update_message`, counted as the failed hand-off's dialog
   counts them), with Restart and Update or Cancel; once it's back, a failure shows its reason
   ("Couldn't update the server on win"). Update All hands off the servers that can at once and
   asks about the rest together ("Restart 2 servers to update?", what stops on each), then
@@ -6458,7 +6487,8 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   to its parent; agents' queued messages are sent again (word of tasks' ends and questions is
   made again from the tasks). Off in Settings, cut-short turns stay ended and unfinished tasks
   end as Interrupted.
-- **Offline machines** stay visible, dimmed, with input disabled.
+- **Offline machines** stay visible, dimmed, with input disabled, and the crossed-out cloud in
+  place of their icon beside their threads and in menus (`Machines::machine_mark`).
 - **Remote projects**: a path field completed from that machine (`directories.rs`, t3code's
   `filesystem.browse`).
 - **Node.js** (`registry/src/node_runtime.rs`, Zed's `node_runtime`): the system's when 22+,
@@ -6847,8 +6877,8 @@ leaves out): what works, how each was tried, and what's left out and why.
   browser's: a hidden `<input type=file>` picks images to attach, a background picture, a
   skill's folder (`webkitdirectory`) or a project's icon (Choose from This Device…, kept by
   the project's machine in `project-icons/` by `BrowserFilesRequest::ImportProjectIcon`), and
-  an artifact's Export… is a download. A browser has no folders of its own, so Open Folder
-  and Add Project browse the first paired machine's, as a remote machine's are.
+  an artifact's Export… is a download. A browser has no folders of its own, so Add Project
+  browses the first paired machine's, as a remote machine's are.
 - **A machine's files** (`machine_files.rs`, `agentz_server/src/system_open.rs`): what the
   desktop opens with the system (a file link in a thread, a skill's Open, Open as Markdown,
   revealing a folder) goes, for a machine on the browser's own computer (paired at

@@ -6,13 +6,14 @@ use gpui::{AnyElement, App, ClickEvent, Context, Entity, FontWeight, Hsla, State
 use projects::{GitHead, Project, Thread, WorkspaceKind};
 use ui::{Tooltip, prelude::*, right_click_menu};
 
+use super::card_menus::{ButtonPlace, CardMenuKind};
 use super::details::{describe_folder, render_details_popover};
 use super::drag::DropVerb;
 use super::emphasis::{render_card_title, should_recede};
 use super::held_thread::{DraggedThread, render_drop_badge};
 use super::parts::{
     folder_name, format_relative_time, render_chat_icon, render_folder_icon, render_status_pill,
-    subthread_counts, subthreads_label, thread_agent_icon, working_subagents_label,
+    subthread_states, subthreads_tooltip, thread_agent_icon,
 };
 use super::switching::render_jump_hint;
 use super::{CARD_HEIGHT, Sidebar, SidebarEvent, ThreadCheckout, thread_element_id};
@@ -27,7 +28,6 @@ impl Sidebar {
     pub(super) fn thread_click_handler(
         &self,
         thread_id: ThreadKey,
-        title: SharedString,
         cx: &mut Context<Self>,
     ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
         cx.listener(move |this, event: &ClickEvent, window, cx| {
@@ -36,7 +36,7 @@ impl Sidebar {
             }
             this.clear_card_selection(cx);
             if event.click_count() >= 2 {
-                this.start_renaming(thread_id, title.clone(), window, cx);
+                this.start_renaming(thread_id, window, cx);
             } else {
                 cx.emit(SidebarEvent::OpenThread(thread_id));
             }
@@ -106,6 +106,7 @@ impl Sidebar {
         let colors = cx.theme().colors();
         let hover_background = colors.ghost_element_hover;
         let selected_background = colors.ghost_element_selected;
+        let panel_background = colors.panel_background;
         let machine = store.read(cx).machine();
         let thread_id = ThreadKey {
             machine,
@@ -133,11 +134,12 @@ impl Sidebar {
             .read(cx)
             .can_snooze_with_status(thread.id, thread_status);
         // Its hover buttons stay while the clock's menu is open, as t3code's do.
-        let is_snooze_menu_open = raised.is_none()
-            && self
-                .snooze_menu
-                .as_ref()
-                .is_some_and(|menu| menu.thread == thread_id);
+        let is_snooze_menu_open =
+            raised.is_none() && self.is_card_menu_open(CardMenuKind::Snooze, thread_id);
+        let is_menu_open = is_snooze_menu_open
+            || raised.is_none()
+                && (self.is_row_menu_open(thread_id)
+                    || self.is_card_menu_open(CardMenuKind::Subthreads, thread_id));
         // The agent's icon is its identity, so it keeps its color at rest (t3code#25251).
         let icon = thread_agent_icon(machine, &thread, Color::Default, cx);
         // A terminal thread is described by where it is now, which may not be where it
@@ -158,11 +160,7 @@ impl Sidebar {
         let is_offline = machines.shows_offline(machine, cx);
         // Which machine it runs on, leading the line under the title as t3code's environment
         // does: the only place a card names it.
-        let machine_icon = Icon::new(if is_offline {
-            IconName::Disconnected
-        } else {
-            machines.machine_icon(machine, cx)
-        });
+        let machine_icon = Icon::new(machines.machine_mark(machine, cx));
         let machine_label = machines.label(machine, cx);
         let faint_text = cx.theme().colors().text_muted.opacity(0.4);
         let time = thread
@@ -179,7 +177,8 @@ impl Sidebar {
             .filter(|_| !thread.has_custom_title)
             .map(SharedString::from)
             .unwrap_or_else(|| title.clone());
-        let (subthread_count, running_subthreads) = subthread_counts(store.read(cx), thread.id);
+        let subthreads = subthread_states(store.read(cx), thread.id);
+        let live_subthreads = subthreads.iter().filter(|state| state.is_live()).count();
         let started_by = thread
             .created_by
             .map(|creator| format!("Started by {}", store.read(cx).describe_creator(creator)));
@@ -223,15 +222,7 @@ impl Sidebar {
                     .group_hover(button_group, |this| this.text_color(bright_text)),
             )
             .child("Archive")
-            // The details would sit beside the button, so they give way to it.
-            .on_hover(cx.listener(move |this, hovered, _, cx| {
-                if *hovered {
-                    this.hide_details(cx);
-                } else if this.hovered_thread == Some(thread_id) {
-                    // Back on the card rather than off it.
-                    this.thread_hovered(thread_id, true, cx);
-                }
-            }))
+            .on_hover(Self::hides_details_over(thread_id, cx))
             .on_click({
                 let store = store.clone();
                 move |_, _, cx| {
@@ -241,59 +232,39 @@ impl Sidebar {
             });
         let discard_button = has_unsent_text.then(|| {
             render_discard_draft_button(thread_id, store.clone(), cx)
-                // The details would sit beside the button, so they give way to it.
-                .on_hover(cx.listener(move |this, hovered, _, cx| {
-                    if *hovered {
-                        this.hide_details(cx);
-                    } else if this.hovered_thread == Some(thread_id) {
-                        this.thread_hovered(thread_id, true, cx);
-                    }
-                }))
+                .on_hover(Self::hides_details_over(thread_id, cx))
         });
 
         // Terminals aren't archived: a shell or an agent CLI is deleted when done with.
         let is_archivable = thread.terminal.is_none();
-        let has_hover_buttons = !is_renaming && !is_dragging && (is_archivable || has_unsent_text);
+        // Offline, there's no server to take what they do.
+        let has_hover_buttons =
+            !is_renaming && !is_dragging && !is_offline && (is_archivable || has_unsent_text);
         // Before Archive, as t3code's clock: an alarm clock, as the plain one is Waiting's. A
         // thread waiting for the user isn't snoozed.
         let snooze_button = (can_snooze && has_hover_buttons).then(|| {
-            let button_group =
-                SharedString::from(format!("snooze-button-{}-{}", machine.slug(), thread.id.0));
-            div()
-                .id(thread_element_id("snooze-thread", thread_id))
-                .debug_selector(|| format!("snooze-thread-{}", thread_id.thread.0))
-                .group(button_group.clone())
-                .flex()
-                .items_center()
-                .h_full()
-                .px_1()
-                .cursor_pointer()
-                .when(!is_snooze_menu_open, |this| {
-                    this.tooltip(Tooltip::text("Snooze Thread"))
-                })
-                .child(
-                    svg()
-                        .path(IconName::AlarmClock.path())
-                        .size(IconSize::XSmall.rems())
-                        .flex_none()
-                        .text_color(if is_snooze_menu_open {
-                            bright_text
-                        } else {
-                            muted_text
-                        })
-                        .group_hover(button_group, |this| this.text_color(bright_text)),
-                )
-                .on_hover(cx.listener(move |this, hovered, _, cx| {
-                    if *hovered {
-                        this.hide_details(cx);
-                    } else if this.hovered_thread == Some(thread_id) {
-                        this.thread_hovered(thread_id, true, cx);
-                    }
-                }))
-                .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                    cx.stop_propagation();
-                    this.deploy_snooze_menu(thread_id, event.position(), window, cx);
-                }))
+            let place = ButtonPlace::default();
+            render_card_button(
+                "snooze-thread",
+                thread_id,
+                IconName::AlarmClock,
+                if is_snooze_menu_open {
+                    bright_text
+                } else {
+                    muted_text
+                },
+                cx,
+            )
+            .when(!is_snooze_menu_open, |this| {
+                this.tooltip(Tooltip::text("Snooze Thread"))
+            })
+            .relative()
+            .child(place.measure())
+            .on_hover(Self::hides_details_over(thread_id, cx))
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                cx.stop_propagation();
+                this.open_snooze_menu(thread_id, place.menu_corner(event), window, cx);
+            }))
         });
         // The Woke mark is a button too, so it stays among the hover buttons.
         let woke_button = (has_woken
@@ -324,40 +295,22 @@ impl Sidebar {
                 )
         });
         let unpin_button = (thread.is_pinned() && has_hover_buttons).then(|| {
-            let button_group =
-                SharedString::from(format!("unpin-button-{}-{}", machine.slug(), thread.id.0));
-            div()
-                .id(thread_element_id("unpin-thread", thread_id))
-                .debug_selector(|| format!("unpin-thread-{}", thread_id.thread.0))
-                .group(button_group.clone())
-                .flex()
-                .items_center()
-                .h_full()
-                .px_1()
-                .cursor_pointer()
-                .tooltip(Tooltip::text("Unpin Thread"))
-                .child(
-                    svg()
-                        .path(IconName::Pin.path())
-                        .size(IconSize::XSmall.rems())
-                        .flex_none()
-                        .text_color(muted_text.opacity(0.65))
-                        .group_hover(button_group, |this| this.text_color(bright_text)),
-                )
-                .on_hover(cx.listener(move |this, hovered, _, cx| {
-                    if *hovered {
-                        this.hide_details(cx);
-                    } else if this.hovered_thread == Some(thread_id) {
-                        this.thread_hovered(thread_id, true, cx);
-                    }
-                }))
-                .on_click({
-                    let store = store.clone();
-                    move |_, _, cx| {
-                        cx.stop_propagation();
-                        store.update(cx, |store, cx| store.unpin_thread(thread_id.thread, cx));
-                    }
-                })
+            render_card_button(
+                "unpin-thread",
+                thread_id,
+                IconName::Pin,
+                muted_text.opacity(0.65),
+                cx,
+            )
+            .tooltip(Tooltip::text("Unpin Thread"))
+            .on_hover(Self::hides_details_over(thread_id, cx))
+            .on_click({
+                let store = store.clone();
+                move |_, _, cx| {
+                    cx.stop_propagation();
+                    store.update(cx, |store, cx| store.unpin_thread(thread_id.thread, cx));
+                }
+            })
         });
         // The status yields to the Archive and Discard buttons on hover.
         let status_slot = div()
@@ -367,7 +320,10 @@ impl Sidebar {
             })
             .when(is_snooze_menu_open, |this| this.invisible())
             .child(status);
-        let cover = colors.panel_background.blend(if is_active {
+        // Over the title, in the card's own fill.
+        let cover = panel_background.blend(if is_selected {
+            selection_fill(cx)
+        } else if is_active {
             selected_background
         } else {
             hover_background
@@ -379,6 +335,8 @@ impl Sidebar {
                 .top_0()
                 .bottom_0()
                 .right_0()
+                // Archive's word ends where the state it replaces does, its padding past it.
+                .when(is_archivable, |this| this.right(rems(-0.375)))
                 .when(!is_snooze_menu_open, |this| {
                     this.visible_on_hover(group_name.clone())
                 })
@@ -466,8 +424,8 @@ impl Sidebar {
             .debug_selector(|| format!("thread-card-{}", thread_id.thread.0))
             .group(group_name)
             .when(raised.is_none(), |card| {
-                card.on_hover(cx.listener(move |this, hovered, _, cx| {
-                    this.thread_hovered(thread_id, *hovered, cx)
+                card.on_hover(cx.listener(move |this, hovered, window, cx| {
+                    this.thread_hovered(thread_id, *hovered, window, cx)
                 }))
                 .on_any_mouse_down(cx.listener(|this, _, _, cx| this.hide_details(cx)))
             })
@@ -478,13 +436,12 @@ impl Sidebar {
             .py_2()
             .rounded_md()
             .when(is_active, |card| card.bg(selected_background))
-            .when(is_snooze_menu_open && !is_active, |card| {
-                card.bg(hover_background)
-            })
+            // Lit while a menu of its own is open, wherever the pointer is.
+            .when(is_menu_open && !is_active, |card| card.bg(hover_background))
             // The board's tint for a selected card: the accent, faint, with a ring.
             .when(is_selected, |card| {
                 let accent = Color::Accent.color(cx);
-                card.bg(accent.opacity(0.16)).child(
+                card.bg(selection_fill(cx)).child(
                     div()
                         .debug_selector(move || format!("card-selected-{}", thread_id.thread.0))
                         .absolute()
@@ -496,10 +453,11 @@ impl Sidebar {
             })
             .when(!is_renaming && raised.is_none(), |card| {
                 card.cursor_pointer()
-                    .when(!is_dragging && !is_selected, |card| {
+                    // The open card keeps its own fill, which the hover's would weaken.
+                    .when(!is_dragging && !is_selected && !is_active, |card| {
                         card.hover(|card| card.bg(hover_background))
                     })
-                    .on_click(self.thread_click_handler(thread_id, title.clone(), cx))
+                    .on_click(self.thread_click_handler(thread_id, cx))
                     .on_drag(DraggedThread::new(thread_id), {
                         let this = cx.entity().downgrade();
                         move |dragged, _, window, cx| {
@@ -557,41 +515,37 @@ impl Sidebar {
                     // way into its lineage in the inspector.
                     .when(
                         jump_hint.is_none()
-                            && (running_subthreads > 0 || (is_active && subthread_count > 0)),
+                            && (live_subthreads > 0 || (is_active && !subthreads.is_empty())),
                         |this| {
-                            let is_subthreads_menu_open = self
-                                .subthreads_menu
-                                .as_ref()
-                                .is_some_and(|menu| menu.thread == thread_id);
-                            let (count, tooltip) = if running_subthreads > 0 {
-                                (
-                                    running_subthreads,
-                                    working_subagents_label(running_subthreads),
-                                )
+                            let is_menu_open =
+                                self.is_card_menu_open(CardMenuKind::Subthreads, thread_id);
+                            let count = if live_subthreads > 0 {
+                                live_subthreads
                             } else {
-                                (
-                                    subthread_count,
-                                    subthreads_label(subthread_count, 0).unwrap_or_default(),
-                                )
+                                subthreads.len()
                             };
+                            let tooltip = subthreads_tooltip(&subthreads).unwrap_or_default();
+                            let place = ButtonPlace::default();
                             this.child(
                                 h_flex()
                                     .id(thread_element_id("subagents-badge", thread_id))
                                     .debug_selector(|| {
                                         format!("subagents-badge-{}", thread_id.thread.0)
                                     })
+                                    .relative()
+                                    .child(place.measure())
                                     .flex_none()
                                     .gap_0p5()
                                     .cursor_pointer()
-                                    .when(!is_subthreads_menu_open, |this| {
+                                    .when(!is_menu_open, |this| {
                                         this.tooltip(Tooltip::text(tooltip))
                                     })
                                     .on_click(cx.listener(
                                         move |this, event: &ClickEvent, window, cx| {
                                             cx.stop_propagation();
-                                            this.deploy_subthreads_menu(
+                                            this.open_subthreads_menu(
                                                 thread_id,
-                                                event.position(),
+                                                place.menu_corner(event),
                                                 window,
                                                 cx,
                                             );
@@ -674,8 +628,8 @@ impl Sidebar {
         let machines = self.machines.read(cx);
         let is_offline = machines.shows_offline(machine, cx);
         let machine_label = (machine != MachineId::Local).then(|| {
-            (
-                machines.machine_icon(machine, cx),
+            render_machine_tag(
+                machines.machine_mark(machine, cx),
                 machines.label(machine, cx),
             )
         });
@@ -686,6 +640,7 @@ impl Sidebar {
             .to_string();
         let selected_background = cx.theme().colors().ghost_element_selected;
         let hover_background = cx.theme().colors().ghost_element_hover;
+        let is_menu_open = self.is_row_menu_open(thread_id);
         let group_name =
             SharedString::from(format!("draft-row-{}-{}", machine.slug(), thread.id.0));
         let row = v_flex()
@@ -702,7 +657,8 @@ impl Sidebar {
                 if is_active {
                     row.bg(selected_background)
                 } else {
-                    row.hover(|row| row.bg(hover_background))
+                    row.when(is_menu_open, |row| row.bg(hover_background))
+                        .hover(|row| row.bg(hover_background))
                 }
             })
             .when(is_offline, |row| row.opacity(0.5))
@@ -726,11 +682,7 @@ impl Sidebar {
                                 .color(Color::Muted)
                                 .truncate()
                             }))
-                            .children(
-                                machine_label.map(|(icon, label)| {
-                                    render_machine_tag(icon, label, is_offline)
-                                }),
-                            ),
+                            .children(machine_label),
                     )
                     // Discard Draft takes the badge's place on hover, as on a card.
                     .child(
@@ -743,21 +695,27 @@ impl Sidebar {
                                     .debug_selector(|| {
                                         format!("draft-badge-{}", thread_id.thread.0)
                                     })
-                                    .group_hover(group_name.clone(), |this| this.invisible()),
+                                    .when(!is_offline, |this| {
+                                        this.group_hover(group_name.clone(), |this| {
+                                            this.invisible()
+                                        })
+                                    }),
                             )
-                            .child(
-                                h_flex()
-                                    .absolute()
-                                    .top_0()
-                                    .bottom_0()
-                                    .right_0()
-                                    .visible_on_hover(group_name)
-                                    .child(render_discard_draft_button(
-                                        thread_id,
-                                        store.clone(),
-                                        cx,
-                                    )),
-                            ),
+                            .when(!is_offline, |this| {
+                                this.child(
+                                    h_flex()
+                                        .absolute()
+                                        .top_0()
+                                        .bottom_0()
+                                        .right_0()
+                                        .visible_on_hover(group_name)
+                                        .child(render_discard_draft_button(
+                                            thread_id,
+                                            store.clone(),
+                                            cx,
+                                        )),
+                                )
+                            }),
                     ),
             )
             .child(
@@ -766,7 +724,10 @@ impl Sidebar {
                     .min_w_0()
                     .child(Label::new(preview).weight(FontWeight::MEDIUM).truncate()),
             );
-        div().py_0p5().child(row).into_any_element()
+        right_click_menu(thread_element_id("draft-menu", thread_id))
+            .trigger(move |_, _, _| div().py_0p5().child(row))
+            .menu(self.draft_menu(thread_id, cx))
+            .into_any_element()
     }
 }
 
@@ -858,6 +819,42 @@ fn render_woke_mark(
         .into_any_element()
 }
 
+/// The fill of a selected card.
+fn selection_fill(cx: &App) -> Hsla {
+    Color::Accent.color(cx).opacity(0.16)
+}
+
+/// An icon among a card's hover buttons, as tall as its line, which brightens under the mouse.
+fn render_card_button(
+    name: &'static str,
+    thread_id: ThreadKey,
+    icon: IconName,
+    color: Hsla,
+    cx: &App,
+) -> Stateful<Div> {
+    let bright_text = cx.theme().colors().text;
+    let group_name = SharedString::from(format!(
+        "{name}-button-{}-{}",
+        thread_id.machine.slug(),
+        thread_id.thread.0
+    ));
+    h_flex()
+        .id(thread_element_id(name, thread_id))
+        .debug_selector(move || format!("{name}-{}", thread_id.thread.0))
+        .group(group_name.clone())
+        .h_full()
+        .px_1()
+        .cursor_pointer()
+        .child(
+            svg()
+                .path(icon.path())
+                .size(IconSize::XSmall.rems())
+                .flex_none()
+                .text_color(color)
+                .group_hover(group_name, |this| this.text_color(bright_text)),
+        )
+}
+
 /// t3code's Discard Draft button: a muted × that brightens under the mouse. Clearing the
 /// text is all it takes; the server removes a draft left with none.
 fn render_discard_draft_button(
@@ -866,27 +863,8 @@ fn render_discard_draft_button(
     cx: &App,
 ) -> Stateful<Div> {
     let muted_text = cx.theme().colors().text_muted;
-    let bright_text = cx.theme().colors().text;
-    let group_name = SharedString::from(format!(
-        "discard-draft-{}-{}",
-        thread_id.machine.slug(),
-        thread_id.thread.0
-    ));
-    h_flex()
-        .id(thread_element_id("discard-draft", thread_id))
-        .group(group_name.clone())
-        .h_full()
-        .px_1()
-        .cursor_pointer()
+    render_card_button("discard-draft", thread_id, IconName::Close, muted_text, cx)
         .tooltip(Tooltip::text("Discard Draft"))
-        .child(
-            svg()
-                .path(IconName::Close.path())
-                .size(IconSize::XSmall.rems())
-                .flex_none()
-                .text_color(muted_text)
-                .group_hover(group_name, |this| this.text_color(bright_text)),
-        )
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
             store
@@ -896,19 +874,11 @@ fn render_discard_draft_button(
 }
 
 /// Which machine a thread is on, after its project's name, when it isn't this Mac.
-fn render_machine_tag(icon: IconName, label: SharedString, is_offline: bool) -> AnyElement {
+fn render_machine_tag(icon: IconName, label: SharedString) -> AnyElement {
     h_flex()
         .flex_none()
         .gap_0p5()
-        .child(
-            Icon::new(if is_offline {
-                IconName::Disconnected
-            } else {
-                icon
-            })
-            .size(IconSize::XSmall)
-            .color(Color::Muted),
-        )
+        .child(Icon::new(icon).size(IconSize::XSmall).color(Color::Muted))
         .child(
             Label::new(label)
                 .size(LabelSize::XSmall)

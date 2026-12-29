@@ -4,9 +4,10 @@
 //! and holding ⌘ for a moment shows each card's key on it. The shell runs the keys; a focused
 //! terminal keeps ⌃Tab.
 
+use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{Action, App, Context, KeyBinding, Modifiers};
+use gpui::{Action, App, Context, KeyBinding, KeybindingKeystroke, Modifiers};
 use text_input::secondary;
 use ui::prelude::*;
 
@@ -105,14 +106,17 @@ impl Sidebar {
     /// The modifiers held changed. Once ⌘ alone has been held for [`JUMP_HINT_DELAY`] the
     /// cards show their keys, as t3code's modifier hold does, until it's let go or joined by
     /// another modifier. `can_show` is false where the keys don't open cards, or where holding
-    /// a modifier is routine (a terminal).
+    /// a modifier is routine (a terminal), and the first `taken` keys do something else where
+    /// the cursor is.
     pub fn modifiers_changed(
         &mut self,
         modifiers: Modifiers,
         can_show: bool,
+        taken: usize,
         cx: &mut Context<Self>,
     ) {
         self.hide_jump_hints(cx);
+        self.jump_keys_taken = taken;
         if can_show && modifiers == Modifiers::secondary_key(cx) {
             self._jump_hint_timer = Some(cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(JUMP_HINT_DELAY).await;
@@ -149,6 +153,7 @@ impl Sidebar {
             .iter()
             .position(|card| *card == key)
             .map(|index| index + 1)
+            .filter(|place| *place > self.jump_keys_taken)
     }
 
     /// Notes which cards show a key, from the rows about to be drawn.
@@ -159,6 +164,19 @@ impl Sidebar {
             Vec::new()
         };
     }
+}
+
+/// The key that opens the card at `place`. Looked up by its action it would be missing in the
+/// message box, which binds the same keys for the favorites and passes on those it doesn't use.
+fn jump_keystroke(place: usize, cx: &App) -> Option<KeybindingKeystroke> {
+    let keymap = cx.key_bindings();
+    let keymap = keymap.borrow();
+    keymap
+        .bindings_for_action(&OpenCard(place))
+        .next_back()?
+        .keystrokes()
+        .first()
+        .cloned()
 }
 
 /// A card's key, in place of the icons at its bottom right while ⌘ is held, as t3code's hint.
@@ -173,11 +191,11 @@ pub(super) fn render_jump_hint(place: usize, cx: &App) -> AnyElement {
         .border_1()
         .border_color(colors.border_focused)
         .bg(colors.element_background)
-        .child(
-            ui::KeyBinding::for_action(&OpenCard(place), cx)
+        .children(jump_keystroke(place, cx).map(|keystroke| {
+            ui::KeyBinding::from_keystrokes(Rc::from([keystroke]), false)
                 .size(rems_from_px(11_f32))
-                .color(Color::Default),
-        )
+                .color(Color::Default)
+        }))
         .into_any_element()
 }
 

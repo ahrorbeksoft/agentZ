@@ -1,4 +1,4 @@
-//! The shelves of one-line rows under the cards (Snoozed, Shells, Workspaces and Archived):
+//! The shelves of one-line rows under the cards (Snoozed, Terminals, Workspaces and Archived):
 //! their headers, t3code's slim row, and the pages of Show more.
 
 use gpui::{AnyElement, App, Context, Entity, FontWeight, Hsla};
@@ -25,7 +25,6 @@ use crate::times::format_time_left;
 impl Sidebar {
     /// t3code's shelf header (`CollapsibleSectionHeader` with `SidebarSectionHeader`'s
     /// count): the label, its count and a chevron, the same open or closed (t3code#25251).
-    /// The rule stays out of the way of the count, so it doesn't read as a leader.
     pub(super) fn render_shelf_header(
         id: &'static str,
         label: &'static str,
@@ -131,14 +130,18 @@ impl Sidebar {
                 .or(thread.created_at)
                 .map(|time| format_relative_time(time, now))
         };
-        let has_hover_action = is_archived || is_snoozed;
+        // Offline, there's no server to take what it does.
+        let has_hover_action = (is_archived || is_snoozed) && !is_offline;
         let prefix = match shelf {
+            Shelf::Working => "working",
             Shelf::Snoozed => "snoozed",
             Shelf::Shells => "shell",
             Shelf::Workspaces => "workspaces",
             Shelf::Archived => "archived",
         };
-        let machine_icon = Icon::new(self.machines.read(cx).machine_icon(machine, cx));
+        let machines = self.machines.read(cx);
+        let machine_icon = Icon::new(machines.machine_mark(machine, cx));
+        let machine_label = machines.label(machine, cx);
         let running = is_shell
             .then(|| {
                 store
@@ -173,7 +176,7 @@ impl Sidebar {
                     .children(branch.map(|branch| {
                         Label::new(branch)
                             .size(LabelSize::Small)
-                            .color(Color::Custom(faint_text))
+                            .color(Color::Muted)
                             .truncate_middle()
                     }))
                     .child(div().flex_1())
@@ -181,14 +184,16 @@ impl Sidebar {
                         div().flex_none().max_w(px(100.)).child(
                             Label::new(command)
                                 .size(LabelSize::Small)
-                                .color(Color::Custom(faint_text))
+                                .color(Color::Muted)
                                 .truncate(),
                         )
                     }))
                     .child(
                         div()
+                            .id("machine")
                             .flex_none()
                             .opacity(0.6)
+                            .tooltip(Tooltip::text(machine_label))
                             .child(machine_icon.size(IconSize::Small).color(Color::Muted)),
                     )
             });
@@ -249,13 +254,15 @@ impl Sidebar {
                     colors.text_muted
                 };
                 div()
+                    // Without an id of its own, text doesn't take its group's hover color.
+                    .id("title")
                     .flex_1()
                     .min_w_0()
                     .truncate()
                     .text_ui(cx)
                     .text_color(title_color)
                     .group_hover(group_name.clone(), |this| this.text_color(colors.text))
-                    .child(title.clone())
+                    .child(title)
                     .into_any_element()
             })
             // The icon and color of a thread at work; only the word is a shell's own.
@@ -310,8 +317,8 @@ impl Sidebar {
             .debug_selector(|| format!("{prefix}-row-{}", thread_id.thread.0))
             .group(group_name)
             .when(raised.is_none(), |row| {
-                row.on_hover(cx.listener(move |this, hovered, _, cx| {
-                    this.thread_hovered(thread_id, *hovered, cx)
+                row.on_hover(cx.listener(move |this, hovered, window, cx| {
+                    this.thread_hovered(thread_id, *hovered, window, cx)
                 }))
                 .on_any_mouse_down(cx.listener(|this, _, _, cx| this.hide_details(cx)))
             })
@@ -322,12 +329,15 @@ impl Sidebar {
             .px_2p5()
             .rounded_md()
             .when(is_active, |row| row.bg(selected_background))
+            .when(self.is_row_menu_open(thread_id) && !is_active, |row| {
+                row.bg(hover_background)
+            })
             .when(!is_renaming && raised.is_none(), |row| {
                 row.cursor_pointer()
-                    .when(!is_dragging, |row| {
+                    .when(!is_dragging && !is_active, |row| {
                         row.hover(|row| row.bg(hover_background))
                     })
-                    .on_click(self.thread_click_handler(thread_id, title.clone(), cx))
+                    .on_click(self.thread_click_handler(thread_id, cx))
             })
             // An archived thread comes back by dragging it up among the cards.
             .when(
@@ -360,7 +370,7 @@ impl Sidebar {
             let details = self.thread_details(machine, &thread, project.as_ref(), cx);
             render_details_popover(details, cx)
         });
-        let menu = self.thread_menu(thread_id, is_archived, is_shell, cx);
+        let menu = self.thread_menu(thread_id, is_shell, cx);
         right_click_menu(thread_element_id(
             &format!("{prefix}-thread-menu"),
             thread_id,
@@ -409,24 +419,9 @@ impl Sidebar {
         hidden_count: usize,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        self.render_show_more(
-            "show-more-archived",
-            hidden_count,
-            |this| this.archived_shown += ARCHIVED_PAGE_COUNT,
-            cx,
-        )
-    }
-
-    fn render_show_more(
-        &self,
-        id: &'static str,
-        hidden_count: usize,
-        show_more: impl Fn(&mut Self) + 'static,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
         h_flex()
-            .id(id)
-            .debug_selector(move || id.into())
+            .id("show-more-archived")
+            .debug_selector(|| "show-more-archived".into())
             .h(ARCHIVED_ROW_HEIGHT)
             .px_2p5()
             .gap_2p5()
@@ -440,7 +435,7 @@ impl Sidebar {
                 LabelSize::Default,
             ))
             .on_click(cx.listener(move |this, _, _, cx| {
-                show_more(this);
+                this.archived_shown += ARCHIVED_PAGE_COUNT;
                 cx.notify();
             }))
             .into_any_element()
