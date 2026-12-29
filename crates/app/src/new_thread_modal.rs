@@ -8,14 +8,15 @@ use gpui::{
     KeyBinding, ScrollHandle, Subscription, Window,
 };
 use text_input::{TextInput, TextInputEvent};
-use ui::{ListItem, ListItemSpacing, WithScrollbar as _, prelude::*};
+use ui::{HighlightedLabel, ListItem, ListItemSpacing, WithScrollbar as _, prelude::*};
 
+use crate::controls::{nothing_listed, picker_note};
 use crate::dialog_layout::{
     DialogFrame, dialog_surface, in_sheet, sheet_header, sheet_search_field,
 };
 use crate::project_info::render_project_icon;
-use crate::project_switcher::compact_path;
-use search_folding::{SearchText as _, fold_search_text};
+use crate::project_switcher::{compact_path, match_group};
+use search_folding::{MatchRank, SearchQuery};
 
 const KEY_CONTEXT: &str = "NewThreadModal";
 
@@ -37,7 +38,8 @@ pub enum NewThreadModalEvent {
 #[derive(Clone)]
 enum Row {
     Chat,
-    Project(GroupKey),
+    /// With where its name matched what's typed.
+    Project(GroupKey, Vec<usize>),
 }
 
 pub struct NewThreadModal {
@@ -65,6 +67,7 @@ impl NewThreadModal {
         let subscriptions = vec![
             cx.subscribe(&search, |this, _, _: &TextInputEvent, cx| {
                 this.selected_index = 0;
+                this.scroll_handle.scroll_to_item(0);
                 this.update_rows(cx);
             }),
             cx.observe(&machines, |this, _, cx| this.update_rows(cx)),
@@ -83,30 +86,23 @@ impl NewThreadModal {
     }
 
     fn update_rows(&mut self, cx: &mut Context<Self>) {
-        let query = fold_search_text(self.search.read(cx).text().trim());
+        let query = SearchQuery::new(self.search.read(cx).text().trim());
         let machines = self.machines.read(cx);
-        let member_matches = |machine: MachineId, project: &projects::Project| {
-            project.path.to_string_lossy().search_contains(&query)
-                || (machine != MachineId::Local
-                    && machines.label(machine, cx).search_contains(&query))
-        };
-        let offers_chat = Machines::chats_enabled(cx) && "chat".contains(query.as_str());
-        let projects = machines
+        let offers_chat = Machines::chats_enabled(cx) && query.is_in("chat");
+        let mut projects: Vec<(MatchRank, Row)> = machines
             .visible_groups(cx)
             .into_iter()
-            .filter(|group| {
-                query.is_empty()
-                    || group.name().search_contains(&query)
-                    || group
-                        .members
-                        .iter()
-                        .any(|(machine, project)| member_matches(*machine, project))
+            .filter_map(|group| {
+                let (rank, positions) = match_group(&query, &group, machines, cx)?;
+                Some((rank, Row::Project(group.key, positions)))
             })
-            .map(|group| Row::Project(group.key));
+            .collect();
+        // The closest first, as Enter starts a thread in the first.
+        projects.sort_by_key(|(rank, _)| *rank);
         self.rows = offers_chat
             .then_some(Row::Chat)
             .into_iter()
-            .chain(projects)
+            .chain(projects.into_iter().map(|(_, row)| row))
             .collect();
         self.selected_index = self.selected_index.min(self.rows.len().saturating_sub(1));
         cx.notify();
@@ -138,7 +134,7 @@ impl NewThreadModal {
     fn confirm(&mut self, _: &menu::Confirm, _: &mut Window, cx: &mut Context<Self>) {
         match self.rows.get(self.selected_index).cloned() {
             Some(Row::Chat) => cx.emit(NewThreadModalEvent::ChatChosen),
-            Some(Row::Project(key)) => self.choose_group(key, cx),
+            Some(Row::Project(key, _)) => self.choose_group(key, cx),
             None => {}
         }
     }
@@ -196,6 +192,7 @@ impl NewThreadModal {
         &self,
         index: usize,
         key: GroupKey,
+        positions: Vec<usize>,
         sheet: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -238,9 +235,12 @@ impl NewThreadModal {
                 h_flex()
                     .min_w_0()
                     .gap_2()
-                    .child(div().flex_none().child(
-                        Label::new(name).when(is_offline, |label| label.color(Color::Disabled)),
-                    ))
+                    .child(
+                        div().flex_none().child(
+                            HighlightedLabel::new(name, positions)
+                                .when(is_offline, |label| label.color(Color::Disabled)),
+                        ),
+                    )
                     .child(
                         div().min_w_0().child(
                             Label::new(detail)
@@ -263,13 +263,16 @@ impl Render for NewThreadModal {
         for (index, row) in self.rows.clone().into_iter().enumerate() {
             match row {
                 Row::Chat => rows.push(self.render_chat_row(index, sheet, cx)),
-                Row::Project(key) => rows.push(self.render_project_row(index, key, sheet, cx)),
+                Row::Project(key, positions) => {
+                    rows.push(self.render_project_row(index, key, positions, sheet, cx))
+                }
             }
         }
         let empty_state = rows.is_empty().then(|| {
-            div()
-                .p_3()
-                .child(Label::new("No matching projects").color(Color::Muted))
+            picker_note(nothing_listed(
+                self.search.read(cx).text(),
+                "No projects yet",
+            ))
         });
 
         // The scrollbar sits on this non-scrolling wrapper so it stays put, as in Zed.
@@ -426,5 +429,17 @@ mod tests {
         cx.simulate_input("ch");
         cx.run_until_parked();
         assert!(cx.debug_bounds("new-thread-chat").is_some());
+
+        // A project is found by its letters too, as the project picker finds it.
+        cx.simulate_keystrokes("backspace backspace");
+        cx.simulate_input("dmo");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(
+            chosen.borrow().last(),
+            Some(&Some(ProjectKey {
+                machine: MachineId::Local,
+                project: ProjectId(1),
+            }))
+        );
     }
 }

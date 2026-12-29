@@ -1,8 +1,9 @@
 //! Adding a project when there are other machines (t3code's add-project palette): pick the
 //! machine, then type the folder's path there with its folders suggested as you go. This Mac's
-//! folders come from the system's folder picker instead.
+//! folders come from the system's folder picker instead, or are typed here too where there's
+//! no picker (a Linux desktop without a portal for one).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use agentz_protocol::{CAPABILITY_BROWSE_DIRECTORIES, DirectoryEntry};
@@ -13,6 +14,7 @@ use gpui::{
 use text_input::{TextInput, TextInputEvent};
 use ui::{ListItem, ListItemSpacing, Tooltip, WithScrollbar as _, prelude::*};
 
+use crate::controls::NO_MATCHES;
 use crate::dialog_layout::{
     DialogFrame, dialog_surface, in_sheet, sheet_header, sheet_header_action, sheet_search_field,
 };
@@ -121,6 +123,36 @@ impl AddProjectModal {
             None => this.go_to(Step::Machine, cx),
         }
         this
+    }
+
+    /// Says why a folder picked outside the dialog wasn't added, with its path to try again,
+    /// or why it couldn't be picked at all.
+    pub fn with_error(
+        self,
+        path: Option<&Path>,
+        error: SharedString,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        if let Some(path) = path {
+            let path = path.to_string_lossy().into_owned();
+            self.input.update(cx, |input, cx| input.set_text(path, cx));
+        }
+        // A change of the field clears the error, and the ones made here are still to be heard.
+        let this = cx.weak_entity();
+        cx.defer(move |cx| {
+            this.update(cx, |this, cx| {
+                this.error = Some(error);
+                cx.notify();
+            })
+            .ok();
+        });
+        self
+    }
+
+    /// The error shown and the path typed.
+    #[cfg(test)]
+    pub fn error_for_test(&self, cx: &App) -> (Option<SharedString>, String) {
+        (self.error.clone(), self.input.read(cx).text().to_string())
     }
 
     fn client(&self, machine: MachineId, cx: &App) -> Option<Entity<ServerClient>> {
@@ -545,11 +577,11 @@ impl Render for AddProjectModal {
                 .collect(),
         };
         let note: Option<SharedString> = match (&self.step, &self.folders) {
-            (Step::Machine, _) => rows.is_empty().then(|| "No matching machines".into()),
+            (Step::Machine, _) => rows.is_empty().then(|| NO_MATCHES.into()),
             (Step::Path(_), Err(error)) => Some(error.clone()),
             (Step::Path(_), Ok(folders)) => (folders.is_empty()
                 && !self.input.read(cx).text().is_empty())
-            .then(|| "No matching folders".into()),
+            .then(|| NO_MATCHES.into()),
         };
         let error = self.error.clone().map(|error| {
             div()

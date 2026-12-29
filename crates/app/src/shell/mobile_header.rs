@@ -15,7 +15,7 @@ use crate::project_switcher::ProjectSwitcher;
 use crate::{NewThread, responsive};
 
 /// The icon size the mocks draw the phone chrome's icons at (`top-nav-B`, `home-screen-A`).
-fn chrome_icon_size() -> ui::IconSize {
+pub(super) fn chrome_icon_size() -> ui::IconSize {
     ui::IconSize::Custom(rems_from_px(20_f32))
 }
 
@@ -59,7 +59,9 @@ impl Shell {
             ),
         };
 
+        // Its name gives way, so New and the avatar, the only way to Settings, stay in the window.
         let switcher = PopoverMenu::new("mobile-project-switcher")
+            .shrinkable_trigger()
             .with_handle(self.switcher_handle.clone())
             .menu(move |window, cx| {
                 let shell = shell.clone();
@@ -73,26 +75,32 @@ impl Shell {
                 Some(cx.new(|cx| ProjectSwitcher::new(open_project_settings, window, cx)))
             })
             .trigger(
-                ButtonLike::new("mobile-project-switcher-trigger").child(
-                    h_flex()
-                        .h(px(36.))
-                        .px_2()
-                        .gap_1p5()
-                        .items_center()
-                        .rounded(px(10.))
-                        .child(scope_icon)
-                        .child(
-                            Label::new(scope_label)
-                                .size(LabelSize::Custom(rems_from_px(16_f32)))
-                                .weight(FontWeight::SEMIBOLD)
-                                .truncate(),
-                        )
-                        .child(
-                            Icon::new(IconName::ChevronDown)
-                                .size(IconSize::XSmall)
-                                .color(Color::Muted),
-                        ),
-                ),
+                ButtonLike::new("mobile-project-switcher-trigger")
+                    .height(responsive::TOUCH_TARGET_MIN.into())
+                    .flex_shrink()
+                    .child(
+                        h_flex()
+                            .min_w_0()
+                            .px_2()
+                            .gap_1p5()
+                            .items_center()
+                            .child(div().flex_none().child(scope_icon))
+                            .child(
+                                div().min_w_0().child(
+                                    Label::new(scope_label)
+                                        .size(LabelSize::Custom(rems_from_px(16_f32)))
+                                        .weight(FontWeight::SEMIBOLD)
+                                        .truncate(),
+                                ),
+                            )
+                            .child(
+                                div().flex_none().child(
+                                    Icon::new(IconName::ChevronDown)
+                                        .size(IconSize::XSmall)
+                                        .color(Color::Muted),
+                                ),
+                            ),
+                    ),
             )
             .anchor(gpui::Anchor::TopLeft)
             .offset(gpui::point(px(0.), px(4.)));
@@ -133,8 +141,14 @@ impl Shell {
                     .items_center()
                     .border_b_1()
                     .border_color(border)
-                    .child(switcher)
-                    .child(div().flex_1().min_w_0())
+                    .child(
+                        div()
+                            .debug_selector(|| "mobile-project-switcher".into())
+                            .min_w_0()
+                            .flex_shrink_1()
+                            .child(switcher),
+                    )
+                    .child(div().flex_1())
                     .child(new_button)
                     .child(self.render_mobile_avatar(cx)),
             )
@@ -150,7 +164,7 @@ impl Shell {
         let shell = cx.entity().downgrade();
 
         let trigger_person = || {
-            ButtonLike::new("mobile-avatar-trigger").child(
+            avatar_button().child(
                 div()
                     .size(px(30.))
                     .rounded_full()
@@ -179,6 +193,7 @@ impl Shell {
             let has_account = store.is_some();
             return div()
                 .debug_selector(|| "mobile-avatar".into())
+                .flex_none()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(
                     PopoverMenu::new("mobile-avatar-popover")
@@ -238,6 +253,7 @@ impl Shell {
 
         div()
             .debug_selector(|| "mobile-avatar".into())
+            .flex_none()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 PopoverMenu::new("mobile-avatar-popover")
@@ -283,7 +299,7 @@ impl Shell {
                         }))
                     })
                     .trigger(
-                        ButtonLike::new("mobile-avatar-trigger").child(
+                        avatar_button().child(
                             div()
                                 .relative()
                                 .size(px(30.))
@@ -318,6 +334,14 @@ impl Shell {
             )
             .into_any_element()
     }
+}
+
+/// The avatar's trigger, a finger's size round its smaller circle.
+fn avatar_button() -> ButtonLike {
+    ButtonLike::new("mobile-avatar-trigger")
+        .style(ButtonStyle::Transparent)
+        .width(responsive::TOUCH_TARGET_MIN)
+        .height(responsive::TOUCH_TARGET_MIN.into())
 }
 
 /// Settings and Usage, the entries the phone's header has no room for, in the avatar's menu.

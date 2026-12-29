@@ -95,7 +95,7 @@ pub(super) fn drag(edge: &'static str, by: f32, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-fn double_click(edge: &'static str, cx: &mut VisualTestContext) {
+pub(super) fn double_click(edge: &'static str, cx: &mut VisualTestContext) {
     let edge = cx
         .debug_bounds(edge)
         .unwrap_or_else(|| panic!("{edge} is shown"));
@@ -199,4 +199,40 @@ fn reset_layout_puts_every_width_back(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(width("sidebar", cx), Some(DEFAULT_SIDEBAR_WIDTH));
     assert_eq!(width("tabbed-panel", cx), Some(DIFF_PANEL_WIDTH));
+}
+
+/// Once a machine's threads are there, what was kept for its deleted ones goes. An archived
+/// thread keeps its widths, and so does one of a machine that hasn't answered.
+#[gpui::test]
+fn a_deleted_threads_widths_go_once_its_machine_answers(cx: &mut TestAppContext) {
+    use super::draft_tests::{demo_snapshot, init_for_drafts};
+    use crate::panel_layouts::ThreadPanel;
+
+    let (store, _) = init_for_drafts(cx);
+    let key = |machine, id| ThreadKey {
+        machine,
+        thread: ThreadId(id),
+    };
+    let archived = key(MachineId::Local, 5);
+    let deleted = key(MachineId::Local, 7);
+    let elsewhere = key(MachineId::Remote(1), 7);
+    cx.update(|cx| {
+        for thread in [archived, deleted, elsewhere] {
+            PanelLayouts::set_width(thread, ThreadPanel::Tabbed, Some(px(500.)), cx);
+        }
+    });
+    let (_shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
+    cx.run_until_parked();
+    let kept = |thread, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| PanelLayouts::width(thread, ThreadPanel::Tabbed, cx))
+    };
+    assert_eq!(kept(deleted, cx), Some(px(500.)));
+
+    store.update(cx, |store, cx| {
+        store.set_snapshot(demo_snapshot(&[7], &[5]), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(kept(archived, cx), Some(px(500.)));
+    assert_eq!(kept(deleted, cx), None);
+    assert_eq!(kept(elsewhere, cx), Some(px(500.)));
 }

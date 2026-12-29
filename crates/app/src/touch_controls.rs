@@ -4,8 +4,9 @@
 use gpui::{App, Div, ElementId, SharedString, Stateful, px};
 use ui::prelude::*;
 
-/// A touch target's button: 44 px high, rounded 12, the label centered at 16 px. The primary
-/// action is the accent's fill; the rest are the hover fill's quiet buttons.
+/// A touch target's button: 44 px high, rounded 12, the label centered at 16 px, larger
+/// and smaller with the Text size setting. The primary action is the accent's fill; the rest
+/// are the hover fill's quiet buttons.
 pub(crate) fn touch_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -65,10 +66,10 @@ fn touch_button_impl(
     let button = if wrap {
         button.min_h(px(44.)).h_auto().py(px(10.))
     } else {
-        button.h(px(44.))
+        button.min_h(px(44.))
     };
     let label_div = div()
-        .text_size(px(16.))
+        .text_size(rems_from_px(16_f32))
         .text_color(text)
         .when(semibold, |this| {
             this.font_weight(gpui::FontWeight::SEMIBOLD)
@@ -76,7 +77,7 @@ fn touch_button_impl(
     let label_div = if wrap {
         label_div.w_full().min_w_0().text_center()
     } else {
-        label_div
+        label_div.min_w_0().truncate()
     };
     let label_div = match label_selector {
         Some(selector) => label_div.debug_selector(|| selector),

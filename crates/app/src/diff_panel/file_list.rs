@@ -46,8 +46,9 @@ impl DiffPanel {
             format!("{count} files changed")
         };
         let rows = cx.processor(|this, range: Range<usize>, _, cx| {
+            let current = this.review_file_index();
             range
-                .filter_map(|index| this.render_file_row(index, cx))
+                .filter_map(|index| this.render_file_row(index, current == Some(index), cx))
                 .collect::<Vec<_>>()
         });
         Some(
@@ -72,7 +73,12 @@ impl DiffPanel {
         )
     }
 
-    fn render_file_row(&self, index: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_file_row(
+        &self,
+        index: usize,
+        is_current: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let file = self.diff.as_ref()?.files.get(index)?;
         let (folder, name) = file
             .path
@@ -82,7 +88,6 @@ impl DiffPanel {
             Some(icon) => Icon::from_path(icon),
             None => Icon::new(IconName::File),
         };
-        let is_current = self.review_file_index() == Some(index);
         let hover = panel_rows::row_hover(cx);
         let selected = cx.theme().colors().ghost_element_selected;
         Some(

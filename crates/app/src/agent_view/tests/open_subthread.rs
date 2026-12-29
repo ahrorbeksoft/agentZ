@@ -55,7 +55,7 @@ fn a_tab_has_the_breadcrumb_as_a_line(cx: &mut TestAppContext) {
         cx.run_until_parked();
         let line = bounds("subthread-crumb-line", cx);
         assert_eq!(line.size.width, px(width));
-        assert_eq!(line.size.height, px(34.));
+        assert_eq!(line.size.height, crate::agent_view::TOOLBAR_HEIGHT);
         assert!(line.bottom() <= bounds("agent-conversation", cx).top());
         let (parent, title) = (
             bounds("thread-header-parent", cx),

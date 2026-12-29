@@ -1,11 +1,13 @@
 //! A line of boxed tabs with a few buttons at its end (`design/small-and-wide`, topic 5 B):
 //! the tabbed panel's bar.
 //!
-//! Every tab has its icon, its state's mark at the icon's corner, its title and a × (but the
-//! one of the panel's own thread). In a bar
+//! Every tab has its icon, its state's mark at the icon's corner, its title and a ×, which a
+//! middle click does too (but the one of the panel's own thread). In a bar
 //! too narrow for them all the longest titles give way first, down to as wide as the next one,
 //! so a short title is cut only once every other is as short. The icon and the × always fit;
 //! narrower than that, the bar scrolls (`FollowedTab` keeps the selected one in view).
+
+use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, BoxShadow, ClickEvent, Div, Entity, Interactivity, ScrollHandle, Stateful,
@@ -14,6 +16,7 @@ use gpui::{
 use ui::{ContextMenu, Tooltip, prelude::*, right_click_menu};
 
 use crate::project_store::ThreadStatus;
+use crate::slide_drag::raised_shadow_opacity;
 use crate::status_marks::CornerMark;
 use crate::subthread_state::{SubthreadMark, SubthreadState};
 
@@ -39,7 +42,7 @@ const MIN_TAB_WIDTH: Pixels = px(52.);
 const MIN_SELECTED_WIDTH: Pixels = px(71.);
 
 type MenuBuilder = Box<dyn Fn(&mut Window, &mut App) -> Entity<ContextMenu>>;
-type CloseHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+type CloseHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 /// One tab of a [`TabLine`]. Clicks, drags and tooltips go on it as on any element.
 #[derive(IntoElement)]
@@ -120,7 +123,7 @@ impl LineTab {
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        self.on_close = Some(Box::new(handler));
+        self.on_close = Some(Rc::new(handler));
         self
     }
 
@@ -209,7 +212,8 @@ impl RenderOnce for LineTab {
         } + (icon_size - ICON_SIZE);
         let group = SharedString::from(format!("{}-tab", self.name));
         let name = self.name;
-        let close = self.on_close.filter(|_| !is_raised).map(|on_close| {
+        let on_close = self.on_close.filter(|_| !is_raised);
+        let close = on_close.clone().map(|on_close| {
             let name = name.clone();
             // Over the title's end, so the tab doesn't change its width under the pointer.
             h_flex()
@@ -235,7 +239,7 @@ impl RenderOnce for LineTab {
                             .width(CLOSE_SIZE)
                             .icon_size(IconSize::XSmall)
                             .tooltip(Tooltip::text("Close Tab"))
-                            .on_click(on_close),
+                            .on_click(move |event, window, cx| on_close(event, window, cx)),
                     ),
                 )
         });
@@ -284,6 +288,13 @@ impl RenderOnce for LineTab {
                 }
             })
             .cursor_pointer()
+            .when_some(on_close, |this, on_close| {
+                this.on_aux_click(move |event, window, cx| {
+                    if event.is_middle_click() {
+                        on_close(event, window, cx);
+                    }
+                })
+            })
             .child(icon)
             .child(
                 div()
@@ -310,7 +321,12 @@ impl RenderOnce for LineTab {
             .h(TAB_LINE_HEIGHT)
             .map(|this| match self.raised {
                 Some(width) => this.w(width).shadow(vec![
-                    BoxShadow::new(px(0.), px(4.), gpui::black().opacity(0.6)).blur_radius(px(14.)),
+                    BoxShadow::new(
+                        px(0.),
+                        px(4.),
+                        gpui::black().opacity(raised_shadow_opacity(cx)),
+                    )
+                    .blur_radius(px(14.)),
                 ]),
                 // Every tab starts at its icon and × and grows alike, until its title fits:
                 // what's left over goes on to the longer ones.

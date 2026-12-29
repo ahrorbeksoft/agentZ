@@ -5,7 +5,7 @@
 
 use gpui::{
     AnyElement, App, ClickEvent, Context, DragMoveEvent, ElementId, Entity, MouseButton, Window,
-    anchored, deferred,
+    anchored, container_query, deferred,
 };
 use ui::{ContextMenu, ContextMenuEntry, PopoverMenu, Tooltip, prelude::*};
 use web_time::Instant;
@@ -13,7 +13,7 @@ use web_time::Instant;
 use super::super::Shell;
 use super::tab_drag::DraggedPanelTab;
 use crate::ToggleDiff;
-use crate::agent_view::RESIZE_EDGE_SIZE;
+use crate::agent_view::render_resize_edge;
 use crate::file_viewer::file_name;
 use crate::machines::ThreadKey;
 use crate::panel_layouts::MIN_TABBED_PANEL_WIDTH;
@@ -27,6 +27,9 @@ use crate::thread_terminals::{render_pane, thread_terminal};
 
 /// The space between two groups, which drags to share it out.
 const DIVIDER_SIZE: Pixels = px(5.);
+/// The least of a group above or below others, while there's as much for each: its tabs, its
+/// composer and a little of the conversation.
+const MIN_GROUP_HEIGHT: Pixels = px(200.);
 
 /// The panel's left edge, being dragged to resize it.
 pub(crate) struct DraggedPanelEdge;
@@ -69,6 +72,19 @@ fn path_label(path: &[bool]) -> String {
     path.iter()
         .map(|side| if *side { '1' } else { '0' })
         .collect()
+}
+
+/// The share of the first of two halves above each other, `height` tall together and with so
+/// many groups above one another in each, that leaves every group its least height, or an equal
+/// one where there isn't as much.
+fn fit_ratio(ratio: f32, (first, second): (usize, usize), height: Pixels) -> f32 {
+    if height <= px(0.) {
+        return ratio;
+    }
+    let least = (MIN_GROUP_HEIGHT / height).min(1. / (first + second) as f32);
+    let first = least * first as f32;
+    let second = least * second as f32;
+    ratio.clamp(first, (1. - second).max(first))
 }
 
 impl Shell {
@@ -114,24 +130,15 @@ impl Shell {
     }
 
     fn render_panel_edge(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .id("tabbed-panel-resize-edge")
-            .debug_selector(|| "tabbed-panel-resize-edge".into())
-            .absolute()
-            .left(-RESIZE_EDGE_SIZE / 2.)
-            .top_0()
-            .h_full()
-            .w(RESIZE_EDGE_SIZE)
-            .cursor_col_resize()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            // A double-click puts it back to its width.
-            .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
-                if event.click_count() == 2 {
-                    this.set_panel_width(None, cx);
-                    cx.notify();
-                }
-            }))
-            .on_drag(DraggedPanelEdge, |_, _, _, cx| cx.new(|_| gpui::Empty))
+        render_resize_edge(
+            "tabbed-panel-resize-edge",
+            false,
+            DraggedPanelEdge,
+            cx.listener(|this, _, _, cx| {
+                this.set_panel_width(None, cx);
+                cx.notify();
+            }),
+        )
     }
 
     fn render_panel_node(
@@ -162,13 +169,14 @@ impl Shell {
             }
         }
         let is_horizontal = direction == Direction::Horizontal;
+        let rows = (tabs.rows(first), tabs.rows(second));
         let mut first_path = path.clone();
         first_path.push(false);
         let mut second_path = path.clone();
         second_path.push(true);
         let first = self.render_panel_node(first, first_path, tabs, placement, window, cx);
         let second = self.render_panel_node(second, second_path, tabs, placement, window, cx);
-        let share = |element: AnyElement, share: f32| {
+        let share = move |element: AnyElement, share: f32| {
             div()
                 .flex_basis(relative(share))
                 .flex_shrink(1.)
@@ -189,17 +197,25 @@ impl Shell {
             path: path.clone(),
             direction,
         };
-        div()
-            .id(ElementId::Name(format!("panel-split-{label}").into()))
+        let split = div().id(ElementId::Name(format!("panel-split-{label}").into()));
+        let divider = self.render_divider(divider, label, cx);
+        let halves = move |ratio: f32| {
+            div()
+                .size_full()
+                .flex()
+                .map(|halves| {
+                    if is_horizontal {
+                        halves.flex_row()
+                    } else {
+                        halves.flex_col()
+                    }
+                })
+                .child(share(first, ratio))
+                .child(divider)
+                .child(share(second, 1. - ratio))
+        };
+        split
             .size_full()
-            .flex()
-            .map(|split| {
-                if is_horizontal {
-                    split.flex_row()
-                } else {
-                    split.flex_col()
-                }
-            })
             // Every split hears every divider's drag; only its own moves it.
             .on_drag_move(cx.listener(
                 move |this, event: &DragMoveEvent<DraggedPanelDivider>, _, cx| {
@@ -211,7 +227,11 @@ impl Shell {
                     let position = event.event.position;
                     let ratio = match dragged.direction {
                         Direction::Horizontal => (position.x - bounds.origin.x) / bounds.size.width,
-                        Direction::Vertical => (position.y - bounds.origin.y) / bounds.size.height,
+                        Direction::Vertical => fit_ratio(
+                            (position.y - bounds.origin.y) / bounds.size.height,
+                            rows,
+                            bounds.size.height,
+                        ),
                     };
                     if ratio.is_finite() {
                         let path = dragged.path.clone();
@@ -219,9 +239,12 @@ impl Shell {
                     }
                 },
             ))
-            .child(share(first, ratio))
-            .child(render_divider(divider, label, cx))
-            .child(share(second, 1. - ratio))
+            .child(if is_horizontal {
+                halves(ratio).into_any_element()
+            } else {
+                container_query(move |size, _, _| halves(fit_ratio(ratio, rows, size.height)))
+                    .into_any_element()
+            })
             .into_any_element()
     }
 
@@ -235,7 +258,7 @@ impl Shell {
     ) -> AnyElement {
         let colors = cx.theme().colors().clone();
         let shows_focus = tabs.visible_groups().len() > 1;
-        let is_focused = tabs.focused() == id;
+        let is_focused = self.outlined_group(tabs, window, cx) == Some(id);
         let content = match tabs.selected_tab(id) {
             Some(PanelTab::Own) => self
                 .active_thread
@@ -301,6 +324,18 @@ impl Shell {
                     .children(target.map(|drop| render_tab_target(drop, cx))),
             )
             .into_any_element()
+    }
+
+    /// The group with the keys, of several: none while they go to the thread beside the panel
+    /// or anywhere else.
+    pub(in crate::shell) fn outlined_group(
+        &self,
+        tabs: &PanelTabs,
+        window: &Window,
+        cx: &App,
+    ) -> Option<u64> {
+        (tabs.visible_groups().len() > 1 && self.panel_focus.contains_focused(window, cx))
+            .then(|| tabs.focused())
     }
 
     fn render_panel_bar(
@@ -542,9 +577,9 @@ impl Shell {
             .map(|open_thread| open_thread.view.clone());
         let zoom = (tabs.group_count() > 1).then(|| {
             if tabs.zoomed() == Some(group) {
-                "Zoom Out"
+                ("Zoom Out", IconName::Minimize)
             } else {
-                "Zoom In"
+                ("Zoom In", IconName::Maximize)
             }
         });
         move |window, cx| {
@@ -564,19 +599,27 @@ impl Shell {
             let toggle_zoom = act(|this, group, _, cx| this.toggle_panel_zoom(group, cx));
             let close = act(|this, group, index, cx| this.close_panel_tab(group, index, cx));
             let own_view = own_view.clone();
+            // Its title's items have icons, which these would otherwise start short of.
+            let entry = |label: &'static str, icon: IconName| {
+                let entry = ContextMenuEntry::new(label);
+                if is_own {
+                    entry.icon(icon).icon_color(Color::Muted)
+                } else {
+                    entry
+                }
+            };
+            let split_right = entry("Split Right", IconName::SquareSplitHorizontal)
+                .disabled(is_alone)
+                .handler(split_right);
+            let split_down = entry("Split Down", IconName::SquareSplitVertical)
+                .disabled(is_alone)
+                .handler(split_down);
+            let zoom = zoom.map(|(label, icon)| entry(label, icon).handler(toggle_zoom));
             ContextMenu::build(window, cx, move |menu, _, cx| {
                 menu.when_some(own_view, |menu, view| view.add_title_items(menu, cx))
-                    .item(
-                        ContextMenuEntry::new("Split Right")
-                            .disabled(is_alone)
-                            .handler(split_right),
-                    )
-                    .item(
-                        ContextMenuEntry::new("Split Down")
-                            .disabled(is_alone)
-                            .handler(split_down),
-                    )
-                    .when_some(zoom, |menu, zoom| menu.entry(zoom, None, toggle_zoom))
+                    .item(split_right)
+                    .item(split_down)
+                    .when_some(zoom, |menu, zoom| menu.item(zoom))
                     .when(!is_own, |menu| {
                         menu.separator().entry("Close Tab", None, close)
                     })
@@ -744,38 +787,50 @@ impl Shell {
                     }),
             )
     }
-}
 
-fn render_divider(drag: DraggedPanelDivider, label: String, cx: &App) -> AnyElement {
-    let is_horizontal = drag.direction == Direction::Horizontal;
-    let colors = cx.theme().colors().clone();
-    div()
-        .id(ElementId::Name(format!("panel-divider-{label}").into()))
-        .debug_selector(move || format!("panel-divider-{label}"))
-        .flex_none()
-        .flex()
-        .justify_center()
-        .bg(colors.editor_background)
-        .map(|divider| {
-            if is_horizontal {
-                divider
-                    .flex_row()
-                    .w(DIVIDER_SIZE)
-                    .h_full()
-                    .cursor_col_resize()
-                    .child(div().w_px().h_full().bg(colors.border))
-            } else {
-                divider
-                    .flex_col()
-                    .h(DIVIDER_SIZE)
-                    .w_full()
-                    .cursor_row_resize()
-                    .child(div().h_px().w_full().bg(colors.border))
-            }
-        })
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
-        .into_any_element()
+    /// The space between two halves: dragging it shares them out, a double-click evenly.
+    fn render_divider(
+        &self,
+        drag: DraggedPanelDivider,
+        label: String,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let path = drag.path.clone();
+        let is_horizontal = drag.direction == Direction::Horizontal;
+        let colors = cx.theme().colors().clone();
+        div()
+            .id(ElementId::Name(format!("panel-divider-{label}").into()))
+            .debug_selector(move || format!("panel-divider-{label}"))
+            .flex_none()
+            .flex()
+            .justify_center()
+            .bg(colors.editor_background)
+            .map(|divider| {
+                if is_horizontal {
+                    divider
+                        .flex_row()
+                        .w(DIVIDER_SIZE)
+                        .h_full()
+                        .cursor_col_resize()
+                        .child(div().w_px().h_full().bg(colors.border))
+                } else {
+                    divider
+                        .flex_col()
+                        .h(DIVIDER_SIZE)
+                        .w_full()
+                        .cursor_row_resize()
+                        .child(div().h_px().w_full().bg(colors.border))
+                }
+            })
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                if event.click_count() == 2 {
+                    this.update_panel(|tabs| tabs.set_ratio(&path, 0.5), cx);
+                }
+            }))
+            .on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
+            .into_any_element()
+    }
 }
 
 /// Where a dragged tab would go in a group: half its area for an edge, all of it for its bar.

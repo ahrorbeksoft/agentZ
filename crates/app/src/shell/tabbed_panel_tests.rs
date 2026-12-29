@@ -331,6 +331,63 @@ fn a_tab_slides_along_its_bar(cx: &mut TestAppContext) {
     assert_eq!(order, [PanelTab::thread(key(6)), PanelTab::Changes]);
 }
 
+/// Held at the end of a bar with tabs out of sight past it, a dragged tab scrolls there, and
+/// stays where it's let go.
+#[gpui::test]
+fn a_held_tab_scrolls_its_bar(cx: &mut TestAppContext) {
+    let (shell, cx) = open_shell(cx);
+    open_beside(&shell, 5, cx);
+    cx.simulate_resize(gpui::size(px(1440.), px(900.)));
+    shell.update(cx, |shell, cx| shell.set_panel_width(Some(px(360.)), cx));
+    cx.dispatch_action(ToggleDiff);
+    let file = |name: usize| {
+        let path = format!("/tmp/demo/{name}.rs");
+        PanelTab::file(MachineId::Local, std::path::Path::new(&path))
+    };
+    for name in 1..=8 {
+        open_tab(&shell, file(name), cx);
+    }
+    let group = cx.debug_bounds("panel-group-1").expect("the group");
+    let changes = cx.debug_bounds("panel-tab-changes").expect("Changes");
+    assert!(changes.left() < group.left(), "scrolled away");
+    let last = cx
+        .debug_bounds("panel-tab-file-/tmp/demo/8.rs")
+        .expect("the last tab")
+        .center();
+    let start = point(group.left() + px(4.), last.y);
+    drag_to(last, start, false, cx);
+    for _ in 0..100 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(16));
+        cx.run_until_parked();
+    }
+    cx.simulate_mouse_up(start, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    let tabs = shell.read_with(cx, |shell, cx| shell.panel_tabs(cx).map(|(_, tabs)| tabs));
+    let order = tabs
+        .and_then(|tabs| tabs.group(1).map(|group| group.tabs.clone()))
+        .unwrap_or_default();
+    assert_eq!(order[..2], [file(8), PanelTab::Changes]);
+}
+
+/// A middle click closes a tab, as in Zed.
+#[gpui::test]
+fn a_middle_click_closes_a_tab(cx: &mut TestAppContext) {
+    let (shell, cx) = open_shell(cx);
+    open_beside(&shell, 5, cx);
+    cx.dispatch_action(ToggleDiff);
+    open_tab(&shell, PanelTab::thread(key(6)), cx);
+    let tab = cx
+        .debug_bounds("panel-tab-changes")
+        .expect("Changes")
+        .center();
+    cx.simulate_mouse_down(tab, MouseButton::Middle, Modifiers::none());
+    cx.simulate_mouse_up(tab, MouseButton::Middle, Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("panel-tab-changes").is_none());
+    assert!(cx.debug_bounds("panel-tab-local-6").is_some());
+}
+
 /// ⌘J shows the thread's terminal as a tab of the open panel and closes it again, the focus
 /// going back to the thread; it's the same view the next time, as it is once the panel closes
 /// and it has the thread's place.

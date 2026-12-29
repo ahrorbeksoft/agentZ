@@ -55,7 +55,7 @@ fn phone_viewport_shows_mobile_home_pushes_thread_and_returns(cx: &mut TestAppCo
     cx.simulate_window_resize(cx.window_handle(), size(px(390.), px(844.)));
     cx.run_until_parked();
 
-    // Home screen: two-row mobile header + Needs you/Working/Recent list; no desktop sidebar.
+    // Home screen: the mobile header + Needs you/Working/Recent list; no desktop sidebar.
     assert!(cx.debug_bounds("mobile-home-header").is_some());
     assert!(cx.debug_bounds("mobile-home").is_some());
     assert!(cx.debug_bounds("mobile-thread-header").is_none());
@@ -189,4 +189,64 @@ fn phone_lists_terminals_without_a_project(cx: &mut TestAppContext) {
     show(vec![shell], cx);
     assert!(cx.debug_bounds("phone-row-local-11").is_some());
     assert!(cx.debug_bounds("welcome-Open Folder…").is_none());
+}
+
+/// The header's buttons take a finger anywhere on 44 px, and a long project name gives way to
+/// them.
+#[gpui::test]
+fn phone_header_buttons_stay_in_the_window_at_touch_size(cx: &mut TestAppContext) {
+    init_shell_with_thread(cx);
+    super::narrow_tests::scope_long_project(cx);
+    let (_shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
+    cx.simulate_window_resize(cx.window_handle(), size(px(390.), px(844.)));
+    cx.run_until_parked();
+    let bounds = |selector: &'static str, cx: &mut gpui::VisualTestContext| {
+        cx.debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is shown"))
+    };
+    let switcher = bounds("mobile-project-switcher", cx);
+    let new = bounds("mobile-new-button", cx);
+    let avatar = bounds("mobile-avatar", cx);
+    for target in [switcher, new, avatar] {
+        assert!(target.size.width >= px(44.) && target.size.height >= px(44.));
+    }
+    assert!(switcher.right() <= new.left());
+    assert!(new.right() <= avatar.left());
+    assert!(avatar.right() <= px(390.));
+}
+
+/// Until its machine answers, the list says it's connecting, or that it can't be reached, in
+/// place of Welcome, which is for someone with nothing.
+#[gpui::test]
+fn phone_waits_for_its_machine_before_welcome(cx: &mut TestAppContext) {
+    let client = cx.update(|cx| {
+        crate::init_for_test(cx);
+        let client = ServerClient::new_for_test(MachineId::Local, "devbox".into(), cx);
+        crate::machines::init_for_test(vec![client.clone()], cx);
+        crate::sidebar::init(cx);
+        client
+    });
+    let (_shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
+    cx.simulate_window_resize(cx.window_handle(), size(px(390.), px(844.)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("mobile-home-waiting").is_some());
+    assert!(cx.debug_bounds("mobile-home-retry").is_none());
+    assert!(cx.debug_bounds("welcome-Open Folder…").is_none());
+
+    client.update(cx, |client, cx| {
+        client.set_status_for_test(
+            crate::server_client::MachineStatus::Reconnecting("connection refused".into()),
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("mobile-home-retry").is_some());
+    assert!(cx.debug_bounds("welcome-Open Folder…").is_none());
+
+    let projects = client.read_with(cx, |client, _| client.projects().clone());
+    projects.update(cx, |store, cx| {
+        store.set_snapshot(ProjectsSnapshot::default(), cx)
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("welcome-Open Folder…").is_some());
 }

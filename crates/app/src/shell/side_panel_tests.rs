@@ -545,6 +545,37 @@ fn the_group_with_the_keys_is_outlined(cx: &mut TestAppContext) {
     );
 }
 
+/// Beside the thread a group is outlined only while the keys go to it, not to the thread.
+#[gpui::test]
+fn no_group_is_outlined_while_the_thread_has_the_keys(cx: &mut TestAppContext) {
+    let (shell, cx) = open_five(cx);
+    set_panel(&shell, PanelState::Open, cx);
+    open_file(&shell, PAY, cx);
+    press(ToggleDiff, cx);
+    shell.update(cx, |shell, cx| {
+        let (group, index) = shell
+            .panel_tabs(cx)
+            .and_then(|(_, tabs)| tabs.find(&pay()))
+            .expect("the file's tab");
+        let direction = crate::tabbed_panel::layout::Direction::Horizontal;
+        shell.split_panel_tab(group, index, direction, cx)
+    });
+    cx.run_until_parked();
+    settle(cx);
+    let outlined = |cx: &mut VisualTestContext| {
+        shell.update_in(cx, |shell, window, cx| {
+            let (_, tabs) = shell.panel_tabs(cx)?;
+            shell.outlined_group(&tabs, window, cx)
+        })
+    };
+    assert!(file_has_focus(&shell, cx));
+    assert_eq!(outlined(cx), Some(2));
+    shell.update_in(cx, |shell, window, cx| shell.focus_main(window, cx));
+    cx.run_until_parked();
+    assert!(thread_has_focus(&shell, cx));
+    assert_eq!(outlined(cx), None);
+}
+
 /// A thread has one view: a tab of another's panel, its own place and hidden, each has what's
 /// typed in it and where it's scrolled.
 #[gpui::test]

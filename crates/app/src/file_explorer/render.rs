@@ -11,6 +11,7 @@ use theme::GlobalTheme;
 use ui::{HighlightedLabel, Tooltip, WithScrollbar as _, prelude::*};
 
 use crate::agent_view::TOOLBAR_HEIGHT;
+use crate::controls::nothing_listed;
 use crate::quick_loading::{loading_line, shown_once_slow};
 
 use super::{FileExplorer, FileExplorerEvent, KEY_CONTEXT, Row};
@@ -88,11 +89,7 @@ impl FileExplorer {
         } else if is_looking {
             Some("Looking for files…".into())
         } else if self.rows.is_empty() {
-            Some(if self.query_text(cx).trim().is_empty() {
-                "No files".into()
-            } else {
-                "No files found".into()
-            })
+            Some(nothing_listed(&self.query_text(cx), "No files").into())
         } else {
             None
         };

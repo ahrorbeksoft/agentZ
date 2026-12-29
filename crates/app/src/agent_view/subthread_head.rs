@@ -8,12 +8,10 @@ use ui::{Tooltip, prelude::*};
 use crate::machines::ThreadKey;
 
 use super::header::{MAX_THREAD_CRUMB_WIDTH, MIN_THREAD_CRUMB_WIDTH, render_thread_crumb};
-use super::{AgentView, OpenParentThread};
+use super::{AgentView, OpenParentThread, TOOLBAR_HEIGHT};
 
 /// A breadcrumb line narrower than this, in a small group of tabs, keeps little of the titles.
 const NARROW_CRUMB_LINE: Pixels = px(380.);
-/// A breadcrumb line in a tab, which has no header of its own.
-const CRUMB_LINE_HEIGHT: Pixels = px(34.);
 
 impl AgentView {
     /// The breadcrumb line of a subthread in the panel's tab, which has only its mark and title:
@@ -29,7 +27,7 @@ impl AgentView {
             h_flex()
                 .debug_selector(|| "subthread-crumb-line".into())
                 .w_full()
-                .h(CRUMB_LINE_HEIGHT)
+                .h(TOOLBAR_HEIGHT)
                 .flex_none()
                 .pl_2()
                 .pr_2()

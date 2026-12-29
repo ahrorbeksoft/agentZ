@@ -33,7 +33,7 @@ use undo::UndoNotice;
 
 /// t3code's 5 seconds before a working tree or branch diff is asked for again.
 const LIVE_REFRESH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
-const KEY_CONTEXT: &str = "DiffPanel";
+pub(crate) const KEY_CONTEXT: &str = "DiffPanel";
 
 gpui::actions!(
     diff_panel,
@@ -365,7 +365,7 @@ impl Focusable for DiffPanel {
 }
 
 impl Render for DiffPanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors();
         let notice = match (&self.diff, &self.error) {
             (_, Some(error)) => Some(error.clone()),
@@ -456,10 +456,10 @@ impl Render for DiffPanel {
             .relative()
             .size_full()
             .bg(colors.editor_background)
-            .child(self.render_header(cx))
+            .child(self.render_header(window, cx))
             .children(summary)
             .child(body)
-            .children(self.render_undo_notice(cx))
+            .children(self.render_undo_notice(window, cx))
     }
 }
 

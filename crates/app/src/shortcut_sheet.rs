@@ -1,5 +1,6 @@
 //! The shortcut sheet, herdr's keybind help: Cmd-/ lists the shortcuts of what's focused (a
-//! terminal, its find bar, a thread's message editor, a sidebar's search), then the app's,
+//! terminal, its find bar, a thread's message editor, its changes, a file, a sidebar's search),
+//! then the app's,
 //! filtered by command or key as you type. Each key is the one that would run from where the
 //! sheet was opened, so a key another binding takes there is left out.
 
@@ -13,12 +14,15 @@ use text_input::{TextInput, TextInputEvent};
 use ui::{WithScrollbar as _, prelude::*};
 
 use crate::agent_view::{
-    self, AcceptSlashCommand, ClearMessageQueue, CycleFavoriteModels, CycleModeSelector,
-    DecreaseEffort, DismissThreadSearch, EditFirstQueuedMessage, FindInThread, IncreaseEffort,
-    PasteRaw, ScrollOutputToNextMessage, ScrollOutputToPreviousMessage, SelectNextThreadMatch,
+    self, AcceptSlashCommand, AllowAlways, AllowOnce, ClearMessageQueue, CycleFavoriteModels,
+    CycleModeSelector, DecreaseEffort, DismissThreadSearch, EditFirstQueuedMessage, FindInThread,
+    IncreaseEffort, OpenParentThread, PasteRaw, PickFavorite, RejectOnce,
+    ScrollOutputToNextMessage, ScrollOutputToPreviousMessage, SelectNextThreadMatch,
     SelectPreviousThreadMatch, SendNextQueuedMessage, ToggleCaseSensitive, ToggleModelSelector,
     ToggleRegex, ToggleWholeWord,
 };
+use crate::app_settings::AppSettingsStore;
+use crate::controls::{NO_MATCHES, picker_note};
 use crate::dialog_layout::{DialogFrame, dialog_surface};
 use crate::terminal_thread_view::{self, CloseTerminal};
 use crate::terminal_view::{
@@ -26,9 +30,9 @@ use crate::terminal_view::{
     ScrollToBottom, ScrollToTop, SelectNextMatch, SelectPreviousMatch,
 };
 use crate::{
-    BrowseFiles, GoTo, NewThread, OpenFolder, OpenInEditor, OpenSettings, Quit, ShowShortcuts,
-    ToggleCommandPalette, ToggleDiff, ToggleProjectSwitcher, ToggleSidePanel, ToggleSidebar,
-    ToggleTerminal, shell, sidebar, text_size,
+    BrowseFiles, GoTo, NewChat, NewThread, OpenFolder, OpenInEditor, OpenSettings, Quit,
+    ShowShortcuts, ToggleCommandPalette, ToggleDiff, ToggleProjectSwitcher, ToggleSidePanel,
+    ToggleSidebar, ToggleTerminal, diff_panel, file_viewer, shell, sidebar, text_size,
 };
 use search_folding::{SearchText as _, fold_search_text};
 
@@ -145,33 +149,69 @@ fn shortcut_groups(context_stack: &[KeyContext], cx: &App) -> Vec<ShortcutGroup>
             vec![
                 entry("Select Next Match", &SelectNextMatch),
                 entry("Select Previous Match", &SelectPreviousMatch),
-                entry("Close Search Bar", &DismissFind),
+                entry("Close Search", &DismissFind),
+            ],
+        ));
+    }
+    if has(diff_panel::KEY_CONTEXT) {
+        groups.push((
+            "Changes",
+            vec![
+                entry("Mark Viewed and Next File", &diff_panel::MarkViewedAndNext),
+                entry("Next File", &diff_panel::ReviewNextFile),
+                entry("Previous File", &diff_panel::ReviewPreviousFile),
+            ],
+        ));
+    }
+    if has(file_viewer::KEY_CONTEXT) {
+        groups.push((
+            "File",
+            vec![
+                entry("Add to Prompt", &file_viewer::AddToPrompt),
+                entry("Copy", &file_viewer::CopyLines),
+                entry("Select All", &file_viewer::SelectAllLines),
+                entry("Find in File", &file_viewer::Find),
+                entry("Go to Line", &file_viewer::GoToLine),
+                entry("Toggle Preview", &file_viewer::TogglePreview),
             ],
         ));
     }
     if has(agent_view::KEY_CONTEXT) {
-        groups.push((
-            "Thread",
-            vec![
-                entry("Send Message", &menu::Confirm),
-                entry("Stop Generation", &menu::Cancel),
-                entry("Complete Slash Command", &AcceptSlashCommand),
-                entry("Increase Effort", &IncreaseEffort),
-                entry("Decrease Effort", &DecreaseEffort),
-                entry("Change Model", &ToggleModelSelector),
-                entry("Cycle Favorite Models", &CycleFavoriteModels),
-                entry("Cycle Through Modes", &CycleModeSelector),
-                entry("Last Queued or Previous Prompt", &text_input::Up),
-                entry("Next Prompt", &text_input::Down),
-                entry("Paste as Plain Text", &PasteRaw),
-                entry("Send Next Queued Message", &SendNextQueuedMessage),
-                entry("Edit First Queued Message", &EditFirstQueuedMessage),
-                entry("Clear Queue", &ClearMessageQueue),
-                entry("Find in Thread", &FindInThread),
-                entry("Previous Message", &ScrollOutputToPreviousMessage),
-                entry("Next Message", &ScrollOutputToNextMessage),
-            ],
-        ));
+        let has_favorites = AppSettingsStore::try_global(cx)
+            .is_some_and(|store| !store.read(cx).settings().favorite_models.is_empty());
+        let favorites = has_favorites.then(|| {
+            (
+                "Favorite Model 1–9",
+                vec![PickFavorite(0).boxed_clone(), PickFavorite(8).boxed_clone()],
+            )
+        });
+        let mut thread = vec![
+            entry("Send Message", &menu::Confirm),
+            entry("Stop Generation", &menu::Cancel),
+            entry("Complete Slash Command", &AcceptSlashCommand),
+            entry("Increase Effort", &IncreaseEffort),
+            entry("Decrease Effort", &DecreaseEffort),
+            entry("Change Model", &ToggleModelSelector),
+            entry("Cycle Favorite Models", &CycleFavoriteModels),
+        ];
+        thread.extend(favorites);
+        thread.extend([
+            entry("Cycle Through Modes", &CycleModeSelector),
+            entry("Last Queued or Previous Prompt", &text_input::Up),
+            entry("Next Prompt", &text_input::Down),
+            entry("Paste as Plain Text", &PasteRaw),
+            entry("Send Next Queued Message", &SendNextQueuedMessage),
+            entry("Edit First Queued Message", &EditFirstQueuedMessage),
+            entry("Clear Queue", &ClearMessageQueue),
+            entry("Allow", &AllowOnce),
+            entry("Always Allow", &AllowAlways),
+            entry("Reject", &RejectOnce),
+            entry("Find in Thread", &FindInThread),
+            entry("Previous Message", &ScrollOutputToPreviousMessage),
+            entry("Next Message", &ScrollOutputToNextMessage),
+            entry("Back to Parent Thread", &OpenParentThread),
+        ]);
+        groups.push(("Thread", thread));
     }
     if has(agent_view::FIND_KEY_CONTEXT) {
         groups.push((
@@ -200,11 +240,11 @@ fn shortcut_groups(context_stack: &[KeyContext], cx: &App) -> Vec<ShortcutGroup>
     if has(shell::KEY_CONTEXT) {
         let mut general = vec![
             entry("New Thread…", &NewThread),
+            entry("New Chat", &NewChat),
             entry("Open Folder…", &OpenFolder),
             entry("Switch Project…", &ToggleProjectSwitcher),
             entry("Toggle Sidebar", &ToggleSidebar),
             entry("Toggle Side Panel", &ToggleSidePanel),
-            entry("Reset Layout", &crate::ResetLayout),
             // The open thread's panels, and the sidebar's cards.
             entry("Toggle Changes", &ToggleDiff),
             entry("Toggle Terminal", &ToggleTerminal),
@@ -312,11 +352,7 @@ impl Render for ShortcutSheet {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let divider = cx.theme().colors().border;
         let groups = self.visible_groups(cx);
-        let empty_state = groups.is_empty().then(|| {
-            div()
-                .p_3()
-                .child(Label::new("No matching shortcuts").color(Color::Muted))
-        });
+        let empty_state = groups.is_empty().then(|| picker_note(NO_MATCHES));
         let groups =
             groups
                 .into_iter()
@@ -519,6 +555,10 @@ mod tests {
         assert!(all.contains(&"Next Message"));
         assert!(all.contains(&"Find in Thread"));
         assert!(all.contains(&"Toggle Changes"));
+        assert!(all.contains(&"New Chat"));
+        assert!(all.contains(&"Allow"));
+        // The composer has the cards' keys only for favorites there are.
+        assert!(!all.contains(&"Favorite Model 1–9"));
 
         // In the find bar, its own keys.
         let in_find = stack(&["Shell", "AgentThread", "AgentThreadFind", "TextInput"]);
@@ -529,6 +569,25 @@ mod tests {
                 .collect()
         });
         assert_eq!(find_titles, ["Find in Thread", "General"]);
+    }
+
+    /// Changes and a file, tabs like any other, name their own keys first.
+    #[gpui::test]
+    fn changes_and_files_name_their_keys(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            crate::init_for_test(cx);
+            diff_panel::init(cx);
+            file_viewer::init(cx);
+            for (context, title, label) in [
+                ("DiffPanel", "Changes", "Mark Viewed and Next File"),
+                ("FileViewer", "File", "Add to Prompt"),
+            ] {
+                let groups = shortcut_groups(&stack(&["Shell", context]), cx);
+                assert_eq!(groups[0].title, title);
+                let has_label = |shortcut: &Shortcut| shortcut.label == label;
+                assert!(groups[0].shortcuts.iter().any(has_label), "{label}");
+            }
+        });
     }
 
     /// Cmd-W closes a terminal thread; a thread's own terminal has no such key.

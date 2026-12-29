@@ -168,7 +168,7 @@ impl Sidebar {
                 .flex_1()
                 .p_4()
                 .child(
-                    Label::new("No threads match")
+                    Label::new(crate::controls::NO_MATCHES)
                         .size(LabelSize::Custom(rems_from_px(14_f32)))
                         .color(Color::Muted),
                 )

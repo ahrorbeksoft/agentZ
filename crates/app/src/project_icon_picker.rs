@@ -21,7 +21,7 @@ use ui::{
 use unicode_properties::UnicodeEmoji as _;
 use unicode_segmentation::UnicodeSegmentation as _;
 
-use crate::controls::{field_label, key_hint};
+use crate::controls::{field_label, key_hint, nothing_listed};
 use crate::dialog_layout::{
     DialogFrame, FooterRole, dialog_body, dialog_footer, dialog_heading, dialog_input,
     dialog_surface, footer_button,
@@ -32,7 +32,7 @@ use crate::project_info::{
 };
 use crate::quick_loading::loading_line;
 use crate::server_client::ServerClient;
-use search_folding::{fold_search_text, fuzzy_match};
+use search_folding::{fold_search_text, fuzzy_match, rank_files};
 
 const ICON_PICKER_KEY_CONTEXT: &str = "ProjectIconPicker";
 const IMAGE_PICKER_KEY_CONTEXT: &str = "ProjectImagePicker";
@@ -485,7 +485,7 @@ impl ProjectIconPicker {
             .when(icons.is_empty(), |this| {
                 this.child(
                     h_flex().justify_center().py_8().child(
-                        Label::new("No icons found.")
+                        Label::new(nothing_listed(self.search.read(cx).text(), "No icons"))
                             .size(LabelSize::Small)
                             .color(Color::Muted),
                     ),
@@ -644,7 +644,8 @@ pub struct ProjectImagePicker {
     search: Entity<TextInput>,
     /// The files' paths in the project, once its server has listed them, or why it couldn't.
     files: Option<Result<Vec<String>, SharedString>>,
-    /// The files that match, by index, with where their paths matched.
+    /// The files that match, by index, with where their paths matched, ranked as the Files list
+    /// ranks them.
     matches: Vec<(usize, Vec<usize>)>,
     selected_index: usize,
     scroll_handle: ScrollHandle,
@@ -727,11 +728,12 @@ impl ProjectImagePicker {
     fn update_matches(&mut self, cx: &mut Context<Self>) {
         let query = self.query(cx);
         self.matches = match &self.files {
-            Some(Ok(files)) => files
-                .iter()
-                .enumerate()
-                .filter_map(|(index, path)| Some((index, fuzzy_match(&query, path)?)))
-                .take(IMAGE_LIMIT)
+            Some(Ok(files)) if query.is_empty() => (0..files.len().min(IMAGE_LIMIT))
+                .map(|index| (index, Vec::new()))
+                .collect(),
+            Some(Ok(files)) => rank_files(&query, files.iter().map(String::as_str), IMAGE_LIMIT)
+                .into_iter()
+                .map(|file| (file.index, file.positions))
                 .collect(),
             _ => Vec::new(),
         };
@@ -799,11 +801,11 @@ impl ProjectImagePicker {
     }
 
     fn render_empty_message(&self, cx: &App) -> AnyElement {
-        let has_query = !self.query(cx).is_empty();
+        let query = self.query(cx);
         let message: SharedString = match &self.files {
             Some(Err(error)) => error.clone(),
             None => {
-                return loading_line(if has_query {
+                return loading_line(if !query.is_empty() {
                     "Searching project files…"
                 } else {
                     "Indexing project files…"
@@ -811,8 +813,7 @@ impl ProjectImagePicker {
                 .label_size(LabelSize::Default)
                 .into_any_element();
             }
-            Some(Ok(_)) if has_query => "No matching image files.".into(),
-            Some(Ok(_)) => "No image files found.".into(),
+            Some(Ok(_)) => nothing_listed(&query, "No image files").into(),
         };
         Label::new(message).color(Color::Muted).into_any_element()
     }
@@ -1136,12 +1137,16 @@ mod tests {
                     Request::ProjectImageFiles(ProjectId(1)) => {
                         Some(Response::Files(FileListing {
                             root: "/srv/demo".into(),
-                            entries: ["assets/logo.png", "public/favicon.svg"]
-                                .map(|path| FileEntry {
-                                    path: path.into(),
-                                    is_dir: false,
-                                })
-                                .into(),
+                            entries: [
+                                "apps/blog/og-image.png",
+                                "assets/logo.png",
+                                "public/favicon.svg",
+                            ]
+                            .map(|path| FileEntry {
+                                path: path.into(),
+                                is_dir: false,
+                            })
+                            .into(),
                         }))
                     }
                     _ => None,
@@ -1168,6 +1173,14 @@ mod tests {
         assert!(cx.debug_bounds("project-image-assets/logo.png").is_some());
         // Files outside the project are only for this Mac's copies.
         assert!(cx.debug_bounds("project-image-external").is_none());
+        // A file named so comes before one with the letters across its folders' names.
+        cx.simulate_input("logo");
+        cx.run_until_parked();
+        picker.read_with(cx, |picker, _| {
+            assert_eq!(picker.path(0), Some("assets/logo.png"));
+            assert_eq!(picker.path(1), Some("apps/blog/og-image.png"));
+        });
+        cx.simulate_keystrokes("backspace backspace backspace backspace");
         cx.simulate_input("fav");
         cx.run_until_parked();
         assert!(cx.debug_bounds("project-image-assets/logo.png").is_none());

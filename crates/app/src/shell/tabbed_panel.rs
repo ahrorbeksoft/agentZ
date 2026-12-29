@@ -371,6 +371,8 @@ impl Shell {
         let had_focus = self.focus_panel_tab.is_none() && left == Some(None);
         if let Some(tab) = self.focus_panel_tab.take().or(left.flatten()) {
             self.focus_tab(&tab, window, cx);
+            // Something new is known to be in its group, for the outline, only once drawn.
+            cx.defer_in(window, |_, _, cx| cx.notify());
         }
         // Focus was in what closed, went with its view, or is on something no longer drawn at
         // all, where no key would reach the shell.

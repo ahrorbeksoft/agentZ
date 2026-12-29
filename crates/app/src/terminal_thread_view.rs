@@ -5,8 +5,8 @@ use std::time::SystemTime;
 use agentz_protocol::CAPABILITY_THREAD_DIFF;
 use agentz_protocol::terminal::{TerminalCommand, TerminalKey};
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable, KeyBinding, PromptLevel,
-    Subscription, Task, Window, actions,
+    AnyElement, App, Context, Entity, FocusHandle, Focusable, KeyBinding, Subscription, Task,
+    Window, actions,
 };
 use projects::ThreadId;
 use ui::{ContextMenu, Tooltip, prelude::*};
@@ -17,6 +17,7 @@ use crate::server_client::ServerClient;
 use crate::terminal_element::TerminalMode;
 use crate::terminal_entity::Terminal;
 use crate::terminal_view::TerminalView;
+use crate::thread_terminals::{ask_to_close, ask_to_restart, render_pane};
 
 pub const KEY_CONTEXT: &str = "TerminalThread";
 
@@ -68,7 +69,11 @@ impl TerminalThreadView {
         cx: &mut Context<Self>,
     ) -> Self {
         let terminal = Terminal::shared(client, TerminalKey::Thread(thread_id), cx);
-        let view = cx.new(|cx| TerminalView::new(terminal.clone(), TerminalMode::Scrollable, cx));
+        let view = cx.new(|cx| {
+            let mut view = TerminalView::new(terminal.clone(), TerminalMode::Scrollable, cx);
+            view.set_on_panel(true, cx);
+            view
+        });
         let store = client.read(cx).projects().clone();
         // Those last read, so the header's button isn't an icon that turns into their counts.
         let changes = store.read(cx).last_changes(thread_id).unwrap_or_default();
@@ -204,16 +209,37 @@ impl TerminalThreadView {
             store.update(cx, |store, cx| store.delete_thread(thread_id, cx));
             return;
         };
-        let answer = window.prompt(
-            PromptLevel::Warning,
-            &format!("Close “{program}”?"),
-            Some("It's still running, and closing the terminal ends it."),
-            &["Close", "Cancel"],
-            cx,
-        );
+        let answer = ask_to_close(&program, window, cx);
         cx.spawn(async move |_, cx| {
             if answer.await == Ok(0) {
                 store.update(cx, |store, cx| store.delete_thread(thread_id, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// Runs the shell or the command again. What the user started in a plain shell would be lost
+    /// with it, so that asks first; a command only runs again.
+    fn restart(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let running = if self.command.command.is_none() && !self.terminal.read(cx).has_exited() {
+            let store = self.client.read(cx).projects().read(cx);
+            store
+                .terminal_command(self.thread_id)
+                .map(ToString::to_string)
+        } else {
+            None
+        };
+        window.focus(&self.view.focus_handle(cx), cx);
+        let Some(program) = running else {
+            self.terminal
+                .update(cx, |terminal, cx| terminal.restart(cx));
+            return;
+        };
+        let answer = ask_to_restart(&program, window, cx);
+        let terminal = self.terminal.clone();
+        cx.spawn(async move |_, cx| {
+            if answer.await == Ok(0) {
+                terminal.update(cx, |terminal, cx| terminal.restart(cx));
             }
         })
         .detach();
@@ -255,11 +281,7 @@ impl TerminalThreadView {
                     ButtonStyle::Subtle
                 })
                 .tooltip(Tooltip::text("Run the command again"))
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.terminal
-                        .update(cx, |terminal, cx| terminal.restart(cx));
-                    window.focus(&this.view.focus_handle(cx), cx);
-                })),
+                .on_click(cx.listener(|this, _, window, cx| this.restart(window, cx))),
         )
     }
 
@@ -328,14 +350,18 @@ impl Focusable for TerminalThreadView {
 }
 
 impl Render for TerminalThreadView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         v_flex()
             .key_context(KEY_CONTEXT)
             .on_action(cx.listener(Self::close))
             .size_full()
-            .bg(cx.theme().colors().terminal_background)
             .when(!self.is_own_tab, |this| this.child(self.render_toolbar(cx)))
-            .child(div().flex_1().min_h_0().py_1().child(self.view.clone()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .child(render_pane(Some(&self.view), None, window, cx)),
+            )
     }
 }
 
@@ -462,5 +488,35 @@ mod tests {
         cx.run_until_parked();
         assert!(!cx.has_pending_prompt());
         assert_eq!(deletes(cx), 4);
+
+        // Restart ends the program as well: an idle shell starts anew at once, one that runs
+        // something asks, and a command that's the thread's own just runs again.
+        let restarts = |cx: &mut gpui::VisualTestContext| {
+            client.read_with(cx, |client, _| {
+                client
+                    .sent_for_test()
+                    .into_iter()
+                    .filter(|request| matches!(request, Request::RestartTerminal(_)))
+                    .count()
+            })
+        };
+        view.update_in(cx, |view, window, cx| view.restart(window, cx));
+        assert_eq!(restarts(cx), 1);
+        cx.update(|_, cx| set_running(Some("vim"), cx));
+        view.update_in(cx, |view, window, cx| view.restart(window, cx));
+        assert_eq!(
+            cx.pending_prompt().map(|(title, _)| title),
+            Some("Restart “vim”?".to_string())
+        );
+        assert_eq!(restarts(cx), 1);
+        cx.simulate_prompt_answer("Restart");
+        cx.run_until_parked();
+        assert_eq!(restarts(cx), 2);
+        view.update_in(cx, |view, window, cx| {
+            view.command.command = Some("npm run dev".into());
+            view.restart(window, cx)
+        });
+        assert!(!cx.has_pending_prompt());
+        assert_eq!(restarts(cx), 3);
     }
 }

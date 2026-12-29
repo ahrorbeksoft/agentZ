@@ -1,5 +1,5 @@
 //! The element that paints a terminal, from Zed's `terminal_view::terminal_element`: the grid
-//! batched into text runs, backgrounds merged into rectangles, block characters drawn as
+//! batched into text runs, backgrounds one rectangle a row, block characters drawn as
 //! rectangles so they tile, then the selection and the cursor. The cells come from the frames
 //! the server sends rather than from alacritty, and the cursor and selection are plain quads
 //! because there's no editor to borrow them from.
@@ -25,17 +25,12 @@ use util::ResultExt as _;
 use crate::terminal_entity::{Terminal, TerminalSize};
 use crate::terminal_mouse::TerminalBounds;
 use crate::terminal_view::TerminalView;
-use colors::MINIMUM_CONTRAST;
-use grid_layout::{GridStyle, LayoutState, layout_grid};
+use grid_layout::{LayoutState, layout_grid};
 use overlays::{CursorKind, CursorLayout, character_at, match_rects, selection_rects};
 
 /// Zed's `terminal.line_height` "standard". Its default, "comfortable" (1.618), spaced lines
 /// further apart than the user wanted.
 const LINE_HEIGHT: f32 = 1.3;
-/// The terminals' font size, which follows the app's text size.
-pub fn font_size(cx: &App) -> Pixels {
-    crate::text_size::terminal_font_size(cx)
-}
 
 /// How a terminal sits in its parent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,7 +61,7 @@ impl TerminalMetrics {
             weight: buffer_font.weight,
             style: FontStyle::Normal,
         };
-        let font_size = font_size(cx);
+        let font_size = crate::text_size::terminal_font_size(cx);
         let line_height = px((f32::from(font_size) * LINE_HEIGHT).round());
         let text_system = window.text_system();
         let font_id = text_system.resolve_font(&font);
@@ -197,18 +192,19 @@ impl TerminalElement {
             self.interactivity.on_mouse_down(button, {
                 let view = view.clone();
                 let focus = focus.clone();
-                let terminal = self.terminal.clone();
                 move |event, window, cx| {
-                    if button == MouseButton::Right
-                        && !terminal
-                            .read(cx)
-                            .modes()
-                            .intersects(TerminalModes::MOUSE_MODE)
-                    {
-                        return;
-                    }
                     window.focus(&focus, cx);
-                    view.update(cx, |view, cx| view.mouse_down(event, cx));
+                    view.update(cx, |view, cx| {
+                        if button == MouseButton::Right
+                            && !view.mouse_mode(event.modifiers.shift, cx)
+                        {
+                            // Nothing around the terminal opens a menu of its own as well.
+                            cx.stop_propagation();
+                            view.open_menu(event.position, false, window, cx);
+                        } else {
+                            view.mouse_down(event, cx);
+                        }
+                    });
                 }
             });
         }
@@ -349,10 +345,6 @@ impl Element for TerminalElement {
                     },
                 };
 
-                let grid_style = GridStyle {
-                    font: metrics.font.clone(),
-                    minimum_contrast: MINIMUM_CONTRAST,
-                };
                 let background_color = self.view.read(cx).background(cx);
                 let player_color = theme.players().local();
                 let match_color = theme.colors().search_match_background;
@@ -432,7 +424,7 @@ impl Element for TerminalElement {
                 {
                     (Vec::new(), Vec::new(), Vec::new())
                 } else {
-                    layout_grid(&frame, rows, &grid_style, &theme, link)
+                    layout_grid(&frame, rows, &metrics.font, &theme, link)
                 };
 
                 let match_rects = match_rects(

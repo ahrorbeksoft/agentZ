@@ -10,13 +10,14 @@ use gpui::{
     AnyElement, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable,
     KeyBinding, ScrollHandle, Subscription, Task, Window,
 };
-use search_folding::{fold_search_text, fuzzy_match};
+use search_folding::{MatchRank, SearchQuery};
 use text_input::{TextInput, TextInputEvent};
 use ui::{
     ButtonLike, Divider, HighlightedLabel, ListItem, ListItemSpacing, Tooltip, WithScrollbar as _,
     prelude::*,
 };
 
+use crate::controls::{nothing_listed, picker_note};
 use crate::quick_loading::ask_again_icon;
 
 const KEY_CONTEXT: &str = "BranchPicker";
@@ -76,6 +77,7 @@ impl BranchPicker {
         let search = cx.new(|cx| TextInput::new("Search branches…", cx));
         let subscriptions = vec![cx.subscribe(&search, |this, _, _: &TextInputEvent, cx| {
             this.selected_index = 0;
+            this.scroll_handle.scroll_to_item(0);
             this.update_entries(cx)
         })];
         window.focus(&search.focus_handle(cx), cx);
@@ -102,20 +104,24 @@ impl BranchPicker {
     }
 
     fn update_entries(&mut self, cx: &mut Context<Self>) {
-        let query = fold_search_text(self.search.read(cx).text().trim());
-        self.entries = self
+        let query = SearchQuery::new(self.search.read(cx).text().trim());
+        let mut entries: Vec<(MatchRank, BranchEntry)> = self
             .git
             .branches
             .iter()
             .filter_map(|branch| {
-                let positions = fuzzy_match(&query, &branch.name)?;
-                Some(BranchEntry {
+                let (rank, positions) = query.rank(&branch.name)?;
+                let entry = BranchEntry {
                     mark: self.git.mark(branch),
                     branch: branch.clone(),
                     positions,
-                })
+                };
+                Some((rank, entry))
             })
             .collect();
+        // origin's stay under their divider.
+        entries.sort_by_key(|(rank, entry)| (entry.branch.is_remote, *rank));
+        self.entries = entries.into_iter().map(|(_, entry)| entry).collect();
         self.selected_index = self
             .selected_index
             .min(self.entries.len().saturating_sub(1));
@@ -348,13 +354,8 @@ impl Render for BranchPicker {
                             .p_1()
                             .children(rows)
                             .when(self.entries.is_empty(), |list| {
-                                list.child(
-                                    div().px_2().py_1p5().child(
-                                        Label::new("No matching branches")
-                                            .size(LabelSize::Small)
-                                            .color(Color::Muted),
-                                    ),
-                                )
+                                let query = self.search.read(cx).text();
+                                list.child(picker_note(nothing_listed(query, "No branches yet")))
                             }),
                     )
                     .vertical_scrollbar_for(&self.scroll_handle, window, cx),
@@ -503,6 +504,40 @@ mod tests {
         assert!(cx.debug_bounds("branch-picker-fetch-error").is_none());
         click("branch-origin/teammate", cx);
         assert_eq!(*chosen.borrow(), vec!["origin/teammate".to_string()]);
+    }
+
+    /// Enter takes the branch named as typed, not a later one that only has the letters.
+    #[gpui::test]
+    fn the_branch_named_as_typed_comes_first(cx: &mut TestAppContext) {
+        cx.update(crate::init_for_test);
+        let (picker, cx) = cx.add_window_view(|window, cx| {
+            let git = ProjectGit {
+                branches: vec![
+                    branch("agentz/make-an-index", false, false),
+                    branch("fix-main-menu", false, false),
+                    branch("main", false, false),
+                    branch("origin/make-an-index", true, false),
+                    branch("origin/main", true, false),
+                ],
+                ..git()
+            };
+            BranchPicker::new(git, "main".into(), None, |_, _, _| {}, window, cx)
+        });
+        cx.simulate_input("main");
+        let names: Vec<String> = rows(&picker, cx)
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "main",
+                "fix-main-menu",
+                "agentz/make-an-index",
+                "origin/main",
+                "origin/make-an-index",
+            ]
+        );
     }
 
     /// Without an origin there's nothing to fetch, so Fetch isn't offered.

@@ -5,7 +5,9 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, Context, Entity, Focusable as _, PromptLevel, Window};
+use gpui::{
+    AnyElement, App, AsyncWindowContext, Context, Entity, Focusable as _, PromptLevel, Window,
+};
 use projects::{Thread, ThreadId, WorkspaceKind};
 use ui::{ContextMenu, ContextMenuEntry, prelude::*};
 
@@ -395,10 +397,10 @@ impl Sidebar {
                 if is_terminal {
                     let add_project = new_project.map(|path| {
                         let sidebar = sidebar.clone();
-                        move |_: &mut Window, cx: &mut App| {
+                        move |window: &mut Window, cx: &mut App| {
                             sidebar
                                 .update(cx, |sidebar, cx| {
-                                    sidebar.add_project(machine, path.clone(), cx)
+                                    sidebar.add_project(machine, path.clone(), window, cx)
                                 })
                                 .ok();
                         }
@@ -565,33 +567,27 @@ impl Sidebar {
             }
             let moved = store.update(cx, |store, cx| store.move_to_agents(key.thread, cx));
             if let Err(error) = moved.await {
-                let detail = format!("{error:#}");
-                let answer = cx.update(|window, cx| {
-                    window.prompt(
-                        PromptLevel::Critical,
-                        "Couldn't move the thread",
-                        Some(&detail),
-                        &["OK"],
-                        cx,
-                    )
-                });
-                if let Ok(answer) = answer {
-                    answer.await.ok();
-                }
+                show_error("Couldn't move the thread", error, cx).await;
             }
         })
         .detach();
     }
 
     /// Adds a folder on the machine as a project.
-    fn add_project(&mut self, machine: MachineId, path: PathBuf, cx: &mut Context<Self>) {
+    fn add_project(
+        &mut self,
+        machine: MachineId,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(store) = self.store(machine, cx) else {
             return;
         };
         let added = store.update(cx, |store, cx| store.add_project(path, cx));
-        cx.background_spawn(async move {
+        cx.spawn_in(window, async move |_, cx| {
             if let Err(error) = added.await {
-                log::error!("failed to add the project: {error:#}");
+                show_error("Couldn't add the project", error, cx).await;
             }
         })
         .detach();
@@ -622,6 +618,14 @@ impl Sidebar {
         })
         .detach();
     }
+}
+
+/// Says why what the menu was asked for failed.
+async fn show_error(title: &str, error: anyhow::Error, cx: &mut AsyncWindowContext) {
+    let detail = format!("{error:#}");
+    cx.prompt(PromptLevel::Critical, title, Some(&detail), &["OK"])
+        .await
+        .ok();
 }
 
 /// What Delete… on a thread removes, as its confirmation says.

@@ -4,7 +4,7 @@
 //! terminal is in its thread's own view. While something fades in, what it replaces is drawn
 //! under it.
 
-use gpui::{AnyElement, App, ClickEvent, Context, DragMoveEvent, MouseButton, Window};
+use gpui::{AnyElement, App, Context, DragMoveEvent, Window};
 use ui::{Tooltip, prelude::*};
 
 use super::super::panel_sizes::MIN_CONVERSATION_BESIDE_PANEL;
@@ -14,7 +14,7 @@ use crate::agent_view::header::{
     MAX_THREAD_CRUMB_WIDTH, MIN_THREAD_CRUMB_WIDTH, render_crumb_slash, render_home_crumb,
     render_thread_crumb,
 };
-use crate::agent_view::{RESIZE_EDGE_SIZE, TOOLBAR_HEIGHT};
+use crate::agent_view::{TOOLBAR_HEIGHT, render_resize_edge};
 use crate::back_line::render_back_line;
 use crate::machines::{ProjectKey, ThreadKey};
 use crate::panel_layouts::{MIN_AGENT_PANEL_WIDTH, PanelLayouts, ThreadPanel};
@@ -31,6 +31,10 @@ struct Name {
     /// A file's folder, dim after its name.
     folder: Option<SharedString>,
 }
+
+/// The narrowest header with room for a file's name between the way to it and all that acts on
+/// the lines selected.
+const CROWDED_HEADER_WIDTH: Pixels = px(640.);
 
 impl Shell {
     /// The thread's area, `width` wide: the active thread, or what has its place.
@@ -251,23 +255,15 @@ impl Shell {
     /// The strip over the column's left border: it sets the thread's panel's width, as the
     /// panel's own edge does, and a double-click puts it back.
     fn render_column_edge(&self, host: ThreadKey, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .id("full-place-column-edge")
-            .debug_selector(|| "full-place-column-edge".into())
-            .absolute()
-            .left(-RESIZE_EDGE_SIZE / 2.)
-            .top_0()
-            .h_full()
-            .w(RESIZE_EDGE_SIZE)
-            .cursor_col_resize()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(move |_, event: &ClickEvent, _, cx| {
-                if event.click_count() == 2 {
-                    PanelLayouts::set_width(host, ThreadPanel::Agent, None, cx);
-                    cx.notify();
-                }
-            }))
-            .on_drag(DraggedColumnEdge, |_, _, _, cx| cx.new(|_| gpui::Empty))
+        render_resize_edge(
+            "full-place-column-edge",
+            false,
+            DraggedColumnEdge,
+            cx.listener(move |_, _, _, cx| {
+                PanelLayouts::set_width(host, ThreadPanel::Agent, None, cx);
+                cx.notify();
+            }),
+        )
     }
 
     fn drag_column_edge(
@@ -322,7 +318,7 @@ impl Shell {
                     project,
                 };
                 shell
-                    .update(cx, |this, cx| this.start_draft(project, None, window, cx))
+                    .update(cx, |this, cx| this.start_draft(project, window, cx))
                     .ok();
             };
             render_home_crumb(&store, top.thread, width, new_thread, cx)
@@ -342,10 +338,10 @@ impl Shell {
             folder,
         } = self.name_of(host, tab, cx);
         let tools = match tab {
-            PanelTab::File { .. } => self
-                .file_viewer_of(host, tab)
-                .cloned()
-                .map(|viewer| viewer.update(cx, |viewer, cx| viewer.render_tools(false, cx))),
+            PanelTab::File { .. } => self.file_viewer_of(host, tab).cloned().map(|viewer| {
+                let is_crowded = width < CROWDED_HEADER_WIDTH;
+                viewer.update(cx, |viewer, cx| viewer.render_tools(is_crowded, cx))
+            }),
             PanelTab::Own
             | PanelTab::Changes
             | PanelTab::Terminal { .. }

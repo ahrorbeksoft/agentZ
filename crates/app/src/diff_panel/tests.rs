@@ -392,6 +392,13 @@ fn review_keys_mark_viewed_and_move_between_files(cx: &mut gpui::TestAppContext)
         assert_eq!(panel.current_file.as_deref(), Some("c.txt"));
     });
     assert!(cx.debug_bounds("diff-file-current-2").is_some());
+
+    // A phone, which shows the panel full screen, has no keys to name.
+    assert!(cx.debug_bounds("diff-review-hint").is_some());
+    cx.simulate_resize(gpui::size(px(390.), px(800.)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("diff-file-current-2").is_some());
+    assert!(cx.debug_bounds("diff-review-hint").is_none());
 }
 
 /// Revert sends its request at once, the toast offers Undo, and once the toast times out the

@@ -354,7 +354,7 @@ list, most of them unused (`unused_workspace_dependencies` is allowed).
 | `paths` | Data locations (`AGENTZ_DATA_DIR` overrides). |
 | `window_pictures` | Copying a picture for behind the window into `backgrounds/`: turned, scaled down and once more softened (HEIC through `sips`). The app copies the desktop's; the server, a browser's. |
 | `text_input` | The text field: one line that scrolls sideways to keep the cursor in view, or several that wrap and grow from a resting height (`min_lines`) to a limit, then scroll (`multi_line` with line breaks, as the composer's; `wrapping` without, as a form's text field's). The composer's chips, and the copy that takes them along (`CopiedChip`). Its text and undo (the latest 200 edits, within 16 MB of text) are in `content.rs`, layout and painting in `element.rs` (the text is shaped once a frame, its measured lines kept for the layout, and only the lines in view are painted), keys and the mouse in `actions.rs`, the input method in `input_handler.rs`, and the edit menu in `edit_menu.rs`: every input asks for the software keyboard when it's tapped (`Window::request_virtual_keyboard`, a no-op off touch web), and a right-click or a long press opens the one menu every input shares (Cut, Copy, Paste, Paste as Plain Text where the owner pastes, Select All). A long press first selects the word under the finger, and on a touch screen the input keeps focus while the menu is up, the rows finger-sized without key hints. |
-| `search_folding` | Matching typed text ignoring case and accents (t3code's `foldSearchText`), for the app's searches and the server's search of threads' messages alike: `fold_search_text`, `fuzzy_match`, and `folded_range`, where a match in the folded text is in the text as written. |
+| `search_folding` | Matching typed text ignoring case and accents (t3code's `foldSearchText`), for the app's searches and the server's search of threads' messages alike: `fold_search_text`, `fuzzy_match`, and `folded_range`, where a match in the folded text is in the text as written. `ranking.rs` puts what matches in order, one way for every picker (`SearchQuery`, `MatchRank`) and for files (`rank_files`). |
 | `theme_json` | The bundled JSON themes in `assets/themes`. |
 
 `tooling/bundle-mac.sh` makes `target/bundle/agentZ.app` with the icon
@@ -606,6 +606,7 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 | `state.json` | server | Projects, threads, workspaces |
 | `spaces.json` | server | From 0.8 and before, when agentZ had workspaces: the server makes its shells terminal threads as it starts, and removes it (Shells from a workspace, under Terminals) |
 | `queues.json` | server | Each thread's queued messages, and whether the first one steers |
+| `workspace-setups.json` | server | First messages waiting for their thread's new worktree or pasture, with how far each has come |
 | `terminal-agents.json` | server | The agent CLI each terminal thread runs, with its folder and session, to resume it after a restart |
 | `transcripts/<thread id>.json` | server | Each thread's conversation as last seen: entries, plan, turns (when, how long, who answered with which model and effort, how they ended), where handoffs went, the session's settings and its context's last fill |
 | `attachments/<thread id>/` | server | Images in the thread's messages (named by their hash), their thumbnails, and files uploaded from another machine (`files/`) |
@@ -817,7 +818,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   side panel; Settings as a sheet over them; modals, which close on a press outside them. The native app
   keeps its title bar and window controls at every width (`responsive::keeps_desktop_chrome`);
   the phone chrome is the web app's, and tests stand in for the web unless they take
-  `desktop_chrome_for_test`. Under 800 px the title bar's words give way to icons. Under 640 px, and in tablet portrait, the sidebar
+  `desktop_chrome_for_test`. Under 800 px the title bar's words give way to icons. Under 640 px, and on a touch tablet held upright, the sidebar
   is a drawer over the thread opened by the title bar's toggle
   (`sidebar_drawer.rs`). Sheets fill the space under the title bar there,
   and the side panel fills the thread's place, the thread being one of its tabs, whenever fewer
@@ -866,7 +867,10 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   over the phone's list. Touch gestures follow GPUI's touch scrolls through
   `TouchPan`, which ignores wheel scrolls and the momentum after a finger lifts. A horizontal
   pan from the left edge (`EdgeSwipe`) slides the pushed page over the dimmed page underneath
-  and settles back or closed; it backs out of a thread (and of Settings' pushed pages). On
+  and settles back or closed (`edge_swipe::pan`); it goes where the header's Back does, from
+  the changes to their thread, from a thread to the list (`Shell::mobile_back`), and out of
+  Settings' pushed pages. Until a machine has answered, an empty list says it's connecting, or
+  why it can't be reached with Retry Now, in place of Welcome. On
   the phone home a horizontal pan reveals a row's Snooze and Archive tiles or archives on a
   full swipe through the same undoable archive path, a downward pull at the top refreshes every
   machine (`SidebarEvent::Refresh`, `Shell::mobile_refresh_all`), and a long press raises the
@@ -891,8 +895,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   sets it (a subthread's red Stop, a favorite's star), and the image viewer's × has a gray of
   its own, as its backdrop is dark in every theme.
 - **Shortcuts** (`shortcut_sheet.rs`, herdr's keybind help): Cmd-/ shows the shortcuts of
-  what's focused first (a terminal, its find bar, a thread's message editor, a sidebar's
-  search), then the app's, filtered by command or key as you type.
+  what's focused first (a terminal, its find bar, a thread's message editor, its changes, a
+  file, a sidebar's search), then the app's, filtered by command or key as you type.
   Each key is the one that runs from where the sheet was opened (`binding_in`: GPUI's
   `bindings_for_input` with the focused element's context stack), so a key taken there by
   another binding isn't listed. Escape closes it and gives focus back.
@@ -901,14 +905,15 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   names them ("agentz: toggle sidebar") with their keys. A list's and a text field's own
   keys (`menu`, `text_input`) are left out. The chosen one runs where the palette was opened.
 - **Go To** (`go_to_picker.rs`; `go_to_picker::thread_places`): Cmd-P lists the threads, with
-  the chats after them under Chats, filtered by name or where they are. Choosing one opens it
-  and focuses it.
+  the chats after them under Chats, filtered by name or where they are, the closest names
+  first in each (Order in searches). Choosing one opens it and focuses it.
 - **Messages in Go To** (`go_to_picker/messages.rs`, `Request::SearchMessages`,
   `agentz_server/src/message_search.rs` and `server/message_searches.rs`, `AgentView::find_at_message`;
   `design/next-ideas` topic 1, t3code's `CommandPaletteThreadItems`): typing in Go To also searches
   what the threads it lists said, on every machine at once, once a word of the query is three
   characters long, after a 150 ms pause in typing. Each machine's server is asked about its
-  threads that the title matches don't show already (a title match isn't repeated below), and
+  threads but those whose title holds the query (a title match isn't repeated below; one listed
+  for its project, or for letters scattered in its title, is still searched), and
   answers its ten most recently written matching messages, the user's and the agents' (not
   agentZ's notices or other agents' prompts), matched ignoring case and accents as Go To matches
   titles. Under the title matches, Messages lists the ten newest of all machines' answers: the
@@ -923,7 +928,9 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   memory; it waits for a queued save of a thread first, so a transcript is at most the 2 s its
   saves wait behind the conversation. The palette, Go To, the shortcut sheet and Custom
   snooze are the shell's overlays (`Shell::overlay`): each one's key closes it, one replaces another, and
-  focus goes back to what had it.
+  focus goes back to what had it. A shortcut for what's under them closes a picker and runs; under
+  a dialog, which has something to answer or fill in, it does nothing (`Shell::under_dialogs`),
+  and a thread opened meanwhile leaves the dialog its focus.
 - **Previews without Markdown** (`markdown_text.rs`; t3code's `markdownText`,
   pingdotgg/t3code#51946): every one-line preview of a message's text reads as its words:
   a folded message's line (`AgentView::folded_summary`), the turn rail's preview, Reply to
@@ -938,9 +945,23 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   Search agents and model filter) ignores case and accents: Latin letters lose their marks
   (`fold_search_text`, with t3code's `LATIN_FOLDS` for ł, ø, ß and the like), so "tim" finds
   "tìm" and "strasse" "Straße", written composed or decomposed; other scripts keep their
-  marks, decomposed on both sides so either spelling matches. `search_folding::fuzzy_match`
-  lights up the original characters. Find in a thread and in a terminal keep Zed's exact
+  marks, decomposed on both sides so either spelling matches. Curly quotes match straight ones.
+  `search_folding::fuzzy_match` lights up the original characters: the whole of what's typed
+  where it appears, or else its letters in order. Find in a thread and in a terminal keep Zed's exact
   matching, with its case switch.
+- **Order in searches** (`search_folding/src/ranking.rs`): what the command palette, Go To, @,
+  New Thread and the project, branch and artifact pickers find is sorted by how closely its name
+  matches (`MatchRank`): all of it, its start, a word's start, elsewhere in it, its letters
+  scattered in order, and last what only its project, machine, folder or thread matches. Equals
+  keep the list's own order, so with nothing typed nothing moves, and the first row is selected
+  as you type. A command counts without its namespace too ("go to" is all of "agentz: go to"),
+  and one found by a search term comes before scattered letters. Sections stay as they are (the
+  project picker's machines, origin's branches, Chats), sorted inside; the project picker leaves
+  out scattered matches once a name holds what's typed. Files (Files, @, a project's image icon)
+  are ranked by `rank_files`: name before path, then the most compact, shallowest and shortest;
+  a path as a compiler prints it (`./src/main.rs:12:5`, `#L12`) finds its file. A list with
+  nothing in it says "No matches", or with nothing typed what there isn't yet ("No threads
+  yet"; `controls::nothing_listed`).
 - **Developer diagnostics** (`diagnostics.rs`, Zed's, from GPUI's `profiler` feature, which the
   app turns on as Zed does): Ctrl-Alt-Shift-P, on macOS too, cycles GPUI's frame-time overlay
   (zed-industries/zed#62749) from hidden to the last frame's draw time, then to its 1% and 10%
@@ -1257,8 +1278,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   change of modifiers restarts it) shows each card's key at its bottom right, in place of its
   agent icon and the subagents and Started by marks; a quick shortcut never shows them, and
   letting go, adding Shift, or the window losing focus hides them. Not in a terminal or under
-  a sheet. The shortcut sheet lists them as Thread 1–9, Previous
-  Thread and Next Thread.
+  a sheet. The shortcut sheet lists them as Thread 1–9 (in a composer with favorites, Favorite
+  Model 1–9), Previous Thread and Next Thread.
 - **Selecting several cards** (`sidebar/selection.rs`, `sidebar/selection_menu.rs`; t3code's
   `threadSelectionStore` and `handleMultiSelectContextMenu`, `design/next-ideas` topic 4 A):
   Cmd-click (Ctrl-click on Linux) adds or removes a card, starting from the open one, and
@@ -1355,7 +1376,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   `shell/navigation.rs`; `design/planned-ui` topic 1 A, Zed's settings window laid out as a
   sheet; `design/composer-subthreads` topic 12 A, which the user took over 12 B's almost
   the whole window): Settings opens as a sheet centered over the window below the title bar,
-  growing with it (`sheet_size`: 85% of it, between 980 × 620 and 1280 × 860, at least
+  growing with it (`sheet_size`: 85% of it, between `SHEET_MIN` and `SHEET_MAX`, at least
   `SHEET_INSET` from its edges), dimming the window and the title bar at 45%; the dim
   intercepts nothing, so the title bar still drags the window and its controls work. The
   sidebar, the thread and its Changes panel stay drawn behind it. In a narrow desktop window
@@ -1687,7 +1708,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   and a switch ("Shown in picker" / "Hidden from picker"). Beside its heading are the counts
   ("66 models · 3 favorites · 50 hidden", leaving out what's none) and Hide Deprecated, which
   hides the models named "… [Deprecated]"; from nine models a Filter models field narrows it
-  ("No models match."). Each row is a row of the page's list, so a long list lays out only
+  ("No matches"). Each row is a row of the page's list, so a long list lays out only
   what's in view, and the stars are found once for the whole list (`ModelsTarget::starred`). Its Account menu has Shared first whenever the agent lists more than one
   account, whether or not they share settings, with a note naming the accounts that set their
   own; an agent with one account edits Shared's directly. Each machine's server owns its
@@ -2328,7 +2349,8 @@ Panels) puts every width back to its default, for every thread (`PanelLayouts::r
 on the web), written once a drag rests or as the app quits: the sidebar's one, and the
 thread panel's and the side panel's per thread or, with Settings › Appearance › Panel
 widths' "The same for every thread", one each for all; both kinds are kept, so switching
-loses neither. Each thread's tabs and the side panel's state are saved there too. A tab of a kind
+loses neither. Each thread's tabs and the side panel's state are saved there too; a deleted
+thread's go, once its machine's list says so (`Shell::forget_deleted_threads`). A tab of a kind
 that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the rest staying.
 
 - **What has the thread's place** (`shell/full_place.rs` with `full_place/render.rs`,
@@ -2378,7 +2400,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   (`tabbed_panel/layout.rs`, its `TileLayout` with its tests): each group has a line of boxed tabs
   (`tab_line.rs`, `design/small-and-wide`, topic 5 B): a tab's
   icon with its state's mark at the corner (How a thread stands), its title, and × on the selected one and on
-  hover. What's opened is a tab of the
+  hover; a middle click closes it too. What's opened is a tab of the
   focused group (`PanelTabs::open`, the one place that says): a tab
   gets a column of its own only by Split Right or by being dragged out (the user's word of
   December 22, 2026). In a bar narrower than its tabs
@@ -2390,14 +2412,19 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   group with its tabs, but the thread's own), and at the end the one that makes it large (Full
   Screen while there's room beside the thread, else Zoom with several groups), whose way back is
   in the same place though the thread joined as another group. A tab's right-click menu has Split Right and
-  Split Down (that tab to a new group beside), Zoom with several groups and Close Tab. Dividers drag; the focused group has the
-  accent outline, and is the one with the keys (`Shell::follow_panel_focus`): a press on its line
+  Split Down (that tab to a new group beside), Zoom with several groups and Close Tab. A closed
+  tab gives way to the one that was in front before it (`TabGroup::shown_before`, not kept), so
+  ⌘D twice leaves you where you were. Dividers drag, and a double-click on one shares its room
+  evenly; a group above or below others keeps 200 px, or an equal share where there's less
+  (`render.rs`'s `fit_ratio`). The focused group is the one with the keys
+  (`Shell::follow_panel_focus`) and has the accent outline while they're in the panel
+  (`Shell::outlined_group`): a press on its line
   of tabs gives them to what it shows, and so do a drop, a split and Zoom. A tab opened behind a zoomed
   group zooms out, and a focused tab gives its focus to the thread as it closes, or to the tab
   that shows in its place.
 - **Dragging a tab** (`tab_drag.rs`; `design/december-26`, topic 17), any of them, the thread's
   own included, beside the thread and full screen alike: along its line the others slide over
-  (`SlideDrag`), over another group's line it goes in among its tabs and in the middle of its area
+  (`SlideDrag`), and held at an end with more tabs it scrolls the line there; over another group's line it goes in among its tabs and in the middle of its area
   after them, and over an edge of a group, its own included, it splits it there (`drop_edge`), the
   half it would take lighting up over whatever shows. Letting go anywhere else, or Escape, changes
   nothing. The thread's own tab is always in the model (`PanelTabs`), so its place is kept for
@@ -2421,10 +2448,12 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   are Zed's project panel's: 24 px, 20 px indents with the theme's faint indent guides, the
   icon theme's folder and file icons, no chevrons, names in git's colors (modified, added or
   untracked, deleted, conflicted; a folder takes the strongest inside), from
-  `Request::ListFiles` and `Request::FileStatuses` (`git status --porcelain=v1 -z`, read
-  again each time Files opens). Typing in its field replaces the tree with a flat list ranked
-  as @ ranks files (name matches before path matches), the matched letters marked, the folder
-  dimmed; arrows and Enter open one. A file opens as a `PanelTab::File` tab (its icon and
+  `Request::ListFiles` and `Request::FileStatuses` (`git status --porcelain=v1 -z`), both read
+  again each time Files opens and, while it shows, as the thread ends a turn, as its machine
+  reconnects, and for a file opened that isn't listed yet; the selection stays on its file.
+  Typing in its field replaces the tree with a flat list ranked
+  as @ ranks files (Order in searches), the matched letters marked, the folder
+  dimmed; arrows and Enter open one, at the line the search ended with (`pay.ts:12`). A file opens as a `PanelTab::File` tab (its icon and
   name) in a `FileViewer`: read through the machine's server
   (`BrowserFilesRequest::ReadFile`), read-only, its lines numbered and wrapped to the panel, read
   again as the panel's thread ends a turn and its machine reconnects while it shows, and when it
@@ -2432,8 +2461,14 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   stay as they were left (`panel_files`). A click, drag or
   shift-click selects lines, which ⌘C copies and ⌘L (Add to Prompt) mentions in the panel's
   thread's composer as `pay.ts:12–16` (`AgentView::mention_lines`: the lines go as text with
-  the file's path from the thread's folder). ⌘F finds (Enter and ⇧Enter step, Escape closes),
-  ⌃G goes to a line. The header has the file's name, its folder dim after it from the
+  the file's path from the thread's folder). ⌘F finds, ignoring case (Enter and ⇧Enter step, Escape closes; the bar is the
+  thread's), ⌃G goes to a line. A right click, or a long press on a touch screen, opens a menu
+  with Copy, Add to Prompt and Go to Line… (`file_viewer/context_menu.rs`), each what its key
+  does, dimmed where it can't: the first two with no line selected, Add to Prompt where the
+  thread has no composer (a terminal's, an archived one), and all three on a picture. On the
+  selection it keeps it; on another line it selects that one, as Zed's editor moves its cursor
+  to the click. In a Markdown preview Copy has the text selected there, and a long press selects
+  the word first. The header has the file's name, its folder dim after it from the
   project's root (`shown_folder`), and how many lines the thread added (both give way to the
   selected lines' buttons in a narrow panel); at its right are Find,
   Open in the preferred editor at the line in view, and a menu with Show Source or Show
@@ -3210,7 +3245,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   (`MenuScroll`). A pick becomes a chip, an
   outlined box with the kind's icon and the name in the code font, which the cursor steps over
   and Backspace removes whole; hovering shows its path. Zed's + button (Add Context) types @
-  narrowed to Files & Directories, Threads or Artifacts, or picks images; under a line,
+  narrowed to Files & Directories, Threads or Artifacts, or picks images (one of a kind agents
+  don't take goes as a file); under a line,
   Secret… adds a secret (Secret requests, From the composer). A thread dragged
   from the sidebar (a card or a shelf's row) and let go on a composer is mentioned at its
   cursor, as picking it from the @ menu does (Where a held thread can go). Its own thread is
@@ -3915,8 +3951,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   palette). "Open in <editor>" with the last used editor's icon opens the thread's folder there
   with one click; its key and a chevron follow, which lists, in groups, that editor with the
   key, the others, then Show in Finder ("Show in Files" on Linux) and Copy Path. With none
-  found the row is "Open In…", whose chevron opens the menu: "No editor found" (disabled) over
-  Show in Finder and Copy Path. A chat has none (its folder is never shown). The server on a machine finds the editors
+  found the row is "Open In…", which opens the menu as its chevron does: "No editor found"
+  (disabled) over Show in Finder and Copy Path. A chat has none (its folder is never shown). The server on a machine finds the editors
   installed on it (`Request::ListEditors`: `EDITORS` is t3code's table, Cursor, VS Code and its
   Insiders and VSCodium, Zed and the JetBrains IDEs, each by its command on `PATH` or where
   its installer puts it: macOS app bundles, `~/.local/bin`, `/snap/bin`, JetBrains Toolbox's
@@ -3931,6 +3967,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   the OS is handed the link (`Editor::remote_url`, t3code's `buildRemoteOpenUrl`) with the
   host the app dials, and the editor connects by itself; a first line says "Opens over SSH.
   Needs your key on <machine>" until one has been opened. No file manager is listed for it.
+  A machine paired over the network has no SSH target to give a link, so its threads open in no
+  editor here: the menu says "Needs an SSH target for <machine>".
   The Changes panel's file headers have the same editor's icon beside Viewed ("Open in VS
   Code"), opening the file at its first change (`DiffFile::first_changed_line`; not for a
   deleted file), hidden when no editor is found. A file link (a sent file mention
@@ -4273,12 +4311,13 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   Archiving the open thread from this app (`ProjectStoreEvent::Archiving`) opens one in its
   project; an agent or another app archiving it leaves it on screen, read-only. Deleting it
   opens the project's first thread in the sidebar, or else a draft there. A draft waits while
-  Settings is shown, and for an agent to be installed; until then the main area
-  says "Select a thread, or start a new one".
+  Settings is shown, and for an agent to be installed: with none on any machine the main area
+  shows Welcome, and with none where the draft would start it says "Select a thread, or start a
+  new one".
 - **Welcome** (`welcome.rs`, `Shell::render_welcome`; Zed's Welcome page, picked in
-  `design/empty-states/`): before the first project, the window shows "Welcome to agentZ"
-  and Get Started: Open Folder…, Install an Agent… (Settings › Agents, until an agent is
-  installed on a machine), Add Machine… and Settings, with their keys. The sidebar only says
+  `design/empty-states/`): before the first project and the first agent, the window shows
+  "Welcome to agentZ" and Get Started: Open Folder…, Install an Agent… (the registry in
+  Settings › Agents, until an agent is installed on a machine), Add Machine… and Settings, with their keys. The sidebar only says
   "No projects yet". The first project opens a draft in it.
 - **Agent registry** (`registry`, `registry_store.rs`): install, update, uninstall from the ACP
   Registry, binary archives or npm. An npm agent installs the registry's exact version, and
@@ -5150,8 +5189,9 @@ Claude Code's artifacts, kept on each machine, as picked in `design/artifacts/` 
   (titles, and the thread's title), All · Documents · Designs, and the rows grouped by the
   thread they came from ("Chat · …", the project first under All, "· Archived", "From a
   deleted thread"), each with its kind, title and a design's state ("Waiting for you", "2 of 3
-  decided", "Decided") or when. A click or Enter opens it in the browser; a right-click has
-  Open, Show Thread, Copy Link and Delete…; "Open the artifacts page" ends it, at the picked
+  decided", "Decided") or when. A click or Enter opens it in the browser, or says why it can't
+  (the machine that serves the pages isn't connected); a right-click has
+  Open, Show Thread, Copy Link and Delete…, which says when it fails; "Open the artifacts page" ends it, at the picked
   project. A card's Show in List (`artifacts::ShowInList`) opens it at that artifact, under All
   projects when it isn't the picked project's. `artifacts: show all` in the command palette
   opens the artifacts page.
@@ -6017,10 +6057,15 @@ t3code's workspace model, herdr's folder layout and safe removal, cow's pastures
   starts from what the folder has checked out. Sending the first message makes it
   (`server/workspace_setup.rs`): the message waits in `ThreadState::workspace_setup` while
   the steps run (a fetch of an origin base, check out or copy, submodules), shown as the user's
-  message and a card of steps with their times; then the thread moves there and the agent
+  entry will show it (`agentz_protocol::prompt_markdown`, drawn with that entry's bubble and
+  Markdown) and a card of steps with their times; then the thread moves there and the agent
   gets the message. Messages sent meanwhile queue. A failed step shows its error with Retry
   (`Request::RetryWorkspaceSetup`, from that step) and Use Local (`Request::UseLocal`, the
-  message goes to the folder the draft is in). Its temporary branch is renamed after the
+  message goes to the folder the draft is in). The waiting messages are saved as each step
+  starts and ends (`server/workspace_setup/saved.rs`), as nothing else has them: after a
+  handoff, a restart or a crash the setup shows as failed, never going on by itself, and Retry
+  goes on from what was finished. A handoff starts no further step, and one the agent can't be
+  sent goes back to waiting with the reason. Its temporary branch is renamed after the
   thread's title once it has one (`workspaces::branch_for_title`, t3code's), unless the name
   is taken. Existing branches are worked on only in the worktree that has them, and agents'
   threads (`create_threads`) get theirs at once.
@@ -6095,13 +6140,15 @@ Zed's `terminal` and `terminal_view`, t3code's drawer, herdr's surface interest.
   its screen: its event loop, PTY and the loop's poller go as its process ends, because an
   agent's terminals stay as long as their thread.
 - **App** (`terminal_entity.rs`, `terminal_view.rs` with `terminal_view/input.rs`,
-  `terminal_view/mouse.rs` and `terminal_view/find.rs`, `terminal_element.rs` with
+  `terminal_view/mouse.rs`, `terminal_view/menu.rs` and `terminal_view/find.rs`, `terminal_element.rs` with
   `terminal_element/`, `terminal_mouse.rs`):
   Zed's element, key mappings (`agentz_protocol::terminal_keys`), IME, mouse, selection. The
   client keeps one frame, changed rows replaced in place (`TerminalFrame::apply`), which the
   element shares (`Terminal::shared_frame`) rather than copies. The element works out a
-  style once per run of cells and each contrast once (Zed's contrast cache), and merges
-  backgrounds into rectangles in one pass, in the order Zed's merge gives. The
+  style once per run of cells and each contrast once (Zed's contrast cache), and paints each
+  row's backgrounds by themselves (Zed merges them across rows first, for the same rectangles).
+  The theme's palette goes with each subscription and again once the theme changes
+  (`Terminal::theme_changed`), as the server answers a program's color questions from it. The
   font size follows the app's text size (Text size, under Window, sidebar and settings).
   A terminal is subscribed only while one of its views may
   be on screen: the shell hides the terminal threads kept open but not shown, and the threads'
@@ -6112,9 +6159,13 @@ Zed's `terminal` and `terminal_view`, t3code's drawer, herdr's surface interest.
   lowercase ignores case), returning the 1,024 matches nearest the prompt and the total
   (`Request::FindInTerminal`); the element highlights them in `search_match_background`, and
   the one shown is the selection (`TerminalInput::ShowMatch`, which scrolls to it). The count
-  reads "n/total"; Enter and Shift-Enter step through, wrapping; Escape closes. It searches
+  reads "n/total", and nothing before something is typed; Enter and Shift-Enter step through, wrapping; Escape closes. It searches
   again as the output moves, one search at a time, and keeps the selected match. The bar sits
   outside the terminal's key context so its keys don't reach the shell.
+- **The menu** (`terminal_view/menu.rs`): a right click opens Copy, Paste, Select All and Clear,
+  each with its key and running its action; Copy without a selection and Paste with nothing to
+  paste are dimmed. While the program takes the mouse the click is reported to it, and Shift
+  opens the menu, as in other terminals. On a touch screen a long press opens it.
 - **Links** (`terminals/links.rs`, `terminal_element::link_at`, `TerminalView::hover_link`;
   Zed's `hyperlinks.rs` and its terminal's mouse handling): the server finds each screen
   line's links as it draws the frame (`TerminalLine::links`), only in lines with a colon or
@@ -6129,14 +6180,16 @@ Zed's `terminal` and `terminal_view`, t3code's drawer, herdr's surface interest.
 - **Where they appear**: terminal threads (`terminal_thread_view.rs`, a login shell from New
   Thread; Cmd-W closes one, deleting the thread and asking first
   while a program runs in front of its shell, as Ghostty does; so does the × at the right end of its header,
-  "Close Terminal"); a thread's own terminals (below); ACP client terminals, shown live in tool
+  "Close Terminal", and Restart asks as well while something runs in a plain shell); a thread's own terminals (below); ACP client terminals, shown live in tool
   calls; terminal logins, under the login buttons.
 - **Where a thread's terminals show** (`shell/terminals.rs`; `design/december-26`, topics 7 A and
   8 A): each is a tab of its own in the side panel, or with that closed has the thread's place
   (Panels), the terminal alone on the panel's background with even margins
   (`thread_terminals::render_pane`). A click on its row in the thread panel, New Terminal there
   and in the panel's +, and `/terminal` go to it, and ⌘J to the one shown last, or a first one;
-  shown already, ⌘J closes its tab. Closing a tab leaves the terminal running and listed; ×
+  shown already, ⌘J closes its tab. So does Ctrl-` (Zed's), on every system: on Linux a focused
+  terminal's shell takes Ctrl-J. One that can't start says why by the composer
+  (`AgentView::terminal_failed`). Closing a tab leaves the terminal running and listed; ×
   in the list ends it, asking first while a program runs. One that ends, by its shell's `exit`,
   × or on another device, closes its tab in whichever thread's panel it is
   (`Shell::follow_terminals`), and the thread takes the focus. The shell keeps each one's view
@@ -6868,7 +6921,8 @@ leaves out): what works, how each was tried, and what's left out and why.
   t3code's `/$environmentId/$threadId` does: a thread is `/<machine>/<thread>` and Settings
   `/settings`. Opening one pushes a history entry, the browser's
   Back and Forward show the entry's view (`popstate`), the tab's title is the thread's, and a
-  reload or a pasted link opens the same view once its machine connects (waiting up to 30 s).
+  reload or a pasted link opens the same view once its machine connects (waiting up to 30 s, unless the machine
+  answers without the thread).
 - **Notifications** (`gpui_web/src/notifications.rs`): the browser's Notification API behind
   GPUI's system notifications, shown only while the page isn't the focused, visible one, as
   t3code's are. Settings › Notifications' switch asks for the permission, says how to allow a

@@ -164,14 +164,13 @@ impl StatsView {
             Rc::new(|agents: Filter<AgentId>, cx| {
                 Self::update_filters(|filters| filters.agents = agents, cx)
             }),
-            None,
             window,
             cx,
         );
         let refresh = ask_again_button(
             "stats-refresh",
             "Refresh Stats",
-            self.body.is_refreshing(cx),
+            self.body.pending(cx),
             cx.listener(|this, _, _, cx| {
                 let filters = Self::filters(cx);
                 this.body.refresh(&filters, cx);

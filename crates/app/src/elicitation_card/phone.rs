@@ -72,7 +72,7 @@ impl ElicitationCard {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_size(px(15.))
+                    .text_size(rems_from_px(15_f32))
                     .child(question.clone()),
             )
             // ACP's third answer, Cancel, as the desktop card's ✕, in a thumb's reach of it.
@@ -105,7 +105,7 @@ impl ElicitationCard {
             div()
                 .px(px(14.))
                 .pb(px(6.))
-                .text_size(px(11.))
+                .text_size(rems_from_px(11_f32))
                 .text_color(cx.theme().colors().text_muted)
                 .child(format!("{asker} asks"))
         });
@@ -148,7 +148,7 @@ impl ElicitationCard {
             div()
                 .px(px(14.))
                 .pb(px(4.))
-                .text_size(px(11.))
+                .text_size(rems_from_px(11_f32))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(text_placeholder)
                 .child(title.to_uppercase())
@@ -176,7 +176,7 @@ impl ElicitationCard {
                 div()
                     .px(px(14.))
                     .py(px(4.))
-                    .text_size(px(12.))
+                    .text_size(rems_from_px(12_f32))
                     .text_color(error_color)
                     .child(error)
             }))
@@ -346,7 +346,11 @@ impl ElicitationCard {
                         h_flex()
                             .gap(px(8.))
                             .flex_wrap()
-                            .child(div().text_size(px(15.)).child(label.to_string()))
+                            .child(
+                                div()
+                                    .text_size(rems_from_px(15_f32))
+                                    .child(label.to_string()),
+                            )
                             .when(is_recommended, |this| {
                                 this.child(
                                     div()
@@ -354,7 +358,7 @@ impl ElicitationCard {
                                         .px(px(6.))
                                         .rounded(px(4.))
                                         .bg(accent.opacity(0.15))
-                                        .text_size(px(11.))
+                                        .text_size(rems_from_px(11_f32))
                                         .text_color(accent)
                                         .child("Recommended"),
                                 )
@@ -362,7 +366,7 @@ impl ElicitationCard {
                     )
                     .children(option.description.clone().map(|description| {
                         div()
-                            .text_size(px(12.))
+                            .text_size(rems_from_px(12_f32))
                             .text_color(colors.text_muted)
                             .child(description)
                     })),
@@ -401,7 +405,7 @@ impl ElicitationCard {
                 .children(error.map(|error| {
                     div()
                         .pt(px(4.))
-                        .text_size(px(12.))
+                        .text_size(rems_from_px(12_f32))
                         .text_color(cx.theme().status().error)
                         .child(error.clone())
                 }))

@@ -2,13 +2,14 @@
 //! the changes under it.
 
 use agentz_protocol::diff::{DiffScope, RestoreAvailability, ThreadDiff};
-use gpui::{AnyElement, Context};
+use gpui::{AnyElement, Context, Window};
 use ui::{ContextMenu, IconPosition, PopoverMenu, Tooltip, prelude::*};
 
 use super::DiffPanel;
-use super::rows::{content_hash, line_stat};
+use super::rows::line_stat;
 use crate::agent_view::TOOLBAR_HEIGHT;
 use crate::quick_loading::ask_again_button;
+use crate::responsive::is_touch_layout;
 use crate::times::format_moment;
 
 impl DiffPanel {
@@ -98,7 +99,18 @@ impl DiffPanel {
             })
     }
 
-    pub(super) fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn render_header(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        // Nothing there has the keys to press.
+        let is_touch = is_touch_layout(window);
+        let undo_label = if is_touch {
+            "Undo Revert"
+        } else {
+            undo_revert_button_label(cx.platform_info().is_mac())
+        };
         let files = self.diff.as_ref().map(|diff| diff.files.as_slice());
         let all_collapsed = files.is_some_and(|files| {
             !files.is_empty() && files.iter().all(|file| self.collapsed.contains(&file.path))
@@ -115,14 +127,16 @@ impl DiffPanel {
             .when_some(files.filter(|files| !files.is_empty()), |this, files| {
                 let viewed = files
                     .iter()
-                    .filter(|file| self.viewed.get(&file.path) == Some(&content_hash(file)))
+                    .filter(|file| self.viewed.contains_key(&file.path))
                     .count();
                 let left = files.len() - viewed;
-                this.when(left > 0, |this| {
+                this.when(left > 0 && !is_touch, |this| {
                     this.child(
-                        Label::new(review_next_hint(cx.platform_info().is_mac()))
-                            .size(LabelSize::XSmall)
-                            .color(Color::Placeholder),
+                        div().debug_selector(|| "diff-review-hint".into()).child(
+                            Label::new(review_next_hint(cx.platform_info().is_mac()))
+                                .size(LabelSize::XSmall)
+                                .color(Color::Placeholder),
+                        ),
                     )
                 })
                 .child(
@@ -157,20 +171,15 @@ impl DiffPanel {
                         div()
                             .debug_selector(|| "diff-header-undo-revert".into())
                             .child(
-                                Button::new(
-                                    "diff-header-undo-revert-button",
-                                    undo_revert_button_label(cx.platform_info().is_mac()),
-                                )
-                                .label_size(LabelSize::XSmall)
-                                .size(ButtonSize::Compact)
-                                .style(ButtonStyle::Outlined)
-                                .disabled(self.loading)
-                                .tooltip(Tooltip::text("Undo Revert"))
-                                .on_click(cx.listener(
-                                    |this, _, window, cx| {
+                                Button::new("diff-header-undo-revert-button", undo_label)
+                                    .label_size(LabelSize::XSmall)
+                                    .size(ButtonSize::Compact)
+                                    .style(ButtonStyle::Outlined)
+                                    .disabled(self.loading)
+                                    .tooltip(Tooltip::text("Undo Revert"))
+                                    .on_click(cx.listener(|this, _, window, cx| {
                                         this.undo_revert(window, cx);
-                                    },
-                                )),
+                                    })),
                             ),
                     )
                 },

@@ -16,7 +16,6 @@ use gpui::{
 };
 use projects::ThreadId;
 use ui::{Tooltip, prelude::*};
-use util::ResultExt as _;
 
 use crate::followed_tab::FollowedTab;
 use crate::server_client::ServerClient;
@@ -34,6 +33,10 @@ pub enum TerminalDrawerEvent {
     ToggleFullScreen,
     /// Its last terminal closed.
     Empty,
+    /// Another terminal was asked for.
+    Starting,
+    /// It couldn't start, and why.
+    CouldNotStart(SharedString),
 }
 
 struct DrawerTerminal {
@@ -211,15 +214,22 @@ impl TerminalDrawer {
     /// Starts another shell in the thread's folder and shows it, focused.
     pub(crate) fn new_terminal(&mut self, cx: &mut Context<Self>) {
         self.starting += 1;
+        cx.emit(TerminalDrawerEvent::Starting);
         let started = thread_terminals::start_terminal(&self.client, self.thread_id, cx);
         cx.spawn(async move |this, cx| {
-            let number = started.await.log_err();
+            let started = started.await;
             this.update(cx, |this, cx| {
                 this.starting -= 1;
-                if let Some(number) = number {
-                    this.closing.remove(&number);
-                    this.add_view(number, cx);
-                    this.show(number, cx);
+                match started {
+                    Ok(number) => {
+                        this.closing.remove(&number);
+                        this.add_view(number, cx);
+                        this.show(number, cx);
+                    }
+                    Err(error) => {
+                        let reason = format!("{error:#}").into();
+                        cx.emit(TerminalDrawerEvent::CouldNotStart(reason));
+                    }
                 }
                 this.emit_if_empty(cx);
             })

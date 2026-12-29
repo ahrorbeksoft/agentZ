@@ -642,19 +642,31 @@ pub(super) fn is_long_error(text: &str) -> bool {
 /// kept in the machine's local copy shows while the app first connects, which reads as
 /// connecting, not offline (`server_client/local_copy.rs`).
 pub(super) fn offline_text(label: &str, status: &MachineStatus) -> String {
+    let text = unreachable_text(label, status);
+    match status {
+        MachineStatus::NeedsUpdate { .. } => text,
+        MachineStatus::Connecting => {
+            format!("{text} New messages can be sent once it's connected.")
+        }
+        MachineStatus::Attention { .. }
+        | MachineStatus::Reconnecting(_)
+        | MachineStatus::Online => {
+            format!("{text} New messages can be sent once it reconnects.")
+        }
+    }
+}
+
+/// Why nothing of the machine's can be opened now.
+pub(crate) fn unreachable_text(label: &str, status: &MachineStatus) -> String {
     match status {
         MachineStatus::NeedsUpdate { server_version } => format!(
             "Update {label} to open. Its server runs agentZ {server_version}, too old for this \
              app. Update it in Settings › Machines."
         ),
         MachineStatus::Attention { error, .. } | MachineStatus::Reconnecting(error) => {
-            format!("{label} is offline. {error}. New messages can be sent once it reconnects.")
+            format!("{label} is offline. {error}.")
         }
-        MachineStatus::Connecting => {
-            format!("Connecting to {label}… New messages can be sent once it's connected.")
-        }
-        MachineStatus::Online => {
-            format!("{label} is offline. New messages can be sent once it reconnects.")
-        }
+        MachineStatus::Connecting => format!("Connecting to {label}…"),
+        MachineStatus::Online => format!("{label} is offline."),
     }
 }

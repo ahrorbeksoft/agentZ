@@ -150,8 +150,17 @@ impl DiffPanel {
 
     /// The toast in the diff panel's bottom centre: "Reverted the latest turn · 1 file", with
     /// Undo and a close button.
-    pub(super) fn render_undo_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_undo_notice(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let notice = self.undo_notice.as_ref()?;
+        let undo_label = if crate::responsive::is_touch_layout(window) {
+            "Undo"
+        } else {
+            undo_button_label(cx.platform_info().is_mac())
+        };
         let colors = cx.theme().colors();
         Some(
             div()
@@ -185,17 +194,12 @@ impl DiffPanel {
                         .child(Label::new(notice.label.clone()).size(LabelSize::Small))
                         .child(
                             div().debug_selector(|| "diff-undo-revert".into()).child(
-                                Button::new(
-                                    "diff-undo-revert",
-                                    undo_button_label(cx.platform_info().is_mac()),
-                                )
-                                .label_size(LabelSize::Small)
-                                .color(Color::Accent)
-                                .on_click(cx.listener(
-                                    |this, _, window, cx| {
+                                Button::new("diff-undo-revert", undo_label)
+                                    .label_size(LabelSize::Small)
+                                    .color(Color::Accent)
+                                    .on_click(cx.listener(|this, _, window, cx| {
                                         this.undo_revert(window, cx);
-                                    },
-                                )),
+                                    })),
                             ),
                         )
                         .child(

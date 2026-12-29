@@ -15,7 +15,7 @@ use futures::FutureExt as _;
 use futures::future::BoxFuture;
 use futures::stream::{FuturesUnordered, StreamExt as _};
 use gpui::{AnyElement, Context, Entity, FontWeight, HighlightStyle, StyledText, Task};
-use search_folding::{fold_search_text, folded_range};
+use search_folding::{SearchQuery, fold_search_text, folded_range};
 use ui::{ListItem, ListItemSpacing, prelude::*};
 
 use super::{GoToPicker, Place};
@@ -58,18 +58,22 @@ fn searches_messages(query: &str) -> bool {
 }
 
 impl GoToPicker {
-    /// Searches the listed threads' messages for the query, but those its title matches show:
-    /// a title match isn't repeated below.
+    /// Searches the listed threads' messages for the query, but those whose title holds it: a
+    /// title match isn't repeated below. A thread listed for its project, or for letters
+    /// scattered in its title, may still have said it.
     pub(super) fn search_messages(&mut self, cx: &mut Context<Self>) {
         let query: SharedString = self.search.read(cx).text().trim().to_string().into();
         self.messages = MessageResults::default();
         if !searches_messages(&query) {
             return;
         }
+        let typed = SearchQuery::new(&query);
         let shown: HashSet<ThreadKey> = self
             .matches
             .iter()
-            .filter_map(|(place, _)| match self.places[*place].place {
+            .map(|(place, _)| &self.places[*place])
+            .filter(|entry| typed.is_in(&entry.label))
+            .filter_map(|entry| match entry.place {
                 Place::Thread(thread) => Some(thread),
                 _ => None,
             })

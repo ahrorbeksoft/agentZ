@@ -6,10 +6,11 @@ use gpui::{
     Action, AnyElement, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable,
     KeyBinding, ScrollHandle, Subscription, Window,
 };
-use search_folding::{fold_search_text, fuzzy_match};
+use search_folding::{MatchRank, SearchQuery, fold_search_text};
 use text_input::{TextInput, TextInputEvent};
 use ui::{HighlightedLabel, ListItem, ListItemSpacing, WithScrollbar as _, prelude::*};
 
+use crate::controls::{nothing_listed, picker_note};
 use crate::dialog_layout::{DialogFrame, dialog_surface};
 
 const KEY_CONTEXT: &str = "CommandPalette";
@@ -45,7 +46,7 @@ pub struct CommandPalette {
     /// Where the palette was opened: its actions are listed, and the chosen one runs there.
     previous_focus: FocusHandle,
     search: Entity<TextInput>,
-    /// The commands that match, by index, with where their names matched.
+    /// The commands that match, by index, with where their names matched, the closest first.
     matches: Vec<(usize, Vec<usize>)>,
     selected_index: usize,
     scroll_handle: ScrollHandle,
@@ -97,15 +98,7 @@ impl CommandPalette {
     }
 
     fn update_matches(&mut self, cx: &mut Context<Self>) {
-        let query = normalize_action_query(&fold_search_text(self.search.read(cx).text()));
-        self.matches = self
-            .commands
-            .iter()
-            .enumerate()
-            .filter_map(|(index, command)| {
-                match_command(&query, command).map(|positions| (index, positions))
-            })
-            .collect();
+        self.matches = matching_commands(self.search.read(cx).text(), &self.commands);
         self.selected_index = self
             .selected_index
             .min(self.matches.len().saturating_sub(1));
@@ -234,12 +227,8 @@ impl Render for CommandPalette {
                             .p_1()
                             .children(rows)
                             .when(self.matches.is_empty(), |list| {
-                                list.child(
-                                    div()
-                                        .px_2()
-                                        .py_1p5()
-                                        .child(Label::new("No matches").color(Color::Muted)),
-                                )
+                                let query = self.search.read(cx).text();
+                                list.child(picker_note(nothing_listed(query, "No commands here")))
                             }),
                     )
                     .vertical_scrollbar_for(&self.scroll_handle, window, cx),
@@ -255,31 +244,41 @@ fn search_terms(action_name: &str) -> &'static [&'static str] {
         .unwrap_or_default()
 }
 
-/// Where `query` (lowercase) matches the command's name, or, matching none of it, nowhere in
-/// the name when one of its search terms holds the query.
-fn match_command(query: &str, command: &Command) -> Option<Vec<usize>> {
-    match_name(query, &command.name).or_else(|| {
-        command
-            .search_terms
-            .iter()
-            .any(|term| term.contains(query))
-            .then(Vec::new)
-    })
+/// The commands `typed` finds, by index, with where their names matched. As Zed's palette sorts
+/// them, the closest come first, since Enter runs the first; those as close stay in order.
+fn matching_commands(typed: &str, commands: &[Command]) -> Vec<(usize, Vec<usize>)> {
+    let query = SearchQuery::new(&normalize_action_query(&fold_search_text(typed)));
+    let mut matches: Vec<(usize, MatchRank, Vec<usize>)> = commands
+        .iter()
+        .enumerate()
+        .filter_map(|(index, command)| {
+            let (rank, positions) = match_command(&query, command)?;
+            Some((index, rank, positions))
+        })
+        .collect();
+    matches.sort_by_key(|(_, rank, _)| *rank);
+    matches
+        .into_iter()
+        .map(|(index, _, positions)| (index, positions))
+        .collect()
 }
 
-/// Where `query` (folded, [`fold_search_text`]) matches `name`: as a whole where it appears, so "split right"
-/// lights up there rather than letter by letter from the namespace on, or else in order.
-fn match_name(query: &str, name: &str) -> Option<Vec<usize>> {
-    // Action names are ASCII, so lowercasing keeps their byte positions.
-    if let Some(start) = name.to_lowercase().find(query) {
-        return Some(
-            name.char_indices()
-                .map(|(position, _)| position)
-                .filter(|position| (start..start + query.len()).contains(position))
-                .collect(),
-        );
+/// How `query` matches the command's name, with its namespace or without ("go to" is all of
+/// "agentz: go to"), and where. One that one of its search terms holds comes after the names
+/// that hold it, before those with its letters scattered in them, with nothing to light up.
+fn match_command(query: &SearchQuery, command: &Command) -> Option<(MatchRank, Vec<usize>)> {
+    let in_name = query.rank(&command.name).map(|(rank, positions)| {
+        let own_name = command.name.split_once(": ").map(|(_, name)| name);
+        let own_rank = own_name.and_then(|name| query.rank(name));
+        (own_rank.map_or(rank, |(own, _)| own.min(rank)), positions)
+    });
+    if in_name.as_ref().is_some_and(|(rank, _)| rank.is_whole()) {
+        return in_name;
     }
-    fuzzy_match(query, name)
+    if command.search_terms.iter().any(|term| query.is_in(term)) {
+        return Some((MatchRank::Letters(0), Vec::new()));
+    }
+    in_name
 }
 
 /// Zed's: drops repeated spaces and the second colon of `::`, and reads underscores as spaces,
@@ -366,32 +365,60 @@ fn humanize_action_name(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Command, humanize_action_name, match_command, match_name, normalize_action_query};
+    use super::{Command, humanize_action_name, matching_commands, normalize_action_query};
 
+    fn commands(names: &[&str]) -> Vec<Command> {
+        names
+            .iter()
+            .map(|name| Command {
+                name: humanize_action_name(name).into(),
+                action: Box::new(menu::Confirm),
+                search_terms: super::search_terms(name),
+            })
+            .collect()
+    }
+
+    fn found(query: &str, commands: &[Command]) -> Vec<String> {
+        matching_commands(query, commands)
+            .into_iter()
+            .map(|(index, _)| commands[index].name.to_string())
+            .collect()
+    }
+
+    /// Enter runs the first, so what's typed finds the command it names before one that only
+    /// has its letters, and with nothing typed they stay in order.
     #[test]
-    fn a_query_lights_up_where_it_appears_whole() {
-        let name = "agentz: toggle side panel";
-        assert_eq!(match_name("side", name), Some(vec![15, 16, 17, 18]));
-        assert_eq!(match_name("tsp", name), Some(vec![4, 15, 20]));
-        assert_eq!(match_name("diff", name), None);
+    fn the_closest_command_comes_first() {
+        let commands = commands(&[
+            "agent::ClearMessageQueue",
+            "agent::CycleModeSelector",
+            "agent::PasteRaw",
+            "agentz::GoTo",
+            "agentz::NewChat",
+            "agentz::NewThread",
+            "agentz::ToggleTerminal",
+        ]);
+        assert_eq!(found("go to", &commands)[0], "agentz: go to");
+        assert_eq!(found("agentz::GoTo", &commands)[0], "agentz: go to");
+        assert_eq!(
+            found("new", &commands)[..2],
+            ["agentz: new chat", "agentz: new thread"]
+        );
+        assert_eq!(found("term", &commands)[0], "agentz: toggle terminal");
+        let all: Vec<String> = commands.iter().map(|it| it.name.to_string()).collect();
+        assert_eq!(found("", &commands), all);
     }
 
     #[test]
     fn a_command_is_found_by_its_search_terms_too() {
-        let command = |name: &str| Command {
-            name: humanize_action_name(name).into(),
-            action: Box::new(menu::Confirm),
-            search_terms: super::search_terms(name),
-        };
-        let find = command("agent::FindInThread");
-        assert_eq!(find.name.as_ref(), "agent: find in thread");
-        assert_eq!(match_command("messages", &find), Some(Vec::new()));
-        assert_eq!(match_command("plan", &find), Some(Vec::new()));
-        assert!(match_command("find", &find).is_some_and(|positions| !positions.is_empty()));
-        assert_eq!(
-            match_command("messages", &command("agentz::NewThread")),
-            None
-        );
+        let commands = commands(&["agent::FindInThread", "agentz::NewThread"]);
+        let find = "agent: find in thread";
+        assert_eq!(found("messages", &commands), [find]);
+        assert_eq!(found("plan", &commands), [find]);
+        // Its name has nothing to light up then.
+        let positions = |query: &str| matching_commands(query, &commands)[0].1.clone();
+        assert!(positions("messages").is_empty());
+        assert_eq!(positions("find"), [7, 8, 9, 10]);
     }
 
     #[test]

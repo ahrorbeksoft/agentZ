@@ -523,6 +523,7 @@ pub(crate) fn load_change_stat(
 /// or the changes icon while it changed nothing.
 pub(crate) fn render_changes_button(changes: ChangeStat, is_open: bool) -> AnyElement {
     let tooltip: SharedString = match changes.files {
+        _ if is_open => "Hide Changes".into(),
         0 => "Show Changes".into(),
         1 => "Show Changes · 1 file changed".into(),
         count => format!("Show Changes · {count} files changed").into(),

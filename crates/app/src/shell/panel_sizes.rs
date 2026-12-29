@@ -7,12 +7,12 @@
 //! room or more. Also dragging the sidebar's edge and the tabbed panel's, which set their
 //! widths (topic 3 A).
 
-use gpui::{AnyElement, App, ClickEvent, Context, DragMoveEvent, MouseButton, Pixels, Window, px};
+use gpui::{AnyElement, App, Context, DragMoveEvent, Pixels, Window, px};
 use ui::prelude::*;
 
 use super::tabbed_panel::{DraggedPanelEdge, MIN_THREAD_WIDTH};
 use super::{Shell, ThreadView};
-use crate::agent_view::RESIZE_EDGE_SIZE;
+use crate::agent_view::render_resize_edge;
 use crate::app_settings::is_sidebar_hidden;
 use crate::panel_layouts::MIN_TABBED_PANEL_WIDTH as MIN_DIFF_PANEL_WIDTH;
 use crate::panel_layouts::{
@@ -195,22 +195,12 @@ impl Shell {
     /// The 6 px strip over the sidebar's right border: dragging sets its width, a double-click
     /// puts it back.
     pub(super) fn render_sidebar_edge(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .id("sidebar-resize-edge")
-            .debug_selector(|| "sidebar-resize-edge".into())
-            .absolute()
-            .right(-RESIZE_EDGE_SIZE / 2.)
-            .top_0()
-            .h_full()
-            .w(RESIZE_EDGE_SIZE)
-            .cursor_col_resize()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(|_, event: &ClickEvent, _, cx| {
-                if event.click_count() == 2 {
-                    PanelLayouts::set_sidebar_width(None, cx);
-                }
-            }))
-            .on_drag(DraggedSidebarEdge, |_, _, _, cx| cx.new(|_| gpui::Empty))
+        render_resize_edge(
+            "sidebar-resize-edge",
+            true,
+            DraggedSidebarEdge,
+            cx.listener(|_, _, _, cx| PanelLayouts::set_sidebar_width(None, cx)),
+        )
     }
 
     /// The sidebar beside the content, as wide as `width`.

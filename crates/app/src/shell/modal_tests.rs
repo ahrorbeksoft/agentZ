@@ -590,6 +590,9 @@ fn a_narrow_threads_panel_shows_its_changes(cx: &mut TestAppContext) {
         window.focus(&shell.focus_handle, cx);
     });
     cx.run_until_parked();
+    // The window has room for the thread and Changes, without the sidebar.
+    cx.dispatch_action(crate::ToggleSidebar);
+    cx.run_until_parked();
     let click = |selector: &'static str, cx: &mut gpui::VisualTestContext| {
         let bounds = cx
             .debug_bounds(selector)
@@ -633,4 +636,39 @@ fn the_sidebar_gives_the_keys_back_to_the_main_area(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let focus = shell.read_with(cx, |shell, _| shell.focus_handle.clone());
     assert!(cx.update(|window, cx| focus.contains_focused(window, cx)));
+}
+
+/// A folder from the system's picker that can't be added opens Add Project with its path and
+/// why; the others picked with it are added.
+#[gpui::test]
+fn a_picked_folder_that_cannot_be_added_says_why(cx: &mut TestAppContext) {
+    init_places(cx);
+    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
+    let client = cx.update(|_, cx| Machines::local(cx));
+    client.update(cx, |client, _| {
+        client.answer_for_test(|request| match request {
+            agentz_protocol::Request::AddProject { path } if path.ends_with("demo") => {
+                Some(agentz_protocol::Response::ProjectAdded(ProjectId(1)))
+            }
+            _ => None,
+        })
+    });
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open_folder(&OpenFolder, window, cx)
+    });
+    cx.simulate_path_prompt_response(|_| Some(vec!["/tmp/gone".into(), "/tmp/demo".into()]));
+    cx.run_until_parked();
+
+    let (error, path) = shell.read_with(cx, |shell, cx| {
+        let (modal, _) = shell.add_project_modal.as_ref().expect("Add Project");
+        modal.read(cx).error_for_test(cx)
+    });
+    assert_eq!(path, "/tmp/gone");
+    assert!(error.is_some_and(|error| error.starts_with("Couldn't add the project: ")));
+    let sent = client.read_with(cx, |client, _| client.sent_for_test());
+    let added = sent
+        .iter()
+        .filter(|request| matches!(request, agentz_protocol::Request::AddProject { .. }))
+        .count();
+    assert_eq!(added, 2);
 }

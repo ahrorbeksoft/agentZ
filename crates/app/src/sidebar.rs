@@ -104,7 +104,7 @@ pub(crate) const SUBTHREADS_INITIAL_COUNT: usize = 6;
 pub(crate) const SUBTHREADS_PAGE_COUNT: usize = 12;
 pub(crate) const DETAILS_DELAY: Duration = Duration::from_millis(500);
 pub const SIDEBAR_WIDTH: Pixels = px(290.);
-const RENAME_KEY_CONTEXT: &str = "SidebarRename";
+pub(crate) const RENAME_KEY_CONTEXT: &str = "SidebarRename";
 pub(crate) const SEARCH_KEY_CONTEXT: &str = "SidebarSearch";
 pub(crate) const ARCHIVED_ROW_HEIGHT: Rems = rems(2.25);
 /// t3code pages its settled shelf: recent history is the common lookup, the deep tail stays
