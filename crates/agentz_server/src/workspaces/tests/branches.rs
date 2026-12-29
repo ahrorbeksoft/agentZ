@@ -125,6 +125,35 @@ async fn origin_branches_follow_local_ones_and_are_fetched() {
         && listed.mark(branch) == Some("worktree")));
 }
 
+/// Several threads started at once in worktrees from origin's branch each fetch it, and git has
+/// all but the first of them fail on the ref it moved.
+#[tokio::test]
+async fn fetches_at_once_all_succeed() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let upstream = repository(root.path()).await;
+    let project = root.path().join("project");
+    let (from, to) = (upstream.to_string_lossy(), project.to_string_lossy());
+    run(root.path(), &["clone", "-q", &from, &to]).await;
+    for round in 0..5 {
+        let message = format!("work {round}");
+        run(
+            &upstream,
+            &["commit", "-q", "--allow-empty", "-m", &message],
+        )
+        .await;
+        let fetches = (0..8).map(|_| fetch_base(&project, "main"));
+        for fetched in futures::future::join_all(fetches).await {
+            fetched.expect("fetches");
+        }
+        let fetched = run(&project, &["rev-parse", "origin/main"]).await;
+        assert_eq!(fetched, run(&upstream, &["rev-parse", "main"]).await);
+    }
+    // One that can't work isn't tried again.
+    let before = crate::git::commands_in(&project);
+    assert!(fetch_base(&project, "missing").await.is_err());
+    assert_eq!(crate::git::commands_in(&project) - before, 1);
+}
+
 #[tokio::test]
 async fn branches_are_renamed_unless_the_name_is_taken() {
     let root = tempfile::tempdir().expect("temp dir");

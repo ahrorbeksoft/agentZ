@@ -765,14 +765,9 @@ impl Render for Shell {
         let sidebar_width = fitted.sidebar;
         let content_width = widths.window - sidebar_width;
         let panel_fits_beside = widths.panel_fits_beside();
-        let undo_revert_available = self
-            .diff_panel
-            .as_ref()
-            .is_some_and(|panel| panel.read(cx).can_undo_revert());
-        let undo_revert_notice = self
-            .diff_panel
-            .as_ref()
-            .is_some_and(|panel| panel.read(cx).has_undo_notice());
+        let changes = self.changes_in_sight(cx);
+        let undo_revert_available = changes.is_some_and(|panel| panel.read(cx).can_undo_revert());
+        let undo_revert_notice = changes.is_some_and(|panel| panel.read(cx).has_undo_notice());
         // Beside the thread, or filling its area when full screen or when there's no room.
         let is_panel_full = panel.is_some() && self.is_panel_full(cx);
         let is_phone_shell = crate::responsive::has_phone_chrome(window);
@@ -837,8 +832,8 @@ impl Render for Shell {
                         }))
                 },
             )
-            // A revert's Undo Revert lasts until the thread's next turn; its toast's Cmd-Z
-            // reaches into text fields until another key is pressed, as the sidebar undo's does.
+            // While Changes shows Undo Revert; its toast's Cmd-Z reaches into text fields until
+            // another key is pressed, as the sidebar undo's does.
             .when(undo_revert_available, |shell| {
                 shell.on_action(cx.listener(|this, _: &UndoRevert, window, cx| {
                     let undone = this.diff_panel.as_ref().is_some_and(|panel| {

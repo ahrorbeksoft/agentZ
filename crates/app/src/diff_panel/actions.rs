@@ -1,9 +1,9 @@
 //! What the panel does to its files: collapsing and marking them viewed, opening them in the viewer or an editor, and reverting the changes.
 
+use agentz_protocol::Request;
 use agentz_protocol::diff::DiffScope;
 use agentz_protocol::editors::Editor;
-use agentz_protocol::{Request, Response};
-use gpui::{App, Context, PromptLevel, Window};
+use gpui::{App, Context, Window};
 use ui::prelude::*;
 
 use super::DiffPanel;
@@ -107,51 +107,10 @@ impl DiffPanel {
                 format!("Reverted the latest turn · {files} {files_label}").into()
             }
         };
-        let thread_id = self.thread_id;
-        let client = self.client.clone();
-        let request = client
-            .read(cx)
-            .request(Request::RestoreCheckpoint { thread_id, scope });
-        self.loading = true;
-        cx.notify();
-        self._load = cx.spawn_in(window, async move |this, cx| {
-            let response = request.await;
-            let failure = this
-                .update(cx, |this, cx| {
-                    this.loaded();
-                    cx.notify();
-                    match response {
-                        Ok(Response::ThreadDiff(diff)) => {
-                            let undo_available = diff.undo_revert;
-                            this.set_diff(diff);
-                            if undo_available {
-                                // The server just wrote the undo refs, even when a turn was
-                                // already running: they last until the next one starts.
-                                this.undo_revert_dropped = false;
-                                this.offer_revert_undo(undo_label.clone(), cx);
-                            }
-                            None
-                        }
-                        Ok(response) => Some(format!("Unexpected response: {response:?}")),
-                        Err(error) => Some(format!("{error:#}")),
-                    }
-                })
-                .ok()
-                .flatten();
-            if let Some(failure) = failure {
-                let answer = cx.update(|window, cx| {
-                    window.prompt(
-                        PromptLevel::Critical,
-                        "Couldn't revert",
-                        Some(&failure),
-                        &["OK"],
-                        cx,
-                    )
-                });
-                if let Ok(answer) = answer {
-                    answer.await.ok();
-                }
-            }
-        });
+        let request = Request::RestoreCheckpoint {
+            thread_id: self.thread_id,
+            scope,
+        };
+        self.send_revert(request, Some(undo_label), window, cx);
     }
 }
