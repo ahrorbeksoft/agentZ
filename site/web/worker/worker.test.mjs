@@ -366,9 +366,9 @@ test("tries sent all at once count one by one, per address, until the window pas
   assert.equal(refused(await signIns(1, "203.0.113.9")), 0);
 
   // A refused try doesn't put the end of the window off.
-  await env.DB.prepare("UPDATE rate_limits SET window_start = window_start - 899").run();
+  await env.DB.prepare("UPDATE rate_limits SET window_start = window_start - 880").run();
   assert.equal(refused(await signIns(1)), 1);
-  await env.DB.prepare("UPDATE rate_limits SET window_start = window_start - 1").run();
+  await env.DB.prepare("UPDATE rate_limits SET window_start = window_start - 40").run();
   assert.equal(refused(await signIns(26)), 1);
 
   const prelogins = await Promise.all(

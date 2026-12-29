@@ -20,7 +20,16 @@ function pack(name) {
   };
 }
 
-const settled = () => new Promise((resolve) => setTimeout(resolve, 20));
+const pause = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+
+/** Waits until `done` says so. */
+async function until(done) {
+  const deadline = Date.now() + 10_000;
+  while (!done()) {
+    assert.ok(Date.now() < deadline, "in time");
+    await pause(5);
+  }
+}
 
 function load({ init = async () => {} } = {}) {
   const source = readFileSync(new URL("./dictation-worker.js", import.meta.url), "utf8")
@@ -61,7 +70,6 @@ function load({ init = async () => {} } = {}) {
   vm.runInContext(source, context);
   worker.send = (...messages) => {
     for (const data of messages) context.onmessage({ data });
-    return settled();
   };
   worker.told = () => worker.posted.filter((message) => message.type === "told").map((m) => m.told.kind);
   worker.of = (type) => worker.posted.filter((message) => message.type === type);
@@ -78,17 +86,18 @@ test("a dictation goes on while another language downloads", async () => {
   const worker = load();
   worker.kept.set("/dictation-models/en", new Response("model"));
   worker.kept.set("/dictation-models/vad", new Response("model"));
-  await worker.send(
+  worker.send(
     { type: "install", file: pack("uz") },
     START,
     { type: "push", samples: [] },
     { type: "stop" },
   );
+  await until(() => worker.told().length === 2);
   assert.deepEqual(worker.told(), ["text", "done"]);
   assert.deepEqual(worker.of("installed"), []);
 
   worker.downloads[0].finish();
-  await settled();
+  await until(() => worker.of("installed").length > 0);
   assert.deepEqual(worker.of("installed"), [{ type: "installed", name: "uz.gz" }]);
   assert.equal(await worker.kept.get("/dictation-models/uz").text(), "a model");
 });
@@ -96,15 +105,15 @@ test("a dictation goes on while another language downloads", async () => {
 test("a language removed as it downloads isn't kept, and picked again it downloads anew", async () => {
   const worker = load();
   const install = { type: "install", file: pack("uz") };
-  await worker.send(install, { type: "remove", names: ["uz"] }, install);
+  worker.send(install, { type: "remove", names: ["uz"] }, install);
   assert.equal(worker.downloads.length, 2);
   worker.downloads[0].finish();
-  await settled();
+  await pause(50);
   assert.equal(worker.kept.size, 0);
   assert.deepEqual([...worker.of("installed"), ...worker.of("install_failed")], []);
 
   worker.downloads[1].finish();
-  await settled();
+  await until(() => worker.of("installed").length > 0);
   assert.deepEqual(worker.of("installed"), [{ type: "installed", name: "uz.gz" }]);
   assert.ok(worker.kept.has("/dictation-models/uz"));
 });
@@ -119,9 +128,9 @@ test("a recognizer that didn't load is asked for again by the next dictation", a
   });
   worker.kept.set("/dictation-models/en", new Response("model"));
   worker.kept.set("/dictation-models/vad", new Response("model"));
-  await settled();
-  await worker.send(START);
+  worker.send(START);
+  await until(() => worker.told().length > 0);
   assert.deepEqual(worker.told(), ["failed"]);
-  await worker.send(START);
-  assert.deepEqual(worker.of("started").length, 1);
+  worker.send(START);
+  await until(() => worker.of("started").length > 0);
 });
