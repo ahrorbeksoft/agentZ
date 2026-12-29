@@ -2,7 +2,8 @@
 //!
 //! Only what differs between the folder now and the checkpoint is written or deleted, by
 //! comparing their trees rather than with the user's index, where every uncommitted file would
-//! count as changed: files the turns left alone keep their dates and line endings. What a
+//! count as changed, and only what the turns changed: files they left alone keep their dates and
+//! line endings, and what was changed by hand after them or between them stays. What a
 //! checkpoint doesn't hold isn't lost for that: a file git ignored when it was taken, one git
 //! couldn't add to it, and a submodule's or other repository's uncommitted files all stay.
 //! When a file can't be written, the ones already changed go back.
@@ -20,6 +21,9 @@ use crate::git::{git, git_output, git_with_input};
 const NO_FILE: &str = "000000";
 /// A diff's mode for another repository's commit: a submodule, or one nested in the folder.
 const REPOSITORY: &str = "160000";
+
+/// Compares two trees of the folder, by paths from it.
+const DIFF_TREES: [&str; 5] = ["diff-tree", "-r", "--no-renames", "--relative", "-z"];
 
 /// Why the files couldn't be put back.
 pub(super) struct Failed {
@@ -40,14 +44,15 @@ struct Changes {
 }
 
 impl Checkpoints {
-    /// Puts the folder, which is as `now` has it, back as `target` does. Nothing stays staged,
-    /// and `HEAD` stays where it is.
+    /// Puts the folder, which is as `now` has it, back as `target` does, or with `only` just
+    /// those files. Nothing stays staged, and `HEAD` stays where it is.
     pub(super) async fn put_back(
         &self,
         now: &Snapshot,
         target: &Snapshot,
+        only: Option<&HashSet<Vec<u8>>>,
     ) -> std::result::Result<(), Failed> {
-        let Err(error) = self.change_files(now, target).await else {
+        let Err(error) = self.change_files(now, target, only).await else {
             // The files are back whatever the index says of them.
             self.unstage().await.log_err();
             return Ok(());
@@ -57,7 +62,7 @@ impl Checkpoints {
                 .snapshot(Some(&now.tree))
                 .await?
                 .context("the checkout became sparse")?;
-            self.change_files(&partly, now).await
+            self.change_files(&partly, now, None).await
         };
         let is_undone = match undone.await {
             Ok(()) => true,
@@ -72,11 +77,42 @@ impl Checkpoints {
         Err(Failed { error, is_undone })
     }
 
-    async fn change_files(&self, now: &Snapshot, target: &Snapshot) -> Result<()> {
-        let mut changes = self.changes(now, target).await?;
-        let ignored = self.ignored_at(target, &changes.remove).await?;
-        changes.remove.retain(|path| !ignored.contains(path));
+    /// The files that differ between two trees of the folder.
+    pub(super) async fn differing(&self, from: &str, to: &str) -> Result<HashSet<Vec<u8>>> {
+        let mut args = Vec::from(DIFF_TREES);
+        args.extend(["--name-only", from, to]);
+        let names = git_with_input(&self.cwd, &args, &[], &[]).await?;
+        Ok(names
+            .split(|byte| *byte == 0)
+            .filter(|name| !name.is_empty())
+            .map(<[u8]>::to_vec)
+            .collect())
+    }
 
+    /// The files [`Self::put_back`] would change, by name.
+    pub(super) async fn to_put_back(
+        &self,
+        now: &Snapshot,
+        target: &Snapshot,
+        only: Option<&HashSet<Vec<u8>>>,
+    ) -> Result<Vec<String>> {
+        let changes = self.changes(now, target, only).await?;
+        let files: BTreeSet<String> = changes
+            .remove
+            .iter()
+            .chain(&changes.write)
+            .map(|path| String::from_utf8_lossy(path).into_owned())
+            .collect();
+        Ok(files.into_iter().collect())
+    }
+
+    async fn change_files(
+        &self,
+        now: &Snapshot,
+        target: &Snapshot,
+        only: Option<&HashSet<Vec<u8>>>,
+    ) -> Result<()> {
+        let changes = self.changes(now, target, only).await?;
         let folder = self.cwd.clone();
         let Changes {
             remove,
@@ -100,23 +136,15 @@ impl Checkpoints {
         Ok(())
     }
 
-    async fn changes(&self, now: &Snapshot, target: &Snapshot) -> Result<Changes> {
-        let differing = git_with_input(
-            &self.cwd,
-            &[
-                "diff-tree",
-                "-r",
-                "--raw",
-                "--no-renames",
-                "--relative",
-                "-z",
-                &now.tree,
-                &target.tree,
-            ],
-            &[],
-            &[],
-        )
-        .await?;
+    async fn changes(
+        &self,
+        now: &Snapshot,
+        target: &Snapshot,
+        only: Option<&HashSet<Vec<u8>>>,
+    ) -> Result<Changes> {
+        let mut args = Vec::from(DIFF_TREES);
+        args.extend(["--raw", &now.tree, &target.tree]);
+        let differing = git_with_input(&self.cwd, &args, &[], &[]).await?;
         let mut changes = Changes::default();
         let mut fields = differing.split(|byte| *byte == 0);
         while let (Some(modes), Some(path)) = (fields.next(), fields.next()) {
@@ -124,8 +152,11 @@ impl Checkpoints {
             let (Some(before), Some(after)) = (modes.get(1..7), modes.get(8..14)) else {
                 anyhow::bail!("git diff-tree printed {modes:?}");
             };
-            // Neither side is sure of these, so they stay as they are.
-            if now.leaves_out(path) || target.leaves_out(path) {
+            // Neither side is sure of what's left out, so that stays as it is.
+            if now.leaves_out(path)
+                || target.leaves_out(path)
+                || only.is_some_and(|only| !only.contains(path))
+            {
                 continue;
             }
             if after != NO_FILE {
@@ -137,6 +168,8 @@ impl Checkpoints {
                 changes.remove.push(path.to_vec());
             }
         }
+        let ignored = self.ignored_at(target, &changes.remove).await?;
+        changes.remove.retain(|path| !ignored.contains(path));
         Ok(changes)
     }
 

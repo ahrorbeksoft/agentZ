@@ -293,8 +293,8 @@ pub enum Request {
         thread_id: ThreadId,
         path: PathBuf,
     },
-    /// Puts the thread's files back as they were before the scope's changes: before its latest
-    /// turn, or before its first. The reverted checkpoints leave the active refs but stay with
+    /// Puts the files the scope's changes touch back as they were before them: before the thread's
+    /// latest turn, or before its first. The reverted checkpoints leave the active refs but stay with
     /// the pre-revert checkpoint for [`Request::UndoRevert`] until the thread's next turn.
     /// Answers with the new [`Response::ThreadDiff`].
     RestoreCheckpoint {
@@ -584,8 +584,8 @@ pub enum Request {
         #[serde(default)]
         put_files_back: bool,
     },
-    /// The files that changed since the checkpoint taken as the turn of the user's message at
-    /// `entry` started, which [`Request::EditMessage`] with `put_files_back` puts back:
+    /// The files the thread's turns changed since the checkpoint taken as the turn of the user's
+    /// message at `entry` started, which [`Request::EditMessage`] with `put_files_back` puts back:
     /// [`Response::ChangedFiles`], none when there's no such checkpoint or the thread's files
     /// can't be restored.
     ChangesSinceMessage {

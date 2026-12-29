@@ -1,8 +1,10 @@
-//! Revert, Edit from Here with the files put back, and Undo Revert: the folder goes back to a
-//! checkpoint, and the turns after it no longer count. What that takes away stays under
+//! Revert, Edit from Here with the files put back, and Undo Revert: what the turns after a
+//! checkpoint changed goes back to it, and they no longer count. What that takes away stays under
 //! `refs/agentz/revert-undo` until the thread's next turn: the folder as it was
 //! (`pre-revert`), the turns' checkpoints (`turns/…`), and the folder as the revert left it
 //! (`reverted`), which tells whether it was changed since.
+
+use std::collections::HashSet;
 
 use agentz_protocol::diff::DiffScope;
 use anyhow::{Context as _, Result};
@@ -18,6 +20,17 @@ pub(crate) enum Undo {
     Done,
     /// These files changed since the revert, so undoing it would lose that.
     ChangedSince(Vec<String>),
+}
+
+/// Where a revert goes back to.
+struct Point<'a> {
+    /// The checkpoint to put back.
+    commit: String,
+    /// The last turn's end: what differs between the two is the turns', and what was changed
+    /// since is the user's. `None` where that can't be told.
+    end: Option<String>,
+    /// The checkpoints of the turns taken back.
+    dropped: Vec<&'a CheckpointRef>,
 }
 
 impl Checkpoints {
@@ -36,18 +49,21 @@ impl Checkpoints {
         format!("{}/turns", self.undo_prefix)
     }
 
-    /// Puts the folder back as it was at the scope's first checkpoint, and drops the later ones,
-    /// so the restored turns no longer count (t3code's `restoreCheckpoint`).
+    /// Takes back what the scope's turns changed, and drops their checkpoints, so they no longer
+    /// count (t3code's `restoreCheckpoint`). The latest turn's changes are those since it
+    /// started, as its diff shows them.
     pub(crate) async fn restore(&self, scope: DiffScope) -> Result<()> {
         let refs = self.refs(&[&self.prefix, &self.undo_prefix]).await?;
         let turns = match self.latest_in(&refs) {
             None | Some(0) => anyhow::bail!("no turn has finished yet"),
             Some(latest) => latest,
         };
-        let target = match scope {
-            DiffScope::LatestTurn => turns - 1,
-            DiffScope::Turn(turn) if turn == turns => turns - 1,
-            DiffScope::All => 0,
+        let (before, target) = match scope {
+            DiffScope::All => (0, None),
+            DiffScope::LatestTurn => (turns - 1, commit_of(&refs, &self.turn_start_ref(turns))),
+            DiffScope::Turn(turn) if turn == turns => {
+                (turns - 1, commit_of(&refs, &self.turn_start_ref(turns)))
+            }
             DiffScope::Turn(_)
             | DiffScope::WorkingTree
             | DiffScope::Branch
@@ -55,37 +71,90 @@ impl Checkpoints {
                 anyhow::bail!("only the latest turn or all of them can be reverted")
             }
         };
-        let commit = commit_of(&refs, &self.turn_ref(target))
-            .with_context(|| format!("turn {target} has no checkpoint"))?;
-        self.revert_to(&commit, &refs, self.after(&refs, target))
-            .await
+        let target = target
+            .or_else(|| commit_of(&refs, &self.turn_ref(before)))
+            .with_context(|| format!("turn {before} has no checkpoint"))?;
+        let point = Point {
+            commit: target,
+            end: commit_of(&refs, &self.turn_ref(turns)),
+            dropped: self.after(&refs, before),
+        };
+        self.revert_to(point, &refs).await
     }
 
-    /// Puts the folder back as it was when the message at `entry` was sent, and drops the
-    /// checkpoints taken after that one, as Revert does, keeping them for [`Self::undo_restore`]
-    /// until the edited message's turn starts.
+    /// Puts the folder back as it was when the message at `entry` was sent, but for what was
+    /// changed by hand after the last turn, and drops the checkpoints taken since, as Revert
+    /// does, keeping them for [`Self::undo_restore`] until the edited message's turn starts.
     pub(crate) async fn restore_message(&self, entry: usize) -> Result<()> {
         let commit = self.message_commit(entry).await?;
         let refs = self.refs(&[&self.prefix, &self.undo_prefix]).await?;
-        // A Revert since may have dropped its turn's ref, and then the later ones stay.
-        let later = refs
-            .iter()
-            .filter(|reference| reference.commit == commit)
-            .find_map(|reference| self.latest_in(std::slice::from_ref(reference)))
-            .map(|turn| self.after(&refs, turn))
-            .unwrap_or_default();
-        self.revert_to(&commit, &refs, later).await
+        self.revert_to(self.message_point(commit, &refs), &refs)
+            .await
     }
 
-    async fn revert_to(
-        &self,
-        commit: &str,
-        refs: &[CheckpointRef],
-        dropped: Vec<&CheckpointRef>,
-    ) -> Result<()> {
-        let target = self.snapshot_at(commit).await?;
+    /// The files [`Self::restore_message`] would put back, untracked ones included, relative to
+    /// the folder. None without a checkpoint.
+    pub(crate) async fn changed_since_message(&self, entry: usize) -> Result<Vec<String>> {
+        let Ok(commit) = self.message_commit(entry).await else {
+            return Ok(Vec::new());
+        };
+        let Some(now) = self.snapshot(Some(&commit)).await? else {
+            return Ok(Vec::new());
+        };
+        let refs = self.refs(&[&self.prefix]).await?;
+        let point = self.message_point(commit, &refs);
+        let target = self.snapshot_at(&point.commit).await?;
+        let turns = self.turns_files(&point).await?;
+        self.to_put_back(&now, &target, turns.as_ref()).await
+    }
+
+    fn message_point<'a>(&self, commit: String, refs: &'a [CheckpointRef]) -> Point<'a> {
+        let latest = self.latest_in(refs);
+        // The last turn before the message. A Revert since may have dropped the checkpoint, and
+        // then the later ones stay.
+        let before = refs
+            .iter()
+            .filter(|reference| reference.commit == commit)
+            .find_map(|reference| self.turn_of(reference))
+            .map(|(turn, is_start)| {
+                if is_start {
+                    turn.saturating_sub(1)
+                } else {
+                    turn
+                }
+            });
+        // A turn that began and never ended, as the server stopped meanwhile, has no checkpoint
+        // of what it changed.
+        let has_ended = latest
+            .is_some_and(|latest| commit_of(refs, &self.turn_start_ref(latest + 1)).is_none());
+        let end = latest
+            .filter(|latest| has_ended && before.is_some_and(|before| *latest > before))
+            .and_then(|latest| commit_of(refs, &self.turn_ref(latest)));
+        Point {
+            commit,
+            end,
+            dropped: before
+                .map(|before| self.after(refs, before))
+                .unwrap_or_default(),
+        }
+    }
+
+    /// The files the turns after the point changed, `None` for all that differ now.
+    async fn turns_files(&self, point: &Point<'_>) -> Result<Option<HashSet<Vec<u8>>>> {
+        match &point.end {
+            Some(end) => Ok(Some(self.differing(&point.commit, end).await?)),
+            None => Ok(None),
+        }
+    }
+
+    async fn revert_to(&self, point: Point<'_>, refs: &[CheckpointRef]) -> Result<()> {
+        let turns = self.turns_files(&point).await?;
+        let Point {
+            commit, dropped, ..
+        } = point;
+        let target = self.snapshot_at(&commit).await?;
         let now = self
-            .snapshot(Some(commit))
+            .snapshot(Some(&commit))
             .await?
             .context("a sparse checkout can't keep the pre-revert checkpoint")?;
         let earlier = self.under(refs, &self.undo_prefix);
@@ -108,7 +177,7 @@ impl Checkpoints {
         }
         self.update_refs(&undo).await?;
 
-        if let Err(failed) = self.put_back(&now, &target).await {
+        if let Err(failed) = self.put_back(&now, &target, turns.as_ref()).await {
             if !failed.is_undone {
                 return Err(failed
                     .error
@@ -170,7 +239,7 @@ impl Checkpoints {
                 return Ok(Undo::ChangedSince(changed));
             }
         }
-        if let Err(failed) = self.put_back(&now, &target).await {
+        if let Err(failed) = self.put_back(&now, &target, None).await {
             return Err(failed.error);
         }
         let turns = self.revert_undo_turns();
@@ -187,7 +256,7 @@ impl Checkpoints {
     }
 
     /// The files of the folder that differ between a checkpoint and a snapshot.
-    pub(super) async fn changed_files(&self, from: &str, to: &Snapshot) -> Result<Vec<String>> {
+    async fn changed_files(&self, from: &str, to: &Snapshot) -> Result<Vec<String>> {
         let names = git(
             &self.cwd,
             &[

@@ -101,7 +101,7 @@ impl Checkpoints {
     }
 
     /// The turn a ref is the checkpoint of, and whether it's of its start.
-    fn turn_of(&self, reference: &CheckpointRef) -> Option<(u32, bool)> {
+    pub(super) fn turn_of(&self, reference: &CheckpointRef) -> Option<(u32, bool)> {
         let turn = reference
             .name
             .strip_prefix(&self.prefix)?

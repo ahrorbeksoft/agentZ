@@ -33,18 +33,6 @@ impl Checkpoints {
         Ok(commit.trim().to_string())
     }
 
-    /// The files that differ now, untracked ones included, from the checkpoint the message at
-    /// `entry` started from, relative to the folder. None without one.
-    pub(crate) async fn changed_since_message(&self, entry: usize) -> Result<Vec<String>> {
-        let Ok(commit) = self.message_commit(entry).await else {
-            return Ok(Vec::new());
-        };
-        match self.snapshot(None).await? {
-            Some(snapshot) => self.changed_files(&commit, &snapshot).await,
-            None => Ok(Vec::new()),
-        }
-    }
-
     /// Whether the files can go back to the checkpoint of the message at `entry`, to ask before
     /// the agent goes back to it.
     pub(crate) async fn ensure_message_restores(&self, entry: usize) -> Result<()> {
@@ -85,8 +73,9 @@ mod tests {
     use super::super::tests::repository;
     use super::*;
 
-    /// A message's turn marks the checkpoint it started from: what changed since lists, and
-    /// restoring puts the files back and drops the later turns' checkpoints.
+    /// A message's turn marks the checkpoint it started from: what its turn and the later ones
+    /// changed lists, and restoring puts those files back and drops the turns' checkpoints. What
+    /// the user changed before it was sent, or since the last turn, is left as it is.
     #[tokio::test]
     async fn messages_restore_the_checkpoint_their_turn_started_from() {
         let repository = repository().await;
@@ -98,11 +87,13 @@ mod tests {
             .await;
         std::fs::write(cwd.join("README.md"), "two\n").expect("a file");
         checkpoints.on_turn(TurnPoint::Ended).await;
+        std::fs::write(cwd.join("before.txt"), "mine\n").expect("a file");
         checkpoints
             .on_turn(TurnPoint::Starting { message: Some(2) })
             .await;
         std::fs::write(cwd.join("added.txt"), "new\n").expect("a file");
         checkpoints.on_turn(TurnPoint::Ended).await;
+        std::fs::write(cwd.join("since.txt"), "mine\n").expect("a file");
 
         assert_eq!(
             checkpoints.changed_since_message(2).await.expect("listed"),
@@ -110,7 +101,7 @@ mod tests {
         );
         assert_eq!(
             checkpoints.changed_since_message(0).await.expect("listed"),
-            ["README.md", "added.txt"]
+            ["README.md", "added.txt", "before.txt"]
         );
         assert!(
             checkpoints
@@ -122,18 +113,13 @@ mod tests {
 
         checkpoints.restore_message(2).await.expect("restored");
         assert!(!cwd.join("added.txt").exists());
+        assert!(cwd.join("before.txt").exists());
+        assert!(cwd.join("since.txt").exists());
         assert_eq!(
             std::fs::read_to_string(cwd.join("README.md")).expect("read"),
             "two\n"
         );
         assert_eq!(checkpoints.latest().await.expect("listed"), Some(1));
-        assert!(
-            checkpoints
-                .changed_since_message(2)
-                .await
-                .expect("listed")
-                .is_empty()
-        );
         assert_eq!(
             checkpoints.changed_since_message(0).await.expect("listed"),
             ["README.md"]

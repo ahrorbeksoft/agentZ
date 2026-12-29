@@ -172,12 +172,14 @@ impl Checkpoints {
                 // stand for this one's.
                 changed.delete_all(&self.after(&refs, latest + 1));
             }
-            // The newest checkpoint, or the baseline just taken, is where the message's turn
-            // started from.
-            let started_from = match latest {
-                Some(latest) => commit_of(&refs, &self.turn_ref(latest)),
-                None => taken.as_ref().ok().cloned().flatten(),
-            };
+            // Where the message's turn started from: the checkpoint just taken, the one it has
+            // from starting before, or the last turn's end where that failed.
+            let taken = taken.as_ref().ok().cloned().flatten();
+            let started_from = taken.or_else(|| {
+                let latest = latest?;
+                commit_of(&refs, &self.turn_start_ref(latest + 1))
+                    .or_else(|| commit_of(&refs, &self.turn_ref(latest)))
+            });
             if let (Some(entry), Some(commit)) = (message, started_from) {
                 changed.set(self.message_ref(entry), commit);
             }

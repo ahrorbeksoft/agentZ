@@ -1,7 +1,8 @@
 //! Where each turn started: a checkpoint taken as the turn starts, `<turn>-start` beside the
 //! turn's own ref (t3code's `turnStartRef`). A turn's own diff starts there, so edits another
-//! thread or the user made in the folder between turns don't count as the turn's. The
-//! previous turn's end stays what Revert, Edit from Here and the whole thread's diff go by.
+//! thread or the user made in the folder between turns don't count as the turn's, and Revert of
+//! the latest turn and Edit from Here leave them be. The whole thread's diff, and reverting it,
+//! go by turns' ends.
 //!
 //! Taken for every turn after the baseline, in any folder: a project's checkout is shared with
 //! other threads, but so may be a worktree or pasture, and the user edits in any of them, so
@@ -124,10 +125,15 @@ mod tests {
             ["first.txt", "other.txt", "second.txt"]
         );
 
+        // What came after the turn, and what came before it, are nobody's to take back but theirs.
+        std::fs::write(cwd.join("later.txt"), "later\n").expect("a file");
         checkpoints
             .restore(DiffScope::LatestTurn)
             .await
             .expect("the revert");
+        assert!(!cwd.join("second.txt").exists());
+        assert!(cwd.join("other.txt").exists());
+        assert!(cwd.join("later.txt").exists());
         assert!(
             starts(&checkpoints).await.is_empty(),
             "the reverted turn's start goes with it"

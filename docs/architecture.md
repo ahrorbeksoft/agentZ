@@ -4055,7 +4055,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   the composer, its mentions as chips (`message_prompt`), under a chip, "Editing your message
   from 09:45 · replaces 2 messages" with ×; everything from the message on is covered with the
   thread's color at 80%, as Zed covers what its edit replaces, and a click there, ×, or Esc
-  cancels, giving the composer back what was typed before. When files changed since the
+  cancels, giving the composer back what was typed before. When turns changed files since the
   message, an unticked box under the chip, "Put back the 3 files changed since", whose count
   lists them, puts them back before sending. When the live session advertised an ACP rewind
   cursor right before the message (`agent_thread/src/cursors.rs`, Zed's 7de85334; on ACP v2
@@ -5931,8 +5931,9 @@ t3code's checkpoints (`apps/server/src/checkpointing/`).
   between turns aren't the turn's; without one (turn 1, older turns) they diff from the
   previous turn's end. A turn started again before its end was checkpointed keeps its first
   start. Terminal agents' turns take none: they're seen only once working, so a start could
-  take in their first edits. Revert, Edit from Here and the All scope still go by turn ends;
-  the start refs are dropped, kept for Undo Revert and deleted along with their turns'.
+  take in their first edits. The All scope goes by turn ends, and Revert puts back what its
+  scope shows: the latest turn's changes since its start, or all from the baseline to the last
+  end. The start refs are dropped, kept for Undo Revert and deleted along with their turns'.
   Revert (`checkpoints/reverts.rs`) keeps the folder as it was just before it, with the
   reverted turns' refs, under `refs/agentz/revert-undo/<machine>/<thread>/` until the thread's
   next turn starts; Undo Revert (`Request::UndoRevert`) puts both the files and those turn refs
@@ -5950,9 +5951,10 @@ t3code's checkpoints (`apps/server/src/checkpointing/`).
   `checkpoints/file_changes.rs` compares one file as it is now with turn 0's, for the lines an
   opened file marks (`Request::FileChanges`).
 - **Putting files back** (`checkpoints/put_back.rs`, for Revert, Undo Revert and Edit from
-  Here): the folder's tree now is compared with the checkpoint's, and only what differs is
-  deleted or written (`git checkout-index` from a private index), so files the turns left alone
-  keep their dates and line endings. Left alone are files git ignored by the checkpoint's own
+  Here): the folder's tree now is compared with the checkpoint's, and only what differs, and
+  the turns changed (it differs between the checkpoint and the last turn's end), is deleted or
+  written (`git checkout-index` from a private index). Files the turns left alone keep their
+  dates and line endings, and what the user changed since stays. Left alone are files git ignored by the checkpoint's own
   `.gitignore` files, those above the folder included, however the turn staged or committed them
   since (t3code's `listIgnoredAtCheckpoint`); submodules' and nested repositories' files, of
   which a checkpoint has only the commit; and what git couldn't add to either tree (a
