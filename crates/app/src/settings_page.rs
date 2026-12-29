@@ -249,6 +249,8 @@ pub struct SettingsPage {
     instructions_input: Entity<TextInput>,
     /// Saves waiting out their debounce, the scope and text captured as typed.
     instructions_pending: Vec<instructions::PendingInstructions>,
+    /// Variables typed on an agent's Environment tab, waiting out the pause they save after.
+    pending_env: Option<agent_env::PendingEnv>,
     /// Which change scheduled the newest save, so an older keystroke's doesn't fire over it.
     instructions_rev: usize,
     /// While the editor's text is being set to the scope's own, so it saves nothing back.
@@ -387,6 +389,7 @@ impl SettingsPage {
             this.unwatch_network(this.sharing_page.watched, cx);
             // Keystrokes still inside their debounce are never lost with the page.
             this.flush_instructions(cx);
+            this.flush_env(cx);
         }));
         // A language's download shows its progress on its row.
         if let Some(models) = crate::dictation::models::DictationModels::global(cx) {
@@ -449,6 +452,7 @@ impl SettingsPage {
             lists_shared: true,
             instructions_input,
             instructions_pending: Vec::new(),
+            pending_env: None,
             instructions_rev: 0,
             instructions_setting: false,
             project_skills: Vec::new(),

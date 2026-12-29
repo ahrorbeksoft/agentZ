@@ -62,6 +62,7 @@ mod routes;
 #[cfg(not(target_family = "wasm"))]
 mod server_binary;
 mod session_state;
+mod settings_changes;
 #[cfg(target_family = "wasm")]
 pub(crate) mod web;
 
@@ -200,8 +201,10 @@ pub struct ServerClient {
     projects: Entity<ProjectStore>,
     registry: Entity<AgentRegistryStore>,
     agent_settings: BTreeMap<AgentId, AgentSettings>,
-    /// Each agent's accounts, for those that have any of agentZ's or a read of the External one.
+    /// Each agent's accounts, for those that have any, with `settings_changes` over the
+    /// server's.
     accounts: BTreeMap<AgentId, AgentAccounts>,
+    settings_changes: settings_changes::SettingsChanges,
     /// Raised whenever `agent_settings` or `accounts` change, so views that derive from them
     /// (the model picker) redo their work only then, not on every notification.
     settings_revision: u64,
@@ -336,6 +339,7 @@ impl ServerClient {
                 registry,
                 agent_settings: BTreeMap::new(),
                 accounts: BTreeMap::new(),
+                settings_changes: Default::default(),
                 settings_revision: 0,
                 skills: Vec::new(),
                 instructions: Instructions::default(),

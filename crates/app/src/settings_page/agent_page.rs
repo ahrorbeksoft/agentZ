@@ -466,6 +466,8 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) {
         let client = self.agents_client(cx);
+        // Another agent's, or this one's to be read again.
+        self.flush_env(cx);
         // The tabs open on the account for new threads.
         let accounts = client.read(cx).accounts(id);
         let account = accounts.new_thread_account();

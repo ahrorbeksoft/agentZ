@@ -247,11 +247,7 @@ impl ServerClient {
             }
             Event::Registry(registry) => self.set_registry(registry, cx),
             Event::AgentSettings(agent_settings) => self.set_agent_settings(agent_settings, cx),
-            Event::Accounts(update) => {
-                let mut accounts = self.accounts.clone();
-                update.apply(&mut accounts);
-                self.set_accounts(accounts, cx)
-            }
+            Event::Accounts(update) => self.update_accounts(update, cx),
             Event::Skills(skills) => self.set_skills(skills, cx),
             Event::Instructions { settings, warnings } => {
                 self.set_instructions(settings, warnings, cx)

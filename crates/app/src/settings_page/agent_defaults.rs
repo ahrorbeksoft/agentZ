@@ -9,6 +9,7 @@ use agentz_protocol::agents::{AgentId, AgentSettings};
 use agentz_protocol::thread::ConnectionStatus;
 use gpui::{AnyElement, App, Context, Window};
 use ui::{ContextMenu, DropdownMenu, IconPosition, Switch, prelude::*};
+use util::ResultExt as _;
 
 use super::account_entries::account_entry;
 use super::agent_panel::{AccountView, offers_shared};
@@ -368,6 +369,7 @@ impl SettingsPage {
         };
         let client = panel.client(cx);
         let agent_id = panel.agent_id.clone();
+        let page = cx.weak_entity();
         render_row(
             "Use shared settings",
             description,
@@ -376,6 +378,8 @@ impl SettingsPage {
                 .child(
                     Switch::new(id, follows.into()).on_click(move |state, _, cx| {
                         let on = *state == ToggleState::Selected;
+                        // Variables just typed are saved where they were typed for.
+                        page.update(cx, |page, cx| page.flush_env(cx)).log_err();
                         client
                             .read(cx)
                             .use_shared_account_settings(&agent_id, account, section, on, cx);
