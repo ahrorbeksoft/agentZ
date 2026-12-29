@@ -576,7 +576,7 @@ fn give_the_mock_an_account(data_dir: &Path) {
     std::fs::create_dir_all(data_dir.join("agents")).expect("agents folder");
     std::fs::write(
         &path,
-        r#"{"mock": {"accounts": [{"id": 1}], "last_id": 1, "colors_given": true}}"#,
+        r#"{"mock": {"accounts": [{"id": 1}], "last_id": 1}}"#,
     )
     .expect("the mock's account");
 }

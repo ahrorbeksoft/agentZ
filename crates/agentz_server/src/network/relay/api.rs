@@ -202,10 +202,13 @@ fn extract_error_message(bytes: &[u8], status: StatusCode) -> String {
     {
         return parsed.error;
     }
-    let text = String::from_utf8_lossy(bytes).trim().to_string();
-    if text.is_empty() {
-        format!("server returned HTTP {}", status.as_u16())
-    } else {
-        format!("HTTP {}: {text}", status.as_u16())
-    }
+    // Cloudflare's own page, when the service itself didn't answer.
+    log::warn!(
+        "the account service answered HTTP {status}: {}",
+        String::from_utf8_lossy(&bytes[..bytes.len().min(200)])
+    );
+    format!(
+        "agentZ's servers have a problem (HTTP {}). Try again in a few minutes.",
+        status.as_u16()
+    )
 }

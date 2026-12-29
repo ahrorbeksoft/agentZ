@@ -1,6 +1,7 @@
 //! Cloud Relay helpers for [`UserAccountStore`]: exposes account credentials when enabling
 //! Cloud Relay on a machine and for the relay's short-lived access, and publishes/removes that
-//! machine's relay route in the user's E2E-encrypted vault.
+//! machine's relay route in the user's E2E-encrypted vault: as a change to the settings here,
+//! which the sync sends as any other.
 
 use agentz_protocol::network::RelayLinkGrant;
 use gpui::Context;
@@ -9,10 +10,8 @@ use util::ResultExt as _;
 
 use crate::app_settings::{AppSettingsStore, MachineProfile};
 
-use super::{
-    AccountApi, SyncedMachines, UserAccountStore, VaultPayload, is_self_machine, local_machine_id,
-    unix_now,
-};
+use super::sync::local_machine_id;
+use super::{AccountApi, UserAccountStore};
 
 impl UserAccountStore {
     /// `(base_url, session_token, username)` for linking a machine's `agentz-server` to Cloud Relay.
@@ -23,12 +22,6 @@ impl UserAccountStore {
             session.session_token.clone(),
             session.username.clone(),
         ))
-    }
-
-    /// The vault as this device last had it, for the tests.
-    #[cfg(test)]
-    pub(crate) fn last_remote_vault_for_test(&self) -> Option<&VaultPayload> {
-        self.last_remote_vault.as_ref()
     }
 
     /// Signed in as `username`, as a sign-in would leave it, for the tests.
@@ -42,10 +35,9 @@ impl UserAccountStore {
             session_id: "session".into(),
             session_token: format!("session-of-{username}"),
             vault_key_b64: base64::engine::general_purpose::STANDARD.encode([7u8; 32]),
-            last_revision: 0,
             last_synced_at: None,
             categories: Default::default(),
-            removed_machines: Default::default(),
+            asks_first_sync: false,
             remembered: true,
         });
         self.status = super::SyncStatus::Idle;
@@ -66,49 +58,26 @@ impl UserAccountStore {
         if !self.is_signed_in() {
             return;
         }
-        let local_id = local_machine_id(cx);
-        let is_local = local_id.as_deref() == Some(grant.machine_id.as_str());
-        let now = unix_now();
-
-        // Update local settings when linking a remote machine from this device.
-        if !is_local && let Some(settings_store) = AppSettingsStore::try_global(cx) {
-            self.applying_remote = true;
-            settings_store.update(cx, |store, cx| {
-                store.update(
-                    |settings| {
-                        upsert_relay_profile(
-                            &mut settings.machines,
-                            &grant.machine_id,
-                            &grant.name,
-                            &grant.hostname,
-                        );
-                    },
-                    cx,
-                );
-            });
-            self.applying_remote = false;
-        }
-
-        // Update the cached remote vault so `capture_local_vault` preserves this desktop
-        // machine's own relay profile (filtered out locally).
-        let vault = self
-            .last_remote_vault
-            .get_or_insert_with(VaultPayload::default);
-        let machines = vault.machines.get_or_insert_with(SyncedMachines::default);
-        machines.updated_at = now;
-        upsert_relay_profile(
-            &mut machines.profiles,
-            &grant.machine_id,
-            &grant.name,
-            &grant.hostname,
-        );
-        let machine_key = format!("id:{}", grant.machine_id);
-        machines.removed.remove(&machine_key);
-
-        if let Some(session) = &mut self.session {
-            session.removed_machines.remove(&machine_key);
-        }
-        self.persist_session();
+        let is_local = local_machine_id(cx).as_deref() == Some(grant.machine_id.as_str());
+        let Some(settings) = AppSettingsStore::try_global(cx) else {
+            return;
+        };
+        settings.update(cx, |store, cx| {
+            store.update(
+                |settings| {
+                    if is_local {
+                        let mut own: Vec<MachineProfile> =
+                            settings.account.this_machine.take().into_iter().collect();
+                        upsert_relay_profile(&mut own, &grant);
+                        settings.account.this_machine = own.pop();
+                        settings.account.this_machine_id = Some(grant.machine_id.clone());
+                    } else {
+                        upsert_relay_profile(&mut settings.machines, &grant);
+                    }
+                },
+                cx,
+            );
+        });
         self.push_now(cx);
     }
 
@@ -122,67 +91,50 @@ impl UserAccountStore {
         let Some(hostname) = hostname.map(str::trim).filter(|h| !h.is_empty()) else {
             return;
         };
-        if let Some(vault) = &mut self.last_remote_vault
-            && let Some(machines) = &mut vault.machines
-        {
-            for profile in &mut machines.profiles {
-                if profile.machine_id.as_deref() == Some(machine_id) {
-                    profile.addresses.retain(|addr| addr != hostname);
-                }
-            }
-            machines.updated_at = unix_now();
-        }
         #[cfg(target_family = "wasm")]
         crate::web_storage::forget_token(hostname).log_err();
 
-        let local_id = local_machine_id(cx);
-        if let Some(settings_store) = AppSettingsStore::try_global(cx) {
-            let mut next = settings_store.read(cx).settings().clone();
-            let before = next.clone();
-            for profile in &mut next.machines {
-                if !is_self_machine(profile, local_id.as_deref())
-                    && profile.machine_id.as_deref() == Some(machine_id)
-                {
-                    profile.addresses.retain(|addr| addr != hostname);
-                }
-            }
-            if next != before {
-                self.applying_remote = true;
-                settings_store.update(cx, |store, cx| {
-                    store.update(|settings| *settings = next, cx);
-                });
-                self.applying_remote = false;
-            }
-        }
-        if self.is_signed_in() {
-            self.push_now(cx);
-        }
+        let Some(settings) = AppSettingsStore::try_global(cx) else {
+            return;
+        };
+        settings.update(cx, |store, cx| {
+            store.update(
+                |settings| {
+                    for profile in settings
+                        .machines
+                        .iter_mut()
+                        .chain(&mut settings.account.this_machine)
+                    {
+                        if profile.machine_id.as_deref() == Some(machine_id) {
+                            profile.addresses.retain(|address| address != hostname);
+                        }
+                    }
+                },
+                cx,
+            );
+        });
+        self.push_now(cx);
     }
 }
 
-fn upsert_relay_profile(
-    profiles: &mut Vec<MachineProfile>,
-    machine_id: &str,
-    name: &str,
-    hostname: &str,
-) {
+fn upsert_relay_profile(profiles: &mut Vec<MachineProfile>, grant: &RelayLinkGrant) {
     if let Some(profile) = profiles
         .iter_mut()
-        .find(|profile| profile.machine_id.as_deref() == Some(machine_id))
+        .find(|profile| profile.machine_id.as_deref() == Some(grant.machine_id.as_str()))
     {
-        if !profile.addresses.iter().any(|addr| addr == hostname) {
-            profile.addresses.push(hostname.to_string());
+        if !profile.addresses.contains(&grant.hostname) {
+            profile.addresses.push(grant.hostname.clone());
         }
         return;
     }
     let next_id = profiles.iter().map(|m| m.id).max().unwrap_or(0) + 1;
     profiles.push(MachineProfile {
         id: next_id,
-        label: name.to_string(),
+        label: grant.name.clone(),
         target: String::new(),
         enabled: true,
-        machine_id: Some(machine_id.to_string()),
-        addresses: vec![hostname.to_string()],
+        machine_id: Some(grant.machine_id.clone()),
+        addresses: vec![grant.hostname.clone()],
         ..MachineProfile::default()
     });
 }

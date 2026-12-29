@@ -6,7 +6,7 @@ use serde_json::{Map, Value};
 
 use super::super::truncate;
 use super::Tool;
-use super::machines::SWITCHES;
+use super::machines::HTTPS_EXIT;
 use super::shown_args;
 
 /// The most characters of an argument the card shows: a skill's text is thousands.
@@ -72,7 +72,7 @@ fn ask(tool: &Tool) -> &str {
         "agentz_device_revoke" => "Revoke a device's pairing",
         "agentz_machine_icon" => "Set the machine's icon",
         "agentz_mcp_server_keep_off" => "Change where an MCP server is kept off",
-        "agentz_network_set" => "Change the Sharing switches",
+        "agentz_network_set" => "Change Sharing",
         "agentz_settings_set" => "Change the setting",
         "agentz_skill_create" => "Create a skill",
         "agentz_skill_keep_off" => "Change where a skill is kept off",
@@ -91,10 +91,8 @@ fn ask(tool: &Tool) -> &str {
 
 /// An argument's name in words: `agentId` as "Agent", `keptOff` as "Kept off".
 fn argument_name(tool: &Tool, key: &str) -> String {
-    if tool.name == "agentz_network_set"
-        && let Some((_, name)) = SWITCHES.iter().find(|(switch, _)| *switch == key)
-    {
-        return (*name).to_string();
+    if tool.name == "agentz_network_set" && key == "httpsExit" {
+        return HTTPS_EXIT.to_string();
     }
     let mut words = String::new();
     for (index, character) in key.chars().enumerate() {
@@ -233,8 +231,8 @@ mod tests {
         assert_eq!(title, "Change the setting \"auto_archive\" on devbox?");
         assert_eq!(lines[0], "Value: cleared");
 
-        let (_, lines, _) = card("agentz_network_set", json!({"thisNetwork": false}));
-        assert_eq!(lines[0], "This network listens: off");
+        let (_, lines, _) = card("agentz_network_set", json!({"httpsExit": false}));
+        assert_eq!(lines[0], format!("{HTTPS_EXIT}: off"));
 
         let (_, lines, _) = card(
             "agentz_skill_create",

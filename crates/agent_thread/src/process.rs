@@ -196,6 +196,7 @@ impl AgentThread {
         self.view.state.verification_url = None;
         self.view.state.status = ConnectionStatus::Connecting;
         self.authenticate_once_connected = log_in_with;
+        self.logout_once_connected = false;
         self.waits_for_login = false;
         self.set_working(false);
         self.connect_agent(
@@ -332,6 +333,18 @@ impl AgentThread {
             self.view.state.agent_updates = agent_updates;
             self.view.state.mcp_sign_in_cards = mcp_sign_in_cards;
         }
+    }
+
+    /// Ends the agent for a reason of the server's: its account is gone. A turn in progress
+    /// fails with `reason`, as when the agent stops by itself, so nothing goes on showing as
+    /// at work once the server drops the thread.
+    pub fn end(&mut self, reason: &str) {
+        // One that stopped before keeps its own reason, and what it printed isn't this one's.
+        if !self.is_working() && self.failure() == Some(TurnFailure::AgentStopped) {
+            return;
+        }
+        self.stderr_lines.clear();
+        self.fail(reason.to_string());
     }
 
     pub(crate) fn fail(&mut self, error: String) {

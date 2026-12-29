@@ -109,8 +109,7 @@ export async function agentzMicrophones() {
   return JSON.stringify({ permission, devices, supported: !!navigator.mediaDevices?.getUserMedia && typeof Worker !== "undefined" });
 }
 
-// The model files the worker keeps (`site/web/dictation-worker.js`'s `cachedNames`), read
-// here so that knowing them doesn't start the worker, which downloads its recognizer.
+// The model files the worker keeps (`site/web/dictation-worker.js`), read here so that knowing them doesn't start the worker, which downloads its recognizer.
 export async function agentzDictationFiles() {
   try {
     const cache = await caches.open("agentz-dictation-models");
@@ -281,10 +280,6 @@ pub(super) fn probe(cx: &mut App) {
 #[derive(Clone, Debug, serde::Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum WorkerEvent {
-    /// The model files it keeps, by their unzipped names.
-    Files {
-        names: Vec<String>,
-    },
     /// The bytes downloaded so far; the file's size is known from its pack.
     Progress {
         name: String,

@@ -140,13 +140,9 @@ impl UpdatePlan {
                 });
             }
         }
-        let web_reload = updates.web_reload().map(|deployed| {
-            deployed
-                .version
-                .clone()
-                .filter(|version| !version.is_empty())
-                .unwrap_or_else(|| deployed.build.clone())
-        });
+        let web_reload = updates
+            .web_reload()
+            .map(|deployed| deployed.version.clone());
         Self {
             version,
             web_reload,
@@ -203,6 +199,7 @@ fn machine_agents_row(client: &Entity<ServerClient>, cx: &App) -> Option<Machine
             InstallState::Installed {
                 version,
                 update_available: true,
+                ..
             } => Some(AgentUpdateRow {
                 id: listing.metadata.id.clone(),
                 name: listing.metadata.name.clone(),

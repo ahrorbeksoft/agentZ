@@ -119,6 +119,7 @@ impl Server {
         let (_, home) = self.account_home(&agent_id, account)?;
         accounts::store_key(&home, None)?;
         self.accounts.update(&agent_id, |accounts| {
+            accounts.set_logged_in(Some(account), false);
             if let Some(account) = accounts.account_mut(account) {
                 account.logs_in_with_key = false;
             }
@@ -128,6 +129,7 @@ impl Server {
                 thread.restart_with(with_key(command, &key_login.variable, None), None);
             }
         })?;
+        self.end_logged_out_threads(&agent_id, account, connection);
         Ok(())
     }
 

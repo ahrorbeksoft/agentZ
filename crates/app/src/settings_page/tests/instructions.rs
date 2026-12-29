@@ -17,14 +17,7 @@ fn instructions_client(cx: &mut TestAppContext) -> Entity<ServerClient> {
         crate::init_for_test(cx);
         super::super::init(cx);
         let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
-        let mut mock = listing(
-            "mock",
-            "Mock",
-            InstallState::Installed {
-                version: "2.0.0".into(),
-                update_available: false,
-            },
-        );
+        let mut mock = listing("mock", "Mock", InstallState::installed("2.0.0"));
         mock.accounts = Some(AccountSupport {
             instructions_file: Some(".mock/AGENTS.md".into()),
             ..AccountSupport::default()

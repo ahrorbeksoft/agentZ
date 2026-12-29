@@ -5,6 +5,7 @@
 use std::path::Path;
 use std::time::Duration;
 
+use agentz_protocol::attachments::content_hash;
 use agentz_protocol::bare::{
     BareClientMessage, BareRequest, BareResponse, BareServerMessage, UpdateStage, UpdateStep,
 };
@@ -13,20 +14,18 @@ use agentz_protocol::{
 };
 use anyhow::{Context as _, Result, anyhow};
 use base64::Engine as _;
-use sha2::{Digest as _, Sha256};
 use tokio::io::{AsyncRead, AsyncWrite, ReadHalf, WriteHalf};
+
+use crate::BoxedByteStream;
 
 /// How much of a binary [`BareConnection::upload_server`] sends in one frame.
 const UPLOAD_PART_SIZE: usize = 1024 * 1024;
 
 pub use agentz_protocol::bare::BareResult;
 
-trait Stream: AsyncRead + AsyncWrite + Send + Unpin {}
-impl<T: AsyncRead + AsyncWrite + Send + Unpin> Stream for T {}
-
 pub struct BareConnection {
-    reader: ReadHalf<Box<dyn Stream>>,
-    writer: WriteHalf<Box<dyn Stream>>,
+    reader: ReadHalf<BoxedByteStream>,
+    writer: WriteHalf<BoxedByteStream>,
     welcome: ServerWelcome,
     next_id: u64,
 }
@@ -40,7 +39,7 @@ impl BareConnection {
         client_version: String,
         welcome_timeout: Duration,
     ) -> Result<Self> {
-        let stream: Box<dyn Stream> = Box::new(stream);
+        let stream: BoxedByteStream = Box::new(stream);
         let (mut reader, mut writer) = tokio::io::split(stream);
         let hello = ClientHello {
             protocol_version: PROTOCOL_VERSION,
@@ -131,7 +130,7 @@ impl BareConnection {
         binary: &[u8],
         on_progress: &mut (dyn FnMut(u64) + Send),
     ) -> Result<BareResult> {
-        let sha256 = format!("{:x}", Sha256::digest(binary));
+        let sha256 = content_hash(binary);
         let total = binary.len() as u64;
         let mut result = Ok(BareResponse::Uploaded { received: 0 });
         let mut offset = 0u64;
