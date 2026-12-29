@@ -300,7 +300,8 @@ impl ThreadInspector {
         let is_local = crate::machine_files::can_reveal(machine, cx);
         rows::row_frame("inspector-machine")
             .debug_selector(|| "inspector-machine".into())
-            .pr_1()
+            // Its folder's middle is over the other rows' arrows.
+            .pr(px(7.))
             .child(Icon::new(icon).size(IconSize::Medium).color(Color::Muted))
             .child(
                 h_flex()

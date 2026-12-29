@@ -229,7 +229,7 @@ fn a_tool_nobody_knows_reads_as_its_name() {
     let titled = ToolCall {
         title: "Wake up in 1200s: Waiting for the CI run".to_string(),
         tool_name: Some("ScheduleWakeup".to_string()),
-        ..wakeup.clone()
+        ..wakeup
     };
     let (words, is_quiet, _) = told(&titled, &Referred::default());
     assert!(words.starts_with("Scheduled wakeup"), "{words}");

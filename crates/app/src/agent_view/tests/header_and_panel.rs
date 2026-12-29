@@ -957,6 +957,20 @@ fn the_details_card_has_the_threads_place_and_lineage(cx: &mut TestAppContext) {
         view.composer.read(cx).plain_text().is_empty()
     }));
 
+    // One no subchat could be made for comes back to the composer, with why above it.
+    client.update(cx, |client, _| client.answer_for_test(|_| None));
+    view.update(cx, |view, cx| {
+        view.composer.update(cx, |composer, cx| {
+            composer.set_text("/btw and why now?", cx)
+        });
+        view.send_message(cx);
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |view, cx| {
+        assert_eq!(view.composer.read(cx).plain_text(), "/btw and why now?");
+        assert!(view.attachment_error.is_some());
+    });
+
     // The header's button hides it, and the conversation takes the room.
     click_on("thread-header-details", cx);
     assert!(cx.debug_bounds("thread-inspector").is_none());

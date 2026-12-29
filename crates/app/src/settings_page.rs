@@ -107,7 +107,9 @@ use rows::{
     render_section, render_section_with_actions, render_section_with_note,
 };
 pub(crate) use rows::{render_row_description, render_row_title, render_section_title};
-pub(crate) use skills::{AddFromGitHubDialog, ImportSkillsDialog};
+pub(crate) use skills::AddFromGitHubDialog;
+#[cfg(test)]
+pub(crate) use skills::ImportSkillsDialog;
 pub(crate) use user_account::sync_status_short;
 
 const KEY_CONTEXT: &str = "SettingsPage";

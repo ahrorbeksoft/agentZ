@@ -449,25 +449,24 @@ mod tests {
             text: "Z".into(),
             color: "rose".into(),
         };
-        let requests = cx.update(|cx| {
+        let snapshot = |repository, icon| ProjectsSnapshot {
+            projects: vec![project_of(repository, icon)],
+            favicons: vec![(ProjectId(1), "/srv/demo/favicon.png".into())],
+            ..Default::default()
+        };
+        let (requests, remote_projects) = cx.update(|cx| {
             crate::init_for_test(cx);
             let (local, _) = client_with_favicon(MachineId::Local, cx);
             let (remote_client, requests) = client_with_favicon(remote, cx);
             for (client, icon) in [(&local, Some(picked)), (&remote_client, None)] {
                 let projects = client.read(cx).projects().clone();
                 projects.update(cx, |projects, cx| {
-                    projects.set_snapshot(
-                        ProjectsSnapshot {
-                            projects: vec![project_of("github.com/demo/demo", icon)],
-                            favicons: vec![(ProjectId(1), "/srv/demo/favicon.png".into())],
-                            ..Default::default()
-                        },
-                        cx,
-                    )
+                    projects.set_snapshot(snapshot("github.com/demo/demo", icon), cx)
                 });
             }
+            let remote_projects = remote_client.read(cx).projects().clone();
             crate::machines::init_for_test(vec![local, remote_client], cx);
-            requests
+            (requests, remote_projects)
         });
         let (view, cx) = cx.add_window_view(|_, _| {
             ProjectsDrawn(vec![(remote, project_of("github.com/demo/demo", None))])
@@ -476,6 +475,9 @@ mod tests {
         assert!(requests.borrow().is_empty());
 
         // Another repository's project is alone, so it shows what it has.
+        remote_projects.update(cx, |projects, cx| {
+            projects.set_snapshot(snapshot("github.com/demo/other", None), cx)
+        });
         view.update(cx, |view, cx| {
             view.0 = vec![(remote, project_of("github.com/demo/other", None))];
             cx.notify();

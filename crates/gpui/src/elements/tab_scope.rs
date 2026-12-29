@@ -138,7 +138,7 @@ mod tests {
         }
     }
 
-    fn press(key: &str, cx: &mut VisualTestContext) {
+    fn press(key: &'static str, cx: &mut VisualTestContext) {
         let keystroke = Keystroke::parse(key).expect("a key");
         cx.simulate_event(KeyDownEvent {
             keystroke: keystroke.clone(),

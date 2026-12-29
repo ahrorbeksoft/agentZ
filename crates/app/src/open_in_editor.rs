@@ -295,7 +295,8 @@ pub fn render_panel_row(
                         h_flex()
                             .size_full()
                             .justify_end()
-                            .pr(rows::ROW_PADDING)
+                            // The button's own padding is the rest of the row's.
+                            .pr(px(6.))
                             .child(rows::row_chevron(IconName::ChevronDown)),
                     ),
                 Tooltip::text("Open In…"),
