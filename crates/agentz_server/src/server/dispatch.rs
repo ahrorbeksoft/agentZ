@@ -498,20 +498,7 @@ impl Server {
                 Ok(Response::Ok)
             }
             Request::RemoveProject(project_id) => {
-                let threads = self
-                    .projects
-                    .threads()
-                    .iter()
-                    .filter(|thread| thread.project_id == project_id)
-                    .map(|thread| thread.id)
-                    .collect::<Vec<_>>();
-                for thread_id in &threads {
-                    self.queues.remove(*thread_id);
-                    self.message_ids.forget_thread(*thread_id);
-                }
-                self.delete_attachments(threads.clone());
-                self.delete_checkpoints(threads);
-                self.projects.remove_project(project_id);
+                self.remove_project(project_id);
                 Ok(Response::Ok)
             }
             Request::SetScope(scope) => {

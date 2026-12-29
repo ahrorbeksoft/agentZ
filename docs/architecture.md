@@ -5935,7 +5935,8 @@ t3code's checkpoints (`apps/server/src/checkpointing/`).
   also marks the checkpoint it started from,
   `refs/agentz/messages/<machine>/<thread>/<entry>` (`checkpoints/messages.rs`), since Revert
   and the agent's own turns shift turn numbers: Edit from Here puts the files back to it, and
-  drops the later turns' checkpoints as Revert does.
+  drops the later turns' checkpoints as Revert does. A deleted thread's go with it, from its
+  project's repository when its worktree went before it.
   Folders outside git get none. Git's output is read only 200 ms past its exit
   (`child_process`), so a pipe another process holds can't stall a checkpoint or a task's
   changes, and with them the task's result.

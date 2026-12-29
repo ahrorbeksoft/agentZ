@@ -265,6 +265,24 @@ async fn a_saved_secret_reaches_only_its_file() {
         .wait_until(|client| status(client, connection, request.id) == SecretStatus::Deleted)
         .await;
     assert!(!file.exists());
+
+    // Removed with its project, the thread leaves none either.
+    let text = r#"secret {"label": "Another token", "reason": "Deploys production."}"#;
+    let request = ask(&mut client, connection, text).await;
+    client
+        .ok(save(connection, request.id, &[("", VALUE)]))
+        .await;
+    answer_to(&mut client, connection, text).await;
+    let file = client.thread(connection).secret_requests()[1].files[0]
+        .1
+        .clone();
+    assert!(file.exists());
+    let Response::Session(session) = client.ok(Request::SubscribeSession).await else {
+        panic!("expected a session snapshot");
+    };
+    let project_id = session.projects.projects[0].id;
+    client.ok(Request::RemoveProject(project_id)).await;
+    assert!(!file.exists());
 }
 
 #[tokio::test(flavor = "multi_thread")]

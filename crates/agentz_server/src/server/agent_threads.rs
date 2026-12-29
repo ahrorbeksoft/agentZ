@@ -13,7 +13,7 @@ use agentz_protocol::mcp_servers::AGENTZ_SERVER_NAME;
 use agentz_protocol::thread::ThreadAgent;
 use anyhow::{Context as _, Result, anyhow};
 use futures::FutureExt as _;
-use projects::ThreadId;
+use projects::{ProjectId, ThreadId};
 use util::ResultExt as _;
 
 use crate::checkpoints::Checkpoints;
@@ -440,7 +440,39 @@ impl Server {
             .filter(|thread| thread.is_chat() && thread.task.is_none())
             .and_then(|thread| thread.workspace.clone());
         let threads = self.projects.thread_and_subthreads(thread_id);
-        for thread_id in &threads {
+        self.delete_agent_sessions(&threads);
+        let deleting_checkpoints = self.forget_threads(&threads);
+        let workspaces = self.note_deleted_workspaces(thread_id);
+        self.projects.delete_thread(thread_id);
+        self.threads_gone();
+        self.spawn_then(deleting_checkpoints, move |server, ()| {
+            server.thread_deleted(workspaces)
+        });
+        if let Some(folder) = chat_folder {
+            self.remove_chat_folder(folder);
+        }
+    }
+
+    /// Removes a project's threads with it, and what agentZ kept of them. Their sessions stay in
+    /// their agents' history, and their worktrees and pastures where they are.
+    pub(super) fn remove_project(&mut self, project_id: ProjectId) {
+        let threads: Vec<ThreadId> = self
+            .projects
+            .threads()
+            .iter()
+            .filter(|thread| thread.project_id == project_id)
+            .map(|thread| thread.id)
+            .collect();
+        let deleting_checkpoints = self.forget_threads(&threads);
+        self.projects.remove_project(project_id);
+        self.threads_gone();
+        self.runtime.spawn(deleting_checkpoints);
+    }
+
+    /// Forgets what agentZ keeps of threads about to go from the store, but for what
+    /// [`Self::threads_gone`] does after. The returned work deletes their checkpoints.
+    fn forget_threads(&mut self, threads: &[ThreadId]) -> impl Future<Output = ()> + Send + use<> {
+        for thread_id in threads {
             self.draft_due.remove(thread_id);
             self.branches_to_name.remove(thread_id);
             self.pending_session_choices.remove(thread_id);
@@ -451,16 +483,13 @@ impl Server {
             self.queues.remove(*thread_id);
             self.message_ids.forget_thread(*thread_id);
         }
-        self.delete_agent_sessions(&threads);
-        self.delete_attachments(threads.clone());
-        self.delete_checkpoints(threads);
-        let workspaces = self.note_deleted_workspaces(thread_id);
-        self.projects.delete_thread(thread_id);
+        self.delete_attachments(threads.to_vec());
+        self.delete_checkpoints(threads)
+    }
+
+    /// Forgets what's found to be of no thread, once threads went from the store.
+    fn threads_gone(&mut self) {
         self.delete_secrets_of_gone_threads();
-        self.thread_deleted(workspaces);
         self.forget_thread_storage();
-        if let Some(folder) = chat_folder {
-            self.remove_chat_folder(folder);
-        }
     }
 }

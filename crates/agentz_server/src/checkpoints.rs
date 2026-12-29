@@ -613,6 +613,17 @@ impl Checkpoints {
         Ok(())
     }
 
+    /// [`Self::delete`], from `repository` when the thread's own folder is gone: a worktree's
+    /// checkpoints are in the repository it was made from, and outlive it.
+    pub(crate) async fn delete_from(mut self, repository: Option<PathBuf>) -> Result<()> {
+        if let Some(repository) = repository
+            && !self.cwd.is_dir()
+        {
+            self.cwd = repository;
+        }
+        self.delete().await
+    }
+
     /// Removes the thread's checkpoints, as when it's deleted.
     pub(crate) async fn delete(&self) -> Result<()> {
         if !is_repository(&self.cwd).await {
