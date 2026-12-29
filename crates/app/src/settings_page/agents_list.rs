@@ -545,7 +545,8 @@ impl SettingsPage {
     fn render_agents_message(&self, empty: &str, cx: &mut Context<Self>) -> AnyElement {
         let registry = self.registry(cx);
         let registry = registry.read(cx);
-        let has_agents = !registry.agents().is_empty();
+        // The registry's own: a custom agent is there without it, and said nothing was wrong.
+        let has_agents = registry.agents().iter().any(|agent| !agent.is_custom());
         let fetch_error = registry.fetch_error().filter(|_| !has_agents);
         if registry.is_fetching() && !has_agents {
             return render_loading_row("Loading agents from the ACP Registry…");
