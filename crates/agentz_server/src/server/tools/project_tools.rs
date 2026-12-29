@@ -15,7 +15,10 @@ use futures::FutureExt as _;
 use projects::ProjectId;
 use serde_json::{Value, json};
 
-use super::{Arguments, Caller, Continuation, Failure, Outcome, Server, Step, failure, invalid};
+use super::{
+    Arguments, CHAT_THREAD_TOOLS, Caller, Continuation, Failure, Outcome, Server, Step, failure,
+    invalid,
+};
 use crate::repositories;
 
 const MAX_PATH_CHARS: usize = 4_096;
@@ -36,6 +39,23 @@ pub(super) const PROJECT_TOOLS: [&str; 12] = [
     "agentz_workspace_list",
     "agentz_pending_request",
 ];
+
+/// The tools that start threads, which a chat has no project of its own for.
+const STARTS_THREADS: [&str; 2] = ["agentz_thread_launch", "create_threads"];
+
+/// Makes a [`CHAT_THREAD_TOOLS`] tool's input schema a chat's: starting threads takes
+/// `project`, and none of them reaches another machine.
+pub(super) fn declare_for_chat(name: &str, schema: &mut Value) {
+    if let Some(properties) = schema["properties"].as_object_mut() {
+        properties.remove("machine");
+    }
+    if STARTS_THREADS.contains(&name) {
+        match schema["required"].as_array_mut() {
+            Some(required) => required.push(json!("project")),
+            None => schema["required"] = json!(["project"]),
+        }
+    }
+}
 
 impl Server {
     /// `agentz_project_list`: the projects here, with the other machines where the app
@@ -119,17 +139,28 @@ impl Server {
     }
 
     /// The caller of a thread tool, for the project it names: listing and starting threads
-    /// there, and finding a thread id only there. A chat names projects only to read them.
+    /// there, and finding a thread id only there. A chat starts threads only in a project it
+    /// names, and the tools it reads with take `project` themselves.
     pub(super) fn scoped_to_project(
         &self,
         caller: Caller,
         name: &str,
         arguments: &Arguments,
     ) -> Result<Caller, Failure> {
-        if caller.is_chat() || !PROJECT_TOOLS.contains(&name) {
+        if !PROJECT_TOOLS.contains(&name) {
             return Ok(caller);
         }
-        let Some(project_id) = self.project_argument(arguments)? else {
+        if caller.is_chat() {
+            // Still a chat's call where it names another machine, for the relay to refuse.
+            let is_elsewhere = arguments
+                .string("machine", 256)?
+                .is_some_and(|machine| self.is_other_machine(machine));
+            if is_elsewhere || !CHAT_THREAD_TOOLS.contains(&name) {
+                return Ok(caller);
+            }
+        }
+        let required = caller.is_chat() && STARTS_THREADS.contains(&name);
+        let Some(project_id) = self.chat_project(arguments, required)? else {
             return Ok(caller);
         };
         // A call relayed from another machine came for the checkout it names, and stays there:
