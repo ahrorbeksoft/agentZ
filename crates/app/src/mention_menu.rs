@@ -494,7 +494,7 @@ pub(crate) fn render_mention_menu(
                             div().ml_auto().min_w_0().child(
                                 Label::new(found.detail.clone())
                                     .size(LabelSize::Small)
-                                    .color(Color::Placeholder)
+                                    .color(Color::Muted)
                                     .truncate(),
                             ),
                         ),

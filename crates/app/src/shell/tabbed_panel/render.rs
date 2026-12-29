@@ -297,7 +297,7 @@ impl Shell {
             .size_full()
             .when(shows_focus, |this| {
                 this.border_1().border_color(if is_focused {
-                    colors.text_accent
+                    colors.border_focused
                 } else {
                     gpui::transparent_black()
                 })

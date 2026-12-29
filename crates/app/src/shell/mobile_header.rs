@@ -12,6 +12,7 @@ use util::ResultExt as _;
 use super::Shell;
 use crate::project_info::render_project_icon;
 use crate::project_switcher::ProjectSwitcher;
+use crate::theme_colors::words_on_tint;
 use crate::{NewThread, responsive};
 
 /// The icon size the mocks draw the phone chrome's icons at (`top-nav-B`, `home-screen-A`).
@@ -247,7 +248,8 @@ impl Shell {
             crate::user_account::SyncStatus::Syncing => status_colors.info,
             _ => status_colors.created,
         };
-        let accent = status_colors.info;
+        let accent = cx.theme().colors().border_focused;
+        let initial_color = Color::Custom(words_on_tint(accent, 0.2, cx));
         let menu_store = store.clone();
         let menu_header: SharedString = format!("@{username} · {status_label}").into();
 
@@ -314,7 +316,7 @@ impl Shell {
                                     Label::new(initial)
                                         .size(LabelSize::Custom(rems_from_px(13_f32)))
                                         .weight(FontWeight::SEMIBOLD)
-                                        .color(Color::Accent),
+                                        .color(initial_color),
                                 )
                                 .child(
                                     div()

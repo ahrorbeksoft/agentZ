@@ -15,6 +15,7 @@ use ui::{
 };
 
 use crate::agent_view::TOOLBAR_HEIGHT;
+use crate::controls::text_field;
 use crate::quick_loading::{loading_line, shown_once_slow};
 
 use super::find::{FIND_KEY_CONTEXT, FindMode};
@@ -79,7 +80,7 @@ impl Render for FileViewer {
                         })),
                 )
             })
-            .children(self.render_find(cx))
+            .children(self.render_find(window, cx))
             .child(
                 div()
                     .flex_1()
@@ -382,7 +383,7 @@ impl FileViewer {
 
     /// The field of Find and Go to Line. Find's is the thread's (`AgentView::render_find_bar`):
     /// ‹ ›, then the count, and the query in red when nothing matches.
-    fn render_find(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_find(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let find = self.find.as_ref()?;
         let focus = find.query.focus_handle(cx);
         let query = find.query.read(cx).plain_text();
@@ -426,23 +427,10 @@ impl FileViewer {
                 .border_b_1()
                 .border_color(colors.border)
                 .child(
-                    h_flex()
+                    text_field(&find.query, is_missing, window, cx)
                         .debug_selector(|| "file-viewer-find-field".into())
                         .flex_1()
-                        .min_w_0()
-                        .min_h_8()
-                        .px_2p5()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(colors.border)
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_sm()
-                                .when(is_missing, |this| this.text_color(Color::Error.color(cx)))
-                                .child(find.query.clone()),
-                        ),
+                        .min_w_0(),
                 )
                 .child(
                     h_flex()

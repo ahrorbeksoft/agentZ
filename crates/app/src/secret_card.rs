@@ -30,7 +30,7 @@ use text_input::{TextInput, TextInputEvent};
 use ui::{Tooltip, prelude::*};
 
 use crate::controls::{
-    ActionButton, ActionStyle, CONTROL_TEXT_SIZE, field_label, link_host, text_field,
+    ActionButton, ActionStyle, CONTROL_TEXT_SIZE, error_line, field_label, link_host, text_field,
 };
 use crate::elicitation_card::display_url_segments;
 use crate::form_fields::{FocusNextField, FocusPreviousField};
@@ -506,7 +506,7 @@ impl Render for SecretCard {
                 this.child(
                     div()
                         .debug_selector(move || format!("secret-error-{id}"))
-                        .child(Label::new(error).size(LabelSize::Small).color(Color::Error)),
+                        .child(error_line(error)),
                 )
             });
         // t3code's note on where the values go: a file only this thread's commands read.

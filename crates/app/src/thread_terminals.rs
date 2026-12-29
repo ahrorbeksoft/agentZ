@@ -195,7 +195,7 @@ fn ask_to_end(
     cx: &mut App,
 ) -> oneshot::Receiver<usize> {
     window.prompt(
-        PromptLevel::Warning,
+        PromptLevel::Info,
         &format!("{verb} “{program}”?"),
         Some(&format!(
             "It's still running, and {doing} the terminal ends it."

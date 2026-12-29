@@ -7,7 +7,9 @@ use gpui::{AnyElement, AnyView, Context, Decorations, MouseButton, Window, div, 
 use ui::prelude::*;
 
 use super::{OverlayKind, Shell};
-use crate::dialog_layout::{DIALOG_MARGIN, PhoneDialog, SHEET_TOP_GAP, render_phone_dialog};
+use crate::dialog_layout::{
+    DIALOG_DIM, DIALOG_MARGIN, PHONE_SHEET_DIM, PhoneDialog, SHEET_TOP_GAP, render_phone_dialog,
+};
 use crate::responsive::SafeAreaInsets;
 use crate::window_decorations::{self, RoundedTopCorners as _};
 
@@ -104,7 +106,11 @@ impl Shell {
                         backdrop.pt(px(96.))
                     }
                 })
-                .bg(gpui::black().opacity(if is_phone { 0.45 } else { 0.25 }))
+                .bg(gpui::black().opacity(if is_phone {
+                    PHONE_SHEET_DIM
+                } else {
+                    DIALOG_DIM
+                }))
                 .map(|backdrop| match window_decorations::frame(window) {
                     Decorations::Client { tiling } => backdrop.rounded_top_corners(tiling),
                     Decorations::Server => backdrop,

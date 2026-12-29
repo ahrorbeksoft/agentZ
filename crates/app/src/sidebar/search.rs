@@ -166,7 +166,6 @@ impl Sidebar {
         } else {
             None
         };
-        let faint_text = colors.text_muted.opacity(0.4);
         div()
             .relative()
             .w_full()
@@ -198,7 +197,7 @@ impl Sidebar {
                             .child(
                                 Label::new(list)
                                     .size(LabelSize::Small)
-                                    .color(Color::Custom(faint_text)),
+                                    .color(Color::Placeholder),
                             )
                     }))
                     .children(

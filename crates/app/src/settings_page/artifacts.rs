@@ -5,10 +5,7 @@ use std::rc::Rc;
 
 use agentz_protocol::artifacts::{DesignDefaults, DesignSizes, VariantsAs};
 use gpui::{AnyElement, App, Context, Window};
-use ui::{
-    ContextMenu, DropdownMenu, IconPosition, Switch, ToggleButtonGroup, ToggleButtonGroupStyle,
-    ToggleButtonSimple, prelude::*,
-};
+use ui::{ContextMenu, DropdownMenu, IconPosition, Switch, ToggleButtonSimple, prelude::*};
 
 use super::SettingsPage;
 use super::defaults::reset_app_setting;
@@ -17,6 +14,7 @@ use super::rows::{
 };
 use super::sharing::MachineScope;
 use crate::app_settings::ArtifactAutoOpen;
+use crate::controls::choice_switch;
 use crate::machines::ProjectKey;
 use crate::settings_page::rows::SettingsSelect as _;
 use crate::shared_settings::SharedSection;
@@ -225,20 +223,15 @@ impl SettingsPage {
             let selector = id.clone();
             div()
                 .debug_selector(move || selector)
-                .child(
-                    ToggleButtonGroup::single_row(
-                        id,
-                        [
-                            ToggleButtonSimple::new(labels[0], move |_, _, cx| first(cx)),
-                            ToggleButtonSimple::new(labels[1], move |_, _, cx| second(cx)),
-                            ToggleButtonSimple::new(labels[2], move |_, _, cx| third(cx)),
-                        ],
-                    )
-                    .style(ToggleButtonGroupStyle::Outlined)
-                    .label_size(LabelSize::Small)
-                    .auto_width()
-                    .selected_index(selected),
-                )
+                .child(choice_switch(
+                    id,
+                    [
+                        ToggleButtonSimple::new(labels[0], move |_, _, cx| first(cx)),
+                        ToggleButtonSimple::new(labels[1], move |_, _, cx| second(cx)),
+                        ToggleButtonSimple::new(labels[2], move |_, _, cx| third(cx)),
+                    ],
+                    selected,
+                ))
                 .into_any_element()
         };
         // Sizes size the pictures: a live page is one page for every width, which the user

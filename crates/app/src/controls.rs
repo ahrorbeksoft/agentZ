@@ -1,9 +1,8 @@
-//! agentZ's own controls for the login, account and input-request surfaces, where `ui`'s
-//! styles fall short: buttons with a solid accent or red fill, a field frame with a focus
-//! ring, an account avatar, an agent's icon on its account's color, an icon tile, a one-time
-//! code in boxes, a dialog's frame, and the Usage and Stats sheets' large figures. And what
-//! the whole app draws one way: the arrow of what opens in place, Stop, and a list with
-//! nothing in it.
+//! agentZ's own controls, where `ui`'s styles fall short: buttons with a solid accent or red
+//! fill, the switch between a few choices, fields with a focus ring, an error's line, an account
+//! avatar, an agent's icon on its account's color, an icon tile, a one-time code in boxes, a
+//! dialog's frame, and the Usage and Stats sheets' large figures. And what the whole app draws
+//! one way: the arrow of what opens in place, Stop, and a list with nothing in it.
 
 use gpui::{
     AnyElement, App, BoxShadow, ClickEvent, ElementId, Entity, Focusable as _, Font, FontWeight,
@@ -11,20 +10,26 @@ use gpui::{
     linear_gradient, point,
 };
 use text_input::TextInput;
-use ui::prelude::*;
+use ui::{
+    ToggleButtonGroup, ToggleButtonGroupSize, ToggleButtonGroupStyle, ToggleButtonSimple,
+    prelude::*,
+};
 use util::ResultExt as _;
 
 use crate::status_marks::render_failed_icon;
+use crate::theme_colors::{ActionColors, danger_fill, dark_words, main_fill, words_on_tint};
 
 /// What a field's text, and a button's label, are set in.
 pub(crate) const CONTROL_TEXT_SIZE: f32 = 13.;
 pub(crate) const FIELD_HEIGHT: Pixels = px(28.);
+/// How round a button a thumb presses is.
+pub(crate) const TOUCH_RADIUS: Pixels = px(10.);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ActionStyle {
     /// Filled with the accent color: the one thing to do next.
     Primary,
-    /// Filled red: a confirmed destructive action.
+    /// Filled red: deletes something for good.
     Danger,
     Outline,
     Ghost,
@@ -38,7 +43,7 @@ pub(crate) enum ActionSize {
     Default,
     /// 40 px tall, 15 px text: a sheet header's action.
     Touch,
-    /// 44 px tall, 15 px text, filling its row: a sheet's footer buttons.
+    /// 44 px tall, 16 px text, filling its row: a sheet's footer buttons.
     Sheet,
 }
 
@@ -106,43 +111,80 @@ impl ActionButton {
     }
 }
 
+/// An [`ActionStyle`]'s colors.
+#[derive(Clone, Copy)]
+pub(crate) struct ActionLook {
+    pub background: Hsla,
+    pub border: Hsla,
+    pub hover: Hsla,
+    pub pressed: Hsla,
+    /// The label's, and a filled button's icon and key too.
+    pub text: Hsla,
+}
+
+impl ActionStyle {
+    /// Whether it's solid, the one thing to do next, with its label semibold.
+    fn is_filled(self) -> bool {
+        matches!(self, Self::Primary | Self::Danger)
+    }
+
+    /// Solid for what the dialog or card is for, a gray fill for what else there is to do, and
+    /// plain for leaving (`design/december-29`, topic 2 A).
+    pub(crate) fn look(self, cx: &App) -> ActionLook {
+        let colors = cx.theme().colors();
+        let transparent = gpui::transparent_black();
+        let filled = |fill: ActionColors| ActionLook {
+            background: fill.background,
+            border: transparent,
+            hover: fill.hover,
+            pressed: fill.pressed,
+            text: fill.foreground,
+        };
+        match self {
+            Self::Primary => filled(main_fill(cx)),
+            Self::Danger => filled(danger_fill(cx)),
+            Self::Outline => ActionLook {
+                background: colors.element_background,
+                border: transparent,
+                hover: colors.element_hover,
+                pressed: colors.element_active,
+                text: colors.text,
+            },
+            Self::Ghost => ActionLook {
+                background: transparent,
+                border: transparent,
+                hover: colors.ghost_element_hover,
+                pressed: colors.ghost_element_active,
+                text: colors.text,
+            },
+        }
+    }
+}
+
 impl RenderOnce for ActionButton {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.theme().colors();
-        let status = cx.theme().status();
-        let transparent = gpui::transparent_black();
-        // Zed's button styles (`design/theme-colors`, topic 3): the main action and a
-        // destructive one tinted, as `ButtonStyle::Tinted`, an outlined one filled with the
-        // element color, as `ButtonStyle::Filled`, and a ghost one plain.
-        let (background, border, text) = match self.style {
-            ActionStyle::Primary => (
-                status.info_background,
-                status.info_border,
-                colors.text_accent,
-            ),
-            ActionStyle::Danger => (status.error_background, status.error_border, status.error),
-            ActionStyle::Outline => (colors.element_background, transparent, colors.text),
-            ActionStyle::Ghost => (transparent, transparent, colors.text),
-        };
-        let theme = cx.theme();
-        let (hover, pressed) = match self.style {
-            ActionStyle::Primary | ActionStyle::Danger => (
-                theme.darken(background, 0.05, 0.2),
-                theme.darken(background, 0.08, 0.25),
-            ),
-            ActionStyle::Outline => (colors.element_hover, colors.element_active),
-            ActionStyle::Ghost => (colors.ghost_element_hover, colors.ghost_element_active),
-        };
-        let is_filled = matches!(self.style, ActionStyle::Primary | ActionStyle::Danger);
-        let icon_color = if is_filled {
-            Color::Custom(text)
+        let mut look = self.style.look(cx);
+        let mut accessory = if self.style.is_filled() {
+            Color::Custom(look.text)
         } else {
             Color::Muted
         };
+        if self.size == ActionSize::Sheet && self.style == ActionStyle::Outline {
+            look.border = colors.border;
+        }
+        // One that can't be used yet is a gray box with words that still read, whatever it will
+        // do. Its label keeps its weight, so it doesn't change width once it can.
+        if self.disabled {
+            look.background = colors.element_disabled;
+            look.border = colors.border;
+            look.text = colors.text_disabled;
+            accessory = Color::Disabled;
+        }
         let (height, padding, radius, label_size) = match self.size {
             ActionSize::Default => (px(28.), px(11.), px(6.), CONTROL_TEXT_SIZE),
-            ActionSize::Touch => (px(40.), px(14.), px(10.), 15.),
-            ActionSize::Sheet => (px(44.), px(14.), px(10.), 15.),
+            ActionSize::Touch => (px(40.), px(14.), TOUCH_RADIUS, 15.),
+            ActionSize::Sheet => (px(44.), px(14.), TOUCH_RADIUS, 16.),
         };
         h_flex()
             .id(self.id)
@@ -156,40 +198,84 @@ impl RenderOnce for ActionButton {
             .justify_center()
             .rounded(radius)
             .border_1()
-            .border_color(border)
-            .bg(background)
+            .border_color(look.border)
+            .bg(look.background)
             .text_size(rems_from_px(label_size))
-            .font_weight(if is_filled {
+            .font_weight(if self.style.is_filled() {
                 FontWeight::SEMIBOLD
             } else if self.size == ActionSize::Sheet {
                 FontWeight::MEDIUM
             } else {
                 FontWeight::NORMAL
             })
-            .text_color(text)
+            .text_color(look.text)
             .whitespace_nowrap()
             .map(|this| match self.on_click {
                 Some(on_click) if !self.disabled => this
                     .cursor_pointer()
-                    .hover(move |style| style.bg(hover))
-                    .active(move |style| style.bg(pressed))
+                    .hover(move |style| style.bg(look.hover))
+                    .active(move |style| style.bg(look.pressed))
                     .on_click(on_click),
                 _ => this,
             })
-            .when(self.disabled, |this| this.opacity(0.45))
             .child(self.label)
-            .children(self.end_icon.map(|icon| icon.color(icon_color)))
-            .children(self.key_binding)
+            .children(self.end_icon.map(|icon| icon.color(accessory)))
+            .children(
+                self.key_binding
+                    .map(|key_binding| key_binding.color(accessory)),
+            )
     }
 }
 
-/// Text on an accent or red fill: dark on a dark theme's light fills, white on a light one's.
-pub(crate) fn on_fill_color(cx: &App) -> Hsla {
-    if cx.theme().appearance().is_light() {
-        gpui::white()
+/// One of a few to pick, side by side: every such switch in the app (`design/december-29`,
+/// topic 2b), as tall as the buttons and fields beside it and as wide as its words.
+pub(crate) fn choice_switch<const COUNT: usize>(
+    id: impl Into<SharedString>,
+    choices: [ToggleButtonSimple; COUNT],
+    picked: usize,
+) -> ToggleButtonGroup<ToggleButtonSimple, COUNT> {
+    wide_choice_switch(id, choices, picked, false).auto_width()
+}
+
+/// [`choice_switch`] across the whole dialog, a touch tall in a sheet.
+pub(crate) fn wide_choice_switch<const COUNT: usize>(
+    id: impl Into<SharedString>,
+    choices: [ToggleButtonSimple; COUNT],
+    picked: usize,
+    in_sheet: bool,
+) -> ToggleButtonGroup<ToggleButtonSimple, COUNT> {
+    let (height, label_size) = if in_sheet {
+        (px(44.), LabelSize::Custom(rems_from_px(15_f32)))
     } else {
-        gpui::hsla(220. / 360., 0.15, 0.1, 1.)
-    }
+        (FIELD_HEIGHT, LabelSize::Small)
+    };
+    // The group's 1 px frame goes around its buttons.
+    let button_height = f32::from(height) - 2.;
+    ToggleButtonGroup::single_row(id, choices)
+        .style(ToggleButtonGroupStyle::Outlined)
+        .size(ToggleButtonGroupSize::Custom(rems_from_px(button_height)))
+        .label_size(label_size)
+        .selected_index(picked)
+}
+
+/// What went wrong, with the mark of anything that failed: a field's own mistake under it, or a
+/// dialog's over its foot. The mark tells it from what's red or orange as an accent.
+pub(crate) fn error_line(error: impl Into<SharedString>) -> gpui::Div {
+    h_flex()
+        .items_start()
+        .gap_1p5()
+        // Down to the middle of the first line.
+        .child(
+            div()
+                .mt(rems_from_px(3_f32))
+                .flex_none()
+                .child(render_failed_icon().size(IconSize::XSmall)),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .child(Label::new(error).size(LabelSize::Small).color(Color::Error)),
+        )
 }
 
 /// The frame a text field sits in. A focused field has an accent ring, an invalid one a red
@@ -200,7 +286,7 @@ pub(crate) fn field_frame(is_focused: bool, is_invalid: bool, cx: &App) -> gpui:
     let (border, ring) = if is_invalid {
         (status.error, status.error.opacity(0.18))
     } else {
-        (colors.border_focused, colors.text_accent.opacity(0.16))
+        (colors.border_focused, colors.border_focused.opacity(0.16))
     };
     h_flex()
         .h(FIELD_HEIGHT)
@@ -237,6 +323,18 @@ pub(crate) fn text_field(
         .when(input_state.wraps(), |frame| {
             frame.h_auto().min_h(FIELD_HEIGHT).py(px(2.))
         })
+        .child(div().flex_1().min_w_0().child(input.clone()))
+}
+
+/// The field that narrows a list to what's typed: the glass, then the words.
+pub(crate) fn search_field(input: &Entity<TextInput>, window: &Window, cx: &App) -> gpui::Div {
+    let is_focused = input.read(cx).focus_handle(cx).is_focused(window);
+    field_frame(is_focused, false, cx)
+        .child(
+            Icon::new(IconName::MagnifyingGlass)
+                .size(IconSize::Small)
+                .color(Color::Muted),
+        )
         .child(div().flex_1().min_w_0().child(input.clone()))
 }
 
@@ -335,7 +433,7 @@ impl RenderOnce for AgentIcon {
 /// A round avatar with the account's initial, as t3code shows an account, in the account's
 /// color or else the theme's accent.
 pub(crate) fn avatar(name: &str, color: Option<Hsla>, size: Pixels, cx: &App) -> AnyElement {
-    let accent = color.unwrap_or(cx.theme().colors().text_accent);
+    let accent = color.unwrap_or(cx.theme().colors().border_focused);
     let initial: SharedString = name
         .chars()
         .find(|character| character.is_alphanumeric())
@@ -343,7 +441,11 @@ pub(crate) fn avatar(name: &str, color: Option<Hsla>, size: Pixels, cx: &App) ->
         .unwrap_or_default()
         .into();
     let text_size = rems_from_px((f32::from(size) * 13. / 32.).round().max(9.));
-    let text_color = on_fill_color(cx);
+    let text_color = if cx.theme().appearance().is_light() {
+        gpui::white()
+    } else {
+        dark_words()
+    };
     div()
         .size(size)
         .flex_none()
@@ -565,8 +667,13 @@ pub(crate) fn status_dot(color: Hsla) -> gpui::Div {
 }
 
 /// A status in a tinted badge with a dot, as beside an agent's name.
-pub(crate) fn status_badge(label: impl Into<SharedString>, color: Hsla) -> AnyElement {
-    marked_badge(div().size(px(6.)).rounded_full().bg(color), label, color)
+pub(crate) fn status_badge(label: impl Into<SharedString>, color: Hsla, cx: &App) -> AnyElement {
+    marked_badge(
+        div().size(px(6.)).rounded_full().bg(color),
+        label,
+        color,
+        cx,
+    )
 }
 
 /// The badge of what failed, with the mark that has everywhere in place of the dot.
@@ -575,19 +682,26 @@ pub(crate) fn failed_badge(label: impl Into<SharedString>, cx: &App) -> AnyEleme
         render_failed_icon().size(IconSize::XSmall),
         label,
         cx.theme().status().error,
+        cx,
     )
 }
 
-fn marked_badge(mark: impl IntoElement, label: impl Into<SharedString>, color: Hsla) -> AnyElement {
+fn marked_badge(
+    mark: impl IntoElement,
+    label: impl Into<SharedString>,
+    color: Hsla,
+    cx: &App,
+) -> AnyElement {
+    const TINT: f32 = 0.1;
     h_flex()
         .h(px(18.))
         .px(px(6.))
         .gap(px(5.))
         .flex_none()
         .rounded(px(4.))
-        .bg(color.opacity(0.1))
+        .bg(color.opacity(TINT))
         .text_size(rems_from_px(11_f32))
-        .text_color(color)
+        .text_color(words_on_tint(color, TINT, cx))
         .whitespace_nowrap()
         .child(mark)
         .child(label.into())
@@ -659,12 +773,67 @@ pub(crate) fn link_host(url: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ACCOUNT_COLORS, color_hex};
+    use gpui::{Context, Render, TestAppContext};
+
+    use super::*;
 
     /// The server gives accounts colors from the menu's, as kept.
     #[test]
     fn gives_accounts_the_colors_the_menu_lists() {
         let listed = ACCOUNT_COLORS.map(|(_, kept, _)| color_hex(kept));
         assert_eq!(listed, agentz_protocol::accounts::ACCOUNT_COLORS);
+    }
+
+    struct Controls {
+        field: Entity<TextInput>,
+    }
+
+    impl Render for Controls {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let choices = || ["One", "Two"].map(|name| ToggleButtonSimple::new(name, |_, _, _| {}));
+            let named = |name: &'static str, control: AnyElement| {
+                div().debug_selector(move || name.into()).child(control)
+            };
+            h_flex()
+                .items_start()
+                .child(named(
+                    "switch",
+                    choice_switch("switch", choices(), 0).into_any_element(),
+                ))
+                .child(named(
+                    "button",
+                    ActionButton::new("button", "Do It").into_any_element(),
+                ))
+                .child(named(
+                    "field",
+                    text_field(&self.field, false, window, cx).into_any_element(),
+                ))
+                .child(named(
+                    "touch-switch",
+                    wide_choice_switch("touch-switch", choices(), 0, true).into_any_element(),
+                ))
+                .child(named(
+                    "touch-button",
+                    ActionButton::new("touch-button", "Do It")
+                        .size(ActionSize::Sheet)
+                        .into_any_element(),
+                ))
+        }
+    }
+
+    /// A switch is as tall as the button and the field beside it, its frame included, and in a
+    /// sheet as the buttons there.
+    #[gpui::test]
+    fn controls_side_by_side_are_one_height(cx: &mut TestAppContext) {
+        cx.update(crate::init_for_test);
+        let (_, cx) = cx.add_window_view(|_, cx| Controls {
+            field: cx.new(|cx| TextInput::new("", cx)),
+        });
+        cx.run_until_parked();
+        let mut height = |name| cx.debug_bounds(name).expect("the control").size.height;
+        for name in ["switch", "button", "field"] {
+            assert_eq!(height(name), FIELD_HEIGHT, "{name}");
+        }
+        assert_eq!(height("touch-switch"), height("touch-button"));
     }
 }

@@ -8,6 +8,7 @@ use gpui::{AnyElement, Context, Focusable as _, SharedString, Window, div, px};
 use ui::prelude::*;
 
 use super::ElicitationCard;
+use super::fields::render_recommended;
 use super::form::{
     Field, FormState, multi_select_options, property_description, property_title,
     single_select_options,
@@ -15,6 +16,7 @@ use super::form::{
 use crate::controls::text_field;
 use crate::project_store::ThreadStatus;
 use crate::status_marks::render_status_icon;
+use crate::theme_colors::control_accent;
 use crate::touch_controls::touch_button;
 
 impl ElicitationCard {
@@ -287,7 +289,7 @@ impl ElicitationCard {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = cx.theme().colors();
-        let accent = colors.text_accent;
+        let accent = control_accent(cx);
         let (label, is_recommended) = agentz_protocol::thread::recommended_choice(&option.label);
         let mark = if radio {
             div()
@@ -296,9 +298,9 @@ impl ElicitationCard {
                 .rounded_full()
                 .border(if is_selected { px(6.) } else { px(1.5) })
                 .border_color(if is_selected {
-                    accent
+                    accent.fill
                 } else {
-                    colors.text_placeholder
+                    accent.edge
                 })
                 .into_any_element()
         } else {
@@ -307,7 +309,7 @@ impl ElicitationCard {
                 .flex_none()
                 .rounded(px(5.))
                 .when(is_selected, |this| {
-                    this.bg(accent).child(
+                    this.bg(accent.fill).child(
                         div()
                             .size_full()
                             .flex()
@@ -316,12 +318,12 @@ impl ElicitationCard {
                             .child(
                                 Icon::new(IconName::Check)
                                     .size(IconSize::XSmall)
-                                    .color(Color::Custom(colors.editor_background)),
+                                    .color(Color::Custom(accent.mark)),
                             ),
                     )
                 })
                 .when(!is_selected, |this| {
-                    this.border(px(1.5)).border_color(colors.text_placeholder)
+                    this.border(px(1.5)).border_color(accent.edge)
                 })
                 .into_any_element()
         };
@@ -351,18 +353,7 @@ impl ElicitationCard {
                                     .text_size(rems_from_px(15_f32))
                                     .child(label.to_string()),
                             )
-                            .when(is_recommended, |this| {
-                                this.child(
-                                    div()
-                                        .flex_none()
-                                        .px(px(6.))
-                                        .rounded(px(4.))
-                                        .bg(accent.opacity(0.15))
-                                        .text_size(rems_from_px(11_f32))
-                                        .text_color(accent)
-                                        .child("Recommended"),
-                                )
-                            }),
+                            .when(is_recommended, |this| this.child(render_recommended(cx))),
                     )
                     .children(option.description.clone().map(|description| {
                         div()
