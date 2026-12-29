@@ -52,18 +52,9 @@ fn by_thread(
 ) -> BTreeMap<ThreadId, Vec<LocalServer>> {
     let mut servers: BTreeMap<ThreadId, BTreeSet<LocalServer>> = BTreeMap::new();
     for listener in listeners {
-        let Some(owner) = owners.get(&listener.pid) else {
+        let Some(thread) = started_by(listener.pid, owners, server_pid, agents) else {
             continue;
         };
-        let Some(thread) = owner.thread else {
-            continue;
-        };
-        if listener.pid == server_pid
-            || owner.parent == server_pid
-            || agents.contains(&listener.pid)
-        {
-            continue;
-        }
         let entry = servers.entry(thread).or_default();
         // A server listening on IPv4 and IPv6 is one.
         if entry.iter().any(|server| server.port == listener.port) {
@@ -78,6 +69,35 @@ fn by_thread(
         .into_iter()
         .map(|(thread, servers)| (thread, servers.into_iter().collect()))
         .collect()
+}
+
+/// The thread that started the listening process `pid` as a server.
+fn started_by(
+    pid: u32,
+    owners: &HashMap<u32, Owner>,
+    server_pid: u32,
+    agents: &HashSet<u32>,
+) -> Option<ThreadId> {
+    let owner = owners.get(&pid)?;
+    let is_agentz = pid == server_pid || owner.parent == server_pid || agents.contains(&pid);
+    owner.thread.filter(|_| !is_agentz)
+}
+
+/// Stops the server `pid`, if it's still one a thread started: an app's list can be older than
+/// the process, whose number another program may have by now.
+pub(crate) async fn stop(
+    pid: u32,
+    server_pid: u32,
+    agents: HashSet<u32>,
+    socket: String,
+) -> Result<()> {
+    let (listeners, owners) = read_listeners(&socket).await?;
+    let is_server = listeners.iter().any(|listener| listener.pid == pid)
+        && started_by(pid, &owners, server_pid, &agents).is_some();
+    if !is_server {
+        bail!("This server is no longer running.");
+    }
+    end(pid, server_pid).await
 }
 
 #[cfg(target_os = "macos")]
@@ -369,10 +389,10 @@ struct ProcessRow {
     group: u32,
 }
 
-/// Stops the server `pid`: its job, unless that holds agentZ's own processes, then the
+/// Ends the server `pid`: its job, unless that holds agentZ's own processes, then the
 /// process alone. It's killed if it hasn't ended after a grace.
 #[cfg(unix)]
-pub(crate) async fn stop(pid: u32, server_pid: u32) -> Result<()> {
+async fn end(pid: u32, server_pid: u32) -> Result<()> {
     let table = process_table().await?;
     let Some(row) = table.get(&pid) else {
         bail!("This server is no longer running.");
@@ -393,7 +413,7 @@ pub(crate) async fn stop(pid: u32, server_pid: u32) -> Result<()> {
 }
 
 #[cfg(windows)]
-pub(crate) async fn stop(pid: u32, _server_pid: u32) -> Result<()> {
+async fn end(pid: u32, _server_pid: u32) -> Result<()> {
     // Asking only reaches programs with a window: a console one, as dev servers are, can
     // only be ended.
     if let Err(error) = taskkill(pid, false).await {
@@ -650,12 +670,13 @@ mod scan_tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn finds_and_stops_a_server_a_thread_started() {
-        let socket = "/tmp/agentz-local-servers-test.sock";
+        // A server's socket is its own, or another run of this test would count as this one.
+        let socket = format!("/tmp/agentz-local-servers-test-{}.sock", std::process::id());
         let python = if cfg!(windows) { "python" } else { "python3" };
         let mut command = tokio::process::Command::new(python);
         command
             .args(["-m", "http.server", "0", "--bind", "127.0.0.1"])
-            .env("AGENTZ_SOCKET", socket)
+            .env("AGENTZ_SOCKET", &socket)
             .env("AGENTZ_THREAD_ID", "77")
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -669,7 +690,7 @@ mod scan_tests {
         // As the agent's own child, which isn't the server, it's found.
         let deadline = Instant::now() + Duration::from_secs(10);
         let server = loop {
-            let servers = scan(1, HashSet::new(), socket.to_string())
+            let servers = scan(1, HashSet::new(), socket.clone())
                 .await
                 .expect("a scan");
             if let Some(found) = servers.get(&ThreadId(77)) {
@@ -685,10 +706,21 @@ mod scan_tests {
             .await
             .expect("a scan");
         assert!(!other.contains_key(&ThreadId(77)));
+        // Nor its to stop, or an agent's process, or one that's no server at all.
+        let own = std::process::id();
+        for (pid, agents, socket) in [
+            (pid, HashSet::new(), "/tmp/other.sock".to_string()),
+            (pid, HashSet::from([pid]), socket.clone()),
+            (own, HashSet::new(), socket.clone()),
+        ] {
+            let refused = stop(pid, 1, agents, socket).await;
+            assert!(refused.is_err(), "{refused:?}");
+        }
+        assert!(child.try_wait().expect("its status").is_none());
 
         // Reaped as it's stopped: until then it counts as running, for the whole grace.
         let (stopped, status) = tokio::join!(
-            stop(pid, std::process::id()),
+            stop(pid, 1, HashSet::new(), socket),
             tokio::time::timeout(Duration::from_secs(5), child.wait()),
         );
         stopped.expect("stops");

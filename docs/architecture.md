@@ -60,7 +60,9 @@ script or agent CLI ─► agentz-server call <tool> [json] ─unix socket─►
   A server that stops cuts its clients off only once nothing answers on its socket any more
   (`ServerHandle::hold_clients`): an app connects again as soon as it's cut off, and reached
   the server that was going, which hung up on it. A server that starts holds `server.lock`
-  until it listens, so of two that start at once one finds the other.
+  until it listens, so of two that start at once one finds the other; it waits 8 seconds for one
+  that hangs, and starts without the lock where a folder takes none. `stop` ends with the
+  server it asked, whoever has the socket by then, and goes after the one a handoff left.
   The turns a restart cuts short are continued once a server is back (Continuing after
   restarts, under Machines).
   `proxy` starts a remote server detached, so a dropped SSH connection never stops agents
@@ -132,6 +134,12 @@ script or agent CLI ─► agentz-server call <tool> [json] ─unix socket─►
 - Length-prefixed JSON over any byte stream. The handshake carries protocol and server versions,
   machine id, OS/arch, the build hash, and a capability list. Clients disable only the feature a
   capability is missing for, never the connection: remote servers outlive client releases.
+- **A message of another version** (`framing/unknown.rs`), where both speak the same protocol
+  version and one knows more, fails alone: the server answers a request it doesn't know "this
+  server doesn't know …; update it", and a client drops an unknown event and fails the request
+  of an answer it can't read. Only what isn't a message's outline at all ends the connection:
+  the server says why (`ServerMessage::Closing`), and the app shows it and waits half a minute
+  before it connects again.
 - **The protocol gate** (`bare.rs`, the server's `connection.rs` and `bare_connection.rs`,
   `agentz_client/src/bare.rs`; t3code's outdated-host path, `design/updates/` topic 9 A):
   `PROTOCOL_VERSION` is raised by hand whenever frames change in a way the other side would
@@ -3215,7 +3223,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   and `ps -E` on macOS, `/proc` on Linux), but not an agent or shell itself: the server's
   children, and its agents by their process ids (`AgentThread::agent_pid`), since an agent handed
   over from an older server is launchd's child, and Claude Agent listens on a port of its own
-  (`ProjectsSnapshot::local_servers`). Stop signals the server's process group, its job, unless
+  (`ProjectsSnapshot::local_servers`). Stop first reads again that it's still one a
+  thread started, then signals the server's process group, its job, unless
   that holds the server, an ancestor or a child of it, then the process alone, and kills it after
   3 seconds. Terminals (`thread_panel/terminals.rs`, `agent_view/open_terminal.rs`; the user's ask
   of December 23, 2026, in place of the header's terminal button) has a row for each of the

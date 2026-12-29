@@ -117,6 +117,11 @@ pub enum ServerMessage {
         result: std::result::Result<Response, ErrorResponse>,
     },
     Event(Event),
+    /// The server ends the connection, and why, for the user to read: the client neither takes
+    /// it for a lost one nor connects again at once.
+    Closing {
+        reason: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

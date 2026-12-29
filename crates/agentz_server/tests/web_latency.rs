@@ -738,6 +738,7 @@ impl WebClient {
                 }
                 (ServerMessage::Response { .. }, _) => {}
                 (ServerMessage::Event(event), _) => on_event(event),
+                (ServerMessage::Closing { reason }, _) => bail!("{reason}"),
             }
         }
     }

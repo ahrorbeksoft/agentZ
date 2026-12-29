@@ -427,9 +427,10 @@ From Zed's guidelines, which this code follows:
   example the open thread is deleted), `window.dispatch_action` starts at the window's root, above
   `Shell`'s `on_action` handlers, and New Thread and similar actions do nothing. Move focus back to
   the shell whenever a focused view is removed.
-- **Lines are `border`, never `border_variant`.** Some themes make `border_variant` darker
-  than the panel (One Dark Pro Night Flat: #181a1f on #1f2227), so rules and dividers drawn
-  in it show as dark grooves where Zed's visible dividers, in `border`, are light.
+- **Lines are `border`, never `border_variant`.** A theme can make `border_variant` darker
+  than the panel (One Dark Pro Night Flat, once among agentZ's, had #181a1f on #1f2227), so
+  rules and dividers drawn in it show as dark grooves where Zed's visible dividers, in
+  `border`, are light. agentZ's own twenty themes don't, but a line has one color.
 - **The built-in fallback theme is also called "One Dark".** Compare themes with `Arc::ptr_eq`,
   not by name.
 - **Some npm agents ship a native binary as their `bin`** (Factory Droid). `registry::runs_with_node`
