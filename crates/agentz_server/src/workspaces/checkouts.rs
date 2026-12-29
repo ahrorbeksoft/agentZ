@@ -69,7 +69,7 @@ pub(crate) async fn repository_git(folder: &Path, data_dir: &Path) -> Result<Pro
 }
 
 /// The branches the repository's checkouts have, as `git worktree list` says.
-async fn checked_out_branches(repo: &Path) -> Result<HashSet<String>> {
+pub(super) async fn checked_out_branches(repo: &Path) -> Result<HashSet<String>> {
     let output = git(repo, &["worktree", "list", "--porcelain"], &[]).await?;
     Ok(parse_worktree_branches(&output))
 }

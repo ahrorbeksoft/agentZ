@@ -673,7 +673,8 @@ there but can't be read stops the server from starting, since an empty store wou
 thread for deleted and remove its files. `state.json` is written only when what it keeps
 changes (`ProjectStore::changed`, `saved_revision`), not for what the server reports as
 threads run (git heads, statuses, terminals' programs and folders, favicons, copy statuses,
-local servers: `runtime_changed`), which clients still hear of through `revision`.
+local servers: `runtime_changed`), which clients still hear of through `revision`. The saver gets
+a copy of the projects once for each batch of input (`save_changes`), not at every change in it.
 
 ## Features
 
@@ -1220,7 +1221,9 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   `SharedSection::AutoArchive`). The server checks at start, as the setting changes and every 10
   minutes, and archives (`ProjectStore::stale_threads`) the agent threads in the thread list
   whose last activity (or creation) is older than that, unless pinned, working, blocked,
-  awaiting input or waiting, open in some client, or with something for their agent to do.
+  awaiting input or waiting, waiting for a limit to reset (`Thread::continues_at`), open in some
+  client, or with something for their agent to do. A thread taken out of the Archived shelf
+  counts from then.
   Workspaces threads, drafts, subthreads and terminal threads are never archived.
 - **Subthreads at once** (Settings › Subthreads, a stepper from 1 to 16, then "No limit" (`None`),
   from which − goes back to 16; 4 by default, `DEFAULT_SUBTHREAD_LIMIT`; picked in
@@ -1350,7 +1353,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   (`ProjectStore::schedule_wake`). Sending a message, pinning or archiving wakes it on the
   server. Opened, a snoozed thread has a notice over its composer, "Snoozed until Wed
   09:00", with Wake Now. Auto-archive counts a snooze as activity until it ends, and waking one
-  by hand too (`Thread::woke_at`).- **Draft rows** (`sidebar/thread_card.rs`, `sidebar/thread_list.rs`, `Machines::typed_drafts`; t3code's `SidebarDraftBlock`): drafts
+  by hand too (`Thread::woke_at`), as it does taking a thread out of the Archived shelf.
+- **Draft rows** (`sidebar/thread_card.rs`, `sidebar/thread_list.rs`, `Machines::typed_drafts`; t3code's `SidebarDraftBlock`): drafts
   (below, under Agent threads) aren't cards. One with text typed in it is a row above the cards,
   as tall as they are, newest first, with its project (not with one selected, as on the cards),
   a gray "Draft" badge at the end of that line
@@ -2071,11 +2075,14 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   a project. Under the rules, "Last run 2h ago. 2.0 GB recovered." and a fold, "Last run:
   2 removed, 2 kept", list each workspace looked at with its thread, the reason ("Archived for
   9 days", "Has uncommitted changes (3 files)"), Removed, Kept or Failed (in red) and its size,
-  50 at most, then "N more results.". A removed workspace stays its project's with the commit
-  it was at, and the thread's next message makes it again (`Server::remake_workspace`,
-  `WorkspaceSetup::remake`, `workspaces::recreate`): a worktree on its branch, a pasture as a
-  new copy put on it, at that commit if the project has it or can fetch it from a remote, or else
-  at its base; if a remote can't be asked, making it fails, to be retried. It's noted as removed
+  50 at most, then "N more results.". A kept one's size is as last measured, by Storage or an
+  earlier run, rather than walked again every hour. A removed workspace stays its project's with
+  the commit and branch it was at (`workspaces::CheckedOut`), and the thread's next message makes
+  it again (`Server::remake_workspace`, `WorkspaceSetup::remake`, `workspaces::recreate`): a
+  worktree on that branch, which its agent may have switched to, a pasture as a new copy put on
+  it, and on no branch if it was on none or another checkout has the branch by then. A branch
+  that's gone starts from that commit if the project has it or can fetch it from a remote, or
+  else from its base; if a remote can't be asked, making it fails, to be retried. It's noted as removed
   before its folder goes, so a server that stops meanwhile still makes it again. Meanwhile the
   thread's activity row says so ("Checking out agentz/fix-login…", "Copying the project…"),
   and a failure shows its step and error with Retry and no Use Local. One removed by hand or by
@@ -4144,7 +4151,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   the composer, its mentions as chips (`message_prompt`), under a chip, "Editing your message
   from 09:45 · replaces 2 messages" with ×; everything from the message on is covered with the
   thread's color at 80%, as Zed covers what its edit replaces, and a click there, ×, or Esc
-  cancels, giving the composer back what was typed before. When files changed since the
+  cancels, giving the composer back what was typed before. When turns changed files since the
   message, an unticked box under the chip, "Put back the 3 files changed since", whose count
   lists them, puts them back before sending. When the live session advertised an ACP rewind
   cursor right before the message (`agent_thread/src/cursors.rs`, Zed's 7de85334; on ACP v2
@@ -4163,9 +4170,12 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   read-only above the edited message. Editing the message again replaces the earlier edit's
   part. An agent's edit (`agentz_thread_edit`) marks the message as that agent's, as any it
   sends (`prompts_from_agents`), so it isn't the user's to edit again nor quoted by a card as
-  what they asked. The files go back to the checkpoint the message's turn started from (Diffs,
-  below);
-  messages sent before these marks have none, so they offer no box.
+  what they asked. The files go back to the checkpoint the message's turn started from (Diffs, below);
+  messages sent before these marks have none, so they offer no box. They go back once the agent
+  has agreed to rewind, or before the new session, and again as they were if a turn started
+  meanwhile and the edit can't be made. When they can't go back once the agent has, the composer
+  keeps the text and says so, and sending it goes on from there without them. While a subthread
+  works in the folder it's refused, as Revert is.
 - **Subchats** (`Request::ForkSubchat`, `Server::fork_subchat`, `projects::Thread::subchat`,
   `agentz_client::Connection::fork_subchat`; t3code's side chat, `useSideChat.ts` and
   `prepareSideChatContext`): a thread on the same agent and account, in the same folder, beside
@@ -6036,20 +6046,38 @@ t3code's checkpoints (`apps/server/src/checkpointing/`).
   between turns aren't the turn's; without one (turn 1, older turns) they diff from the
   previous turn's end. A turn started again before its end was checkpointed keeps its first
   start. Terminal agents' turns take none: they're seen only once working, so a start could
-  take in their first edits. Revert, Edit from Here and the All scope still go by turn ends;
-  the start refs are dropped, kept for Undo Revert and deleted along with their turns'.
-  Revert keeps the folder as it was just before it, with the reverted turns' refs, under
-  `refs/agentz/revert-undo/<machine>/<thread>/` until the thread's next turn starts; Undo Revert
-  (`Request::UndoRevert`) puts both the files and those turn refs back. Each user message's turn
+  take in their first edits. The All scope goes by turn ends, and Revert puts back what its
+  scope shows: the latest turn's changes since its start, or all from the baseline to the last
+  end. The start refs are dropped, kept for Undo Revert and deleted along with their turns'.
+  Revert (`checkpoints/reverts.rs`) keeps the folder as it was just before it, with the
+  reverted turns' refs, under `refs/agentz/revert-undo/<machine>/<thread>/` until the thread's
+  next turn starts; Undo Revert (`Request::UndoRevert`) puts both the files and those turn refs
+  back. The folder as the revert left it is kept there too (`reverted`): files changed since are
+  in no checkpoint, so Undo Revert asks before it discards them (`discard_changes`), and the
+  agents' `agentz_thread_undo_revert` is refused. Each user message's turn
   also marks the checkpoint it started from,
   `refs/agentz/messages/<machine>/<thread>/<entry>` (`checkpoints/messages.rs`), since Revert
   and the agent's own turns shift turn numbers: Edit from Here puts the files back to it, and
-  drops the later turns' checkpoints as Revert does.
+  drops the later turns' checkpoints as Revert does. A thread's refs are read together and
+  written in one `git update-ref --stdin`, all or none (`checkpoints/refs.rs`).
   Folders outside git get none. Git's output is read only 200 ms past its exit
   (`child_process`), so a pipe another process holds can't stall a checkpoint or a task's
   changes, and with them the task's result.
   `checkpoints/file_changes.rs` compares one file as it is now with turn 0's, for the lines an
   opened file marks (`Request::FileChanges`).
+- **Putting files back** (`checkpoints/put_back.rs`, for Revert, Undo Revert and Edit from
+  Here): the folder's tree now is compared with the checkpoint's, and only what differs, and
+  the turns changed (it differs between the checkpoint and the last turn's end), is deleted or
+  written (`git checkout-index` from a private index). Files the turns left alone keep their
+  dates and line endings, and what the user changed since stays. Left alone are files git
+  ignored by the checkpoint's own `.gitignore` files, those above the folder included, however
+  the turn staged or committed them since (t3code's `listIgnoredAtCheckpoint`); submodules' and nested repositories' files, of
+  which a checkpoint has only the commit; and what git couldn't add to either tree (a
+  repository with no commit yet, a file the server may not read), which a checkpoint's message
+  names ("Left out: …") while the rest of the folder still gets one. A file git has come to
+  ignore goes in the pre-revert checkpoint all the same, since its old version is written over
+  it. When a file can't be written, those changed so far go back, and if that fails too, Undo
+  Revert is offered for them.
 - **Terminal agents' turns** (`terminal_requests/agent_detection.rs`, `folders.rs` there): an agent CLI in a terminal thread is
   checkpointed in the folder its shell is in, with turns read by agent detection: the baseline
   once the agent is seen or starts working, then a turn each time working ends. The thread
@@ -6077,6 +6105,8 @@ t3code's checkpoints (`apps/server/src/checkpointing/`).
   or pasture; ACP can't rewind a conversation, so only files go back. A bottom toast offers Undo
   (⌘Z) for 10 seconds, longer while hovered, and the header button reads Undo Revert until the
   thread's next turn drops the server's pre-revert checkpoint (`diff_panel/undo.rs`).
+  Its key works while Changes shows one of them, not behind another tab or Settings. Loads wait
+  for a revert on its way, whose answer they'd otherwise replace.
 - The diff button shows a dot while the panel is hidden and the thread has changed files.
 - Diffs are parsed on the server (`agentz_protocol::diff`), capped at 10 MB of patch.
 - **Changes vs base** (`DiffScope::AgainstBase`, for the thread inspector's "Changes vs
@@ -6108,13 +6138,16 @@ t3code's checkpoints (`apps/server/src/checkpointing/`).
 
 t3code's workspace model, herdr's folder layout and safe removal, cow's pastures.
 
-- A thread works in its project's checkout, a **worktree** (`git worktree add -b agentz/<id>`,
-  submodules recursive), or a **pasture**: cow's `create` (`clonefile(2)` on macOS skipping build
-  folders, `cp --reflink` or a full copy on Linux, a block clone on a Dev Drive or a full copy
-  without build folders on Windows (Windows, above), git fixes, runtime-file cleanup, `.cow.json`
-  `post_clone`, rollback on failure), then switched to its base, leaving out uncommitted
-  changes that don't fit it. A base a branch and a tag both name starts from the branch
-  (`refs/heads/<base>`; git would take the tag).
+- A thread works in its project's checkout, a **worktree** (`git branch agentz/<id>`, then
+  `git worktree add`, submodules recursive; a failed one takes its branch with it, so the same
+  name can be tried again), or a **pasture**: cow's `create` (a copy without build folders:
+  `clonefile(2)` on macOS, `cp --reflink=auto` on Linux, a block clone on a Dev Drive or a full
+  copy on Windows (Windows, above), git fixes, runtime-file cleanup, `.cow.json` `post_clone`,
+  whose failed command's last lines are the error, rollback on failure), then switched to its base, leaving out uncommitted
+  changes that don't fit it. A `post-checkout` hook that fails (git-lfs's without git-lfs)
+  fails neither, as the files are there by then; the log has what it said. A base a branch and
+  a tag both name starts from the branch (`refs/heads/<base>`; git would take the tag), and
+  Sync takes it so too.
 - `workspaces.rs` makes them (pastures in `workspaces/pastures.rs`, branches in
   `workspaces/branches.rs`) and `workspaces/sync.rs` syncs them; `server/workspace_requests.rs` handles the
   requests. Paths are canonicalized (`/private/tmp`).
@@ -6139,8 +6172,13 @@ t3code's workspace model, herdr's folder layout and safe removal, cow's pastures
   thread's title once it has one (`workspaces::branch_for_title`, t3code's), unless the name
   is taken. Existing branches are worked on only in the worktree that has them, and agents'
   threads (`create_threads`) get theirs at once.
-- **Pastures** sync from the project (temporary remote, rebase or merge, abort on conflict) and
-  bring their branch back (cow's `sync` and `extract`).
+- **Pastures** sync from the project (a fetch from its folder, rebase or merge, abort on
+  conflict) and bring their branch back (cow's `sync` and `extract`). A sync is refused while a
+  rebase, merge or the like is paused there, which its abort would end.
+- **Fetches** (`workspaces/branches.rs`) run once more when another fetch moved the same ref,
+  as when several threads start from origin's branch at once, or the connection dropped (t3code's
+  `isRefLockFailure`, `isHttpTransferFailure` and `isSshConnectionDrop`), both tries within two
+  minutes.
 - **What removing loses** (`workspaces/losses.rs`, t3code's `storageCleanup.ts` and its
   `PAUSED_OPERATION_STATES`): a git operation paused halfway (a rebase, merge, cherry-pick,
   revert or bisect), which can leave the status clean and nothing at `HEAD` to push; changed and
@@ -6582,7 +6620,10 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   else v24 downloaded into `node/`.
 - **Merged projects** (`repositories.rs`, `machines::project_groups::build_project_groups`, t3code's
   `projectGrouping.ts` and `normalizeGitRemoteUrl` with their tests): checkouts with the same
-  primary remote are one project; modes `repository`, `repository_path`, `separate`. New Thread
+  primary remote are one project: `origin`, else `upstream`, else the first by name, so a
+  fork's clones are together whether or not each has the original as its `upstream`, and apart
+  from the original's. A login in a remote's web URL is left out of what's kept and sent.
+  Modes `repository`, `repository_path`, `separate`. New Thread
   then asks which checkout. Each server looks a project's repository up again every 15 minutes;
   a lookup git couldn't answer (it didn't start, as when the server is out of file descriptors,
   or took over 10 seconds) keeps the repository it had, so the project stays combined.

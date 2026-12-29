@@ -42,9 +42,9 @@ pub struct Thread {
     /// ([`ProjectStore::switch_thread_agent`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_id: Option<String>,
-    /// The agent's account the thread runs on. `None` is the External account, the agent's
-    /// own login in its normal home. Accounts share no sessions, so another account goes on
-    /// in a session of its own.
+    /// The agent's account the thread runs on. `None` without an agent, and on a thread from
+    /// before agentZ kept accounts, which ran on the agent's own login and is kept to read.
+    /// Accounts share no sessions, so another account goes on in a session of its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<AccountId>,
     /// When the thread was created or its agent last did something.
@@ -72,7 +72,7 @@ pub struct Thread {
     /// The sessions of the agents and accounts the thread went on from, to go back to.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub other_sessions: Vec<AgentSession>,
-    /// Set when the thread is archived; archived threads only show in Thread History.
+    /// Set when the thread is archived; archived threads only show in the Archived shelf.
     #[serde(
         default,
         with = "crate::millis::option",
@@ -148,8 +148,9 @@ pub struct Thread {
         skip_serializing_if = "Option::is_none"
     )]
     pub snoozed_at: Option<SystemTime>,
-    /// When the user last woke the thread (t3code's `lastSnoozeWakeAt`). Auto-archive counts
-    /// its inactivity from then, without moving it in the list as activity would.
+    /// When the user last woke the thread (t3code's `lastSnoozeWakeAt`), or took it out of the
+    /// Archived shelf. Auto-archive counts its inactivity from then, without moving it in the
+    /// list as activity would.
     #[serde(
         default,
         with = "crate::millis::option",
@@ -285,7 +286,7 @@ pub struct ImportedSession {
     /// The project's worktree or pasture the session ran in, or `None` for its own folder.
     pub workspace: Option<PathBuf>,
     pub agent_id: String,
-    /// The account whose home keeps the session, `None` being the External one.
+    /// The account whose home keeps the session, `None` being the agent's own login.
     pub account: Option<AccountId>,
     pub session_id: String,
     pub title: String,

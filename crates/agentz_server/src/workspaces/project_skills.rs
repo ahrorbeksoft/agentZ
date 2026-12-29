@@ -295,37 +295,24 @@ fn parse_block(
     Ok(None)
 }
 
-/// `text` without agentZ's block for `tag`, every other entry kept as it is — including
-/// the tail of a block that was never closed, which stays the user's own text then.
+/// `text` without agentZ's block for `tag`, the one [`parse_block`] read: every other entry is
+/// kept as it is.
 fn remove_block(text: &str, tag: &str) -> String {
     let begin = format!("{MARK} {tag}");
     let end = format!("{MARK_END} {tag}");
-    let mut out = String::new();
-    let mut block: Vec<&str> = Vec::new();
-    let mut in_block = false;
-    for line in text.lines() {
-        if in_block {
-            if line.trim() == end {
-                in_block = false;
-                block.clear();
-            } else {
-                block.push(line);
-            }
+    let mut kept = String::new();
+    let mut lines = text.lines();
+    let mut is_removed = false;
+    while let Some(line) = lines.next() {
+        if !is_removed && line.trim() == begin {
+            lines.by_ref().find(|line| line.trim() == end);
+            is_removed = true;
             continue;
         }
-        if line.trim() == begin {
-            in_block = true;
-            continue;
-        }
-        out.push_str(line);
-        out.push('\n');
+        kept.push_str(line);
+        kept.push('\n');
     }
-    // Never closed: it isn't a block agentZ may remove, so it stays.
-    for line in block {
-        out.push_str(line);
-        out.push('\n');
-    }
-    out
+    kept
 }
 
 /// `link` is the link the record made: under plain directories only, one still leading where
@@ -339,6 +326,24 @@ fn is_recorded(checkout: &Path, record: &Recorded) -> bool {
         return false;
     }
     folder_links::leads_to(&link, &record.target)
+}
+
+/// What `info/exclude` says, `None` when there's none. A link there is refused before it's read:
+/// agentZ writes the file.
+fn read_exclude(exclude: &Path) -> Result<Option<String>> {
+    let read = std::fs::symlink_metadata(exclude).and_then(|metadata| {
+        if metadata.is_file() {
+            std::fs::read_to_string(exclude).map(Some)
+        } else {
+            Ok(None)
+        }
+    });
+    match read {
+        Ok(Some(text)) => Ok(Some(text)),
+        Ok(None) => anyhow::bail!("{} is a link", exclude.display()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).with_context(|| format!("reading {}", exclude.display())),
+    }
 }
 
 /// `text` into `exclude` in one rename: a temporary file of its own name, never a fixed
@@ -381,20 +386,7 @@ pub(crate) fn sync(
     let exclude = info.join("exclude");
     // No link may stand where agentZ writes: not in info's ancestors, and not the file.
     check_directory(common_dir, &info)?;
-    match std::fs::symlink_metadata(&exclude) {
-        Ok(metadata) => anyhow::ensure!(
-            metadata.is_file() && !metadata.is_symlink(),
-            "{} is a link",
-            exclude.display()
-        ),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error).with_context(|| format!("reading {}", exclude.display())),
-    }
-    let text = match std::fs::read_to_string(&exclude) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(error) => return Err(error).with_context(|| format!("reading {}", exclude.display())),
-    };
+    let text = read_exclude(&exclude)?.unwrap_or_default();
     let recorded = parse_block(&text, &tag, prefix, context)?.unwrap_or_default();
     let wanted: BTreeSet<(PathBuf, PathBuf)> = if share {
         let mut wanted = BTreeSet::new();
@@ -500,19 +492,8 @@ pub(crate) fn retag(checkout: &Path, source: &Path) -> Result<()> {
     let exclude = info.join("exclude");
     check_directory(checkout, &info)
         .with_context(|| format!("{} is not a plain directory", info.display()))?;
-    match std::fs::symlink_metadata(&exclude) {
-        Ok(metadata) => anyhow::ensure!(
-            metadata.is_file() && !metadata.is_symlink(),
-            "{} is a link",
-            exclude.display()
-        ),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error).with_context(|| format!("reading {}", exclude.display())),
-    }
-    let text = match std::fs::read_to_string(&exclude) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error).with_context(|| format!("reading {}", exclude.display())),
+    let Some(text) = read_exclude(&exclude)? else {
+        return Ok(());
     };
     let from = tag(source);
     let to = tag(checkout);

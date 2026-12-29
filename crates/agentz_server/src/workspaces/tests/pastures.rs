@@ -1,20 +1,24 @@
 //! Pastures' tests: cloning, removing, syncing and bringing work back, and `.cow.json`'s
 //! patterns.
 
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 use agentz_protocol::workspace::{PastureSupport, WorkspaceRemoval};
 
 use super::super::pastures::expand_pattern;
 use super::super::*;
 use super::{repository, run};
 
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 #[tokio::test]
 async fn pastures_clone_everything_and_bring_work_back() {
     let root = tempfile::tempdir().expect("temp dir");
     let repo = repository(root.path()).await;
+    // For the rebase's commits, in the pasture too.
+    run(&repo, &["config", "user.name", "test"]).await;
+    run(&repo, &["config", "user.email", "test@example.com"]).await;
     let data_dir = root.path().join("data");
     std::fs::write(repo.join(".env"), "SECRET=1\n").expect("write");
+    std::fs::write(repo.join("--reflink"), "odd\n").expect("write");
     std::fs::write(repo.join("server.pid"), "123\n").expect("write");
     std::fs::create_dir_all(repo.join("target/debug")).expect("create");
     std::fs::write(repo.join("target/debug/app"), "binary").expect("write");
@@ -26,10 +30,13 @@ async fn pastures_clone_everything_and_bring_work_back() {
     .expect("write");
     run(&repo, &["worktree", "add", "-q", "-b", "other", "../other"]).await;
 
-    assert_eq!(
-        project_git(&repo, &data_dir).await.pastures,
-        PastureSupport::CopyOnWrite
-    );
+    // Whether the disk shares what's copied depends on its file system.
+    let support = project_git(&repo, &data_dir).await.pastures;
+    if cfg!(target_os = "macos") {
+        assert_eq!(support, PastureSupport::CopyOnWrite);
+    } else {
+        assert!(!matches!(support, PastureSupport::Unsupported(_)));
+    }
     let pasture = create(NewWorkspace {
         kind: WorkspaceKind::Pasture,
         repo: repo.clone(),
@@ -48,6 +55,7 @@ async fn pastures_clone_everything_and_bring_work_back() {
         Some(branch.clone())
     );
     assert!(path.join(".env").exists(), "untracked files come along");
+    assert!(path.join("--reflink").exists());
     assert!(
         !path.join("server.pid").exists(),
         "runtime files are removed"
@@ -82,6 +90,7 @@ async fn pastures_clone_everything_and_bring_work_back() {
     // Untracked files left from the clone.
     std::fs::remove_file(path.join("ready")).expect("remove");
     std::fs::remove_file(path.join(".cow.json")).expect("remove");
+    std::fs::remove_file(path.join("--reflink")).expect("remove");
     let removal = remove(&repo, &pasture, false).await.expect("removes");
     assert_eq!(removal, WorkspaceRemoval::Removed);
     assert!(!path.exists());
@@ -119,6 +128,34 @@ async fn sync_undoes_conflicts() {
     assert!(run(&pasture, &["status", "--porcelain"]).await.is_empty());
 }
 
+/// A rebase or merge the user or an agent paused can have a clean status, and isn't sync's to
+/// end: aborting it would throw away what was resolved and committed so far.
+#[tokio::test]
+async fn sync_leaves_a_paused_operation_alone() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let repo = repository(root.path()).await;
+    run(&repo, &["commit", "-q", "--allow-empty", "-m", "second"]).await;
+    // Stopped after its commit, as `edit` stops it, then reworked.
+    assert!(
+        git(&repo, &["rebase", "--exec", "false", "HEAD~1"], &[])
+            .await
+            .is_err()
+    );
+    std::fs::write(repo.join("README.md"), "# Reworked\n").expect("write");
+    run(&repo, &["commit", "-q", "--amend", "-a", "-m", "reworked"]).await;
+    let head = run(&repo, &["rev-parse", "HEAD"]).await;
+    assert!(run(&repo, &["status", "--porcelain"]).await.is_empty());
+
+    for merge in [false, true] {
+        let error = sync(&repo, &repo, "main", merge)
+            .await
+            .expect_err("a rebase is paused");
+        assert!(format!("{error:#}").contains("rebase"), "{error:#}");
+        assert_eq!(run(&repo, &["rev-parse", "HEAD"]).await, head);
+        assert!(repo.join(".git/rebase-merge").exists());
+    }
+}
+
 #[tokio::test]
 async fn copies_switch_to_their_base_leaving_out_what_does_not_fit() {
     let root = tempfile::tempdir().expect("temp dir");
@@ -134,7 +171,7 @@ async fn copies_switch_to_their_base_leaving_out_what_does_not_fit() {
     std::fs::write(repo.join("added.txt"), "mine\n").expect("write");
     std::fs::write(repo.join(".gitignore"), ".env\n").expect("write");
 
-    switch_copy(&repo, "agentz/copy", "other", false)
+    switch_copy(&repo, Switch::New("agentz/copy"), "other")
         .await
         .expect("switches");
     assert_eq!(
@@ -154,6 +191,31 @@ async fn copies_switch_to_their_base_leaving_out_what_does_not_fit() {
         ".env\n",
         "a change that fits is kept"
     );
+}
+
+/// A failed setup command takes the pasture with it, so its error says why it failed.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_failing_setup_command_says_why() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let repo = repository(root.path()).await;
+    std::fs::write(
+        repo.join(".cow.json"),
+        r#"{"post_clone": {"run": ["echo installing; echo no such package >&2; exit 3"]}}"#,
+    )
+    .expect("write");
+    let error = create(NewWorkspace {
+        kind: WorkspaceKind::Pasture,
+        repo,
+        data_dir: root.path().join("data"),
+        base: None,
+        branch: None,
+        submodules: false,
+    })
+    .await
+    .err()
+    .expect("the command fails");
+    assert!(error.to_string().ends_with(": no such package"), "{error}");
 }
 
 #[test]
