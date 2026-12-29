@@ -21,7 +21,6 @@ use crate::checkpoints::Checkpoints;
 use crate::continuations;
 use crate::mcp_servers;
 use crate::orchestration_instructions::NATIVE_SUBAGENTS_VARIABLE;
-use crate::transcripts;
 
 use super::instructions::give_thread_instructions;
 use super::{Input, Server};
@@ -362,25 +361,9 @@ impl Server {
     /// it still queued, and puts it in the thread. Until then the session waits to open: an
     /// agent's replay added first would be replaced by what the read then returned.
     pub(super) fn load_transcript(&self, thread_id: ThreadId) {
-        let data_dir = self.data_dir.clone();
-        let saver = self.transcript_saver.handle();
+        let transcript = self.read_transcript(thread_id);
         self.spawn_then(
-            async move {
-                let read = tokio::task::spawn_blocking(move || {
-                    if let Some(saver) = saver {
-                        saver.flush_thread(thread_id);
-                    }
-                    transcripts::load(&data_dir, thread_id).log_err().flatten()
-                })
-                .await;
-                match read {
-                    Ok(transcript) => transcript,
-                    Err(error) => {
-                        log::error!("failed to read a transcript: {error}");
-                        None
-                    }
-                }
-            },
+            async move { transcript.await.log_err().flatten() },
             move |server, transcript| {
                 let connection = ConnectionId::Thread(thread_id);
                 // Ended subagents' cards go over what was kept: added before it, the restore

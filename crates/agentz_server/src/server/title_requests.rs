@@ -5,12 +5,11 @@
 use agentz_protocol::Response;
 use agentz_protocol::thread::{Entry, without_handoff};
 use agentz_protocol::title_generation::TitleGeneration;
-use anyhow::{Context as _, Result, anyhow};
+use anyhow::{Result, anyhow};
 use projects::ThreadId;
 
 use super::{ClientId, Server, thread_title_from_prompt};
 use crate::title_generation::{self, Speaker};
-use crate::transcripts;
 
 /// How often a thread's title may fail before the CLI isn't asked for it any more: one that's
 /// logged out or uninstalled would otherwise run after every turn.
@@ -156,26 +155,16 @@ impl Server {
             .threads
             .get(&thread_id)
             .map(|thread| title_messages(thread.entries()));
-        let data_dir = self.data_dir.clone();
-        let transcript_saver = self.transcript_saver.handle();
+        let transcript = self.read_transcript(thread_id);
         let search_path = self.title_generation_path.clone();
         self.spawn_then(
             async move {
                 let messages = match loaded {
                     Some(messages) => messages,
-                    None => {
-                        let read = move || {
-                            if let Some(saver) = transcript_saver {
-                                saver.flush_thread(thread_id);
-                            }
-                            transcripts::load(&data_dir, thread_id)
-                        };
-                        tokio::task::spawn_blocking(read)
-                            .await
-                            .context("reading the transcript")??
-                            .map(|transcript| title_messages(&transcript.entries))
-                            .unwrap_or_default()
-                    }
+                    None => transcript
+                        .await?
+                        .map(|transcript| title_messages(&transcript.entries))
+                        .unwrap_or_default(),
                 };
                 let contents = title_generation::thread_context(&messages);
                 if contents.is_empty() {

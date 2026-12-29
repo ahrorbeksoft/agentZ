@@ -136,7 +136,7 @@ pub enum MachineStatus {
 
 /// Why the wait before reconnecting was cut short.
 #[derive(Debug, PartialEq)]
-enum Retry {
+pub(crate) enum Retry {
     /// The user fixed what needed attention: the backoff starts over.
     Asked,
     /// The Mac woke: the network may need a moment, and the backoff stays.

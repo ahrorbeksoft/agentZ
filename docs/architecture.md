@@ -676,8 +676,10 @@ there but can't be read stops the server from starting, since an empty store wou
 thread for deleted and remove its files. `state.json` is written only when what it keeps
 changes (`ProjectStore::changed`, `saved_revision`), not for what the server reports as
 threads run (git heads, statuses, terminals' programs and folders, favicons, copy statuses,
-local servers: `runtime_changed`), which clients still hear of through `revision`. The saver gets
-a copy of the projects once for each batch of input (`save_changes`), not at every change in it.
+local servers: `runtime_changed`), which clients still hear of through `revision`. When a terminal
+last printed is saved with the next change, or as the server stops (`record_terminal_activity`).
+The saver gets a copy of the projects once for each batch of input (`save_changes`), not at every
+change in it.
 
 ## Features
 
