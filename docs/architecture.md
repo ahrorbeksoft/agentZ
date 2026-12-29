@@ -6276,7 +6276,7 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   covers it (Releases and installing) and Settings › Machines offers Update Server, which
   restarts a server without the `hand_off` capability (Updating by restarting, below). When
   handing off fails, the old server keeps running its terminals
-  and agents (herdr's failed live handoff), and the app asks at once in its confirm dialog
+  and agents, with the messages queued for them (herdr's failed live handoff), and the app asks at once in its confirm dialog
   (`ConfirmRequest::restart_after_failed_handoff`, `handoff_failed_message`; herdr's "stop the
   old server now? [y/N]", `design/planned-ui` topic 15 A): "Couldn't hand over to the new
   server", "The server on This Mac is still v0.4.2, so nothing stopped. Restarting starts

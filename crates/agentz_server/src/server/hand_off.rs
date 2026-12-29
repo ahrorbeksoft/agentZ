@@ -19,7 +19,7 @@ use collections::HashSet;
 use projects::ThreadId;
 
 use super::instructions::give_thread_instructions;
-use super::{ClientId, ConnectionId, Server};
+use super::{ClientId, ConnectionId, FollowUp, Server};
 use crate::handoff::{self, AgentPipes, HandedOffThread, Handover, Manifest};
 
 /// How long threads get to pause; those that haven't by then end with this server.
@@ -243,11 +243,11 @@ impl Server {
             terminals.push(terminal);
             ptys.push(pty);
         }
-        let follow_ups = self
-            .follow_ups
-            .iter_mut()
-            .map(|(thread_id, follow_ups)| (*thread_id, follow_ups.drain(..).collect()))
+        let follow_ups: Vec<(ThreadId, Vec<FollowUp>)> = std::mem::take(&mut self.follow_ups)
+            .into_iter()
+            .map(|(thread_id, queue)| (thread_id, queue.into()))
             .collect();
+        let handed_follow_ups = follow_ups.clone();
         let manifest = Manifest {
             pages: pending.pages_listener.is_some(),
             exit_listeners: pending.exit_sockets.len(),
@@ -291,7 +291,9 @@ impl Server {
                 .map_err(anyhow::Error::from)
                 .and_then(|handover| handover)
             },
-            move |server, handover| server.finish_hand_off(reply, keys, threads, handover),
+            move |server, handover| {
+                server.finish_hand_off(reply, keys, threads, handed_follow_ups, handover)
+            },
         );
     }
 
@@ -300,6 +302,7 @@ impl Server {
         reply: HandOffReply,
         keys: Vec<TerminalKey>,
         threads: Vec<ThreadId>,
+        follow_ups: Vec<(ThreadId, Vec<FollowUp>)>,
         handover: Result<(Handover, bool)>,
     ) {
         self.handing_off = false;
@@ -344,8 +347,25 @@ impl Server {
                     }
                 }
                 self.resume_terminals(&keys);
+                self.queue_again(follow_ups);
                 reply(self, Err(error.context("handing off to the new server")));
             }
+        }
+    }
+
+    /// Queues what was handed to a server that didn't take over again, before what came since.
+    fn queue_again(&mut self, follow_ups: Vec<(ThreadId, Vec<FollowUp>)>) {
+        for (thread_id, handed) in follow_ups {
+            if self.projects.thread(thread_id).is_none() {
+                continue;
+            }
+            let queue = self.follow_ups.entry(thread_id).or_default();
+            let since = std::mem::take(queue);
+            // Word of a task's end is queued again by itself.
+            queue.extend(handed.into_iter().filter(|follow_up| {
+                follow_up.task.is_none() || since.iter().all(|new| new.task != follow_up.task)
+            }));
+            queue.extend(since);
         }
     }
 
