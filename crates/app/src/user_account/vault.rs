@@ -8,6 +8,7 @@ use agentz_protocol::agents::AgentId;
 use agentz_protocol::models::{FavoriteModel, ModelPreferences};
 use serde::{Deserialize, Serialize};
 
+use super::model_defaults::merge_model_preferences;
 use crate::app_settings::{
     AppSettings, ArtifactAutoOpen, MachineProfile, PlaySound, ThemeMode, ThreadPanelPart,
     UsageWindow,
@@ -471,7 +472,8 @@ pub(crate) fn capture_local_vault(
 /// devices don't clobber each other (`design/user-account`, topic 5 B).
 /// `local` merged with `remote`. `base` is the vault this device last had from the account:
 /// a machine's route settings changed here since (a route switched on or off, held,
-/// reordered) are kept over the account's, and with no base known, this device's win.
+/// reordered) are kept over the account's, and with no base known, this device's win. So is
+/// each agent's models changed here since.
 pub(crate) fn merge_vaults(
     local: &VaultPayload,
     remote: &VaultPayload,
@@ -494,10 +496,10 @@ pub(crate) fn merge_vaults(
             remote.shared_setup.as_ref(),
             |s| s.updated_at,
         ),
-        agent_defaults: newest_by(
+        agent_defaults: merge_model_preferences(
             local.agent_defaults.as_ref(),
             remote.agent_defaults.as_ref(),
-            |d| d.updated_at,
+            base,
         ),
     }
 }
@@ -548,7 +550,11 @@ fn keep_route_edits(
     }
 }
 
-fn newest_by<T: Clone>(local: Option<&T>, remote: Option<&T>, ts: impl Fn(&T) -> i64) -> Option<T> {
+pub(super) fn newest_by<T: Clone>(
+    local: Option<&T>,
+    remote: Option<&T>,
+    ts: impl Fn(&T) -> i64,
+) -> Option<T> {
     match (local, remote) {
         (Some(l), Some(r)) => Some(if ts(l) >= ts(r) { l.clone() } else { r.clone() }),
         (Some(l), None) => Some(l.clone()),

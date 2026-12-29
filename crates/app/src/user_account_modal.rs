@@ -778,4 +778,4 @@ pub(crate) fn saved_machines(count: usize) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -313,6 +313,15 @@ impl UserAccountStore {
             .map(|session| &mut session.model_defaults)
     }
 
+    /// The account has a vault, which hasn't been read since the app started.
+    pub(super) fn is_vault_unread(&self) -> bool {
+        self.last_remote_vault.is_none()
+            && self
+                .session
+                .as_ref()
+                .is_some_and(|session| session.last_revision > 0)
+    }
+
     pub(super) fn persist_session(&self) {
         if !self.persist {
             return;
@@ -734,6 +743,7 @@ impl UserAccountStore {
                     current.last_synced_at = next.last_synced_at;
                     current.categories = next.categories;
                     current.removed_machines = next.removed_machines;
+                    current.model_defaults = next.model_defaults;
                     if let Some(at) = next.last_synced_at
                         && matches!(self.status, SyncStatus::Idle | SyncStatus::Synced { .. })
                     {
@@ -1048,7 +1058,7 @@ impl UserAccountStore {
         self.status = SyncStatus::Syncing;
         cx.notify();
         let api = self.api.clone();
-        let needs_remote_hydration = self.last_remote_vault.is_none() && session.last_revision > 0;
+        let needs_remote_hydration = self.is_vault_unread();
         let local_snapshot = self.capture_current_vault(cx);
         let (base, edits) = (self.last_remote_vault.clone(), self.local_edits);
 

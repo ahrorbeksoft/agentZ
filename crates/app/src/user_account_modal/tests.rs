@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
-use http_client::{AsyncBody, FakeHttpClient, Response, StatusCode};
+use http_client::{AsyncBody, FakeHttpClient, HttpClient, Response, StatusCode};
 
 use super::*;
 use crate::user_account::{AccountApi, init_with_client};
@@ -138,10 +138,10 @@ fn a_password_isnt_sent_with_too_little_or_too_much_protection(cx: &mut TestAppC
 
 /// The account server's side of a password: what it was last given, and the vault under it.
 #[derive(Default)]
-struct Kept {
+pub(crate) struct Kept {
     client_salt: String,
     kdf_iterations: u64,
-    revision: u64,
+    pub(crate) revision: u64,
     nonce: String,
     ciphertext: String,
     /// Holds the answer to a new password until it's dropped.
@@ -149,7 +149,7 @@ struct Kept {
 }
 
 /// An account server with one account, which keeps what it's given.
-fn keeping_account(cx: &mut TestAppContext) -> Arc<Mutex<Kept>> {
+pub(crate) fn keeping_server() -> (Arc<Mutex<Kept>>, Arc<dyn HttpClient>) {
     use futures::AsyncReadExt as _;
 
     let kept = Arc::<Mutex<Kept>>::default();
@@ -216,6 +216,11 @@ fn keeping_account(cx: &mut TestAppContext) -> Arc<Mutex<Kept>> {
             }
         }
     });
+    (kept, http)
+}
+
+fn keeping_account(cx: &mut TestAppContext) -> Arc<Mutex<Kept>> {
+    let (kept, http) = keeping_server();
     cx.update(|cx| {
         crate::init_for_test(cx);
         super::init(cx);
