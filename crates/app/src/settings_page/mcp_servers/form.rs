@@ -206,6 +206,7 @@ impl SettingsPage {
 
     pub(super) fn close_mcp_server_form(&mut self, cx: &mut Context<Self>) {
         self.mcp_servers_page = McpServersPage::List;
+        self.mcp_server_error = None;
         cx.notify();
     }
 
@@ -369,6 +370,8 @@ impl SettingsPage {
         let error = form
             .error
             .clone()
+            // What its Log Out, Cancel or Authenticate failed with.
+            .or_else(|| self.mcp_server_error.clone())
             .map(|error| render_error(error, "mcp-server-form-error"));
         let is_saving = form.saving.is_some();
         let actions = h_flex()

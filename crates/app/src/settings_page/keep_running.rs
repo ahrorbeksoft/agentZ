@@ -101,7 +101,12 @@ impl SettingsPage {
         cx.notify();
     }
 
-    pub(super) fn render_keep_running_row(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// `names_computer` says whose server it is, where the page is of every machine.
+    pub(super) fn render_keep_running_row(
+        &self,
+        names_computer: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let keep_running = &self.keep_running;
         let description = if cfg!(windows) {
             "Starts the server when you log in, so scripts and other devices reach it with \
@@ -112,6 +117,11 @@ impl SettingsPage {
         } else {
             "Starts the server when you log in and starts it again if it stops, so scripts and \
              other devices reach it with agentZ closed."
+        };
+        let description = if names_computer {
+            description.replacen("the server", "this computer's server", 1)
+        } else {
+            description.to_string()
         };
         let status = match keep_running.changing_to {
             Some(true) => Some(("Installing the service…".into(), Color::Muted)),

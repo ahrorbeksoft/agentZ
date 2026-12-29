@@ -46,7 +46,7 @@ pub(super) fn text_size_description(is_mac: bool) -> String {
 
 /// The most surfaces a row holds, the least a card takes, and the space around it.
 const SURFACE_COLUMNS: usize = 5;
-const SURFACE_MIN_WIDTH: Pixels = px(112.);
+const SURFACE_MIN_WIDTH: Rems = rems(7.);
 const SURFACE_GAP: Pixels = px(8.);
 const ACCENT_DOT: Pixels = px(11.);
 
@@ -225,7 +225,7 @@ impl SettingsPage {
         let id = SharedString::from(format!("surface-{}", name.to_lowercase().replace(' ', "-")));
         let swatch = |color: Hsla| {
             div()
-                .size(px(14.))
+                .size(rems_from_px(14_f32))
                 .flex_none()
                 .rounded_sm()
                 .bg(color)
@@ -266,7 +266,13 @@ impl SettingsPage {
                     .gap_1p5()
                     .child(swatch(colors.panel_background))
                     .child(swatch(colors.elevated_surface_background))
-                    .child(div().size(px(14.)).flex_none().rounded_sm().bg(accent))
+                    .child(
+                        div()
+                            .size(rems_from_px(14_f32))
+                            .flex_none()
+                            .rounded_sm()
+                            .bg(accent),
+                    )
                     .child(div().flex_1())
                     .when(is_picked, |row| {
                         row.child(
@@ -278,7 +284,7 @@ impl SettingsPage {
             )
             .child(
                 div()
-                    .text_size(px(12.5))
+                    .text_size(rems_from_px(12.5_f32))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(text)
                     // The longest name just fits a card of the narrowest five.

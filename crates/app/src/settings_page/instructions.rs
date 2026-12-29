@@ -34,8 +34,12 @@ pub(super) struct PendingInstructions {
     rev: usize,
 }
 
+/// How long the server's echo of an older save may still come after a newer one.
+const ECHO_WAIT: Duration = Duration::from_secs(10);
+
 /// The texts the shown scope is known to have had: the one the editor was filled with, and
-/// those saved from it since.
+/// those saved from it since. Only the newest is left once no older one's echo can come any
+/// more, so the same text set again from elsewhere shows.
 pub(super) struct KnownInstructions {
     scope: sharing::MachineScope,
     texts: Vec<String>,
@@ -199,18 +203,42 @@ impl SettingsPage {
             return;
         };
         let pending = self.instructions_pending.remove(pos);
-        self.know_instructions(pending.scope, &pending.settings.text);
+        self.know_instructions(pending.scope, &pending.settings.text, cx);
         self.write_instructions(pending.scope, pending.settings, cx);
     }
 
     /// Notes a text this page saves, so it isn't taken for a change from elsewhere.
-    fn know_instructions(&mut self, scope: sharing::MachineScope, text: &str) {
+    fn know_instructions(
+        &mut self,
+        scope: sharing::MachineScope,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(known) = &mut self.instructions_known
             && known.scope == scope
         {
             // The newest last, as what the editor holds.
             known.texts.retain(|known| known != text);
             known.texts.push(text.to_string());
+        }
+        cx.spawn({
+            let text = text.to_string();
+            async move |this, cx| {
+                cx.background_executor().timer(ECHO_WAIT).await;
+                this.update(cx, |this, cx| this.forget_older_instructions(&text, cx))
+                    .ok();
+            }
+        })
+        .detach();
+    }
+
+    /// Ends the wait for echoes after the save of `text`, unless a newer save has its own.
+    fn forget_older_instructions(&mut self, text: &str, cx: &mut Context<Self>) {
+        if let Some(known) = &mut self.instructions_known
+            && known.texts.last().is_some_and(|last| last == text)
+        {
+            known.texts.drain(..known.texts.len() - 1);
+            self.follow_instructions(cx);
         }
     }
 
@@ -401,7 +429,7 @@ impl SettingsPage {
                                 text: this.instructions_input.read(cx).text().to_string(),
                                 also_agents_own: *state == ToggleState::Selected,
                             };
-                            this.know_instructions(scope, &scope_settings.text);
+                            this.know_instructions(scope, &scope_settings.text, cx);
                             this.write_instructions(scope, scope_settings, cx);
                         }),
                     ),

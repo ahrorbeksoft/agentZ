@@ -51,6 +51,7 @@ impl Render for Meters {
                 "usage",
                 &self.windows,
                 px(132.),
+                true,
                 now,
                 cx,
             ))

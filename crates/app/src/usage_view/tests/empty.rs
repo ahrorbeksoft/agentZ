@@ -211,3 +211,25 @@ fn machines_left_out_with_limits_are_told(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("empty-page").is_none());
     assert!(cx.debug_bounds("usage-mock-remote-1-1").is_some());
 }
+
+/// The message goes while its button has the keys: the sheet takes them, so Escape still
+/// closes it.
+#[gpui::test]
+fn the_keys_come_back_as_the_button_goes(cx: &mut TestAppContext) {
+    let machines = vec![Machine::new(MachineId::Local, vec![mock_listing()])];
+    let (view, _, cx) = sheet(machines, cx);
+    cx.simulate_keystrokes("tab");
+    view.update_in(cx, |view, window, _| {
+        assert!(view.button_focus.is_focused(window));
+    });
+    cx.update(|_, cx| {
+        let mut machines = machine_filter(cx);
+        machines.set_shown(&MachineId::Local, false);
+        sheet_header::set_machine_filter(machines, cx);
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("usage-add-account").is_none());
+    view.update_in(cx, |view, window, _| {
+        assert!(view.focus_handle.is_focused(window));
+    });
+}

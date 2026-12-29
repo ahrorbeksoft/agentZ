@@ -99,6 +99,11 @@ impl UsageStatsStore {
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_machines_for_test(&mut self, machines: Vec<MachineStats>) {
+        self.machines = machines;
+    }
+
     /// Every machine, in the machines' order, with its state and answer.
     pub fn machines(&self) -> &[MachineStats] {
         &self.machines
@@ -225,13 +230,22 @@ impl UsageStatsStore {
     }
 
     /// Whether every machine has answered and none of its agents used anything in the range,
-    /// counting their use outside agentZ or not.
-    pub fn has_no_usage(&self, include_external: bool) -> bool {
+    /// counting their use outside agentZ or not. One that `is_shown` leaves out and can't
+    /// answer isn't waited for.
+    pub fn has_no_usage(
+        &self,
+        include_external: bool,
+        is_shown: impl Fn(&MachineId) -> bool,
+    ) -> bool {
         let counts =
             |account: &UsageAccount| include_external || *account != UsageAccount::External;
         !self.machines.is_empty()
             && self.machines.iter().all(|machine| {
-                machine.state.is_done()
+                let cant_answer = matches!(
+                    machine.state,
+                    MachineState::CantBeReached | MachineState::UpdateRequired
+                );
+                (machine.state.is_done() || (cant_answer && !is_shown(&machine.machine)))
                     && machine.answer.as_ref().is_none_or(|answer| {
                         !answer
                             .buckets

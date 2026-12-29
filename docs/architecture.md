@@ -1630,7 +1630,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   ("read 2m ago") before a ⋯ menu (Rename in place, Use for New Threads, Color, Refresh Usage,
   Open Usage Page, Show in Finder, Log Out, Remove Account), its limits (see Limit meters
   below), and under a hairline its settings as small rows with their menus at the right
-  (`render_card_setting`). With several accounts (topic 5), they're lines instead, in the
+  (`card_row`). With several accounts (topic 5), they're lines instead, in the
   order they were added (`SettingsPage::render_account_lines`, each line a row of the page's
   list, drawn as one table): the avatar, name, tags ("Default" on the one new threads take),
   email and plan, a cell per window (`render_limit_cell`), and a chevron. A line opens an
@@ -2024,7 +2024,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   design/planned-ui 14 C), which deletes a pasture's build output, keeping it, once no thread
   working there has had activity for that long (a pasture no thread works in has none to go
   by and is left), at the end of each run. Then "Clean build output" (14 A, cow's `clean`):
-  "Deletes target, .build, DerivedData and .turbo in every pasture, keeping the pastures. 6.1
+  "Deletes what builds left behind (target, .build, DerivedData, .turbo) in every pasture. 6.1
   GB now." with Clean Now (`Request::CleanBuildOutput(None)`, answered with the bytes freed),
   after which it reads "Freed 6.1 GB." while the page is open; a pasture whose thread is
   working is skipped, as is one being removed. A change shows at once and goes to the server
@@ -4224,8 +4224,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   windows past their reset) on a borderless button like the pickers' beside it, its icon in the
   meters' amber or red once the window warns, with the window's name in its tooltip ("Weekly: 3% left").
   Which window is Settings › Threads › Usage shown in the composer
-  (`AppSettings::usage_window`, `usage_limits::shown_window`), which the agent picker's rows
-  follow too: the current session, the account's shortest window (the 5-hour one), unless a
+  (`AppSettings::usage_window`, `usage_limits::shown_window`), which a phone's Thread settings
+  follows too: the current session, the account's shortest window (the 5-hour one), unless a
   longer window is used up (then the one that resets last, since nothing works until it does),
   or the lowest of them all. It shows once the account has a
   read, and not while it's found logged out. A click opens that account's windows, as

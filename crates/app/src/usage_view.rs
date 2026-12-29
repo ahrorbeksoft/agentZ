@@ -655,8 +655,8 @@ impl Render for UsageView {
         } else {
             self.render_page(&agents, window, cx)
         };
-        // The message went as limits came in, and with it what had the keys.
-        if !agents.is_empty() && self.button_focus.is_focused(window) {
+        // The message went, or its button did, and with it what had the keys.
+        if !self.has_empty_button(cx) && self.button_focus.is_focused(window) {
             cx.defer_in(window, |this, window, cx| {
                 window.focus(&this.focus_handle, cx)
             });

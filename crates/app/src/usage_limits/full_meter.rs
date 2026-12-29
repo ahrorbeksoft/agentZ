@@ -22,12 +22,15 @@ const USED_UP_TINT: f32 = 0.16;
 
 /// The windows side by side in cards of one width: one across, two for two or four windows, else
 /// three, and fewer where they'd be narrower than `least_width`. `card` starts the cards'
-/// names in tests and `key` their bars' (`{card}-window-0`, `limit-{key}-bar-0`).
+/// names in tests and `key` their bars' (`{card}-window-0`, `limit-{key}-bar-0`). A card says
+/// more as it's pointed at; `in_hover_row`, only its bar does, since the row around it opens a
+/// card of its own.
 pub(crate) fn render_full_meters(
     card: &str,
     key: &str,
     windows: &[LimitWindow],
     least_width: Pixels,
+    in_hover_row: bool,
     now: SystemTime,
     cx: &App,
 ) -> Div {
@@ -53,9 +56,15 @@ pub(crate) fn render_full_meters(
         .mr(-METER_GAP)
         .mb(-METER_GAP)
         .children(windows.iter().enumerate().map(|(index, window)| {
-            cell()
-                .pb(METER_GAP)
-                .child(render_full_meter(card, key, index, window, now, cx))
+            cell().pb(METER_GAP).child(render_full_meter(
+                card,
+                key,
+                index,
+                window,
+                in_hover_row,
+                now,
+                cx,
+            ))
         }))
         // Of no height: they hold the places a last line leaves free, so its cards are as wide
         // as those over them.
@@ -69,6 +78,7 @@ fn render_full_meter(
     key: &str,
     index: usize,
     window: &LimitWindow,
+    in_hover_row: bool,
     now: SystemTime,
     cx: &App,
 ) -> AnyElement {
@@ -130,7 +140,9 @@ fn render_full_meter(
         .bg(colors.editor_background)
         .border_1()
         .border_color(colors.border)
-        .tooltip(limit_tooltip(window, now))
+        .when(!in_hover_row, |card| {
+            card.tooltip(limit_tooltip(window, now))
+        })
         .child(
             h_flex()
                 // The pill is lower than a figure; the bars side by side line up all the same.
@@ -156,7 +168,12 @@ fn render_full_meter(
                         .child(number),
                 ),
         )
-        .child(render_limit_bar(key, index, window, now, METER_HEIGHT, cx))
+        .child(
+            div()
+                .id(SharedString::from(format!("{card}-bar-{index}")))
+                .when(in_hover_row, |bar| bar.tooltip(limit_tooltip(window, now)))
+                .child(render_limit_bar(key, index, window, now, METER_HEIGHT, cx)),
+        )
         .child(
             h_flex()
                 .flex_wrap()

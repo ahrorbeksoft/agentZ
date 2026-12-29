@@ -277,6 +277,7 @@ impl UsageView {
                         &key,
                         &windows,
                         LEAST_METER_WIDTH,
+                        true,
                         now,
                         cx,
                     )),

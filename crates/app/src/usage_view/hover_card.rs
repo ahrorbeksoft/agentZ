@@ -118,7 +118,8 @@ impl Render for AccountHoverCard {
         let has_more = limit_resets.is_some() || extra_usage.is_some();
         let border = cx.theme().colors().border;
         tooltip_container(cx, |container, cx| {
-            container.child(
+            // The meters it covers have tooltips of their own, which would take its place.
+            container.occlude().child(
                 v_flex()
                     .debug_selector(move || selector)
                     .w(CARD_WIDTH)

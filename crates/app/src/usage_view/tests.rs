@@ -625,3 +625,19 @@ fn the_pace_is_not_cut_off_three_across(cx: &mut TestAppContext) {
         );
     }
 }
+
+/// The card opens from anywhere on the row but the bars, its meters included, and stays while
+/// the pointer is on it over a meter.
+#[gpui::test]
+fn a_rows_hover_card_opens_over_its_meters(cx: &mut TestAppContext) {
+    let (_, cx) = usage_sheet(cx);
+    let meter = bounds(cx, "usage-mock-local-1-window-0");
+    cx.simulate_mouse_move(
+        gpui::point(meter.left() + px(20.), meter.top() + px(6.)),
+        None,
+        Modifiers::none(),
+    );
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("usage-mock-local-1-card").is_some());
+}

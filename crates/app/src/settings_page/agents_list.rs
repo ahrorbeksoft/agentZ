@@ -359,8 +359,9 @@ impl SettingsPage {
             let count = matches.len();
             let render_range = move |this: &mut Self,
                                      range: Range<usize>,
-                                     _: &mut Window,
+                                     window: &mut Window,
                                      cx: &mut Context<Self>| {
+                let is_phone = crate::responsive::is_phone(window);
                 let registry = this.registry(cx);
                 let agents: Vec<(usize, AgentListing)> = range
                     .filter_map(|row| {
@@ -380,6 +381,7 @@ impl SettingsPage {
                                 agent,
                                 *row == 0,
                                 row + 1 == count,
+                                is_phone,
                                 cx,
                             )))
                             .into_any_element()
@@ -431,6 +433,7 @@ impl SettingsPage {
         agent: &AgentListing,
         is_first: bool,
         is_last: bool,
+        is_phone: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = cx.theme().colors().clone();
@@ -519,7 +522,11 @@ impl SettingsPage {
                 h_flex()
                     .flex_none()
                     .gap_2()
-                    .child(h_flex().gap_1().children(render_agent_links(agent)))
+                    // On a phone they'd leave the name no room beside Update and Uninstall, and
+                    // the agent's page has them.
+                    .when(!is_phone || actions.len() < 2, |row| {
+                        row.child(h_flex().gap_1().children(render_agent_links(agent)))
+                    })
                     .children(actions),
             )
             .into_any_element()

@@ -62,7 +62,9 @@ impl SettingsPage {
             MachineScope::Machine(machine) => machine == MachineId::Local,
         };
         if !cfg!(target_family = "wasm") && shows_keep_running {
-            server_rows.push(self.render_keep_running_row(cx));
+            server_rows.push(
+                self.render_keep_running_row(scope == MachineScope::Shared && has_multiple, cx),
+            );
         }
         if has_multiple && let MachineScope::Machine(machine) = scope {
             let shared = self.shared_settings(cx).general.unwrap_or_default();
@@ -691,7 +693,7 @@ impl SettingsPage {
         )
     }
 
-    /// Which of an account's windows the composer's gauge and agent picker show.
+    /// Which of an account's windows the composer's gauge shows.
     fn render_usage_window_row(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let current = self.app_settings.read(cx).settings().usage_window;
         let app_settings = self.app_settings.clone();

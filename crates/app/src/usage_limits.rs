@@ -113,6 +113,7 @@ pub(crate) fn render_limit_windows(
         key,
         windows,
         LEAST_METER_WIDTH,
+        false,
         now,
         cx,
     )
@@ -357,7 +358,7 @@ fn tightest_window(windows: &[LimitWindow], now: SystemTime) -> Option<&LimitWin
     model_limits::tightest(windows, now)
 }
 
-/// The window the gauge and the pickers show, as the setting says. The current session is the
+/// The window the gauge shows, as the setting says. The current session is the
 /// shortest window, whatever it's called, but a window that's used up stops the account until it
 /// resets, so it shows in its place, however much the session has left. Without any window's
 /// length, the session can't be told, and the tightest shows.

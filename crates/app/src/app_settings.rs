@@ -85,7 +85,8 @@ pub enum ThreadPanelPart {
     Bottom,
 }
 
-/// Which of an account's usage windows the composer's gauge and the agent pickers show.
+/// Which of an account's usage windows the composer's gauge shows, in a tab of the side panel
+/// and in a phone's Thread settings.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UsageWindow {
@@ -313,7 +314,7 @@ pub struct AppSettings {
     pub download_updates: bool,
     /// When a published artifact's page opens in the browser.
     pub artifact_auto_open: ArtifactAutoOpen,
-    /// Which of an account's windows the composer's usage gauge and its agent picker show.
+    /// Which of an account's windows the composer's usage gauge shows.
     pub usage_window: UsageWindow,
     /// Dictation: its shortcut and mode, languages, finish, sounds, microphone and clean-up.
     pub dictation: DictationSettings,
@@ -497,6 +498,9 @@ pub struct AppSettingsStore {
     shared_skills_folder: PathBuf,
     /// Another tab of the web app may change the file ([`other_tabs`]).
     shares_storage: bool,
+    /// Machines another tab removed, found gone as this one made a change of its own: that tab
+    /// tells the account of them ([`Self::take_removed_elsewhere`]).
+    removed_elsewhere: Vec<MachineProfile>,
     writes: projects::OrderedWrites,
     _save: Option<Task<()>>,
 }
@@ -518,6 +522,7 @@ pub fn init(cx: &mut App) {
         path,
         shared_skills_folder: paths::data_dir().join("shared-skills"),
         shares_storage: crate::storage::IS_SHARED,
+        removed_elsewhere: Vec::new(),
         writes: projects::OrderedWrites::default(),
         _save: None,
     });
@@ -540,6 +545,7 @@ pub fn init_for_test(cx: &mut App) {
             std::process::id()
         )),
         shares_storage: false,
+        removed_elsewhere: Vec::new(),
         writes: projects::OrderedWrites::default(),
         _save: None,
     });
@@ -568,6 +574,7 @@ impl AppSettingsStore {
 
     pub fn update(&mut self, change: impl FnOnce(&mut AppSettings), cx: &mut Context<Self>) {
         let before = self.newest();
+        self.note_removed_elsewhere(&before);
         let mut settings = before.clone();
         change(&mut settings);
         let has_changed = settings != before;

@@ -530,8 +530,9 @@ impl ThreadInspector {
                     div()
                         .absolute()
                         .top(px(-2.))
-                        .h(rems(TREE_ROW_HEIGHT.0 / 2.))
-                        .mb(px(-3.))
+                        // A pixel past the middle of the row, however tall the text makes it.
+                        .bottom(relative(0.5))
+                        .mb(px(-1.))
                         .left(indent - TREE_INDENT + MARK_MIDDLE)
                         .w(px(13.))
                         .border_l_1()

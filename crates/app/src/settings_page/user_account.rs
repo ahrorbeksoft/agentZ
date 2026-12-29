@@ -111,7 +111,8 @@ impl SettingsPage {
                     "Combine local and cloud setup",
                     desc,
                     h_flex()
-                        .gap_1p5()
+                        .flex_wrap()
+                        .gap_2()
                         .child(
                             row_button("account-first-merge", "Merge (Recommended)").on_click(
                                 move |_, _, cx| {
@@ -147,6 +148,7 @@ impl SettingsPage {
         let accent = cx.theme().colors().border_focused;
         let profile_row = h_flex()
             .w_full()
+            .flex_wrap()
             .justify_between()
             .items_center()
             .px_4()

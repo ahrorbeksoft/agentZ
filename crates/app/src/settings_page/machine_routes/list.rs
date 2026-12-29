@@ -56,7 +56,16 @@ impl Render for DraggedRouteKindView {
 /// address, since the list is made anew as routes are learned.
 pub(in crate::settings_page) enum RoutePairing {
     Trying(#[allow(dead_code)] Task<()>),
-    Failed(SharedString),
+    /// Why, and how the route was as Pair was clicked: once that has changed, the failure is
+    /// out of date.
+    Failed(SharedString, PairedFrom),
+}
+
+/// Whether the machine was connected, and why the route didn't answer.
+#[derive(Clone, PartialEq)]
+pub(in crate::settings_page) struct PairedFrom {
+    is_online: bool,
+    reason: Option<String>,
 }
 
 /// What a route's line says at its right: its round trip, or one word for why not.
@@ -301,10 +310,16 @@ impl SettingsPage {
         let can_pair = status.needs_pairing
             && (client.read(cx).is_online()
                 || (!route.is_websocket() && !cfg!(target_family = "wasm")));
+        let paired_from = PairedFrom {
+            is_online: client.read(cx).is_online(),
+            reason: status.reason.clone(),
+        };
         let pairing = self.route_pairings.get(&(id, saved.clone()));
         let is_pairing = matches!(pairing, Some(RoutePairing::Trying(_)));
         let pair_error = match pairing {
-            Some(RoutePairing::Failed(error)) if can_pair => Some(error.clone()),
+            Some(RoutePairing::Failed(error, from)) if can_pair && *from == paired_from => {
+                Some(error.clone())
+            }
             _ => None,
         };
         let detail = status
@@ -339,7 +354,7 @@ impl SettingsPage {
                 "Let {LOCAL_MACHINE_IN_SENTENCE} in on this route"
             )))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.pair_route(id, client.clone(), route.clone(), cx)
+                this.pair_route(id, client.clone(), route.clone(), paired_from.clone(), cx)
             }))
         });
         let pin = (kind != RouteKind::Local).then(|| {
@@ -519,6 +534,7 @@ impl SettingsPage {
         id: u64,
         client: Entity<ServerClient>,
         route: Route,
+        from: PairedFrom,
         cx: &mut Context<Self>,
     ) {
         let key = (id, SavedRoute::of(&route));
@@ -544,7 +560,8 @@ impl SettingsPage {
                         Err(error) => {
                             log::error!("pairing on a route failed: {error:#}");
                             let error = format!("{error:#}").into();
-                            this.route_pairings.insert(key, RoutePairing::Failed(error))
+                            this.route_pairings
+                                .insert(key, RoutePairing::Failed(error, from))
                         }
                     };
                     cx.notify();

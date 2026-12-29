@@ -691,7 +691,7 @@ impl SettingsPage {
     ) {
         let secret = secret_input.read(cx).text().trim().to_string();
         let secret = (!secret.is_empty()).then_some(secret);
-        secret_input.update(cx, |input, cx| input.set_text("", cx));
+        self.mcp_server_error = None;
         let client_id = match &self.mcp_servers_page {
             McpServersPage::Form(form) => form.client_id.read(cx).text().trim().to_string(),
             _ => String::new(),
@@ -719,6 +719,7 @@ impl SettingsPage {
                 Some(server)
             });
         let Some(changed) = changed else {
+            secret_input.update(cx, |input, cx| input.set_text("", cx));
             self.open_mcp_sign_in(client, name, secret, cx);
             return;
         };
@@ -731,6 +732,8 @@ impl SettingsPage {
             let saved = request.await;
             page.update(cx, |page, cx| match saved {
                 Ok(_) => {
+                    // Kept until here, so a failure doesn't lose what was typed.
+                    secret_input.update(cx, |input, cx| input.set_text("", cx));
                     if shared {
                         // The machine has it already, and is shown to: giving it Shared's
                         // again would end the sign-in that starts here.

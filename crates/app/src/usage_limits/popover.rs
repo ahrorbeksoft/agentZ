@@ -37,7 +37,7 @@ const WINDOW_ROW_HEIGHT: Pixels = px(24.);
 const NOTE_HEIGHT: Pixels = px(16.);
 /// The value column fits "100%", the reset lane "↻ 23h 59m".
 const VALUE_WIDTH: Pixels = px(34.);
-const RESET_WIDTH: Pixels = px(52.);
+const RESET_WIDTH: f32 = 58.;
 const PADDING: Pixels = px(12.);
 /// The reset lane's, the pace note's and the footer's 11 px.
 const SMALL_TEXT: f32 = 11.;
@@ -436,7 +436,10 @@ pub(super) fn render_popover_windows(
     let mut labels = v_flex().flex_none();
     let mut bars = v_flex().flex_1().min_w_0();
     let mut values = v_flex().flex_none().min_w(VALUE_WIDTH).items_end();
-    let mut resets = v_flex().flex_none().min_w(RESET_WIDTH).items_end();
+    let mut resets = v_flex()
+        .flex_none()
+        .min_w(rems_from_px(RESET_WIDTH))
+        .items_end();
     for ((index, window), note) in windows.iter().enumerate().zip(notes) {
         let state = meter_state(window, now);
         let faded = state == MeterState::UsedUp;

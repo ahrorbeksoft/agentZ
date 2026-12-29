@@ -319,6 +319,8 @@ pub struct SettingsPage {
     /// How far the content was scrolled when it was last drawn, which tells a scroll's frames
     /// from changes to its rows.
     content_scroll_top: ListOffset,
+    /// The text size the list was last laid out at.
+    content_rem_size: Pixels,
     registry_scroll: UniformListScrollHandle,
     /// Phone layout (`< 640px`): whether a settings section is pushed over the root nav list
     /// (`design/mobile-view`, topic 12 A).
@@ -505,6 +507,7 @@ impl SettingsPage {
             _project_skills_load: None,
             content_list: ListState::new(0, ListAlignment::Top, px(0.)).measure_all(),
             content_scroll_top: ListOffset::default(),
+            content_rem_size: Pixels::ZERO,
             registry_scroll: UniformListScrollHandle::new(),
             mobile_detail_open: false,
             edge_swipe: EdgeSwipe::default(),
@@ -852,9 +855,12 @@ impl SettingsPage {
             || scroll_top.offset_in_item != self.content_scroll_top.offset_in_item;
         self.content_scroll_top = scroll_top;
         // Activity can list thousands of changes, all as tall as each other, so its rows out of
-        // view are measured again only as rows come or go.
-        let keeps_heights = self.section == Section::Activity && count == listed;
-        if !scrolled && !keeps_heights {
+        // view are measured again only as rows come or go, or the text size changes.
+        let has_resized_text =
+            std::mem::replace(&mut self.content_rem_size, window.rem_size()) != window.rem_size();
+        let keeps_heights =
+            self.section == Section::Activity && count == listed && !has_resized_text;
+        if has_resized_text || (!scrolled && !keeps_heights) {
             // The list lays out the rows in view each frame, but keeps the height a row out of
             // view had when it was last laid out, and anything but a scroll may have changed it
             // (a usage read, a login).

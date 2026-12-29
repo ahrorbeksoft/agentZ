@@ -3,6 +3,7 @@
 use agentz_protocol::usage_stats::UsageRange;
 
 use super::*;
+use crate::usage_stats::{MachineState, MachineStats, UsageStatsStore};
 
 const MESSAGE: &str = "empty-page-title-No usage yet";
 
@@ -187,4 +188,23 @@ fn cache_figures_are_muted_with_nothing_saved() {
     figures.cache_savings_usd = 1.5;
     figures.tokens.cache_read = 10;
     assert_eq!(cache_colors(&figures), (Color::Success, Color::Success));
+}
+
+/// A machine that can't be reached holds the message back only while the menu shows it.
+#[gpui::test]
+fn a_machine_left_out_that_cant_answer_isnt_waited_for(cx: &mut TestAppContext) {
+    let store = cx.update(UsageStatsStore::new);
+    store.update(cx, |store, _| {
+        let stats = |machine, state, answer| MachineStats {
+            machine,
+            state,
+            answer,
+        };
+        store.set_machines_for_test(vec![
+            stats(MachineId::Local, MachineState::Answered, Some(nothing())),
+            stats(MachineId::Remote(1), MachineState::CantBeReached, None),
+        ]);
+        assert!(!store.has_no_usage(false, |_| true));
+        assert!(store.has_no_usage(false, |machine| *machine == MachineId::Local));
+    });
 }

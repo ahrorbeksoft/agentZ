@@ -351,3 +351,15 @@ fn a_cancelled_question_is_asked_again(cx: &mut TestAppContext) {
     click("mcp-server-save", cx);
     assert_eq!(*setup.events.borrow(), ["confirm", "confirm"]);
 }
+
+/// What Configure's own Log Out fails with shows on that page, not on the list once it's left.
+#[gpui::test]
+fn a_failed_log_out_shows_where_it_was_clicked(cx: &mut TestAppContext) {
+    let (_, cx) = set_up(vec![linear_with(McpSignInState::SignedIn)], cx);
+    click("mcp-server-configure-0", cx);
+    assert!(cx.debug_bounds("mcp-server-form-error").is_none());
+    click("mcp-sign-in-log-out", cx);
+    assert!(cx.debug_bounds("mcp-server-form-error").is_some());
+    click("mcp-server-cancel", cx);
+    assert!(cx.debug_bounds("mcp-server-error").is_none());
+}

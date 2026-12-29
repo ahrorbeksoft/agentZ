@@ -144,6 +144,15 @@ impl UsageView {
         ))
     }
 
+    /// Whether the message shows with a button.
+    pub(super) fn has_empty_button(&self, cx: &App) -> bool {
+        self.usage_agents(cx).is_empty()
+            && matches!(
+                self.no_limits(cx),
+                NoLimits::NoAgents { .. } | NoLimits::NoneReported { .. }
+            )
+    }
+
     /// Tab, to the message's button while it has one.
     pub(super) fn focus_button(
         &mut self,
@@ -151,12 +160,7 @@ impl UsageView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let has_button = self.usage_agents(cx).is_empty()
-            && matches!(
-                self.no_limits(cx),
-                NoLimits::NoAgents { .. } | NoLimits::NoneReported { .. }
-            );
-        if has_button {
+        if self.has_empty_button(cx) {
             focus_next_button(
                 std::slice::from_ref(&self.button_focus),
                 forward,

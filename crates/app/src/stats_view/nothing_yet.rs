@@ -14,6 +14,7 @@ use super::external::{external_agents, external_note};
 use super::filters::{StatsFilters, StatsRange};
 use super::{StatsView, StatsViewEvent};
 use crate::controls::{EmptyPageButton, empty_page, focus_next_button};
+use crate::sheet_header::machine_filter;
 use crate::usage_stats::UsageStatsStore;
 
 /// The answers for the longest range, asked for beside a shorter one's that has no usage.
@@ -27,9 +28,10 @@ pub(crate) struct LongestRange {
 const LONGEST: StatsRange = StatsRange::Quarter;
 
 /// Whether the range has no usage on any machine, with every agent shown. A machine the menu
-/// leaves out counts too: one that has some, or hasn't answered, may be why it's empty.
+/// leaves out counts too, unless it can't answer: one that has some may be why it's empty.
 fn is_range_empty(store: &UsageStatsStore, filters: &StatsFilters, cx: &App) -> bool {
-    store.has_no_usage(filters.include_external)
+    let shown = machine_filter(cx);
+    store.has_no_usage(filters.include_external, |machine| shown.shows(machine))
         && StatsView::agent_items(cx)
             .iter()
             .all(|agent| filters.agents.shows(&agent.item))
@@ -38,13 +40,14 @@ fn is_range_empty(store: &UsageStatsStore, filters: &StatsFilters, cx: &App) -> 
 impl StatsBody {
     /// Whether there's been no usage at all.
     pub(super) fn has_nothing_yet(&self, filters: &StatsFilters, cx: &App) -> bool {
+        let shown = machine_filter(cx);
         is_range_empty(self.store.read(cx), filters, cx)
             && (filters.range == LONGEST
                 || self.longest.as_ref().is_some_and(|longest| {
                     longest
                         .store
                         .read(cx)
-                        .has_no_usage(filters.include_external)
+                        .has_no_usage(filters.include_external, |machine| shown.shows(machine))
                 }))
     }
 

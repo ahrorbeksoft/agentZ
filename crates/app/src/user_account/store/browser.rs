@@ -272,5 +272,18 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(removed(cx), ["ssh:root@devbox1"]);
         assert!(account.read_with(cx, |account, _| account.pending_push.is_some()));
+
+        // The other tab removes it, and this one changes something before it has heard.
+        settings.update(cx, |store, cx| store.update(add_machine, cx));
+        cx.run_until_parked();
+        assert!(removed(cx).is_empty());
+        let other_tab = serde_json::to_vec(&AppSettings::default()).expect("the settings");
+        std::fs::write(&path, other_tab).expect("writes the settings");
+        settings.update(cx, |store, cx| {
+            store.update(|settings| settings.reduce_motion = true, cx)
+        });
+        cx.run_until_parked();
+        assert!(settings.read_with(cx, |store, _| store.settings().machines.is_empty()));
+        assert!(removed(cx).is_empty());
     }
 }

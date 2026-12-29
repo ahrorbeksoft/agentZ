@@ -292,3 +292,50 @@ fn the_editor_follows_instructions_changed_elsewhere(cx: &mut TestAppContext) {
     });
     assert_eq!(arrive("Theirs again.", cx), typed);
 }
+
+/// A text saved here and then put back elsewhere to what it was shows, once the server's echo
+/// of an older save can't be what it is.
+#[gpui::test]
+fn the_editor_follows_a_text_put_back(cx: &mut TestAppContext) {
+    let client = instructions_client(cx);
+    let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
+    page.update_in(cx, |page, window, cx| {
+        page.select(Section::Instructions, window, cx)
+    });
+    keeps_its_own(cx);
+    let text = |cx: &mut gpui::VisualTestContext| {
+        page.read_with(cx, |page, cx| {
+            page.instructions_input.read(cx).text().to_string()
+        })
+    };
+    let before = text(cx);
+    page.update_in(cx, |page, window, cx| {
+        window.focus(&page.instructions_input.focus_handle(cx), cx)
+    });
+    cx.simulate_input("Mine. ");
+    let mine = text(cx);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
+
+    let put_back = |cx: &mut gpui::VisualTestContext| {
+        client.update(cx, |client, cx| {
+            client.set_instructions_for_test(
+                Instructions {
+                    text: before.clone(),
+                    also_agents_own: false,
+                },
+                Vec::new(),
+                cx,
+            )
+        });
+        cx.run_until_parked();
+    };
+    // It may still be an echo.
+    put_back(cx);
+    assert_eq!(text(cx), mine);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(20));
+    cx.run_until_parked();
+    assert_eq!(text(cx), before);
+}

@@ -4,7 +4,7 @@
 
 use util::ResultExt as _;
 
-use super::{AppSettings, AppSettingsStore, read_settings, write_settings};
+use super::{AppSettings, AppSettingsStore, MachineProfile, read_settings, write_settings};
 
 impl AppSettingsStore {
     /// The settings to make a change to: those stored, where another tab may have saved since,
@@ -17,6 +17,21 @@ impl AppSettingsStore {
             Some(stored) => with_own(stored, &self.settings),
             None => self.settings.clone(),
         }
+    }
+
+    /// Keeps the machines that are gone from what's `stored`, as only another tab can have
+    /// removed them.
+    pub(super) fn note_removed_elsewhere(&mut self, stored: &AppSettings) {
+        for machine in &self.settings.machines {
+            if !stored.machines.iter().any(|other| other.id == machine.id) {
+                self.removed_elsewhere.push(machine.clone());
+            }
+        }
+    }
+
+    /// The machines another tab removed, once: the account isn't told of them again.
+    pub(crate) fn take_removed_elsewhere(&mut self) -> Vec<MachineProfile> {
+        std::mem::take(&mut self.removed_elsewhere)
     }
 
     /// Written at once, as the next change starts from what's stored.
@@ -74,6 +89,7 @@ mod tests {
             path: path.to_path_buf(),
             shared_skills_folder: path.with_file_name("shared-skills"),
             shares_storage: true,
+            removed_elsewhere: Vec::new(),
             writes: projects::OrderedWrites::default(),
             _save: None,
         })
