@@ -119,15 +119,18 @@ async fn carried_drafts_come_back_to_their_machines(cx: &mut TestAppContext) {
         thread: 7,
         text: "half a thought".into(),
         mentions: Vec::new(),
+        carried_at: carried_drafts::now(),
     };
     carried_drafts::write(folder.path(), std::slice::from_ref(&draft)).expect("writes");
     let drafts = carried_drafts::take(folder.path());
     assert_eq!(drafts, vec![draft]);
-    assert!(carried_drafts::take(folder.path()).is_empty(), "read once");
 
     let (local, _) = local_and_updates("0.5.0", cx);
     cx.update(|cx| {
-        carried_drafts::restore(drafts, cx);
+        carried_drafts::restore(drafts, folder.path().to_path_buf(), cx);
+        // Its machine isn't back: a restart now carries it on.
+        assert_eq!(carried_drafts::collect(cx).len(), 1);
+        assert_eq!(carried_drafts::take(folder.path()).len(), 1);
         assert_eq!(
             carried_for(MachineId::Local, ThreadId(7), cx),
             Some(("half a thought".into(), Vec::new()))
@@ -145,4 +148,8 @@ async fn carried_drafts_come_back_to_their_machines(cx: &mut TestAppContext) {
         "{sent:?}"
     );
     cx.update(|cx| assert_eq!(carried_drafts::has_carried_for_test(cx), 0));
+    assert!(
+        carried_drafts::take(folder.path()).is_empty(),
+        "handed over"
+    );
 }

@@ -49,7 +49,9 @@ mod tests;
 mod web_check;
 
 pub(crate) use button::{UpdateButton, UpdateButtonEvent};
-pub(crate) use carried_drafts::{CarriedDraft, carried_for, register as register_composer};
+pub(crate) use carried_drafts::{
+    CarriedDraft, carried_for, now as carried_now, register as register_composer,
+};
 pub(crate) use dialog::UpdateDialog;
 pub(crate) use notice::render_updated_notice;
 
@@ -191,7 +193,8 @@ pub(crate) fn init(http_client: Arc<dyn HttpClient>, cx: &mut App) {
                 install::remove_previous(&app).await.log_err();
             }));
         }
-        carried_drafts::restore(carried_drafts::take(&install::updates_dir()), cx);
+        let updates_dir = install::updates_dir();
+        carried_drafts::restore(carried_drafts::take(&updates_dir), updates_dir, cx);
         #[cfg(not(target_family = "wasm"))]
         if let Some(machines) = crate::machines::Machines::try_global(cx) {
             let local = machines.read(cx).local_client().clone();
@@ -444,6 +447,10 @@ impl Updates {
                 AppUpdate::Downloading { .. } | AppUpdate::Installing { .. }
             );
         if busy {
+            // Its download may still fail, so the next look isn't given up.
+            if !manual {
+                self.schedule_check(CHECK_INTERVAL, cx);
+            }
             return;
         }
         self.manual = manual;
@@ -467,7 +474,8 @@ impl Updates {
                     }
                     this.schedule_check(CHECK_INTERVAL, cx);
                     cx.notify();
-                    this.found(release, &current, manual, cx)
+                    // Check for Updates may have been asked for meanwhile.
+                    this.found(release, &current, this.manual, cx)
                 })
                 .ok()
                 .flatten();
@@ -633,9 +641,12 @@ impl Updates {
                 Ok(()) => cx.update(|cx| cx.quit()),
                 Err(error) => {
                     log::error!("restarting into the update failed: {error:#}");
-                    // The composers still hold what was carried.
+                    // The composers still hold what was theirs.
                     #[cfg(not(target_family = "wasm"))]
-                    carried_drafts::write(&install::updates_dir(), &[]).log_err();
+                    {
+                        let waiting = cx.update(|cx| carried_drafts::waiting(cx));
+                        carried_drafts::write(&install::updates_dir(), &waiting).log_err();
+                    }
                     this.update(cx, |this, cx| {
                         this.app = AppUpdate::Failed {
                             error: format!("Couldn't restart: {error:#}"),

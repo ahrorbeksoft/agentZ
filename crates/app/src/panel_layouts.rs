@@ -1,5 +1,6 @@
 //! The panels' widths and each thread's tabbed panel, kept on this device
-//! (`panel-widths.json`, `design/panels` topics 3 to 5 and 9): the sidebar's one width, and the
+//! (`panel-widths.json`, `design/panels` topics 3 to 5 and 9), with the window's place: the
+//! sidebar's one width, and the
 //! thread panel's and the tabbed panel's widths either per thread (the default) or one each for
 //! every thread, as Settings › Appearance › Panel widths says. Both kinds are kept, so switching
 //! loses neither. A thread's tabs are always its own, and whether the panel is open is the
@@ -15,6 +16,7 @@ use util::ResultExt as _;
 
 use crate::app_settings::{AppSettingsStore, PanelWidths};
 use crate::machines::ThreadKey;
+use crate::main_window::WindowPlace;
 use crate::tabbed_panel::{PanelState, PanelTab, PanelTabs};
 
 /// The sidebar's width until it's dragged.
@@ -86,6 +88,8 @@ impl ThreadLayout {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 struct Saved {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    window: Option<WindowPlace>,
     #[serde(default)]
     side_panel: PanelState,
     #[serde(default)]
@@ -156,6 +160,20 @@ impl PanelLayouts {
 
     pub fn global(cx: &App) -> Entity<Self> {
         cx.global::<GlobalPanelLayouts>().0.clone()
+    }
+
+    /// Where the window was when it was last open.
+    pub(crate) fn window(cx: &App) -> Option<WindowPlace> {
+        Self::global(cx).read(cx).saved.window.clone()
+    }
+
+    pub(crate) fn set_window(place: WindowPlace, cx: &mut App) {
+        Self::global(cx).update(cx, |layouts, cx| {
+            if layouts.saved.window.as_ref() != Some(&place) {
+                layouts.saved.window = Some(place);
+                layouts.save_once_rested(cx);
+            }
+        });
     }
 
     /// How the side panel is, for every thread.
@@ -290,6 +308,10 @@ impl PanelLayouts {
     fn changed(&mut self, cx: &mut Context<Self>) {
         self.saved.threads.retain(|_, layout| !layout.is_empty());
         cx.notify();
+        self.save_once_rested(cx);
+    }
+
+    fn save_once_rested(&mut self, cx: &mut Context<Self>) {
         let Some(path) = self.path.clone() else {
             return;
         };

@@ -5,11 +5,14 @@
 //! to `updates/carried-drafts.json`, and the next launch puts it back in the composers it
 //! opens and on each machine once it connects.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
-use gpui::{App, Global, Subscription, WeakEntity};
+use gpui::{App, Entity, Global, Subscription, WeakEntity};
 use projects::{ThreadId, UnsentMention};
 use serde::{Deserialize, Serialize};
+#[cfg(not(target_family = "wasm"))]
+use util::ResultExt as _;
 
 use crate::agent_view::AgentView;
 use crate::machines::{MachineId, Machines};
@@ -25,6 +28,18 @@ pub(crate) struct CarriedDraft {
     pub(crate) text: String,
     #[serde(default)]
     pub(crate) mentions: Vec<UnsentMention>,
+    /// When it was carried, in seconds since the epoch: one its machine hasn't come back for in
+    /// a week is let go.
+    #[serde(default = "now")]
+    pub(crate) carried_at: u64,
+}
+
+const KEPT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+pub(crate) fn now() -> u64 {
+    crate::clock::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
 }
 
 /// Every composer open in this app, for a restart to carry what each holds.
@@ -36,6 +51,7 @@ impl Global for OpenComposers {}
 /// What the app before carried here, until each machine takes its drafts.
 #[derive(Default)]
 struct Carried {
+    updates_dir: PathBuf,
     drafts: Vec<CarriedDraft>,
     _watches: Vec<Subscription>,
 }
@@ -49,16 +65,38 @@ pub(crate) fn register(view: WeakEntity<AgentView>, cx: &mut App) {
     open.0.push(view);
 }
 
-/// What every open composer holds.
+/// What every open composer holds that its machine doesn't have, and what was carried here
+/// for machines that haven't been back.
 pub(crate) fn collect(cx: &App) -> Vec<CarriedDraft> {
-    let Some(open) = cx.try_global::<OpenComposers>() else {
-        return Vec::new();
-    };
-    open.0
-        .iter()
+    let mut drafts: Vec<CarriedDraft> = cx
+        .try_global::<OpenComposers>()
+        .into_iter()
+        .flat_map(|open| &open.0)
         .filter_map(|view| view.upgrade())
         .filter_map(|view| view.read(cx).draft_to_carry(cx))
-        .collect()
+        .collect();
+    drafts.extend(
+        waiting(cx)
+            .into_iter()
+            .filter(|draft| open_composer(&draft.machine, draft.thread, cx).is_none()),
+    );
+    drafts
+}
+
+/// What was carried here for machines that haven't been back.
+pub(crate) fn waiting(cx: &App) -> Vec<CarriedDraft> {
+    cx.try_global::<Carried>()
+        .map(|carried| carried.drafts.clone())
+        .unwrap_or_default()
+}
+
+/// The composer open for a thread.
+fn open_composer(machine: &str, thread: u64, cx: &App) -> Option<Entity<AgentView>> {
+    cx.try_global::<OpenComposers>()?
+        .0
+        .iter()
+        .filter_map(|view| view.upgrade())
+        .find(|view| view.read(cx).is_composer_of(machine, ThreadId(thread), cx))
 }
 
 /// The text carried for `thread` on `machine`, which its composer opens with.
@@ -95,23 +133,24 @@ pub(crate) fn write(updates_dir: &Path, drafts: &[CarriedDraft]) -> anyhow::Resu
         .with_context(|| format!("writing {}", path.display()))
 }
 
-/// The drafts the app before carried, read once: the file is removed.
+/// The drafts the app before carried. The file stays until their machines have them
+/// ([`hand_over`]): one can be away for longer than this app runs.
 pub(crate) fn take(updates_dir: &Path) -> Vec<CarriedDraft> {
     let path = updates_dir.join(FILE);
     let Ok(contents) = std::fs::read(&path) else {
         return Vec::new();
     };
-    if let Err(error) = std::fs::remove_file(&path) {
-        log::warn!("removing {}: {error}", path.display());
-    }
-    serde_json::from_slice(&contents)
+    let mut drafts: Vec<CarriedDraft> = serde_json::from_slice(&contents)
         .inspect_err(|error| log::warn!("reading {}: {error}", path.display()))
-        .unwrap_or_default()
+        .unwrap_or_default();
+    let now = now();
+    drafts.retain(|draft| now.saturating_sub(draft.carried_at) < KEPT.as_secs());
+    drafts
 }
 
 /// Puts the carried drafts back: composers opening their threads start with them, and each
 /// machine is given its threads' once it's connected, as typing there would have.
-pub(crate) fn restore(drafts: Vec<CarriedDraft>, cx: &mut App) {
+pub(crate) fn restore(drafts: Vec<CarriedDraft>, updates_dir: PathBuf, cx: &mut App) {
     if drafts.is_empty() {
         return;
     }
@@ -130,6 +169,7 @@ pub(crate) fn restore(drafts: Vec<CarriedDraft>, cx: &mut App) {
         }
     }
     cx.set_global(Carried {
+        updates_dir,
         drafts,
         _watches: watches,
     });
@@ -155,7 +195,21 @@ fn hand_over(machine: MachineId, cx: &mut App) {
         carried.drafts = rest;
         mine
     };
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let carried = cx.global::<Carried>();
+        write(&carried.updates_dir, &carried.drafts).log_err();
+    }
     for draft in drafts {
+        // The composer opened with it, and has what was typed since: an edit made while the
+        // machine was away reached nobody.
+        let draft = match open_composer(&draft.machine, draft.thread, cx) {
+            Some(composer) => match composer.read(cx).draft_to_carry(cx) {
+                Some(draft) => draft,
+                None => continue,
+            },
+            None => draft,
+        };
         store.read(cx).set_unsent_text(
             ThreadId(draft.thread),
             Some(draft.text),

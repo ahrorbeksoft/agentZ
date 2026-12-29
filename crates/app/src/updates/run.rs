@@ -69,6 +69,8 @@ pub(crate) enum RowState {
     /// Where it is: "downloading 42%", "handing off".
     Working(SharedString),
     Done,
+    /// The user chose to let it go on as it is.
+    Skipped(SharedString),
     Failed(SharedString),
 }
 
@@ -201,18 +203,20 @@ impl Updates {
         cx.notify();
     }
 
-    /// Every server has had its turn: with none failed, the app restarts into its update, or
-    /// the Update is over.
+    /// Every server has had its turn: with all updated, the app restarts into its update. One
+    /// the user let go on is offered again, and nothing about it failed.
     fn finish(&mut self, cx: &mut Context<Self>) {
         let Some(run) = &mut self.run else { return };
         run.finished = true;
         let all_done = run.rows.iter().all(|row| row.state == RowState::Done);
-        if all_done {
-            if run.restarts_app {
-                self.restart(cx);
-            } else {
-                self.run = None;
-            }
+        let has_failed = run
+            .rows
+            .iter()
+            .any(|row| matches!(row.state, RowState::Failed(_)));
+        if all_done && run.restarts_app {
+            self.restart(cx);
+        } else if !has_failed {
+            self.run = None;
         }
         cx.notify();
     }
@@ -350,7 +354,7 @@ async fn update_server(
                 )
                 .await
                 {
-                    return RowState::Failed("Not updated, so its running turns go on.".into());
+                    return RowState::Skipped("Not updated, so its running turns go on.".into());
                 }
                 stop_running_turns = true;
             }
@@ -361,7 +365,7 @@ async fn update_server(
                     terminals: usize::try_from(terminals).unwrap_or(usize::MAX),
                 };
                 if !confirm_restarting(this, &stops, cx).await {
-                    return RowState::Failed("Not updated, so what runs there goes on.".into());
+                    return RowState::Skipped("Not updated, so what runs there goes on.".into());
                 }
                 stop_running_turns = true;
             }

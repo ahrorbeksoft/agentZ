@@ -136,7 +136,7 @@ mod windows_window_controls;
 use std::sync::Arc;
 
 use assets::Assets;
-use gpui::{App, Bounds, Font, KeyBinding, Menu, MenuItem, Pixels, actions, px, size};
+use gpui::{App, Font, KeyBinding, Menu, MenuItem, Pixels, actions};
 use text_input::secondary;
 use theme::{LoadThemes, ThemeRegistry, ThemeSettingsProvider, UiDensity};
 use ui::prelude::*;
@@ -461,8 +461,7 @@ fn run(application: gpui::Application, http_client: Arc<dyn http_client::HttpCli
             updates::init(http_client, cx);
             init_actions(cx);
 
-            let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
-            let window = cx.open_window(main_window::main_window_options(bounds), |window, cx| {
+            let window = cx.open_window(main_window::main_window_options(cx), |window, cx| {
                 let shell = cx.new(|cx| Shell::new(window, cx));
                 shell.update(cx, |shell, cx| shell.focus_main(window, cx));
                 // A pairing link opens Add Machine with its address and secret filled in

@@ -132,7 +132,12 @@ pub(crate) fn button_state(updates: &Updates, plan: &UpdatePlan) -> Option<Butto
         let done = run
             .rows
             .iter()
-            .filter(|row| matches!(row.state, RowState::Done | RowState::Failed(_)))
+            .filter(|row| {
+                matches!(
+                    row.state,
+                    RowState::Done | RowState::Skipped(_) | RowState::Failed(_)
+                )
+            })
             .count();
         return Some(ButtonState::Updating { done, total });
     }
@@ -212,6 +217,9 @@ fn list_rows(updates: &Updates, plan: &UpdatePlan) -> Vec<ListRow> {
                 RowState::Waiting => ("waiting".into(), Color::Muted, None),
                 RowState::Working(step) => (step.clone(), Color::Muted, None),
                 RowState::Done => ("done".into(), Color::Success, None),
+                RowState::Skipped(reason) => {
+                    ("not updated".into(), Color::Muted, Some(reason.clone()))
+                }
                 RowState::Failed(reason) => ("failed".into(), Color::Error, Some(reason.clone())),
             };
             ListRow {
