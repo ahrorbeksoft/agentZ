@@ -40,8 +40,9 @@ import type { D1PreparedStatement, Env, SessionRow } from "./index.ts";
 const CODE_SECS = 2 * 60;
 /** How long an approval lasts without being used. */
 export const UNUSED_SECS = 30 * 24 * 60 * 60;
-/** Renewals with the same token this close together are one app's. */
-const AT_ONCE_SECS = 60;
+/** Renewals with the same token this close together are one app's: no longer than that takes,
+ * as whoever stole a token goes unseen within it. */
+const AT_ONCE_SECS = 10;
 const MAX_BODY_BYTES = 64 * 1024;
 const VERIFIER_RE = /^[A-Za-z0-9._~-]{43,128}$/;
 

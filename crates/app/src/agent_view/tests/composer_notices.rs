@@ -230,9 +230,11 @@ fn what_takes_the_composers_place_is_where_it_was(cx: &mut TestAppContext) {
             assert!(bar.bottom() < place.bottom());
         };
 
+        // An archived thread's stands over the message box, which stays.
         view.update(cx, |view, cx| view.set_archived(true, cx));
         cx.run_until_parked();
-        is_in_its_place("archived-bar", cx);
+        assert!(cx.debug_bounds("composer-place").is_none());
+        assert!(bounds("archived-notice", cx).bottom() <= bounds("composer", cx).top());
         let unarchived = Rc::new(std::cell::Cell::new(false));
         let subscription = cx.update(|_, cx| {
             let unarchived = unarchived.clone();
@@ -242,7 +244,7 @@ fn what_takes_the_composers_place_is_where_it_was(cx: &mut TestAppContext) {
                 }
             })
         });
-        click("archived-bar-unarchive", cx);
+        click("archived-notice-unarchive", cx);
         assert!(unarchived.get());
         drop(subscription);
 

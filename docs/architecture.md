@@ -1395,25 +1395,47 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   before Archive in a card's menu (Wake Now on a snoozed thread) and the limit notice's Snooze Until Reset
   (hidden once it's snoozed) snooze an agent thread in the list (`Request::SnoozeThread`),
   never while it waits for an approval or an answer (`ProjectStore::can_snooze_thread`). The
-  menu has t3code's presets, each with its time: In 1 hour, In 3 hours, This evening (18:00,
-  while that's over an hour away), Tomorrow (09:00) and Next week (Mon 09:00, unless that's
-  tomorrow), after "Until the limit resets" while the thread's account has a limit used up,
-  then Custom…, a dialog for an amount of minutes, hours or days, for one thread or the
-  selected cards (`CustomSnoozeModal`, one of
-  the shell's overlays). A notice over the sidebar's footer, "Snoozed 2 threads, Undo", counts
+  menu has the user's options, each with its time, soonest first (`snooze/options.rs`,
+  t3code's `resolveSnoozePresets`), after "Until the limit resets" while the thread's account
+  has a limit used up, then Indefinitely, then Custom…, a dialog for an amount of minutes,
+  hours or days, for one thread or the selected cards (`CustomSnoozeModal`, one of
+  the shell's overlays), with Edit Snooze Options. A notice over the sidebar's footer, "Snoozed 2 threads, Undo", counts
   those snoozed from the app in a row and goes 5 seconds after the last (see Undo). A snoozed thread
   leaves the cards for the Snoozed shelf, first under them, in the accent, folded at first (in
   this window alone), its rows the soonest to wake first with the time left by an alarm
-  clock in the accent and
+  clock in the accent ("∞", last, for one with no time) and
   Wake Now on hover (`Request::WakeThread`); the open thread's row stays while it's folded. It
   wakes at its time, or early once it asks for a permission or an answer or ends a turn after
-  it was snoozed (`raised_hand_while_snoozed`), and its card is back where it was, marked Woke
+  it was snoozed (`raised_hand_while_snoozed`, the one place with the rule), and its card is back where it was, marked Woke
   (an alarm clock, in the warning color, over Completed and under what needs the user) until
   it's opened or the mark is clicked. The app's store wakes the soonest at its time
   (`ProjectStore::schedule_wake`). Sending a message, pinning or archiving wakes it on the
   server. Opened, a snoozed thread has a notice over its composer, "Snoozed until Wed
-  09:00", with Wake Now. Auto-archive counts a snooze as activity until it ends, and waking one
+  09:00" ("Snoozed" with no time), what a message there does, and Wake Now. Auto-archive counts a snooze as activity until it ends, and waking one
   by hand too (`Thread::woke_at`), as it does taking a thread out of the Archived shelf.
+- **Snooze options** (`settings_page/snooze_options.rs`, `app_settings/snooze.rs`,
+  `AppSettings::snooze_options`; t3code's `SnoozePresetsSettings.tsx`): Settings › Threads ›
+  Snooze has a row for each option every snooze menu lists, up to 8: "In" an amount of minutes,
+  hours or days (up to 30 days), or a day (Today, Tomorrow, or a weekday, the next one after
+  today) and a time. Rows save as they're typed, a menu's pick puts the keys in its row's field,
+  and they sort soonest first once focus leaves them.
+  One that has passed for today, or falls on the same minute as another, says so and isn't
+  offered. The defaults are t3code's: in 1 and 3 hours, today 18:00, tomorrow and Monday 09:00.
+  The menu labels them by the day they fall on ("This evening", "Tomorrow", "Next week").
+  Synced with the account, as the switch below is, and agents can set both
+  (`agentz_settings_set`).
+- **Snoozed indefinitely** (`projects::{indefinitely, is_indefinite}`): until the user wakes
+  the thread or it needs them, as t3code's: a wake time in the year 9999, so ordering and
+  comparing wake times needs no case for it. `agentz_thread_snooze` without `until` does it.
+- **Keep snoozed when I send** (`AppSettings::keep_snoozed`, off by default,
+  `project_store/snoozing.rs`'s `sending_message`; the user's word of December 29, 2026): on, a
+  message sent to a snoozed thread leaves it snoozed, and so does the answer to it, with no
+  notification or sound: only its time, a question, an approval, or a turn that failed or
+  stopped at an action its agent blocked brings it back, or a workspace that couldn't be made
+  for the message. The app that sends the message decides, just before it goes (`Request::KeepSnoozed`, or
+  `WakeThread` for one an earlier message had left snoozed), and `Thread::snooze_kept` holds
+  for that one snooze. Such a thread also goes on after a server restart, as it works on what
+  the user sent.
 - **Draft rows** (`sidebar/thread_card.rs`, `sidebar/thread_list.rs`, `Machines::typed_drafts`; t3code's `SidebarDraftBlock`): drafts
   (below, under Agent threads) aren't cards. One with text typed in it is a row above the cards,
   as tall as they are, newest first, with its project (not with one selected, as on the cards),
@@ -1992,7 +2014,10 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
     and sends what the browser brings as `Complete` over its connection
     (`loopback_callback`, as agents' logins do). The dialog's field also takes the address
     the browser lands on (`Complete`), checked the same way: the only way in the web app,
-    which can't listen, and where the port is taken on the user's computer. The grant goes in
+    which can't listen, and where the port is taken on the user's computer. The browser ends
+    on "Signed in to linear" or "The sign-in didn't work", one page for both listeners
+    (`agentz_protocol::sign_in_page`), in the theme the app last sent; without one it follows
+    the browser's. The grant goes in
     `mcp-sign-ins.json` (0600), keyed by server and URL, so saving a new URL signs it out; a
     server with an `Authorization` header never signs in. Declined in the browser, or refused
     by the authorization server otherwise, the attempt ends at once with the reason, by its
@@ -3382,8 +3407,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   severity (red ×, amber triangle, gray ⓘ), its title with gray 22 px buttons and a gray × at
   the end of its line, and its description under it. Buttons that don't fit beside the title go
   under it; × (and an error's Copy) stays on its first line. From the top: the usage limit, the
-  login, a lost conversation, the agent's own, "This model takes no images.", the snooze, then
-  the error, next to the message. The card grows upward, so the message keeps its text, focus and
+  login, a lost conversation, the agent's own, "This model takes no images.", the snooze or the
+  archive, then the error, next to the message. The card grows upward, so the message keeps its text, focus and
   place, and the conversation gives up only their height. All but the error scroll together past
   half the thread's height. The new thread screen's composer has only the error and "This model
   takes no images.". On a phone, whose resting pill has no room for a section, a notice opens the
@@ -3391,10 +3416,17 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   takes the composer's place is one card exactly where the composer was
   (`render_composer_place`, `composer_place_bar`; topic 10 A of `design/composer-subthreads`):
   12 px corners, an outline, the panel's color, an icon, its words, and what can be done at the
-  right. That's an agent's own subagent (`render_read_only_bar`), an archived thread
-  (`render_archived_bar`, ⓘ and Unarchive) and a machine that's offline (`render_offline_bar`,
+  right. That's an agent's own subagent (`render_read_only_bar`) and a machine that's offline (`render_offline_bar`,
   the crossed-out cloud in amber). The notices are on top of it there, and in a read-only thread
   without a bar, or over a phone's waiting requests, a card of their own.
+- **A message to an archived thread** (`render_archived_notice`; `Server::user_prompt` in
+  `agentz_server/src/server/message_ids.rs`): an archived thread keeps its composer, under
+  "This thread is archived", with Unarchive. The user's message, sent, queued or edited, brings it back
+  on the server in the same request, once it's taken: one refused (its folder is on a drive that
+  isn't connected) leaves the thread archived and the message not sent. A worktree or pasture
+  the cleanup removed is made again first. `/secret` waits for the thread to be back, as the
+  server deletes an archived thread's secrets. What was queued before the thread was archived
+  waits until it's back, and an agent's message to it runs without bringing it back.
 - **Effort keys** (`AgentView::step_effort`; t3code's Increase and Decrease Effort, on Zed's
   `CycleThinkingEffort` key): in the composer, Ctrl-' moves the agent's reasoning effort to the
   next of the levels it offers for its model, and Ctrl-" (Ctrl-Shift-') to the one before,
@@ -4619,8 +4651,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   and port on the user's computer first (`app::loopback_callback`, shared with MCP
   sign-in's dialog; `localhost` is both loopbacks), sends the path and query the browser
   brings back as `CompleteLoginPage` over its connection, whatever its route, and answers
-  the browser with a small page: "Logged in. You can close this tab and go back to
-  agentZ.", or the server's error. Other paths get a 404. The listener closes 30 seconds
+  the browser with a small page in the app's theme (`agentz_protocol::sign_in_page`): "Logged
+  in", or the server's error. Other paths get a 404. The listener closes 30 seconds
   after the login ends or fails, as a forward does. Where the app can't listen (the web
   app, or the port is taken on the user's computer), the browser lands on nothing and the
   page doesn't load: the login step shows MCP sign-in's paste field under Copy Link and
@@ -5130,8 +5162,9 @@ as `npx ccusage`: every machine's server reads its own disk, with no Node needed
   type, cache savings, unpriced tokens and calls), the `sessions` that used anything (their
   models and periods, since sessions don't add up across buckets), and where its `prices`
   came from. `UsageAccount` is an account, a Removed one (kept until retention), External, or
-  Thread titles; `UsagePlace` a project (Chats and Workspaces, threads in no project, by their ids), Thread
-  titles, or Not in a project. It also names every agent's own home the machine could read
+  agentZ's own runs of a CLI for titles and for dictation's clean-up (`ThreadTitles`, shown as
+  "Titles and dictation"); `UsagePlace` a project (Chats and Workspaces, threads in no project,
+  by their ids), those runs, or Not in a project. It also names every agent's own home the machine could read
   for External (`external_homes`, the user's home as `~`), on or not, for the agent menu.
 - **Reading** (`agentz_server/src/usage_history.rs`, a module per format beside it): each
   agent's description names its history (`AgentDescription::history`: format and folder in a
@@ -5175,9 +5208,9 @@ as `npx ccusage`: every machine's server reads its own disk, with no Node needed
   `usage-home`s; that work is outside agentZ even though it isn't in Antigravity's shared
   home. So are Antigravity's data roots outside `.gemini` (`ANTIGRAVITY_DATA_DIR`, or
   `.config/antigravity`). Turned off, its records leave the cache at the next scan. Threads
-  from before accounts count as External, under their project. agentZ's thread titles, which
-  Claude Code's `-p` writes in its own home
-  (`agentz-title-*` folders), are read with External off too and count as Thread titles
+  from before accounts count as External, under their project. agentZ's thread titles and
+  dictation clean-ups, which Claude Code's `-p` writes in its own home
+  (`agentz-title-*` folders), are read with External off too and count as Titles and dictation
   (`HistoryFiles::title_runs`, Claude's only, and only once it's installed).
 - **Counting once** (`aggregate.rs`, plan.md › Not counting a session twice): an own home
   that is or is inside an account's folder is Same as the account's and isn't read; a walk
@@ -5189,8 +5222,8 @@ as `npx ccusage`: every machine's server reads its own disk, with no Node needed
   channel's largest (Grok's to the smallest).
 - **Places**: a call's session maps to its thread's project (earlier agents' sessions too),
   else its folder to a project's folder, worktree or pasture (a pasture whose workspace is
-  gone by its repository's name), a chat's folder to Chats, a title run's to Thread titles,
-  else Not in a project. Worked out at answer time, so a renamed project is current.
+  gone by its repository's name), a chat's folder to Chats, a title or clean-up run's to
+  Titles and dictation, else Not in a project. Worked out at answer time, so a renamed project is current.
 - **Pricing** (`pricing.rs`, `price_list.rs`, t3code's `usagePricing.ts`): LiteLLM's
   `model_prices_and_context_window.json`, fetched (GitHub's API as the fallback) at most once
   a day as a request comes, saved cut to its prices as `usage-prices.json`; before one could
@@ -6349,16 +6382,18 @@ t3code's workspace model, herdr's folder layout and safe removal, cow's pastures
   submodules), shown as the user's entry will show it (`agentz_protocol::prompt_markdown`, drawn
   with that entry's bubble and Markdown) and a card of steps with their times. Each command is
   a step named as written ("Running npm ci", whole in its tooltip), listed as the copy starts
-  (`SetupStepKind::Command`, `workspaces::CommandProgress`), but one job with the copy: Stop
-  lets them run to their end, and one that fails shows its last lines and undoes the copy, so
-  Retry copies again. What they print goes to the server's log. Then the thread moves there and
-  the agent gets the message. Messages sent meanwhile queue. A failed step shows its error with Retry
+  (`SetupStepKind::Command`, `workspaces::CommandProgress`); what it prints goes to the server's
+  log, and one that fails shows its last lines and undoes the copy, so Retry copies again. Then
+  the thread moves there and the agent gets the message. Messages sent meanwhile queue. A failed
+  step shows its error with Retry
   (`Request::RetryWorkspaceSetup`, from that step) and Use Local (`Request::UseLocal`, the
   message goes to the folder the draft is in). The composer's Stop stops it too
   (`Request::Cancel`, `Server::stop_workspace_setup`): the card says "You stopped it" with the
-  same two, and the step that runs isn't ended halfway but goes on to its end, which Retry
-  waits for. A workspace made and then not used, after Use Local, stays its project's, where it
-  can be removed. The waiting messages are saved as each step
+  same two. A setup command is ended with what it started (`command_tree.rs`), which undoes the
+  copy it ran in; git and the copy itself aren't cut short but go on to their end, which Retry
+  waits for, and no command starts after them. A workspace made and then not used, after Use
+  Local, stays its project's, where it can be removed; when the server is updated or ends before
+  the step does, it's a folder in Storage that no project keeps. The waiting messages are saved as each step
   starts and ends (`server/workspace_setup/saved.rs`), as nothing else has them: after a
   handoff, a restart or a crash the setup shows as failed, never going on by itself, and Retry
   goes on from what was finished. A handoff starts no further step, and one the agent can't be
@@ -6807,7 +6842,7 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   messages. Background work the restart stopped goes first, in t3code's note (at most 10,
   "It will not report back on its own…"); a thread whose turn had ended is woken with the
   note alone, and only for work its agent waited on (a dev server alone waits for the user).
-  It never continues a thread that's archived or snoozed, one asked to stop, one waiting on
+  It never continues a thread that's archived or snoozed (unless a message left it snoozed), one asked to stop, one waiting on
   the user, or an ended task, nor one whose turns three continuations within five minutes
   didn't finish (`MAX_CONTINUATIONS`, `CONTINUATION_WINDOW`): the count goes with the
   continuation's turn and starts over with the user's. A continuation a restart cut short
@@ -7518,7 +7553,7 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
     itself: the user presses for it, so the page is no open redirect. The page's own CSS and
     script are the only ones it runs, and nothing may frame it.
   - *What the app holds*: a client id the Worker sealed and doesn't store, an access token of
-    an hour, and a refresh token that changes with each use (two uses within a minute, an app's processes
+    an hour, and a refresh token that changes with each use (two uses within ten seconds, an app's processes
     renewing at once, get the same new one); the Worker keeps hashes. An older
     refresh token than the last two ends the approval. So do Remove, 30 days unused, a
     password change and the account's deletion, each from the next call on, as every call
@@ -7532,8 +7567,9 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
     what the level may call (`TOOLS`), whatever the Worker let by. Setup tools go by their
     catalog tier: `Read` at both levels, `Runs` at Full access, and what asks the user in a card
     never; so does making an agent's mode the default of the user's next threads
-    (`agentz_account_defaults`), for agents too. No tool has an app speak in the user's own name
-    (`agentz_thread_edit`). `delegate_task` and the others of a calling thread aren't there, as an app has none.
+    (`agentz_account_defaults`, and what copies or shares an account's settings), for agents too.
+    No tool has an app speak in the user's own name (`agentz_thread_edit`,
+    `agentz_thread_continue_at_reset`). `delegate_task` and the others of a calling thread aren't there, as an app has none.
     An app's call has the limits of one: 8 at once, 10 threads working, answers of 50,000
     characters within 50 seconds. Starting and sending take a `clientRequestId`, so a call sent
     twice does it once; the last 200 of each app are remembered.

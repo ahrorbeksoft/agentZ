@@ -215,7 +215,7 @@ async fn sign_in_by_browser_callback() {
     let authorization_url = begin_sign_in(&mut client, &fake, "fake").await;
     let callback = authorize_and_call_back(&authorization_url).await;
     assert_eq!(callback.status, 200);
-    assert!(callback.body.contains("Authorization Successful"));
+    assert!(callback.body.contains("Signed in to fake"));
     wait_for_sign_in(&mut client, "fake", McpSignInState::SignedIn).await;
     let status = sign_in(&client, "fake").expect("a status");
     assert_eq!(status.issuer.as_deref(), Some(fake.url.as_str()));
@@ -331,7 +331,7 @@ async fn callback_rejects_strays_but_the_sign_in_lives() {
         .await
         .expect("stray");
     assert_eq!(stray.status, 404);
-    assert!(stray.body.contains("Authorization Failed"));
+    assert!(stray.body.contains("The sign-in didn&#x27;t work"));
 
     // So is a callback whose state isn't the one this attempt sent out.
     let wrong = raw_get(
@@ -341,7 +341,7 @@ async fn callback_rejects_strays_but_the_sign_in_lives() {
     .await
     .expect("wrong state");
     assert_eq!(wrong.status, 400);
-    assert!(wrong.body.contains("Authorization Failed"));
+    assert!(wrong.body.contains("The sign-in didn&#x27;t work"));
     let status = sign_in(&client, "fake").expect("a status");
     assert_eq!(status.state, McpSignInState::Authenticating);
 
@@ -387,7 +387,7 @@ async fn a_declined_sign_in_ends() {
         .await
         .expect("answered");
     assert_eq!(answer.status, 400);
-    assert!(answer.body.contains("Authorization Failed"));
+    assert!(answer.body.contains("The sign-in didn&#x27;t work"));
     wait_for_sign_in(&mut client, "fake", declined.clone()).await;
 
     let authorization_url = start(&mut client, "fake").await;

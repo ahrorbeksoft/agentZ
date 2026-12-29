@@ -716,8 +716,8 @@ fn a_cards_clock_snoozes_it_and_undo_brings_it_back(cx: &mut TestAppContext) {
     let before = crate::clock::now();
     hover_on("thread-card-1", cx);
     click_on("snooze-thread-1", cx);
+    click_on("snooze-after-60", cx);
     let after = crate::clock::now();
-    click_on("snooze-hour", cx);
     let requests = organizing_requests(cx);
     let [Request::SnoozeThread { thread_id, until }] = requests.as_slice() else {
         panic!("one snooze: {requests:?}");
@@ -744,7 +744,7 @@ fn a_cards_clock_snoozes_it_and_undo_brings_it_back(cx: &mut TestAppContext) {
 
     hover_on("thread-card-2", cx);
     click_on("snooze-thread-2", cx);
-    click_on("snooze-tomorrow", cx);
+    click_on("snooze-tomorrow-09:00", cx);
     settle(cx);
     assert!(cx.debug_bounds("thread-card-2").is_none());
     assert!(cx.debug_bounds("undo-notice").is_some());
@@ -752,6 +752,38 @@ fn a_cards_clock_snoozes_it_and_undo_brings_it_back(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(cx.debug_bounds("undo-notice").is_none());
     assert!(cx.debug_bounds("thread-card-2").is_none());
+}
+
+/// The menu lists the options in Settings and always Indefinitely, over Custom….
+#[gpui::test]
+fn the_snooze_menu_has_the_users_options_and_indefinitely(cx: &mut TestAppContext) {
+    use crate::app_settings::{AppSettingsStore, SnoozeOption};
+
+    let (_, store, cx) = new_sidebar(cx);
+    show(&store, vec![thread(1, false, None)], cx);
+    cx.update(|_, cx| {
+        AppSettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(
+                |settings| settings.snooze_options = vec![SnoozeOption::After { minutes: 90 }],
+                cx,
+            )
+        })
+    });
+    hover_on("thread-card-1", cx);
+    click_on("snooze-thread-1", cx);
+    assert!(cx.debug_bounds("snooze-after-60").is_none());
+    let option = bounds(cx, "snooze-after-90");
+    let indefinitely = bounds(cx, "snooze-indefinitely");
+    assert!(option.bottom() <= indefinitely.top());
+    assert!(indefinitely.bottom() <= bounds(cx, "snooze-custom").top());
+    click_on("snooze-indefinitely", cx);
+    assert_eq!(
+        organizing_requests(cx),
+        [Request::SnoozeThread {
+            thread_id: ThreadId(1),
+            until: projects::indefinitely(),
+        }]
+    );
 }
 
 /// t3code's undo for archiving and unpinning: the notice counts the latest run of one kind,
@@ -876,6 +908,7 @@ fn snoozed_threads_wait_on_their_shelf_until_woken(cx: &mut TestAppContext) {
             snoozed(thread(1, false, None), now + 3 * hour),
             snoozed(thread(2, false, None), now + hour),
             thread(3, false, None),
+            snoozed(thread(4, false, None), projects::indefinitely()),
         ],
         cx,
     );
@@ -894,6 +927,8 @@ fn snoozed_threads_wait_on_their_shelf_until_woken(cx: &mut TestAppContext) {
     click_on("snoozed-shelf-toggle", cx);
     let row = bounds(cx, "snoozed-row-2");
     assert!(row.top() < bounds(cx, "snoozed-row-1").top());
+    // With no time to come back at, last.
+    assert!(bounds(cx, "snoozed-row-1").top() < bounds(cx, "snoozed-row-4").top());
 
     cx.simulate_mouse_move(row.center(), None, Modifiers::none());
     click_on("wake-thread-2", cx);

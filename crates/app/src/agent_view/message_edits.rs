@@ -419,7 +419,11 @@ impl AgentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let mark = *self.thread.read(cx).edit_mark(index)?;
+        let mark = *self
+            .thread
+            .read(cx)
+            .edit_mark(index)
+            .filter(|mark| mark.has_divider())?;
         let replaced = self.replaced_messages.get(&mark.made_at);
         let border = cx.theme().colors().border;
         let line = || div().flex_1().min_w_4().h_px().bg(border);

@@ -91,6 +91,14 @@ impl Shell {
         }
     }
 
+    /// Settings › Threads, from Custom…'s Edit Snooze Options.
+    pub(super) fn open_snooze_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_settings(&OpenSettings, window, cx);
+        if let Some((page, _)) = &self.settings_page {
+            page.update(cx, |page, cx| page.show_snooze_options(window, cx));
+        }
+    }
+
     /// The setting an agent changed, from its tool row.
     pub(super) fn open_settings_place(
         &mut self,

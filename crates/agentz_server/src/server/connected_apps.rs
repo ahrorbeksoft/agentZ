@@ -311,6 +311,9 @@ impl Server {
     ) -> Result<Option<AnswerTo>, (Answer, Failure)> {
         // Nothing is kept for the rest, which would only fill the memory.
         if !requires_request_id(&call.tool) {
+            if let Err(failure) = self.room_for_threads(call, &arguments, 0) {
+                return Err((answer, failure));
+            }
             return Ok(Some(AnswerTo::Caller(answer)));
         }
         let id = match arguments.get(REQUEST_ID) {
@@ -378,13 +381,21 @@ impl Server {
         let is_working = |thread_id: ThreadId| {
             self.is_busy(thread_id) || self.thread_status(thread_id) == "starting"
         };
-        let wakes_its_own = call.tool == "agentz_thread_send"
-            && self
-                .projects
+        // Retry has a thread that failed work again, as a message would.
+        let woken = match call.tool.as_str() {
+            "agentz_thread_send" => Some(arguments),
+            CALL_TOOL if names_tool(arguments, "agentz_thread_retry") => {
+                arguments.get("arguments").and_then(Value::as_object)
+            }
+            _ => None,
+        };
+        let wakes_its_own = woken.is_some_and(|arguments| {
+            self.projects
                 .threads()
                 .iter()
                 .find(|thread| names_thread(arguments, thread.id))
-                .is_some_and(|thread| thread.created_by == creator && !is_working(thread.id));
+                .is_some_and(|thread| thread.created_by == creator && !is_working(thread.id))
+        });
         let more = threads + usize::from(wakes_its_own);
         if more == 0 {
             return Ok(());
@@ -560,6 +571,14 @@ impl Server {
         };
         Some((tool, summary, thread_id))
     }
+}
+
+/// Whether an `agentz_tool_call` runs this tool, its name read as the catalog reads it.
+fn names_tool(arguments: &Map<String, Value>, tool: &str) -> bool {
+    arguments
+        .get("name")
+        .and_then(Value::as_str)
+        .is_some_and(|name| name.trim() == tool)
 }
 
 /// Whether the call's `threadId`, a number that's often quoted, is this thread's.

@@ -113,6 +113,33 @@ fn connected_apps_are_listed_and_removed(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("connected-apps-empty").is_some());
 }
 
+/// What Remove answers after another account signed in says nothing of that one's apps.
+#[gpui::test]
+fn another_accounts_answer_is_dropped(cx: &mut TestAppContext) {
+    let (_, store) = cx.update(|cx| {
+        client(cx);
+        let server = AppsServer {
+            offers: true,
+            machines: 1,
+            apps: vec![app("a", "Claude Code", "localhost")],
+            fails_with: Some("Try again."),
+            ..Default::default()
+        };
+        apps_server::start(server, cx)
+    });
+    cx.update(|cx| sign_in(&store, cx));
+    cx.run_until_parked();
+    store.update(cx, |store, cx| {
+        store.remove_connected_app("a".into(), cx);
+        store.sign_in_for_test("kim", cx);
+    });
+    cx.run_until_parked();
+    store.read_with(cx, |store, _| {
+        assert_eq!(store.connected_apps_error(), None);
+        assert_eq!(store.username(), Some("kim"));
+    });
+}
+
 /// At a phone's width a row's Remove and the address's copy button stay on the page, however
 /// long the name an app gave itself is.
 #[gpui::test]

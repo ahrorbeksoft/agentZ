@@ -594,6 +594,11 @@ impl Server {
                 self.projects.snooze_thread(thread_id, until)?;
                 Ok(Response::Ok)
             }
+            Request::KeepSnoozed(thread_id) => {
+                self.existing_thread(thread_id)?;
+                self.projects.keep_snoozed(thread_id);
+                Ok(Response::Ok)
+            }
             Request::WakeThread(thread_id) => {
                 self.existing_thread(thread_id)?;
                 self.projects.wake_thread(thread_id);

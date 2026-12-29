@@ -1,11 +1,10 @@
 //! A draft's new worktree or pasture, made as its first message is sent (t3code's thread
 //! setup). The message waits while the steps run, shown in the thread; then the agent starts
 //! there and gets it. The project's own setup commands (its `.cow.json`'s, run in a pasture once
-//! it's copied) are steps too, told as they go, but one job with the copy: one that fails takes
-//! the copy with it. A failed step waits for Retry or Use Local, and so does one the user
-//! stopped: git isn't ended halfway, so its job runs to its end, a copy's commands included, and
-//! nothing after it. Once the thread has a title, the workspace's temporary branch is renamed
-//! after it.
+//! it's copied) are steps too, told as they go. A failed step waits for Retry or Use Local, and
+//! so does one the user stopped: a setup command is ended, which undoes the copy it ran in, but
+//! git and the copy itself aren't cut short, and nothing starts after them. Once the thread has
+//! a title, the workspace's temporary branch is renamed after it.
 //!
 //! A workspace a cleanup removed (workspace_cleanup.rs) is made again the same way with its
 //! thread's next message, at its folder and on its branch, and the agent goes on in its
@@ -14,6 +13,7 @@
 //! The waiting messages are saved (`workspace_setup/saved.rs`), so they outlive the server too.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Instant;
 
 use agent_thread::AgentThread;
@@ -27,11 +27,14 @@ use futures::FutureExt as _;
 use futures::future::BoxFuture;
 use projects::{PlannedWorkspace, ThreadCreator, ThreadId, Workspace};
 use serde::{Deserialize, Serialize};
+use tokio::sync::watch;
 use util::ResultExt as _;
 
 use super::{Input, Server};
 use crate::continuations;
-use crate::workspaces::{self, CheckedOut, CommandProgress, NewWorkspace};
+use crate::workspaces::{
+    self, CheckedOut, CommandProgress, CommandsStopped, NewWorkspace, SetupCommands,
+};
 
 mod saved;
 
@@ -52,10 +55,6 @@ pub(super) struct SetupRun {
     made: Option<Workspace>,
     #[serde(skip, default = "Instant::now")]
     step_started: Instant,
-    /// When the work under way started, which tells it from an earlier one of the thread's. A
-    /// copy's commands are steps of the copy's work.
-    #[serde(skip, default = "Instant::now")]
-    work_started: Instant,
     /// A removed workspace to make again, with what it had checked out.
     remake: Option<(Workspace, CheckedOut)>,
     /// A server stopped in the middle of the checkout, or may have after the user stopped it,
@@ -65,29 +64,30 @@ pub(super) struct SetupRun {
     /// Something is being done for it, and goes on with it once that ended.
     #[serde(skip)]
     is_busy: bool,
+    /// Ends the setup command the running step is at. It's also that step's identity: after Use
+    /// Local another setup can wait for the same thread while an earlier one's step still runs.
+    #[serde(skip)]
+    stop: Option<Arc<watch::Sender<bool>>>,
 }
 
 impl SetupRun {
-    /// The steps before `end` are done: the last of them just ended.
-    fn end_steps_before(&mut self, end: usize) {
-        for step in self.setup.steps.iter_mut().take(end) {
+    fn is_run_by(&self, stop: &Arc<watch::Sender<bool>>) -> bool {
+        self.stop
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(current, stop))
+    }
+
+    /// The steps before this one are done, as they run in order, whatever Stop and Retry had
+    /// them show meanwhile.
+    fn done_before(&mut self, index: usize) {
+        for step in self.setup.steps.iter_mut().take(index) {
             if step.state != SetupStepState::Done {
+                step.took =
+                    (step.state == SetupStepState::Running).then(|| self.step_started.elapsed());
                 step.state = SetupStepState::Done;
-                step.took = Some(self.step_started.elapsed());
             }
         }
         self.step_started = Instant::now();
-    }
-
-    /// The place after the step at `index`, and after a copy's commands, which are its work.
-    fn end_of_work(&self, index: usize) -> usize {
-        let steps = &self.setup.steps;
-        let commands = steps
-            .iter()
-            .skip(index + 1)
-            .take_while(|step| matches!(step.kind, SetupStepKind::Command(_)))
-            .count();
-        (index + 1 + commands).min(steps.len())
     }
 }
 
@@ -154,10 +154,10 @@ impl Server {
                 resolved: None,
                 made: None,
                 step_started: Instant::now(),
-                work_started: Instant::now(),
                 remake: None,
                 checkout_interrupted: false,
                 is_busy: false,
+                stop: None,
             },
         );
         self.save_workspace_setups();
@@ -302,10 +302,10 @@ impl Server {
                 resolved: Some((repo, workspace.base.clone().unwrap_or_default())),
                 made: None,
                 step_started: Instant::now(),
-                work_started: Instant::now(),
                 remake: Some((workspace, was)),
                 checkout_interrupted: false,
                 is_busy: false,
+                stop: None,
             },
         );
         self.save_workspace_setups();
@@ -320,20 +320,15 @@ impl Server {
         let Some(run) = self
             .workspace_setups
             .get_mut(&thread_id)
-            .filter(|run| run.setup.is_being_made())
+            .filter(|run| !run.setup.is_failed())
         else {
             return false;
         };
-        run.setup.error = Some(WorkspaceSetup::STOPPED.to_string());
-        for step in &mut run.setup.steps {
-            if step.state == SetupStepState::Running {
-                step.state = SetupStepState::Waiting;
-                // A server that ends before the step does can't tell any more that it ran.
-                run.checkout_interrupted |= matches!(
-                    step.kind,
-                    SetupStepKind::CheckOut | SetupStepKind::Command(_)
-                );
-            }
+        // A server that ends before the step does can't tell any more that it ran.
+        run.checkout_interrupted |= run.setup.is_copying();
+        run.setup.stop();
+        if let Some(stop) = &run.stop {
+            stop.send_replace(true);
         }
         self.workspace_setup_stopped(thread_id);
         true
@@ -348,6 +343,10 @@ impl Server {
             .context("the thread's workspace isn't being made")?;
         anyhow::ensure!(run.setup.is_failed(), "the workspace is still being made");
         run.setup.retry();
+        // Not ended yet, it goes on as if it was never stopped.
+        if let Some(stop) = &run.stop {
+            stop.send_replace(false);
+        }
         // The step it was stopped in still runs, and goes on with the rest once it ends:
         // started again beside itself, it would make a second workspace.
         if run.is_busy
@@ -444,6 +443,7 @@ impl Server {
         );
         run.setup.error = Some(format!("{error:#}"));
         self.workspace_setups.insert(thread_id, run);
+        self.projects.wake_thread(thread_id);
         self.workspace_setup_stopped(thread_id);
     }
 
@@ -470,15 +470,6 @@ impl Server {
             return;
         }
         let data_dir = self.data_dir.clone();
-        let inputs = self.inputs.clone();
-        let started = Instant::now();
-        let report = move |progress: CommandProgress| {
-            inputs
-                .unbounded_send(Input::Run(Box::new(move |server| {
-                    server.workspace_setup_command_moved(thread_id, started, progress)
-                })))
-                .ok();
-        };
         let in_workspaces = self
             .projects
             .thread(thread_id)
@@ -514,7 +505,7 @@ impl Server {
                         Ok((repo, base)) => {
                             run.setup.base = base.clone();
                             run.resolved = Some((repo, base));
-                            if run.setup.is_stopped() {
+                            if run.setup.is_failed() {
                                 server.save_workspace_setups();
                                 server.show_workspace_setup(thread_id);
                             }
@@ -537,10 +528,28 @@ impl Server {
         let step = &mut run.setup.steps[index];
         step.state = SetupStepState::Running;
         let kind = step.kind.clone();
-        let made_in = repo.clone();
-        run.step_started = started;
-        run.work_started = started;
+        run.step_started = Instant::now();
         run.is_busy = true;
+        let (stop, stopped) = watch::channel(false);
+        let stop = Arc::new(stop);
+        run.stop = Some(stop.clone());
+        let was_interrupted = run.checkout_interrupted;
+        let commands = {
+            let inputs = self.inputs.clone();
+            let stop = stop.clone();
+            SetupCommands::new(
+                move |progress| {
+                    let stop = stop.clone();
+                    inputs
+                        .unbounded_send(Input::Run(Box::new(move |server| {
+                            server.workspace_setup_command_moved(thread_id, &stop, progress)
+                        })))
+                        .ok();
+                },
+                stopped,
+            )
+        };
+        let made_in = repo.clone();
         let work: BoxFuture<'static, Result<Option<Workspace>>> = match kind {
             SetupStepKind::Fetch => {
                 let folder = run.folder.clone();
@@ -554,19 +563,27 @@ impl Server {
             SetupStepKind::CheckOut if run.remake.is_some() => {
                 let remake = run.remake.clone();
                 let interrupted = run.checkout_interrupted;
+                let has_commands = run
+                    .setup
+                    .steps
+                    .iter()
+                    .any(|step| matches!(step.kind, SetupStepKind::Command(_)));
                 async move {
                     let (mut workspace, was) = remake.context("nothing to make again")?;
                     let is_whole = interrupted
-                        && workspaces::is_whole_or_cleared(&repo, &workspace, &was).await?;
+                        && workspaces::is_whole_or_cleared(&repo, &workspace, &was, has_commands)
+                            .await?;
                     let branch = if is_whole {
                         CheckedOut::of(&workspace.path).await.branch
                     } else {
-                        workspaces::recreate(&repo, &workspace, &was, &report).await?
+                        workspaces::recreate(&repo, &workspace, &was, &commands).await?
                     };
                     // On no branch, it keeps the one it was made with.
                     if let Some(branch) = branch {
                         workspace.branch = Some(branch);
                     }
+                    // It's there again, also for a project whose thread is gone by now.
+                    workspace.removed = false;
                     Ok(Some(workspace))
                 }
                 .boxed()
@@ -580,7 +597,7 @@ impl Server {
                     branch: run.plan.branch.clone(),
                     submodules: false,
                 };
-                async move { workspaces::create_reporting(new, &report).await.map(Some) }.boxed()
+                async move { workspaces::create_with(new, &commands).await.map(Some) }.boxed()
             }
             // Run as the pasture is copied, whose end they come before.
             SetupStepKind::Command(_) => async { Ok(None) }.boxed(),
@@ -602,15 +619,20 @@ impl Server {
         self.show_workspace_setup(thread_id);
         self.spawn_then(work, move |server, result| {
             // After Use Local or a deleted thread nothing waits for it any more.
-            let is_waited_for = server
+            let Some(run) = server
                 .workspace_setups
-                .get(&thread_id)
-                .is_some_and(|run| run.work_started == started);
-            if is_waited_for {
-                server.workspace_setup_step_ended(thread_id, index, result);
-            } else if let Ok(Some(workspace)) = result {
-                server.adopt_repository_workspace(&made_in, workspace);
-            }
+                .get_mut(&thread_id)
+                .filter(|run| run.is_run_by(&stop))
+            else {
+                if let Ok(Some(workspace)) = result {
+                    server.adopt_repository_workspace(&made_in, workspace);
+                }
+                return;
+            };
+            // It ended here, so what it left is known, whatever Stop noted.
+            run.checkout_interrupted = was_interrupted;
+            run.stop = None;
+            server.workspace_setup_step_ended(thread_id, index, result);
         });
     }
 
@@ -618,7 +640,7 @@ impl Server {
     fn workspace_setup_command_moved(
         &mut self,
         thread_id: ThreadId,
-        started: Instant,
+        stop: &Arc<watch::Sender<bool>>,
         progress: CommandProgress,
     ) {
         if self.projects.thread(thread_id).is_none() {
@@ -627,7 +649,7 @@ impl Server {
         let Some(run) = self
             .workspace_setups
             .get_mut(&thread_id)
-            .filter(|run| run.work_started == started)
+            .filter(|run| run.is_run_by(stop))
         else {
             return;
         };
@@ -637,25 +659,25 @@ impl Server {
                     return;
                 }
             }
-            CommandProgress::Started(command) => {
-                let place = run
+            // Stopped as it started, it's ended.
+            CommandProgress::Started(_) if run.setup.is_failed() => return,
+            CommandProgress::Started(index) => {
+                let step = run
                     .setup
                     .steps
                     .iter()
                     .enumerate()
                     .filter(|(_, step)| matches!(step.kind, SetupStepKind::Command(_)))
-                    .map(|(place, _)| place)
-                    .nth(command);
-                let Some(place) = place else {
-                    return;
-                };
-                run.end_steps_before(place);
-                // Stopped, it still runs, and shows so again once retried.
-                if !run.setup.is_stopped() {
-                    run.setup.steps[place].state = SetupStepState::Running;
+                    .nth(index)
+                    .map(|(step, _)| step);
+                if let Some(step) = step {
+                    run.done_before(step);
+                    run.setup.steps[step].state = SetupStepState::Running;
                 }
             }
         }
+        // At once: a command cut short by a crash is known by it.
+        self.save_workspace_setups();
         self.show_workspace_setup(thread_id);
     }
 
@@ -682,16 +704,27 @@ impl Server {
         run.is_busy = false;
         match result {
             Ok(made) => {
-                run.end_steps_before(run.end_of_work(index));
+                // The setup commands ran with the copy.
+                let commands = run.setup.steps[index + 1..]
+                    .iter()
+                    .take_while(|step| matches!(step.kind, SetupStepKind::Command(_)))
+                    .count();
+                run.done_before(index + 1 + commands);
                 if made.is_some() {
                     run.made = made;
                 }
-                let is_stopped = run.setup.is_stopped();
+                let is_stopped = run.setup.is_failed();
                 // At once, so a finished checkout isn't made twice.
                 self.save_workspace_setups();
                 if is_stopped {
                     self.show_workspace_setup(thread_id);
                 }
+                self.advance_workspace_setup(thread_id);
+            }
+            // Retry came as the command was being ended, and starts over now.
+            Err(error) if error.is::<CommandsStopped>() && !run.setup.is_failed() => {
+                run.setup.undo_copy();
+                self.save_workspace_setups();
                 self.advance_workspace_setup(thread_id);
             }
             Err(error) => self.workspace_setup_failed(thread_id, error),
@@ -731,25 +764,28 @@ impl Server {
             thread_id.0,
             run.setup.kind.label().to_lowercase()
         );
+        // Retry runs the step again, and says so if it fails then. What was made of a copy went
+        // with the failure.
+        if run.setup.is_failed() {
+            if run.made.is_none() {
+                run.setup.undo_copy();
+            }
+            self.save_workspace_setups();
+            self.show_workspace_setup(thread_id);
+            return;
+        }
         let index = run
             .setup
             .steps
             .iter()
             .position(|step| step.state == SetupStepState::Running)
             .unwrap_or_default();
-        // Retry runs the step again, and says so if it fails then.
-        if run.setup.is_stopped() {
-            if run.made.is_none() {
-                run.setup.undo_copy();
-                self.save_workspace_setups();
-                self.show_workspace_setup(thread_id);
-            }
-            return;
-        }
         if let Some(step) = run.setup.steps.get_mut(index) {
             step.state = SetupStepState::Failed;
         }
         run.setup.error = Some(format!("{error:#}"));
+        // The message didn't go, which needs the user, even with the thread left snoozed over it.
+        self.projects.wake_thread(thread_id);
         self.workspace_setup_stopped(thread_id);
     }
 
@@ -918,14 +954,19 @@ impl Server {
     /// A message sent while the first one waits for the workspace.
     pub(super) fn refuse_during_setup(&self, thread_id: ThreadId) -> Result<()> {
         match self.workspace_setups.get(&thread_id) {
-            Some(run) if run.setup.is_stopped() => Err(anyhow!(
-                "you stopped making the thread's {}; retry, or use the local checkout",
-                run.setup.kind.label().to_lowercase()
-            )),
-            Some(run) if run.setup.is_failed() => Err(anyhow!(
-                "the thread's {} couldn't be made; retry, or use the local checkout",
-                run.setup.kind.label().to_lowercase()
-            )),
+            Some(run) if run.setup.is_failed() => {
+                let kind = run.setup.kind.label().to_lowercase();
+                let what = if run.setup.is_stopped() {
+                    format!("you stopped making the thread's {kind}")
+                } else {
+                    format!("the thread's {kind} couldn't be made")
+                };
+                Err(if run.remake.is_some() {
+                    anyhow!("{what}; retry first")
+                } else {
+                    anyhow!("{what}; retry, or use the local checkout")
+                })
+            }
             Some(run) => Err(anyhow!(
                 "the thread's {} is still being made; queue the message",
                 run.setup.kind.label().to_lowercase()

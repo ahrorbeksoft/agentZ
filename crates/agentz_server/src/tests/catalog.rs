@@ -818,12 +818,29 @@ async fn the_user_edits_a_message_an_agent_edited() {
         "sent by the agent",
     )
     .await;
-    let edit = |entry, text: &str| Request::EditMessage {
-        thread_id: edited,
+    // In a fork the message is as much theirs, and the one an agent sent as little.
+    let end = client.thread(connection).entries().len();
+    let Response::ThreadCreated(fork) = client
+        .ok(Request::ForkThread {
+            thread_id: edited,
+            entry: end - 1,
+        })
+        .await
+    else {
+        panic!("expected a thread");
+    };
+    let forked = ConnectionId::Thread(fork);
+    client.subscribe_thread(forked).await;
+    client
+        .wait_until(|client| client.user_messages(fork).len() == 2)
+        .await;
+    let edit_in = |thread_id, entry, text: &str| Request::EditMessage {
+        thread_id,
         entry,
         prompt: PromptPart::text(text),
         put_files_back: false,
     };
+    let edit = |entry, text: &str| edit_in(edited, entry, text);
     let sent = client
         .thread(connection)
         .entries()
@@ -832,6 +849,17 @@ async fn the_user_edits_a_message_an_agent_edited() {
         .expect("the sent message");
     let refused = client.request(edit(sent, "no")).await;
     assert!(refused.is_err(), "{refused:?}");
+
+    let refused = client.request(edit_in(fork, sent, "no")).await;
+    assert!(refused.is_err(), "{refused:?}");
+    client.ok(edit_in(fork, 0, "mine in the fork")).await;
+    client
+        .wait_until(|client| {
+            client.user_messages(fork) == ["mine in the fork"]
+                && !client.thread(forked).is_working()
+                && client.thread(forked).prompt_sender(0).is_none()
+        })
+        .await;
 
     client.ok(edit(0, "mine again")).await;
     client

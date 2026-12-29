@@ -315,7 +315,7 @@ pub struct AgentView {
     thread_id: ThreadId,
     /// Focused instead of the message editor on a subthread, which has none.
     focus_handle: FocusHandle,
-    /// Archived threads stay readable but take no new messages until they're unarchived.
+    /// An archived thread's composer stays: a message brings the thread back.
     is_archived: bool,
     /// Whether it last drew the new thread screen, whose panel has pickers.
     is_on_new_thread_screen: bool,

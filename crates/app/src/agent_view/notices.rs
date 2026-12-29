@@ -1,4 +1,4 @@
-//! What the notices over the composer say, and what stands in its place: archived, snoozed,
+//! What the notices over the composer say (archived, snoozed), and what stands in its place:
 //! offline, logins, lost history, the agent's own notices and the thread's errors
 //! (`composer_notices.rs` draws them); and those in the conversation: restoring, not sent.
 
@@ -14,6 +14,7 @@ use ui::{Callout, CopyButton, Severity, prelude::*};
 use util::ResultExt as _;
 
 use crate::agent_login::LoginDialog;
+use crate::app_settings::AppSettingsStore;
 use crate::mention_menu::Mention;
 use crate::model_picker::model_and_effort;
 use crate::server_client::MachineStatus;
@@ -21,7 +22,7 @@ use crate::settings_page::account_entry;
 use crate::status_marks::render_failed_icon;
 use crate::times::format_moment;
 
-use super::composer_notices::{ComposerNotice, composer_place_bar, notice_button};
+use super::composer_notices::{ComposerNotice, composer_place_bar};
 use super::failed_turns::retry_label;
 use super::{AgentView, AgentViewEvent};
 
@@ -45,25 +46,24 @@ impl AgentView {
             .chain(self.render_session_notices(cx))
             .chain(self.render_no_images_notice(cx))
             .chain(self.render_snooze_notice(cx))
+            .chain(self.render_archived_notice(cx))
             .collect()
     }
 
-    /// Takes the composer's place while the thread is archived, like t3code's notice for a
-    /// settled thread.
-    pub(super) fn render_archived_bar(&self, cx: &mut Context<Self>) -> Div {
-        composer_place_bar(
-            "archived-bar",
-            IconName::Info,
-            Color::Muted,
-            "This thread is archived. Unarchive it to send new messages.",
-        )
-        .child(
-            div()
-                .debug_selector(|| "archived-bar-unarchive".into())
-                .child(notice_button(
+    /// While the thread is archived, a notice says so, with Unarchive. The composer stays, as a
+    /// snoozed thread's does: a message brings the thread back.
+    fn render_archived_notice(&self, cx: &mut Context<Self>) -> Option<ComposerNotice> {
+        if !self.is_archived || !self.takes_messages(cx) {
+            return None;
+        }
+        Some(
+            ComposerNotice::new("archived-notice", Severity::Info, "This thread is archived")
+                .description("Sending a message brings it back.")
+                .button(
+                    "archived-notice-unarchive",
                     Button::new("unarchive-thread", "Unarchive")
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(AgentViewEvent::Unarchive))),
-                )),
+                ),
         )
     }
 
@@ -80,22 +80,35 @@ impl AgentView {
         }
         let until = store.thread(self.thread_id)?.snoozed_until?;
         let thread_id = self.thread_id;
-        Some(
-            ComposerNotice::new(
-                "snooze-notice",
-                Severity::Info,
+        let keeps_snoozed = AppSettingsStore::global(cx)
+            .read(cx)
+            .settings()
+            .keep_snoozed;
+        let (title, returns) = if projects::is_indefinite(until) {
+            ("Snoozed".to_string(), "It comes back when you wake it")
+        } else {
+            (
                 format!("Snoozed until {}", format_moment(until, now)),
+                "It comes back to the list then",
             )
-            .description("It comes back to the list then. Sending a message wakes it now.")
-            .button(
-                "snooze-notice-wake",
-                Button::new("snooze-notice-wake", "Wake Now").on_click(cx.listener(
-                    move |this, _: &ClickEvent, _, cx| {
-                        this.store
-                            .update(cx, |store, cx| store.wake_thread(thread_id, cx));
-                    },
-                )),
-            ),
+        };
+        let description = if keeps_snoozed {
+            format!("{returns}, or once it needs you. Sending a message leaves it snoozed.")
+        } else {
+            format!("{returns}. Sending a message wakes it now.")
+        };
+        Some(
+            ComposerNotice::new("snooze-notice", Severity::Info, title)
+                .description(description)
+                .button(
+                    "snooze-notice-wake",
+                    Button::new("snooze-notice-wake", "Wake Now").on_click(cx.listener(
+                        move |this, _: &ClickEvent, _, cx| {
+                            this.store
+                                .update(cx, |store, cx| store.wake_thread(thread_id, cx));
+                        },
+                    )),
+                ),
         )
     }
 
@@ -257,9 +270,6 @@ impl AgentView {
     /// The agent couldn't load the thread's conversation, so messages sent here wait ("Not sent
     /// · Resend with Context"): a notice over the composer says why.
     fn render_lost_history_notice(&self, cx: &Context<Self>) -> Option<ComposerNotice> {
-        if self.is_archived {
-            return None;
-        }
         let lost = self.thread.read(cx).lost_history()?;
         let agent_name = self.agent_name(cx);
         let description = match lost {

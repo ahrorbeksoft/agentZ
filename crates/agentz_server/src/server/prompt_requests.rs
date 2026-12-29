@@ -3,7 +3,7 @@
 //! machine) and pasted images, and the files @ can mention.
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use agent_thread::{Attachments, MessagePart, QueuedMessage};
 use agentz_protocol::agents::AgentId;
@@ -74,8 +74,11 @@ impl Server {
         let prompt = match connection {
             ConnectionId::Thread(thread_id) => {
                 self.refuse_during_setup(thread_id)?;
-                // As t3code's turn start does: a message to a snoozed thread brings it back.
-                self.projects.wake_thread(thread_id);
+                // As t3code's turn start does: a message to a snoozed thread brings it back,
+                // unless the user's leave it snoozed.
+                if !self.projects.is_snooze_kept(thread_id, SystemTime::now()) {
+                    self.projects.wake_thread(thread_id);
+                }
                 self.give_chat_its_folder(thread_id, &prompt)?;
                 let plan = self
                     .projects

@@ -34,7 +34,7 @@ async fn repository(root: &Path) -> PathBuf {
 }
 
 async fn recreate(repo: &Path, workspace: &Workspace, was: &CheckedOut) -> Result<Option<String>> {
-    super::recreate(repo, workspace, was, &|_| ()).await
+    super::recreate(repo, workspace, was, &super::SetupCommands::unwatched()).await
 }
 
 #[test]

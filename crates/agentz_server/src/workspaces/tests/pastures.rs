@@ -4,7 +4,7 @@
 #[cfg(unix)]
 use agentz_protocol::workspace::{PastureSupport, WorkspaceRemoval};
 
-use super::super::pastures::expand_pattern;
+use super::super::setup_commands::expand_pattern;
 use super::super::*;
 use super::{repository, run};
 

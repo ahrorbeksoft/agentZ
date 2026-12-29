@@ -308,19 +308,25 @@ fn selection_menu(
                     label,
                     IconName::AlarmClock,
                     Color::Muted,
-                    move |menu, _, _| {
+                    move |menu, _, cx| {
                         let sidebar = sidebar.clone();
                         let custom = snoozed.clone();
                         // Snoozed, the threads leave the cards, and with them the selection.
-                        snooze::snooze_menu(menu, Rc::from(snoozed.clone()), None, move |_, cx| {
-                            let threads = custom.clone();
-                            sidebar
-                                .update(cx, |sidebar, cx| {
-                                    sidebar.clear_card_selection(cx);
-                                    cx.emit(SidebarEvent::CustomSnooze(threads));
-                                })
-                                .ok();
-                        })
+                        snooze::snooze_menu(
+                            menu,
+                            Rc::from(snoozed.clone()),
+                            None,
+                            move |_, cx| {
+                                let threads = custom.clone();
+                                sidebar
+                                    .update(cx, |sidebar, cx| {
+                                        sidebar.clear_card_selection(cx);
+                                        cx.emit(SidebarEvent::CustomSnooze(threads));
+                                    })
+                                    .ok();
+                            },
+                            cx,
+                        )
                     },
                 )
             }
