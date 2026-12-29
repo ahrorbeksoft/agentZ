@@ -627,6 +627,7 @@ async fn agents_stop_steering_past_a_message_queued_too_long() {
 
 /// A command of the mock's whose agent exits in the middle of its first `crash` turn, and loads
 /// its session when it starts again.
+#[cfg(unix)]
 fn crashing_mock(dir: &tempfile::TempDir) -> Option<AgentCommand> {
     let path = |name: &str| dir.path().join(name).to_string_lossy().into_owned();
     let mut command = mock_agent()?;
