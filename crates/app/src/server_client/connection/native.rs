@@ -202,10 +202,7 @@ pub(in crate::server_client) fn with_token(mut plan: ConnectionPlan) -> Connecti
     if let Some(machine_id) = &plan.machine_id
         && plan.routes.iter().any(|route| route.kind.is_network())
     {
-        plan.token = load_tokens()
-            .map_err(|error| log::error!("{error:#}"))
-            .ok()
-            .and_then(|mut tokens| tokens.remove(machine_id));
+        plan.token = load_tokens().remove(machine_id);
     }
     plan
 }

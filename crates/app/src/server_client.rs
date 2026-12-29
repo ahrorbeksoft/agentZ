@@ -181,6 +181,8 @@ pub enum ServerClientEvent {
     /// Where the machine's server said it listens, to keep as its routes
     /// (`design/connections`, topic 7 D).
     LearnedAddresses(Vec<String>),
+    /// The server's files that couldn't be read whole as it started, to tell the user of.
+    UnreadableFiles(Vec<projects::UnreadableFile>),
 }
 
 pub struct ServerClient {
@@ -288,6 +290,9 @@ pub struct ServerClient {
     prefetched: first_flight::Prefetched,
     /// The machine's session and threads as last held, drawn at once and resumed from.
     local_copy: local_copy::LocalCopy,
+    /// Where the threads' unsent messages are kept (`thread_entity/unsent.rs`). `None` in a
+    /// test that keeps none.
+    unsent_messages_folder: Option<std::path::PathBuf>,
     /// The ways the machine is reached, and how each did when last tried.
     routes: routes::RouteState,
     #[cfg(test)]
@@ -383,6 +388,8 @@ impl ServerClient {
                 network: Default::default(),
                 prefetched: Default::default(),
                 local_copy: Default::default(),
+                unsent_messages_folder: (!cfg!(test))
+                    .then(|| paths::data_dir().join("unsent-messages")),
                 routes: Default::default(),
                 #[cfg(test)]
                 sent_for_test: Default::default(),
@@ -930,6 +937,16 @@ impl ServerClient {
         self.restore_local_copy(copy, cx);
     }
 
+    pub(crate) fn unsent_messages_folder(&self) -> Option<&std::path::Path> {
+        self.unsent_messages_folder.as_deref()
+    }
+
+    /// Has the threads' unsent messages kept in `folder`.
+    #[cfg(test)]
+    pub fn keep_unsent_messages_for_test(&mut self, folder: std::path::PathBuf) {
+        self.unsent_messages_folder = Some(folder);
+    }
+
     /// How the machine is reached, for a test that needs it to be over SSH.
     #[cfg(test)]
     pub fn set_transport_for_test(&mut self, transport: Transport) {
@@ -997,6 +1014,12 @@ impl ServerClient {
     pub fn set_status_for_test(&mut self, status: MachineStatus, cx: &mut Context<Self>) {
         self.status = status;
         cx.notify();
+    }
+
+    /// Takes in what the server would send.
+    #[cfg(test)]
+    pub fn receive_for_test(&mut self, event: Event, cx: &mut Context<Self>) {
+        self.handle_event(event, cx);
     }
 
     /// Reads as connected, though a test client has no connection.

@@ -305,7 +305,6 @@ pub(crate) fn load_local_desktop_tokens() -> BTreeMap<String, SyncedDesktopToken
     #[cfg(not(target_family = "wasm"))]
     {
         crate::server_client::network::load_tokens()
-            .unwrap_or_default()
             .into_iter()
             .map(|(machine_id, kept)| {
                 (
@@ -339,7 +338,7 @@ pub(crate) fn apply_vault_tokens(vault: &VaultPayload, categories: &SyncCategori
     let Some(machines) = &vault.machines else {
         return;
     };
-    let mut merged = load_tokens().unwrap_or_default();
+    let mut merged = load_tokens();
     let mut changed = false;
     for (machine_id, token) in &machines.desktop_tokens {
         let kept = KeptToken {

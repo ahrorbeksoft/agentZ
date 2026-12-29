@@ -160,12 +160,9 @@ impl ServerClient {
         cx.spawn(async move |this, cx| {
             let kept_for = machine_id.clone();
             let current = cx
-                .background_spawn(async move {
-                    load_tokens()
-                        .unwrap_or_default()
-                        .remove(&kept_for)
-                        .map(|kept| kept.token)
-                })
+                .background_spawn(
+                    async move { load_tokens().remove(&kept_for).map(|kept| kept.token) },
+                )
                 .await;
             let request = Request::Network(NetworkRequest::IssueDeviceToken {
                 name,
@@ -199,15 +196,8 @@ fn tokens_path() -> PathBuf {
 }
 
 /// The tokens kept, by the machine id each server reports.
-pub(crate) fn load_tokens() -> Result<BTreeMap<String, KeptToken>> {
-    let path = tokens_path();
-    match std::fs::read(&path) {
-        Ok(bytes) => {
-            serde_json::from_slice(&bytes).with_context(|| format!("parsing {}", path.display()))
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
-        Err(error) => Err(error).with_context(|| format!("reading {}", path.display())),
-    }
+pub(crate) fn load_tokens() -> BTreeMap<String, KeptToken> {
+    projects::load_state(&tokens_path()).state
 }
 
 /// Replaces the saved machine tokens file atomically (used by cloud vault sync).
@@ -235,7 +225,7 @@ pub(crate) fn keep_token(
     let Some(token) = grant.token.or(current) else {
         return Ok(());
     };
-    let mut tokens = load_tokens().unwrap_or_default();
+    let mut tokens = load_tokens();
     if tokens.get(machine_id).is_some_and(|kept| {
         kept.device == grant.device && kept.token == token && kept.fingerprint == grant.fingerprint
     }) {

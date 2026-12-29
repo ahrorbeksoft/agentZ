@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use agentz_client::routes::{Route, RouteKind};
 use agentz_protocol::models::FavoriteModel;
-use anyhow::{Context as _, Result};
+use anyhow::Result;
 use gpui::{App, AppContext as _, Context, Entity, Global, Task, WindowAppearance};
 use serde::{Deserialize, Serialize};
 use theme::{ActiveTheme as _, DEFAULT_DARK_THEME, GlobalTheme, ThemeRegistry};
@@ -501,6 +501,9 @@ pub struct AppSettingsStore {
     shared_skills_folder: PathBuf,
     writes: projects::OrderedWrites,
     _save: Option<Task<()>>,
+    /// The file was read whole as the app started, so nothing here stands in for a setting
+    /// that couldn't be read.
+    were_read_whole: bool,
 }
 
 struct GlobalAppSettings(Entity<AppSettingsStore>);
@@ -510,7 +513,10 @@ impl Global for GlobalAppSettings {}
 /// Loads the settings and applies the theme. Call after the themes are registered.
 pub fn init(cx: &mut App) {
     let path = paths::settings_file();
-    let settings = read_settings(&path).log_err().flatten().unwrap_or_default();
+    let projects::LoadedState {
+        state: settings,
+        is_whole: were_read_whole,
+    } = crate::storage::load_state::<AppSettings>(&path);
     apply_theme(&settings, cx);
     cx.set_reduce_motion(settings.reduce_motion);
     let store = cx.new(|_| AppSettingsStore {
@@ -519,6 +525,7 @@ pub fn init(cx: &mut App) {
         shared_skills_folder: paths::data_dir().join("shared-skills"),
         writes: projects::OrderedWrites::default(),
         _save: None,
+        were_read_whole,
     });
     cx.set_global(GlobalAppSettings(store));
     crate::panel_layouts::init(cx);
@@ -540,6 +547,7 @@ pub fn init_for_test(cx: &mut App) {
         )),
         writes: projects::OrderedWrites::default(),
         _save: None,
+        were_read_whole: true,
     });
     cx.set_global(GlobalAppSettings(store));
     crate::panel_layouts::init(cx);
@@ -558,6 +566,12 @@ impl AppSettingsStore {
 
     pub fn settings(&self) -> &AppSettings {
         &self.settings
+    }
+
+    /// Whether these are the user's settings, every one of them: false when some couldn't be
+    /// read and have their defaults.
+    pub fn were_read_whole(&self) -> bool {
+        self.were_read_whole
     }
 
     pub fn shared_skills_folder(&self) -> &PathBuf {
@@ -688,15 +702,6 @@ fn save_web_loading_theme(cx: &App, is_dark: bool, sidebar_hidden: bool) {
     }
 }
 
-fn read_settings(path: &std::path::Path) -> Result<Option<AppSettings>> {
-    let Some(bytes) = crate::storage::read(path)? else {
-        return Ok(None);
-    };
-    let settings: AppSettings =
-        serde_json::from_slice(&bytes).with_context(|| format!("parsing {}", path.display()))?;
-    Ok(Some(settings))
-}
-
 fn write_settings(path: &std::path::Path, settings: &AppSettings) -> Result<()> {
     let json = serde_json::to_vec_pretty(settings)?;
     crate::storage::write(path, &json)
@@ -715,7 +720,7 @@ mod tests {
     use gpui::TestAppContext;
     use theme::ThemeRegistry;
 
-    use super::{AppSettings, MachineProfile, PlaySound, read_settings};
+    use super::{AccentColor, AppSettings, MachineProfile, PlaySound};
 
     /// A file from before the in-another-app choice and the volume keeps its sounds' choices,
     /// at full volume.
@@ -767,9 +772,9 @@ mod tests {
         )
         .expect("writes the settings");
 
-        let settings = read_settings(&path)
-            .expect("the settings parse")
-            .expect("the settings are there");
+        let settings = crate::storage::load_state::<AppSettings>(&path);
+        assert!(settings.is_whole);
+        let settings = settings.state;
         assert!(settings.opened_over_ssh);
         assert_eq!(
             settings.machines,
@@ -822,9 +827,9 @@ mod tests {
         )
         .expect("writes the settings");
 
-        let settings = read_settings(&path)
-            .expect("the settings parse")
-            .expect("the settings are there");
+        let settings = crate::storage::load_state::<AppSettings>(&path);
+        assert!(settings.is_whole);
+        let settings = settings.state;
         assert!(settings.show_thinking);
         assert_eq!(settings.sound_volume, 0.4);
         assert_eq!(
@@ -835,6 +840,47 @@ mod tests {
                 "opus"
             )]
         );
+    }
+
+    /// A value this build doesn't know, as an older one doesn't after going back, leaves every
+    /// other setting, the machine it's part of included.
+    #[test]
+    fn one_unknown_choice_leaves_the_other_settings() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let path = folder.path().join("settings.json");
+        std::fs::write(
+            &path,
+            r#"{
+                "accent_color": "from-the-future",
+                "machines": [
+                    {
+                        "id": 1,
+                        "label": "devbox1",
+                        "target": "devbox1",
+                        "enabled": true,
+                        "route_order": ["carrier-pigeon"],
+                        "addresses": ["10.0.0.2"]
+                    },
+                    {"id": 2, "label": "proton", "target": "proton", "enabled": true}
+                ],
+                "dictation": {"languages": ["uz"], "shortcut_mode": 7}
+            }"#,
+        )
+        .expect("writes the settings");
+        let loaded = crate::storage::load_state::<AppSettings>(&path);
+        assert!(!loaded.is_whole);
+        let settings = loaded.state;
+        assert_eq!(settings.accent_color, AccentColor::default());
+        assert_eq!(
+            settings
+                .machines
+                .iter()
+                .map(|machine| machine.target.as_str())
+                .collect::<Vec<_>>(),
+            ["devbox1", "proton"]
+        );
+        assert_eq!(settings.machines[0].addresses, ["10.0.0.2"]);
+        assert_eq!(settings.dictation.languages, ["uz"]);
     }
 
     #[test]

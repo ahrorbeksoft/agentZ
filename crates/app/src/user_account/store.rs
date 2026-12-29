@@ -1017,9 +1017,14 @@ impl UserAccountStore {
     }
 
     fn capture_current_vault(&self, cx: &App) -> VaultPayload {
-        let settings = AppSettingsStore::try_global(cx)
-            .map(|store| store.read(cx).settings().clone())
+        let store = AppSettingsStore::try_global(cx).map(|store| store.read(cx));
+        let settings = store
+            .map(|store| store.settings().clone())
             .unwrap_or_default();
+        // Settings that couldn't be read have their defaults: until the account's have come,
+        // those are the newer ones.
+        let has_defaults_for_unread =
+            self.last_remote_vault.is_none() && store.is_some_and(|store| !store.were_read_whole());
         let categories = self.categories();
         let removed = self
             .session
@@ -1037,7 +1042,7 @@ impl UserAccountStore {
             &removed,
             self.last_remote_vault.as_ref(),
             local_id.as_deref(),
-            now,
+            if has_defaults_for_unread { 0 } else { now },
         )
     }
 

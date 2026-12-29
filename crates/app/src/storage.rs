@@ -6,6 +6,8 @@ use std::io::Write as _;
 use std::path::Path;
 
 use anyhow::{Context as _, Result};
+#[cfg(target_family = "wasm")]
+use util::ResultExt as _;
 
 /// The file's bytes, `None` when there's none yet.
 pub fn read(path: &Path) -> Result<Option<Vec<u8>>> {
@@ -25,14 +27,7 @@ pub fn read(path: &Path) -> Result<Option<Vec<u8>>> {
 pub fn write(path: &Path, bytes: &[u8]) -> Result<()> {
     #[cfg(not(target_family = "wasm"))]
     {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .with_context(|| format!("creating {}", parent.display()))?;
-        }
-        let temporary = path.with_extension(match path.extension() {
-            Some(extension) => format!("{}.tmp", extension.to_string_lossy()),
-            None => "tmp".to_string(),
-        });
+        let temporary = prepare_to_replace(path)?;
         projects::write_durably(path, &temporary, |file| file.write_all(bytes))
     }
     #[cfg(target_family = "wasm")]
@@ -40,6 +35,62 @@ pub fn write(path: &Path, bytes: &[u8]) -> Result<()> {
         let text = std::str::from_utf8(bytes).context("storing text")?;
         crate::web_storage::set(&key(path), text)
             .with_context(|| format!("writing {}", path.display()))
+    }
+}
+
+/// Replaces the file as [`write`] does, without waiting for the disk: quick enough for the UI
+/// thread, and safe from anything but a power loss, for what's small or can be fetched again.
+pub fn write_quickly(path: &Path, bytes: &[u8]) -> Result<()> {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let temporary = prepare_to_replace(path)?;
+        projects::replace_file(path, &temporary, |file| file.write_all(bytes))
+    }
+    #[cfg(target_family = "wasm")]
+    write(path, bytes)
+}
+
+/// Makes the file's folder, and names the file it's written to first.
+#[cfg(not(target_family = "wasm"))]
+fn prepare_to_replace(path: &Path) -> Result<std::path::PathBuf> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("creating {}", parent.display()))?;
+    }
+    Ok(path.with_extension(match path.extension() {
+        Some(extension) => format!("{}.tmp", extension.to_string_lossy()),
+        None => "tmp".to_string(),
+    }))
+}
+
+/// Reads what [`write`] wrote, or what of it can be read ([`projects::load_state`]).
+pub fn load_state<T: serde::de::DeserializeOwned + Default>(
+    path: &Path,
+) -> projects::LoadedState<T> {
+    #[cfg(not(target_family = "wasm"))]
+    return projects::load_state(path);
+    #[cfg(target_family = "wasm")]
+    {
+        let Some(bytes) = read(path).log_err().flatten() else {
+            return projects::LoadedState {
+                state: T::default(),
+                is_whole: true,
+            };
+        };
+        let projects::ParsedState { state, unreadable } = projects::parse_state(&bytes);
+        let is_whole = unreadable.is_none();
+        if let Some(what) = unreadable {
+            let kept_as = projects::unreadable_path(path);
+            // Kept, and told of, before: nothing has been written over it since.
+            if read(&kept_as).log_err().flatten().as_ref() != Some(&bytes) {
+                projects::tell_unreadable(projects::UnreadableFile {
+                    file: path.to_path_buf(),
+                    kept_as: write(&kept_as, &bytes).log_err().map(|()| kept_as),
+                    what,
+                });
+            }
+        }
+        projects::LoadedState { state, is_whole }
     }
 }
 
