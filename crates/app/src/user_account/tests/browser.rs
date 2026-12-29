@@ -293,3 +293,51 @@ async fn signing_out_on_the_web_asks_with_delete_local_data_ticked(cx: &mut Test
     store.read_with(cx, |store, _| assert!(!store.is_signed_in()));
     assert_eq!(logouts.load(Ordering::SeqCst), 1);
 }
+
+/// A mistake shows under its field before anything is sent, and goes as it's put right; the
+/// other way in is a Tab and Enter away, and a server's page never shows as an error.
+#[gpui::test]
+async fn the_dialog_says_what_to_put_right(cx: &mut TestAppContext) {
+    fake_account(cx);
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let modal = cx.new(|cx| UserAccountModal::new(UserAccountModalMode::SignIn, window, cx));
+        crate::form_fields::ScopeForTest(modal.into())
+    });
+    cx.run_until_parked();
+    cx.simulate_input("alice");
+    cx.simulate_keystrokes("enter");
+    assert!(
+        cx.debug_bounds("user-account-mistake-Password").is_some(),
+        "the password is missing"
+    );
+    // The cursor is in the field to put right.
+    cx.simulate_input("s");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("user-account-mistake-Password").is_none());
+
+    // The button, then the other way in.
+    cx.simulate_keystrokes("tab tab");
+    crate::form_fields::press_focused(cx);
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter");
+    assert!(
+        cx.debug_bounds("user-account-mistake-Invite code")
+            .is_some(),
+        "it's creating an account now"
+    );
+}
+
+#[gpui::test]
+async fn a_page_in_the_servers_place_isnt_shown(cx: &mut TestAppContext) {
+    cx.update(crate::init_for_test);
+    let http = FakeHttpClient::create(|_| async {
+        Ok(Response::builder()
+            .status(StatusCode::BAD_GATEWAY)
+            .body(AsyncBody::from("<html>502 Bad Gateway</html>".to_string()))?)
+    });
+    let api = AccountApi::with_base_url(http, "https://agent.1lc.uz");
+    let error = api.prelogin("alice").await.expect_err("the server is down");
+    let told = format!("{error:#}");
+    assert!(told.contains("isn't working right now"), "{told}");
+    assert!(!told.contains("html"), "{told}");
+}

@@ -43,6 +43,8 @@ pub(crate) enum ActionSize {
     Default,
     /// 40 px tall, 15 px text: a sheet header's action.
     Touch,
+    /// 36 px tall, 14 px text, filling its row: the one thing a login's card asks for.
+    Wide,
     /// 44 px tall, 16 px text, filling its row: a sheet's footer buttons.
     Sheet,
 }
@@ -184,12 +186,13 @@ impl RenderOnce for ActionButton {
         let (height, padding, radius, label_size) = match self.size {
             ActionSize::Default => (px(28.), px(11.), px(6.), CONTROL_TEXT_SIZE),
             ActionSize::Touch => (px(40.), px(14.), TOUCH_RADIUS, 15.),
+            ActionSize::Wide => (px(36.), px(14.), px(8.), 14.),
             ActionSize::Sheet => (px(44.), px(14.), TOUCH_RADIUS, 16.),
         };
         h_flex()
             .id(self.id)
             .map(|this| match self.size {
-                ActionSize::Sheet => this.w_full(),
+                ActionSize::Wide | ActionSize::Sheet => this.w_full(),
                 _ => this.flex_none(),
             })
             .h(height)

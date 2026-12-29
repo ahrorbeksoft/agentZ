@@ -138,7 +138,7 @@ impl AccountApi {
             .http
             .send(request)
             .await
-            .context("connecting to agent.1lc.uz")?;
+            .map_err(|error| unreachable(error.context("connecting to agent.1lc.uz")))?;
         let status = response.status();
         let mut body = Vec::new();
         response.into_body().read_to_end(&mut body).await?;
@@ -197,18 +197,28 @@ impl AccountApi {
         let request = builder
             .body(async_body)
             .with_context(|| format!("building {path} request"))?;
-        let response = self
-            .http
-            .send(request)
-            .await
-            .with_context(|| format!("reaching {}", self.base_url))?;
+        let response =
+            self.http.send(request).await.map_err(|error| {
+                unreachable(error.context(format!("reaching {}", self.base_url)))
+            })?;
         let status = response.status();
         let mut bytes = Vec::new();
-        response.into_body().read_to_end(&mut bytes).await?;
+        response
+            .into_body()
+            .read_to_end(&mut bytes)
+            .await
+            .map_err(|error| unreachable(error.into()))?;
         if !status.is_success() {
             return Err(api_error(status, &bytes));
         }
-        serde_json::from_slice(&bytes).with_context(|| format!("parsing {path} response"))
+        serde_json::from_slice(&bytes).map_err(|error| {
+            // As a hotel's login page in place of the answer.
+            log::error!("parsing {path} response: {error}");
+            anyhow::Error::new(ApiError {
+                status,
+                message: NOT_WORKING.into(),
+            })
+        })
     }
 }
 
@@ -226,6 +236,26 @@ impl std::fmt::Display for ApiError {
 
 impl std::error::Error for ApiError {}
 
+/// The account server couldn't be reached, as the user is told; the log has what failed.
+#[derive(Debug)]
+struct Unreachable;
+
+impl std::fmt::Display for Unreachable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Can't reach agent.1lc.uz. Check your connection.")
+    }
+}
+
+impl std::error::Error for Unreachable {}
+
+fn unreachable(error: anyhow::Error) -> anyhow::Error {
+    log::warn!("{error:#}");
+    anyhow::Error::new(Unreachable)
+}
+
+/// What a server's page, or anything else that isn't its answer, comes to for the user.
+const NOT_WORKING: &str = "agent.1lc.uz isn't working right now. Try again in a few minutes.";
+
 /// Returns true when the server rejected the request with HTTP 401 Unauthorized.
 pub(crate) fn is_unauthorized(error: &anyhow::Error) -> bool {
     error
@@ -239,13 +269,11 @@ fn api_error(status: StatusCode, body: &[u8]) -> anyhow::Error {
     {
         err.error
     } else {
+        // A page of whatever stands in front of the server says nothing to the user.
         let text = String::from_utf8_lossy(body);
-        let trimmed = text.trim();
-        if trimmed.is_empty() {
-            format!("server returned HTTP {}", status.as_u16())
-        } else {
-            format!("HTTP {}: {trimmed}", status.as_u16())
-        }
+        let start: String = text.trim().chars().take(200).collect();
+        log::warn!("agent.1lc.uz answered HTTP {}: {start}", status.as_u16());
+        NOT_WORKING.into()
     };
     anyhow::Error::new(ApiError { status, message })
 }

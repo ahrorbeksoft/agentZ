@@ -9,8 +9,8 @@
 //! rendering each once per query.
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Display, Element, ElementId, Global,
-    GlobalElementId, InspectorElementId, LayoutId, Pixels, Style, Window,
+    AnyElement, App, Bounds, Context, Display, Element, ElementId, Global, GlobalElementId,
+    InspectorElementId, LayoutId, Pixels, Style, Window,
 };
 use ui::{Tooltip, prelude::*};
 

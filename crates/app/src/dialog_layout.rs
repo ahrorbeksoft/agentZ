@@ -16,8 +16,8 @@ use text_input::TextInput;
 use ui::prelude::*;
 
 use crate::controls::{
-    ActionButton, ActionSize, ActionStyle, CONTROL_TEXT_SIZE, TOUCH_RADIUS,
-    card_frame_style, error_line, field_label, text_field,
+    ActionButton, ActionSize, ActionStyle, CONTROL_TEXT_SIZE, TOUCH_RADIUS, card_frame_style,
+    error_line, field_label, text_field,
 };
 use crate::responsive::SafeAreaInsets;
 

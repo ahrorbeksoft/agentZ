@@ -7286,8 +7286,11 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
   Worker refuses such a session's vault writes, links and relay removals with 403
   (`sessions.remembered`); it may still read the vault and ask for relay access.
 - **Account UI** (`crates/app/src/user_account_modal.rs`, `crates/app/src/settings_page/user_account.rs`,
-  `crates/app/src/shell/title_bar.rs`, `crates/app/src/shell.rs`): Sign In / Create Account /
-  Change Password modal matching `PairModal`, Welcome screen Sign In row, title bar avatar menu
+  `crates/app/src/shell/title_bar.rs`, `crates/app/src/shell.rs`): one narrow dialog (a sheet
+  on phones) to sign in, create an account or change the password, whose mistakes, its own
+  and the server's, show under the field they're about and the rest under the button (no
+  answer reads "Can't reach agent.1lc.uz", and a page that isn't the server's is only
+  logged); Welcome screen Sign In row, title bar avatar menu
   with sync status and quick actions, and Settings › Account with profile, per-category sync
   switches, and Signed-in Devices: each session's name, kind, when it signed in and was last
   seen, or This device, with End on the others.
