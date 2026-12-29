@@ -761,6 +761,7 @@ impl Sidebar {
         let content = h_flex()
             .id(thread_element_id("phone-row-content", key))
             .size_full()
+            .relative()
             .px_4()
             .gap_3()
             .items_center()
@@ -772,8 +773,11 @@ impl Sidebar {
             .cursor_pointer()
             // Opaque, as the row slides over its tiles.
             .active(move |style| style.bg(background.blend(pressed)))
+            .when(is_renaming && !raised, |row| {
+                row.child(self.keep_renamed_row_in_view(cx))
+            })
             .on_click(cx.listener(move |this, _, _, cx| {
-                if raised {
+                if raised || is_renaming {
                     return;
                 }
                 if this
@@ -805,6 +809,27 @@ impl Sidebar {
             );
 
         content.into_any_element()
+    }
+
+    /// In the row being renamed: scrolls the list up as the keyboard comes over it.
+    fn keep_renamed_row_in_view(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let scroll = self.phone_home_scroll.clone();
+        let sidebar = cx.entity().downgrade();
+        gpui::canvas(
+            move |row, window, cx| {
+                let hidden = row.bottom() - scroll.bounds().bottom();
+                if hidden > px(0.) {
+                    let offset = scroll.offset();
+                    scroll.set_offset(gpui::point(offset.x, offset.y - hidden));
+                    window.defer(cx, move |_, cx| {
+                        sidebar.update(cx, |_, cx| cx.notify()).ok();
+                    });
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0()
     }
 
     /// The project's icon as large as the phone's tile, a folder's or a chat's in its place.

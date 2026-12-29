@@ -525,6 +525,9 @@ impl AgentView {
             .group(group.clone())
             .relative()
             .min_h(ROW_HEIGHT)
+            .when(ui::utils::has_touch_sizes(cx), |row| {
+                row.min_h(ui::utils::TOUCH_HEIGHT)
+            })
             .px_3()
             .gap(px(9.))
             .cursor_pointer()

@@ -429,6 +429,11 @@ fn render_row_layout(
                 let id = id.clone();
                 move || id.to_string()
             })
+            // No taller than the title, so the row's control stays under the finger that
+            // changed it.
+            .h_5()
+            .flex()
+            .items_center()
             .child(
                 IconButton::new(id, IconName::Undo)
                     .icon_size(IconSize::Small)

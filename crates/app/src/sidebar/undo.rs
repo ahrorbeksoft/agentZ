@@ -271,6 +271,8 @@ fn in_notice_place(notice: Div) -> AnyElement {
         .flex_none()
         .px_2()
         .pb_2()
+        // What's under it is a row, which a press on it isn't for.
+        .occlude()
         .child(notice)
         .into_any_element()
 }

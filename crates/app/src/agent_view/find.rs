@@ -10,7 +10,7 @@ use gpui::{
     Pixels, Point, StyledText, WeakEntity, Window, point,
 };
 use text_input::{TextInput, TextInputEvent};
-use ui::{Tooltip, prelude::*};
+use ui::{Tooltip, prelude::*, utils::has_touch_sizes};
 use util::ResultExt as _;
 
 use crate::attachment_image::{MessagePiece, image_link_ranges, message_pieces};
@@ -101,9 +101,13 @@ impl AgentView {
         self.close_find(window, cx);
     }
 
+    pub(crate) fn is_finding(&self) -> bool {
+        self.find.is_some()
+    }
+
     /// Closes find, clearing its matches, and puts the cursor back in the composer. Whether it
     /// was open.
-    pub(super) fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(find) = self.find.take() else {
             return false;
         };
@@ -523,6 +527,90 @@ impl AgentView {
             )
         };
         let options = find.options;
+        // On a phone the query has the width, and what narrows and steps it a row of its own.
+        let is_stacked = has_touch_sizes(cx);
+        let choices = || {
+            h_flex()
+                .flex_none()
+                .gap_1()
+                .child(button(
+                    "thread-find-case",
+                    IconName::CaseSensitive,
+                    "Match Case Sensitivity",
+                    &ToggleCaseSensitive,
+                    options.case_sensitive,
+                    true,
+                ))
+                .child(button(
+                    "thread-find-word",
+                    IconName::WholeWord,
+                    "Match Whole Words",
+                    &ToggleWholeWord,
+                    options.whole_word,
+                    true,
+                ))
+                .child(button(
+                    "thread-find-regex",
+                    IconName::Regex,
+                    "Use Regular Expressions",
+                    &ToggleRegex,
+                    options.regex,
+                    true,
+                ))
+        };
+        let steps = || {
+            h_flex()
+                .flex_none()
+                .gap_1()
+                .child(button(
+                    "thread-find-previous",
+                    IconName::ChevronLeft,
+                    "Previous Match",
+                    &SelectPreviousThreadMatch,
+                    false,
+                    has_matches,
+                ))
+                .child(button(
+                    "thread-find-next",
+                    IconName::ChevronRight,
+                    "Next Match",
+                    &SelectNextThreadMatch,
+                    false,
+                    has_matches,
+                ))
+                .child(
+                    div()
+                        .debug_selector(|| "thread-find-count".into())
+                        .ml_1()
+                        .min_w(rems(2.5))
+                        .child(
+                            Label::new(find.count(&query))
+                                .size(LabelSize::Small)
+                                .when(!has_matches, |this| this.color(Color::Muted)),
+                        ),
+                )
+        };
+        let close = button(
+            "thread-find-close",
+            IconName::Close,
+            "Close Search",
+            &DismissThreadSearch,
+            false,
+            true,
+        );
+        let field = field_frame(focus.is_focused(window), is_invalid, cx)
+            .min_w_32()
+            .flex_1()
+            .pr_0p5()
+            .child(
+                div()
+                    .debug_selector(|| "thread-find-query".into())
+                    .flex_1()
+                    .min_w_0()
+                    .when(is_invalid, |this| this.text_color(Color::Error.color(cx)))
+                    .child(find.input.clone()),
+            )
+            .when(!is_stacked, |field| field.child(choices()));
         Some(
             v_flex()
                 .debug_selector(|| "thread-find".into())
@@ -537,94 +625,20 @@ impl AgentView {
                     h_flex()
                         .w_full()
                         .gap_2()
-                        .child(
-                            field_frame(focus.is_focused(window), is_invalid, cx)
-                                .min_w_32()
-                                .flex_1()
-                                .pr_0p5()
-                                .child(
-                                    div()
-                                        .debug_selector(|| "thread-find-query".into())
-                                        .flex_1()
-                                        .min_w_0()
-                                        .when(is_invalid, |this| {
-                                            this.text_color(Color::Error.color(cx))
-                                        })
-                                        .child(find.input.clone()),
-                                )
-                                .child(
-                                    h_flex()
-                                        .flex_none()
-                                        .gap_1()
-                                        .child(button(
-                                            "thread-find-case",
-                                            IconName::CaseSensitive,
-                                            "Match Case Sensitivity",
-                                            &ToggleCaseSensitive,
-                                            options.case_sensitive,
-                                            true,
-                                        ))
-                                        .child(button(
-                                            "thread-find-word",
-                                            IconName::WholeWord,
-                                            "Match Whole Words",
-                                            &ToggleWholeWord,
-                                            options.whole_word,
-                                            true,
-                                        ))
-                                        .child(button(
-                                            "thread-find-regex",
-                                            IconName::Regex,
-                                            "Use Regular Expressions",
-                                            &ToggleRegex,
-                                            options.regex,
-                                            true,
-                                        )),
-                                ),
-                        )
-                        .child(
-                            h_flex()
-                                .flex_none()
-                                .gap_1()
-                                .child(button(
-                                    "thread-find-previous",
-                                    IconName::ChevronLeft,
-                                    "Previous Match",
-                                    &SelectPreviousThreadMatch,
-                                    false,
-                                    has_matches,
-                                ))
-                                .child(button(
-                                    "thread-find-next",
-                                    IconName::ChevronRight,
-                                    "Next Match",
-                                    &SelectNextThreadMatch,
-                                    false,
-                                    has_matches,
-                                ))
-                                .child(
-                                    div()
-                                        .debug_selector(|| "thread-find-count".into())
-                                        .ml_1()
-                                        .min_w(rems(2.5))
-                                        .child(
-                                            Label::new(find.count(&query))
-                                                .size(LabelSize::Small)
-                                                .when(!has_matches, |this| {
-                                                    this.color(Color::Muted)
-                                                }),
-                                        ),
-                                )
-                                .child(button(
-                                    "thread-find-close",
-                                    IconName::Close,
-                                    "Close Search",
-                                    &DismissThreadSearch,
-                                    false,
-                                    true,
-                                )),
-                        ),
+                        .child(field)
+                        .when(!is_stacked, |bar| bar.child(steps()))
+                        .child(close),
                 )
+                .when(is_stacked, |bar| {
+                    bar.child(
+                        h_flex()
+                            .w_full()
+                            .pt_1()
+                            .justify_between()
+                            .child(choices())
+                            .child(steps()),
+                    )
+                })
                 .children(find.error.clone().map(|error| {
                     div()
                         .debug_selector(|| "thread-find-error".into())

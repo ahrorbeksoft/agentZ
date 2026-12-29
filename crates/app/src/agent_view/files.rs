@@ -74,10 +74,18 @@ impl AgentView {
         self.file_explorer.is_shown = false;
     }
 
+    /// The panel is the explorer's again, as it was left.
+    pub(super) fn take_files_back(&mut self, cx: &mut Context<Self>) {
+        self.file_explorer.is_shown = true;
+        self.tell_explorer_if_shown(cx);
+    }
+
     /// Gives the panel to the explorer, listing the folder again, with its field focused.
     pub(super) fn show_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let explorer = self.fresh_file_explorer(window, cx);
         self.file_explorer.is_shown = true;
+        let has_way_back = !self.file_explorer.is_beside_file;
+        explorer.update(cx, |explorer, cx| explorer.set_way_back(has_way_back, cx));
         self.tell_explorer_if_shown(cx);
         window.focus(&explorer.focus_handle(cx), cx);
         cx.notify();

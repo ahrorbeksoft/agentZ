@@ -27,12 +27,16 @@ pub(super) enum BackEntry {
 pub(super) enum Layer {
     /// The list's search.
     Search,
+    /// A thread's name being typed in the list.
+    Rename,
     /// The thread's terminals in its place.
     Terminals,
     /// The thread's Changes in its place.
     Changes,
     /// A file over the thread, or over its changes.
     File,
+    /// The thread's find bar.
+    Find,
     /// A page of Settings pushed over its list, or over another of its pages.
     SettingsPage,
     /// The thread's own sheet: its menu, its settings, what to add, a message's actions.
@@ -120,7 +124,15 @@ impl Shell {
             }
             if self.mobile_file().is_some() {
                 stack.push(BackEntry::Layer(Layer::File));
+            } else if self.mobile_layer(cx).is_none()
+                && self
+                    .phone_thread_view()
+                    .is_some_and(|view| view.read(cx).is_finding())
+            {
+                stack.push(BackEntry::Layer(Layer::Find));
             }
+        } else if self.sidebar.read(cx).is_renaming() {
+            stack.push(BackEntry::Layer(Layer::Rename));
         } else if self.sidebar.read(cx).is_searching_on_phone(window, cx) {
             stack.push(BackEntry::Layer(Layer::Search));
         }
@@ -193,6 +205,15 @@ impl Shell {
             Some(BackEntry::Layer(Layer::Search)) => {
                 self.sidebar
                     .update(cx, |sidebar, cx| sidebar.leave_phone_search(window, cx));
+            }
+            Some(BackEntry::Layer(Layer::Rename)) => {
+                self.sidebar
+                    .update(cx, |sidebar, cx| sidebar.leave_phone_rename(window, cx));
+            }
+            Some(BackEntry::Layer(Layer::Find)) => {
+                if let Some(view) = self.phone_thread_view() {
+                    view.update(cx, |view, cx| view.close_find(window, cx));
+                }
             }
             Some(BackEntry::Layer(Layer::Changes | Layer::Terminals | Layer::File))
             | Some(BackEntry::Page(Route::Thread(_))) => self.mobile_back(window, cx),

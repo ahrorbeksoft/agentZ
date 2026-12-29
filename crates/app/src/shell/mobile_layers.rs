@@ -20,6 +20,8 @@ const MAX_ANCESTORS: usize = 8;
 pub(super) struct PhoneFile {
     host: ThreadKey,
     pub(super) viewer: Entity<FileViewer>,
+    /// Whether it was picked in the thread's files, which closing it goes back to.
+    is_from_files: bool,
     _events: Subscription,
 }
 
@@ -85,19 +87,31 @@ impl Shell {
                 viewer.go_to_line(line as usize, cx);
             }
         });
+        // Another file opened from this one keeps the way back to where the first was picked.
+        let is_from_files = self.mobile_file().is_some_and(|file| file.is_from_files)
+            || self
+                .active_agent_view()
+                .is_some_and(|view| view.read(cx).shows_phone_files());
         self.close_phone_sheet(cx);
         window.dismiss_virtual_keyboard();
         self.phone_file = Some(PhoneFile {
             host,
             viewer,
+            is_from_files,
             _events: events,
         });
         cx.notify();
     }
 
     pub(super) fn close_mobile_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.phone_file.take().is_some() {
+        if let Some(file) = self.phone_file.take() {
             self.focus_main(window, cx);
+            if file.is_from_files
+                && self.active_thread == Some(file.host)
+                && let Some(view) = self.active_agent_view()
+            {
+                view.update(cx, |view, cx| view.return_to_phone_files(window, cx));
+            }
             cx.notify();
         }
     }

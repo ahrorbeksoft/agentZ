@@ -482,7 +482,8 @@ impl ListState {
             return None;
         }
         let scroll_top = state.scroll_top(&state.logical_scroll_top());
-        Some(scroll_top >= scroll_max)
+        // agentZ: added up from a phone's fractional pixels, the end can be a hair away.
+        Some(scroll_top + px(1.) >= scroll_max)
     }
 
     /// Inform the list state that the items in `old_range` have been replaced

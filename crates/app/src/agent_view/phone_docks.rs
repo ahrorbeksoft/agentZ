@@ -140,7 +140,14 @@ impl AgentView {
         let permission = self.first_permission_request(cx);
         let cards: Vec<AnyElement> = self
             .waiting_dock_cards(cx)
-            .map(|card| card.clone().into_any_element())
+            .cloned()
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|card| {
+                let room = self.view_height * max_part - px(8.);
+                card.update(cx, |card, _| card.set_phone_room(room));
+                card.into_any_element()
+            })
             .collect();
         let approval = permission.and_then(|(thread, tool_call_id)| {
             self.render_phone_approval(&thread, &tool_call_id, window, cx)

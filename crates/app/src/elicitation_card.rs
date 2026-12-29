@@ -105,6 +105,8 @@ pub struct ElicitationCard {
     step: usize,
     /// The "Other" fields opened from their folded line.
     opened_others: HashSet<String>,
+    /// How high the card may be on a phone's dock: its choices scroll over their buttons then.
+    phone_room: Option<gpui::Pixels>,
     /// The URL's whole address, folded behind its host.
     shows_address: bool,
     /// Text fields check what's in them as they lose focus, from the first render on.
@@ -141,6 +143,7 @@ impl ElicitationCard {
             questions,
             step: 0,
             opened_others: HashSet::default(),
+            phone_room: None,
             shows_address: false,
             _blur_subscriptions: None,
         }
@@ -285,6 +288,16 @@ impl ElicitationCard {
                 _ => None,
             })
             .collect()
+    }
+
+    pub(crate) fn set_phone_room(&mut self, room: gpui::Pixels) {
+        self.phone_room = Some(room);
+    }
+
+    /// Whether an answer of the user's own is typed over a phone's keyboard, which leaves the
+    /// card little room.
+    fn is_typing_on_phone(&self, window: &Window, cx: &App) -> bool {
+        self.phone_room.is_some_and(|room| room < px(400.)) && self.is_typing(window, cx)
     }
 
     /// Whether one of its text fields has the keyboard.

@@ -148,3 +148,64 @@ fn files_are_searched_from_the_sheet(cx: &mut TestAppContext) {
     });
     assert!(has_keys);
 }
+
+/// Back closes the find bar before the thread, and a rename before the app.
+#[gpui::test]
+fn back_closes_find_and_a_rename(cx: &mut TestAppContext) {
+    let (shell, cx) = phone_with_thread(cx);
+    let go_back = |cx: &mut VisualTestContext| {
+        let went = shell.update_in(cx, |shell, window, cx| shell.go_back(window, cx));
+        cx.run_until_parked();
+        went
+    };
+    tap(cx, "mobile-thread-menu");
+    tap(cx, "thread-menu-find");
+    let is_finding = |cx: &mut VisualTestContext| {
+        shell.read_with(cx, |shell, cx| {
+            let view = shell.active_agent_view().expect("the thread's view");
+            view.read(cx).is_finding()
+        })
+    };
+    assert!(is_finding(cx));
+    assert!(go_back(cx));
+    assert!(!is_finding(cx));
+    assert!(cx.debug_bounds("mobile-thread-header").is_some());
+    assert!(go_back(cx));
+
+    let row = cx.debug_bounds("phone-row-local-10").expect("the row");
+    cx.simulate_event(gpui::LongPressEvent {
+        phase: TouchPhase::Started,
+        start_position: row.center(),
+        position: row.center(),
+    });
+    cx.run_until_parked();
+    tap(cx, "MENU_ITEM-Rename");
+    assert!(cx.debug_bounds("sidebar-rename").is_some());
+    assert!(
+        cx.debug_bounds("mobile-new-button").is_none(),
+        "New is out of the name's way"
+    );
+    assert!(go_back(cx));
+    assert!(cx.debug_bounds("sidebar-rename").is_none());
+    assert!(!go_back(cx));
+}
+
+/// A search is still there after one of its results was opened.
+#[gpui::test]
+fn a_search_keeps_its_results_behind_an_opened_one(cx: &mut TestAppContext) {
+    let (shell, cx) = phone_with_thread(cx);
+    shell.update_in(cx, |shell, window, cx| shell.mobile_back(window, cx));
+    cx.run_until_parked();
+    tap(cx, "phone-search");
+    cx.simulate_input("layout");
+    cx.run_until_parked();
+    tap(cx, "phone-row-local-10");
+    assert!(cx.debug_bounds("mobile-thread-header").is_some());
+    shell.update_in(cx, |shell, window, cx| shell.mobile_back(window, cx));
+    cx.run_until_parked();
+    let searching = shell.update_in(cx, |shell, window, cx| {
+        shell.sidebar.read(cx).is_searching_on_phone(window, cx)
+    });
+    assert!(searching);
+    assert!(cx.debug_bounds("phone-row-local-10").is_some());
+}

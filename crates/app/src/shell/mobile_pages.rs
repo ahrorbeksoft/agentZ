@@ -11,7 +11,9 @@ use crate::machines::ThreadKey;
 use crate::responsive::SafeAreaInsets;
 
 /// A page lower than this keeps its height for the conversation.
-const LOW_PAGE_HEIGHT: Pixels = px(480.);
+const LOW_PAGE_HEIGHT: Pixels = px(540.);
+/// One lower than this has no room for its header over a message being typed.
+const TYPING_PAGE_HEIGHT: Pixels = px(240.);
 
 impl Shell {
     /// One phone page at a time: the home list, or the pushed thread (or what covers it
@@ -99,9 +101,11 @@ impl Shell {
     }
 
     fn render_mobile_home_page(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        // Searching, the results have the room over the keyboard.
-        let is_list =
-            self.shows_mobile_list(cx) && !self.sidebar.read(cx).is_searching_on_phone(window, cx);
+        // Searching or renaming, the list has the room over the keyboard.
+        let sidebar = self.sidebar.read(cx);
+        let is_list = self.shows_mobile_list(cx)
+            && !sidebar.is_searching_on_phone(window, cx)
+            && !sidebar.is_renaming();
         let body = self.render_mobile_home_body(cx);
         let page = self.render_mobile_page(self.render_mobile_home_header(cx), None, body);
         div()
@@ -160,6 +164,10 @@ impl Shell {
         } else {
             self.render_mobile_attention_banner(cx)
         };
+        // Sideways over a keyboard the message is all there's room for.
+        if window.viewport_size().height < TYPING_PAGE_HEIGHT && self.is_mobile_typing(cx) {
+            return div().size_full().child(content).into_any_element();
+        }
         self.render_mobile_page(header, banner, content)
     }
 

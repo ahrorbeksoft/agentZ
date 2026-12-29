@@ -105,5 +105,20 @@ impl AgentView {
     pub(super) fn open_phone_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_phone_sheet(super::PhoneSheet::Details, window, cx);
         self.show_files(window, cx);
+        // Opened by itself, the sheet has no details to go back to.
+        if let Some(explorer) = self.shown_file_explorer() {
+            explorer.update(cx, |explorer, cx| explorer.set_way_back(false, cx));
+        }
+    }
+
+    /// Whether the open sheet is the project's files.
+    pub(crate) fn shows_phone_files(&self) -> bool {
+        self.has_phone_sheet() && self.shown_file_explorer().is_some()
+    }
+
+    /// The files' sheet again, as it was left for one of its files.
+    pub(crate) fn return_to_phone_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_phone_sheet(super::PhoneSheet::Details, window, cx);
+        self.take_files_back(cx);
     }
 }
