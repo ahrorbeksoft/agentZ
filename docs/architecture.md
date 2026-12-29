@@ -1985,7 +1985,10 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
     and sends what the browser brings as `Complete` over its connection
     (`loopback_callback`, as agents' logins do). The dialog's field also takes the address
     the browser lands on (`Complete`), checked the same way: the only way in the web app,
-    which can't listen, and where the port is taken on the user's computer. The grant goes in
+    which can't listen, and where the port is taken on the user's computer. The browser ends
+    on "Signed in to linear" or "The sign-in didn't work", one page for both listeners
+    (`agentz_protocol::sign_in_page`), in the theme the app last sent; without one it follows
+    the browser's. The grant goes in
     `mcp-sign-ins.json` (0600), keyed by server and URL, so saving a new URL signs it out; a
     server with an `Authorization` header never signs in. Declined in the browser, or refused
     by the authorization server otherwise, the attempt ends at once with the reason, by its
@@ -4610,8 +4613,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   and port on the user's computer first (`app::loopback_callback`, shared with MCP
   sign-in's dialog; `localhost` is both loopbacks), sends the path and query the browser
   brings back as `CompleteLoginPage` over its connection, whatever its route, and answers
-  the browser with a small page: "Logged in. You can close this tab and go back to
-  agentZ.", or the server's error. Other paths get a 404. The listener closes 30 seconds
+  the browser with a small page in the app's theme (`agentz_protocol::sign_in_page`): "Logged
+  in", or the server's error. Other paths get a 404. The listener closes 30 seconds
   after the login ends or fails, as a forward does. Where the app can't listen (the web
   app, or the port is taken on the user's computer), the browser lands on nothing and the
   page doesn't load: the login step shows MCP sign-in's paste field under Copy Link and
@@ -5118,8 +5121,9 @@ as `npx ccusage`: every machine's server reads its own disk, with no Node needed
   type, cache savings, unpriced tokens and calls), the `sessions` that used anything (their
   models and periods, since sessions don't add up across buckets), and where its `prices`
   came from. `UsageAccount` is an account, a Removed one (kept until retention), External, or
-  Thread titles; `UsagePlace` a project (Chats and Workspaces, threads in no project, by their ids), Thread
-  titles, or Not in a project. It also names every agent's own home the machine could read
+  agentZ's own runs of a CLI for titles and for dictation's clean-up (`ThreadTitles`, shown as
+  "Titles and dictation"); `UsagePlace` a project (Chats and Workspaces, threads in no project,
+  by their ids), those runs, or Not in a project. It also names every agent's own home the machine could read
   for External (`external_homes`, the user's home as `~`), on or not, for the agent menu.
 - **Reading** (`agentz_server/src/usage_history.rs`, a module per format beside it): each
   agent's description names its history (`AgentDescription::history`: format and folder in a
@@ -5163,9 +5167,9 @@ as `npx ccusage`: every machine's server reads its own disk, with no Node needed
   `usage-home`s; that work is outside agentZ even though it isn't in Antigravity's shared
   home. So are Antigravity's data roots outside `.gemini` (`ANTIGRAVITY_DATA_DIR`, or
   `.config/antigravity`). Turned off, its records leave the cache at the next scan. Threads
-  from before accounts count as External, under their project. agentZ's thread titles, which
-  Claude Code's `-p` writes in its own home
-  (`agentz-title-*` folders), are read with External off too and count as Thread titles
+  from before accounts count as External, under their project. agentZ's thread titles and
+  dictation clean-ups, which Claude Code's `-p` writes in its own home
+  (`agentz-title-*` folders), are read with External off too and count as Titles and dictation
   (`HistoryFiles::title_runs`, Claude's only, and only once it's installed).
 - **Counting once** (`aggregate.rs`, plan.md › Not counting a session twice): an own home
   that is or is inside an account's folder is Same as the account's and isn't read; a walk
@@ -5177,8 +5181,8 @@ as `npx ccusage`: every machine's server reads its own disk, with no Node needed
   channel's largest (Grok's to the smallest).
 - **Places**: a call's session maps to its thread's project (earlier agents' sessions too),
   else its folder to a project's folder, worktree or pasture (a pasture whose workspace is
-  gone by its repository's name), a chat's folder to Chats, a title run's to Thread titles,
-  else Not in a project. Worked out at answer time, so a renamed project is current.
+  gone by its repository's name), a chat's folder to Chats, a title or clean-up run's to
+  Titles and dictation, else Not in a project. Worked out at answer time, so a renamed project is current.
 - **Pricing** (`pricing.rs`, `price_list.rs`, t3code's `usagePricing.ts`): LiteLLM's
   `model_prices_and_context_window.json`, fetched (GitHub's API as the fallback) at most once
   a day as a request comes, saved cut to its prices as `usage-prices.json`; before one could
