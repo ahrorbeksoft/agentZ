@@ -43,7 +43,7 @@ impl AgentView {
                 Some(tool.sentence(
                     arguments,
                     output.as_ref(),
-                    CallState::of(&tool_call.status),
+                    CallState::of_call(tool_call),
                     &title_of,
                 ))
             }
