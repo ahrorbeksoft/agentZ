@@ -206,12 +206,7 @@ async fn workspaces_are_cleaned_up_by_their_rules() {
     let upstream = remotes.path().join("upstream");
     let origin = remotes.path().join("origin.git");
     std::fs::create_dir_all(&upstream).expect("a folder");
-    git(&upstream, &["init", "-q", "-b", "main"]).await;
-    git(&upstream, &["config", "user.name", "Test"]).await;
-    git(&upstream, &["config", "user.email", "test@example.com"]).await;
-    std::fs::write(upstream.join("README.md"), "one\n").expect("a file");
-    git(&upstream, &["add", "."]).await;
-    git(&upstream, &["commit", "-q", "-m", "first"]).await;
+    make_repository(&upstream, &[("README.md", "one\n")]).await;
     let origin_path = origin.to_string_lossy().into_owned();
     git(
         remotes.path(),

@@ -8,17 +8,7 @@ use std::path::{Path, PathBuf};
 use agentz_protocol::skills::{RepoRequest, RepoSkills, Skill};
 use agentz_protocol::{Event, Request, Response};
 
-use super::{TestClient, TestServer};
-
-/// `command` run in `folder`, failed loudly — through the crate's own git helper
-/// (`child_process`, test-scoped config), never a bare `std::process::Command`.
-async fn git(folder: &Path, args: &[&str]) -> String {
-    crate::git::git(folder, args, &[])
-        .await
-        .expect("git runs")
-        .trim()
-        .to_string()
-}
+use super::{TestClient, TestServer, git};
 
 /// `owner/repo`'s fixture under `data_dir/test-github`, on `main`.
 async fn make_repo(data_dir: &Path, name: &str) -> PathBuf {
@@ -51,7 +41,8 @@ async fn commit(repo: &Path, files: &[(&str, &str)]) -> String {
         ],
     )
     .await;
-    git(repo, &["rev-parse", "HEAD"]).await
+    let head = git(repo, &["rev-parse", "HEAD"]).await;
+    head.trim().to_string()
 }
 
 fn skill_md(name: &str, description: &str) -> String {

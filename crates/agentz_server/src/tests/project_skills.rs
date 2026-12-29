@@ -18,6 +18,19 @@ fn skill(checkout: &Path, folder: &str, name: &str, description: &str) {
     .expect("SKILL.md");
 }
 
+/// `main` in a folder of its own, a checkout with a skill for Codex committed, and the agents to
+/// share it with: Codex and the mock.
+async fn checkout_with_a_skill() -> (tempfile::TempDir, PathBuf, project_skills::Context) {
+    let folder = tempfile::tempdir().expect("temp dir");
+    let checkout = folder.path().join("main");
+    skill(&checkout, ".agents/skills", "db-migrate", "Move the data.");
+    make_repository(&checkout, &[]).await;
+    let mut context = project_skills::Context::default();
+    context.add(AgentId::new("codex-acp"), &[".agents/skills".into()], true);
+    context.add(AgentId::new("mock"), &[".mock/skills".into()], true);
+    (folder, checkout, context)
+}
+
 impl TestClient {
     async fn project_skills(&mut self, project_id: ProjectId) -> Vec<ProjectSkill> {
         match self.ok(Request::ProjectSkills(project_id)).await {
@@ -52,26 +65,16 @@ fn readers(skill: &ProjectSkill) -> Vec<&str> {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn project_skills_are_shared_into_the_other_agents_folders() {
-    if child_process::output(tokio::process::Command::new("git").arg("--version"))
-        .await
-        .is_err()
-    {
-        return;
-    }
     let Some(server) = TestServer::start() else {
         return;
     };
     let checkout = server.project_dir.path();
-    git(checkout, &["init", "-q", "-b", "main"]).await;
-    git(checkout, &["config", "user.name", "Test"]).await;
-    git(checkout, &["config", "user.email", "test@example.com"]).await;
     skill(checkout, ".claude/skills", "deploy", "Ship it.");
     skill(checkout, ".agents/skills", "db-migrate", "Move the data.");
     skill(checkout, ".mock/skills", "local", "The mock's own.");
     // Anything already where a link would go — a folder of the same name — stays.
     skill(checkout, ".mock/skills", "db-migrate", "The user's own.");
-    git(checkout, &["add", "."]).await;
-    git(checkout, &["commit", "-q", "-m", "skills"]).await;
+    make_repository(checkout, &[]).await;
 
     let mut client = server.connect().await;
     client.ok(Request::SubscribeSession).await;
@@ -172,21 +175,7 @@ async fn project_skills_are_shared_into_the_other_agents_folders() {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn project_skill_links_are_each_checkouts_own() {
-    if child_process::output(tokio::process::Command::new("git").arg("--version"))
-        .await
-        .is_err()
-    {
-        return;
-    }
-    let repository = tempfile::tempdir().expect("temp dir");
-    let checkout = repository.path().join("main");
-    std::fs::create_dir(&checkout).expect("checkout");
-    git(&checkout, &["init", "-q", "-b", "main"]).await;
-    git(&checkout, &["config", "user.name", "Test"]).await;
-    git(&checkout, &["config", "user.email", "test@example.com"]).await;
-    skill(&checkout, ".agents/skills", "db-migrate", "Move the data.");
-    git(&checkout, &["add", "."]).await;
-    git(&checkout, &["commit", "-q", "-m", "skills"]).await;
+    let (repository, checkout, context) = checkout_with_a_skill().await;
     let worktree = repository.path().join("worktree");
     git(
         &checkout,
@@ -201,10 +190,6 @@ async fn project_skill_links_are_each_checkouts_own() {
     )
     .await;
     let common_dir = checkout.join(".git");
-    // Two installed agents: the skill's own agent and the one links go to.
-    let mut context = project_skills::Context::default();
-    context.add(AgentId::new("codex-acp"), &[".agents/skills".into()], true);
-    context.add(AgentId::new("mock"), &[".mock/skills".into()], true);
     // Entries of the user's own in the shared exclude are kept.
     std::fs::write(
         common_dir.join("info/exclude"),
@@ -291,31 +276,15 @@ async fn project_skill_links_are_each_checkouts_own() {
     assert_eq!(exclude, "# the user's own\nsecret-*.txt\n");
 }
 
-/// A block that isn't exactly what agentZ writes — a record pointing out of the checkout,
-/// a pattern that climbs, a block never closed — fails the reconcile before anything is
-/// touched: the links it recorded stay, and the file is left byte for byte.
+/// A record or pattern agentZ never writes, one pointing out of the checkout, fails the
+/// reconcile before anything is touched: the links it recorded stay, and the file is left byte
+/// for byte. A block begun and never ended is the user's own text: it stays as it is, and
+/// agentZ's own block beside it still goes.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_bad_project_skills_block_touches_nothing() {
-    if child_process::output(tokio::process::Command::new("git").arg("--version"))
-        .await
-        .is_err()
-    {
-        return;
-    }
-    let repository = tempfile::tempdir().expect("temp dir");
-    let checkout = repository.path().join("main");
-    std::fs::create_dir(&checkout).expect("checkout");
-    git(&checkout, &["init", "-q", "-b", "main"]).await;
-    git(&checkout, &["config", "user.name", "Test"]).await;
-    git(&checkout, &["config", "user.email", "test@example.com"]).await;
-    skill(&checkout, ".agents/skills", "db-migrate", "Move the data.");
-    git(&checkout, &["add", "."]).await;
-    git(&checkout, &["commit", "-q", "-m", "skills"]).await;
+    let (_folder, checkout, context) = checkout_with_a_skill().await;
     let common_dir = checkout.join(".git");
-    let mut context = project_skills::Context::default();
-    context.add(AgentId::new("codex-acp"), &[".agents/skills".into()], true);
-    context.add(AgentId::new("mock"), &[".mock/skills".into()], true);
 
     project_skills::sync(&checkout, &common_dir, "", &context, true).expect("share");
     let link = checkout.join(".mock/skills/db-migrate");
@@ -351,7 +320,7 @@ async fn a_bad_project_skills_block_touches_nothing() {
         bad
     );
 
-    // A block begun and never ended the same — and its tail is the user's own text, kept.
+    // A block begun and never ended.
     let bad = format!("{exclude}# agentZ project skills 0000\n/.mock/skills/theirs\n");
     std::fs::write(common_dir.join("info/exclude"), &bad).expect("leave a block open");
     project_skills::sync(&checkout, &common_dir, "", &context, false).expect("off");
@@ -369,25 +338,8 @@ async fn a_bad_project_skills_block_touches_nothing() {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn project_skills_never_reach_through_links() {
-    if child_process::output(tokio::process::Command::new("git").arg("--version"))
-        .await
-        .is_err()
-    {
-        return;
-    }
-    let repository = tempfile::tempdir().expect("temp dir");
-    let checkout = repository.path().join("main");
-    std::fs::create_dir(&checkout).expect("checkout");
-    git(&checkout, &["init", "-q", "-b", "main"]).await;
-    git(&checkout, &["config", "user.name", "Test"]).await;
-    git(&checkout, &["config", "user.email", "test@example.com"]).await;
-    skill(&checkout, ".agents/skills", "db-migrate", "Move the data.");
-    git(&checkout, &["add", "."]).await;
-    git(&checkout, &["commit", "-q", "-m", "skills"]).await;
+    let (_folder, checkout, context) = checkout_with_a_skill().await;
     let common_dir = checkout.join(".git");
-    let mut context = project_skills::Context::default();
-    context.add(AgentId::new("codex-acp"), &[".agents/skills".into()], true);
-    context.add(AgentId::new("mock"), &[".mock/skills".into()], true);
 
     project_skills::sync(&checkout, &common_dir, "", &context, true).expect("share");
     let link = checkout.join(".mock/skills/db-migrate");
@@ -436,25 +388,8 @@ async fn project_skills_never_reach_through_links() {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_cloned_checkout_rekeys_its_skills_block() {
-    if child_process::output(tokio::process::Command::new("git").arg("--version"))
-        .await
-        .is_err()
-    {
-        return;
-    }
-    let repository = tempfile::tempdir().expect("temp dir");
-    let checkout = repository.path().join("main");
-    std::fs::create_dir(&checkout).expect("checkout");
-    git(&checkout, &["init", "-q", "-b", "main"]).await;
-    git(&checkout, &["config", "user.name", "Test"]).await;
-    git(&checkout, &["config", "user.email", "test@example.com"]).await;
-    skill(&checkout, ".agents/skills", "db-migrate", "Move the data.");
-    git(&checkout, &["add", "."]).await;
-    git(&checkout, &["commit", "-q", "-m", "skills"]).await;
+    let (repository, checkout, context) = checkout_with_a_skill().await;
     let common_dir = checkout.join(".git");
-    let mut context = project_skills::Context::default();
-    context.add(AgentId::new("codex-acp"), &[".agents/skills".into()], true);
-    context.add(AgentId::new("mock"), &[".mock/skills".into()], true);
     project_skills::sync(&checkout, &common_dir, "", &context, true).expect("share");
     let source_exclude =
         std::fs::read_to_string(common_dir.join("info/exclude")).expect("source's exclude");
