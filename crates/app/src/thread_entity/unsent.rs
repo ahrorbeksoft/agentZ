@@ -40,6 +40,12 @@ struct Saved {
     messages: Vec<UnsentMessage>,
 }
 
+/// Where they're kept. A removed machine's are deleted with its copy
+/// (`server_client/local_copy.rs`).
+pub(crate) fn folder() -> PathBuf {
+    paths::data_dir().join("unsent-messages")
+}
+
 /// Where the thread's are kept. `None` for a test that keeps none.
 fn path(client: &ServerClient, connection: ConnectionId) -> Option<PathBuf> {
     let ConnectionId::Thread(thread_id) = connection else {

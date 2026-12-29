@@ -16,20 +16,24 @@ use text_input::TextInput;
 use ui::prelude::*;
 
 use crate::controls::{
-    ActionButton, ActionSize, ActionStyle, CARD_CORNER_RADIUS, card_frame_style, field_label,
+    ActionButton, ActionSize, ActionStyle, TOUCH_RADIUS, card_frame_style, error_line, field_label,
     text_field,
 };
 use crate::responsive::SafeAreaInsets;
-use crate::theme_colors::dialog_footer_fill;
 
 /// How wide the window's pickers are (New Thread, Add Project, Go To, the commands, the
 /// shortcuts, a project's image), so going from one to another nothing jumps.
 pub(crate) const PICKER_WIDTH: Rems = rems(36.);
+/// The tallest a picker is, its list's own limit aside.
+const PICKER_HEIGHT: Rems = rems(34.);
 /// The gap a dialog keeps from the window's edges when the window is narrower than it.
 pub(crate) const DIALOG_MARGIN: Pixels = px(12.);
 /// The dimmed app left showing above a sheet.
 pub(crate) const SHEET_TOP_GAP: Pixels = px(24.);
 pub(crate) const SHEET_CORNER_RADIUS: Pixels = px(18.);
+/// How much the app dims under a dialog, and under a phone's sheet.
+pub(crate) const DIALOG_DIM: f32 = 0.25;
+pub(crate) const PHONE_SHEET_DIM: f32 = 0.45;
 /// The grabber's block: 7 px above, a 5 px bar, 2 px below.
 pub(crate) const GRABBER_HEIGHT: Pixels = px(14.);
 /// A dialog's title, in pixels at the default text size.
@@ -53,6 +57,19 @@ pub(crate) fn dialog_width(preferred: impl Into<AbsoluteLength>, window: &Window
         preferred.to_pixels(window.rem_size()),
         window.viewport_size().width,
     )
+}
+
+/// How far below the window's top the shell shows a picker, near it as Zed's.
+pub(crate) const PICKER_TOP: Pixels = px(96.);
+
+/// A picker's height: at most `preferred`, and never past the bottom of a short window, less
+/// `DIALOG_MARGIN`. Its list then gets what the rest of the picker leaves it, so it scrolls to
+/// its last row: the list's non-scrolling wrapper is a `v_flex` that may shrink (`min_h_0`),
+/// and so may the list.
+pub(crate) fn picker_max_height(preferred: impl Into<AbsoluteLength>, window: &Window) -> Pixels {
+    let preferred: AbsoluteLength = preferred.into();
+    let room = window.viewport_size().height - PICKER_TOP - DIALOG_MARGIN;
+    preferred.to_pixels(window.rem_size()).min(room).max(px(0.))
 }
 
 /// How a dialog shows under the phone breakpoint.
@@ -96,7 +113,9 @@ pub(crate) fn dialog_surface(
             .w(dialog_width(preferred, window))
             .overflow_hidden();
         match frame {
-            DialogFrame::Picker => surface.elevation_3(cx),
+            DialogFrame::Picker => surface
+                .max_h(picker_max_height(PICKER_HEIGHT, window))
+                .elevation_3(cx),
             DialogFrame::Card => card_frame_style(surface, cx),
         }
     }
@@ -162,7 +181,7 @@ pub(crate) fn sheet_input_frame(cx: &App) -> gpui::Div {
     div()
         .h(px(44.))
         .px_3()
-        .rounded(px(10.))
+        .rounded(TOUCH_RADIUS)
         .text_size(px(16.))
         .flex()
         .items_center()
@@ -188,6 +207,33 @@ pub(crate) fn sheet_search_field(
                 .into_any_element()
         }))
         .child(div().flex_1().min_w_0().child(input))
+}
+
+/// A picker's search, over its list: a magnifying glass and the field, over a line.
+pub(crate) fn picker_search_row(input: &Entity<TextInput>, cx: &App) -> gpui::Div {
+    h_flex()
+        .flex_none()
+        .px_3()
+        .py_2()
+        .gap_2()
+        .border_b_1()
+        .border_color(cx.theme().colors().border)
+        .child(
+            Icon::new(IconName::MagnifyingGlass)
+                .size(IconSize::Small)
+                .color(Color::Muted),
+        )
+        .child(input.clone())
+}
+
+/// A small icon in a list's row, centered in the room a project's icon takes there, so the
+/// rows' names start at one place.
+pub(crate) fn list_row_icon(icon: IconName) -> gpui::Div {
+    h_flex()
+        .size_4()
+        .flex_none()
+        .justify_center()
+        .child(Icon::new(icon).size(IconSize::Small).color(Color::Muted))
 }
 
 /// What the shell's modal container draws around `modal` under the phone breakpoint.
@@ -340,8 +386,8 @@ pub(crate) fn dialog_line(line: impl Into<SharedString>) -> Label {
 }
 
 /// A dialog's foot, the confirms' for every dialog: its note at the left, if it has one, and
-/// its buttons at the right, on a faint fill under a line. In a sheet the note goes over the
-/// buttons, which share the row.
+/// its buttons at the right, under a line. In a sheet the note goes over the buttons, which
+/// share the row. What went wrong goes over it, in [`dialog_error`].
 pub(crate) fn dialog_footer(
     note: Option<AnyElement>,
     buttons: Vec<AnyElement>,
@@ -363,21 +409,32 @@ pub(crate) fn dialog_footer(
             .gap_2()
             .border_t_1()
             .border_color(cx.theme().colors().border)
-            .bg(dialog_footer_fill(cx))
-            // The frame clips to a square: unrounded, the fill showed past its corners.
-            .rounded_b(CARD_CORNER_RADIUS - px(1.))
             .child(div().flex_1().min_w_0().children(note))
             .children(buttons)
     };
     foot.debug_selector(|| "dialog-foot".into())
 }
 
-/// A foot's note: what the dialog's main button does or needs, or in red why it failed.
-pub(crate) fn footer_note(note: impl Into<SharedString>, color: Color) -> AnyElement {
+/// A foot's note: what the dialog's main button does or needs.
+pub(crate) fn footer_note(note: impl Into<SharedString>) -> AnyElement {
     Label::new(note)
         .size(LabelSize::Small)
-        .color(color)
+        .color(Color::Muted)
         .into_any_element()
+}
+
+/// Why what the dialog was for didn't happen, over its foot, where a long reason has the
+/// dialog's whole width.
+pub(crate) fn dialog_error(error: impl Into<SharedString>, window: &Window) -> gpui::Div {
+    error_line(error)
+        .debug_selector(|| "dialog-error".into())
+        .map(|line| {
+            if in_sheet(window) {
+                line.px_4().pb_2()
+            } else {
+                line.px_5().pb_3()
+            }
+        })
 }
 
 /// What a button in a dialog's foot does.
@@ -385,9 +442,9 @@ pub(crate) fn footer_note(note: impl Into<SharedString>, color: Color) -> AnyEle
 pub(crate) enum FooterRole {
     /// Leaves without doing it, as Cancel and Back do: plain, or outlined in a sheet.
     Cancel,
-    /// What the dialog is for, in the accent's tint.
+    /// What the dialog is for, in the accent.
     Primary,
-    /// As [`Self::Primary`], in red where it deletes or stops something.
+    /// As [`Self::Primary`], in red where it deletes something for good.
     Danger,
 }
 

@@ -9,7 +9,7 @@ use anyhow::{Context as _, Result};
 use projects::ThreadId;
 use util::ResultExt as _;
 
-use crate::checkpoints::Checkpoints;
+use crate::checkpoints::{Checkpoints, Undo};
 
 use super::{ClientId, Input, Server};
 
@@ -53,7 +53,9 @@ impl Server {
         RestoreAvailability::Available
     }
 
-    fn checkpoints_for_restore(&self, thread_id: ThreadId) -> Result<Checkpoints> {
+    /// The thread's checkpoints, for putting its files back now: not while a turn runs there, a
+    /// subthread's included, which would be writing them.
+    pub(super) fn checkpoints_for_restore(&self, thread_id: ThreadId) -> Result<Checkpoints> {
         if let RestoreAvailability::Unavailable(reason) = self.restore_availability(thread_id) {
             anyhow::bail!(reason);
         }
@@ -99,6 +101,7 @@ impl Server {
         id: u64,
         thread_id: ThreadId,
         scope: DiffScope,
+        discard_changes: bool,
     ) {
         let checkpoints = match self.checkpoints_for_restore(thread_id) {
             Ok(checkpoints) => checkpoints,
@@ -106,10 +109,14 @@ impl Server {
         };
         self.spawn_then(
             async move {
-                checkpoints.undo_restore().await?;
-                thread_diff(&checkpoints, scope, RestoreAvailability::Available).await
+                match checkpoints.undo_restore(discard_changes).await? {
+                    Undo::Done => thread_diff(&checkpoints, scope, RestoreAvailability::Available)
+                        .await
+                        .map(Response::ThreadDiff),
+                    Undo::ChangedSince(files) => Ok(Response::ChangedFiles(files)),
+                }
             },
-            move |server, diff| server.respond(client, id, diff.map(Response::ThreadDiff)),
+            move |server, answer| server.respond(client, id, answer),
         );
     }
 

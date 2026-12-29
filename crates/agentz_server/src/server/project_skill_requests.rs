@@ -6,13 +6,14 @@
 
 use std::path::PathBuf;
 
-use agentz_protocol::agents::AgentId;
+use agentz_protocol::skills::ProjectSkills;
 use agentz_protocol::{Request, Response};
 use anyhow::{Context as _, Result};
 use projects::{ProjectId, ThreadId};
 
+use super::ClientId;
+use crate::Server;
 use crate::workspaces::project_skills;
-use crate::{Server, accounts};
 
 impl Server {
     /// The skills folders every described agent reads in a checkout (the scan knows them
@@ -24,11 +25,7 @@ impl Server {
         let mut context = project_skills::Context::default();
         let user_home = self.skills_user_home().to_path_buf();
         context.forbid(user_home.clone());
-        for agent_id in accounts::BUILT_IN_DESCRIPTIONS
-            .map(AgentId::new)
-            .into_iter()
-            .chain(self.custom_agents.keys().cloned())
-        {
+        for agent_id in self.described_agents() {
             let Some(description) = self.account_description(&agent_id) else {
                 continue;
             };
@@ -94,11 +91,20 @@ impl Server {
         use futures::FutureExt as _;
         let context = self.project_skills_context();
         let tail = self.project_skills_tail.take();
+        let failures = self.project_skills_failures.clone();
         let job = async move {
             if let Some(tail) = tail {
                 tail.await;
             }
             let result = async {
+                // Nothing was ever linked outside a repository, whose exclude file names the links.
+                if !share
+                    && !checkout
+                        .ancestors()
+                        .any(|folder| folder.join(".git").exists())
+                {
+                    return Ok(());
+                }
                 let (common_dir, prefix) = project_skills::repo(&checkout).await?;
                 let checkout = checkout.clone();
                 tokio::task::spawn_blocking(move || {
@@ -113,6 +119,9 @@ impl Server {
                     "reconciling project skills in {}: {error:#}",
                     checkout.display()
                 );
+                failures.lock().insert(checkout, format!("{error:#}"));
+            } else {
+                failures.lock().remove(&checkout);
             }
         }
         .boxed()
@@ -144,26 +153,54 @@ impl Server {
         Some(self.sync_checkout_skills(folder, true))
     }
 
+    /// Answers [`Request::ProjectSkills`] once the reconciles asked for before it are done, so
+    /// the page that just turned the switch hears whether its links could be made.
+    pub(super) fn project_skills_request(
+        &mut self,
+        client: ClientId,
+        id: u64,
+        project_id: ProjectId,
+    ) {
+        let tail = self.project_skills_tail.clone();
+        self.spawn_then(
+            async move {
+                if let Some(tail) = tail {
+                    tail.await;
+                }
+            },
+            move |server, ()| {
+                let skills = server.project_skills(project_id);
+                server.respond(client, id, skills.map(Response::ProjectSkills));
+            },
+        );
+    }
+
+    fn project_skills(&self, project_id: ProjectId) -> Result<ProjectSkills> {
+        let project = self
+            .projects
+            .project(project_id)
+            .context("no such project")?;
+        let context = self.project_skills_context();
+        let mut skills = project_skills::scan(&project.path, &context);
+        if project.share_project_skills {
+            // The page names the agents the shared skill actually reaches: the ones the links
+            // land in too, not the source folder's readers alone.
+            for skill in &mut skills {
+                project_skills::linked_readers(&context, skill);
+            }
+        }
+        let failures = self.project_skills_failures.lock();
+        let error = self
+            .project_checkouts(project_id)
+            .iter()
+            // One deleted since has no links to miss.
+            .filter(|checkout| checkout.is_dir())
+            .find_map(|checkout| failures.get(checkout).cloned());
+        Ok(ProjectSkills { skills, error })
+    }
+
     pub(super) fn project_skill_request(&mut self, request: Request) -> Result<Response> {
         match request {
-            Request::ProjectSkills(project_id) => {
-                let project = self
-                    .projects
-                    .project(project_id)
-                    .context("no such project")?;
-                let context = self.project_skills_context();
-                let folder = project.path.clone();
-                let share = project.share_project_skills;
-                let mut skills = project_skills::scan(&folder, &context);
-                if share {
-                    // The page names the agents the shared skill actually reaches: the ones
-                    // the links land in too, not the source folder's readers alone.
-                    for skill in &mut skills {
-                        project_skills::linked_readers(&context, skill);
-                    }
-                }
-                Ok(Response::ProjectSkills(skills))
-            }
             Request::SetProjectSkills { project_id, on } => {
                 anyhow::ensure!(
                     self.projects.project(project_id).is_some(),

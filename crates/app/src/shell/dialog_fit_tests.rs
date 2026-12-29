@@ -97,7 +97,11 @@ impl ShellWindow<'_> {
 
     fn open_confirm(&mut self) {
         self.shell.update_in(self.cx, |shell, window, cx| {
-            shell.open_confirm_dialog(ConfirmRequest::logout("Mock", |_, _| {}), window, cx);
+            shell.open_confirm_dialog(
+                ConfirmRequest::account_logout("Mock", |_, _| {}),
+                window,
+                cx,
+            );
         });
         self.cx.run_until_parked();
     }

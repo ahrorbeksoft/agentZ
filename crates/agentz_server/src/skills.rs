@@ -12,14 +12,15 @@ use agentz_protocol::accounts::{AccountId, AgentAccount};
 use agentz_protocol::agents::AgentId;
 pub use agentz_protocol::skills::SKILL_FILE_NAME;
 use agentz_protocol::skills::{
-    FOLDER_TOO_LARGE, MAX_FOLDER_SIZE, Skill, SkillFile, SkillSource, SkillUpdate, SkippedSkill,
-    format_skill_file, parse_frontmatter, validate_description, validate_name,
+    FOLDER_TOO_LARGE, Frontmatter, MAX_FOLDER_SIZE, Skill, SkillFile, SkillSource, SkillUpdate,
+    SkippedSkill, format_skill_file, parse_frontmatter, validate_description, validate_name,
 };
 use anyhow::{Context as _, Result, bail};
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 
 use crate::agent_settings::{read_json, write_json};
+use crate::folder_links;
 
 pub(crate) mod found;
 pub(crate) mod github;
@@ -111,7 +112,7 @@ pub fn list(folder: &Path) -> Result<Vec<Skill>> {
     Ok(skills)
 }
 
-fn read_frontmatter(path: &Path) -> Result<agentz_protocol::skills::Frontmatter> {
+fn read_frontmatter(path: &Path) -> Result<Frontmatter> {
     let content =
         std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
     parse_frontmatter(&content)
@@ -120,6 +121,15 @@ fn read_frontmatter(path: &Path) -> Result<agentz_protocol::skills::Frontmatter>
 /// Add from Folder…: `files` as a skill in `folder`, named as their `SKILL.md` says. Returns
 /// its name.
 pub fn add(folder: &Path, files: &[SkillFile]) -> Result<String> {
+    let frontmatter = checked(files)?;
+    write_skill(folder, &frontmatter.name, |staging| {
+        write_files(staging, files)
+    })?;
+    Ok(frontmatter.name)
+}
+
+/// What `files` say of themselves, once they're a skill agentZ can keep.
+fn checked(files: &[SkillFile]) -> Result<Frontmatter> {
     let size: usize = files.iter().map(|file| file.data.len() / 4 * 3).sum();
     anyhow::ensure!(size <= MAX_FOLDER_SIZE, FOLDER_TOO_LARGE);
     let skill_file = files
@@ -129,14 +139,15 @@ pub fn add(folder: &Path, files: &[SkillFile]) -> Result<String> {
     let content = String::from_utf8(decode(&skill_file.data)?).context("reading SKILL.md")?;
     let frontmatter = parse_frontmatter(&content)?;
     validate_description(&frontmatter.description).map_err(anyhow::Error::msg)?;
-    write_skill(folder, &frontmatter.name, |staging| {
-        for file in files {
-            let path = inside(staging, &file.path)?;
-            write_file(&path, &decode(&file.data)?, file.executable)?;
-        }
-        Ok(())
-    })?;
-    Ok(frontmatter.name)
+    Ok(frontmatter)
+}
+
+fn write_files(folder: &Path, files: &[SkillFile]) -> Result<()> {
+    for file in files {
+        let path = inside(folder, &file.path)?;
+        write_file(&path, &decode(&file.data)?, file.executable)?;
+    }
+    Ok(())
 }
 
 /// Create a Skill: a skill in `folder` with a new `SKILL.md`, as Zed's form writes it.
@@ -257,15 +268,7 @@ pub fn read_dir(root: &Path) -> Result<Vec<SkillFile>> {
 /// the new folder is staged beside it, the old one kept until the new one is in place, and
 /// put back if the swap fails halfway. A linked skill is never replaced.
 pub(crate) fn replace(folder: &Path, name: &str, files: &[SkillFile]) -> Result<()> {
-    let size: usize = files.iter().map(|file| file.data.len() / 4 * 3).sum();
-    anyhow::ensure!(size <= MAX_FOLDER_SIZE, FOLDER_TOO_LARGE);
-    let skill_file = files
-        .iter()
-        .find(|file| file.path == SKILL_FILE_NAME)
-        .context("The folder has no SKILL.md.")?;
-    let content = String::from_utf8(decode(&skill_file.data)?).context("reading SKILL.md")?;
-    let frontmatter = parse_frontmatter(&content)?;
-    validate_description(&frontmatter.description).map_err(anyhow::Error::msg)?;
+    let frontmatter = checked(files)?;
     anyhow::ensure!(
         frontmatter.name == name,
         "The update is for \"{}\", not \"{name}\".",
@@ -281,14 +284,7 @@ pub(crate) fn replace(folder: &Path, name: &str, files: &[SkillFile]) -> Result<
     );
     let staging = folder.join(format!(".replacing-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&staging).with_context(|| format!("creating {}", staging.display()))?;
-    let staged = (|| {
-        for file in files {
-            let path = inside(&staging, &file.path)?;
-            write_file(&path, &decode(&file.data)?, file.executable)?;
-        }
-        Ok::<_, anyhow::Error>(())
-    })();
-    if let Err(error) = staged {
+    if let Err(error) = write_files(&staging, files) {
         if let Err(clearing) = std::fs::remove_dir_all(&staging) {
             return Err(error.context(format!(
                 "clearing the staging folder failed too: {clearing:#}"
@@ -355,11 +351,10 @@ pub fn delete(folder: &Path, name: &str) -> Result<()> {
         Err(error) => return Err(error).with_context(|| format!("checking {}", path.display())),
     };
     if metadata.is_dir() {
-        std::fs::remove_dir_all(&path)
+        std::fs::remove_dir_all(&path).with_context(|| format!("removing {}", path.display()))
     } else {
-        std::fs::remove_file(&path)
+        folder_links::remove(&path)
     }
-    .with_context(|| format!("removing {}", path.display()))
 }
 
 fn decode(data: &str) -> Result<Vec<u8>> {
@@ -401,24 +396,22 @@ fn write_file(path: &Path, contents: &[u8], executable: bool) -> Result<()> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct SkillTarget {
     pub agent_id: AgentId,
-    /// `None` is the agent's own home, which agentZ no longer runs agents in.
-    pub account: Option<AccountId>,
+    pub account: AccountId,
     /// The folder agentZ links its skills into.
     pub folder: PathBuf,
     /// The agent's other skills folders, in its home and outside it.
     pub other_folders: Vec<PathBuf>,
-    /// Whether the account loads agentZ's skills. Its agent may not be installed, or it's the
-    /// agent's own home; then agentZ's links are only removed.
+    /// Whether the account loads agentZ's skills. Its agent may not be installed; then agentZ's
+    /// links are only removed.
     pub loads: bool,
 }
 
 impl SkillTarget {
     /// Whether the skill's accounts menu leaves it on this account.
     fn takes(&self, skill: &Skill) -> bool {
-        !skill
-            .kept_off
-            .iter()
-            .any(|kept_off| kept_off.agent_id == self.agent_id && kept_off.account == self.account)
+        !skill.kept_off.iter().any(|kept_off| {
+            kept_off.agent_id == self.agent_id && kept_off.account == Some(self.account)
+        })
     }
 }
 
@@ -446,7 +439,7 @@ pub fn sync(folder: &Path, mut skills: Vec<Skill>, targets: &[SkillTarget]) -> V
         for (index, own) in skipped {
             skills[index].skipped.push(SkippedSkill {
                 agent_id: target.agent_id.clone(),
-                account: target.account,
+                account: Some(target.account),
                 own,
             });
         }
@@ -466,11 +459,7 @@ fn sync_target(
         folder.parent().context("missing data directory")?,
         &target.folder,
     )?;
-    let ours = |path: &Path| {
-        std::fs::read_link(path)
-            .ok()
-            .filter(|to| to.parent() == Some(folder))
-    };
+    let ours = |path: &Path| found::ours(folder, path);
     match std::fs::read_dir(&target.folder) {
         Ok(entries) => {
             for entry in entries {
@@ -486,7 +475,7 @@ fn sync_target(
                         to.file_name() == Some(OsStr::new(&skill.name)) && target.takes(skill)
                     });
                 if !is_wanted {
-                    remove_link(&link)?;
+                    folder_links::remove(&link)?;
                 }
             }
         }
@@ -505,8 +494,7 @@ fn sync_target(
             continue;
         }
         let link = target.folder.join(&skill.name);
-        // agentZ's links elsewhere (an External account's, which another agent reads too)
-        // aren't the agent's own.
+        // agentZ's links in another account's folder this agent reads too aren't its own.
         let own = std::iter::once(&target.folder)
             .chain(&target.other_folders)
             .map(|other| other.join(&skill.name))
@@ -519,7 +507,7 @@ fn sync_target(
             .any(|other| ours(&other.join(&skill.name)).as_ref() == Some(&to));
         if own.is_some() || reached {
             if ours(&link).is_some() {
-                remove_link(&link)?;
+                folder_links::remove(&link)?;
             }
             if let Some(own) = own {
                 // An identical copy is the same skill both load, so there is nothing to warn
@@ -542,17 +530,9 @@ fn sync_target(
         }
         std::fs::create_dir_all(&target.folder)
             .with_context(|| format!("creating {}", target.folder.display()))?;
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(&to, &link)
-            .with_context(|| format!("linking {} to {}", link.display(), to.display()))?;
-        #[cfg(not(unix))]
-        bail!("can't link {} to {}", link.display(), to.display());
+        folder_links::make(&to, &link)?;
     }
     Ok(skipped)
-}
-
-fn remove_link(link: &Path) -> Result<()> {
-    std::fs::remove_file(link).with_context(|| format!("removing {}", link.display()))
 }
 
 #[cfg(test)]
@@ -572,7 +552,6 @@ mod tests {
     }
 
     /// The agents skipping the skill `name`, with their own skill of the name.
-    #[cfg(unix)]
     fn skipped_by(skills: &[Skill], name: &str) -> Vec<(String, PathBuf)> {
         skills
             .iter()
@@ -696,7 +675,6 @@ mod tests {
         assert_eq!(names(&list(&folder).expect("list")), ["release-notes"]);
     }
 
-    #[cfg(unix)]
     #[test]
     fn an_identical_own_skill_is_not_a_skip() {
         let dir = tempfile::tempdir().expect("temp dir");
@@ -704,7 +682,7 @@ mod tests {
         create(&folder, "review", "A skill.", "Do it.").expect("create");
         let target = SkillTarget {
             agent_id: AgentId::new("mock"),
-            account: None,
+            account: AccountId(1),
             folder: dir.path().join("mock/skills"),
             other_folders: Vec::new(),
             loads: true,
@@ -741,7 +719,6 @@ Do it differently.
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn links_skills_beside_the_agents_own() {
         let dir = tempfile::tempdir().expect("temp dir");
@@ -751,7 +728,7 @@ Do it differently.
         }
         let target = |name: &str, other_folders: Vec<PathBuf>, loads: bool| SkillTarget {
             agent_id: AgentId::new(name.to_string()),
-            account: None,
+            account: AccountId(1),
             folder: dir.path().join(name).join("skills"),
             other_folders,
             loads,
@@ -769,14 +746,13 @@ Do it differently.
         // Codex isn't installed, and had a link from before.
         let codex = target("codex", Vec::new(), false);
         std::fs::create_dir_all(&codex.folder).expect("create");
-        std::os::unix::fs::symlink(folder.join("review"), codex.folder.join("review"))
-            .expect("link");
+        folder_links::make(&folder.join("review"), &codex.folder.join("review")).expect("link");
         // Claude's folder is synced first wherever it's listed.
         let targets = [devin.clone(), claude.clone(), codex.clone()];
 
         let skills = sync(&folder, list(&folder).expect("list"), &targets);
         let linked = |target: &SkillTarget, name: &str| {
-            std::fs::read_link(target.folder.join(name)).ok() == Some(folder.join(name))
+            folder_links::leads_to(&target.folder.join(name), &folder.join(name))
         };
         assert!(linked(&claude, "review") && linked(&claude, "release-notes"));
         assert!(!linked(&claude, "frontend-design"));
@@ -829,34 +805,30 @@ Do it differently.
         assert_eq!(left, ["frontend-design", "mine"]);
     }
 
-    #[cfg(unix)]
     #[test]
     fn keeps_a_skill_off_the_accounts_its_menu_unchecks() {
         let dir = tempfile::tempdir().expect("temp dir");
         let folder = dir.path().join("skills");
         create(&folder, "review", "A skill.", "Do it.").expect("create");
-        let target = |account: Option<AccountId>| SkillTarget {
+        let target = |account: AccountId| SkillTarget {
             agent_id: AgentId::new("claude"),
             account,
-            folder: dir
-                .path()
-                .join(account.map_or_else(|| "external".to_string(), |id| id.to_string()))
-                .join("skills"),
+            folder: dir.path().join(account.to_string()).join("skills"),
             other_folders: Vec::new(),
             loads: true,
         };
-        let (external, work) = (target(None), target(Some(AccountId(1))));
-        let targets = [external.clone(), work.clone()];
+        let (personal, work) = (target(AccountId(1)), target(AccountId(2)));
+        let targets = [personal.clone(), work.clone()];
         let linked = |target: &SkillTarget| target.folder.join("review").exists();
         sync(&folder, list(&folder).expect("list"), &targets);
-        assert!(linked(&external) && linked(&work));
+        assert!(linked(&personal) && linked(&work));
 
         set_kept_off(
             dir.path(),
             "review",
             vec![AgentAccount {
                 agent_id: AgentId::new("claude"),
-                account: Some(AccountId(1)),
+                account: Some(AccountId(2)),
             }],
         )
         .expect("keep it off");
@@ -865,7 +837,7 @@ Do it differently.
             .kept_off
             .clone();
         let skills = sync(&folder, skills, &targets);
-        assert!(linked(&external) && !linked(&work));
+        assert!(linked(&personal) && !linked(&work));
         assert!(skills[0].skipped.is_empty());
 
         // Every account again forgets the choice.

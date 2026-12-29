@@ -678,10 +678,6 @@ impl AgentThread {
         self.request(Request::Logout, cx)
     }
 
-    pub fn check_login(&mut self, cx: &mut Context<Self>) {
-        self.request(Request::CheckLogin, cx)
-    }
-
     pub fn authenticate(
         &mut self,
         method_id: acp::AuthMethodId,

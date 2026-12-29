@@ -8,7 +8,9 @@
 //! written to disk only where that's wanted ([`keeps_copy_on_disk`]): a file in the data
 //! directory for a machine other than this Mac (whose server answers at once), and in a
 //! browser IndexedDB, only while what the browser writes outlives the tab (Remember me,
-//! `browser_data.rs`). Delete local data deletes it there.
+//! `browser_data.rs`). Delete local data deletes it there. A removed machine's goes with it
+//! (`machines/removed.rs`), and a copy that names another machine than the one now saved under
+//! its number is never drawn.
 //!
 //! What's drawn from it reads as not up to date the way a machine connecting always has
 //! ("Connecting…" until the session is in): nothing new is shown.
@@ -16,6 +18,7 @@
 #[cfg(target_family = "wasm")]
 pub(crate) mod indexed_db;
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -24,12 +27,13 @@ use agentz_protocol::{ConnectionId, ProjectsRevision, SessionSnapshot};
 use anyhow::{Context as _, Result};
 #[cfg(not(target_family = "wasm"))]
 use gpui::AppContext as _;
-use gpui::{AsyncApp, Context, Task, WeakEntity};
+use gpui::{App, AsyncApp, Context, Task, WeakEntity};
 use serde::{Deserialize, Serialize};
 use util::ResultExt as _;
 
 use super::ServerClient;
 use crate::machines::MachineId;
+use crate::thread_entity::unsent;
 
 /// The threads kept per machine: the most recently opened.
 pub(crate) const THREADS_KEPT: usize = 20;
@@ -44,6 +48,9 @@ const SAVE_EVERY: Duration = Duration::from_secs(30);
 /// What's kept of a machine. Cloning it is cheap, to write it off the UI thread.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct MachineCopy {
+    /// The id its server reports, to tell it from another machine saved under its number.
+    #[serde(default)]
+    pub(crate) machine_id: Option<String>,
     /// The session as last taken in, its projects as the app has them now
     /// (`projects_revision`).
     #[serde(default)]
@@ -75,6 +82,11 @@ impl ThreadCopy {
 }
 
 impl MachineCopy {
+    /// Whether it's a copy of the machine whose server reports `machine_id`.
+    fn is_of(&self, machine_id: Option<&str>) -> bool {
+        machine_id.is_some() && self.machine_id.as_deref() == machine_id
+    }
+
     /// Keeps `thread` in its place, or first when it's new, dropping the oldest past
     /// [`THREADS_KEPT`].
     pub(crate) fn keep_thread(&mut self, thread: ThreadCopy) {
@@ -162,6 +174,9 @@ pub(super) struct LocalCopy {
     pub(super) copy: MachineCopy,
     /// The projects' revision the app holds, to resume the session from.
     pub(super) projects_revision: Option<ProjectsRevision>,
+    /// The changes the app's copy of the projects shows that the server hasn't answered. Until
+    /// it has, the copy may hold one that never reached it.
+    unanswered_changes: usize,
     /// Takes in what changed every [`SAVE_AFTER`] and writes it, until nothing more changes.
     save: Option<Task<()>>,
     /// Something changed since `save` last took in.
@@ -223,11 +238,107 @@ async fn write(machine: MachineId, copy: MachineCopy, cx: &mut AsyncApp) -> Resu
     indexed_db::write(&machine.slug(), json).await
 }
 
+/// Deletes what's kept of a machine: its copy, which of its threads were seen, and the messages
+/// that never got through to it.
+pub(crate) fn delete(machine: MachineId, cx: &App) -> Task<()> {
+    #[cfg(all(not(target_family = "wasm"), not(test)))]
+    {
+        cx.background_spawn(async move {
+            crate::storage::remove(&path(machine)).log_err();
+            forget_viewed(machine);
+            delete_files(&unsent::folder(), |other| other == machine).log_err();
+        })
+    }
+    // The tests' copies are in memory.
+    #[cfg(all(not(target_family = "wasm"), test))]
+    {
+        cx.background_spawn(async move {
+            if let Ok(mut deleted) = tests::DELETED.lock() {
+                deleted.push(machine);
+            }
+        })
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        cx.spawn(async move |_| {
+            forget_viewed(machine);
+            delete_files(&unsent::folder(), |other| other == machine).log_err();
+            // Signed in without Remember me, the browser goes back to the machines it had
+            // before, whose copies it still keeps.
+            if keeps_on_disk(machine) {
+                indexed_db::delete(&machine.slug()).await.log_err();
+            }
+        })
+    }
+}
+
+/// Deletes what's kept of machines that aren't among `kept`.
+pub(crate) fn delete_others(kept: BTreeSet<MachineId>, cx: &App) -> Task<()> {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        cx.background_spawn(async move {
+            for folder in [paths::data_dir().join("machines"), unsent::folder()] {
+                delete_files_of_others(&folder, &kept).log_err();
+            }
+        })
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        cx.spawn(async move |_| {
+            delete_files_of_others(&unsent::folder(), &kept).log_err();
+            for slug in indexed_db::keys().await.log_err().unwrap_or_default() {
+                if let Some(machine) = MachineId::from_slug(&slug)
+                    && !kept.contains(&machine)
+                {
+                    forget_viewed(machine);
+                    indexed_db::delete(&slug).await.log_err();
+                }
+            }
+        })
+    }
+}
+
+#[cfg(any(target_family = "wasm", not(test)))]
+fn forget_viewed(machine: MachineId) {
+    if let Some(viewed) = crate::project_store::viewed_path(machine) {
+        crate::storage::remove(&viewed).log_err();
+    }
+}
+
+/// The folder's files of saved machines that aren't among `kept`.
+fn delete_files_of_others(folder: &std::path::Path, kept: &BTreeSet<MachineId>) -> Result<()> {
+    delete_files(folder, |machine| {
+        machine != MachineId::Local && !kept.contains(&machine)
+    })
+}
+
+/// Deletes the folder's files of the machines that `goes` names, each called
+/// `<machine>-copy.json`, `viewed-<machine>.json` or, a message's, `<machine>-<thread>.json`.
+fn delete_files(folder: &std::path::Path, goes: impl Fn(MachineId) -> bool) -> Result<()> {
+    for path in crate::storage::files_in(folder)? {
+        let machine = path
+            .file_name()
+            .and_then(|name| name.to_str()?.strip_suffix(".json"))
+            .and_then(|name| {
+                MachineId::from_slug(match name.strip_prefix("viewed-") {
+                    Some(machine) => machine,
+                    None => name.rsplit_once('-')?.0,
+                })
+            });
+        if machine.is_some_and(&goes) {
+            crate::storage::remove(&path)?;
+        }
+    }
+    Ok(())
+}
+
 impl ServerClient {
     /// Reads the machine's copy before it first connects, draws it, and has the first
     /// flight resume from it.
     pub(super) async fn load_local_copy(this: &WeakEntity<Self>, cx: &mut AsyncApp) {
-        let Ok(machine) = this.read_with(cx, |this, _| this.machine) else {
+        let Ok((machine, machine_id)) =
+            this.read_with(cx, |this, _| (this.machine, this.machine_id()))
+        else {
             return;
         };
         if !keeps_on_disk(machine) {
@@ -243,10 +354,16 @@ impl ServerClient {
                 None
             }
         };
-        if let Some(copy) = copy {
-            this.update(cx, |this, cx| this.restore_local_copy(copy, cx))
-                .ok();
+        let Some(copy) = copy else {
+            return;
+        };
+        if !copy.is_of(machine_id.as_deref()) {
+            log::info!("{}'s copy is another machine's; it goes", machine.slug());
+            cx.update(|cx| delete(machine, cx)).await;
+            return;
         }
+        this.update(cx, |this, cx| this.restore_local_copy(copy, cx))
+            .ok();
     }
 
     /// Draws `copy` until the server answers: its session, and its threads as they open.
@@ -255,7 +372,9 @@ impl ServerClient {
         if self.session_loaded {
             return;
         }
-        let MachineCopy { session, threads } = copy;
+        let MachineCopy {
+            session, threads, ..
+        } = copy;
         if let Some(session) = session {
             self.local_copy.projects_revision = Some(session.projects_revision);
             self.restore_session(Arc::unwrap_or_clone(session), cx);
@@ -275,9 +394,41 @@ impl ServerClient {
         self.local_copy.copy.thread(connection).cloned()
     }
 
-    /// The projects' revision the app holds, to resume the session from.
+    /// The projects' revision the app holds.
     pub(super) fn projects_revision(&self) -> Option<ProjectsRevision> {
         self.local_copy.projects_revision
+    }
+
+    /// The revision to resume the session from, or none to have the projects whole: with a
+    /// change unanswered, as when the connection that carried it is gone, what changed since
+    /// the revision wouldn't put the copy right.
+    pub(super) fn resumed_projects_revision(&self) -> Option<ProjectsRevision> {
+        self.local_copy
+            .projects_revision
+            .filter(|_| self.local_copy.unanswered_changes == 0)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn resumes_projects_for_test(&self) -> bool {
+        self.resumed_projects_revision().is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn note_projects_revision_for_test(&mut self) {
+        self.note_projects_revision(ProjectsRevision::default());
+    }
+
+    pub(super) fn change_sent(&mut self) {
+        self.local_copy.unanswered_changes += 1;
+    }
+
+    /// The server answered a change, or it failed, and the next session brings the projects
+    /// whole rather than what changed since this copy.
+    pub(super) fn change_answered(&mut self, failed: bool) {
+        self.local_copy.unanswered_changes = self.local_copy.unanswered_changes.saturating_sub(1);
+        if failed {
+            self.local_copy.projects_revision = None;
+        }
     }
 
     pub(super) fn note_projects_revision(&mut self, revision: ProjectsRevision) {
@@ -356,8 +507,10 @@ impl ServerClient {
 
     /// Takes the session as it is now into the copy, which only one that's written needs.
     fn take_in_session(&mut self, cx: &mut Context<Self>) {
+        let projects_revision = self.resumed_projects_revision();
+        self.local_copy.copy.machine_id = self.machine_id();
         if let Some(session) = &mut self.local_copy.copy.session
-            && let Some(projects_revision) = self.local_copy.projects_revision
+            && let Some(projects_revision) = projects_revision
         {
             let session = Arc::make_mut(session);
             session.projects = self.projects.read(cx).snapshot();
@@ -366,6 +519,11 @@ impl ServerClient {
             let registry = self.registry.read(cx);
             session.registry = Some((**registry).clone());
             session.accounts = self.accounts.clone();
+        } else if let Some(session) = &self.local_copy.copy.session
+            && session.projects_thread_ids.is_some()
+        {
+            // Only what changed since a copy that isn't kept: alone, it would miss the rest.
+            self.local_copy.copy.session = None;
         }
     }
 
@@ -382,7 +540,7 @@ impl ServerClient {
 
     /// The thread is gone on the server.
     pub(super) fn forget_local_copy(&mut self, connection: ConnectionId, cx: &mut Context<Self>) {
-        crate::thread_entity::unsent::forget(self, connection);
+        unsent::forget(self, connection);
         self.local_copy.copy.forget_thread(connection);
         self.local_copy_changed(cx);
     }
@@ -394,11 +552,14 @@ mod tests {
 
     use agentz_protocol::thread::Entry;
     use gpui::TestAppContext;
+    use projects::ProjectsSnapshot;
 
     use super::*;
 
     /// What `write` wrote, by machine.
     pub(super) static WRITTEN: Mutex<Vec<(MachineId, String)>> = Mutex::new(Vec::new());
+    /// What `delete` deleted.
+    pub(super) static DELETED: Mutex<Vec<MachineId>> = Mutex::new(Vec::new());
 
     fn thread(id: u64) -> ThreadCopy {
         ThreadCopy {
@@ -452,6 +613,92 @@ mod tests {
         let written = read(json);
         assert!(!written.threads.is_empty());
         assert_eq!(written.threads, copy.threads[..written.threads.len()]);
+    }
+
+    /// A removed machine leaves nothing for the next one saved under its number: its copy and
+    /// its token go with it, now or at the next start, and a copy still there isn't drawn.
+    /// One that's only switched off keeps both.
+    #[gpui::test]
+    fn a_removed_machine_leaves_nothing(cx: &mut TestAppContext) {
+        use crate::app_settings::{AppSettingsStore, MachineProfile};
+        use crate::server_client::network::{KeptToken, load_tokens, update_tokens};
+
+        let removed = MachineId::Remote(7001);
+        let kept = MachineId::Remote(7002);
+        let names = ["id-removed", "id-kept"];
+        let machines = cx.update(|cx| {
+            crate::init_for_test(cx);
+            crate::machines::init_for_test(Vec::new(), cx);
+            crate::machines::Machines::global(cx)
+        });
+        let change = |cx: &mut TestAppContext, change: &dyn Fn(&mut Vec<MachineProfile>)| {
+            cx.update(|cx| {
+                AppSettingsStore::global(cx).update(cx, |store, cx| {
+                    store.update(|settings| change(&mut settings.machines), cx)
+                });
+                machines.update(cx, |machines, cx| machines.forget_removed(cx));
+            });
+            cx.run_until_parked();
+        };
+        update_tokens(|tokens| {
+            for name in names {
+                tokens.insert(
+                    name.into(),
+                    KeptToken {
+                        device: agentz_protocol::network::DeviceId("mac".into()),
+                        token: "token".into(),
+                        fingerprint: String::new(),
+                        issued_at: 1,
+                    },
+                );
+            }
+        })
+        .expect("the tokens");
+        change(cx, &|machines| {
+            *machines = [(7001, names[0]), (7002, names[1])]
+                .map(|(id, name)| MachineProfile {
+                    id,
+                    machine_id: Some(name.into()),
+                    enabled: true,
+                    ..MachineProfile::default()
+                })
+                .to_vec()
+        });
+        change(cx, &|machines| machines[1].enabled = false);
+        change(cx, &|machines| {
+            machines.remove(0);
+        });
+        let deleted = DELETED.lock().expect("deleted").clone();
+        assert!(deleted.contains(&removed) && !deleted.contains(&kept));
+        let tokens = load_tokens().expect("the tokens");
+        assert_eq!(tokens.keys().collect::<Vec<_>>(), ["id-kept"]);
+
+        // What an app that quit meanwhile left goes as the next one starts.
+        let folder = tempfile::tempdir().expect("a folder");
+        let files = [
+            "remote-7001-copy.json",
+            "viewed-remote-7001.json",
+            "remote-7001-12.json",
+            "remote-7002-copy.json",
+            "viewed-remote-7002.json",
+            "remote-7002-12.json",
+            "local-12.json",
+            "something-else.json",
+        ];
+        for file in files {
+            std::fs::write(folder.path().join(file), "{}").expect("a file");
+        }
+        delete_files_of_others(folder.path(), &BTreeSet::from([kept])).expect("deleted");
+        let left = files.map(|file| folder.path().join(file).exists());
+        assert_eq!(left, [false, false, false, true, true, true, true, true]);
+
+        let copy = MachineCopy {
+            machine_id: Some("id-removed".into()),
+            ..MachineCopy::default()
+        };
+        assert!(copy.is_of(Some("id-removed")));
+        assert!(!copy.is_of(Some("id-next")));
+        assert!(!MachineCopy::default().is_of(None), "a copy from before");
     }
 
     /// A browser keeps a copy only while what it writes outlives the tab; the desktop app
@@ -525,5 +772,33 @@ mod tests {
         cx.executor().advance_clock(SAVE_AFTER * 2);
         cx.run_until_parked();
         assert_eq!(written().len(), 5, "as they end");
+    }
+
+    /// A session resumed has only the threads that changed. It's kept once the app's copy
+    /// fills in the rest, and never alone: the next launch would miss the others.
+    #[gpui::test]
+    fn a_part_of_the_projects_is_never_kept_alone(cx: &mut TestAppContext) {
+        let client = cx.update(|cx| {
+            crate::init_for_test(cx);
+            ServerClient::new_for_test(MachineId::Remote(4243), "devbox".into(), cx)
+        });
+        let part: SessionSnapshot = serde_json::from_value(serde_json::json!({
+            "projects": ProjectsSnapshot::default(),
+            "projects_thread_ids": [1, 2],
+            "agent_settings": {},
+        }))
+        .expect("a session");
+        client.update(cx, |client, cx| {
+            client.note_projects_revision_for_test();
+            client.keep_session(&part, cx);
+            client.take_in_session(cx);
+            let kept = client.local_copy.copy.session.as_ref();
+            assert!(kept.is_some_and(|kept| kept.projects_thread_ids.is_none()));
+
+            client.keep_session(&part, cx);
+            client.change_sent();
+            client.take_in_session(cx);
+            assert!(client.local_copy.copy.session.is_none());
+        });
     }
 }

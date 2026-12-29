@@ -13,24 +13,21 @@ use agentz_protocol::models::FavoriteModel;
 use anyhow::Result;
 use gpui::{App, AppContext as _, Context, Entity, Global, Task, WindowAppearance};
 use serde::{Deserialize, Serialize};
-use theme::{ActiveTheme as _, DEFAULT_DARK_THEME, GlobalTheme, ThemeRegistry};
+use theme::{ActiveTheme as _, Appearance, GlobalTheme, ThemeRegistry};
 use util::ResultExt as _;
 
 use crate::machines::{GroupKey, MachineId, ProjectGroupingMode, Scope};
 use crate::shared_settings::{MachineSharing, SharedMachineSettings};
 use crate::stats_view::StatsFilters;
-use crate::theme_colors::{
-    AccentColor, CURATED_DARK_THEMES, CURATED_LIGHT_THEMES, DEFAULT_CURATED_DARK_THEME,
-    DEFAULT_CURATED_LIGHT_THEME,
-};
+use crate::theme_colors::{AccentColor, DARK_SURFACES, LIGHT_SURFACES, surface_or_default};
 use crate::usage_view::UsageFilters;
 
 mod dictation;
 mod panels;
+mod reduce_motion;
 pub use dictation::*;
 pub use panels::*;
-
-const DEFAULT_LIGHT_THEME: &str = "One Light";
+pub use reduce_motion::ReduceMotion;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -338,8 +335,9 @@ pub struct AppSettings {
     /// or plays a sound; finished turns stay quiet, as t3code's "Only when a thread needs you"
     /// (`design/upstream-features`, topic 1 A).
     pub notify_only_when_needed: bool,
-    /// Zed's `reduce_motion`: spinners, pulsing labels and sliding rows hold still.
-    pub reduce_motion: bool,
+    /// Zed's `reduce_motion`: spinners, pulsing labels and sliding rows hold still. What moves
+    /// asks `App::reduce_motion`, which this decides.
+    pub reduce_motion: ReduceMotion,
     /// Blurs email addresses behind a segmented soft blur (click to reveal/hide each one) and
     /// masks them in tooltips. Kept local to this device so screen sharing on one machine doesn't
     /// blur others.
@@ -373,14 +371,16 @@ pub struct AppSettings {
     /// The order every machine's routes are tried in, unless a machine has its own
     /// (`design/connections`, topic 4 B).
     pub route_order: Vec<RouteKind>,
+    /// What the agentZ account's sync knows of these settings (`user_account`).
+    pub(crate) account: crate::user_account::AccountSync,
 }
 
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
             theme_mode: ThemeMode::default(),
-            light_theme: DEFAULT_CURATED_LIGHT_THEME.to_string(),
-            dark_theme: DEFAULT_CURATED_DARK_THEME.to_string(),
+            light_theme: LIGHT_SURFACES[0].to_string(),
+            dark_theme: DARK_SURFACES[0].to_string(),
             accent_color: AccentColor::default(),
             machines: Vec::new(),
             scope: Scope::default(),
@@ -408,7 +408,7 @@ impl Default for AppSettings {
             sound_volume: 1.,
             notify_when_unfocused: true,
             notify_only_when_needed: false,
-            reduce_motion: false,
+            reduce_motion: ReduceMotion::default(),
             privacy_mode: false,
             last_editor: None,
             opened_over_ssh: false,
@@ -419,6 +419,7 @@ impl Default for AppSettings {
             usage_filters: UsageFilters::default(),
             stats_filters: StatsFilters::default(),
             route_order: RouteKind::DEFAULT_ORDER.to_vec(),
+            account: Default::default(),
         }
     }
 }
@@ -518,7 +519,7 @@ pub fn init(cx: &mut App) {
         is_whole: were_read_whole,
     } = crate::storage::load_state::<AppSettings>(&path);
     apply_theme(&settings, cx);
-    cx.set_reduce_motion(settings.reduce_motion);
+    reduce_motion::init(&settings, cx);
     let store = cx.new(|_| AppSettingsStore {
         settings,
         path,
@@ -536,6 +537,7 @@ pub fn init(cx: &mut App) {
 pub fn init_for_test(cx: &mut App) {
     let settings = AppSettings::default();
     apply_theme(&settings, cx);
+    reduce_motion::init(&settings, cx);
     static NEXT_FOLDER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let folder = NEXT_FOLDER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let store = cx.new(|_| AppSettingsStore {
@@ -574,6 +576,14 @@ impl AppSettingsStore {
         self.were_read_whole
     }
 
+    /// The settings as the app reads them from `json`, their file's text, as it starts.
+    #[cfg(test)]
+    pub fn read_for_test(&mut self, json: &str, cx: &mut Context<Self>) {
+        let read = projects::parse_state(json.as_bytes());
+        self.were_read_whole = read.unreadable.is_none();
+        self.update(|settings| *settings = read.state, cx);
+    }
+
     pub fn shared_skills_folder(&self) -> &PathBuf {
         &self.shared_skills_folder
     }
@@ -585,7 +595,7 @@ impl AppSettingsStore {
             return;
         }
         apply_theme(&self.settings, cx);
-        cx.set_reduce_motion(self.settings.reduce_motion);
+        reduce_motion::apply(&self.settings, cx);
         let path = self.path.clone();
         let settings = self.settings.clone();
         let write = self.writes.next();
@@ -610,26 +620,14 @@ fn apply_theme(settings: &AppSettings, cx: &mut App) {
             WindowAppearance::Dark | WindowAppearance::VibrantDark
         ),
     };
-    let (name, fallback) = if is_dark {
-        let name = if CURATED_DARK_THEMES.contains(&settings.dark_theme.as_str()) {
-            settings.dark_theme.as_str()
-        } else {
-            DEFAULT_CURATED_DARK_THEME
-        };
-        (name, DEFAULT_DARK_THEME)
+    let name = if is_dark {
+        surface_or_default(&settings.dark_theme, Appearance::Dark)
     } else {
-        let name = if CURATED_LIGHT_THEMES.contains(&settings.light_theme.as_str()) {
-            settings.light_theme.as_str()
-        } else {
-            DEFAULT_CURATED_LIGHT_THEME
-        };
-        (name, DEFAULT_LIGHT_THEME)
+        surface_or_default(&settings.light_theme, Appearance::Light)
     };
-    let registry = ThemeRegistry::global(cx);
-    match registry.get(name).or_else(|_| registry.get(fallback)) {
-        Ok(theme) => {
-            let theme =
-                crate::theme_colors::apply_surface_and_accent(theme, settings.accent_color, cx);
+    match ThemeRegistry::global(cx).get(name) {
+        Ok(surface) => {
+            let theme = crate::theme_colors::apply_accent(surface, settings.accent_color, cx);
             // Compared by identity rather than name: at startup the active theme is the
             // built-in fallback, which shares its name with the bundled "One Dark".
             if !Arc::ptr_eq(cx.theme(), &theme) {
@@ -717,9 +715,6 @@ pub fn is_sidebar_hidden(cx: &App) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use gpui::TestAppContext;
-    use theme::ThemeRegistry;
-
     use super::{AccentColor, AppSettings, MachineProfile, PlaySound};
 
     /// A file from before the in-another-app choice and the volume keeps its sounds' choices,
@@ -897,43 +892,5 @@ mod tests {
         assert_eq!(places(PlaySound::WhenInAnotherThread), (false, true, true));
         assert_eq!(places(PlaySound::WhenInAnotherApp), (false, false, true));
         assert_eq!(places(PlaySound::Always), (true, true, true));
-    }
-
-    /// A bundled theme that doesn't parse is only logged, and left out of the list.
-    #[gpui::test]
-    fn bundled_themes_load(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            crate::init_for_test(cx);
-            let registry = ThemeRegistry::global(cx);
-            for name in [
-                "One Dark",
-                "One Light",
-                "JetBrains Dark",
-                "JetBrains Light",
-                "JetBrains Islands Dark",
-                "JetBrains Islands Light",
-                "One Dark Classic Atom",
-                "One Dark Pro Night Flat",
-                "Claude Code Inspired Dark",
-                "Claude Vellum Light",
-                "Claude Onyx Dark",
-                "Claude Warm",
-                "Claude Warm Light",
-                "T3 Code Dark",
-                "T3 Code Light",
-                "Ocean Dark",
-                "Ocean Light",
-                "Grove Dark",
-                "Grove Light",
-                "Ember Dark",
-                "Ember Light",
-                "Iris Dark",
-                "Iris Light",
-                "T3 Chat Dark",
-                "T3 Chat Light",
-            ] {
-                assert!(registry.get(name).is_ok(), "{name} isn't loaded");
-            }
-        });
     }
 }

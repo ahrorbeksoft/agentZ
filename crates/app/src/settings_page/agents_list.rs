@@ -7,7 +7,6 @@ use agentz_protocol::agents::{AgentId, AgentListing, InstallState};
 use gpui::{AnyElement, App, ClickEvent, Context, Window, uniform_list};
 use ui::{
     ContextMenu, ContextMenuEntry, DropdownMenu, IconPosition, PopoverMenu, ScrollableHandle as _,
-    TintColor, ToggleButtonGroup, ToggleButtonGroupSize, ToggleButtonGroupStyle,
     ToggleButtonSimple, Tooltip, WithScrollbar as _, prelude::*,
 };
 use util::ResultExt as _;
@@ -17,6 +16,7 @@ use super::rows::{ContentRow, render_empty_row, render_loading_row, render_secti
 use super::search::searchable;
 use super::{AgentsPage, CONTENT_WIDTH, RegistryFilter, SettingsPage};
 use crate::agent_icons::agent_logo_or;
+use crate::controls::{choice_switch, search_field};
 use crate::machines::MachineId;
 use crate::settings_page::rows::SettingsSelect as _;
 use search_folding::{SearchText as _, fold_search_text};
@@ -139,7 +139,7 @@ impl SettingsPage {
             .enumerate()
             .map(|(index, agent)| {
                 let row = self.render_installed_agent(agent, index == 0, index + 1 == count, cx);
-                searchable(agent.name(), "", row, cx)
+                searchable(&[agent.name()], row, cx)
             })
             .collect();
         if rows.is_empty() {
@@ -211,10 +211,10 @@ impl SettingsPage {
         let colors = cx.theme().colors().clone();
         let id = agent.id().clone();
         let name = agent.name().clone();
+        // Its files are being replaced, so it can't be started to show its page.
+        let is_installing = agent.install_state.is_installing();
         let (detail, has_update) =
             installed_version(agent).unwrap_or_else(|| ("Installing…".into(), false));
-        // Its files are being replaced, so it can't be started to show its page.
-        let is_installing = matches!(agent.install_state, InstallState::Installing);
         let row_id = format!("agent-row-{}", id.0);
         h_flex()
             .id(SharedString::from(row_id.clone()))
@@ -240,11 +240,10 @@ impl SettingsPage {
             )
             .when(has_update, |row| {
                 row.child(
-                    Button::new(
+                    update_button(
                         SharedString::from(format!("agent-update-{}", id.0)),
-                        "Update",
+                        &agent.install_state,
                     )
-                    .style(ButtonStyle::Tinted(TintColor::Accent))
                     .label_size(LabelSize::Small)
                     .on_click(self.install_listener(&id, cx)),
                 )
@@ -302,23 +301,8 @@ impl SettingsPage {
         matches.sort_by_cached_key(|(_, agent)| agent.name().to_lowercase());
         let matches: Vec<usize> = matches.into_iter().map(|(index, _)| index).collect();
 
-        let search = h_flex()
-            .flex_1()
-            .min_w_0()
-            .h(px(32.))
-            .px_3()
-            .gap_2()
-            .rounded_md()
-            .border_1()
-            .border_color(colors.border)
-            .bg(colors.editor_background)
-            .child(
-                Icon::new(IconName::MagnifyingGlass)
-                    .size(IconSize::Small)
-                    .color(Color::Muted),
-            )
-            .child(div().flex_1().min_w_0().child(self.agent_search.clone()));
-        let filter_buttons = ToggleButtonGroup::single_row(
+        let search = search_field(&self.agent_search, window, cx).flex_1();
+        let filter_buttons = choice_switch(
             "registry-filter",
             [
                 ToggleButtonSimple::new(
@@ -338,16 +322,12 @@ impl SettingsPage {
                     }),
                 ),
             ],
-        )
-        .style(ToggleButtonGroupStyle::Outlined)
-        .size(ToggleButtonGroupSize::Custom(rems_from_px(32_f32)))
-        .label_size(LabelSize::Default)
-        .auto_width()
-        .selected_index(match filter {
-            RegistryFilter::All => 0,
-            RegistryFilter::Installed => 1,
-            RegistryFilter::NotInstalled => 2,
-        });
+            match filter {
+                RegistryFilter::All => 0,
+                RegistryFilter::Installed => 1,
+                RegistryFilter::NotInstalled => 2,
+            },
+        );
 
         let column = || div().w_full().max_w(CONTENT_WIDTH).px_8();
         let list = if matches.is_empty() {
@@ -449,7 +429,7 @@ impl SettingsPage {
         match &agent.install_state {
             InstallState::NotInstalled => actions.push(
                 Button::new(element_id("install"), "Install")
-                    .style(ButtonStyle::Tinted(TintColor::Accent))
+                    .style(ButtonStyle::Filled)
                     .start_icon(
                         Icon::new(IconName::Download)
                             .size(IconSize::Small)
@@ -458,7 +438,7 @@ impl SettingsPage {
                     .on_click(self.install_listener(&id, cx))
                     .into_any_element(),
             ),
-            InstallState::Installing => actions.push(
+            state if state.is_installing() => actions.push(
                 Button::new(element_id("installing"), "Installing…")
                     .style(ButtonStyle::OutlinedGhost)
                     .disabled(true)
@@ -469,8 +449,7 @@ impl SettingsPage {
             } => {
                 if *update_available {
                     actions.push(
-                        Button::new(element_id("update"), "Update")
-                            .style(ButtonStyle::Tinted(TintColor::Accent))
+                        update_button(element_id("update"), &agent.install_state)
                             .on_click(self.install_listener(&id, cx))
                             .into_any_element(),
                     );
@@ -489,11 +468,9 @@ impl SettingsPage {
                         .into_any_element(),
                 );
             }
+            InstallState::Installing => {}
             InstallState::Failed(error) => actions.push(
-                Button::new(element_id("retry"), "Retry")
-                    .style(ButtonStyle::Outlined)
-                    .color(Color::Error)
-                    .tooltip(Tooltip::text(error.clone()))
+                retry_button(element_id("retry"), error.clone())
                     .on_click(self.install_listener(&id, cx))
                     .into_any_element(),
             ),
@@ -684,11 +661,13 @@ fn version_label(version: &str) -> String {
 }
 
 /// The installed version, with the registry's newer one when there is one, and whether there
-/// is.
+/// is. None while it installs or updates.
 pub(super) fn installed_version(agent: &AgentListing) -> Option<(SharedString, bool)> {
     let InstallState::Installed {
         version,
         update_available,
+        is_updating: false,
+        ..
     } = &agent.install_state
     else {
         return None;
@@ -705,13 +684,28 @@ pub(super) fn installed_version(agent: &AgentListing) -> Option<(SharedString, b
     Some((label.into(), *update_available))
 }
 
-/// Whether an agent belongs with the installed ones. An agent being updated reports
-/// Installing, so an agent being installed for the first time joins them a little early.
+/// Update, or Retry once updating failed, which says why.
+pub(super) fn update_button(id: impl Into<ElementId>, state: &InstallState) -> Button {
+    match state {
+        InstallState::Installed {
+            update_error: Some(error),
+            ..
+        } => retry_button(id, error.clone()),
+        _ => Button::new(id, "Update").style(ButtonStyle::Filled),
+    }
+}
+
+fn retry_button(id: impl Into<ElementId>, error: SharedString) -> Button {
+    Button::new(id, "Retry")
+        .style(ButtonStyle::Outlined)
+        .color(Color::Error)
+        .tooltip(Tooltip::text(error))
+}
+
+/// Whether an agent belongs with the installed ones. One being installed for the first time
+/// joins them a little early, so its row shows how it goes.
 pub(crate) fn counts_as_installed(state: &InstallState) -> bool {
-    matches!(
-        state,
-        InstallState::Installed { .. } | InstallState::Installing
-    )
+    state.is_installed() || state.is_installing()
 }
 
 /// An agent's logo on a neutral tile, in its own color or else at full contrast: the ACP

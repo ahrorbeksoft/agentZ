@@ -251,6 +251,9 @@ pub(crate) fn scan(
                     HistoryFormat::Antigravity => {
                         file.database_fingerprint == antigravity::fingerprint(&found.path)
                     }
+                    HistoryFormat::Codex => {
+                        file.identity == found.identity && read_by_this_parser(file)
+                    }
                     _ => file.identity == found.identity,
                 });
             if !unchanged {
@@ -320,9 +323,11 @@ pub(super) fn read_file(
     let path = &found.path;
     if source.format == HistoryFormat::Antigravity {
         let mut file = CachedFile::new(source.agent.clone(), source.account.clone(), source.format);
+        // Before the read: a row written during it changes the database again, and the next
+        // scan reads it.
+        file.database_fingerprint = antigravity::fingerprint(path);
         file.add(antigravity::read(path)?);
         file.identity = found.identity;
-        file.database_fingerprint = antigravity::fingerprint(path);
         return Ok(file);
     }
     if source.format == HistoryFormat::Devin {
@@ -337,6 +342,11 @@ pub(super) fn read_file(
         return Ok(file);
     }
     let resumed = match previous {
+        Some(previous)
+            if source.format == HistoryFormat::Codex && !read_by_this_parser(previous) =>
+        {
+            false
+        }
         Some(previous) => {
             files::resumable(path, &found.identity, &previous.identity, &previous.resume)?
         }
@@ -353,6 +363,7 @@ pub(super) fn read_file(
             let resume = files::read_lines(path, file.resume.offset, codex::MARKERS, |line| {
                 codex::parse_line(line, &mut state, &mut parsed)
             })?;
+            state.parser = codex::PARSER;
             file.codex = Some(state);
             resume
         }
@@ -373,6 +384,13 @@ pub(super) fn read_file(
     file.resume = resume;
     file.identity = found.identity;
     Ok(file)
+}
+
+/// Whether a rollout was read by the Codex parser as it is now ([`codex::PARSER`]).
+fn read_by_this_parser(file: &CachedFile) -> bool {
+    file.codex
+        .as_ref()
+        .is_some_and(|state| state.parser == codex::PARSER)
 }
 
 /// The session a Claude Code transcript is, by its name, for lines that don't say.

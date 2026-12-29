@@ -104,36 +104,33 @@ impl Server {
                 })
                 .collect::<Vec<_>>()
         };
-        let agent_ids: BTreeSet<AgentId> = self
-            .custom_agents
-            .keys()
-            .cloned()
-            .chain(accounts::BUILT_IN_DESCRIPTIONS.map(AgentId::new))
-            .collect();
         let mut targets = Vec::new();
-        for agent_id in agent_ids {
+        for agent_id in self.described_agents() {
             let Some(description) = self.account_description(&agent_id) else {
                 continue;
             };
             if !self.agent_installed(&agent_id) {
                 continue;
             }
+            // The skills folders and the command folders in an account's home, or with none,
+            // the agent's own.
+            let own_folders = |account_home: Option<&Path>| -> (Vec<PathBuf>, Vec<PathBuf>) {
+                let skills = description
+                    .skill_folders(&user_home, account_home)
+                    .log_err()
+                    .flatten()
+                    .map(|(folder, others)| {
+                        std::iter::once(folder).chain(others).collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                let commands = description
+                    .commands_folders(&user_home, account_home)
+                    .log_err()
+                    .unwrap_or_default();
+                (skills, commands)
+            };
             let home = description.external_home(&user_home);
-            let skills = description
-                .skill_folders(&user_home, None)
-                .map(|folders| {
-                    folders
-                        .map(|(folder, others)| {
-                            std::iter::once(folder).chain(others).collect::<Vec<_>>()
-                        })
-                        .unwrap_or_default()
-                })
-                .log_err()
-                .unwrap_or_default();
-            let commands = description
-                .commands_folders(&user_home, None)
-                .log_err()
-                .unwrap_or_default();
+            let (skills, commands) = own_folders(None);
             targets.push(ScanTarget {
                 agent_id: agent_id.clone(),
                 account: None,
@@ -144,21 +141,7 @@ impl Server {
                 let Ok(home) = accounts::home(&self.data_dir, &agent_id, account.id) else {
                     continue;
                 };
-                let skills = description
-                    .skill_folders(&user_home, Some(&home))
-                    .map(|folders| {
-                        folders
-                            .map(|(folder, others)| {
-                                std::iter::once(folder).chain(others).collect::<Vec<_>>()
-                            })
-                            .unwrap_or_default()
-                    })
-                    .log_err()
-                    .unwrap_or_default();
-                let commands = description
-                    .commands_folders(&user_home, Some(&home))
-                    .log_err()
-                    .unwrap_or_default();
+                let (skills, commands) = own_folders(Some(&home));
                 // An account's folders are checked before they are ever read: a linked
                 // ancestor (say `.mock`) must not let a scan or an adoption leave its home.
                 let real = |pairs: Vec<(PathBuf, PathBuf)>| -> Vec<(PathBuf, PathBuf)> {
@@ -295,6 +278,16 @@ impl Server {
         }
     }
 
+    /// The agents whose folders agentZ knows, installed or not: the built-in ones and the
+    /// custom ones.
+    pub(super) fn described_agents(&self) -> BTreeSet<AgentId> {
+        self.custom_agents
+            .keys()
+            .cloned()
+            .chain(accounts::BUILT_IN_DESCRIPTIONS.map(AgentId::new))
+            .collect()
+    }
+
     /// Whether the agent's skills load at all: a custom agent always, an installed (or
     /// installing) built-in only.
     pub(super) fn agent_installed(&self, agent_id: &AgentId) -> bool {
@@ -311,14 +304,8 @@ impl Server {
     /// Those of agents that aren't installed don't load the skills.
     pub(super) fn skill_targets(&self) -> Vec<SkillTarget> {
         let user_home = self.skills_user_home();
-        let agent_ids: BTreeSet<AgentId> = self
-            .custom_agents
-            .keys()
-            .cloned()
-            .chain(accounts::BUILT_IN_DESCRIPTIONS.map(AgentId::new))
-            .collect();
         let mut targets = Vec::new();
-        for agent_id in agent_ids {
+        for agent_id in self.described_agents() {
             let Some(description) = self.account_description(&agent_id) else {
                 continue;
             };
@@ -329,7 +316,7 @@ impl Server {
                 match folders {
                     Ok(Some((folder, other_folders))) => targets.push(SkillTarget {
                         agent_id: agent_id.clone(),
-                        account: Some(account.id),
+                        account: account.id,
                         folder,
                         other_folders,
                         loads: installed,

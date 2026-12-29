@@ -103,6 +103,8 @@ impl ModelStore {
             .await
             .context("unzipping the download")?;
         out.flush().await?;
+        // On disk before it's in place, or a power cut could leave an empty file there.
+        out.sync_all().await.context("saving the model")?;
         drop(out);
         let path = self.path(file);
         unpacked

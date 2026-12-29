@@ -7,14 +7,7 @@ use super::*;
 fn a_paused_account_says_so_and_its_enabled_switch_turns_it_on(cx: &mut TestAppContext) {
     let hour = Duration::from_secs(3600);
     let mock = AgentId::new("mock");
-    let mut mock_listing = listing(
-        "mock",
-        "Mock",
-        InstallState::Installed {
-            version: "2.0.0".into(),
-            update_available: false,
-        },
-    );
+    let mut mock_listing = listing("mock", "Mock", InstallState::installed("2.0.0"));
     mock_listing.accounts = Some(AccountSupport {
         folder: "/tmp/agentz-test/accounts/mock".into(),
         reads_usage: true,

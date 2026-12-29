@@ -3,7 +3,7 @@
 
 #[cfg(not(target_family = "wasm"))]
 use std::io::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result};
 #[cfg(target_family = "wasm")]
@@ -52,7 +52,7 @@ pub fn write_quickly(path: &Path, bytes: &[u8]) -> Result<()> {
 
 /// Makes the file's folder, and names the file it's written to first.
 #[cfg(not(target_family = "wasm"))]
-fn prepare_to_replace(path: &Path) -> Result<std::path::PathBuf> {
+fn prepare_to_replace(path: &Path) -> Result<PathBuf> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
             .with_context(|| format!("creating {}", parent.display()))?;
@@ -91,6 +91,26 @@ pub fn load_state<T: serde::de::DeserializeOwned + Default>(
             }
         }
         projects::LoadedState { state, is_whole }
+    }
+}
+
+/// The files in the folder, none when it isn't there.
+pub fn files_in(folder: &Path) -> Result<Vec<PathBuf>> {
+    #[cfg(not(target_family = "wasm"))]
+    return match std::fs::read_dir(folder) {
+        Ok(entries) => entries.map(|entry| Ok(entry?.path())).collect(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(error),
+    }
+    .with_context(|| format!("reading {}", folder.display()));
+    #[cfg(target_family = "wasm")]
+    {
+        let prefix = key(&folder.join(""));
+        let keys = crate::web_storage::keys()?;
+        Ok(keys
+            .iter()
+            .filter_map(|key| Some(folder.join(key.strip_prefix(&prefix)?)))
+            .collect())
     }
 }
 

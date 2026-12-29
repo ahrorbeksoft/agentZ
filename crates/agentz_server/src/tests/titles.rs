@@ -338,6 +338,147 @@ async fn cleans_up_a_dictation_with_the_named_cli() {
         prompt.contains("so um I think we should uh meet tomorrow"),
         "{prompt}"
     );
+    // The model and effort Settings shows when none is picked.
+    let has = |call: &Value, pair: [&str; 2]| {
+        call["args"].as_array().is_some_and(|args| {
+            args.windows(2)
+                .any(|window| window[0] == pair[0] && window[1] == pair[1])
+        })
+    };
+    assert!(has(call, ["--model", "claude-haiku-5-5"]), "{call:#}");
+    assert!(has(call, ["--effort", "low"]), "{call:#}");
+
+    // Claude refuses an effort for a model that takes none.
+    client
+        .ok(Request::CleanUpDictation {
+            text: "so um I think we should uh meet tomorrow".into(),
+            instructions: "Drop the filler words.".into(),
+            generation: TitleGeneration {
+                enabled: true,
+                provider: TitleProvider::Claude,
+                model: Some("claude-haiku-4-5".into()),
+                effort: None,
+            },
+        })
+        .await;
+    let calls = title_cli_calls(clis.path());
+    let call = calls.last().expect("a call");
+    assert!(has(call, ["--model", "claude-haiku-4-5"]), "{call:#}");
+    assert!(
+        call["args"]
+            .as_array()
+            .is_some_and(|args| args.iter().all(|arg| arg != "--effort")),
+        "{call:#}"
+    );
+}
+
+/// A CLI that can't write a title leaves the thread to the agent's own, and isn't run after
+/// every turn for good.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_title_leaves_the_agents_own() {
+    use agentz_protocol::title_generation::{TitleGeneration, TitleProvider};
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let Some(command) = mock_agent() else {
+        return;
+    };
+    let clis = tempfile::tempdir().expect("temp dir");
+    let claude = clis.path().join("claude");
+    std::fs::write(
+        &claude,
+        r#"#!/bin/sh
+prompt=$(cat)
+echo call >> "$(dirname "$0")/calls"
+case "$prompt" in
+  *"Regenerate the title"*)
+    echo '{"type":"result","structured_output":{"title":"Login Redirect Fix"}}'
+    exit 0;;
+esac
+exit 1
+"#,
+    )
+    .expect("fake CLI");
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let calls = || {
+        std::fs::read_to_string(clis.path().join("calls"))
+            .unwrap_or_default()
+            .lines()
+            .count()
+    };
+    let mut search_path = clis.path().as_os_str().to_owned();
+    search_path.push(":/usr/bin:/bin");
+    let Some(server) = TestServer::start_with_config(
+        tempfile::tempdir().expect("temp dir"),
+        tempfile::tempdir().expect("temp dir"),
+        command,
+        mock_accounts(),
+        None,
+        move |config| config.title_generation_path = Some(search_path),
+    ) else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let Response::Session(session) = client.ok(Request::SubscribeSession).await else {
+        panic!("expected a session snapshot");
+    };
+    client.projects = Some(session.projects);
+    client
+        .ok(Request::SetTitleGeneration(TitleGeneration {
+            enabled: true,
+            provider: TitleProvider::Claude,
+            ..TitleGeneration::default()
+        }))
+        .await;
+    let thread_id = client.create_thread(&server).await;
+    prompt_and_wait(&mut client, thread_id, "hello").await;
+
+    // The agent names the thread later, whether the CLI has failed by then or not.
+    prompt_and_wait(&mut client, thread_id, "demo").await;
+    client
+        .wait_until(|client| {
+            thread_title(client, thread_id).as_deref() == Some("Checkout page with pay button")
+        })
+        .await;
+
+    // Asked once more, then left alone.
+    for _ in 0..50 {
+        if calls() >= 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        prompt_and_wait(&mut client, thread_id, "hello").await;
+    }
+    assert_eq!(calls(), 2);
+    for _ in 0..3 {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        prompt_and_wait(&mut client, thread_id, "hello").await;
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(calls(), 2);
+    assert_eq!(
+        thread_title(&client, thread_id).as_deref(),
+        Some("Checkout page with pay button")
+    );
+
+    // A title the user asked for after a failure stays, over the agent's and the CLI's next.
+    let regenerated = client.create_thread(&server).await;
+    prompt_and_wait(&mut client, regenerated, "hello").await;
+    for _ in 0..100 {
+        if calls() >= 3 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    client.ok(Request::RegenerateTitle(regenerated)).await;
+    assert_eq!(calls(), 4);
+    prompt_and_wait(&mut client, regenerated, "demo").await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    prompt_and_wait(&mut client, regenerated, "hello").await;
+    assert_eq!(calls(), 4);
+    assert_eq!(
+        thread_title(&client, regenerated).as_deref(),
+        Some("Login Redirect Fix")
+    );
 }
 
 /// A clean-up whose CLI fails answers at once with what the CLI said went wrong: Claude's

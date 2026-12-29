@@ -528,10 +528,13 @@ async fn serve(
         async move {
             terminate.recv().await;
         }
+        // Fused, as the loop goes on after it while the server saves, and a finished future
+        // asked again panics.
         .boxed()
+        .fuse()
     };
     #[cfg(windows)]
-    let mut terminate = futures::future::pending::<()>().boxed();
+    let mut terminate = futures::future::pending::<()>().boxed().fuse();
     if restarted {
         log::info!("started in place of the server before, to update it");
     }
@@ -540,7 +543,11 @@ async fn serve(
         tokio::select! {
             accepted = listener.accept() => match accepted {
                 Ok(stream) => connections.serve(&server, stream),
-                Err(error) => log::error!("failed to accept a connection: {error}"),
+                Err(error) => {
+                    log::error!("failed to accept a connection: {error}");
+                    // Out of descriptors, say: don't spin.
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
             },
             _ = server.stopped() => break,
             _ = tokio::signal::ctrl_c() => server.shut_down(),

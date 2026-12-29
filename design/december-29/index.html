@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Looks and logins, December 29 · Design Board</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Lilex:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../board/board.css">
+<link rel="stylesheet" href="../board/mock.css">
+<script src="../board/theme.js"></script>
+</head>
+<body data-area="december-29" data-title="Looks and logins, December 29" data-dir="design" data-project="agentZ">
+<script src="../board/mock.js"></script>
+<script>
+const TOPICS = [];
+window.ROUND_INTRO = `<p>From using every screen of 0.8.3 in every theme: the login dialogs you don’t like, buttons, colors that are hard to read, themes, settings, usage, the side panel’s tabs, headers, cards and names.</p>
+<p>Every “today” is a picture of the real app. Where a topic has one option, the question is yes or no: leave it unpicked, or pick “None”, to keep today’s.</p>`;
+window.ROUND_SOURCES = 'The recommended option is marked. The exact values are in <b>specs/</b>.';
+</script>
+<script src="topics.js"></script>
+<script>
+// Every mock is its own iframe and loads each linked stylesheet again; the board's server drops a
+// request when many come at once, and that mock is then drawn without styles. Inline ours once.
+// (design-board's own check runs this page's scripts without a document.)
+if (typeof document !== 'undefined') document.querySelectorAll('link[rel="stylesheet"]:not([href$="board.css"]):not([href^="https:"])').forEach((link) => {
+  if (!link.sheet) return;
+  const style = document.createElement('style');
+  style.textContent = [...link.sheet.cssRules].map((rule) => rule.cssText).join('\n');
+  link.replaceWith(style);
+});
+</script>
+<script src="../board/decisions.js"></script>
+<script src="../board/app.js"></script>
+</body>
+</html>

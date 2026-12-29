@@ -32,6 +32,7 @@ mod launch;
 mod pending_requests;
 mod project_tools;
 mod relay;
+mod repeated_calls;
 mod secret_requests;
 mod setup;
 mod task_holds;
@@ -49,6 +50,7 @@ pub(super) use fusion::fusion_sidekick_pick;
 use launch::LaunchSpec;
 use relay::RemoteDelegation;
 pub(super) use relay::{REMOTE_TASK_POLL_INTERVAL, Relays};
+use repeated_calls::KeyedCall;
 pub(super) use setup::SetupState;
 pub(super) use tasks::interrupt_unfinished_tasks;
 
@@ -62,7 +64,7 @@ use agentz_protocol::models::{ModelGrammar, ModelPreferences};
 use agentz_protocol::thread::{ConnectionStatus, Entry};
 use agentz_protocol::{ConnectionId, ServerMessage, ToolCaller, ToolResult};
 use collections::HashMap;
-use futures::FutureExt as _;
+use futures::channel::oneshot;
 use futures::future::BoxFuture;
 use projects::{AccountId, ProjectId, Thread, ThreadCreator, ThreadId};
 use serde_json::{Map, Value, json};
@@ -104,7 +106,9 @@ const TASK_WAIT: &str = "delegate_task (wait)";
 /// `SECRET_REQUEST_STEER_DELIVERY_WAIT_MS`).
 const MESSAGE_DELIVERY: Duration = Duration::from_millis(500);
 /// Said with a task's result while it still runs, when it was waited for.
-const STILL_RUNNING_NOTE: &str = "The task is still running. Its end wakes this thread with a      message, so don't wait on it or poll it: go on with other work, and end the turn when none      is left.";
+const STILL_RUNNING_NOTE: &str = "The task is still running. Its end wakes this thread with a \
+     message, so don't wait on it or poll it: go on with other work, and end the turn when none \
+     is left.";
 const MAX_TOOL_RESULTS_KEPT: usize = 1_000;
 const DEFAULT_PATCH_CHARS: u64 = 50_000;
 const MAX_PATCH_CHARS: u64 = 1_000_000;
@@ -124,6 +128,8 @@ pub(super) struct PendingToolCall {
 pub(super) struct ToolResults {
     results: HashMap<String, KeptResult>,
     order: VecDeque<String>,
+    /// The calls whose work goes on in the background, which a retry waits for.
+    under_way: HashMap<String, repeated_calls::UnderWay>,
 }
 
 struct KeptResult {
@@ -284,6 +290,12 @@ enum Step {
     },
     /// Answer with this work's result, done off the server's task.
     Background(BoxFuture<'static, Result<Value, Failure>>),
+    /// Like [`Step::Background`], for work that ends with the call: `running` is dropped once
+    /// the caller is gone, which `work` listens for.
+    EndsWithCall {
+        running: oneshot::Sender<()>,
+        work: BoxFuture<'static, Result<Value, Failure>>,
+    },
     /// Do this work off the server's task, then go on with its result on the server, as when
     /// a launched thread's worktree has to be made first.
     Then(BoxFuture<'static, Continuation>),
@@ -344,6 +356,10 @@ impl Server {
             Ok(Step::Done(value)) => Some(tool_result(Ok(value))),
             Ok(Step::Background(work)) => {
                 self.answer_in_background(client, id, work);
+                None
+            }
+            Ok(Step::EndsWithCall { running, work }) => {
+                self.answer_while_called(client, id, running, work);
                 None
             }
             Ok(Step::Then(work)) => {
@@ -437,6 +453,9 @@ impl Server {
                     answers.push((call.client, call.id, tool_result(Ok(value))))
                 }
                 Ok(Step::Background(work)) => self.answer_in_background(call.client, call.id, work),
+                Ok(Step::EndsWithCall { running, work }) => {
+                    self.answer_while_called(call.client, call.id, running, work)
+                }
                 Ok(Step::Then(work)) => self.continue_in_background(
                     call.client,
                     call.id,
@@ -593,28 +612,11 @@ impl Server {
         {
             return outcome;
         }
-        let request_key = arguments.string("clientRequestId", 256)?.map(|request_id| {
-            format!(
-                "{:?}:{:?}:{name}:{request_id}",
-                caller.project_id.map(|project_id| project_id.0),
-                caller.thread_id.map(|thread_id| thread_id.0)
-            )
-        });
-        // A delegation finds its own earlier tasks, whose status may have changed since.
-        let request_key =
-            request_key.filter(|_| !matches!(name, "delegate_task" | "delegate_tasks"));
-        let sent = sent_message(name, &arguments);
-        if let Some(key) = &request_key
-            && let Some(result) = self.tool_results.get(key)
+        let keyed = KeyedCall::new(caller, name, &arguments)?;
+        if let Some(call) = &keyed
+            && let Some(answer) = self.earlier_answer(call, timed_out)
         {
-            // The first answer would drop another message unseen (t3code's 13ddcf369).
-            if result.sent != sent {
-                return Err(invalid(
-                    "This clientRequestId was already used for a different message, so this \
-                     message was not sent. Use a new clientRequestId.",
-                ));
-            }
-            return Ok(Step::Done(result.value.clone()));
+            return answer;
         }
         let step = match name {
             "orchestrator_capabilities" => self.capabilities(caller).map(|step| match step {
@@ -686,34 +688,9 @@ impl Server {
             "agentz_artifact_read" => self.artifact_read(caller, &arguments),
             _ => Err(invalid(format!("There is no tool named {name}."))),
         }?;
-        Ok(match (request_key, step) {
-            (Some(key), Step::Done(value)) => {
-                let result = KeptResult {
-                    sent,
-                    value: value.clone(),
-                };
-                self.tool_results.insert(key, result);
-                Step::Done(value)
-            }
-            // Remembered once the work is done.
-            (Some(key), Step::Then(work)) => Step::Then(
-                async move {
-                    let then = work.await;
-                    Box::new(move |server: &mut Server| {
-                        let outcome = then(server);
-                        if let Ok(Step::Done(value)) = &outcome {
-                            let result = KeptResult {
-                                sent,
-                                value: value.clone(),
-                            };
-                            server.tool_results.insert(key, result);
-                        }
-                        outcome
-                    }) as Continuation
-                }
-                .boxed(),
-            ),
-            (_, step) => step,
+        Ok(match keyed {
+            Some(call) => self.keep_answer(call, step),
+            None => step,
         })
     }
 
@@ -1001,9 +978,7 @@ fn advertised_models(
                 })
                 .map(|(id, name)| {
                     let name = match grammar {
-                        ModelGrammar::Devin => {
-                            agentz_protocol::models::devin::display_name(&id, &name)
-                        }
+                        ModelGrammar::Devin => agentz_protocol::models::devin::display_name(&name),
                         ModelGrammar::Plain => name,
                     };
                     json!({"id": id, "name": name})

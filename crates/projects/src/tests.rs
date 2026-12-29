@@ -97,8 +97,29 @@ fn monogram_colors_are_stable() {
     assert!(monogram_color_index("anything") < MONOGRAM_COLORS.len());
 }
 
+fn archived(store: &ProjectStore) -> Vec<ThreadId> {
+    store
+        .threads()
+        .iter()
+        .filter(|thread| thread.archived_at.is_some())
+        .map(|thread| thread.id)
+        .collect()
+}
+
+/// The project's own threads, not archived nor tasks.
+fn listed(store: &ProjectStore, project: ProjectId) -> Vec<ThreadId> {
+    store
+        .threads()
+        .iter()
+        .filter(|thread| {
+            thread.project_id == project && thread.archived_at.is_none() && thread.task.is_none()
+        })
+        .map(|thread| thread.id)
+        .collect()
+}
+
 #[test]
-fn adding_removing_and_scoping_projects() {
+fn adding_and_removing_projects() {
     let dir = tempfile::tempdir().expect("temp dir");
     let state_path = dir.path().join("state.json");
     let first_folder = dir.path().join("first");
@@ -115,44 +136,29 @@ fn adding_removing_and_scoping_projects() {
     assert_eq!(store.add_project(first_folder), first);
     assert_eq!(store.revision(), revision, "re-adding changes nothing");
     store.add_thread(first, "Fix login bug", None);
-    store.set_scope(ProjectScope::Project(second));
-
     assert_eq!(store.projects().len(), 2);
-    assert_eq!(store.thread_count(first), 1);
-    let visible: Vec<_> = store.visible_projects().map(|p| p.id).collect();
-    assert_eq!(visible, vec![second]);
 
     // Dropping the store writes what's pending.
     drop(store);
     let mut store = ProjectStore::load(Some(state_path)).expect("loads");
     assert_eq!(store.projects().len(), 2);
-    assert_eq!(store.scope(), ProjectScope::Project(second));
+    assert_eq!(store.threads().len(), 1);
     assert_eq!(store.project(first).map(|p| p.name()), Some("first".into()));
 
-    let older = store.add_thread(first, "Older", None).expect("thread");
-    let newer = store.add_thread(first, "Newer", None).expect("thread");
-    store.set_thread_order(ThreadOrder::LastActivity);
-    store.set_thread_working(older, true);
-    let order: Vec<_> = store.threads_for(first).map(|thread| thread.id).collect();
-    assert_eq!(order[0], older, "most recent activity first");
-    store.set_thread_order(ThreadOrder::Created);
-    let order: Vec<_> = store.threads_for(first).map(|thread| thread.id).collect();
-    assert_eq!(order[0], newer, "newest thread first");
-    store.set_thread_session(newer, "session-7".into());
+    let thread = store.add_thread(first, "Newer", None).expect("thread");
+    store.set_thread_session(thread, "session-7".into());
     assert_eq!(
         store
-            .thread(newer)
+            .thread(thread)
             .and_then(|thread| thread.session_id.clone()),
         Some("session-7".into())
     );
 
-    store.set_scope(ProjectScope::All);
     let thread = store.add_thread(first, "To archive", None).expect("thread");
     store.archive_thread(thread);
-    assert!(store.threads_for(first).all(|t| t.id != thread));
-    assert!(store.archived_threads().iter().any(|t| t.id == thread));
+    assert_eq!(archived(&store), [thread]);
     store.unarchive_thread(thread);
-    assert!(store.threads_for(first).any(|t| t.id == thread));
+    assert!(archived(&store).is_empty());
     store.set_custom_title(thread, "Mine".into());
     store.rename_thread(thread, "Automatic".into());
     assert_eq!(store.thread(thread).map(|t| t.title.as_str()), Some("Mine"));
@@ -192,9 +198,14 @@ fn adding_removing_and_scoping_projects() {
         Some(icon)
     );
 
+    let gone = store.add_thread(second, "Gone", None).expect("thread");
+    store.set_thread_working(gone, true);
+    store.set_drawer_command(gone, 1, None);
     store.remove_project(second);
-    assert_eq!(store.scope(), ProjectScope::All);
     assert_eq!(store.projects().len(), 1);
+    assert!(store.thread(gone).is_none());
+    let reports = store.snapshot();
+    assert!(reports.working_threads.is_empty() && reports.drawer_terminals.is_empty());
 }
 
 #[test]
@@ -260,6 +271,7 @@ fn pinning_and_arranging_threads() {
     store.pin_thread(second, None).expect("pin from archived");
     let thread = store.thread(second).expect("thread");
     assert!(thread.is_pinned() && thread.archived_at.is_none());
+    assert!(thread.woke_at.is_some(), "auto-archive counts from now");
 
     let shell = store
         .add_terminal_thread(project, TerminalCommand::default())
@@ -295,8 +307,7 @@ fn subthreads_belong_to_their_parent() {
     let child = store.add_subthread(task(parent), None).expect("subthread");
     let grandchild = store.add_subthread(task(child), None).expect("subthread");
 
-    let listed: Vec<_> = store.threads_for(project).map(|thread| thread.id).collect();
-    assert_eq!(listed, vec![parent]);
+    assert_eq!(listed(&store, project), vec![parent]);
     assert_eq!(store.thread(child).and_then(Thread::parent), Some(parent));
     assert_eq!(store.root_thread(grandchild), parent);
     assert_eq!(
@@ -480,9 +491,17 @@ fn saves_after_changes_pause() {
     let state_path = dir.path().join("state.json");
     let mut store = ProjectStore::load(Some(state_path.clone())).expect("loads");
     store.add_project(dir.path().to_path_buf());
+    store.save_changes();
     assert!(!state_path.exists(), "saving waits for changes to pause");
-    std::thread::sleep(SAVE_DEBOUNCE * 3);
-    let saved: PersistedState = read_state(&state_path).expect("readable").expect("saved");
+    // As long as a slow disk needs: Windows' file syncs can take longer than the pause.
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let saved = loop {
+        if let Some(saved) = read_state::<PersistedState>(&state_path).expect("readable") {
+            break saved;
+        }
+        assert!(std::time::Instant::now() < deadline, "never saved");
+        std::thread::sleep(Duration::from_millis(10));
+    };
     assert_eq!(saved.projects.len(), 1);
 }
 
@@ -600,7 +619,7 @@ fn workspaces_threads_work_in_any_folder_until_moved_to_a_project() {
         .expect("thread");
     store.set_thread_workspace(in_docs, Some(outside.clone()));
 
-    assert!(store.threads_for(project).next().is_none(), "not listed");
+    assert!(listed(&store, project).is_empty(), "not the project's");
     assert_eq!(store.thread_folder(in_src), Some(project_path.join("src")));
     assert_eq!(store.thread_project(in_src), Some(project));
     assert_eq!(store.thread_project(in_worktree), Some(project));
@@ -643,10 +662,7 @@ fn workspaces_threads_work_in_any_folder_until_moved_to_a_project() {
         assert_eq!(thread.project_id, project);
         assert_eq!(store.thread_folder(id), Some(project_path.join("src")));
     }
-    assert_eq!(
-        store.threads_for(project).map(|t| t.id).collect::<Vec<_>>(),
-        vec![in_src]
-    );
+    assert_eq!(listed(&store, project), vec![in_src]);
 
     let docs = store.add_project(outside.clone());
     store.move_thread_to_project(in_docs, docs);
@@ -687,13 +703,6 @@ fn chats_are_kept_apart_from_projects_and_archived_like_threads() {
     store.snooze_thread(chat, in_an_hour).expect("snooze");
     store.pin_thread(chat, None).expect("pin");
     store.archive_thread(chat);
-    let archived = |store: &ProjectStore| {
-        store
-            .archived_threads()
-            .iter()
-            .map(|t| t.id)
-            .collect::<Vec<_>>()
-    };
     assert_eq!(archived(&store), vec![chat]);
     assert!(
         store
@@ -757,6 +766,13 @@ fn only_idle_unpinned_threads_left_alone_are_stale() {
     );
     store.wake_thread(snoozed);
     assert_eq!(store.stale_threads(cutoff), vec![stale, chat], "just woken");
+    // One the user took out of the archive isn't put back there, though it's as old as it was.
+    store.unarchive_thread(archived);
+    assert_eq!(store.stale_threads(cutoff), vec![stale, chat], "just back");
+    // An archived thread wouldn't go on once its limit resets.
+    let in_a_week = SystemTime::now() + Duration::from_secs(7 * 86_400);
+    store.set_continues_at(stale, Some(in_a_week));
+    assert_eq!(store.stale_threads(cutoff), vec![chat]);
 }
 
 #[test]
@@ -882,13 +898,7 @@ fn imported_sessions_become_threads_in_their_folder() {
     assert_eq!(thread.title, "Fix the login");
     assert_eq!(thread.last_activity_at, Some(earlier));
     assert_eq!(store.thread_folder(imported), Some(worktree));
-    store.set_thread_order(ThreadOrder::LastActivity);
-    let listed: Vec<_> = store.threads_for(project).map(|thread| thread.id).collect();
-    assert_eq!(
-        listed,
-        vec![recent, imported],
-        "ordered by when it was active"
-    );
+    assert_eq!(listed(&store, project), vec![recent, imported]);
 
     assert_eq!(
         store.thread_for_session("codex", None, "session-a"),
@@ -900,7 +910,7 @@ fn imported_sessions_become_threads_in_their_folder() {
         None
     );
 
-    let archived = store
+    let old = store
         .add_imported_thread(ImportedSession {
             project_id: project,
             workspace: None,
@@ -912,16 +922,9 @@ fn imported_sessions_become_threads_in_their_folder() {
             archived: true,
         })
         .expect("imported");
+    assert_eq!(archived(&store), vec![old]);
     assert_eq!(
-        store
-            .archived_threads()
-            .iter()
-            .map(|thread| thread.id)
-            .collect::<Vec<_>>(),
-        vec![archived]
-    );
-    assert_eq!(
-        store.thread(archived).and_then(|thread| thread.account),
+        store.thread(old).and_then(|thread| thread.account),
         Some(AccountId(1))
     );
 }

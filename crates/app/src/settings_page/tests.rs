@@ -240,7 +240,6 @@ fn checkout(id: u64, path: &str) -> Project {
             remote_name: "origin".into(),
             remote_url: "https://github.com/agentz/agentz.git".into(),
             display_name: Some("agentz/agentz".into()),
-            owner: Some("agentz".into()),
             name: Some("agentz".into()),
         }),
     }

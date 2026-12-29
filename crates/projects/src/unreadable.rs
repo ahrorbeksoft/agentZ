@@ -59,32 +59,37 @@ static TO_TELL: Mutex<Vec<UnreadableFile>> = Mutex::new(Vec::new());
 /// whole as [`unreadable_path`] before the caller writes over it. The default when there's
 /// none yet, or nothing in it can be read.
 pub fn load_state<T: DeserializeOwned + Default>(path: &Path) -> LoadedState<T> {
-    let bytes = match read_file(path) {
-        Ok(Some(bytes)) => bytes,
-        Ok(None) => {
-            return LoadedState {
-                state: T::default(),
-                is_whole: true,
-            };
+    try_load_state(path).unwrap_or_else(|error| {
+        tell_unreadable(UnreadableFile {
+            file: path.to_path_buf(),
+            kept_as: set_aside(path).log_err(),
+            what: Unreadable::Whole(error.to_string()),
+        });
+        LoadedState {
+            state: T::default(),
+            is_whole: false,
         }
-        Err(error) => {
-            tell_unreadable(UnreadableFile {
-                file: path.to_path_buf(),
-                kept_as: set_aside(path).log_err(),
-                what: Unreadable::Whole(error.to_string()),
-            });
-            return LoadedState {
-                state: T::default(),
-                is_whole: false,
-            };
-        }
+    })
+}
+
+/// Reads the state file as [`load_state`] does, but one that's there and can't be opened is an
+/// error, and stays where it is: for a file that's read again at each use, which may do better
+/// the next time.
+pub fn try_load_state<T: DeserializeOwned + Default>(
+    path: &Path,
+) -> std::io::Result<LoadedState<T>> {
+    let Some(bytes) = read_file(path)? else {
+        return Ok(LoadedState {
+            state: T::default(),
+            is_whole: true,
+        });
     };
     let ParsedState { state, unreadable } = parse_state(&bytes);
     let is_whole = unreadable.is_none();
     if let Some(unreadable) = unreadable {
         keep_copy(path, &bytes, unreadable);
     }
-    LoadedState { state, is_whole }
+    Ok(LoadedState { state, is_whole })
 }
 
 /// The file's bytes, `None` when there's none, reading once more after a failure.
@@ -528,7 +533,8 @@ mod tests {
         );
     }
 
-    /// One that can't even be read as bytes is moved aside, not written over.
+    /// One that can't even be read as bytes is moved aside, not written over, or for a caller
+    /// that reads it again at each use, left as it is.
     #[test]
     fn a_file_that_fails_to_read_is_moved_aside() {
         let folder = tempfile::tempdir().expect("temp dir");
@@ -536,6 +542,8 @@ mod tests {
         // for root.
         let path = folder.path().join("settings.json");
         std::fs::create_dir(&path).expect("creates");
+        assert!(try_load_state::<Settings>(&path).is_err());
+        assert!(path.is_dir());
         assert_eq!(
             load_state::<Settings>(&path),
             LoadedState {

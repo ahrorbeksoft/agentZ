@@ -34,7 +34,7 @@ pub use thread::{
 pub use turn_failure::TurnFailure;
 pub use unreadable::{
     LoadedState, ParsedState, Unreadable, UnreadableFile, load_state, parse_state, read_file,
-    salvage, set_aside, take_unreadable, tell_unreadable, unreadable_path,
+    salvage, set_aside, take_unreadable, tell_unreadable, try_load_state, unreadable_path,
 };
 
 use std::collections::BTreeMap;
@@ -121,8 +121,6 @@ pub struct RepositoryIdentity {
     /// The key without its host, as `owner/repo`.
     #[serde(default)]
     pub display_name: Option<String>,
-    #[serde(default)]
-    pub owner: Option<String>,
     /// The last part of the key.
     #[serde(default)]
     pub name: Option<String>,
@@ -272,25 +270,6 @@ pub enum ThreadSection {
     Active,
 }
 
-/// Which projects the sidebar shows threads for.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", content = "project")]
-pub enum ProjectScope {
-    #[default]
-    All,
-    Project(ProjectId),
-}
-
-impl ProjectScope {
-    /// The selected project, or `None` for all projects.
-    pub fn project(self) -> Option<ProjectId> {
-        match self {
-            ProjectScope::All => None,
-            ProjectScope::Project(id) => Some(id),
-        }
-    }
-}
-
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct PersistedState {
     #[serde(default)]
@@ -299,8 +278,6 @@ struct PersistedState {
     projects: Vec<Project>,
     #[serde(default)]
     threads: Vec<Thread>,
-    #[serde(default)]
-    scope: ProjectScope,
     #[serde(default)]
     thread_order: ThreadOrder,
     #[serde(default)]
@@ -315,7 +292,6 @@ pub struct ProjectStore {
     next_id: u64,
     projects: Vec<Project>,
     threads: Vec<Thread>,
-    scope: ProjectScope,
     thread_order: ThreadOrder,
     /// Whether the sidebar's Archived shelf is open.
     archived_expanded: bool,
@@ -361,6 +337,8 @@ pub struct ProjectStore {
     revision: u64,
     /// Counts changes to what's saved ([`ProjectStore::saved_revision`]).
     saved_revision: u64,
+    /// What's saved changed since the saver last got it ([`ProjectStore::save_changes`]).
+    is_unsaved: bool,
     saver: Option<Saver<PersistedState>>,
     /// Made when first needed after the threads change.
     index: OnceLock<store::ThreadIndex>,

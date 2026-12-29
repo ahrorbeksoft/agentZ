@@ -138,6 +138,8 @@ pub(super) fn parse_line(line: &[u8], cwd: Option<&str>, out: &mut Vec<Parsed>) 
         .flatten()
         .filter(|(model, _)| !model.is_empty())
         .filter_map(|(model, usage)| Some((model.as_str(), Totals::read(usage)?)))
+        // A split of zeros says nothing: the turn's own totals count then.
+        .filter(|(_, totals)| totals.tokens.total() > 0)
         .collect();
     if models.is_empty() {
         if top.tokens.total() > 0 {
@@ -148,9 +150,6 @@ pub(super) fn parse_line(line: &[u8], cwd: Option<&str>, out: &mut Vec<Parsed>) 
     let mut ticked = 0.0;
     let mut unticked_tokens = 0;
     for (_, totals) in &models {
-        if totals.tokens.total() == 0 {
-            continue;
-        }
         match totals.cost {
             Some(cost) => ticked += cost,
             None => unticked_tokens += totals.tokens.total(),
@@ -160,9 +159,6 @@ pub(super) fn parse_line(line: &[u8], cwd: Option<&str>, out: &mut Vec<Parsed>) 
     let single = models.len() == 1;
     for (model, totals) in &models {
         let tokens = totals.tokens.total();
-        if tokens == 0 {
-            continue;
-        }
         let cost = totals.cost.or_else(|| {
             let remaining = remaining?;
             (unticked_tokens > 0).then(|| remaining * tokens as f64 / unticked_tokens as f64)

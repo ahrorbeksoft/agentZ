@@ -141,7 +141,6 @@ fn test_parse_www_authenticate_with_resource_metadata_and_scope() {
         result.scope,
         Some(vec!["files:read".to_string(), "user:profile".to_string()])
     );
-    assert_eq!(result.error, None);
 }
 
 #[test]
@@ -168,37 +167,11 @@ fn test_parse_www_authenticate_with_error() {
     let header = r#"Bearer error="insufficient_scope", scope="files:read files:write", resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource", error_description="Additional file write permission required""#;
     let result = parse_www_authenticate(header).expect("the challenge to parse");
 
-    assert_eq!(result.error, Some(BearerError::InsufficientScope));
-    assert_eq!(
-        result.error_description.as_deref(),
-        Some("Additional file write permission required")
-    );
     assert_eq!(
         result.scope,
         Some(vec!["files:read".to_string(), "files:write".to_string()])
     );
     assert!(result.resource_metadata.is_some());
-}
-
-#[test]
-fn test_parse_www_authenticate_invalid_token_error() {
-    let header = r#"Bearer error="invalid_token", error_description="The access token expired""#;
-    let result = parse_www_authenticate(header).expect("the challenge to parse");
-    assert_eq!(result.error, Some(BearerError::InvalidToken));
-}
-
-#[test]
-fn test_parse_www_authenticate_invalid_request_error() {
-    let header = r#"Bearer error="invalid_request""#;
-    let result = parse_www_authenticate(header).expect("the challenge to parse");
-    assert_eq!(result.error, Some(BearerError::InvalidRequest));
-}
-
-#[test]
-fn test_parse_www_authenticate_unknown_error() {
-    let header = r#"Bearer error="some_future_error""#;
-    let result = parse_www_authenticate(header).expect("the challenge to parse");
-    assert_eq!(result.error, Some(BearerError::Other));
 }
 
 #[test]
@@ -325,8 +298,6 @@ fn test_select_scopes_prefers_www_authenticate() {
     let www_auth = WwwAuthenticate {
         resource_metadata: None,
         scope: Some(vec!["files:read".into()]),
-        error: None,
-        error_description: None,
     };
     let resource_meta = ProtectedResourceMetadata {
         resource: Url::parse("https://example.com").expect("the URL to parse"),
@@ -341,8 +312,6 @@ fn test_select_scopes_falls_back_to_resource_metadata() {
     let www_auth = WwwAuthenticate {
         resource_metadata: None,
         scope: None,
-        error: None,
-        error_description: None,
     };
     let resource_meta = ProtectedResourceMetadata {
         resource: Url::parse("https://example.com").expect("the URL to parse"),
@@ -357,8 +326,6 @@ fn test_select_scopes_empty_when_nothing_available() {
     let www_auth = WwwAuthenticate {
         resource_metadata: None,
         scope: None,
-        error: None,
-        error_description: None,
     };
     let resource_meta = ProtectedResourceMetadata {
         resource: Url::parse("https://example.com").expect("the URL to parse"),
@@ -381,7 +348,6 @@ fn test_registration_strategy_prefers_cimd() {
         registration_endpoint: Some(
             Url::parse("https://auth.example.com/register").expect("the URL to parse"),
         ),
-        scopes_supported: None,
         code_challenge_methods_supported: Some(vec!["S256".into()]),
         client_id_metadata_document_supported: true,
         grant_types_supported: None,
@@ -404,7 +370,6 @@ fn test_registration_strategy_falls_back_to_dcr() {
         token_endpoint: Url::parse("https://auth.example.com/token").expect("the URL to parse"),
         revocation_endpoint: None,
         registration_endpoint: Some(reg_endpoint.clone()),
-        scopes_supported: None,
         code_challenge_methods_supported: Some(vec!["S256".into()]),
         client_id_metadata_document_supported: false,
         grant_types_supported: None,
@@ -426,7 +391,6 @@ fn test_registration_strategy_unavailable() {
         token_endpoint: Url::parse("https://auth.example.com/token").expect("the URL to parse"),
         revocation_endpoint: None,
         registration_endpoint: None,
-        scopes_supported: None,
         code_challenge_methods_supported: Some(vec!["S256".into()]),
         client_id_metadata_document_supported: false,
         grant_types_supported: None,
@@ -485,7 +449,6 @@ fn test_build_authorization_url() {
         token_endpoint: Url::parse("https://auth.example.com/token").expect("the URL to parse"),
         revocation_endpoint: None,
         registration_endpoint: None,
-        scopes_supported: None,
         code_challenge_methods_supported: Some(vec!["S256".into()]),
         client_id_metadata_document_supported: true,
         grant_types_supported: None,
@@ -556,7 +519,6 @@ fn test_build_authorization_url_omits_empty_scope() {
         token_endpoint: Url::parse("https://auth.example.com/token").expect("the URL to parse"),
         revocation_endpoint: None,
         registration_endpoint: None,
-        scopes_supported: None,
         code_challenge_methods_supported: Some(vec!["S256".into()]),
         client_id_metadata_document_supported: false,
         grant_types_supported: None,

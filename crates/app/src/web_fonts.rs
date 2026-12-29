@@ -1,6 +1,7 @@
 //! The web app's fallback font. A browser gives a page no system fonts to fall back on, so a
-//! character the bundled fonts lack (a shell prompt's ➜, a spinner's braille, Claude Code's
-//! ⏺ and ⎿, a Nerd Font's icons) would show as a box. The first time one is drawn, the page
+//! character the bundled fonts lack is drawn by the browser itself (a shell prompt's ➜, a
+//! spinner's braille, Claude Code's ⏺ and ⎿), except private-use ones, which no system font
+//! has: Powerline's rounded caps would show as boxes. The first time one is drawn, the page
 //! loads JuliaMono (SIL OFL 1.1, unmodified, as its Reserved Font Name asks), a monospaced
 //! font with most of Unicode's symbols, from its own origin (`site/web/fonts`, copied there
 //! by `tooling/build-web.sh`), as GPUI's `dynamic_fonts` example does; it's served beside

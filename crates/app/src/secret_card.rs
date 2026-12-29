@@ -30,7 +30,7 @@ use text_input::{TextInput, TextInputEvent};
 use ui::{Tooltip, prelude::*};
 
 use crate::controls::{
-    ActionButton, ActionStyle, CONTROL_TEXT_SIZE, field_label, link_host, text_field,
+    ActionButton, ActionStyle, CONTROL_TEXT_SIZE, error_line, field_label, link_host, text_field,
 };
 use crate::elicitation_card::display_url_segments;
 use crate::form_fields::{FocusNextField, FocusPreviousField};
@@ -43,9 +43,6 @@ pub use outcome::render_secret_outcome;
 const KEY_CONTEXT: &str = "SecretCard";
 /// t3code's placeholder for a single value.
 const DEFAULT_PLACEHOLDER: &str = "Paste the secret";
-/// The footer's shield, as t3code's privacy line has.
-const SHIELD_ICON: &str = "icons/shield_check.svg";
-
 pub fn init(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("enter", menu::Confirm, Some(KEY_CONTEXT))]);
     crate::form_fields::bind_keys(KEY_CONTEXT, cx);
@@ -506,7 +503,7 @@ impl Render for SecretCard {
                 this.child(
                     div()
                         .debug_selector(move || format!("secret-error-{id}"))
-                        .child(Label::new(error).size(LabelSize::Small).color(Color::Error)),
+                        .child(error_line(error)),
                 )
             });
         // t3code's note on where the values go: a file only this thread's commands read.
@@ -522,7 +519,8 @@ impl Render for SecretCard {
             .border_t_1()
             .border_color(border)
             .child(
-                Icon::from_path(SHIELD_ICON)
+                // As t3code's privacy line has.
+                Icon::new(IconName::ShieldCheck)
                     .size(IconSize::XSmall)
                     .color(Color::Muted),
             )

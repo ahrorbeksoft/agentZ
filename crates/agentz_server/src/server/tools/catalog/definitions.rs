@@ -9,6 +9,7 @@
 
 use std::sync::LazyLock;
 
+use agentz_protocol::accounts::ACCOUNT_COLORS;
 use serde_json::{Value, json};
 
 /// One action's tool.
@@ -43,8 +44,13 @@ fn text() -> Value {
     json!({"type": "string", "maxLength": 256})
 }
 
+/// Text, or `null` to go back to the default.
+fn text_or_null() -> Value {
+    json!({"type": ["string", "null"], "maxLength": 256})
+}
+
 fn integer() -> Value {
-    json!({"type": "integer"})
+    json!({"type": "integer", "minimum": 0})
 }
 
 fn boolean() -> Value {
@@ -73,7 +79,7 @@ fn string_map() -> Value {
     json!({
         "type": "object",
         "additionalProperties": {"type": "string", "maxLength": 4096},
-        "description": "Name to value. Entries named like a key or holding what looks like one are refused; a Secrets card answers them in a later slice.",
+        "description": "Name to value. Entries named like a key or holding what looks like one are refused: leave those out and ask the user to enter them in Settings.",
     })
 }
 
@@ -87,6 +93,15 @@ fn machine() -> Value {
     })
 }
 
+/// The machine a tool acts on, which it does from the thread's own machine.
+fn target_machine() -> Value {
+    json!({
+        "type": "string",
+        "maxLength": 256,
+        "description": "The machine this acts on, by its name as agentz_machine_list gives it.",
+    })
+}
+
 fn tool(
     name: &'static str,
     tier: Tier,
@@ -95,10 +110,15 @@ fn tool(
     required: &[&str],
 ) -> Tool {
     let mut properties = properties;
-    properties
-        .as_object_mut()
-        .expect("tool properties are an object")
-        .insert("machine".to_string(), machine());
+    // One that names what it acts on keeps its own; what the app does, and a card's step, run
+    // on no other machine.
+    if tier != Tier::Card && !super::APP_TOOLS.contains(&name) {
+        properties
+            .as_object_mut()
+            .expect("tool properties are an object")
+            .entry("machine")
+            .or_insert_with(machine);
+    }
     Tool {
         name,
         description,
@@ -154,8 +174,24 @@ fn account(required: bool) -> Value {
         "description": if required {
             "The account's number, as agentz_account_list gives it."
         } else {
-            "The account's number; omit it for the agent's own defaults."
+            "The account's number; omit it for the agent's account for new threads."
         },
+    })
+}
+
+/// An account a tool can do without, `omitted` saying what it does then.
+fn account_or(omitted: &str) -> Value {
+    json!({
+        "type": "integer",
+        "description": format!("The account's number; omit it for {omitted}."),
+    })
+}
+
+fn account_color() -> Value {
+    json!({
+        "type": ["string", "null"],
+        "pattern": "^#[0-9a-fA-F]{6}$",
+        "description": format!("#rrggbb; Settings offers {}.", ACCOUNT_COLORS.join(", ")),
     })
 }
 
@@ -207,13 +243,13 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
         tool(
             "agentz_custom_agent_save",
             Tier::Runs,
-            "Add or change a custom agent: its name and the command that runs it. To change one, pass its agentId too.",
+            "Add or change a custom agent: its name and the command that runs it. To change one, pass its agentId too: args left out, and variables env doesn't name, are kept.",
             json!({
                 "agentId": agent_id(),
                 "name": text(),
                 "command": text(),
                 "args": string_array(),
-                "prompt": {"type": "string", "maxLength": 4096},
+                "env": string_map(),
             }),
             &["name", "command"],
         ),
@@ -257,7 +293,7 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             "agentz_account_color",
             Tier::Runs,
             "Set an account's color, or null to unset it.",
-            json!({"agentId": agent_id(), "account": account(true), "color": text()}),
+            json!({"agentId": agent_id(), "account": account(true), "color": account_color()}),
             &["agentId", "account"],
         ),
         tool(
@@ -288,7 +324,10 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             "agentz_account_refresh_usage",
             Tier::Runs,
             "Fetch an account's usage again, or every account's when account is omitted.",
-            json!({"agentId": agent_id(), "account": account(false)}),
+            json!({
+                "agentId": agent_id(),
+                "account": account_or("every account of the agent"),
+            }),
             &["agentId"],
         ),
         tool(
@@ -315,10 +354,10 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
         tool(
             "agentz_account_defaults",
             Tier::Runs,
-            "Set one default config option of an agent or account; a null value unsets it.",
+            "Set one default config option of an account, or of those using what the agent's accounts share; a null value unsets it.",
             json!({
                 "agentId": agent_id(),
-                "account": account(false),
+                "account": account_or("what the agent's accounts share"),
                 "configId": text(),
                 "value": any(),
                 "scope": scope(),
@@ -331,26 +370,25 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             "Set an account's own model preferences; null follows the pickers' again.",
             json!({
                 "agentId": agent_id(),
-                "account": account(false),
+                "account": account(true),
                 "models": {
-                    "type": "object",
+                    "type": ["object", "null"],
                     "properties": {
                         "hidden": string_array(),
                         "order": string_array(),
                     },
-                    "description": "The models hidden from pickers and their order. Null follows Shared's.",
+                    "description": "The models hidden from pickers and their order. Null follows the pickers'.",
                 },
-                "scope": scope(),
             }),
-            &["agentId", "models"],
+            &["agentId", "account", "models"],
         ),
         tool(
             "agentz_account_env",
             Tier::Runs,
-            "Set the environment an agent's sessions start with: `add` sets or replaces entries, `remove` takes them away. Secret-named entries and values that look like keys are refused.",
+            "Set the environment an agent's sessions start with: `add` sets or replaces entries, `remove` takes them away. For an account that uses Shared's environment, that's the one changed, for every account that does. Secret-named entries and values that look like keys are refused.",
             json!({
                 "agentId": agent_id(),
-                "account": account(false),
+                "account": account_or("what the agent's accounts share"),
                 "add": string_map(),
                 "remove": string_array(),
                 "scope": scope(),
@@ -449,7 +487,7 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             json!({
                 "name": text(),
                 "agentId": agent_id(),
-                "account": account(false),
+                "account": account_or("every account the agent has now"),
                 "keptOff": boolean(),
             }),
             &["name", "agentId", "keptOff"],
@@ -465,7 +503,7 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
         tool(
             "agentz_mcp_server_save",
             Tier::Runs,
-            "Add or change an MCP server: a local one runs a command, a remote one a URL (no credentials in it). Secrets in env or headers are refused; a Secrets card answers them in a later slice. Entries an edit leaves out of env and headers are kept.",
+            "Add or change an MCP server: a local one runs a command, a remote one a URL (no credentials in it). Secrets in env or headers are refused: leave those out and ask the user to enter them in Settings › MCP Servers. An edit keeps the args, env and headers it doesn't give; one it gives replaces what was there, secrets included.",
             json!({
                 "name": text(),
                 "replacing": text(),
@@ -507,7 +545,7 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             json!({
                 "name": text(),
                 "agentId": agent_id(),
-                "account": account(false),
+                "account": account_or("every account the agent has now"),
                 "keptOff": boolean(),
             }),
             &["name", "agentId", "keptOff"],
@@ -517,6 +555,7 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             Tier::Runs,
             "Switch a machine between its own and Shared's copy of a section, as Settings › Shared's rows do.",
             json!({
+                "machine": target_machine(),
                 "section": str_enum(&["thread_titles", "cleanup_rules", "skills", "mcp_servers"]),
                 "on": boolean(),
             }),
@@ -530,7 +569,7 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             json!({
                 "agentId": agent_id(),
                 "account": account(true),
-                "machine": text(),
+                "machine": target_machine(),
                 "routeThroughSource": {
                     "type": "boolean",
                     "description": "The target's traffic for the account goes through this machine's HTTPS exit.",
@@ -542,7 +581,7 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             "agentz_account_sync_remove",
             Tier::Asks,
             "Stop syncing an account to another machine: its synced login there is pulled.",
-            json!({"agentId": agent_id(), "account": account(true), "machine": text()}),
+            json!({"agentId": agent_id(), "account": account(true), "machine": target_machine()}),
             &["agentId", "account", "machine"],
         ),
         tool(
@@ -552,7 +591,7 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             json!({
                 "agentId": agent_id(),
                 "account": account(true),
-                "machine": text(),
+                "machine": target_machine(),
                 "on": boolean(),
             }),
             &["agentId", "account", "machine", "on"],
@@ -561,7 +600,15 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             "agentz_account_sync_now",
             Tier::Asks,
             "Send an account's login to a synced machine again (or every target it has).",
-            json!({"agentId": agent_id(), "account": account(true), "machine": text()}),
+            json!({
+                "agentId": agent_id(),
+                "account": account(true),
+                "machine": {
+                    "type": "string",
+                    "maxLength": 256,
+                    "description": "The synced machine, by its name. Omit for every one.",
+                },
+            }),
             &["agentId", "account"],
         ),
         tool(
@@ -585,7 +632,7 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             json!({
                 "agentId": agent_id(),
                 "account": account(true),
-                "exit": text(),
+                "exit": text_or_null(),
             }),
             &["agentId", "account"],
         ),
@@ -600,15 +647,11 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
         tool(
             "agentz_network_set",
             Tier::Asks,
-            "Turn this machine's network switches on or off: listening on this network, joining Tailscale, browser access, trusting Tailscale, the HTTPS exit.",
+            "Turn this machine's Agent HTTPS exit on or off. Listening on this network, over Tailscale and for browsers is always on and can't be turned off.",
             json!({
-                "thisNetwork": boolean(),
-                "tailscale": boolean(),
-                "browsers": boolean(),
-                "trustTailscale": boolean(),
                 "httpsExit": boolean(),
             }),
-            &[],
+            &["httpsExit"],
         ),
         tool(
             "agentz_device_pair",
@@ -628,7 +671,7 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             "agentz_machine_revoke",
             Tier::Asks,
             "Revoke a machine's use of this one's synced accounts and HTTPS exit: its synced logins are pulled at once.",
-            json!({"machine": text()}),
+            json!({"machine": target_machine()}),
             &["machine"],
         ),
         // Machines, done by the app.
@@ -655,7 +698,7 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             Tier::Asks,
             "Edit a machine's label, SSH target or Enabled switch.",
             json!({
-                "machine": text(),
+                "machine": target_machine(),
                 "label": text(),
                 "target": text(),
                 "enabled": boolean(),
@@ -666,28 +709,28 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             "agentz_machine_remove",
             Tier::Asks,
             "Remove a machine from the app: its synced logins are pulled and its server unreachable.",
-            json!({"machine": text()}),
+            json!({"machine": target_machine()}),
             &["machine"],
         ),
         tool(
             "agentz_machine_retry",
             Tier::Runs,
             "Retry a machine's connection.",
-            json!({"machine": text()}),
+            json!({"machine": target_machine()}),
             &["machine"],
         ),
         tool(
             "agentz_machine_keep_running",
             Tier::Asks,
             "Keep a machine's agentZ server running when the app is closed: its login service installed or removed.",
-            json!({"machine": text(), "on": boolean()}),
+            json!({"machine": target_machine(), "on": boolean()}),
             &["machine", "on"],
         ),
         tool(
             "agentz_machine_update_server",
             Tier::Runs,
             "Update a machine's server, which restarts it; running turns continue after.",
-            json!({"machine": text()}),
+            json!({"machine": target_machine()}),
             &["machine"],
         ),
         tool(
@@ -701,21 +744,21 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             "agentz_machine_restart",
             Tier::Asks,
             "Restart a machine's server; running turns stop and continue once it's back.",
-            json!({"machine": text()}),
+            json!({"machine": target_machine()}),
             &["machine"],
         ),
         tool(
             "agentz_machine_icon",
             Tier::Runs,
             "Set the icon threads on this machine show in the app, or null for the default.",
-            json!({"icon": text()}),
+            json!({"icon": text_or_null()}),
             &[],
         ),
         // Storage.
         tool(
             "agentz_storage_status",
             Tier::Read,
-            "This machine's storage: what its caches and workspaces take, and the cleanup rules.",
+            "This machine's storage: what threads, checkouts, agents and caches take, its largest checkouts, and the cleanup rules. Sizes are measured first, which can take a while: with measuring true, ask again.",
             json!({}),
             &[],
         ),
@@ -891,24 +934,19 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
         tool(
             "agentz_thread_restore",
             Tier::Asks,
-            "Revert a thread's changes: its uncommitted work or all of its last turn's goes back.",
+            "Put a thread's files back as they were before its latest turn, or before its first (`all`). For a thread alone in its worktree or pasture.",
             json!({
                 "threadId": thread_id(),
-                "scope": str_enum(&["latest_turn", "all", "turn", "working_tree", "branch", "against_base"]),
-                "turn": integer(),
+                "scope": str_enum(&["latest_turn", "all"]),
             }),
             &["threadId", "scope"],
         ),
         tool(
             "agentz_thread_undo_revert",
             Tier::Runs,
-            "Undo a revert, getting the discarded changes back.",
-            json!({
-                "threadId": thread_id(),
-                "scope": str_enum(&["latest_turn", "all", "turn", "working_tree", "branch", "against_base"]),
-                "turn": integer(),
-            }),
-            &["threadId", "scope"],
+            "Undo a thread's last revert, getting the reverted changes back. Works until its next turn.",
+            json!({"threadId": thread_id()}),
+            &["threadId"],
         ),
         tool(
             "agentz_thread_switch_branch",
@@ -974,10 +1012,14 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
         tool(
             "agentz_usage_stats",
             Tier::Read,
-            "This machine's usage stats for a range: the agents', models' and threads' cost and tokens.",
+            "This machine's usage for a range: tokens and their cost at API prices, by agent, account and model, with the total. With scanning true, history is still being read: ask again.",
             json!({
                 "range": str_enum(&["day", "week", "month", "year"]),
-                "timeZone": text(),
+                "timeZone": {
+                    "type": "string",
+                    "maxLength": 64,
+                    "description": "The user's time zone, such as \"Asia/Tashkent\", whose days are counted; UTC without one.",
+                },
                 "external": {"type": "array", "items": agent_id(), "description": "The agents whose own home's usage is read too."},
                 "refresh": boolean(),
             }),
@@ -990,7 +1032,7 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             json!({
                 "model": text(),
                 "price": {
-                    "type": "object",
+                    "type": ["object", "null"],
                     "properties": {
                         "input": number(),
                         "output": number(),
@@ -1098,6 +1140,27 @@ mod tests {
             .map(|tool| tool.name)
             .collect();
         assert_eq!(asking, agentz_protocol::setup::ASKING_TOOLS.to_vec());
+    }
+
+    /// The machine a call may name: another to change on every tool a server runs, the one a
+    /// target tool acts on, and none where only the app or a card does it.
+    #[test]
+    fn tools_take_a_machine_only_where_it_is_used() {
+        for tool in TOOLS.iter() {
+            let machine = &tool.schema["properties"]["machine"];
+            let is_targets = super::super::MACHINE_TARGET_TOOLS.contains(&tool.name);
+            if super::super::APP_TOOLS.contains(&tool.name) || tool.tier == Tier::Card {
+                assert!(machine.is_null(), "{}", tool.name);
+            } else {
+                assert_eq!(*machine != super::machine(), is_targets, "{}", tool.name);
+            }
+        }
+        for name in super::super::MACHINE_TARGET_TOOLS
+            .iter()
+            .chain(&super::super::APP_TOOLS)
+        {
+            assert!(tool_named(name).is_some(), "{name}");
+        }
     }
 
     /// The declared definitions together fit a `tools/list` bound the agents' own tools

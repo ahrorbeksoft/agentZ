@@ -81,6 +81,10 @@ impl Connector {
             while let Some(update) = upload_updates.next().await {
                 let shown = shows_progress.update(cx, |this, cx| {
                     this.upload_progress = Some(update);
+                    // It answered: how far this is shows in place of why it didn't before.
+                    if std::mem::take(&mut this.is_trying) {
+                        this.status = MachineStatus::Connecting;
+                    }
                     cx.notify();
                 });
                 if shown.is_err() {
@@ -202,7 +206,10 @@ pub(in crate::server_client) fn with_token(mut plan: ConnectionPlan) -> Connecti
     if let Some(machine_id) = &plan.machine_id
         && plan.routes.iter().any(|route| route.kind.is_network())
     {
-        plan.token = load_tokens().remove(machine_id);
+        plan.token = load_tokens()
+            .map_err(|error| log::error!("{error:#}"))
+            .ok()
+            .and_then(|mut tokens| tokens.remove(machine_id));
     }
     plan
 }
@@ -277,7 +284,7 @@ async fn connect_route(
         }
         RouteKind::Ssh => {
             let ssh = Ssh::new(&route.address)?;
-            let connected = agentz_client::ssh::connect_with(
+            let connected = agentz_client::ssh::connect(
                 &ssh,
                 VERSION,
                 move |platform| remote_server_binary(http_client, platform),

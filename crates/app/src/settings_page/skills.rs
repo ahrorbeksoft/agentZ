@@ -25,9 +25,9 @@ use super::rows::render_row_title;
 use super::search::wrap_section;
 use super::sharing::{MachineScope, count_summary};
 use super::{SettingsPage, account_entry, account_tag, on_page, render_section};
+use crate::controls::error_line;
 use crate::machines::MachineId;
 use crate::shared_settings::{self, SharedSection, SharedSkill};
-use crate::status_marks::render_failed_icon;
 
 pub(super) use form::SkillForm;
 pub(crate) use github::AddFromGitHubDialog;
@@ -260,7 +260,13 @@ impl SettingsPage {
             client.clone(),
             Rc::new(move |request, cx| {
                 page.update(cx, |page, cx| {
-                    page.send_skill_request(&client, request, "Couldn't change the skill", cx)
+                    page.send_skill_request(
+                        &client,
+                        request,
+                        "Couldn't change the skill",
+                        |_| {},
+                        cx,
+                    )
                 })
                 .log_err();
             }),
@@ -354,15 +360,23 @@ impl SettingsPage {
                             .filter(|_| !is_given && skill.source.is_some()),
                         |actions, update| {
                             let name = skill.name.clone();
+                            let is_updating = self
+                                .updating_skills
+                                .contains(&(self.agents_machine, name.clone()));
                             let page = cx.weak_entity();
                             actions.child(
                                 div()
                                     .debug_selector(move || format!("skill-update-{index}"))
                                     .child(
-                                        Button::new(("skill-update", index), "Update")
-                                            .style(ButtonStyle::Outlined)
-                                            .label_size(LabelSize::Small)
-                                            .on_click(move |_, _, cx| {
+                                        Button::new(
+                                            ("skill-update", index),
+                                            if is_updating { "Updating…" } else { "Update" },
+                                        )
+                                        .style(ButtonStyle::Outlined)
+                                        .label_size(LabelSize::Small)
+                                        .disabled(is_updating)
+                                        .on_click(
+                                            move |_, _, cx| {
                                                 page.update(cx, |page, cx| {
                                                     page.update_repo_skill(
                                                         name.clone(),
@@ -371,7 +385,8 @@ impl SettingsPage {
                                                     )
                                                 })
                                                 .log_err();
-                                            }),
+                                            },
+                                        ),
                                     ),
                             )
                         },
@@ -612,12 +627,8 @@ fn short_commit(commit: &str) -> &str {
 }
 
 pub(super) fn render_error(error: SharedString, selector: &'static str) -> AnyElement {
-    h_flex()
+    error_line(error)
         .debug_selector(move || selector.into())
-        .gap_2()
-        .items_start()
-        .child(render_failed_icon())
-        .child(Label::new(error).size(LabelSize::Small).color(Color::Error))
         .into_any_element()
 }
 
@@ -633,14 +644,17 @@ fn open_shared_skill(skill_path: &std::path::Path, cx: &mut App) {
     cx.open_with_system(skill_path);
     #[cfg(target_family = "wasm")]
     {
-        let Some(name) = skill_path
-            .parent()
-            .and_then(|folder| folder.file_name())
-            .map(|name| name.to_string_lossy().into_owned())
+        let store = crate::app_settings::AppSettingsStore::global(cx);
+        let name = skill_path.parent().and_then(|folder| folder.file_name());
+        let shared = &store.read(cx).settings().shared;
+        let Some(skill) = shared
+            .skills
+            .iter()
+            .find(|skill| name.is_some_and(|name| name == skill.name.as_str()))
         else {
             return;
         };
-        let files = shared_settings::skill_files::read(name, cx);
+        let files = shared_settings::skill_files::read(skill, cx);
         cx.spawn(async move |_| {
             let files = files.await?;
             let skill = files

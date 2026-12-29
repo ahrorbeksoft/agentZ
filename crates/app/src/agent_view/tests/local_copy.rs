@@ -28,6 +28,7 @@ fn open_kept(
     &mut VisualTestContext,
 ) {
     let copy = MachineCopy {
+        machine_id: Some("machine".into()),
         session: None,
         threads: vec![Arc::new(ThreadCopy {
             connection: ConnectionId::Thread(ThreadId(2)),

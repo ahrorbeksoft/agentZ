@@ -8,7 +8,7 @@ use gpui::{
 };
 use ui::prelude::*;
 
-use super::{Overlay, OverlayKind, Shell, reveal_project};
+use super::{Overlay, OverlayKind, Shell, ThreadView, reveal_project};
 use crate::add_project_modal::{AddProjectModal, AddProjectModalEvent};
 use crate::app_settings::MachineProfile;
 use crate::command_palette::CommandPalette;
@@ -23,7 +23,7 @@ use crate::shortcut_sheet::ShortcutSheet;
 use crate::snooze::CustomSnoozeModal;
 use crate::updates::UpdateDialog;
 use crate::user_account_modal::{UserAccountModal, UserAccountModalMode};
-use crate::{GoTo, OpenFolder, ShowShortcuts, ToggleCommandPalette, ToggleProjectSwitcher};
+use crate::{AddProject, GoTo, ShowShortcuts, ToggleCommandPalette, ToggleProjectSwitcher};
 
 impl Shell {
     pub(super) fn dismiss_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -167,6 +167,22 @@ impl Shell {
         self.overlay.as_ref().map(|overlay| overlay.kind)
     }
 
+    /// How many favorite models the composer with the cursor picks from with ⌘1–⌘9.
+    pub(super) fn focused_composer_favorites(&self, window: &Window, cx: &App) -> usize {
+        self.open_threads
+            .values()
+            .find_map(|open_thread| match &open_thread.view {
+                ThreadView::Agent(view) => {
+                    let view = view.read(cx);
+                    view.focus_handle(cx)
+                        .is_focused(window)
+                        .then(|| view.favorite_count(cx))
+                }
+                ThreadView::Terminal(_) => None,
+            })
+            .unwrap_or_default()
+    }
+
     /// Opens the shortcut sheet for what's focused, or closes it.
     pub(super) fn toggle_shortcuts(
         &mut self,
@@ -178,8 +194,9 @@ impl Shell {
             return;
         }
         let context_stack = window.context_stack();
+        let favorites = self.focused_composer_favorites(window, cx);
         let previous_focus = window.focused(cx);
-        let sheet = cx.new(|cx| ShortcutSheet::new(context_stack, window, cx));
+        let sheet = cx.new(|cx| ShortcutSheet::new(context_stack, favorites, window, cx));
         self.open_overlay(
             OverlayKind::ShortcutSheet,
             sheet,
@@ -256,7 +273,7 @@ impl Shell {
     /// With other machines, asks which machine the project is on first.
     pub(super) fn open_folder(
         &mut self,
-        _: &OpenFolder,
+        _: &AddProject,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {

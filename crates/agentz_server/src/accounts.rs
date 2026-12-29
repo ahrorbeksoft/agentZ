@@ -57,7 +57,6 @@ pub struct AccountStore {
 }
 
 impl AccountStore {
-    /// Accounts kept from before agentZ gave them colors get them here, and are saved so.
     /// `homes` is the folder of the accounts' home folders (`accounts`).
     pub fn load(path: Option<PathBuf>, homes: &Path) -> Self {
         let LoadedState {
@@ -71,19 +70,11 @@ impl AccountStore {
             keep_exits(&mut accounts, path);
         }
         count_homes(&mut accounts, homes);
-        let mut colors_given = false;
-        for agent_accounts in accounts.values_mut() {
-            colors_given |= agent_accounts.give_colors();
-        }
-        let store = Self {
+        Self {
             accounts,
             saver: path.map(|path| Saver::new(path, "accounts-saver")),
             revision: 0,
-        };
-        if colors_given {
-            store.save();
         }
-        store
     }
 
     pub fn all(&self) -> &BTreeMap<AgentId, AgentAccounts> {
@@ -255,36 +246,17 @@ pub fn inherited_account_variables(
 
 /// The API key the account in `home` logs in with, if it has one.
 pub fn stored_key(home: &Path) -> Result<Option<String>> {
-    let path = home.join(KEY_FILE);
-    match std::fs::read_to_string(&path) {
-        Ok(key) => Ok(Some(key.trim().to_string()).filter(|key| !key.is_empty())),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error).with_context(|| format!("reading {}", path.display())),
-    }
+    login_sync::read_trimmed(&home.join(KEY_FILE))
 }
 
 /// Keeps the key the account in `home` logs in with, or forgets it (`None`). Only the user can
 /// read it, as agents keep their own logins.
 pub fn store_key(home: &Path, key: Option<&str>) -> Result<()> {
     let path = home.join(KEY_FILE);
-    let Some(key) = key else {
-        return match std::fs::remove_file(&path) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                Err(error).with_context(|| format!("removing {}", path.display()))
-            }
-            _ => Ok(()),
-        };
-    };
-    std::fs::create_dir_all(home).with_context(|| format!("creating {}", home.display()))?;
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options
-        .open(&path)
-        .with_context(|| format!("writing {}", path.display()))?;
-    std::io::Write::write_all(&mut file, key.as_bytes())
-        .with_context(|| format!("writing {}", path.display()))
+    match key {
+        Some(key) => crate::network::write_private(&path, key.as_bytes()),
+        None => descriptions::remove_file(&path),
+    }
 }
 
 /// Deletes an account's folder, if it has one yet.
@@ -374,44 +346,6 @@ mod tests {
         let mut store = AccountStore::load(Some(path), &homes);
         assert_eq!(store.update(&mock, AgentAccounts::add), AccountId(4));
         assert_eq!(projects::take_unreadable(dir.path()).len(), 2);
-    }
-
-    #[test]
-    fn colors_accounts_kept_from_before_colors() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let path = dir.path().join("accounts.json");
-        std::fs::write(
-            &path,
-            r#"{"mock": {"accounts": [{"id": 1}, {"id": 2}], "last_id": 2}}"#,
-        )
-        .expect("write");
-        let mock = AgentId::new("mock");
-        let colors = |store: &AccountStore| {
-            let accounts = store.get(&mock);
-            accounts
-                .listed()
-                .into_iter()
-                .map(|account| {
-                    accounts
-                        .choices(account)
-                        .and_then(|choices| choices.color.clone())
-                })
-                .collect::<Vec<_>>()
-        };
-
-        let homes = dir.path().join("accounts");
-        let store = AccountStore::load(Some(path.clone()), &homes);
-        let given = colors(&store);
-        assert!(given.iter().all(Option::is_some));
-        assert_eq!(
-            given
-                .iter()
-                .collect::<std::collections::BTreeSet<_>>()
-                .len(),
-            2
-        );
-        // Saved, so they keep them.
-        assert_eq!(colors(&AccountStore::load(Some(path), &homes)), given);
     }
 
     #[test]

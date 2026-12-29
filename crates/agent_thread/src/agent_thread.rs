@@ -167,6 +167,9 @@ pub enum AgentThreadEvent {
     LoggedIn(SharedString),
     /// The agent is logged out: agentZ logged it out, or it asked for a login.
     LoggedOut,
+    /// Follows [`Self::LoggedOut`] when agentZ logged it out: the account's login is gone, for
+    /// its other agents too.
+    LogoutDone,
     /// The account the agent says it's logged in to (ACP's `auth/status`).
     AccountReported(AuthStatus),
     /// The connection paused after [`AgentThread::pause`], with everything the agent sent
@@ -584,6 +587,8 @@ pub struct AgentThread {
     terminal_login: Option<(acp::AuthMethodId, acp::AuthMethodId)>,
     /// The login to start once the restarted agent is up ([`Self::restart_with`]).
     authenticate_once_connected: Option<acp::AuthMethodId>,
+    /// The logout asked for while the agent was starting ([`Self::logout`]).
+    logout_once_connected: bool,
     /// The restarted agent waits for the user to log in instead of opening a session
     /// ([`Self::started_login_unasked`]).
     waits_for_login: bool,
@@ -1020,6 +1025,7 @@ impl AgentThread {
             key_method: None,
             terminal_login: None,
             authenticate_once_connected: None,
+            logout_once_connected: false,
             waits_for_login: false,
             defaults: SessionDefaults::default(),
             listed_options: Vec::new(),

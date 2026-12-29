@@ -83,12 +83,8 @@ impl Backend for Disk {
         let store = self.engine.store().clone();
         cx.background_spawn(async move {
             for file in files {
-                let path = store.path(file);
-                if path.exists() {
-                    match std::fs::remove_file(&path) {
-                        Ok(()) => log::info!("removed {}", path.display()),
-                        Err(error) => log::warn!("couldn't remove {}: {error}", path.display()),
-                    }
+                if let Err(error) = store.remove(file).await {
+                    log::warn!("couldn't remove a dictation model: {error:#}");
                 }
             }
         })
