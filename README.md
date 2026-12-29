@@ -2,7 +2,7 @@
 
 # agentZ
 
-A native app for macOS and Linux for working with coding agents over the
+A native app for macOS, Linux and Windows for working with coding agents over the
 [Agent Client Protocol](https://agentclientprotocol.com) (ACP). Run Claude Agent, Codex, Devin,
 Google Antigravity, Grok Build and Qoder CLI side by side, across your projects and machines, with
 several accounts each and real terminals beside them. Give one agent the goal and it hands the
@@ -70,8 +70,8 @@ goes before you send, and the two threads link to each other.
 
 - **Every project in one sidebar.** Threads from all your projects and machines, with their
   agent, branch, machine and state. Working threads fold into their own shelf, and one that
-  needs you moves up and waits in the Waiting list. Pin, drag to reorder, snooze, archive and
-  search them; titles can be generated for you.
+  needs you moves up. Pin, drag to reorder, snooze, archive and search them; titles can be
+  generated for you.
 - **A checkout per thread.** A thread works in the project's folder, in a new git worktree, or in
   a pasture: an instant copy-on-write copy of the project. Pastures sync from the project and
   bring their branch back.
@@ -140,12 +140,21 @@ curl -fsSL https://ahrorbeksoft.github.io/agentZ/install.sh | sh
 ```
 
 It installs `agentZ.app` in `/Applications` (or `~/Applications` when `/Applications` isn't
-writable). Run it again to update. `AGENTZ_VERSION=0.1.0` installs a given release, and
+writable). Run it again to update. `AGENTZ_VERSION=0.8.3` installs a given release, and
 `AGENTZ_APP_DIR` picks another folder.
 
 On a Linux desktop (x86_64), the same command installs the app in `~/.local/agentz.app`, with
 `agentz` in `~/.local/bin` and an entry in your applications (`AGENTZ_APP=1` installs it outside
 a desktop session too). It needs Wayland or X11, Vulkan, and xkbcommon, which desktops have.
+
+On Windows (x86_64), in PowerShell:
+
+```powershell
+irm https://ahrorbeksoft.github.io/agentZ/install.ps1 | iex
+```
+
+It runs the release's setup, which needs no admin rights and isn't signed: Windows may ask before
+running one downloaded with a browser.
 
 A machine you reach from the app over SSH needs nothing installed: add it under Settings ›
 Machines › Add Machine, and the app downloads and installs its server there when it connects.
@@ -161,10 +170,11 @@ agentz-server pair
 Then paste the printed link or `<address>  <code>` line into Settings › Machines › Add Machine
 (Pair tab) in the desktop or web app. Devices on your Tailscale account connect automatically.
 
-You can also download a build from the [releases page](https://github.com/ahrorbeksoft/agentZ/releases/latest)
-and check it against `SHA256SUMS`: the DMG for your Mac's chip (`aarch64` for Apple silicon,
-`x86_64` for Intel), or the `.tar.xz` for Linux. The app is signed ad hoc, not notarized by
-Apple, so a DMG downloaded with a browser is quarantined and macOS refuses to open the app.
+You can also download a build from the [releases
+page](https://github.com/ahrorbeksoft/agentZ/releases/latest) and check it against `SHA256SUMS`: the
+DMG for your Mac's chip (`aarch64` for Apple silicon, `x86_64` for Intel), the `.tar.xz` for Linux,
+or the setup for Windows. The Mac app is signed ad hoc, not notarized by Apple, so a DMG downloaded
+with a browser is quarantined and macOS refuses to open the app.
 Clear that once:
 
 ```sh
